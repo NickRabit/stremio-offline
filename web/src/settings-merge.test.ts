@@ -99,6 +99,54 @@ describe("SettingsSaves", () => {
     expect(run.screen.subtitleStyle).toEqual(yellow);
   });
 
+  it("keeps a confirmed style when a third edit begins before the oldest snapshot arrives", () => {
+    const saves = new SettingsSaves();
+    const first = saves.next();
+    const skip = { skipSegmentsAuto: true };
+    let screen = saves.begin(first, start, skip, skip);
+    const second = saves.next();
+    const style = { subtitleStyle: cyan };
+    screen = saves.begin(second, screen, style, style);
+    screen = saves.saved(second, screen, { ...start, ...skip, ...style }, style);
+    const third = saves.next();
+    const spoilers = { hideSpoilers: true };
+    screen = saves.begin(third, screen, spoilers, spoilers);
+    screen = saves.saved(first, screen, { ...start, ...skip }, skip);
+    expect(screen.subtitleStyle).toEqual(cyan);
+    expect(screen.hideSpoilers).toBe(true);
+  });
+
+  it("dispatches writes in order and continues after a rejection", async () => {
+    const saves = new SettingsSaves();
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const first = saves.request(saves.next(), async () => { started.push("first"); await gate; throw Error("offline"); });
+    const second = saves.request(saves.next(), async () => { started.push("second"); return cyan; });
+    await Promise.resolve();
+    expect(started).toEqual(["first"]);
+    release();
+    await expect(first).rejects.toThrow("offline");
+    await expect(second).resolves.toEqual(cyan);
+    expect(started).toEqual(["first", "second"]);
+  });
+
+  it("discards the old account's GET and queued PATCH while a new account can load", async () => {
+    const saves = new SettingsSaves();
+    let answer!: (value: Settings) => void;
+    const first = saves.request(saves.next(), () => new Promise<Settings>((resolve) => { answer = resolve; }));
+    let sent = false;
+    const queued = saves.request(saves.next(), async () => { sent = true; });
+    await Promise.resolve();
+    saves.reset();
+    const other = withoutAccountSettings(start);
+    await expect(saves.request(saves.next(), async () => other)).resolves.toBe(other);
+    answer(start);
+    await expect(first).resolves.toBeUndefined();
+    await queued;
+    expect(sent).toBe(false);
+  });
+
   it("puts back a style a failed reset removed", () => {
     const saves = new SettingsSaves();
     const seq = saves.next();

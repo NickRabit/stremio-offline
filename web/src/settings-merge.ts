@@ -1,13 +1,13 @@
 import type { Settings, SettingsPatch } from "./types";
 
 /** Keys a patch clears by sending `null`; the settings hold them as absent. */
-const CLEARABLE = ["homeLayout", "subtitleStyle", "subtitleStyleHdr"] as const;
+export const CLEARABLE_SETTINGS = ["homeLayout", "subtitleStyle", "subtitleStyleHdr", "downloadSourceProfile", "followSourceProfile", "downloadWindow"] as const;
 
 /** `current` with `update` laid over it, minus every key the patch cleared. A plain spread
  *  would keep the old value, because the server answers a cleared key by leaving it out. */
 export function mergeSettings(current: Settings, update: Partial<Settings>, patch: SettingsPatch): Settings {
   const next = { ...current, ...update };
-  for (const key of CLEARABLE) if (patch[key] === null) delete next[key];
+  for (const key of CLEARABLE_SETTINGS) if (patch[key] === null) delete next[key];
   return next;
 }
 
@@ -47,14 +47,31 @@ interface KeyTrack { /** What the server holds as far as we know, and from which
  *  `begin`, `saved` and `failed` only record and read, so they are safe inside React state
  *  updaters that may run twice; settled keys are dropped in `next()`. */
 export class SettingsSaves {
+  private tail = Promise.resolve();
   private seq = 0;
   private since = 1;
   private keys = new Map<keyof Settings, KeyTrack>();
 
   /** The number for a new save. */
   next(): number {
-    for (const [key, track] of this.keys) if (![...track.saves.values()].includes("pending")) this.keys.delete(key);
+    const pending = [...this.keys.values()].some((track) => [...track.saves.values()].includes("pending"));
+    if (!pending) this.keys.clear();
     return ++this.seq;
+  }
+
+  /** Send settings requests in edit order. A new account starts its own queue. */
+  request<T>(seq: number, send: () => Promise<T>): Promise<T | undefined> {
+    const result = this.tail.then(async () => {
+      if (!this.counts(seq)) return;
+      try {
+        const value = await send();
+        if (this.counts(seq)) return value;
+      } catch (error) {
+        if (this.counts(seq)) throw error;
+      }
+    });
+    this.tail = result.then(() => undefined, () => undefined);
+    return result;
   }
 
   /** Whether an answer to save `seq` still belongs to the account on screen. */
@@ -66,12 +83,13 @@ export class SettingsSaves {
   reset(): void {
     this.keys.clear();
     this.since = this.seq + 1;
+    this.tail = Promise.resolve();
   }
 
   /** The optimistic state for save `seq` of `patch` over `current`. */
   begin(seq: number, current: Settings, patch: SettingsPatch, optimistic: Partial<Settings>): Settings {
     if (seq < this.since) return current;
-    for (const key of Object.keys(optimistic).concat(CLEARABLE.filter((k) => patch[k] === null)) as (keyof Settings)[]) {
+    for (const key of Object.keys(optimistic).concat(CLEARABLE_SETTINGS.filter((k) => patch[k] === null)) as (keyof Settings)[]) {
       let track = this.keys.get(key);
       if (!track) { track = { confirmed: current[key], confirmedSeq: 0, saves: new Map() }; this.keys.set(key, track); }
       if (!track.saves.has(seq)) track.saves.set(seq, "pending");
@@ -82,10 +100,11 @@ export class SettingsSaves {
   /** Save `seq` went through and the server answered `answer`. */
   saved(seq: number, current: Settings, answer: Partial<Settings>, patch: SettingsPatch): Settings {
     if (seq < this.since) return current;
-    const next = mergeSettings(current, answer, patch);
+    const next = loadedSettings(current, answer);
+    for (const key of CLEARABLE_SETTINGS) if (patch[key] === null) delete next[key];
     for (const [key, track] of this.keys) {
       if (track.saves.has(seq)) track.saves.set(seq, "saved");
-      const value = key in answer ? answer[key] : (CLEARABLE as readonly string[]).includes(key) ? undefined : current[key];
+      const value = key in answer ? answer[key] : (CLEARABLE_SETTINGS as readonly string[]).includes(key) ? undefined : current[key];
       if (seq >= track.confirmedSeq) { track.confirmed = value; track.confirmedSeq = seq; }
       if (this.superseded(track, seq)) restore(next, key, current[key]);
       else restore(next, key, value);
