@@ -3,6 +3,7 @@ import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
+import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
@@ -354,6 +355,8 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => ({ concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, uiLanguage: locale(), audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, upNextAt: "end", skipSegmentsAuto: false, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", realDebridConfigured: false, tmdbConfigured: false, ...rememberedLayout() }));
   // Only what the server said is remembered: the guess above must not overwrite the last answer.
   const settingsArrived = useRef(false);
+  /** Saves in flight, so answers apply in the order the edits were made and only to the account that sent them. */
+  const settingsSaves = useRef(new SettingsSaves());
   useEffect(() => { if (settingsArrived.current) rememberLayout(settings); }, [layoutKey(settings)]);
   // A browser that has never seen the settings does not know the tile size: Home's rows stay
   // hidden (still laid out and loading) until it does, so they appear at their final size.
@@ -1648,22 +1651,28 @@ export function App() {
   useEffect(() => {
     // A fresh sign-in re-arms the start page: signing out again must not remember the last
     // switch as if the person had navigated.
+    settingsSaves.current.reset();
+    setSettings(withoutAccountSettings);
     if (!ready) { navigated.current = false; return; }
     const loaded = child && !childCatalogue
       ? Promise.resolve(null)
       : refresh().catch((error: unknown) => { fail(error); return null; });
-    api.settings().then(async (next) => {
+    const saves = settingsSaves.current;
+    const seq = saves.next();
+    saves.request(seq, api.settings).then(async (next) => {
+      if (!next || !saves.counts(seq)) return;
       settingsArrived.current = true;
       // Remembered here as well as in the effect: an answer equal to the defaults changes
       // nothing the effect watches, and would otherwise never be kept. The rows are shown in
       // the same render that applies the size.
-      setSettings((current: AppSettings) => { const merged = { ...current, ...next }; rememberLayout(merged); return merged; });
+      setSettings((current: AppSettings) => { const merged = saves.saved(seq, current, next, {}); rememberLayout(merged); return merged; });
       setTilesKnown(true);
       setLocale(next.uiLanguage);
       // An install with no catalogue yet keeps its first run on the catalogue's onboarding.
       const nextCatalogs = await loaded;
       const hasCatalogs = Boolean(nextCatalogs?.length);
       const resolvedBuild = await loadBuildInfo();
+      if (!saves.counts(seq)) return;
       // The chosen page is opened once, and only while nobody has gone anywhere yet.
       if (!navigated.current && !selected && !playerOpen) {
         if (child) {
@@ -1682,17 +1691,22 @@ export function App() {
         }
         navigated.current = true;
       }
-    }).catch((error: unknown) => { setTilesKnown(true); fail(error); });
+    }).catch((error: unknown) => { if (saves.counts(seq)) { setTilesKnown(true); fail(error); } });
     api.languages().then(setLanguages).catch(() => undefined);
     if (!child || childCatalogue) api.sourceProfiles().then(setSourceProfiles).catch(() => setSourceProfiles([]));
     else setSourceProfiles([]);
     void loadViews();
-  }, [ready]);
+    return () => saves.reset();
+  }, [ready, session?.username]);
   /** After an admin changed the rules: the sort options list them, and a deleted default came
    *  back as Balanced in the settings. */
   const reloadSourceRules = () => {
     if (!child || childCatalogue) api.sourceProfiles().then(setSourceProfiles).catch(() => undefined);
-    api.settings().then((next) => setSettings((current: AppSettings) => ({ ...current, ...next }))).catch(() => undefined);
+    const saves = settingsSaves.current;
+    const seq = saves.next();
+    void saves.request(seq, api.settings).then((next) => {
+      if (next) setSettings((current) => saves.saved(seq, current, next, {}));
+    }).catch(() => undefined);
   };
   // Which addons are worth searching changes as they are switched on and off.
   useEffect(() => {
@@ -1707,44 +1721,42 @@ export function App() {
     api.inspect(selectedStream).then((value) => { if (!stale) setInspection(value); }).catch(() => undefined);
     return () => { stale = true; };
   }, [selectedStream]);
-  /** The shape buttons save like any other setting, but without the toast: one per click
-   *  while somebody flips back and forth is noise. A refused save puts the grid back. */
-  const toggleShape = async (key: "catalogTileShape" | "libraryTileShape" | "favoritesTileShape" | "resumeTileShape" | "followingTileShape" | "homeTileShape" | "searchTileShape") => {
-    const before = settings[key];
-    const next = before === "wide" ? "poster" : "wide";
-    setSettings((current: AppSettings) => ({ ...current, [key]: next }));
-    try { const saved = await api.updateSettings({ [key]: next }); setSettings((current: AppSettings) => ({ ...current, ...saved })); }
-    catch (e) { setSettings((current: AppSettings) => ({ ...current, [key]: before })); fail(e); }
-  };
   /** A start page chosen or restored now is the one the next visit draws first. */
   const rememberChosenStartView = (view: AppSettings["startView"] | undefined) => {
     if (view) rememberStartView(restricted && view === "home" ? "catalog" : view);
   };
-  const saveSettings = async (patch: SettingsPatch) => {
+  const persistSettings = async (patch: SettingsPatch) => {
     const { realDebridToken: _token, tmdbApiKey: _apiKey, ...rest } = patch;
-    // Clearing the Home layout is stored as its absence, so the optimistic state drops the
-    // key rather than carry a `null` the `Settings` shape does not allow.
+    // A cleared key is stored as its absence, so neither the optimistic state nor the answer
+    // may carry it on from before.
     const optimistic = { ...rest } as Partial<AppSettings>;
-    if (optimistic.homeLayout === null) delete optimistic.homeLayout;
-    if (Object.keys(optimistic).length) setSettings((current: AppSettings) => ({ ...current, ...optimistic }));
-    try { const saved = await api.updateSettings(patch); setSettings((current: AppSettings) => ({ ...current, ...saved })); rememberChosenStartView(saved.startView); notify(t("settings.saved")); } catch (e) { fail(e); }
+    for (const key of CLEARABLE_SETTINGS) if (rest[key] === null) delete optimistic[key];
+    const saves = settingsSaves.current;
+    const seq = saves.next();
+    setSettings((current: AppSettings) => saves.begin(seq, current, rest, optimistic));
+    try {
+      const saved = await saves.request(seq, () => api.updateSettings(patch));
+      if (!saved || !saves.counts(seq)) return;
+      setSettings((current: AppSettings) => saves.saved(seq, current, saved, rest));
+      return saved;
+    } catch (e) {
+      if (!saves.counts(seq)) return;
+      setSettings((current: AppSettings) => saves.failed(seq, current));
+      throw e;
+    }
   };
-  const rememberSourceProfile = async (downloadSourceProfile: string | null) => {
-    const saved = await api.updateSettings({ downloadSourceProfile });
-    setSettings((current: AppSettings) => {
-      const next = { ...current, ...saved };
-      if (downloadSourceProfile === null) delete next.downloadSourceProfile;
-      return next;
-    });
+  const saveSettings = async (patch: SettingsPatch) => {
+    try {
+      const saved = await persistSettings(patch);
+      if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
+    } catch (e) { fail(e); }
   };
-  const rememberFollowSourceProfile = async (followSourceProfile: string | null) => {
-    const saved = await api.updateSettings({ followSourceProfile });
-    setSettings((current: AppSettings) => {
-      const next = { ...current, ...saved };
-      if (followSourceProfile === null) delete next.followSourceProfile;
-      return next;
-    });
+  const toggleShape = async (key: "catalogTileShape" | "libraryTileShape" | "favoritesTileShape" | "resumeTileShape" | "followingTileShape" | "homeTileShape" | "searchTileShape") => {
+    try { await persistSettings({ [key]: settings[key] === "wide" ? "poster" : "wide" }); }
+    catch (e) { fail(e); }
   };
+  const rememberSourceProfile = async (downloadSourceProfile: string | null) => { await persistSettings({ downloadSourceProfile }); };
+  const rememberFollowSourceProfile = async (followSourceProfile: string | null) => { await persistSettings({ followSourceProfile }); };
   // An empty path with more than one library configured is the library list; a
   // single-library install still opens straight into the tree.
   const libraryList = browsePath === "" && libraries.length > 1;
@@ -4388,7 +4400,7 @@ export function App() {
       onClose={() => setAvatarPickerOpen(false)}
     />}
     <ViewBoundary resetKey={playerOpen ? `open:${playerStreamKey}` : "closed"} {...(playerOpen ? { onClose: stopPlayback } : {})}>
-    <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} audioLanguage={settings.audioLanguage} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
+    <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} audioLanguage={settings.audioLanguage} subtitleStyle={settings.subtitleStyle} subtitleStyleHdr={settings.subtitleStyleHdr} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
       catalogueKey={localStream && playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined}
       progressKey={localStream?.localPath ? `file:${localStream.localPath}` : detailPlaying ? `${detailPlaying.target.type}:${catalogueStreamId(detailPlaying.target)}` : playerSubject?.key ?? (playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined)}
       progressPoster={localStream ? localPoster : detailPlaying ? detailPlaying.target.poster : playerSubject?.poster ?? localPoster}
