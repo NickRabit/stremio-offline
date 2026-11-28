@@ -3,7 +3,7 @@ import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
-import { loadedSettings, mergeSettings, revertSettings, withoutAccountSettings } from "./settings-merge";
+import { loadedSettings, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
@@ -355,6 +355,8 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => ({ concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, uiLanguage: locale(), audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, upNextAt: "end", skipSegmentsAuto: false, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", realDebridConfigured: false, tmdbConfigured: false, ...rememberedLayout() }));
   // Only what the server said is remembered: the guess above must not overwrite the last answer.
   const settingsArrived = useRef(false);
+  /** Saves in flight, so answers apply in the order the edits were made and only to the account that sent them. */
+  const settingsSaves = useRef(new SettingsSaves());
   useEffect(() => { if (settingsArrived.current) rememberLayout(settings); }, [layoutKey(settings)]);
   // A browser that has never seen the settings does not know the tile size: Home's rows stay
   // hidden (still laid out and loading) until it does, so they appear at their final size.
@@ -1649,6 +1651,7 @@ export function App() {
   useEffect(() => {
     // A fresh sign-in re-arms the start page: signing out again must not remember the last
     // switch as if the person had navigated.
+    settingsSaves.current.reset();
     setSettings(withoutAccountSettings);
     if (!ready) { navigated.current = false; return; }
     const loaded = child && !childCatalogue
@@ -1728,17 +1731,20 @@ export function App() {
     // may carry it on from before.
     const optimistic = { ...rest } as Partial<AppSettings>;
     for (const key of ["homeLayout", "subtitleStyle", "subtitleStyleHdr"] as const) if (rest[key] === null) delete optimistic[key];
-    const keys = Object.keys(rest) as (keyof AppSettings)[];
-    let before: Partial<AppSettings> = {};
-    let attempted: Partial<AppSettings> = {};
-    if (keys.length) setSettings((current: AppSettings) => {
-      before = Object.fromEntries(keys.map((key) => [key, current[key]])) as Partial<AppSettings>;
-      const next = mergeSettings(current, optimistic, rest);
-      attempted = Object.fromEntries(keys.map((key) => [key, next[key]])) as Partial<AppSettings>;
-      return next;
-    });
-    try { const saved = await api.updateSettings(patch); setSettings((current: AppSettings) => mergeSettings(current, saved, rest)); rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
-    catch (e) { setSettings((current: AppSettings) => revertSettings(current, before, attempted, keys)); fail(e); }
+    const saves = settingsSaves.current;
+    const seq = saves.next();
+    setSettings((current: AppSettings) => saves.begin(seq, current, rest, optimistic));
+    try {
+      const saved = await api.updateSettings(patch);
+      if (!saves.counts(seq)) return;
+      setSettings((current: AppSettings) => saves.saved(seq, current, saved, rest));
+      rememberChosenStartView(saved.startView);
+      notify(t("settings.saved"));
+    } catch (e) {
+      if (!saves.counts(seq)) return;
+      setSettings((current: AppSettings) => saves.failed(seq, current));
+      fail(e);
+    }
   };
   const rememberSourceProfile = async (downloadSourceProfile: string | null) => {
     const saved = await api.updateSettings({ downloadSourceProfile });
