@@ -2580,7 +2580,6 @@ export const it: Catalog = {
   "twoFactor.codesLeft": { one: "Resta {count} codice di recupero", other: "Restano {count} codici di recupero" },
   "twoFactor.newCodes": "Nuovi codici di recupero",
   "twoFactor.requiredHint": "Gli amministratori di questo server devono tenerlo attivo.",
-  "twoFactor.childHint": "Gli account per bambini non usano l’accesso in due passaggi.",
   "twoFactor.setupTitle": "Attiva l’accesso in due passaggi",
   "twoFactor.setupPassword": "Conferma con la password attuale.",
   "twoFactor.scan": "Scansiona il codice QR con un’app di autenticazione o inserisci la chiave a mano.",

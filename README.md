@@ -327,10 +327,16 @@ marks the cookie `Secure` itself.
 - Stream addresses are logged as scheme and host only. Tokens and passwords are
   never logged.
 
-**Forgotten password.** Set `ADMIN_USERNAME` to the account and
+**Two-factor sign-in.** Any adult account can add codes from an authenticator
+app in **Settings → Account**, and administrators can be required to; see
+[Accounts](docs/users.md#two-factor-sign-in). Worth turning on for an instance
+reachable from outside the home.
+
+**Forgotten password or lost phone.** Set `ADMIN_USERNAME` to the account and
 `ADMIN_PASSWORD_RESET` to the new password, then restart. The server resets
-that account's password on the next boot, signs its devices out and writes a
-warning line naming it. Changing the value is what makes it fire again, so a
+that account's password and turns its two-factor sign-in off on the next boot,
+signs its devices out and writes a warning line naming it. The desktop app has
+**Recover an account…** in its menu instead. Changing the value is what makes it fire again, so a
 variable left in the container configuration does nothing on later restarts —
 but anyone who can read the file can read the password, so clear it once you
 are back in.

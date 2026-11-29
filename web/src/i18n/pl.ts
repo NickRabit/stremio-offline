@@ -2597,7 +2597,6 @@ export const pl: Catalog = {
   "twoFactor.codesLeft": { one: "Został {count} kod odzyskiwania", few: "Zostały {count} kody odzyskiwania", many: "Zostało {count} kodów odzyskiwania", other: "Zostało {count} kodu odzyskiwania" },
   "twoFactor.newCodes": "Nowe kody odzyskiwania",
   "twoFactor.requiredHint": "Administratorzy na tym serwerze muszą mieć je włączone.",
-  "twoFactor.childHint": "Konta dziecięce nie używają logowania dwuetapowego.",
   "twoFactor.setupTitle": "Włącz logowanie dwuetapowe",
   "twoFactor.setupPassword": "Potwierdź obecnym hasłem.",
   "twoFactor.scan": "Zeskanuj kod QR aplikacją uwierzytelniającą albo wpisz klucz ręcznie.",

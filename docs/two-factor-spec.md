@@ -1,6 +1,6 @@
 # Two-factor sign-in
 
-Status: specification, not implemented. Roadmap entry:
+Status: implemented. Roadmap entry:
 [Two-factor sign-in](roadmap.md#two-factor-sign-in). The execution order for an
 implementing agent is in [two-factor-agent-task.md](two-factor-agent-task.md).
 

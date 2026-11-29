@@ -2580,7 +2580,6 @@ export const de: Catalog = {
   "twoFactor.codesLeft": { one: "Noch {count} Wiederherstellungscode", other: "Noch {count} Wiederherstellungscodes" },
   "twoFactor.newCodes": "Neue Wiederherstellungscodes",
   "twoFactor.requiredHint": "Administratoren auf diesem Server müssen sie eingeschaltet lassen.",
-  "twoFactor.childHint": "Kinderkonten verwenden keine Zwei-Faktor-Anmeldung.",
   "twoFactor.setupTitle": "Zwei-Faktor-Anmeldung einschalten",
   "twoFactor.setupPassword": "Bestätige mit deinem aktuellen Passwort.",
   "twoFactor.scan": "Scanne den QR-Code mit einer Authenticator-App oder gib den Schlüssel von Hand ein.",

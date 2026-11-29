@@ -2580,7 +2580,6 @@ export const ptBR: Catalog = {
   "twoFactor.codesLeft": { one: "Resta {count} código de recuperação", other: "Restam {count} códigos de recuperação" },
   "twoFactor.newCodes": "Novos códigos de recuperação",
   "twoFactor.requiredHint": "Os administradores deste servidor devem mantê-lo ativado.",
-  "twoFactor.childHint": "Contas infantis não usam o login em duas etapas.",
   "twoFactor.setupTitle": "Ativar o login em duas etapas",
   "twoFactor.setupPassword": "Confirme com sua senha atual.",
   "twoFactor.scan": "Escaneie o QR code com um app autenticador ou digite a chave manualmente.",

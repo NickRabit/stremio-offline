@@ -142,6 +142,10 @@ and preferences and does not roll back the SQLite domains. Likewise, files in
 `migration-backup/` are snapshots from cutover, not current download, follow or
 match history. There is no automatic reverse migration to JSON.
 
+An image from before two-factor sign-in ignores it: accounts that had the factor
+sign in with the password alone until the newer image is back, and then ask for
+codes again.
+
 ## When a state file is damaged
 
 Downloads, follows and library match/episode history normally live in
@@ -185,4 +189,5 @@ cp data/downloads.json.damaged-2026-10-05T12-00-00-000Z-a1b2c3 data/downloads.js
 | `unknown libva error` | [When the driver does not start](hardware-acceleration.md#when-the-driver-does-not-start) |
 | A stream is listed but will not play | A raw torrent needs a Real-Debrid token, or it is still leeching on their side; see [Real-Debrid](downloads.md#real-debrid-and-other-debrid-services) |
 | A queue or library job list came up empty | [When a state file is damaged](#when-a-state-file-is-damaged) |
-| Locked out of the account | [Security → Forgotten password](../README.md#security) |
+| Locked out of the account | [Accounts → Recovering a lockout](users.md#recovering-a-lockout) |
+| Two-factor codes are always refused | The phone's clock or the server's is off by more than a minute; set both to automatic time. A code that was already used is refused too: wait for the next one. |

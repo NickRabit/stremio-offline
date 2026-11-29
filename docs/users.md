@@ -116,6 +116,45 @@ is forgotten after fifteen minutes. The cap stays low on purpose — behind a
 reverse proxy every request arrives from the same address, so a long lock would
 keep the household out as effectively as an attacker.
 
+### Two-factor sign-in
+
+An adult account can ask for a second step at sign-in: a six-digit code from an
+authenticator app on a phone (any app that reads TOTP QR codes). Turn it on in
+**Settings → Account → Two-factor sign-in**: confirm the current password, scan
+the QR code (or type the key shown beneath it), and enter the first code. The
+dialog then shows ten **recovery codes** once; copy or download them, because
+each one signs you in a single time when the phone is not at hand. **New
+recovery codes** in the same section replaces the whole set.
+
+From then on a sign-in with the password asks for a code, or a recovery code
+through **Use a recovery code**. Sessions already signed in stay signed in, and
+turning the factor on or off signs the account's other devices out. Changing
+the password and turning the factor off ask for the password and a code. A
+code is accepted once; the phone's clock and the server's must agree to within
+a minute. Child accounts do not use two-factor sign-in.
+
+**Settings → Users → Require two-factor sign-in for administrators** makes it
+mandatory for administrators. Only an administrator who already has it can
+switch the requirement on. An administrator without it is not locked out: after
+the password they see only the setup and **Sign out** until they finish it.
+
+Elsewhere:
+
+- **Profile switching.** Entering an account that has the factor with its
+  password also asks for its code. Entering it with a PIN works as before. An
+  account with the factor is never opened with **Nothing**.
+- **Android TV.** The TV does not ask for codes. An account with the factor
+  signs the TV in with **Sign in with phone** (below), which you approve from a
+  browser that already passed the factor. An administrator who still has to set
+  up the factor is asked to do it in the web interface first.
+- **An administrator** can turn another account's factor off in **Settings →
+  Users →** the account → **Turn off two-factor sign-in**, for a lost phone.
+  The account is signed out everywhere.
+
+The secret behind the codes is stored in the data folder beside the password
+hash. It is never in the settings backup and never in the log. Restoring a
+settings backup leaves the administrator requirement as it was.
+
 ### Signing a TV in with a code
 
 The Android TV app can request a short code instead of having a password typed
@@ -279,10 +318,25 @@ they are signed in with. Both refusals come back as `409` and change nothing.
 
 ## Recovering a lockout
 
-See [Configuration → Account fallback](configuration.md#account-fallback).
-`ADMIN_USERNAME` with `ADMIN_PASSWORD` seeds the first administrator of an
-install that has never had one, and `ADMIN_PASSWORD_RESET` is the recovery path
-for a forgotten password. Neither is a way to sign in on its own.
+In order of preference:
+
+1. **A recovery code** at sign-in, for a lost phone.
+2. **Another administrator** turns the account's two-factor sign-in off, or
+   sets a new password, in **Settings → Users**.
+3. **`ADMIN_PASSWORD_RESET`** on a Docker or NAS install: see
+   [Configuration → Account fallback](configuration.md#account-fallback). It
+   sets a new password, turns two-factor sign-in off and lifts a pending
+   password change for that one account.
+4. **The desktop app:** **Recover an account…** in the **Server** menu or the
+   tray menu opens Settings with a section that asks for the account name and a
+   new password. The app restarts its own server once to apply it, and does
+   what `ADMIN_PASSWORD_RESET` does. It only acts on the app's own server, never
+   on a remote one.
+
+If administrators must use two-factor sign-in, a recovered administrator sets
+it up again right after signing in; that works in restricted mode too.
+`ADMIN_USERNAME` with `ADMIN_PASSWORD` only seeds the first administrator of an
+install that has never had one; neither variable is a way to sign in.
 
 ## Upgrading from one account
 

@@ -2580,7 +2580,6 @@ export const fr: Catalog = {
   "twoFactor.codesLeft": { one: "Il reste {count} code de secours", other: "Il reste {count} codes de secours" },
   "twoFactor.newCodes": "Nouveaux codes de secours",
   "twoFactor.requiredHint": "Les administrateurs de ce serveur doivent la garder activée.",
-  "twoFactor.childHint": "Les comptes enfants n’utilisent pas la connexion en deux étapes.",
   "twoFactor.setupTitle": "Activer la connexion en deux étapes",
   "twoFactor.setupPassword": "Confirmez avec votre mot de passe actuel.",
   "twoFactor.scan": "Scannez le code QR avec une application d’authentification ou saisissez la clé à la main.",

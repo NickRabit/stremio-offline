@@ -2643,7 +2643,6 @@ export const en = {
   "twoFactor.codesLeft": { one: "{count} recovery code left", other: "{count} recovery codes left" },
   "twoFactor.newCodes": "New recovery codes",
   "twoFactor.requiredHint": "Administrators on this server must keep it on.",
-  "twoFactor.childHint": "Child accounts do not use two-factor sign-in.",
   "twoFactor.setupTitle": "Turn on two-factor sign-in",
   "twoFactor.setupPassword": "Confirm with your current password.",
   "twoFactor.scan": "Scan the QR code with an authenticator app, or enter the key by hand.",

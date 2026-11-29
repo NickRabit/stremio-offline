@@ -2597,7 +2597,6 @@ export const ru: Catalog = {
   "twoFactor.codesLeft": { one: "Остался {count} резервный код", few: "Осталось {count} резервных кода", many: "Осталось {count} резервных кодов", other: "Осталось {count} резервного кода" },
   "twoFactor.newCodes": "Новые резервные коды",
   "twoFactor.requiredHint": "Администраторы на этом сервере должны держать его включённым.",
-  "twoFactor.childHint": "Детские учётные записи не используют двухфакторный вход.",
   "twoFactor.setupTitle": "Включить двухфакторный вход",
   "twoFactor.setupPassword": "Подтвердите текущим паролем.",
   "twoFactor.scan": "Отсканируйте QR-код приложением-аутентификатором или введите ключ вручную.",

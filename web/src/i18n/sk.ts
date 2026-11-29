@@ -2594,7 +2594,6 @@ export const sk: Catalog = {
   "twoFactor.codesLeft": { one: "Zostáva {count} záchranný kód", few: "Zostávajú {count} záchranné kódy", other: "Zostáva {count} záchranných kódov" },
   "twoFactor.newCodes": "Nové záchranné kódy",
   "twoFactor.requiredHint": "Správcovia na tomto serveri ho musia mať zapnuté.",
-  "twoFactor.childHint": "Detské účty dvojfázové prihlásenie nepoužívajú.",
   "twoFactor.setupTitle": "Zapnúť dvojfázové prihlásenie",
   "twoFactor.setupPassword": "Potvrďte aktuálnym heslom.",
   "twoFactor.scan": "Naskenujte QR kód overovacou aplikáciou alebo zadajte kľúč ručne.",

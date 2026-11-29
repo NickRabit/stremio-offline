@@ -2650,7 +2650,6 @@ export const cs: Catalog = {
   "twoFactor.codesLeft": { one: "Zbývá {count} záchranný kód", few: "Zbývají {count} záchranné kódy", other: "Zbývá {count} záchranných kódů" },
   "twoFactor.newCodes": "Nové záchranné kódy",
   "twoFactor.requiredHint": "Správci na tomto serveru ho musí mít zapnuté.",
-  "twoFactor.childHint": "Dětské účty dvoufázové přihlášení nepoužívají.",
   "twoFactor.setupTitle": "Zapnout dvoufázové přihlášení",
   "twoFactor.setupPassword": "Potvrďte současným heslem.",
   "twoFactor.scan": "Naskenujte QR kód ověřovací aplikací, nebo zadejte klíč ručně.",
