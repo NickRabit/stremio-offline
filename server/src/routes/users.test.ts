@@ -76,6 +76,7 @@ interface Harness {
   activeMedia: Set<ActiveTransfer>;
   deviceTickets: Map<string, DeviceDownloadTicket>;
   stoppedPlayback: string[];
+  stoppedUsers: string[];
   permissionChanges: number;
   /** How many writes are waiting for `releaseWrites`, so a test can interleave two of them. */
   pendingWrites(): number;
@@ -156,6 +157,7 @@ const mount = async (options: {
   const deviceTickets = new Map<string, DeviceDownloadTicket>();
   const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string }>();
   const stoppedPlayback: string[] = [];
+  const stoppedUsers: string[] = [];
   const revocations = new Revocations({
     source: {
       users: () => store.users(),
@@ -198,6 +200,7 @@ const mount = async (options: {
   const currentUser = (req: express.Request): UserRecord | undefined => {
     const session = currentSession(req);
     if (session) return findUserById(store.users(), session.userId);
+    if (parseCookies(req.headers.cookie)[SESSION_COOKIE] !== undefined) return undefined;
     return findUserById(store.users(), req.header("x-user") ?? ADA);
   };
   const ctx: RouteContext = {
@@ -207,7 +210,10 @@ const mount = async (options: {
     currentUser,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,
-    stopUserSessions: (userId) => revocations.stopUserSessions(userId),
+    stopUserSessions: (userId) => {
+      stoppedUsers.push(userId);
+      return revocations.stopUserSessions(userId);
+    },
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
   };
@@ -248,7 +254,7 @@ const mount = async (options: {
     dir,
     store,
     jobs: () => (real ? real.list() : jobs),
-    paused, removed, resources, activeMedia, deviceTickets, stoppedPlayback,
+    paused, removed, resources, activeMedia, deviceTickets, stoppedPlayback, stoppedUsers,
     get permissionChanges() { return permissionChanges; },
     pendingWrites: () => held.length,
     holdWrites: () => { holding = true; },
@@ -622,6 +628,29 @@ test("PATCH /api/users/:id refuses unlock none for an administrator", async (t) 
   assert.equal(findUserById(harness.store.users(), ADA)?.unlock, undefined);
 });
 
+test("PATCH /api/users/:id refuses unlock none on an account with a factor", async (t) => {
+  const factorUser = {
+    ...bob,
+    twoFactor: {
+      secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: 1,
+      recovery: ["a".repeat(64)],
+    },
+  };
+  const harness = await mount({ users: [admin, factorUser, carol] });
+  t.after(harness.close);
+
+  const refused = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { unlock: "none" } });
+  assert.equal(refused.status, 400);
+  assert.equal(await keyOf(refused), "err.unlockNeedsSecret");
+  assert.equal(findUserById(harness.store.users(), BOB)?.unlock, undefined);
+
+  const open = await api(harness.base, `/api/users/${CAROL}`, { method: "PATCH", body: { unlock: "none" } });
+  assert.equal(open.status, 200);
+  assert.equal((await open.json() as { unlock: string }).unlock, "none");
+});
+
 test("promotion repairs unlock none in the same write", async (t) => {
   const harness = await mount({ users: [admin, { ...bob, unlock: "none" }] });
   t.after(harness.close);
@@ -956,6 +985,58 @@ test("an administrator setting a password sweeps that account and leaves their o
   assert.equal(await verifyPassword("brand-new", record.passwordHash), true);
   assert.throws(() => harness.resources.get(theirs, "sid-bob", "media"), "the target's own resources go");
   assert.equal(harness.resources.get(mine, "sid-ada", "media").id, mine, "the administrator's session is untouched");
+});
+
+test("an administrator turns off another account's two-factor sign-in", async (t) => {
+  const factorUser = {
+    ...bob,
+    twoFactor: {
+      secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: 1,
+      recovery: ["a".repeat(64)],
+    },
+  };
+  const harness = await mount({ users: [admin, factorUser] });
+  t.after(harness.close);
+  const oldCookie = createSession("secret-" + BOB, BOB, Date.now() + 60_000, "sid-two-factor");
+
+  const response = await api(harness.base, `/api/users/${BOB}/two-factor`, { method: "DELETE" });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json() as { twoFactor: boolean }).twoFactor, false);
+  const updated = findUserById(harness.store.users(), BOB)!;
+  assert.equal(updated.twoFactor, undefined);
+  assert.notEqual(updated.secret, "secret-" + BOB);
+  assert.deepEqual(updated.revoked, {});
+  assert.deepEqual(harness.stoppedUsers, [BOB]);
+
+  const old = await api(harness.base, "/api/auth/me", { cookie: oldCookie });
+  assert.equal(old.status, 401, "the target's old session still worked");
+});
+
+test("administrator two-factor removal refuses self, an account without it, and non-admins", async (t) => {
+  const factorUser = {
+    ...bob,
+    twoFactor: {
+      secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: 1,
+      recovery: ["a".repeat(64)],
+    },
+  };
+  const harness = await mount({ users: [admin, factorUser, carol] });
+  t.after(harness.close);
+
+  const self = await api(harness.base, `/api/users/${ADA}/two-factor`, { method: "DELETE" });
+  assert.equal(self.status, 409);
+  assert.equal(await keyOf(self), "err.invalidRequest");
+  const absent = await api(harness.base, `/api/users/${CAROL}/two-factor`, { method: "DELETE" });
+  assert.equal(absent.status, 409);
+  assert.equal(await keyOf(absent), "err.twoFactorOff");
+  const denied = await api(harness.base, `/api/users/${BOB}/two-factor`, { method: "DELETE", user: BOB });
+  assert.equal(denied.status, 403);
+  assert.equal(await keyOf(denied), "err.notAllowed");
+  assert.deepEqual(harness.stoppedUsers, []);
 });
 
 test("DELETE /api/users/:id sweeps the grant lists, the data and the unfinished work", async (t) => {

@@ -660,7 +660,7 @@ const ADMIN_ONLY = new Set([
   "GET /admin/source-profiles", "POST /admin/source-profiles", "PATCH /admin/source-profiles/:id",
   "DELETE /admin/source-profiles/:id", "POST /admin/source-profiles/:id/duplicate",
   "GET /users", "POST /users", "PATCH /users/:id", "DELETE /users/:id", "PATCH /users/:id/password",
-  "PATCH /users/:id/pin",
+  "PATCH /users/:id/pin", "DELETE /users/:id/two-factor",
   "GET /users/two-factor-requirement", "PUT /users/two-factor-requirement",
   "PATCH /users/:id/avatar",
   "PUT /users/:id/avatar/image",

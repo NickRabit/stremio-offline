@@ -623,7 +623,7 @@ test("a state from before the accounts shape migrates and the owner finds their 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("the operator's password reset fires once and is inert on the next boot", async () => {
+test("the operator's password reset reports all three outcomes and removes a factor", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-"));
   try {
     const file = path.join(directory, "state.json");
@@ -634,31 +634,94 @@ test("the operator's password reset fires once and is inert on the next boot", a
     const first = new Store(directory); await first.load();
     const id = first.users()[0]!.id;
     const hashBefore = first.users()[0]!.passwordHash;
+    await first.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === id ? {
+        ...user,
+        mustChangePassword: true,
+        twoFactor: {
+          secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+          enabledAt: "2026-01-01T00:00:00.000Z",
+          lastStep: 1,
+          recovery: ["a".repeat(64)],
+        },
+      } : user);
+    });
 
     const applied = await first.resetPasswordFromEnv("Ondra", "nove-heslo");
-    assert.equal(applied?.id, id, "the reset answers the account it changed, which is what the boot logs");
-    assert.ok(await verifyPassword("nove-heslo", first.users()[0]!.passwordHash));
-    const rotated = first.users()[0]!.secret;
+    assert.equal(applied.outcome, "reset");
+    if (applied.outcome !== "reset") return;
+    assert.equal(applied.user.id, id, "the reset answers the account as it was before the change");
+    assert.equal(applied.hadTwoFactor, true);
+    const reset = first.users()[0]!;
+    assert.ok(await verifyPassword("nove-heslo", reset.passwordHash));
+    assert.equal(reset.twoFactor, undefined);
+    assert.equal(reset.mustChangePassword, false);
+    assert.deepEqual(reset.revoked, {});
+    const rotated = reset.secret;
     assert.notEqual(rotated, "tajemstvi", "the secret is rotated, so every session signed before it stops working");
     assert.deepEqual(first.envReset()?.userId, id);
-    assert.notEqual(first.users()[0]!.passwordHash, hashBefore);
+    assert.notEqual(reset.passwordHash, hashBefore);
 
-    // The next boot reads the same variable and the same state: what it acted on is written
-    // down, so nothing happens and the boot has nothing to log.
     const second = new Store(directory); await second.load();
-    assert.equal(await second.resetPasswordFromEnv("Ondra", "nove-heslo"), undefined);
+    const repeated = await second.resetPasswordFromEnv("Ondra", "nove-heslo");
+    assert.equal(repeated.outcome, "already-applied");
+    if (repeated.outcome === "already-applied") assert.equal(repeated.user.id, id);
     assert.equal(second.users()[0]!.passwordHash, first.users()[0]!.passwordHash);
     assert.equal(second.users()[0]!.secret, rotated);
 
-    // A different value is a new reset.
     const third = new Store(directory); await third.load();
-    assert.equal((await third.resetPasswordFromEnv("Ondra", "jine-heslo"))?.id, id);
+    const changed = await third.resetPasswordFromEnv("Ondra", "jine-heslo");
+    assert.equal(changed.outcome, "reset");
+    if (changed.outcome === "reset") {
+      assert.equal(changed.user.id, id);
+      assert.equal(changed.hadTwoFactor, false);
+    }
     assert.ok(await verifyPassword("jine-heslo", third.users()[0]!.passwordHash));
 
-    // A name nobody has resets nothing, however the variable is set.
     const fourth = new Store(directory); await fourth.load();
-    assert.equal(await fourth.resetPasswordFromEnv("nikdo", "dalsi-heslo"), undefined);
+    assert.deepEqual(await fourth.resetPasswordFromEnv("nikdo", "dalsi-heslo"), { outcome: "unknown-account" });
+    assert.deepEqual(await fourth.resetPasswordFromEnv(undefined, "dalsi-heslo"), { outcome: "unknown-account" });
     assert.equal(fourth.users()[0]!.passwordHash, third.users()[0]!.passwordHash);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("a forced operator reset reuses the applied value without changing the ledger", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-"));
+  try {
+    const file = path.join(directory, "state.json");
+    await writeFile(file, JSON.stringify({
+      ...beforeAccounts(),
+      settings: { concurrentDownloads: 1 },
+    }));
+    const first = new Store(directory); await first.load();
+    const id = first.users()[0]!.id;
+    assert.equal((await first.resetPasswordFromEnv("Ondra", "old-reset")).outcome, "reset");
+    const ledger = JSON.stringify(first.envReset());
+
+    await first.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === id ? {
+        ...user,
+        mustChangePassword: true,
+        twoFactor: {
+          secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+          enabledAt: "2026-01-01T00:00:00.000Z",
+          lastStep: 1,
+          recovery: ["a".repeat(64)],
+        },
+      } : user);
+    });
+
+    const forced = await first.resetPasswordFromEnv("Ondra", "old-reset", { force: true });
+    assert.equal(forced.outcome, "reset");
+    if (forced.outcome !== "reset") return;
+    assert.equal(forced.hadTwoFactor, true);
+    assert.equal(first.users()[0]!.twoFactor, undefined);
+    assert.equal(first.users()[0]!.mustChangePassword, false);
+    assert.equal(JSON.stringify(first.envReset()), ledger);
+
+    const second = new Store(directory); await second.load();
+    assert.equal((await second.resetPasswordFromEnv("Ondra", "old-reset")).outcome, "already-applied");
+    assert.equal(JSON.stringify(second.envReset()), ledger);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

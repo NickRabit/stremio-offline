@@ -282,3 +282,52 @@ test("the password gate comes first when an administrator owes both changes", as
   assert.equal(users.status, 403);
   assert.equal(await keyOf(users), "err.twoFactorSetupRequired");
 });
+
+test("an operator reset lets the only required administrator recover through setup in restricted mode", async (t) => {
+  await withRestrictedMode(true, async () => {
+    const harness = await mount({
+      requireAdminTwoFactor: true,
+      mustChangePassword: true,
+      factor: true,
+    });
+    t.after(harness.close);
+    const reset = await harness.store.resetPasswordFromEnv("owner", "recovered-secret");
+    assert.equal(reset.outcome, "reset");
+    if (reset.outcome === "reset") assert.equal(reset.hadTwoFactor, true);
+
+    const login = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "recovered-secret" },
+      ip: "10.74.0.1",
+    });
+    assert.equal(login.status, 200);
+    const loginBody = await login.json() as {
+      mustChangePassword?: boolean;
+      twoFactorSetupRequired?: boolean;
+    };
+    assert.equal(loginBody.mustChangePassword, false);
+    assert.equal(loginBody.twoFactorSetupRequired, true);
+    const cookie = cookieOf(login);
+
+    const gated = await api(harness.base, "/api/users", { cookie });
+    assert.equal(gated.status, 403);
+    assert.equal(await keyOf(gated), "err.twoFactorSetupRequired");
+
+    const setup = await api(harness.base, "/api/auth/two-factor/setup", {
+      method: "POST",
+      cookie,
+      body: { currentPassword: "recovered-secret" },
+    });
+    assert.equal(setup.status, 200);
+    const { secret } = await setup.json() as { secret: string };
+    const enabled = await api(harness.base, "/api/auth/two-factor/enable", {
+      method: "POST",
+      cookie,
+      body: { code: totpAt(secret, totpCounter(Date.now())) },
+    });
+    assert.equal(enabled.status, 200);
+
+    const users = await api(harness.base, "/api/users", { cookie: cookieOf(enabled) });
+    assert.equal(users.status, 200);
+  });
+});

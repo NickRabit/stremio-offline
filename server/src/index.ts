@@ -79,6 +79,7 @@ import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, messageKeyOf } from "./errors.js";
+import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
 import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
@@ -267,13 +268,7 @@ if (preAccountsAccount) {
 const adopted = await store.adoptEnvCredentials(envCredentials());
 reportProgress();
 if (adopted) log("WARN", "An administrator was created from the environment credentials, they can now be removed", { username: adopted.username });
-// The operator's recovery. The store answers against the value it acted on last, so a
-// variable left in the container configuration does nothing on the next boot.
-const resetValue = process.env.ADMIN_PASSWORD_RESET;
-if (resetValue) {
-  const reset = await store.resetPasswordFromEnv(process.env.ADMIN_USERNAME, resetValue);
-  if (reset) log("WARN", "The account password was reset from the environment", { username: reset.username });
-}
+await applyEnvPasswordReset({ store, env: process.env, log, parentPort: utilityParentPort() });
 // A level chosen in the interface outlives the container it was chosen in.
 const savedLevel = parseLevel(store.settings().logLevel);
 if (savedLevel) setLevel(savedLevel);

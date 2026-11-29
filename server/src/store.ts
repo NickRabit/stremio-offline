@@ -31,6 +31,11 @@ import type { DownloadWindow } from "./api-types.js";
  *  without a version predates both and is migrated on the way in. */
 export const SCHEMA_VERSION = 3;
 
+export type EnvResetOutcome =
+  | { outcome: "reset"; user: UserRecord; hadTwoFactor: boolean }
+  | { outcome: "unknown-account" }
+  | { outcome: "already-applied"; user: UserRecord };
+
 const PERSONAL_MARKER = "domain.personal";
 const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchlist", "remoteMedia"] as const;
 const PERSONAL_DOMAINS = [...PERSONAL_MAP_DOMAINS, "favorites"] as const;
@@ -362,8 +367,35 @@ export class Store {
   users() { return this.state.users ?? []; }
   envReset() { return this.state.envReset; }
   /** The operator's password reset, applied only when the environment names a user and the
-   *  value differs from the one this state acted on last. Answers the account it reset, so
-   *  a boot that has nothing to do stays quiet. */
+   *  value differs from the one this state acted on last, unless a manual recovery forces it. */
+  async resetPasswordFromEnv(
+    username: string | undefined,
+    password: string,
+    options?: { force?: boolean },
+  ): Promise<EnvResetOutcome> {
+    const target = findUser(this.users(), username ?? "");
+    if (!target) return { outcome: "unknown-account" };
+    if (!options?.force && !await envResetPending(this.envReset(), target.id, password)) {
+      return { outcome: "already-applied", user: target };
+    }
+    const passwordHash = await hashPassword(password);
+    await this.update((state) => {
+      state.users = (state.users ?? []).map((user) => {
+        if (user.id !== target.id) return user;
+        const { twoFactor: _removed, ...rest } = user;
+        return {
+          ...rest,
+          passwordHash,
+          secret: randomBytes(32).toString("hex"),
+          mustChangePassword: false,
+          revoked: {},
+        };
+      });
+      if (!options?.force) state.envReset = envResetApplied(target.id, passwordHash);
+    });
+    return { outcome: "reset", user: target, hadTwoFactor: Boolean(target.twoFactor) };
+  }
+
   /** An install configured only with `ADMIN_USERNAME` / `ADMIN_PASSWORD` never created a
    *  stored account, so after accounts there is nobody for a session to name and nobody to
    *  own a row. It is a working install and must not be sent to the setup screen, so the
@@ -393,18 +425,6 @@ export class Store {
       state.schemaVersion = 3;
     });
     return record;
-  }
-  async resetPasswordFromEnv(username: string | undefined, password: string): Promise<UserRecord | undefined> {
-    const target = findUser(this.users(), username ?? "");
-    if (!target || !await envResetPending(this.envReset(), target.id, password)) return undefined;
-    const passwordHash = await hashPassword(password);
-    await this.update((state) => {
-      state.users = (state.users ?? []).map((user) => user.id === target.id
-        ? { ...user, passwordHash, secret: randomBytes(32).toString("hex") }
-        : user);
-      state.envReset = envResetApplied(target.id, passwordHash);
-    });
-    return target;
   }
   defaultsInstalled() { return this.state.defaultsInstalled; }
   addonsRefreshedAt() { return this.state.addonsRefreshedAt; }
