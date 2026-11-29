@@ -7,6 +7,7 @@ import { t, useI18n } from "./i18n";
 import { SearchTile } from "./SearchEverywhere";
 import { Heading, hideBroken } from "./settings-ui";
 import { uiScale } from "./ui-scale";
+import { useUnsavedDraft } from "./unsaved-drafts";
 import type { PersonFilmography, PersonTitle, TileShape } from "./types";
 
 const PAGE = 40;
@@ -56,6 +57,7 @@ export function PersonView({ person, language, shape, initialScroll, fromTitle, 
   const [query, setQuery] = useState(person.name);
   const [kind, setKind] = useState<KindFilter>("all");
   const openingAbort = useRef<AbortController | null>(null);
+  useUnsavedDraft(query.trim() !== "" && query.trim() !== person.name.trim());
 
   useEffect(() => {
     const controller = new AbortController();

@@ -7,6 +7,7 @@ import { LOCALES, LOCALE_NAMES, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
+import { useUnsavedDraft } from "./unsaved-drafts";
 
 export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (session: Session) => void }) {
   const { t, locale, setLocale } = useI18n();
@@ -16,6 +17,7 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useUnsavedDraft(username !== "" || password !== "" || repeat !== "");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -82,6 +84,7 @@ export function PasswordChangeRequired({ session, onSession }: {
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useUnsavedDraft(currentPassword !== "" || newPassword !== "" || repeat !== "");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -134,6 +137,11 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [newPin, setNewPin] = useState("");
   const [pinBusy, setPinBusy] = useState(false);
   const [avatarPicker, setAvatarPicker] = useState(false);
+  useUnsavedDraft(username.trim() !== session.username
+    || currentPassword !== ""
+    || newPassword !== ""
+    || pinPassword !== ""
+    || newPin !== "");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

@@ -87,6 +87,9 @@ import { loadTitleGallery, useCatalogueStills, type CatalogueRef } from "./title
 import { lazyScreen, LazyScreenBoundary } from "./lazy-screen";
 import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
+import { checkServerVersion, reloadForUpdate, takeUpdateResume, updatePending } from "./app-update";
+import { hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
+import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
 import { RemoteRootsPlaceholder } from "./RemoteRootsPlaceholder";
@@ -167,6 +170,19 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
 export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "downloads" | "stats" | "addons" | "settings";
+const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "downloads", "stats", "addons", "settings"];
+const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
+let firstRenderResume: ReturnType<typeof takeUpdateResume> | undefined;
+let firstRenderResumeRead = false;
+const takeFirstRenderResume = () => {
+  if (!firstRenderResumeRead) {
+    firstRenderResume = takeUpdateResume();
+    firstRenderResumeRead = true;
+    // StrictMode calls the lazy initializer twice in the same render.
+    queueMicrotask(() => { firstRenderResumeRead = false; firstRenderResume = undefined; });
+  }
+  return firstRenderResume!;
+};
 type PersonLayer = { id: number; name: string; fromTitle?: string; backLabel?: string };
 type CatalogueDetailState = CatalogueDetailTarget & {
   initialSources?: Stream[];
@@ -212,6 +228,9 @@ const orderedVideos = (videos: Video[]) => videos.map((video, index) => ({ video
 export function App() {
   useUiScale();
   const { t } = useI18n();
+  const updateResumeRef = useRef<ReturnType<typeof takeUpdateResume> | null>(null);
+  if (updateResumeRef.current === null) updateResumeRef.current = takeFirstRenderResume();
+  const updateResume = updateResumeRef.current;
   const [view, setViewState] = useState<View>(() => rememberedStartView()); const [addons, setAddons] = useState<Addon[]>([]); const [catalogs, setCatalogs] = useState<BrowseCatalog[]>([]);
   const firstView = useRef<View>(view);
   const initialViewResolved = useRef(false);
@@ -234,6 +253,11 @@ export function App() {
     }
     const handle = setTimeout(prefetch, 1500);
     return () => clearTimeout(handle);
+  }, []);
+  useEffect(() => {
+    const onPreloadError = () => { void checkServerVersion(); };
+    window.addEventListener("vite:preloadError", onPreloadError);
+    return () => window.removeEventListener("vite:preloadError", onPreloadError);
   }, []);
   // Until the first answer, an empty list means "not read yet", not "no addon installed".
   const [catalogsKnown, setCatalogsKnown] = useState(false);
@@ -365,6 +389,8 @@ export function App() {
   const [languages, setLanguages] = useState<Array<{ code: string; name: string }>>([]);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
   useLayoutEffect(() => {
@@ -374,6 +400,8 @@ export function App() {
   const [switcherTarget, setSwitcherTarget] = useState<string | undefined>();
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
   const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null);
+  const buildInfoRef = useRef(buildInfo);
+  buildInfoRef.current = buildInfo;
   const [internet, setInternet] = useState<{ status: "online" | "offline"; offlineSince?: string }>({ status: "online" });
   const restricted = buildInfo?.restricted === true;
   const child = session?.child === true;
@@ -926,6 +954,7 @@ export function App() {
   const [streamAddon, setStreamAddon] = useState(""); const [streamLanguage, setStreamLanguage] = useState(""); const [streamSort, setStreamSort] = useState<StreamOrder>("recommended");
   useEffect(() => { setStreamSort(defaultStreamSort); }, [defaultStreamSort]);
   const [submittedQuery, setSubmittedQuery] = useState(""); const [searchScopeValue, setSearchScopeValue] = useState(""); const [searchable, setSearchable] = useState<SearchableCatalog[]>([]); const [typeFilter, setTypeFilter] = useState(""); const [genre, setGenre] = useState(""); const [sort, setSort] = useState("default"); const [searchSort, setSearchSort] = useState("default");
+  useUnsavedDraft(search.trim() !== "" && search.trim() !== submittedQuery.trim());
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
   const [searchPromptCatalog, setSearchPromptCatalog] = useState("");
   const catalogSearchInput = useRef<HTMLInputElement>(null);
@@ -1042,6 +1071,13 @@ export function App() {
     } catch (error) { fail(error); }
   };
   const notify = (text: string) => { setMessage(text); setTimeout(() => setMessage(""), 3200); };
+  const updateNoticeHandled = useRef(false);
+  useEffect(() => {
+    if (updateNoticeHandled.current || updateResume.expected === undefined) return;
+    updateNoticeHandled.current = true;
+    if (updateResume.expected === __APP_VERSION__) notify(t("app.updated", { version: __APP_VERSION__ }));
+    else report("WARN", "Update reload landed on the old build", { running: __APP_VERSION__, expected: updateResume.expected });
+  }, []);
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
   useEffect(() => { if (pairLink) clearPairLink(); }, []);
   const ready = Boolean(session);
@@ -1357,6 +1393,21 @@ export function App() {
     setRemoteTarget(null);
     setLibraryReset((value) => value + 1);
   };
+  const reloadSafe = (target: View, ticket: number, account: string | undefined) => {
+    const currentSession = sessionRef.current;
+    return ticket === openViewTicket.current
+      && typeof account === "string"
+      && account === currentSession?.username
+      && viewAllowed(target, {
+        role: currentSession?.role,
+        child: currentSession?.child === true,
+        childCatalogue: currentSession?.child === true && currentSession.catalogue === true,
+        restricted: buildInfoRef.current ? buildInfoRef.current.restricted === true : undefined,
+      })
+      && !playerOpenRef.current
+      && !document.querySelector("dialog[open], [role=dialog], [aria-modal=true]")
+      && !hasUnsavedDrafts();
+  };
   /** Clicking the section we are already in resets it; otherwise the last filters
    * and the page position are restored. */
   const openViewNow = (target: View) => {
@@ -1411,6 +1462,30 @@ export function App() {
       return;
     }
     openViewNow(target);
+  };
+  const requestView = (target: View) => {
+    const ticket = ++openViewTicket.current;
+    const account = sessionRef.current?.username;
+    const mayReload = target !== view;
+    if (mayReload && updatePending() && account && reloadSafe(target, ticket, account)
+      && reloadForUpdate({ view: target, account })) return;
+
+    const lazyTarget = target === "settings" ? SettingsPage : target === "stats" ? StatsPanel : target === "library" ? RemoteLibraryBrowser : null;
+    if (!lazyTarget || lazyTarget.ready()) {
+      if (ticket === openViewTicket.current) openViewNow(target);
+      return;
+    }
+
+    navigated.current = true;
+    void lazyTarget.load().then(() => {
+      if (ticket === openViewTicket.current) openViewNow(target);
+    }).catch(async () => {
+      if (!updatePending()) await checkServerVersion();
+      if (ticket !== openViewTicket.current) return;
+      if (mayReload && account && updatePending() && reloadSafe(target, ticket, account)
+        && reloadForUpdate({ view: target, account })) return;
+      openViewNow(target);
+    });
   };
   const toggleSidebar = () => setSidebarCollapsed((current) => {
     const next = !current;
@@ -1675,7 +1750,21 @@ export function App() {
       if (!saves.counts(seq)) return;
       // The chosen page is opened once, and only while nobody has gone anywhere yet.
       if (!navigated.current && !selected && !playerOpen) {
-        if (child) {
+        const resumeView = isView(updateResume.view) ? updateResume.view : undefined;
+        const canResume = resumeView
+          && updateResume.account === session?.username
+          && viewAllowed(resumeView, {
+            role: session?.role,
+            child,
+            childCatalogue,
+            restricted: resolvedBuild ? resolvedBuild.restricted === true : undefined,
+          });
+        if (canResume) {
+          startupViewTransition.current = true;
+          startupPersonalRefresh.current = true;
+          if (resumeView === "catalog") setView("catalog");
+          else openView(resumeView);
+        } else if (child) {
           if (viewRef.current !== "home") setView("home");
         } else {
           const target = resolveStartView(next.startView, { restricted: resolvedBuild?.restricted === true, navigated: navigated.current, hasCatalogs }) ?? "catalog";
@@ -3070,11 +3159,11 @@ export function App() {
   };
   const homeShowAll = (target: ShowAllTarget) => {
     navigated.current = true;
-    if (target === "downloads") openView("downloads");
-    else if (target === "following") openView("following");
-    else if (target === "resume") openView("resume");
-    else if (target === "library") openView("library");
-    else if (target === "favorites") openView("favorites");
+    if (target === "downloads") requestView("downloads");
+    else if (target === "following") requestView("following");
+    else if (target === "resume") requestView("resume");
+    else if (target === "library") requestView("library");
+    else if (target === "favorites") requestView("favorites");
     else if (target === "confirm") setSuggestionsOpen(true);
   };
   /** Opens a remote card's item in the Library's native browser. */
@@ -3731,12 +3820,12 @@ export function App() {
   // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
   const personCoversNav = personLayer !== null;
   const moreItems: MoreItem[] = [
-    { key: "favorites", icon: <Star/>, label: t("nav.favorites"), active: !personCoversNav && view === "favorites", onSelect: () => openView("favorites") },
-    { key: "resume", icon: <History/>, label: t("nav.resume"), active: !personCoversNav && view === "resume", onSelect: () => openView("resume") },
-    { key: "following", icon: <BellRing/>, label: t("nav.following"), badge: followingBadge, active: !personCoversNav && view === "following", onSelect: () => openView("following") },
-    { key: "addons", icon: <PackagePlus/>, label: t("nav.addons"), active: !personCoversNav && view === "addons", onSelect: () => openView("addons") },
-    { key: "settings", icon: <Settings/>, label: t("nav.settings"), active: !personCoversNav && view === "settings", onSelect: () => openView("settings") },
-    ...(session!.role === "admin" ? [{ key: "stats", icon: <BarChart3/>, label: t("nav.stats"), active: !personCoversNav && view === "stats", onSelect: () => openView("stats") }] : []),
+    { key: "favorites", icon: <Star/>, label: t("nav.favorites"), active: !personCoversNav && view === "favorites", onSelect: () => requestView("favorites") },
+    { key: "resume", icon: <History/>, label: t("nav.resume"), active: !personCoversNav && view === "resume", onSelect: () => requestView("resume") },
+    { key: "following", icon: <BellRing/>, label: t("nav.following"), badge: followingBadge, active: !personCoversNav && view === "following", onSelect: () => requestView("following") },
+    { key: "addons", icon: <PackagePlus/>, label: t("nav.addons"), active: !personCoversNav && view === "addons", onSelect: () => requestView("addons") },
+    { key: "settings", icon: <Settings/>, label: t("nav.settings"), active: !personCoversNav && view === "settings", onSelect: () => requestView("settings") },
+    ...(session!.role === "admin" ? [{ key: "stats", icon: <BarChart3/>, label: t("nav.stats"), active: !personCoversNav && view === "stats", onSelect: () => requestView("stats") }] : []),
   ];
   const moreActive = !personCoversNav && (view === "favorites" || view === "resume" || view === "following" || view === "addons" || view === "settings" || view === "stats");
 
@@ -3767,28 +3856,28 @@ export function App() {
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
         : <div className="online"><i/> {t("app.serverOnline")}</div>}
-      <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => openView("settings") })} onSignOut={() => void signOut()}/>
+      <AccountMenu session={session!} onSwitchTo={(id) => { setSwitcherTarget(id); setSwitcherOpen(true); }} {...(!restricted ? { onChangeAvatar: () => setAvatarPickerOpen(true) } : {})} {...(child ? {} : { onSettings: () => requestView("settings") })} onSignOut={() => void signOut()}/>
       </div></header>
     <aside className={`sidebar${child ? " sidebar-child" : ""}`}><nav>
       {child ? <>
-        <Nav icon={<HomeIcon/>} label={t("nav.home")} active={view === "home"} onClick={() => openView("home")}/>
-        {childCatalogue && <Nav icon={<Library/>} label={t("nav.catalog")} active={view === "catalog"} onClick={() => openView("catalog")}/>}
-        <Nav icon={<HardDrive/>} label={t("nav.library")} active={view === "library"} onClick={() => openView("library")}/>
+        <Nav icon={<HomeIcon/>} label={t("nav.home")} active={view === "home"} onClick={() => requestView("home")}/>
+        {childCatalogue && <Nav icon={<Library/>} label={t("nav.catalog")} active={view === "catalog"} onClick={() => requestView("catalog")}/>}
+        <Nav icon={<HardDrive/>} label={t("nav.library")} active={view === "library"} onClick={() => requestView("library")}/>
       </> : <>
       {/* Restricted accounts have no Home: the view needs the personal data they are not
           given, so the destination is not offered at all. */}
-      {!restricted && <Nav icon={<HomeIcon/>} label={t("nav.home")} active={!personCoversNav && view === "home"} onClick={() => openView("home")}/>}
-      <Nav icon={<Library/>} label={t("nav.catalog")} active={!personCoversNav && view === "catalog"} onClick={() => openView("catalog")}/>
-      <Nav icon={<HardDrive/>} label={t("nav.library")} active={!personCoversNav && view === "library"} onClick={() => openView("library")}/>
-      <Nav secondary icon={<Star/>} label={t("nav.favorites")} active={!personCoversNav && view === "favorites"} onClick={() => openView("favorites")}/>
-      <Nav secondary icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => openView("resume")}/>
-      <Nav secondary icon={<BellRing/>} label={t("nav.following")} active={!personCoversNav && view === "following"} badge={followingBadge} onClick={() => openView("following")}/>
-      <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length} onClick={() => openView("downloads")}/>
-      <Nav secondary icon={<PackagePlus/>} label={t("nav.addons")} active={!personCoversNav && view === "addons"} onClick={() => openView("addons")}/>
-      <Nav secondary icon={<Settings/>} label={t("nav.settings")} active={!personCoversNav && view === "settings"} onClick={() => openView("settings")}/>
+      {!restricted && <Nav icon={<HomeIcon/>} label={t("nav.home")} active={!personCoversNav && view === "home"} onClick={() => requestView("home")}/>}
+      <Nav icon={<Library/>} label={t("nav.catalog")} active={!personCoversNav && view === "catalog"} onClick={() => requestView("catalog")}/>
+      <Nav icon={<HardDrive/>} label={t("nav.library")} active={!personCoversNav && view === "library"} onClick={() => requestView("library")}/>
+      <Nav secondary icon={<Star/>} label={t("nav.favorites")} active={!personCoversNav && view === "favorites"} onClick={() => requestView("favorites")}/>
+      <Nav secondary icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => requestView("resume")}/>
+      <Nav secondary icon={<BellRing/>} label={t("nav.following")} active={!personCoversNav && view === "following"} badge={followingBadge} onClick={() => requestView("following")}/>
+      <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length} onClick={() => requestView("downloads")}/>
+      <Nav secondary icon={<PackagePlus/>} label={t("nav.addons")} active={!personCoversNav && view === "addons"} onClick={() => requestView("addons")}/>
+      <Nav secondary icon={<Settings/>} label={t("nav.settings")} active={!personCoversNav && view === "settings"} onClick={() => requestView("settings")}/>
       {/* `/api/stats` is administrator-only, so for anybody else this is a tab that loads an
           error. */}
-      {session!.role === "admin" && <Nav secondary icon={<BarChart3/>} label={t("nav.stats")} active={!personCoversNav && view === "stats"} onClick={() => openView("stats")}/>}
+      {session!.role === "admin" && <Nav secondary icon={<BarChart3/>} label={t("nav.stats")} active={!personCoversNav && view === "stats"} onClick={() => requestView("stats")}/>}
       <MoreMenu items={moreItems} badge={followingBadge} active={moreActive}/>
       </>}
     </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button><div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div></div></aside>
@@ -3883,7 +3972,7 @@ export function App() {
       {/* The library stays mounted under a catalogue detail opened from it: a remote title lives
           in the browser, and unmounting it would land Back on the list instead of that title. */}
       <ViewBoundary resetKey={view}>{() => (!catalogueDetail || view === "library") && <>
-      {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => openView("downloads")} onAction={homeAction} admin={admin}
+      {view === "home" && buildKnown && !restricted && <Home jobs={downloads} addons={addons} libraries={libraries} onShowDownloads={() => requestView("downloads")} onAction={homeAction} admin={admin}
         rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
         onShuffle={(row, shuffle) => home.refresh([row], { shuffle })} onVisible={home.reveal} onOpenCatalog={(row) => { const pick = parseHomeCatalogRowId(row); if (pick) resetCatalog(pick); }}
@@ -4062,7 +4151,7 @@ export function App() {
                   ? [...new Set((inspection?.audioTracks ?? []).map((track) => track.language).filter((language): language is string => Boolean(language)))] : []}/>
               {!sourceRows.length && sourcesPending && <div className="no-sources">{t("sources.asking")}</div>}
               {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{t("sources.none")}</div>}
-              {!child && Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && hiddenTorrents && !addonFilter && !streamLanguage && <div className="no-sources">{t("sources.onlyTorrentsBefore")} <button className="link-button" onClick={() => openView("settings")}>{t("nav.settings")}</button> {t("sources.onlyTorrentsAfter")}</div>}
+              {!child && Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && hiddenTorrents && !addonFilter && !streamLanguage && <div className="no-sources">{t("sources.onlyTorrentsBefore")} <button className="link-button" onClick={() => requestView("settings")}>{t("nav.settings")}</button> {t("sources.onlyTorrentsAfter")}</div>}
               {Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && !(hiddenTorrents && !addonFilter && !streamLanguage) && <div className="no-sources">{t("sources.noneMatchFilter", { count: offered.length })} <button className="link-button" onClick={() => { setStreamAddon(""); setStreamLanguage(""); }}>{t("sources.clearFilters")}</button></div>}
               {notices.map((notice) => <p className="notice" key={notice.sourceId}><b>{notice.addonName}</b> {noticeText(notice)}</p>)}
               {remoteDiscoveryError && <p className="notice" role="alert"><b>{t("mediaServer.remoteTitle")}</b> {remoteDiscoveryError} <button className="link-button" onClick={() => retryRemoteGroups()}>{t("home.retry")}</button></p>}

@@ -9,6 +9,7 @@ import { FilterTabs } from "./FilterTabs";
 import { t, useI18n } from "./i18n";
 import type { Addon, AddonDownloadSettings, LibraryView } from "./types";
 import { homeCatalogSelectionKey } from "../../server/src/home";
+import { useUnsavedDraft } from "./unsaved-drafts";
 
 const ROLES: Addon["role"][] = ["both", "catalog", "source"];
 
@@ -46,6 +47,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  useUnsavedDraft(url.trim() !== "");
   const editing = addons.find((addon) => addon.key === editingKey) ?? null;
   // An administrator sets the instance's order through `move`; everybody else sets their
   // own after filtering. Restricted mode shows the list read-only, whatever the role.
