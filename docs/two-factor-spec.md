@@ -188,7 +188,7 @@ Administrator routes:
 
 | Method and path | Answer |
 | --- | --- |
-| `DELETE /api/users/:id/two-factor` | 204; refused for the caller's own id. Audited as "Two-factor turned off by an administrator"; stops the target's sessions. |
+| `DELETE /api/users/:id/two-factor` | 200 with the updated account as `GET /api/users` shows it; refused for the caller's own id. Audited as "Two-factor turned off by an administrator"; stops the target's sessions. |
 | `GET /api/users/two-factor-requirement` | `{required}` |
 | `PUT /api/users/two-factor-requirement` `{required}` | Stores the instance setting `requireAdminTwoFactor`. Turning it on is refused with `err.twoFactorSelfFirst` unless the actor has the factor on. A dedicated route rather than a field of the big settings `PATCH`, and not part of the settings backup: restoring a backup must not change who can sign in. |
 
