@@ -93,8 +93,9 @@ test("an account turns two-factor sign-in on, signs in with both kinds of code a
     const enabledStep = stepNow();
     await dialog.locator('input[autocomplete="one-time-code"]').fill(totp(secret, enabledStep));
     await dialog.getByRole("button", { name: "Další" }).click();
+    // The codes arrive with the enable answer: wait for them rather than read the step before it.
+    await expect(dialog.locator(".two-factor-codes li")).toHaveCount(10);
     const codes = await dialog.locator(".two-factor-codes li").allInnerTexts();
-    expect(codes).toHaveLength(10);
     const done = dialog.getByRole("button", { name: "Hotovo" });
     await expect(done).toBeDisabled();
     await dialog.locator('input[type="checkbox"]').check();

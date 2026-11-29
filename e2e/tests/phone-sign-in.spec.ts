@@ -10,6 +10,10 @@ import { appUrl } from "../../playwright.config";
 // context, and each test makes its own accounts so that no other spec's session is touched.
 
 const SESSION = "stremio_offline_session";
+// The shared administrator's saved session: a phone that is already signed in costs no
+// password sign-in, and those are limited per address across the whole suite.
+const ADMIN_STATE = "e2e/.tmp/session.json";
+const ADMIN = "e2e-admin";
 const signedOut = { cookies: [], origins: [] };
 
 const base32 = (text: string) => {
@@ -173,11 +177,11 @@ test("behind a reverse-proxy prefix, a phone that needs 2FA approves the QR and 
   }
 });
 
-test("on localhost there is no QR: the code is approved from a signed-in phone's Settings", async ({ browser, request }) => {
+test("on localhost there is no QR: the code is approved from a signed-in phone's Settings", async ({ browser }) => {
   test.setTimeout(90_000);
-  const account = await createAccount(request, "phone-local");
   const requester = await browser.newContext({ storageState: signedOut });
-  const phone = await newPhone(browser);
+  const phoneContext = await browser.newContext({ storageState: ADMIN_STATE });
+  const phone = { context: phoneContext, page: await phoneContext.newPage() };
   try {
     const page = await requester.newPage();
     await page.goto(appUrl.replace("127.0.0.1", "localhost"));
@@ -186,23 +190,21 @@ test("on localhost there is no QR: the code is approved from a signed-in phone's
     await expect(panel.locator(".phone-sign-in-local")).toContainText("localhost");
 
     await phone.page.goto("/");
-    await signIn(phone.page, account);
     await expect(phone.page.locator("aside.sidebar nav")).toBeVisible();
     // Settings → Account → Pair a device, typing the code the way it is shown.
     await openPairDialog(phone.page);
     const dialog = phone.page.locator(".pair-device-card");
     await dialog.locator("input").fill(`${code.slice(0, 4)} ${code.slice(4)}`);
     await dialog.locator(".dialog-foot button.primary").click();
-    await expect(dialog.locator(".pair-facts")).toContainText(account.username);
+    await expect(dialog.locator(".pair-facts")).toContainText(ADMIN);
     await dialog.locator(".dialog-foot button.primary").click();
     await expect(dialog).toHaveCount(0);
 
     await expect(page.locator("aside.sidebar nav")).toBeVisible({ timeout: 15_000 });
-    expect(await whoAmI(page)).toMatchObject({ status: 200, body: { username: account.username } });
+    expect(await whoAmI(page)).toMatchObject({ status: 200, body: { username: ADMIN } });
   } finally {
     await requester.close().catch(() => undefined);
     await phone.context.close().catch(() => undefined);
-    await request.delete(`/api/users/${account.id}`).catch(() => undefined);
   }
 });
 
@@ -215,12 +217,10 @@ const openPairDialog = async (page: Page) => {
 
 test("a cancel while an approval is in flight leaves no session, and the next sign-in is the one that counts", async ({ browser, request }) => {
   test.setTimeout(90_000);
-  const first = await createAccount(request, "phone-race-a");
-  const second = await createAccount(request, "phone-race-b");
+  const second = await createAccount(request, "phone-race");
   const requester = await browser.newContext({ storageState: signedOut });
-  const phone = await browser.newContext({ storageState: signedOut, baseURL: appUrl });
+  const phone = { request };
   try {
-    expect((await phone.request.post("/api/auth/login", { data: { username: first.username, password: first.password, remember: true } })).ok()).toBe(true);
     const page = await requester.newPage();
 
     // Hold the browser's poll: the server answers it, the page does not see the answer until released.
@@ -269,20 +269,16 @@ test("a cancel while an approval is in flight leaves no session, and the next si
     expect(await sessionCookie(requester)).not.toBe(lateToken);
   } finally {
     await requester.close().catch(() => undefined);
-    await phone.close().catch(() => undefined);
-    await request.delete(`/api/users/${first.id}`).catch(() => undefined);
     await request.delete(`/api/users/${second.id}`).catch(() => undefined);
   }
 });
 
 test("a password sign-in in another tab is not replaced by a phone approval that comes later", async ({ browser, request }) => {
   test.setTimeout(90_000);
-  const phoneAccount = await createAccount(request, "phone-tab-a");
-  const passwordAccount = await createAccount(request, "phone-tab-b");
+  const passwordAccount = await createAccount(request, "phone-tab");
   const requester = await browser.newContext({ storageState: signedOut });
-  const phone = await browser.newContext({ storageState: signedOut, baseURL: appUrl });
+  const phone = { request };
   try {
-    expect((await phone.request.post("/api/auth/login", { data: { username: phoneAccount.username, password: phoneAccount.password, remember: true } })).ok()).toBe(true);
     const waiting = await requester.newPage();
     await waiting.goto("/");
     const { code } = await startPhoneSignIn(waiting);
@@ -303,19 +299,15 @@ test("a password sign-in in another tab is not replaced by a phone approval that
     expect(await sessionCookie(requester)).toBe(passwordCookie);
   } finally {
     await requester.close().catch(() => undefined);
-    await phone.close().catch(() => undefined);
-    await request.delete(`/api/users/${phoneAccount.id}`).catch(() => undefined);
     await request.delete(`/api/users/${passwordAccount.id}`).catch(() => undefined);
   }
 });
 
 test("expiry and denial end the request, and a fresh code still signs in", async ({ browser, request }) => {
   test.setTimeout(90_000);
-  const account = await createAccount(request, "phone-expiry");
   const requester = await browser.newContext({ storageState: signedOut });
-  const phone = await browser.newContext({ storageState: signedOut, baseURL: appUrl });
+  const phone = { request };
   try {
-    expect((await phone.request.post("/api/auth/login", { data: { username: account.username, password: account.password, remember: true } })).ok()).toBe(true);
     const page = await requester.newPage();
     await page.clock.install();
     await page.goto("/");
@@ -343,10 +335,8 @@ test("expiry and denial end the request, and a fresh code still signs in", async
     expect((await phone.request.post("/api/auth/pair/approve", { data: { code: fresh, nonce: approval.nonce }, headers })).status()).toBe(204);
     await page.clock.runFor(5_000);
     await expect(page.locator("aside.sidebar nav")).toBeVisible({ timeout: 15_000 });
-    expect(await whoAmI(page)).toMatchObject({ status: 200, body: { username: account.username } });
+    expect(await whoAmI(page)).toMatchObject({ status: 200, body: { username: ADMIN } });
   } finally {
     await requester.close().catch(() => undefined);
-    await phone.close().catch(() => undefined);
-    await request.delete(`/api/users/${account.id}`).catch(() => undefined);
   }
 });
