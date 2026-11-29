@@ -49,6 +49,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Two-factor sign-in | Codes from an authenticator app (TOTP) at sign-in, required for administrators and optional for everyone else, with one-time recovery codes. Matters most for an instance reachable from outside the home. Raised by the owner on 2026-11-29. See [Two-factor sign-in](#two-factor-sign-in). |
+| Proposed | Sign-in security: overview, bans and alerts | Failed sign-ins in an administrator's section of Statistics, automatic and manual bans of an address or range with unbanning, a temporary lock of an account under attack, and alerts through notifications. Needs the real client address behind a reverse proxy or Cloudflare Tunnel first. Raised by the owner on 2026-11-29. See [Sign-in security](#sign-in-security). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
@@ -690,6 +691,63 @@ authenticator app (TOTP, RFC 6238):
   this gives away nothing new. It must be offered only for the app's own local
   server, never for a remote one.
 
+### Sign-in security
+
+Raised by the owner on 2026-11-29, beside two-factor sign-in. What exists today
+(`LoginThrottle` in `server/src/auth.ts`, the login route in
+`server/src/routes/auth.ts`):
+
+- Every failed sign-in is logged as WARN `Failed sign-in` with the name typed
+  and the address; a refusal after repeated failures as `Sign-in refused after
+  repeated failures`; API calls without a valid session as `Request without a
+  valid session`; a wrong PIN or password at a profile switch as `Failed
+  profile switch` and `PIN locked`. The only place to read them in the app is
+  the log in **Settings → Diagnostics**. Statistics count traffic and activity
+  only, and **Settings → Users** shows only when an account last signed in.
+- Per address, five failures pass; after that each attempt waits 1, 2, 4 s and
+  so on up to 60 s. A success clears the count and fifteen quiet minutes forget
+  it. The count lives in memory, so a restart resets it. There is no longer ban
+  and no limit per account, and the television's pairing has only the general
+  request limit.
+- An unknown name, a wrong password and a disabled account get the same answer
+  in the same time, so guessing does not reveal which accounts exist. That must
+  stay.
+- The server sets no `trust proxy`. Behind a reverse proxy or Cloudflare Tunnel
+  every request carries the proxy's address: the log names the proxy, not the
+  attacker, and the throttle slows the whole household down at once.
+
+What to build, in this order:
+
+1. **The real client address.** A `TRUST_PROXY` setting (off by default) naming
+   the trusted proxy, so the server reads `X-Forwarded-For` or
+   `CF-Connecting-IP` only from it. Without this, a ban behind a proxy bans
+   everybody, so the rest waits for it.
+2. **An overview for administrators.** A *Sign-in security* section in
+   Statistics, administrators only: failed attempts in the chosen period; a
+   list of them with the time, the name typed, the address, the device, and
+   whether the name is a real account (shown only to an administrator, never in
+   the answer to the attempt); sign-ins from a new device or address; and the
+   addresses trying most often. Kept in SQLite with changed-row writes and a
+   bounded history.
+3. **Automatic bans.** Beside the short slowdown, a longer lock: for example
+   twenty failures in an hour from one address ban it for 24 hours, longer on
+   repeat. A second, gentler limit per account keeps one name from being tried
+   from many addresses; an account lock is temporary and shows in **Settings →
+   Users** with an unlock button. Bans are stored, so a restart does not lift
+   them.
+4. **Manual ban and unban.** *Ban* beside any address in the overview, an
+   address or a range (CIDR, such as `203.0.113.0/24`) added by hand, for good
+   or for 1 hour, 24 hours or 7 days, with a note of who banned it and why; a
+   list of bans with *Unban*. An allow-list of addresses that are never banned,
+   the home network by default. Safeguards: an administrator cannot ban the
+   address they are connected from; private addresses are slowed, never banned
+   automatically; and the
+   [`ADMIN_PASSWORD_RESET`](configuration.md#account-fallback) boot and the
+   desktop's **Recover an account** clear the bans and account locks, so nobody
+   is locked out for good.
+5. **Alerts.** Through [Notifications](#notifications): an automatic ban, a
+   burst of failures, or an administrator signing in from a new address.
+
 ### Considered and declined
 
 - Live TV and a programme guide (Stremio, Plex, Emby): a different product.
@@ -708,7 +766,7 @@ implements it too. Elsewhere a cheaper implementer with a clear task is enough.
 | Risk | Items | Why |
 | --- | --- | --- |
 | Strongest model throughout | Library bulk rename, guided library split, the system audit and refactoring, send to the television and watch together | Moving files on the NAS together with metadata, favourites and progress must survive a crash and never delete on uncertainty; real-time sync spans three clients. |
-| Strongest model for design and review | Trakt and Simkl, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor that must never lock the only administrator out. |
+| Strongest model for design and review | Trakt and Simkl, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in, sign-in security | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor or a ban that must never lock the only administrator out, and a client address that must not be taken from a header nobody vouches for. |
 | Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource |  Contained client or read-only server work with existing patterns to follow. |
 
 ## Engineering health
