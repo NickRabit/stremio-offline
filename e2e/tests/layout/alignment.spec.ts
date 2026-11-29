@@ -26,7 +26,7 @@ const edges = (page: Page) => page.evaluate(() => {
     tablet: document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false,
     searchTop: top(".searchbar"),
     detailTop: top(".detail-panel"),
-    controlMiddles: controls.map((c) => { const box = c.getBoundingClientRect(); return Math.round(box.top + box.height / 2); }),
+    controlMiddles: controls.filter((c) => !c.matches(".filter-note")).map((c) => { const box = c.getBoundingClientRect(); return Math.round(box.top + box.height / 2); }),
     search: right(".searchbar"),
     filters: right(".filterbar"),
     results: right(".result-panel"),

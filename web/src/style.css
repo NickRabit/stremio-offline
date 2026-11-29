@@ -2989,25 +2989,28 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.search-input input{height:44px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>button{flex:0 0 auto;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;justify-content:center;gap:0;font-size:0}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>button svg{width:18px;height:18px;margin:0}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-trigger-copy,:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-chevron{display:none}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-chevron{display:none}
+/* Hidden from sight only: the caption is the button's accessible name. */
+:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-trigger-copy{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-shared-mark,:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .picker-addon-logo{display:inline-flex}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .fold{margin-bottom:8px}
 
 /* Filters: one row; the catalogue button gives way first, sorting is an icon over its select. */
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filter-slot{height:auto}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar,:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.catalog-trigger),:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.results-filter){display:flex;flex-wrap:nowrap;align-items:center;gap:6px;margin:0 0 10px}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar,:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.catalog-trigger),:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.results-filter){display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0 0 10px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>*{grid-area:auto;margin-left:0}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch{flex:0 0 auto}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch button{padding:0 8px}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger{flex:1 1 auto;min-width:84px;max-width:none}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger{flex:1 1 0;min-width:84px;max-width:none}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.genre-trigger{flex:0 1 112px;min-width:76px}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.scope-badge{flex:1 1 auto;min-width:0}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.scope-badge{flex:1 1 0;min-width:0}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label{position:relative;flex:0 0 35px;width:35px;min-width:0}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label>span{display:none}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label select{width:35px;min-width:0;height:35px;padding:0!important;color:transparent;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23929eae' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h11M3 12h7M3 18h4M17 6v14m0 0-3-3m3 3 3-3'/%3E%3C/svg%3E")!important;background-position:center!important}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label select:focus{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff795c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h11M3 12h7M3 18h4M17 6v14m0 0-3-3m3 3 3-3'/%3E%3C/svg%3E")!important}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label select option{color:var(--text)}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.filter-note{display:none}
+/* Notes take a line of their own under the controls, which keep to one row. */
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.filter-note{display:block;flex:0 0 100%;order:9;margin:0}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.shape-toggle{flex:0 0 35px}
 
 /* Detail: a lower head, chips on one row, and the source filters beside the heading. */
@@ -3019,7 +3022,7 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .stream-filters select{flex:1 1 auto;width:0;min-width:0;height:30px;border:0;background-color:transparent;padding-left:0;padding-right:24px!important;background-position:right 6px center!important;background-size:14px!important}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .sources>.notice{flex:0 0 auto;margin:6px 0 0;padding:6px 10px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view.catalog-compact .filterbar>.scope-badge{display:none}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.search-summary{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.search-summary{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.header-expand{flex:0 0 35px;width:35px;height:35px;min-height:35px;padding:0;justify-content:center}
 @container (max-width:470px){
   :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger .picker-addon-logo{display:none}
@@ -3029,4 +3032,9 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 :root[data-viewport~="catalog-tablet"] .app-shell:not(.sidebar-collapsed) main.view-catalog>.catalog-view:has(>.catalog-layout){--catalog-cols:minmax(0,1fr) minmax(0,1fr)}
 @container (max-width:470px){
   :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger .catalog-trigger-copy>small{display:none}
+}
+@container (max-width:420px){
+  :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch button{padding:0 5px}
+  :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger{min-width:70px}
+  :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.genre-trigger{flex-basis:84px;min-width:68px}
 }
