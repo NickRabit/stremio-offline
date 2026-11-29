@@ -457,6 +457,26 @@ describe("SettingsPage Sources tab", () => {
     expect(host.textContent).not.toContain(en["settings.sourceRulesTitle"]);
   });
 
+  it("offers download and follow defaults only from rules the account may download with", async () => {
+    stubSourceProfiles();
+    const playOnly = sourceProfiles.map((profile) => ({ ...profile, operations: ["play", "downloadToDevice"] as SourceProfile["operations"] }));
+    await render({}, false, "user", playOnly);
+    await selectTab("Sources");
+    expect(host.querySelector(".source-defaults-section")).toBeNull();
+    expect(host.querySelector(`select[aria-label="${en["settings.defaultRulesDownloads"]}"]`)).toBeNull();
+    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSort"]}"]`)!.value).toBe("rule:balanced");
+  });
+
+  it("leaves rules out of the download defaults when the account may not download with them", async () => {
+    stubSourceProfiles();
+    const mixed = sourceProfiles.map((profile) => profile.id === "best"
+      ? { ...profile, operations: ["play"] as SourceProfile["operations"] } : profile);
+    await render({}, false, "user", mixed);
+    await selectTab("Sources");
+    const downloads = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.defaultRulesDownloads"]}"]`)!;
+    expect([...downloads.options].map((option) => option.value)).toEqual(["balanced", "my-language"]);
+  });
+
   it("disables the source preferences when restricted", async () => {
     stubSourceProfiles();
     await render({}, true);

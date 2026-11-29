@@ -327,7 +327,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
   const tileSizes = [{ value: "compact", key: "settings.tile.compact" }, { value: "small", key: "settings.tile.small" }, { value: "medium", key: "settings.tile.medium" }, { value: "large", key: "settings.tile.large" }] as const;
   const importInput = useRef<HTMLInputElement>(null);
   const [backupBusy, setBackupBusy] = useState(false);
-  const ruleProfiles = sourceProfiles?.filter((profile) => profile.template === "rules") ?? [];
+  // The server stores a download or follow default only from rules this account may download with.
+  const ruleProfiles = sourceProfiles?.filter((profile) => profile.template === "rules" && profile.operations.includes("downloadToLibrary")) ?? [];
   // Which root a download lands under is a property of the library, and a mount differs per
   // install; showing a fixed path was the last thing here that assumed one.
   const libraryRoot = (libraries.find((library) => library.defaultMovie) ?? libraries[0])?.root ?? t("settings.noLibraryRoot");
@@ -408,9 +409,9 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         </SettingControl>}</section>
       </>}
       {tab === "sources" && <>
-      <section className="panel settings-section source-defaults-section">
+      {ruleProfiles.length > 0 && <section className="panel settings-section source-defaults-section">
         <SettingsSectionHead icon={<ListFilter/>} title={t("settings.defaultsTitle")} text={t("settings.defaultsHint")}/>
-        {ruleProfiles.length > 0 && <>
+        <>
           <SettingControl title={t("settings.defaultRulesDownloads")} text={t("settings.defaultRulesDownloadsHint")}>
             <select aria-label={t("settings.defaultRulesDownloads")} disabled={restricted} value={resolveSourceProfile(ruleProfiles, settings.downloadSourceProfile, false)?.id ?? ""} onChange={(event) => void onSave({ downloadSourceProfile: event.target.value })}>
               {ruleProfiles.map((profile) => <option key={profile.id} value={profile.id}>{sourceProfileName(profile.nameKey, profile.name)}</option>)}
@@ -421,8 +422,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
               {ruleProfiles.map((profile) => <option key={profile.id} value={profile.id}>{sourceProfileName(profile.nameKey, profile.name)}</option>)}
             </select>
           </SettingControl>
-        </>}
-      </section>
+        </>
+      </section>}
       <section className="panel settings-section source-order-section">
         <SettingControl title={t("settings.streamSort")} text={t("settings.defaultRulesHint")}>
           <select aria-label={t("settings.streamSort")} disabled={restricted} value={resolveStreamSort(settings.streamSort, sourceProfiles)} onChange={(event) => void onSave({ streamSort: event.target.value })}>

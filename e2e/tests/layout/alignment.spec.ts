@@ -21,7 +21,12 @@ const edges = (page: Page) => page.evaluate(() => {
   const bar = document.querySelector<HTMLElement>(".filterbar");
   const controls = [...(bar?.children ?? [])]
     .filter((child) => child.getBoundingClientRect().width > 0);
+  const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? null;
   return {
+    tablet: document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false,
+    searchTop: top(".searchbar"),
+    detailTop: top(".detail-panel"),
+    controlMiddles: controls.filter((c) => !c.matches(".filter-note")).map((c) => { const box = c.getBoundingClientRect(); return Math.round(box.top + box.height / 2); }),
     search: right(".searchbar"),
     filters: right(".filterbar"),
     results: right(".result-panel"),
@@ -36,12 +41,60 @@ const edges = (page: Page) => page.evaluate(() => {
   };
 });
 
-test("the search bar ends with the sources panel", async ({ page }) => {
+// Landscape tablets and short laptop windows (`catalog-tablet` in ui-scale.ts) put the detail beside the search.
+const TABLET_PROJECTS = ["tablet-landscape", "desktop-short"];
+
+test("the search bar ends with the sources panel", async ({ page }, testInfo) => {
+  test.skip(TABLET_PROJECTS.includes(testInfo.project.name), "a landscape tablet keeps the search over the results; the next test covers it");
   await openCatalog(page);
   const { search, detail, results } = await edges(page);
   // One column or two, the search bar reaches the far edge of the content, which is the
   // sources panel where there is one beside the results.
   expect(Math.abs(search! - Math.max(detail!, results!))).toBeLessThanOrEqual(EDGE);
+});
+
+test("a landscape tablet runs the detail beside the search, each toolbar on one row", async ({ page }, testInfo) => {
+  test.skip(!TABLET_PROJECTS.includes(testInfo.project.name), "only the landscape tablet layout");
+  await openCatalog(page);
+  const { tablet, search, results, searchTop, detailTop, controlMiddles } = await edges(page);
+  expect(Math.abs(detailTop! - searchTop!), "the detail starts level with the search").toBeLessThanOrEqual(EDGE);
+  expect(Math.abs(search! - results!), "the search ends with the results panel").toBeLessThanOrEqual(EDGE);
+  expect(tablet, "the viewport is marked catalog-tablet").toBe(true);
+  // Touch layouts make some controls taller, so the row is judged by their middles.
+  expect(Math.max(...controlMiddles) - Math.min(...controlMiddles), "filter controls on one row").toBeLessThanOrEqual(EDGE);
+
+  await chooseCatalog(page, /Filmy/, "movie");
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  const detail = page.locator(".detail-panel");
+  await expect(detail.locator(".stream-list button").first()).toBeVisible();
+  const layout = await detail.evaluate((panel) => {
+    const box = (selector: string) => panel.querySelector(selector)!.getBoundingClientRect();
+    const filters = [...panel.querySelectorAll(".stream-filters label")].map((label) => { const r = label.getBoundingClientRect(); return Math.round(r.top + r.height / 2); });
+    return {
+      panel: panel.getBoundingClientRect(),
+      hero: box(".hero"),
+      list: box(".stream-list"),
+      filterTops: filters,
+    };
+  });
+  // The head used to take most of a short panel and leave the list a single row.
+  expect(layout.hero.height, "the title head takes less than half the panel").toBeLessThan(layout.panel.height * 0.45);
+  expect(layout.list.height, "room for several sources").toBeGreaterThanOrEqual(180);
+  expect(Math.max(...layout.filterTops) - Math.min(...layout.filterTops), "source filters on one row").toBeLessThanOrEqual(EDGE);
+});
+
+test("the narrowest landscape tablet keeps the filters on one row with the menu expanded", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "tablet-landscape", "one tablet project is enough for the narrow end");
+  await page.setViewportSize({ width: 981, height: 744 });
+  await openCatalog(page);
+  const expand = page.getByRole("button", { name: "Rozbalit menu" });
+  if (await expand.isVisible()) await expand.click();
+  await expect(page.getByRole("button", { name: "Sbalit menu" })).toBeVisible();
+  // The menu animates open; wait until the results column has settled at its new width.
+  await expect.poll(async () => { const { lastControl, results } = await edges(page); return lastControl! - results!; }).toBeLessThanOrEqual(EDGE);
+  const { controlMiddles, lastControl, results } = await edges(page);
+  expect(Math.max(...controlMiddles) - Math.min(...controlMiddles), "filter controls on one row").toBeLessThanOrEqual(EDGE);
+  expect(lastControl!, "last filter control inside the results column").toBeLessThanOrEqual(results! + EDGE);
 });
 
 test("the filter row ends with the results panel", async ({ page }) => {
