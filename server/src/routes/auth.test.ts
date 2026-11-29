@@ -960,3 +960,44 @@ test("an administrator cannot turn off a required factor", async (t) => {
   assert.equal(response.status, 409);
   assert.equal(await keyOf(response), "err.twoFactorRequired");
 });
+
+test("enabling or removing the factor from a session whose secret was rotated meanwhile issues nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-race")}`;
+  const setup = await api(harness.base, "/api/auth/two-factor/setup", { method: "POST", cookie, body: { currentPassword: "current-secret" } });
+  const { secret } = await setup.json() as { secret: string };
+  const enabling = api(harness.base, "/api/auth/two-factor/enable", { method: "POST", cookie, body: { code: currentCode(secret) } });
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === owner.id ? { ...user, secret: "rotated-by-reset" } : user);
+  });
+  const refused = await enabling;
+  // The session check at the door may already refuse; either way nothing is enabled or issued.
+  assert.equal(refused.status, 401);
+  assert.equal(refused.headers.get("set-cookie"), null);
+  const stored = findUserById(harness.store.users(), owner.id)!;
+  assert.equal(stored.twoFactor, undefined);
+  assert.equal(stored.secret, "rotated-by-reset");
+});
+
+test("turning the factor off never leaves an account that opens with nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-unlock")}`;
+  const setup = await api(harness.base, "/api/auth/two-factor/setup", { method: "POST", cookie, body: { currentPassword: "current-secret" } });
+  const { secret } = await setup.json() as { secret: string };
+  const enabled = await api(harness.base, "/api/auth/two-factor/enable", { method: "POST", cookie, body: { code: currentCode(secret) } });
+  const { recoveryCodes } = await enabled.json() as { recoveryCodes: string[] };
+  const issued = `${SESSION_COOKIE}=${parseCookies(enabled.headers.get("set-cookie") ?? "")[SESSION_COOKIE]}`;
+  // A hand-edited state: the factor and "none" together.
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === owner.id ? { ...user, unlock: "none" as const } : user);
+  });
+  const off = await api(harness.base, "/api/auth/two-factor", {
+    method: "DELETE", cookie: issued, body: { currentPassword: "current-secret", recoveryCode: recoveryCodes[0] },
+  });
+  assert.equal(off.status, 204);
+  assert.equal(findUserById(harness.store.users(), owner.id)!.unlock, "password");
+});

@@ -349,6 +349,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         const { twoFactor: _removed, ...rest } = user;
         return {
           ...rest,
+          ...(rest.unlock === "none" ? { unlock: "password" as const } : {}),
           secret: randomBytes(32).toString("hex"),
           revoked: {},
         };

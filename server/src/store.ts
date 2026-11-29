@@ -385,6 +385,7 @@ export class Store {
         const { twoFactor: _removed, ...rest } = user;
         return {
           ...rest,
+          ...(rest.unlock === "none" ? { unlock: "password" as const } : {}),
           passwordHash,
           secret: randomBytes(32).toString("hex"),
           mustChangePassword: false,

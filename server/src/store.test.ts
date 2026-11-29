@@ -638,6 +638,7 @@ test("the operator's password reset reports all three outcomes and removes a fac
       state.users = (state.users ?? []).map((user) => user.id === id ? {
         ...user,
         mustChangePassword: true,
+        unlock: "none" as const,
         twoFactor: {
           secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
           enabledAt: "2026-01-01T00:00:00.000Z",
@@ -648,6 +649,7 @@ test("the operator's password reset reports all three outcomes and removes a fac
     });
 
     const applied = await first.resetPasswordFromEnv("Ondra", "nove-heslo");
+    assert.equal(first.users()[0]!.unlock, "password", "a reset never leaves an account that opens with nothing");
     assert.equal(applied.outcome, "reset");
     if (applied.outcome !== "reset") return;
     assert.equal(applied.user.id, id, "the reset answers the account as it was before the change");

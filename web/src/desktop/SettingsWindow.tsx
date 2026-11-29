@@ -24,7 +24,7 @@ export function SettingsWindow({ bridge, state }: { bridge: ShellBridge; state: 
       <ServerSection bridge={bridge} state={state}/>
       {state.local && <ThisMacSection bridge={bridge} state={state}/>}
       <AboutSection bridge={bridge} state={state}/>
-      {state.local && <RecoverSection bridge={bridge}/>}
+      {(state.chosen?.kind === "local" || state.connection?.target.kind === "local") && <RecoverSection bridge={bridge}/>}
       {state.local && <ResetSection bridge={bridge} state={state}/>}
     </div>
   </div>;

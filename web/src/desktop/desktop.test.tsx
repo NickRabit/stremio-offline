@@ -263,7 +263,7 @@ it("reset keeps the films unless asked, and forgets servers only when ticked", a
 });
 
 it("account recovery checks the repeated password and length before calling the shell", async () => {
-  const bridge = makeBridge("settings", baseState());
+  const bridge = makeBridge("settings", baseState({ chosen: { kind: "local" } }));
   await render(bridge);
   const section = host.querySelector<HTMLElement>("#recover")!;
   const [username, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
@@ -282,7 +282,7 @@ it("account recovery checks the repeated password and length before calling the 
 });
 
 it("account recovery trims the account name and shows every outcome", async () => {
-  const bridge = makeBridge("settings", baseState());
+  const bridge = makeBridge("settings", baseState({ chosen: { kind: "local" } }));
   await render(bridge);
   const section = host.querySelector<HTMLElement>("#recover")!;
   const [username, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
@@ -307,6 +307,11 @@ it("account recovery trims the account name and shows every outcome", async () =
   bridge.recoverAccount.mockResolvedValueOnce({ outcome: "recovery-failed" });
   await click(button("Recover the account"));
   expect(host.textContent).toContain("The account could not be recovered");
+});
+
+it("account recovery is not offered while a remote server is the one in use", async () => {
+  await render(makeBridge("settings", baseState({ chosen: { kind: "profile", id: "p1" } })));
+  expect(host.querySelector("#recover")).toBeNull();
 });
 
 it("account recovery is hidden when the app has no local server", async () => {

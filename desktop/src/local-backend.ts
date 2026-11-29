@@ -448,6 +448,10 @@ export class LocalBackend {
     this.oneShotEnv = { ...extra };
   }
 
+  clearOneShotEnv(): void {
+    this.oneShotEnv = null;
+  }
+
   start(): Promise<LocalBackendConnection> {
     if (this.startPromise) return this.startPromise;
     const abort = new AbortController();

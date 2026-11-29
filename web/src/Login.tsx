@@ -312,7 +312,9 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <SettingControl title={t("auth.newPassword")} text={t("auth.newPasswordHint")}>
           <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required/>
         </SettingControl>
-        {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
+        {session.twoFactor && <SettingControl title={t(recovery ? "auth.recoveryCode" : "auth.code")} text={t("auth.codeHint")}>
+          <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery} bare/>
+        </SettingControl>}
       </>}
       <div className="setting-actions">
         {!restricted && <button className="primary" disabled={busy}><KeyRound/> {t("auth.changeCredentials")}</button>}

@@ -223,6 +223,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
 
     let signedIn!: UserRecord;
     await ctx.store.update((state) => {
+      if (!challenges.take(claims.id)) {
+        throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+      }
       const live = findUserById(state.users ?? [], claims.userId);
       if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
         throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
@@ -241,7 +244,6 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
       withUser(state, live.id, () => signedIn);
     });
-    challenges.consume(claims.id);
     logins.succeed(from);
     profileAttempts.succeed(signedIn.id);
     const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
@@ -305,7 +307,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const enabledAt = new Date().toISOString();
     await ctx.store.update((state) => {
       const live = findUserById(state.users ?? [], user.id);
-      if (!live) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
       if (live.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
       const unlock = live.unlock === "none" ? "password" as const : live.unlock;
       withUser(state, live.id, (current) => ({
@@ -345,7 +347,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const recoveryCodes = newRecoveryCodes();
     await ctx.store.update((state) => {
       const live = findUserById(state.users ?? [], user.id);
-      if (!live?.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+      if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
       if (step <= live.twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
       withUser(state, live.id, (current) => ({
         ...current,
@@ -377,14 +380,14 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const nextSecret = randomBytes(32).toString("hex");
     await ctx.store.update((state) => {
       const live = findUserById(state.users ?? [], user.id);
-      if (!live) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
       if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
       if (requiredFor(live, state.settings)) {
         throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
       }
       withUser(state, live.id, (current) => {
         const { twoFactor: _removed, ...rest } = current;
-        return { ...rest, secret: nextSecret, revoked: {} };
+        return { ...rest, ...(rest.unlock === "none" ? { unlock: "password" as const } : {}), secret: nextSecret, revoked: {} };
       });
     });
     res.setHeader("set-cookie", sessionCookie(
@@ -451,7 +454,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       // sign-in would hand the first match to both -- leaving the second unreachable.
       const taken = findUser(state.users ?? [], username);
       if (taken && taken.id !== account.id) throw new AppError("That username is already in use.", "err.usernameTaken", 409);
-      if (!findUserById(state.users ?? [], account.id)) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      if (findUserById(state.users ?? [], account.id)?.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
       withUser(state, account.id, (user) => {
         let twoFactor = user.twoFactor;
         if (twoFactor) {

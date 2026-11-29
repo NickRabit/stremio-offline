@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { t } from "./i18n";
 
-export function TwoFactorCodeField({ value, onChange, recovery, onRecoveryChange, autoFocus, onComplete, recoveryToggle = true }: {
+export function TwoFactorCodeField({ value, onChange, recovery, onRecoveryChange, autoFocus, onComplete, recoveryToggle = true, bare = false }: {
   value: string;
   onChange: (next: string) => void;
   recovery: boolean;
@@ -10,6 +10,8 @@ export function TwoFactorCodeField({ value, onChange, recovery, onRecoveryChange
   onComplete?: () => void;
   /** Setup and replacement codes accept an authenticator code only. */
   recoveryToggle?: boolean;
+  /** Inside a settings row, whose title already names the field. */
+  bare?: boolean;
 }) {
   const complete = useRef(onComplete);
   complete.current = onComplete;
@@ -24,14 +26,14 @@ export function TwoFactorCodeField({ value, onChange, recovery, onRecoveryChange
     complete.current?.();
   }, [recovery, value]);
 
-  return <div className="two-factor-code">
-    {recovery
-      ? <label><span>{t("auth.recoveryCode")}</span>
-          <input value={value} onChange={(event) => onChange(event.target.value)} autoComplete="off"
-            autoCapitalize="characters" autoFocus={autoFocus} required/></label>
-      : <label><span>{t("auth.code")}</span>
-          <input value={value} onChange={(event) => onChange(event.target.value)} inputMode="numeric"
-            autoComplete="one-time-code" pattern="[0-9 ]*" maxLength={7} autoFocus={autoFocus} required/></label>}
+  const label = t(recovery ? "auth.recoveryCode" : "auth.code");
+  const input = recovery
+    ? <input value={value} onChange={(event) => onChange(event.target.value)} autoComplete="off"
+        autoCapitalize="characters" autoFocus={autoFocus} aria-label={bare ? label : undefined} required/>
+    : <input value={value} onChange={(event) => onChange(event.target.value)} inputMode="numeric"
+        autoComplete="one-time-code" pattern="[0-9 ]*" maxLength={7} autoFocus={autoFocus} aria-label={bare ? label : undefined} required/>;
+  return <div className={bare ? "two-factor-code bare" : "two-factor-code"}>
+    {bare ? input : <label><span>{label}</span>{input}</label>}
     {recoveryToggle && <button type="button" className="link-button" onClick={() => { onChange(""); onRecoveryChange(!recovery); }}>
       {t(recovery ? "auth.useCode" : "auth.useRecovery")}
     </button>}

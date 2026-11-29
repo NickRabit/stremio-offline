@@ -202,4 +202,14 @@ export class SignInChallenges {
     this.prune();
     this.states.delete(id);
   }
+
+  /** Consumes a live challenge and says whether it was still there, so two requests carrying
+   *  the same challenge cannot both sign in. Synchronous, for use inside a state mutator. */
+  take(id: string): boolean {
+    this.prune();
+    const state = this.states.get(id);
+    if (!state || state.failures >= this.maxFailures) return false;
+    this.states.delete(id);
+    return true;
+  }
 }

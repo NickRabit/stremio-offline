@@ -93,3 +93,13 @@ test("a challenge is voided by its fifth failure and consumed after success", ()
   failures.consume(consumedId);
   assert.equal(failures.read(consumed), undefined);
 });
+
+test("a challenge can be taken once, and not after its budget is spent", () => {
+  const challenges = new SignInChallenges();
+  const first = challenges.read(challenges.issue("usr_00000001", true, "secret"))!;
+  assert.equal(challenges.take(first.id), true);
+  assert.equal(challenges.take(first.id), false);
+  const second = challenges.read(challenges.issue("usr_00000001", true, "secret"))!;
+  for (let attempt = 0; attempt < 5; attempt += 1) challenges.fail(second.id);
+  assert.equal(challenges.take(second.id), false);
+});

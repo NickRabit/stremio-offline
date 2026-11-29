@@ -1127,3 +1127,16 @@ test("the default VAAPI check finds a character device, which a render node is",
   assert.equal(isCharacterDevice(fileURLToPath(import.meta.url)), false);
   assert.equal(isCharacterDevice("/nonexistent/renderD128"), false);
 });
+
+test("a cleared one-shot environment reaches no launch", async (t) => {
+  const dir = await tempDir(t);
+  const harness = makeBackend(dir);
+  harness.backend.setOneShotEnv({ ADMIN_USERNAME: "owner", ADMIN_PASSWORD_RESET: "new-password", DESKTOP_ACCOUNT_RECOVERY: "1" });
+  harness.backend.clearOneShotEnv();
+  const started = start(harness);
+  const fork = await harness.nextChild();
+  assert.equal("ADMIN_PASSWORD_RESET" in fork.options.env, false);
+  fork.child.emit("message", READY);
+  await started;
+  await harness.backend.stop();
+});

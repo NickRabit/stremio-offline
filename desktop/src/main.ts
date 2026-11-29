@@ -198,6 +198,11 @@ const shellState: ShellState = {
   toast: null,
 };
 
+/** Recovery acts on the app's own server only, and only while that is the one in use: offering it
+ *  beside a remote profile would read as resetting an account over there. */
+const localInUse = (): boolean => localBackend !== null
+  && (shellState.chosen?.kind === "local" || shellState.connection?.target.kind === "local");
+
 const settingsWindow = new SettingsWindow({
   rendererPage: RENDERER_PAGE,
   preload: SHELL_PRELOAD,
@@ -276,7 +281,7 @@ const applyMenu = (): void => {
     live ? "connected" : "idle",
     targetKey(shellState.chosen),
     localConnection !== null ? "local-running" : "local-stopped",
-    localBackend !== null ? "local-available" : "local-unavailable",
+    localInUse() ? "local-available" : "local-unavailable",
     childLocked() ? "locked" : "open",
   ].join("|");
   if (key === menuKey) return;
@@ -288,7 +293,7 @@ const applyMenu = (): void => {
     current: target,
     connected: live,
     isPackaged: app.isPackaged,
-    localAvailable: localBackend !== null,
+    localAvailable: localInUse(),
     platform: PLATFORM,
     locked: childLocked(),
     actions: {
@@ -327,7 +332,7 @@ const applyMenu = (): void => {
     // Without a window the tray still shows what runs: a local backend started hidden, or the choice.
     current: target ?? (localConnection !== null ? { kind: "local" } : shellState.chosen),
     connected: live,
-    localAvailable: localBackend !== null,
+    localAvailable: localInUse(),
     platform: PLATFORM,
     locked: childLocked(),
     actions: {
@@ -1622,7 +1627,7 @@ const registerHandlers = () => {
       return answer("invalid");
     }
     const backend = localBackend;
-    if (backend === null) return answer("unavailable");
+    if (backend === null || !localInUse()) return answer("unavailable");
 
     backend.setOneShotEnv({
       ADMIN_USERNAME: username,
@@ -1640,6 +1645,9 @@ const registerHandlers = () => {
       const started = await queue.run(() => startLocalInBackground(backend));
       restarted = { ok: started };
     }
+    // A start that yielded to another request never launched, and must not leave the reset
+    // waiting for the next ordinary start.
+    backend.clearOneShotEnv();
     if (!restarted.ok) {
       pendingRecovery = null;
       return answer("recovery-failed", { outcome: "recovery-failed", username: null });
