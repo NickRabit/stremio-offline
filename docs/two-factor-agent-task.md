@@ -7,8 +7,7 @@ strongest model for design and review here.
 
 ## Do not
 
-- Do not start before the owner has settled the two **open** decisions in the
-  specification (profile switching, Android TV sign-in).
+- Decisions 12 and 13 are settled: the proposals in the specification.
 - Do not push before the last slice is done: one local branch
   (`feat/two-factor-sign-in`), one pull request at the end, to save CI minutes.
 - Do not add a server dependency for TOTP.

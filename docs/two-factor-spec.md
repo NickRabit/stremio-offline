@@ -29,8 +29,7 @@ Read these before changing anything; the design leans on each of them.
 
 ## Decisions
 
-The owner confirms or changes the ones marked **open** before implementation
-starts; the rest follow the roadmap entry.
+All settled with the owner on 2026-11-29; the rest follow the roadmap entry.
 
 1. **TOTP only.** SHA-1, 6 digits, 30-second step, 20-byte random secret,
    Base32 without padding. These are the defaults every authenticator app
@@ -80,7 +79,7 @@ starts; the rest follow the roadmap entry.
     everywhere). Not their own through that route: their own goes through
     **Settings → Account** with a code. This is the household route for a child
     of the family who lost their phone.
-12. **Profile switching — open.** The roadmap says PIN switching stays as it
+12. **Profile switching — decided 2026-11-29: the proposal.** The roadmap says PIN switching stays as it
     is. But the switcher can enter an administrator with a PIN or with that
     administrator's password, from any session in the switcher group, so a
     password alone (or a PIN) would open an account whose owner turned the
@@ -111,7 +110,7 @@ starts; the rest follow the roadmap entry.
     refused with `err.unlockNeedsSecret`; `effectiveUnlock` answers `password`
     for `none` when `twoFactor` is present, so an older or hand-edited state
     stays safe. Turning the factor off leaves the method at `password`.
-13. **Android TV password sign-in — open.** **Proposal:** the TV does not ask
+13. **Android TV password sign-in — decided 2026-11-29: the proposal.** **Proposal:** the TV does not ask
     for a code. When the server answers that a code is needed, the TV says the
     account uses two-factor sign-in and moves the focus to **Sign in with phone**
     (pairing), which is approved from a browser that has already passed the
