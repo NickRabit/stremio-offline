@@ -152,7 +152,7 @@ function SetupBody({ session, flow }: { session: Session; flow: SetupFlow }) {
     return <>
       {flow.qr && <img className="two-factor-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(flow.qr)} alt=""/>}
       <p className="identify-hint">{t("twoFactor.scan")}</p>
-      <p className="two-factor-key">{t("twoFactor.key")} {grouped}</p>
+      <p className="two-factor-key">{t("twoFactor.key")} <code>{grouped}</code></p>
       <button type="button" onClick={() => void flow.copyKey()}>{t("twoFactor.copyKey")}</button>
       <p className="identify-hint">{t("twoFactor.enterCode")}</p>
       <TwoFactorCodeField value={flow.factor} onChange={flow.setFactor} recovery={false} onRecoveryChange={() => undefined}

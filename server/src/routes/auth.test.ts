@@ -722,7 +722,7 @@ test("two-factor enrolment refreshes the caller session and moves unlock none to
   const refused = await api(harness.base, "/api/auth/two-factor/enable", {
     method: "POST", cookie, body: { code: wrong },
   });
-  assert.equal(refused.status, 401);
+  assert.equal(refused.status, 400);
   assert.equal(await keyOf(refused), "err.badCode");
 
   const enabled = await api(harness.base, "/api/auth/two-factor/enable", {
@@ -869,7 +869,7 @@ test("changing the password with a factor requires a current code or recovery co
     method: "PATCH", cookie: enabled.cookie,
     body: { currentPassword: "current-secret", newPassword: "new-secret", code: wrongCodeFor(enabled.secret, step) },
   });
-  assert.equal(wrong.status, 401);
+  assert.equal(wrong.status, 400);
   assert.equal(await keyOf(wrong), "err.badCode");
   const changed = await api(harness.base, "/api/auth/password", {
     method: "PATCH", cookie: enabled.cookie,
@@ -894,7 +894,7 @@ test("turning two-factor off requires both secrets and then password-only sign-i
     method: "DELETE", cookie: enabled.cookie,
     body: { currentPassword: "current-secret", code: wrongCodeFor(enabled.secret, step) },
   });
-  assert.equal(wrong.status, 401);
+  assert.equal(wrong.status, 400);
   assert.equal(await keyOf(wrong), "err.badCode");
   const removed = await api(harness.base, "/api/auth/two-factor", {
     method: "DELETE", cookie: enabled.cookie,
@@ -916,7 +916,7 @@ test("recovery codes require TOTP to regenerate and invalidate the old set", asy
   const refused = await api(harness.base, "/api/auth/two-factor/recovery-codes", {
     method: "POST", cookie: enabled.cookie, body: { code: enabled.recoveryCodes[0] },
   });
-  assert.equal(refused.status, 401);
+  assert.equal(refused.status, 400);
   assert.equal(await keyOf(refused), "err.badCode");
   const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
   const regenerated = await api(harness.base, "/api/auth/two-factor/recovery-codes", {

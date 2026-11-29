@@ -37,9 +37,8 @@ All settled with the owner on 2026-11-29; the rest follow the roadmap entry.
    and WebAuthn are out of scope.
 2. **No new dependency on the server.** TOTP is ~40 lines over `node:crypto`
    (`createHmac("sha1")`), tested against the RFC 6238 vectors. The web needs
-   a QR encoder: add the `qrcode` package at the version `npm view qrcode
-   version` gives at the time, or an equivalent maintained one. The QR is drawn
-   in the browser; the server never renders the secret as an image.
+   a QR encoder: `uqr` (MIT, no dependencies, renders SVG). The QR is drawn in
+   the browser; the server never renders the secret as an image.
 3. **The secret is stored as is** in the account record in `state.json`, beside
    the password hash and the session secret, which are just as sensitive.
    Encrypting it with `media-server.key` was considered and rejected: a key lost
@@ -154,6 +153,11 @@ POST /api/auth/login/code {challenge, code | recoveryCode}
   change, so restricted mode allows it exactly as it allows `/auth/login`.
 
 ## Endpoints
+
+A wrong code on a signed-in route (password change, turning the factor off,
+enabling it, new recovery codes) answers **400** `err.badCode`, like a wrong
+current password: the web treats any 401 as a lost session. Only the sign-in
+step and the profile switch answer 401.
 
 All under `/api/auth/`. Everything except `login/code` needs a session, sits on
 `USER_ALLOWED` in `roles.ts` and is also allowed while the account is gated by

@@ -298,7 +298,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const step = verifyTotp(pending.secret, typeof req.body?.code === "string" ? req.body.code : "", -1);
     if (step === undefined) {
       logins.fail(req.ip ?? "unknown");
-      throw new AppError("The code is wrong.", "err.badCode", 401);
+      throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const codes = newRecoveryCodes();
     const nextSecret = randomBytes(32).toString("hex");
@@ -340,13 +340,13 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const step = verifyTotp(user.twoFactor.secret, code, user.twoFactor.lastStep);
     if (step === undefined) {
       logins.fail(req.ip ?? "unknown");
-      throw new AppError("The code is wrong.", "err.badCode", 401);
+      throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const recoveryCodes = newRecoveryCodes();
     await ctx.store.update((state) => {
       const live = findUserById(state.users ?? [], user.id);
       if (!live?.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
-      if (step <= live.twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+      if (step <= live.twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
       withUser(state, live.id, (current) => ({
         ...current,
         twoFactor: { ...current.twoFactor!, lastStep: step, recovery: recoveryCodes.map(hashRecoveryCode) },
@@ -372,7 +372,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const matched = await checkSecondFactor(user, body);
     if (!matched.ok) {
       logins.fail(req.ip ?? "unknown");
-      throw new AppError("The code is wrong.", "err.badCode", 401);
+      throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const nextSecret = randomBytes(32).toString("hex");
     await ctx.store.update((state) => {
@@ -432,7 +432,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       secondFactor = await checkSecondFactor(account, body);
       if (!secondFactor.ok) {
         logins.fail(req.ip ?? "unknown");
-        throw new AppError("The code is wrong.", "err.badCode", 401);
+        throw new AppError("The code is wrong.", "err.badCode", 400);
       }
     }
     const nextPassword = String(req.body.newPassword ?? "");
@@ -455,16 +455,16 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       withUser(state, account.id, (user) => {
         let twoFactor = user.twoFactor;
         if (twoFactor) {
-          if (account.twoFactor?.secret !== twoFactor.secret) throw new AppError("The code is wrong.", "err.badCode", 401);
+          if (account.twoFactor?.secret !== twoFactor.secret) throw new AppError("The code is wrong.", "err.badCode", 400);
           if (secondFactor.ok && secondFactor.step !== undefined) {
-            if (secondFactor.step <= twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+            if (secondFactor.step <= twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
             twoFactor = { ...twoFactor, lastStep: secondFactor.step };
           } else if (secondFactor.ok && typeof body.recoveryCode === "string") {
             const recoveryIndex = matchRecoveryCode(twoFactor.recovery, body.recoveryCode);
-            if (recoveryIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
+            if (recoveryIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 400);
             twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, index) => index !== recoveryIndex) };
           } else {
-            throw new AppError("The code is wrong.", "err.badCode", 401);
+            throw new AppError("The code is wrong.", "err.badCode", 400);
           }
         }
         updated = {
