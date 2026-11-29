@@ -511,6 +511,8 @@ export.
 
 ### Notifications
 
+Specification: [notifications-spec.md](notifications-spec.md) (proposed).
+
 Plex and Emby notify about new media and server events. Proposed channels:
 ntfy (self-hosted, fits a NAS), Telegram and Web Push for an installed web
 app. Events: a new episode of a followed series is ready, a download finished
