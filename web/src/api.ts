@@ -1,4 +1,5 @@
 import { serverText, t } from "./i18n";
+import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
 import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, Download, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, MediaServerConnection, MediaServerProvider, NewEpisode, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, UserAccount, UserPermissions, UserRole, RenamePlanRow } from "./types";
@@ -159,6 +160,7 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       if (error instanceof TypeError) throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
       throw error;
     }
+    noteServerVersion(response.headers.get("x-app-version"));
     if (!response.ok) {
       const body = await response.json().catch(() => ({} as { error?: string; code?: string; messageKey?: string; vars?: Record<string, string | number>; category?: string; retry?: string; reference?: string }));
       if (response.status === 403 && body.messageKey === "err.notAllowed" && childSession()?.child) throw new ChildRefusedError();

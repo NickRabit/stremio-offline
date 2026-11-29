@@ -171,6 +171,7 @@ export const de: Catalog = {
   "api.copyRefused": "Der Browser weigerte sich zu kopieren. Wählen Sie den Text aus und kopieren Sie ihn von Hand.",
   "app.goToCleanCatalog": "Zurück zu einem sauberen Katalog",
   "app.goToStart": "Zur Startseite",
+  "app.updated": "Die App wurde auf Version {version} aktualisiert.",
   "app.serverOnline": "Server online",
   "app.serverNoInternet": "Kein Internet",
   "app.serverNoInternetHint": "Der Server erreicht das Internet nicht. Lokale Dateien lassen sich weiter abspielen; Kataloge, Beschreibungen und Online-Quellen kommen mit der Verbindung zurück.",

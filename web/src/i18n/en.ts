@@ -207,6 +207,7 @@ export const en = {
   // Application shell.
   "app.goToCleanCatalog": "Back to a clean catalog",
   "app.goToStart": "Go to the start page",
+  "app.updated": "Updated to version {version}.",
   "app.serverOnline": "Server online",
   "app.serverNoInternet": "No internet",
   "app.serverNoInternetHint": "The server cannot reach the internet. Local files still play; catalogues, descriptions and online sources come back with the connection.",

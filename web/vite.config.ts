@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { localePreloadSource } from "./src/i18n/locale-preload.ts";
+
+const appVersion = (JSON.parse(readFileSync(fileURLToPath(new URL("./package.json", import.meta.url)), "utf8")) as { version: string }).version;
 
 /** File stem under web/src/i18n → catalogue locale. English ships in the main chunk. */
 const CATALOGUE_LOCALES: Record<string, string> = {
@@ -79,7 +83,7 @@ export default defineConfig({
   // The desktop renderer runs in Electron's current Chromium and keeps the default.
   build: { outDir: "dist", emptyOutDir: true, target: ["es2020", "chrome87", "firefox78", "safari14"] },
   server: { proxy: { "/api": "http://localhost:8080" } },
-  define: { "process.env": "{}", global: "globalThis" },
+  define: { "process.env": "{}", global: "globalThis", __APP_VERSION__: JSON.stringify(appVersion) },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],

@@ -19,6 +19,7 @@ import { resolveStreamSort } from "./streams";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
+import { useUnsavedDraft } from "./unsaved-drafts";
 import {
   DEFAULT_SUBTITLE_STYLE,
   SUBTITLE_BACKGROUND_OPACITIES,
@@ -36,6 +37,7 @@ import {
 export function TmdbSettings({ configured, onSave, onError, restricted = false }: { configured: boolean; onSave: (patch: SettingsPatch) => Promise<void>; onError: (error: unknown) => void; restricted?: boolean }) {
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
+  useUnsavedDraft(apiKey.trim() !== "", apiKey);
   const submit = async () => {
     const value = apiKey.trim();
     if (!value) return;
@@ -71,6 +73,7 @@ export function TmdbSettings({ configured, onSave, onError, restricted = false }
 export function RealDebridSettings({ configured, onSave, onError, restricted = false }: { configured: boolean; onSave: (patch: SettingsPatch) => Promise<void>; onError: (error: unknown) => void; restricted?: boolean }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
+  useUnsavedDraft(token.trim() !== "", token);
   const submit = async () => {
     const value = token.trim();
     if (!value) return;

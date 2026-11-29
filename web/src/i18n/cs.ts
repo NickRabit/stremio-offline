@@ -203,6 +203,7 @@ export const cs: Catalog = {
   // Kostra aplikace.
   "app.goToCleanCatalog": "Zpět na čistý katalog",
   "app.goToStart": "Na úvodní stránku",
+  "app.updated": "Aplikace byla aktualizována na verzi {version}.",
   "app.serverOnline": "Server online",
   "app.serverNoInternet": "Bez internetu",
   "app.serverNoInternetHint": "Server se nedostane na internet. Místní soubory jdou přehrát, katalogy, popisy a online zdroje se vrátí s připojením.",
