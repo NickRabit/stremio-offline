@@ -171,6 +171,7 @@ export const sk: Catalog = {
   "api.copyRefused": "Prehliadač odmietol kopírovať. Vyberte text a skopírujte ho ručne.",
   "app.goToCleanCatalog": "Späť k čistému katalógu",
   "app.goToStart": "Na úvodnú stránku",
+  "app.updated": "Aplikácia bola aktualizovaná na verziu {version}.",
   "app.serverOnline": "Server je dostupný",
   "app.serverNoInternet": "Bez internetu",
   "app.serverNoInternetHint": "Server sa nedostane na internet. Miestne súbory sa dajú prehrať, katalógy, popisy a online zdroje sa vrátia s pripojením.",

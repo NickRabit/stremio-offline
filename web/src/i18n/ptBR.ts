@@ -171,6 +171,7 @@ export const ptBR: Catalog = {
   "api.copyRefused": "O navegador se recusou a copiar. Selecione o texto e copie-o manualmente.",
   "app.goToCleanCatalog": "Voltar para um catálogo limpo",
   "app.goToStart": "Ir para a página inicial",
+  "app.updated": "O aplicativo foi atualizado para a versão {version}.",
   "app.serverOnline": "Servidor on-line",
   "app.serverNoInternet": "Sem internet",
   "app.serverNoInternetHint": "O servidor não alcança a internet. Arquivos locais continuam tocando; catálogos, descrições e fontes on-line voltam com a conexão.",

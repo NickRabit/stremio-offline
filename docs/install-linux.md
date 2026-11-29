@@ -100,6 +100,9 @@ update:
 - **AppImage:** replace the file. The login entry follows the new file
   automatically.
 
+Windows of the app that are already open reload themselves at the next safe
+screen change after they notice the update.
+
 ## Removing it
 
 To start again with an empty server, use **Settings → Reset this computer**.

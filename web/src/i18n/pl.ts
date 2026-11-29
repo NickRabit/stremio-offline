@@ -171,6 +171,7 @@ export const pl: Catalog = {
   "api.copyRefused": "Przeglądarka odmówiła kopiowania. Wybierz tekst i skopiuj go ręcznie.",
   "app.goToCleanCatalog": "Powrót do czystego katalogu",
   "app.goToStart": "Na stronę startową",
+  "app.updated": "Aplikacja została zaktualizowana do wersji {version}.",
   "app.serverOnline": "Serwer działa",
   "app.serverNoInternet": "Brak internetu",
   "app.serverNoInternetHint": "Serwer nie ma dostępu do internetu. Pliki lokalne nadal się odtwarzają; katalogi, opisy i źródła online wrócą razem z połączeniem.",

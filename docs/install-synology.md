@@ -59,7 +59,9 @@ ready from GHCR.
 To update later, use **Action → Build** on the project. With no `build:` section
 in the file, that only pulls a newer image. Note that `:latest` is the last
 *released* image, not the last commit; to pin a version, append a commit SHA to
-the image name, for example `:a1b2c3d`.
+the image name, for example `:a1b2c3d`. Browser tabs and the home-screen app that
+are already open reload themselves at the next safe screen change after they
+notice the update.
 
 ## One file, no `.env`
 

@@ -171,6 +171,7 @@ export const it: Catalog = {
   "api.copyRefused": "Il browser ha rifiutato di copiare. Seleziona il testo e copialo a mano.",
   "app.goToCleanCatalog": "Ritorno a un catalogo pulito",
   "app.goToStart": "Vai alla pagina iniziale",
+  "app.updated": "L’app è stata aggiornata alla versione {version}.",
   "app.serverOnline": "Server in linea",
   "app.serverNoInternet": "Nessuna connessione",
   "app.serverNoInternetHint": "Il server non raggiunge internet. I file locali si riproducono comunque; cataloghi, descrizioni e fonti online tornano con la connessione.",
