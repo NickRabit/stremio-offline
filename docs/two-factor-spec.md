@@ -323,8 +323,8 @@ switch with it; **Cancel** keeps the current profile.
   a password sign-in whose answer says `twoFactorSetupRequired`, and also when
   a stored session is restored and `/auth/me` says it, the TV signs that session
   out and shows "Finish setting up two-factor sign-in in the web interface,
-  then sign in again". A pairing approval refused with
-  `err.twoFactorSetupRequired` gets its own `PairingFailure` with the same text.
+  then sign in again". (A pairing approval from a gated account is refused in
+  the browser that tries to approve it; the TV never receives that answer.)
 - **Profile switch:** a new `SwitchOutcome.SecondFactor` from 403
   `err.secondFactorRequired`. The TV does not ask for a code (decision 13); it
   says the profile uses two-factor sign-in and can be entered with
