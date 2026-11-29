@@ -29,7 +29,7 @@ const setPipElement = (value: Element | null) => {
 describe("pictureInPictureSupported", () => {
   it("is true for the standard API when the element allows it", () => {
     setEnabled(true);
-    expect(pictureInPictureSupported({ disablePictureInPicture: false } as HTMLVideoElement)).toBe(true);
+    expect(pictureInPictureSupported({ disablePictureInPicture: false, requestPictureInPicture: () => Promise.resolve() } as unknown as HTMLVideoElement)).toBe(true);
   });
 
   it("is true for the webkit-only presentation-mode path", () => {
@@ -37,6 +37,7 @@ describe("pictureInPictureSupported", () => {
     const video = {
       disablePictureInPicture: false,
       webkitSupportsPresentationMode: (mode: string) => mode === "picture-in-picture",
+      webkitSetPresentationMode: () => undefined,
     } as unknown as WebkitVideo;
     expect(pictureInPictureSupported(video)).toBe(true);
   });
@@ -44,6 +45,12 @@ describe("pictureInPictureSupported", () => {
   it("is false when the element disables picture in picture and webkit is absent", () => {
     setEnabled(true);
     expect(pictureInPictureSupported({ disablePictureInPicture: true } as HTMLVideoElement)).toBe(false);
+  });
+
+  it("believes Safari's presentation mode over a standard API that claims to be enabled (iPhone home-screen app)", () => {
+    setEnabled(true);
+    const video = { disablePictureInPicture: false, requestPictureInPicture: () => Promise.reject(new Error("NotSupportedError")), webkitSupportsPresentationMode: () => false, webkitSetPresentationMode: () => undefined } as unknown as HTMLVideoElement;
+    expect(pictureInPictureSupported(video)).toBe(false);
   });
 
   it("is false when neither API is present", () => {
@@ -73,11 +80,34 @@ describe("inPictureInPicture", () => {
 describe("togglePictureInPicture", () => {
   it("calls requestPictureInPicture when not in picture in picture, before the promise settles", () => {
     setPipElement(null);
+    Object.defineProperty(document, "pictureInPictureEnabled", { configurable: true, value: true });
     const requestPictureInPicture = vi.fn(() => new Promise<PictureInPictureWindow>(() => {}));
     const video = { requestPictureInPicture } as unknown as HTMLVideoElement;
     const pending = togglePictureInPicture(video);
     expect(requestPictureInPicture).toHaveBeenCalledOnce();
     expect(pending).toBeInstanceOf(Promise);
+  });
+
+  it("prefers Safari's presentation mode over the standard call when both are offered", async () => {
+    setPipElement(null);
+    Object.defineProperty(document, "pictureInPictureEnabled", { configurable: true, value: true });
+    const requestPictureInPicture = vi.fn(() => Promise.resolve({} as PictureInPictureWindow));
+    const webkitSetPresentationMode = vi.fn();
+    const video = { requestPictureInPicture, webkitSetPresentationMode, webkitSupportsPresentationMode: () => true, webkitPresentationMode: "inline" } as unknown as HTMLVideoElement;
+    await togglePictureInPicture(video);
+    expect(webkitSetPresentationMode).toHaveBeenCalledWith("picture-in-picture");
+    expect(requestPictureInPicture).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing of the standard call when Safari's presentation mode says no", async () => {
+    setPipElement(null);
+    Object.defineProperty(document, "pictureInPictureEnabled", { configurable: true, value: true });
+    const requestPictureInPicture = vi.fn(() => Promise.resolve({} as PictureInPictureWindow));
+    const webkitSetPresentationMode = vi.fn();
+    const video = { requestPictureInPicture, webkitSetPresentationMode, webkitSupportsPresentationMode: () => false } as unknown as HTMLVideoElement;
+    await expect(togglePictureInPicture(video)).rejects.toThrow();
+    expect(requestPictureInPicture).not.toHaveBeenCalled();
+    expect(webkitSetPresentationMode).not.toHaveBeenCalled();
   });
 
   it("calls document.exitPictureInPicture when already in it, before the promise settles", () => {
@@ -96,6 +126,7 @@ describe("togglePictureInPicture", () => {
     const video = {
       webkitPresentationMode: "inline",
       webkitSetPresentationMode,
+      webkitSupportsPresentationMode: () => true,
     } as unknown as WebkitVideo;
     const entering = togglePictureInPicture(video);
     expect(webkitSetPresentationMode).toHaveBeenCalledWith("picture-in-picture");
