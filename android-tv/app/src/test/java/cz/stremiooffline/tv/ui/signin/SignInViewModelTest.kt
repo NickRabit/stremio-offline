@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -497,34 +498,64 @@ class SignInViewModelTest {
   }
 
   @Test
-  fun `a code answered after the address changed signs nobody in`() {
+  fun `changing servers while settings load discards the staged session`() =
+    verifyServerChangeWhileSigningIn("/api/settings")
+
+  @Test
+  fun `a late login cookie cannot replace the new server session`() =
+    verifyServerChangeWhileSigningIn("/api/auth/login/code")
+
+  private fun verifyServerChangeWhileSigningIn(blockedPath: String) {
     Dispatchers.setMain(Dispatchers.Unconfined)
-    val server = MockWebServer()
-    server.start()
+    val oldServer = MockWebServer()
+    val newServer = MockWebServer()
+    oldServer.start()
+    newServer.start()
     try {
-      val address = ServerAddress.parse(server.url("/").toString())!!
+      val oldAddress = ServerAddress.parse(oldServer.url("/").toString())!!
+      val newAddress = ServerAddress.parse(newServer.url("/").toString())!!
       val store = MemoryStore(context)
-      var signedIn: String? = null
-      val viewModel = SignInViewModel(store, { username, _, _, _, _, _, _ -> signedIn = username })
-      openCodeStep(server, viewModel, address)
-      server.enqueue(
-        MockResponse().setBodyDelay(400, TimeUnit.MILLISECONDS)
-          .setHeader("set-cookie", "stremio_offline_session=tv-session; Path=/; HttpOnly; Max-Age=2592000")
-          .setBody("""{"username":"demo","role":"admin","mustChangePassword":false}"""),
-      )
-      server.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs"}"""))
-      server.enqueue(MockResponse().setBody("""{"startView":"home","uiLanguage":"cs"}"""))
+      val newSessionReady = CountDownLatch(1)
+      val signedIn = mutableListOf<String>()
+      val viewModel = SignInViewModel(store, { username, _, _, _, _, _, _ ->
+        signedIn += username
+        if (username == "new") newSessionReady.countDown()
+      })
+      openCodeStep(oldServer, viewModel, oldAddress)
+      repeat(3) { oldServer.takeRequest() }
+      val oldCookie = MockResponse()
+        .setHeader("set-cookie", "stremio_offline_session=old-token; Path=/; HttpOnly")
+        .setBody("""{"username":"demo","role":"admin"}""")
+      if (blockedPath == "/api/settings") {
+        oldServer.enqueue(oldCookie)
+        oldServer.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs"}"""))
+      }
       viewModel.onCodeChange("123456")
       viewModel.submitCode()
-      while (server.requestCount < 4) Thread.sleep(10)
-      viewModel.onServerChange("http://192.0.2.1:8080")
-      settle(viewModel)
+      val paths = if (blockedPath == "/api/settings") listOf("/api/auth/login/code", "/api/auth/me", blockedPath) else listOf(blockedPath)
+      for (path in paths) assertEquals(path, oldServer.takeRequest(5, TimeUnit.SECONDS)?.path)
 
-      assertNull(signedIn)
-      assertEquals(false, viewModel.state.busy)
-      assertEquals("http://192.0.2.1:8080", viewModel.state.server)
+      viewModel.onServerChange(newAddress.display)
+      newServer.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      newServer.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+      newServer.enqueue(MockResponse()
+        .setHeader("set-cookie", "stremio_offline_session=new-token; Path=/; HttpOnly")
+        .setBody("""{"username":"new","role":"user"}"""))
+      newServer.enqueue(MockResponse().setBody("""{"username":"new","language":"cs"}"""))
+      newServer.enqueue(MockResponse().setBody("{}"))
+      viewModel.onUsernameChange("new")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      assertTrue(newSessionReady.await(5, TimeUnit.SECONDS))
+
+      oldServer.enqueue(if (blockedPath == "/api/settings") MockResponse().setBody("{}") else oldCookie)
+      settle(viewModel)
+      assertEquals(listOf("new"), signedIn)
+      assertEquals(newAddress.display, store.serverUrl)
+      assertEquals("new-token", store.loadSession(newAddress.origin))
     } finally {
-      server.shutdown()
+      oldServer.shutdown()
+      newServer.shutdown()
     }
   }
 

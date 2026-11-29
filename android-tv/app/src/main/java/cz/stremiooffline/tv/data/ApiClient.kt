@@ -72,7 +72,7 @@ internal val ApiJson = Json { ignoreUnknownKeys = true }
 /** The typed API of one Stremio Offline server. No call retries on its own. */
 class ApiClient(
   private val address: ServerAddress,
-  cookieStore: CookieStore,
+  private val cookieStore: CookieStore,
   baseClient: OkHttpClient = OkHttpClient(),
 ) : TvApi, ProfileApi {
 
@@ -118,6 +118,8 @@ class ApiClient(
 
   /** The one HTTP client of the session: images and the player share it so they share the cookie. */
   override val http: OkHttpClient get() = client
+
+  fun currentSession(): String? = cookieStore.currentSession()
 
   override val serverAddress: String get() = address.display
 
