@@ -2623,4 +2623,5 @@ export const it: Catalog = {
   "desktop.recoverDone": "L’account {name} ha una nuova password e l’accesso in due passaggi è disattivato.",
   "desktop.recoverUnknown": "Su questo server non c’è nessun account con quel nome.",
   "desktop.recoverFailed": "Non è stato possibile recuperare l’account. Il registro del server indica il motivo.",
+  "tv.codeOrRecoveryHint": "Inserisci il codice a sei cifre della tua app di autenticazione o un codice di recupero.",
 };

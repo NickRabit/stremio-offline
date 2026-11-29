@@ -2686,4 +2686,5 @@ export const en = {
   "desktop.recoverDone": "The account {name} has a new password and two-factor sign-in is off.",
   "desktop.recoverUnknown": "There is no account with that name on this server.",
   "desktop.recoverFailed": "The account could not be recovered. The server log says why.",
+  "tv.codeOrRecoveryHint": "Enter the six-digit code from your authenticator app, or a recovery code.",
 };

@@ -2623,4 +2623,5 @@ export const fr: Catalog = {
   "desktop.recoverDone": "Le compte {name} a un nouveau mot de passe et la connexion en deux étapes est désactivée.",
   "desktop.recoverUnknown": "Aucun compte ne porte ce nom sur ce serveur.",
   "desktop.recoverFailed": "Le compte n’a pas pu être récupéré. Le journal du serveur indique pourquoi.",
+  "tv.codeOrRecoveryHint": "Saisissez le code à six chiffres de votre application d’authentification ou un code de secours.",
 };

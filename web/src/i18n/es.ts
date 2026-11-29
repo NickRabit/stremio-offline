@@ -2623,4 +2623,5 @@ export const es: Catalog = {
   "desktop.recoverDone": "La cuenta {name} tiene una contraseña nueva y el inicio de sesión en dos pasos está desactivado.",
   "desktop.recoverUnknown": "No hay ninguna cuenta con ese nombre en este servidor.",
   "desktop.recoverFailed": "No se pudo recuperar la cuenta. El registro del servidor indica el motivo.",
+  "tv.codeOrRecoveryHint": "Introduce el código de seis dígitos de tu app de autenticación o un código de recuperación.",
 };

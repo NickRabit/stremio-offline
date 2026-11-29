@@ -2693,4 +2693,5 @@ export const cs: Catalog = {
   "desktop.recoverDone": "Účet {name} má nové heslo a dvoufázové přihlášení je vypnuté.",
   "desktop.recoverUnknown": "Účet s tímto jménem na tomto serveru není.",
   "desktop.recoverFailed": "Účet se nepodařilo obnovit. Důvod je v logu serveru.",
+  "tv.codeOrRecoveryHint": "Zadejte šestimístný kód z ověřovací aplikace, nebo záchranný kód.",
 };

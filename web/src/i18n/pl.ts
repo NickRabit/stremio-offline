@@ -2640,4 +2640,5 @@ export const pl: Catalog = {
   "desktop.recoverDone": "Konto {name} ma nowe hasło, a logowanie dwuetapowe jest wyłączone.",
   "desktop.recoverUnknown": "Na tym serwerze nie ma konta o tej nazwie.",
   "desktop.recoverFailed": "Nie udało się odzyskać konta. Przyczyna jest w dzienniku serwera.",
+  "tv.codeOrRecoveryHint": "Wpisz sześciocyfrowy kod z aplikacji uwierzytelniającej lub kod odzyskiwania.",
 };

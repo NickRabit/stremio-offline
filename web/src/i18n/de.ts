@@ -2623,4 +2623,5 @@ export const de: Catalog = {
   "desktop.recoverDone": "Das Konto {name} hat ein neues Passwort, die Zwei-Faktor-Anmeldung ist ausgeschaltet.",
   "desktop.recoverUnknown": "Auf diesem Server gibt es kein Konto mit diesem Namen.",
   "desktop.recoverFailed": "Das Konto konnte nicht wiederhergestellt werden. Der Grund steht im Serverprotokoll.",
+  "tv.codeOrRecoveryHint": "Gib den sechsstelligen Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.",
 };

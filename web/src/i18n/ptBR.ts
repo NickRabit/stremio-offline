@@ -2623,4 +2623,5 @@ export const ptBR: Catalog = {
   "desktop.recoverDone": "A conta {name} tem uma senha nova e o login em duas etapas está desativado.",
   "desktop.recoverUnknown": "Não há nenhuma conta com esse nome neste servidor.",
   "desktop.recoverFailed": "Não foi possível recuperar a conta. O log do servidor mostra o motivo.",
+  "tv.codeOrRecoveryHint": "Digite o código de seis dígitos do seu app autenticador ou um código de recuperação.",
 };
