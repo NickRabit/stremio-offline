@@ -228,4 +228,26 @@ describe("ProfileSwitcher", () => {
     await act(async () => { button("Cancel")!.click(); });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("asks for a second factor and resends the password with the code", async () => {
+    profilesMock.mockResolvedValue({ profiles: [
+      { id: "usr_a", username: "Alice", unlock: "password", current: false },
+      { id: "usr_b", username: "Bob", unlock: "none", current: true },
+    ] });
+    switchMock.mockRejectedValueOnce(new ApiError(
+      "Enter the code", 401, undefined, "err.secondFactorRequired", undefined, undefined, undefined, undefined, { challenge: "ch_1" },
+    ));
+    await mount();
+    await choose("Alice");
+    await fill("secret", ".profile-password");
+    await act(async () => { button("Switch")!.click(); await flush(); });
+
+    expect(document.body.textContent).toContain("This profile uses two-factor sign-in. Enter its code.");
+    expect(document.body.querySelector<HTMLInputElement>(".profile-password")?.value).toBe("secret");
+    await fill("123456", 'input[autocomplete="one-time-code"]');
+    await act(async () => { button("Switch")!.click(); await flush(); });
+
+    expect(switchMock).toHaveBeenNthCalledWith(1, { id: "usr_a", password: "secret" });
+    expect(switchMock).toHaveBeenNthCalledWith(2, { id: "usr_a", password: "secret", code: "123456" });
+  });
 });

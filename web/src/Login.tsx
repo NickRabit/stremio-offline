@@ -1,12 +1,25 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { CirclePlay, KeyRound, Languages, LogOut, ShieldAlert } from "lucide-react";
-import { api, describeError } from "./api";
-import type { Session } from "./types";
+import { api, ApiError, describeError } from "./api";
+import type { Session, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
-import { LOCALES, LOCALE_NAMES, useI18n, type Locale } from "./i18n";
+import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
+import { TwoFactorCodeField } from "./TwoFactorCodeField";
+import { TwoFactorDisableDialog, TwoFactorNewCodesDialog, TwoFactorSetup } from "./TwoFactorSetup";
+
+const NOTICE_KEY = "two-factor-notice";
+
+const enabledDate = (value?: string) => {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(localeTag(), { dateStyle: "medium" });
+};
+
+const factorBody = (recovery: boolean, factor: string) =>
+  recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") };
 
 export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (session: Session) => void }) {
   const { t, locale, setLocale } = useI18n();
@@ -14,11 +27,45 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [remember, setRemember] = useState(true);
+  const [challenge, setChallenge] = useState("");
+  const [factor, setFactor] = useState("");
+  const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const pending = useRef(false);
+
+  const finish = async (signedIn: Session & { recoveryCodesLeft?: number }) => {
+    if (typeof signedIn.recoveryCodesLeft === "number" && signedIn.recoveryCodesLeft <= 3) {
+      try { sessionStorage.setItem(NOTICE_KEY, t("auth.recoveryLow", { count: signedIn.recoveryCodesLeft })); }
+      catch { /* private mode keeps the sign-in */ }
+    }
+    const current = await api.me().catch(() => null);
+    onSession(current && !("setup" in current) && current.username === signedIn.username ? current : signedIn);
+  };
+
+  const submitCode = async () => {
+    if (!challenge || pending.current) return;
+    if (!recovery && factor.replace(/\D/g, "").length !== 6) return;
+    if (recovery && !factor.trim()) return;
+    pending.current = true;
+    setError("");
+    setBusy(true);
+    try {
+      await finish(await api.loginCode({ challenge, ...factorBody(recovery, factor) }));
+    } catch (value) {
+      if (value instanceof ApiError && value.messageKey === "err.challengeExpired") {
+        setChallenge("");
+        setFactor("");
+        setRecovery(false);
+        setPassword("");
+      } else if (value instanceof ApiError && value.messageKey === "err.badCode") setFactor("");
+      setError(describeError(value));
+    } finally { pending.current = false; setBusy(false); }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (challenge) { await submitCode(); return; }
     setError(""); setBusy(true);
     try {
       if (setup) {
@@ -27,43 +74,68 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
         onSession(await api.setup(username.trim(), password, locale));
       } else {
-        const signedIn = await api.login(username.trim(), password, remember);
-        const current = await api.me().catch(() => null);
-        onSession(current && !("setup" in current) && current.username === signedIn.username ? current : signedIn);
+        try {
+          await finish(await api.login(username.trim(), password, remember));
+        } catch (value) {
+          if (value instanceof ApiError && value.messageKey === "err.secondFactorRequired" && typeof value.body?.challenge === "string") {
+            setChallenge(value.body.challenge);
+            setPassword("");
+            setFactor("");
+            setRecovery(false);
+            setError("");
+            return;
+          }
+          throw value;
+        }
       }
     } catch (value) { setError(describeError(value)); }
     finally { setBusy(false); }
+  };
+
+  const back = () => {
+    setChallenge("");
+    setFactor("");
+    setRecovery(false);
+    setError("");
   };
 
   return <div className="login-screen">
     <form className="panel login-card" onSubmit={submit}>
       <div className="login-brand"><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></div>
 
-      {setup
-        ? <p className="login-warning"><ShieldAlert/> {t("auth.setupLead")}</p>
-        : <p className="login-lead">{t("auth.signInLead")}</p>}
+      {challenge ? <>
+        <p className="login-lead">{t("auth.codeTitle")}</p>
+        <p className="login-lead">{t("auth.codeHint")}</p>
+        <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}
+          autoFocus onComplete={() => void submitCode()}/>
+      </> : <>
+        {setup
+          ? <p className="login-warning"><ShieldAlert/> {t("auth.setupLead")}</p>
+          : <p className="login-lead">{t("auth.signInLead")}</p>}
 
-      {setup && <label><span><Languages/> {t("auth.language")}</span>
-        <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label={t("auth.language")}>
-          {LOCALES.map((code) => <option key={code} value={code}>{LOCALE_NAMES[code]}</option>)}
-        </select></label>}
+        {setup && <label><span><Languages/> {t("auth.language")}</span>
+          <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)} aria-label={t("auth.language")}>
+            {LOCALES.map((code) => <option key={code} value={code}>{LOCALE_NAMES[code]}</option>)}
+          </select></label>}
 
-      <label><span>{t("auth.username")}</span>
-        <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required/></label>
+        <label><span>{t("auth.username")}</span>
+          <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required/></label>
 
-      <label><span>{t("auth.password")}</span>
-        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
-          autoComplete={setup ? "new-password" : "current-password"} required/></label>
+        <label><span>{t("auth.password")}</span>
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+            autoComplete={setup ? "new-password" : "current-password"} required/></label>
 
-      {setup && <label><span>{t("auth.passwordRepeat")}</span>
-        <input type="password" value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}
+        {setup && <label><span>{t("auth.passwordRepeat")}</span>
+          <input type="password" value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}
 
-      {!setup && <label className="login-remember">
-        <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)}/>
-        <span>{t("auth.remember")}</span></label>}
+        {!setup && <label className="login-remember">
+          <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)}/>
+          <span>{t("auth.remember")}</span></label>}
+      </>}
 
       {error && <p className="login-error">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {setup ? t("auth.createAccount") : t("auth.signIn")}</button>
+      {challenge && <button type="button" onClick={back}>{t("auth.back")}</button>}
     </form>
   </div>;
 }
@@ -80,6 +152,8 @@ export function PasswordChangeRequired({ session, onSession }: {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [repeat, setRepeat] = useState("");
+  const [factor, setFactor] = useState("");
+  const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -89,7 +163,12 @@ export function PasswordChangeRequired({ session, onSession }: {
     if (newPassword.length < 6) return setError(t("auth.newPasswordTooShort"));
     if (newPassword !== repeat) return setError(t("auth.passwordMismatch"));
     setBusy(true);
-    try { onSession(await api.changeCredentials({ currentPassword, newPassword })); }
+    try {
+      onSession(await api.changeCredentials({
+        currentPassword, newPassword,
+        ...(session.twoFactor ? factorBody(recovery, factor) : {}),
+      }));
+    }
     catch (caught) { setError(describeError(caught)); }
     finally { setBusy(false); }
   };
@@ -113,6 +192,8 @@ export function PasswordChangeRequired({ session, onSession }: {
         <input type="password" value={repeat} onChange={(event) => setRepeat(event.target.value)}
           autoComplete="new-password" required/></label>
 
+      {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
+
       {error && <p className="login-error">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {t("auth.changeCredentials")}</button>
       <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
@@ -134,14 +215,43 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [newPin, setNewPin] = useState("");
   const [pinBusy, setPinBusy] = useState(false);
   const [avatarPicker, setAvatarPicker] = useState(false);
+  const [factor, setFactor] = useState("");
+  const [recovery, setRecovery] = useState(false);
+  const [twoFactorStatus, setTwoFactorStatus] = useState<TwoFactorStatus | null>(null);
+  const [twoFactorFailed, setTwoFactorFailed] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [disableOpen, setDisableOpen] = useState(false);
+  const [codesOpen, setCodesOpen] = useState(false);
+  const showTwoFactor = !restricted && !session.child;
+
+  useEffect(() => {
+    if (!showTwoFactor) return;
+    let alive = true;
+    api.twoFactor().then((status) => { if (alive) setTwoFactorStatus(status); }, (error) => {
+      if (!alive) return;
+      setTwoFactorFailed(true);
+      onError(error);
+    });
+    return () => { alive = false; };
+  }, [showTwoFactor]);
+
+  const reloadAccount = async () => {
+    setTwoFactorStatus(await api.twoFactor());
+    const me = await api.me();
+    if (!("setup" in me)) onSession({ ...session, ...me });
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (newPassword.length < 6) return onError(new Error(t("auth.newPasswordTooShort")));
     setBusy(true);
     try {
-      onSession(await api.changeCredentials({ username: username.trim(), currentPassword, newPassword }));
-      setCurrentPassword(""); setNewPassword("");
+      const next = await api.changeCredentials({
+        username: username.trim(), currentPassword, newPassword,
+        ...(session.twoFactor ? factorBody(recovery, factor) : {}),
+      });
+      onSession({ ...session, ...next });
+      setCurrentPassword(""); setNewPassword(""); setFactor("");
       onNotify(t("auth.credentialsChanged"));
     } catch (error) { onError(error); }
     finally { setBusy(false); }
@@ -202,6 +312,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <SettingControl title={t("auth.newPassword")} text={t("auth.newPasswordHint")}>
           <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required/>
         </SettingControl>
+        {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
       </>}
       <div className="setting-actions">
         {!restricted && <button className="primary" disabled={busy}><KeyRound/> {t("auth.changeCredentials")}</button>}
@@ -211,6 +322,39 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
       </div>
       {!restricted && <small className="setting-note">{t("auth.sessionNote")}</small>}
     </form>
+    {showTwoFactor && <section className="panel settings-section">
+      <SettingsSectionHead icon={<KeyRound/>} title={t("twoFactor.title")}/>
+      {twoFactorStatus === null && !twoFactorFailed && <p className="identify-hint">{t("common.loading")}</p>}
+      {twoFactorStatus && !twoFactorStatus.enabled && <>
+        <p className="identify-hint">{t("twoFactor.hint")}</p>
+        <div className="setting-actions">
+          <button type="button" className="primary" onClick={() => setSetupOpen(true)}>{t("twoFactor.turnOn")}</button>
+        </div>
+      </>}
+      {twoFactorStatus?.enabled && <>
+        <p>{t("twoFactor.onSince", { date: enabledDate(twoFactorStatus.enabledAt) })}</p>
+        <p>{t("twoFactor.codesLeft", { count: twoFactorStatus.recoveryCodesLeft ?? 0 })}</p>
+        {twoFactorStatus.required && <p className="identify-hint">{t("twoFactor.requiredHint")}</p>}
+        <div className="setting-actions">
+          <button type="button" onClick={() => setCodesOpen(true)}>{t("twoFactor.newCodes")}</button>
+          {!twoFactorStatus.required && <button type="button" className="danger" onClick={() => setDisableOpen(true)}>{t("twoFactor.turnOff")}</button>}
+        </div>
+      </>}
+    </section>}
+    {setupOpen && <TwoFactorSetup session={session} onClose={() => setSetupOpen(false)} onFinished={() => {
+      setSetupOpen(false);
+      onNotify(t("twoFactor.turnedOn"));
+      void reloadAccount().catch(onError);
+    }}/>}
+    {disableOpen && <TwoFactorDisableDialog onClose={() => setDisableOpen(false)} onDone={() => {
+      setDisableOpen(false);
+      onNotify(t("twoFactor.turnedOff"));
+      void reloadAccount().catch(onError);
+    }}/>}
+    {codesOpen && <TwoFactorNewCodesDialog session={session} onClose={() => setCodesOpen(false)} onDone={() => {
+      setCodesOpen(false);
+      void api.twoFactor().then(setTwoFactorStatus).catch(onError);
+    }}/>}
     {!restricted && <section className="panel settings-section avatar-settings">
       <SettingsSectionHead icon={<Avatar name={session.username} avatar={session.avatar} size={28}/>} title={t("avatar.title")}/>
       <div className="avatar-setting-row">
@@ -245,4 +389,24 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     />}
     {!restricted && pairing && <PairDeviceDialog session={session} onClose={() => setPairing(false)} onNotify={onNotify}/>}
   </>;
+}
+
+export function TwoFactorSetupRequired({ session, onSession }: {
+  session: Session; onSession: (session: Session) => void;
+}) {
+  const { t } = useI18n();
+  const signOut = async () => { try { await api.logout(false); } finally { location.reload(); } };
+  const finish = async () => {
+    const current = await api.me().catch(() => null);
+    if (current && !("setup" in current)) onSession(current);
+  };
+  return <div className="login-screen">
+    <div className="panel login-card">
+      <div className="login-brand"><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></div>
+      <h2>{t("twoFactor.gateTitle")}</h2>
+      <p className="login-lead">{t("twoFactor.gateHint")}</p>
+      <TwoFactorSetup session={session} onFinished={() => void finish()}/>
+      <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
+    </div>
+  </div>;
 }

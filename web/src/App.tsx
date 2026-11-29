@@ -7,7 +7,7 @@ import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./set
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
-import { LoginScreen, PasswordChangeRequired } from "./Login";
+import { LoginScreen, PasswordChangeRequired, TwoFactorSetupRequired } from "./Login";
 import { clearPairLink, PairDeviceDialog, pairLinkCode } from "./PairDeviceDialog";
 import { ProfileSwitcher } from "./ProfileSwitcher";
 import { AccountMenu } from "./AccountMenu";
@@ -1042,6 +1042,16 @@ export function App() {
     } catch (error) { fail(error); }
   };
   const notify = (text: string) => { setMessage(text); setTimeout(() => setMessage(""), 3200); };
+  useEffect(() => {
+    if (!session || session.mustChangePassword || session.twoFactorSetupRequired) return;
+    let text = "";
+    try { text = sessionStorage.getItem("two-factor-notice") ?? ""; }
+    catch { return; }
+    if (!text) return;
+    sessionStorage.removeItem("two-factor-notice");
+    setMessage(text);
+    window.setTimeout(() => setMessage(""), 3200);
+  }, [session]);
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
   useEffect(() => { if (pairLink) clearPairLink(); }, []);
   const ready = Boolean(session);
@@ -3720,6 +3730,7 @@ export function App() {
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.
   if (session?.mustChangePassword) return <PasswordChangeRequired session={session} onSession={(next) => setSession({ ...session, ...next })}/>;
+  if (session?.twoFactorSetupRequired) return <TwoFactorSetupRequired session={session} onSession={(next) => setSession({ ...session, ...next })}/>;
   const selectedRating = imdbRating(selected);
   const selectedFactText = [selected?.releaseInfo || selected?.year, ...(selected?.genres || []).slice(0, 3).map(genreLabel), runtimeLabel(selected?.runtime ?? selectedSummary?.runtime, localeTag())].filter(Boolean).join(" · ");
   const panelAge = TitleExtraFacts({ extras: panelExtras.extras, language: settings.uiLanguage, name: selected?.name }).ageBadge;
