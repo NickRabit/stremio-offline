@@ -4,6 +4,9 @@ auth.brandEyebrow
 auth.username
 auth.password
 auth.signIn
+auth.codeTitle
+auth.code
+auth.back
 auth.signOut
 auth.signedInAs
 pair.phone
@@ -546,5 +549,8 @@ searchAll.people
 home.childEmptyText
 library.childEmptyText
 tv.errSecondFactor
+tv.codeOrRecoveryHint
+err.badCode
+err.challengeExpired
 tv.errTwoFactorSetup
 tv.switchSecondFactor

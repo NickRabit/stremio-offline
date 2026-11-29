@@ -5,6 +5,9 @@
   <string name="auth_username">Nazwa użytkownika</string>
   <string name="auth_password">Hasło</string>
   <string name="auth_sign_in">Zaloguj się</string>
+  <string name="auth_code_title">Logowanie dwuetapowe</string>
+  <string name="auth_code">Kod</string>
+  <string name="auth_back">Wstecz</string>
   <string name="auth_sign_out">Wyloguj się</string>
   <string name="auth_signed_in_as">Zalogowano jako %1$s</string>
   <string name="pair_phone">Zaloguj się telefonem</string>
@@ -602,6 +605,9 @@
   <string name="home_child_empty_text">To, co obejrzysz, pojawi się tutaj.</string>
   <string name="library_child_empty_text">O tym, co jest w bibliotece, decyduje dorosły.</string>
   <string name="tv_err_second_factor">To konto używa logowania dwuetapowego. Zaloguj się telefonem.</string>
+  <string name="tv_code_or_recovery_hint">Wpisz sześciocyfrowy kod z aplikacji uwierzytelniającej lub kod odzyskiwania.</string>
+  <string name="err_bad_code">Ten kod jest nieprawidłowy.</string>
+  <string name="err_challenge_expired">Logowanie trwało za długo. Wpisz hasło ponownie.</string>
   <string name="tv_err_two_factor_setup">Dokończ konfigurację logowania dwuetapowego w interfejsie webowym, a potem zaloguj się ponownie.</string>
   <string name="tv_switch_second_factor">Ten profil używa logowania dwuetapowego. Wyloguj się i wejdź do niego przez Zaloguj telefonem.</string>
 </resources>

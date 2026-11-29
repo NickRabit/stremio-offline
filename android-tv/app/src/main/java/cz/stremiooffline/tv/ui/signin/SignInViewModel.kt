@@ -14,6 +14,7 @@ import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.AvatarDto
 import cz.stremiooffline.tv.data.CookieStore
+import cz.stremiooffline.tv.data.LoginResult
 import cz.stremiooffline.tv.data.MeResult
 import cz.stremiooffline.tv.data.MemorySessionPersistence
 import cz.stremiooffline.tv.data.PairingErrorInfo
@@ -60,6 +61,8 @@ data class SignInState(
   val error: ApiFailure? = null,
   val errorSeconds: Int? = null,
   val pairing: PairingState = PairingState.Idle,
+  val challenge: String? = null,
+  val code: String = "",
 )
 
 fun ApiFailure.messageRes(): Int = when (this) {
@@ -75,6 +78,8 @@ fun ApiFailure.messageRes(): Int = when (this) {
   ApiFailure.Generic -> R.string.tv_err_generic
   ApiFailure.SecondFactor -> R.string.tv_err_second_factor
   ApiFailure.TwoFactorSetup -> R.string.tv_err_two_factor_setup
+  ApiFailure.BadCode -> R.string.err_bad_code
+  ApiFailure.ChallengeExpired -> R.string.err_challenge_expired
 }
 
 /** The web interface opens the pairing confirmation for `?pair=`; the prefix of a reverse proxy is kept. */
@@ -125,8 +130,11 @@ interface SignInActions {
   fun onServerChange(value: String)
   fun onUsernameChange(value: String)
   fun onPasswordChange(value: String)
+  fun onCodeChange(value: String)
   fun checkServer()
   fun signIn()
+  fun submitCode()
+  fun cancelCode()
   fun startPairing()
   fun cancelPairing()
   fun onScreenLeave()
@@ -167,6 +175,8 @@ class SignInViewModel(
       error = null,
       errorSeconds = null,
       pairing = PairingState.Idle,
+      challenge = null,
+      code = "",
     )
   }
 
@@ -176,6 +186,10 @@ class SignInViewModel(
 
   override fun onPasswordChange(value: String) {
     state = state.copy(password = value, error = null, errorSeconds = null)
+  }
+
+  override fun onCodeChange(value: String) {
+    state = state.copy(code = value, error = null, errorSeconds = null)
   }
 
   /** The reachability line under the address field, checked when the field is left. */
@@ -228,32 +242,82 @@ class SignInViewModel(
           }
           null -> Unit
         }
-        val login = api.login(username, password)
-        if (login.mustChangePassword) {
-          api.logout()
-          store.clearSession()
-          return@launch fail(ApiFailure.MustChangePassword)
-        }
-        if (login.twoFactorSetupRequired) {
-          api.logout()
-          store.clearSession()
-          return@launch fail(ApiFailure.TwoFactorSetup)
-        }
-        val me = api.me() as? MeResult.SignedIn
-          ?: return@launch fail(ApiFailure.SessionExpired)
-        succeed(
-          address,
-          me.username,
-          me.language,
-          api,
-          child = me.child,
-          catalogue = me.catalogue,
-          avatar = me.avatar,
-        )
+        afterLogin(api, api.login(username, password), address)
       } catch (error: ApiError) {
-        fail(error.failure, error.seconds)
+        if (error.failure == ApiFailure.SecondFactor && !error.challenge.isNullOrBlank()) {
+          state = state.copy(
+            busy = false,
+            password = "",
+            code = "",
+            error = null,
+            errorSeconds = null,
+            challenge = error.challenge,
+          )
+        } else {
+          fail(error.failure, error.seconds)
+        }
       }
     }
+  }
+
+  override fun submitCode() {
+    val challenge = state.challenge ?: return
+    if (state.busy) return
+    val code = state.code
+    val address = ServerAddress.parse(state.server)
+    if (address == null) {
+      state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable), error = ApiFailure.Unreachable)
+      return
+    }
+    viewModelScope.launch {
+      state = state.copy(busy = true, error = null, errorSeconds = null)
+      val api = clientFor(address)
+      try {
+        afterLogin(api, api.loginCode(challenge, code), address)
+      } catch (error: ApiError) {
+        when (error.failure) {
+          ApiFailure.BadCode -> state = state.copy(busy = false, code = "", error = ApiFailure.BadCode, errorSeconds = null)
+          ApiFailure.ChallengeExpired -> state = state.copy(
+            busy = false,
+            challenge = null,
+            code = "",
+            error = ApiFailure.ChallengeExpired,
+            errorSeconds = null,
+          )
+          else -> fail(error.failure, error.seconds)
+        }
+      }
+    }
+  }
+
+  override fun cancelCode() {
+    state = state.copy(challenge = null, code = "", error = null)
+  }
+
+  /** The part of a password sign-in that also follows a correct code. */
+  private suspend fun afterLogin(api: ApiClient, login: LoginResult, address: ServerAddress) {
+    if (login.mustChangePassword) {
+      api.logout()
+      store.clearSession()
+      fail(ApiFailure.MustChangePassword)
+      return
+    }
+    if (login.twoFactorSetupRequired) {
+      api.logout()
+      store.clearSession()
+      fail(ApiFailure.TwoFactorSetup)
+      return
+    }
+    val me = api.me() as? MeResult.SignedIn ?: return fail(ApiFailure.SessionExpired)
+    succeed(
+      address,
+      me.username,
+      me.language,
+      api,
+      child = me.child,
+      catalogue = me.catalogue,
+      avatar = me.avatar,
+    )
   }
 
   override fun startPairing() {

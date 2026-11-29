@@ -238,7 +238,7 @@ class SignInViewModelTest {
   }
 
   @Test
-  fun `password sign-in answered second factor keeps no session`() {
+  fun `password sign-in answered second factor without a challenge keeps no session`() {
     Dispatchers.setMain(Dispatchers.Unconfined)
     val server = MockWebServer()
     server.start()
@@ -251,7 +251,7 @@ class SignInViewModelTest {
       server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
       server.enqueue(
         MockResponse().setResponseCode(401)
-          .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+          .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired"}"""),
       )
       viewModel.reset(address.display, null)
       viewModel.onUsernameChange("demo")
@@ -260,8 +260,151 @@ class SignInViewModelTest {
       settle(viewModel)
 
       assertEquals(ApiFailure.SecondFactor, viewModel.state.error)
+      assertNull(viewModel.state.challenge)
       assertNull(store.loadSession(address.origin))
       assertEquals(0, signedIn)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `second factor with a challenge opens the code step`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn = 0
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> signedIn += 1 })
+      openCodeStep(server, viewModel, address)
+
+      assertEquals("tok", viewModel.state.challenge)
+      assertEquals("", viewModel.state.password)
+      assertEquals("", viewModel.state.code)
+      assertNull(viewModel.state.error)
+      assertEquals(false, viewModel.state.busy)
+      assertNull(store.loadSession(address.origin))
+      assertEquals(0, signedIn)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `a right code ends signed in with a stored session`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn: String? = null
+      val viewModel = SignInViewModel(store, { username, _, _, _, _, _, _ -> signedIn = username })
+      openCodeStep(server, viewModel, address)
+      server.enqueue(
+        MockResponse()
+          .setHeader("set-cookie", "stremio_offline_session=tv-session; Path=/; HttpOnly; Max-Age=2592000")
+          .setBody("""{"username":"demo","role":"admin","mustChangePassword":false}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home","uiLanguage":"cs"}"""))
+      viewModel.onCodeChange("123456")
+      viewModel.submitCode()
+      settle(viewModel)
+
+      assertEquals("demo", signedIn)
+      assertEquals("tv-session", store.loadSession(address.origin))
+      assertEquals(address.display, store.serverUrl)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `a wrong code keeps the step and clears the field`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn = 0
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> signedIn += 1 })
+      openCodeStep(server, viewModel, address)
+      server.enqueue(
+        MockResponse().setResponseCode(401)
+          .setBody("""{"error":"The code is wrong.","messageKey":"err.badCode"}"""),
+      )
+      viewModel.onCodeChange("000000")
+      viewModel.submitCode()
+      settle(viewModel)
+
+      assertEquals("tok", viewModel.state.challenge)
+      assertEquals("", viewModel.state.code)
+      assertEquals(ApiFailure.BadCode, viewModel.state.error)
+      assertEquals(false, viewModel.state.busy)
+      assertEquals(0, signedIn)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `an expired challenge returns to the password form`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> })
+      openCodeStep(server, viewModel, address)
+      server.enqueue(
+        MockResponse().setResponseCode(401)
+          .setBody("""{"error":"The sign-in took too long. Enter your password again.","messageKey":"err.challengeExpired"}"""),
+      )
+      viewModel.onCodeChange("000000")
+      viewModel.submitCode()
+      settle(viewModel)
+
+      assertNull(viewModel.state.challenge)
+      assertEquals("", viewModel.state.code)
+      assertEquals(ApiFailure.ChallengeExpired, viewModel.state.error)
+      assertEquals("demo", viewModel.state.username)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `two-factor setup required after the code signs out like the password path`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn = 0
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> signedIn += 1 })
+      openCodeStep(server, viewModel, address)
+      server.enqueue(
+        MockResponse()
+          .setHeader("set-cookie", "stremio_offline_session=tmp; Path=/; HttpOnly")
+          .setBody("""{"username":"demo","role":"admin","twoFactorSetupRequired":true}"""),
+      )
+      server.enqueue(MockResponse().setResponseCode(204))
+      viewModel.onCodeChange("123456")
+      viewModel.submitCode()
+      settle(viewModel)
+
+      assertEquals(ApiFailure.TwoFactorSetup, viewModel.state.error)
+      assertNull(store.loadSession(address.origin))
+      assertEquals(0, signedIn)
+      val paths = List(server.requestCount) { server.takeRequest().path }
+      assertTrue(paths.contains("/api/auth/login/code"))
+      assertTrue(paths.contains("/api/auth/logout"))
     } finally {
       server.shutdown()
     }
@@ -300,6 +443,20 @@ class SignInViewModelTest {
     } finally {
       server.shutdown()
     }
+  }
+
+  private fun openCodeStep(server: MockWebServer, viewModel: SignInViewModel, address: ServerAddress) {
+    server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+    server.enqueue(
+      MockResponse().setResponseCode(401)
+        .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+    )
+    viewModel.reset(address.display, null)
+    viewModel.onUsernameChange("demo")
+    viewModel.onPasswordChange("secret")
+    viewModel.signIn()
+    settle(viewModel)
   }
 
   private fun settle(viewModel: SignInViewModel) {

@@ -55,6 +55,8 @@ const val TagAddress = "signin_address"
 const val TagUsername = "signin_username"
 const val TagPassword = "signin_password"
 const val TagSignIn = "signin_submit"
+const val TagCode = "signin_code"
+const val TagCodeBack = "signin_code_back"
 const val TagPhone = "signin_phone"
 const val TagPairCode = "signin_pair_code"
 const val TagPairCancel = "signin_pair_cancel"
@@ -75,6 +77,7 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
   val pairingCancelFocus = remember { FocusRequester() }
 
   val usernameFocus = remember { FocusRequester() }
+  val codeFocus = remember { FocusRequester() }
   val ready = state.check is ServerCheck.Found
   // Where focus goes once the server answers; the fields below the address stay closed until then.
   val pendingFocus = remember { mutableStateOf<FocusRequester?>(null) }
@@ -103,8 +106,8 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
     else if (wasPairing.value) phoneFocus.requestFocus()
     wasPairing.value = pairingShown
   }
-  LaunchedEffect(state.error) {
-    if (state.error == ApiFailure.SecondFactor) phoneFocus.requestFocus()
+  LaunchedEffect(state.challenge) {
+    if (state.challenge != null && state.pairing is PairingState.Idle) runCatching { codeFocus.requestFocus() }
   }
   DisposableEffect(Unit) {
     onDispose { viewModel.onScreenLeave() }
@@ -151,43 +154,57 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
       ) { ServerStatusLine(state.check) }
 
       if (state.pairing is PairingState.Idle) {
-        TvTextField(
-          label = stringResource(R.string.auth_username),
-          value = state.username,
-          onValueChange = viewModel::onUsernameChange,
-          surfaceRequester = usernameFocus,
-          testTag = TagUsername,
-          enabled = ready,
-        )
-        TvTextField(
-          label = stringResource(R.string.auth_password),
-          value = state.password,
-          onValueChange = viewModel::onPasswordChange,
-          password = true,
-          imeAction = ImeAction.Done,
-          testTag = TagPassword,
-          enabled = ready,
-        )
-        Row(
-          // Coming down from the password, focus lands on Sign in, not on whichever button is nearer.
-          modifier = Modifier
-            .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Down) signInFocus.requestFocus() } }
-            .focusGroup(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          FocusButton(
-            text = stringResource(R.string.auth_sign_in),
-            onClick = viewModel::signIn,
-            modifier = Modifier.focusRequester(signInFocus).focusProperties { canFocus = ready }.testTag(TagSignIn),
-            kind = FocusButtonKind.Primary,
+        if (state.challenge != null) {
+          CodeStep(
+            code = state.code,
+            onCodeChange = viewModel::onCodeChange,
+            onSubmit = viewModel::submitCode,
+            onPhone = viewModel::startPairing,
+            onBack = viewModel::cancelCode,
+            codeFocus = codeFocus,
+            submitFocus = signInFocus,
+            phoneFocus = phoneFocus,
             enabled = ready,
           )
-          FocusButton(
-            text = stringResource(R.string.pair_phone),
-            onClick = viewModel::startPairing,
-            modifier = Modifier.focusRequester(phoneFocus).focusProperties { canFocus = ready }.testTag(TagPhone),
+        } else {
+          TvTextField(
+            label = stringResource(R.string.auth_username),
+            value = state.username,
+            onValueChange = viewModel::onUsernameChange,
+            surfaceRequester = usernameFocus,
+            testTag = TagUsername,
             enabled = ready,
           )
+          TvTextField(
+            label = stringResource(R.string.auth_password),
+            value = state.password,
+            onValueChange = viewModel::onPasswordChange,
+            password = true,
+            imeAction = ImeAction.Done,
+            testTag = TagPassword,
+            enabled = ready,
+          )
+          Row(
+            // Coming down from the password, focus lands on Sign in, not on whichever button is nearer.
+            modifier = Modifier
+              .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Down) signInFocus.requestFocus() } }
+              .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            FocusButton(
+              text = stringResource(R.string.auth_sign_in),
+              onClick = viewModel::signIn,
+              modifier = Modifier.focusRequester(signInFocus).focusProperties { canFocus = ready }.testTag(TagSignIn),
+              kind = FocusButtonKind.Primary,
+              enabled = ready,
+            )
+            FocusButton(
+              text = stringResource(R.string.pair_phone),
+              onClick = viewModel::startPairing,
+              modifier = Modifier.focusRequester(phoneFocus).focusProperties { canFocus = ready }.testTag(TagPhone),
+              enabled = ready,
+            )
+          }
         }
         val error = state.error
         if (error != null) {
@@ -213,6 +230,69 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
         )
       }
     }
+  }
+}
+
+@Composable
+private fun CodeStep(
+  code: String,
+  onCodeChange: (String) -> Unit,
+  onSubmit: () -> Unit,
+  onPhone: () -> Unit,
+  onBack: () -> Unit,
+  codeFocus: FocusRequester,
+  submitFocus: FocusRequester,
+  phoneFocus: FocusRequester,
+  enabled: Boolean,
+) {
+  Text(
+    stringResource(R.string.auth_code_title),
+    color = Tokens.Text,
+    fontSize = 15.sp,
+    fontWeight = FontWeight.Bold,
+  )
+  Text(
+    stringResource(R.string.tv_code_or_recovery_hint),
+    color = Tokens.Muted,
+    fontSize = 10.sp,
+    lineHeight = 14.sp,
+  )
+  TvTextField(
+    label = stringResource(R.string.auth_code),
+    value = code,
+    onValueChange = onCodeChange,
+    imeAction = ImeAction.Done,
+    onSubmit = onSubmit,
+    surfaceRequester = codeFocus,
+    testTag = TagCode,
+    enabled = enabled,
+  )
+  Column(
+    // Down from the code field lands on Sign in; another down reaches the phone.
+    modifier = Modifier
+      .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Down) submitFocus.requestFocus() } }
+      .focusGroup(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    FocusButton(
+      text = stringResource(R.string.auth_sign_in),
+      onClick = onSubmit,
+      modifier = Modifier.focusRequester(submitFocus).focusProperties { canFocus = enabled }.testTag(TagSignIn),
+      kind = FocusButtonKind.Primary,
+      enabled = enabled,
+    )
+    FocusButton(
+      text = stringResource(R.string.pair_phone),
+      onClick = onPhone,
+      modifier = Modifier.focusRequester(phoneFocus).focusProperties { canFocus = enabled }.testTag(TagPhone),
+      enabled = enabled,
+    )
+    FocusButton(
+      text = stringResource(R.string.auth_back),
+      onClick = onBack,
+      modifier = Modifier.focusProperties { canFocus = enabled }.testTag(TagCodeBack),
+      enabled = enabled,
+    )
   }
 }
 
