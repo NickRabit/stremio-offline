@@ -93,7 +93,7 @@ import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
 import { RemoteRootsPlaceholder } from "./RemoteRootsPlaceholder";
-import { toCssPx, useUiScale } from "./ui-scale";
+import { initialSidebarCollapsed, toCssPx, useUiScale } from "./ui-scale";
 import { useLibrarySources } from "./library-sources";
 import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
@@ -262,7 +262,9 @@ export function App() {
   // Until the first answer, an empty list means "not read yet", not "no addon installed".
   const [catalogsKnown, setCatalogsKnown] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem("sidebar-collapsed") === "1"; } catch { return false; }
+    let stored: string | null = null;
+    try { stored = localStorage.getItem("sidebar-collapsed"); } catch { /* private mode may forbid storage */ }
+    return initialSidebarCollapsed(stored);
   });
   const [catalogReset, setCatalogReset] = useState(0);
   const [statsReset, setStatsReset] = useState(0);

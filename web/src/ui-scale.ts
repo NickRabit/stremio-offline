@@ -39,8 +39,19 @@ export function viewportConditions(width: number, height: number): string[] {
   if (height <= 880) conditions.push("short-880");
   if (width >= 1920) conditions.push("wide-1920");
   if (width >= 701 && height >= 501 && height <= 680 && landscape) conditions.push("landscape-short");
+  // A landscape tablet (iPad mini 1133x744, iPad Air 1180x820) or a short laptop window: the
+  // catalogue gives its detail the full height and folds the toolbars to one row each.
+  if (width >= 981 && width <= 1300 && height <= 900) conditions.push("catalog-tablet");
   return conditions;
 }
+
+/** The menu starts narrow on a touch tablet in landscape until the person chooses; `stored` is
+ *  that choice. A laptop window of the same size keeps the menu it had. */
+export const initialSidebarCollapsed = (stored: string | null): boolean => {
+  if (stored !== null) return stored === "1";
+  const tablet = document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false;
+  return tablet && (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+};
 
 let currentChosen = readUiScale();
 let currentEffective = effectiveUiScale(currentChosen, window.innerWidth, window.innerHeight);

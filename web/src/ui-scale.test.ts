@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyUiScale, effectiveUiScale, readUiScale, toCssPx, viewportConditions, writeUiScale } from "./ui-scale";
+import { applyUiScale, effectiveUiScale, initialSidebarCollapsed, readUiScale, toCssPx, viewportConditions, writeUiScale } from "./ui-scale";
 
 beforeEach(() => {
   localStorage.clear();
@@ -8,6 +8,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("interface scale", () => {
@@ -80,8 +81,14 @@ describe("interface scale", () => {
     // A roomy desktop window at the standard size.
     expect(viewportConditions(1920, 1080)).toEqual(["wide-1100", "wide-1920"]);
     // The same window at 150 % holds 1280x720 of layout, so it compacts like that window would.
-    expect(viewportConditions(1280, 720)).toEqual(["wide-short", "catalog-tight", "catalog-compact", "narrow-1300", "wide-1100", "short-880"]);
+    expect(viewportConditions(1280, 720)).toEqual(["wide-short", "catalog-tight", "catalog-compact", "narrow-1300", "wide-1100", "short-880", "catalog-tablet"]);
     expect(viewportConditions(1024, 640)).toContain("landscape-short");
+    // iPad mini and iPad Air in landscape; not a desktop, a portrait tablet or a phone.
+    expect(viewportConditions(1133, 744)).toContain("catalog-tablet");
+    expect(viewportConditions(1180, 820)).toContain("catalog-tablet");
+    expect(viewportConditions(1440, 900)).not.toContain("catalog-tablet");
+    expect(viewportConditions(1280, 1000)).not.toContain("catalog-tablet");
+    expect(viewportConditions(744, 1133)).not.toContain("catalog-tablet");
     expect(viewportConditions(390, 844)).toEqual(["narrow-1300", "short-880"]);
   });
 
@@ -94,5 +101,19 @@ describe("interface scale", () => {
     writeUiScale(1.5);
     expect(document.documentElement.dataset.viewport?.split(" ")).toContain("catalog-compact");
     expect(document.documentElement.dataset.viewport?.split(" ")).not.toContain("wide-1920");
+  });
+
+  it("starts the menu narrow on a landscape touch tablet until the person chooses", () => {
+    const pointer = (coarse: boolean) => vi.stubGlobal("matchMedia", (query: string) =>
+      ({ matches: coarse && query === "(pointer: coarse)", media: query } as MediaQueryList));
+    document.documentElement.dataset.viewport = "catalog-compact catalog-tablet";
+    pointer(false);
+    expect(initialSidebarCollapsed(null), "a laptop window keeps the wide menu").toBe(false);
+    pointer(true);
+    expect(initialSidebarCollapsed(null)).toBe(true);
+    expect(initialSidebarCollapsed("0")).toBe(false);
+    document.documentElement.dataset.viewport = "wide-1100 wide-1920";
+    expect(initialSidebarCollapsed(null)).toBe(false);
+    expect(initialSidebarCollapsed("1")).toBe(true);
   });
 });
