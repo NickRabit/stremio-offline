@@ -26,7 +26,7 @@ const edges = (page: Page) => page.evaluate(() => {
     tablet: document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false,
     searchTop: top(".searchbar"),
     detailTop: top(".detail-panel"),
-    controlTops: controls.map((c) => Math.round(c.getBoundingClientRect().top)),
+    controlMiddles: controls.map((c) => { const box = c.getBoundingClientRect(); return Math.round(box.top + box.height / 2); }),
     search: right(".searchbar"),
     filters: right(".filterbar"),
     results: right(".result-panel"),
@@ -41,22 +41,27 @@ const edges = (page: Page) => page.evaluate(() => {
   };
 });
 
-test("the search bar ends with the sources panel", async ({ page }) => {
+// Landscape tablets and short laptop windows (`catalog-tablet` in ui-scale.ts) put the detail beside the search.
+const TABLET_PROJECTS = ["tablet-landscape", "desktop-short"];
+
+test("the search bar ends with the sources panel", async ({ page }, testInfo) => {
+  test.skip(TABLET_PROJECTS.includes(testInfo.project.name), "a landscape tablet keeps the search over the results; the next test covers it");
   await openCatalog(page);
-  const { search, detail, results, tablet } = await edges(page);
-  test.skip(tablet, "a landscape tablet keeps the search over the results; the next test covers it");
+  const { search, detail, results } = await edges(page);
   // One column or two, the search bar reaches the far edge of the content, which is the
   // sources panel where there is one beside the results.
   expect(Math.abs(search! - Math.max(detail!, results!))).toBeLessThanOrEqual(EDGE);
 });
 
-test("a landscape tablet runs the detail beside the search, each toolbar on one row", async ({ page }) => {
+test("a landscape tablet runs the detail beside the search, each toolbar on one row", async ({ page }, testInfo) => {
+  test.skip(!TABLET_PROJECTS.includes(testInfo.project.name), "only the landscape tablet layout");
   await openCatalog(page);
-  const { tablet, search, results, searchTop, detailTop, controlTops } = await edges(page);
-  test.skip(!tablet, "only the landscape tablet layout");
+  const { tablet, search, results, searchTop, detailTop, controlMiddles } = await edges(page);
   expect(Math.abs(detailTop! - searchTop!), "the detail starts level with the search").toBeLessThanOrEqual(EDGE);
   expect(Math.abs(search! - results!), "the search ends with the results panel").toBeLessThanOrEqual(EDGE);
-  expect(Math.max(...controlTops) - Math.min(...controlTops), "filter controls on one row").toBeLessThanOrEqual(EDGE);
+  expect(tablet, "the viewport is marked catalog-tablet").toBe(true);
+  // Touch layouts make some controls taller, so the row is judged by their middles.
+  expect(Math.max(...controlMiddles) - Math.min(...controlMiddles), "filter controls on one row").toBeLessThanOrEqual(EDGE);
 
   await chooseCatalog(page, /Filmy/, "movie");
   await page.getByRole("button", { name: /Zkušební film/ }).click();
@@ -64,7 +69,7 @@ test("a landscape tablet runs the detail beside the search, each toolbar on one 
   await expect(detail.locator(".stream-list button").first()).toBeVisible();
   const layout = await detail.evaluate((panel) => {
     const box = (selector: string) => panel.querySelector(selector)!.getBoundingClientRect();
-    const filters = [...panel.querySelectorAll(".stream-filters label")].map((label) => Math.round(label.getBoundingClientRect().top));
+    const filters = [...panel.querySelectorAll(".stream-filters label")].map((label) => { const r = label.getBoundingClientRect(); return Math.round(r.top + r.height / 2); });
     return {
       panel: panel.getBoundingClientRect(),
       hero: box(".hero"),
