@@ -64,9 +64,23 @@ describe("lazyScreen", () => {
     expect(screen.ready()).toBe(true);
   });
 
+  it("rejects a failed load while preload still swallows the same failure", async () => {
+    const load = vi.fn<() => Promise<ComponentType>>()
+      .mockRejectedValueOnce(new Error("missing"))
+      .mockResolvedValueOnce(() => null);
+    const screen = lazyScreen(load);
+
+    await expect(screen.load()).rejects.toThrow("missing");
+    expect(screen.ready()).toBe(false);
+    await expect(screen.preload()).resolves.toBeUndefined();
+    expect(screen.ready()).toBe(true);
+  });
+
   it("shows a retry that reloads the page when the screen import fails", async () => {
     const reload = vi.fn();
-    const screen = lazyScreen(() => Promise.reject(new Error("missing")));
+    const screen = lazyScreen(vi.fn<() => Promise<ComponentType>>()
+      .mockRejectedValueOnce(new Error("missing"))
+      .mockResolvedValueOnce(() => null));
     await act(async () => {
       root.render(<LazyScreenBoundary reload={reload}><Suspense fallback={null}><screen.Screen /></Suspense></LazyScreenBoundary>);
     });

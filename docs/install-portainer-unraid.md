@@ -73,3 +73,4 @@ The checked-in file is the source for that submission and for a future app tile.
 The templates pull `ghcr.io/nickrabit/stremio-offline:latest`. Users who need
 reproducible releases can replace `latest` with a published version tag in the
 template or generated stack. The persistent data folder survives both methods.
+Browser tabs and the home-screen app that are already open reload themselves at the next safe screen change after they notice the update.

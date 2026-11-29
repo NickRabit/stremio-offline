@@ -9,6 +9,7 @@ import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import { TwoFactorDisableDialog, TwoFactorNewCodesDialog, TwoFactorSetup } from "./TwoFactorSetup";
+import { useUnsavedDraft } from "./unsaved-drafts";
 
 const NOTICE_KEY = "two-factor-notice";
 
@@ -62,6 +63,7 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
       setError(describeError(value));
     } finally { pending.current = false; setBusy(false); }
   };
+  useUnsavedDraft(username !== "" || password !== "" || repeat !== "", [username, password, repeat].join("\u0000"));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -156,6 +158,10 @@ export function PasswordChangeRequired({ session, onSession }: {
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useUnsavedDraft(
+    currentPassword !== "" || newPassword !== "" || repeat !== "",
+    [currentPassword, newPassword, repeat].join("\u0000"),
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -240,6 +246,14 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     const me = await api.me();
     if (!("setup" in me)) onSession({ ...session, ...me });
   };
+  useUnsavedDraft(
+    username.trim() !== session.username
+      || currentPassword !== ""
+      || newPassword !== ""
+      || pinPassword !== ""
+      || newPin !== "",
+    [username, currentPassword, newPassword, pinPassword, newPin].join("\u0000"),
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

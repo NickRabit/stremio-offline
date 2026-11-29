@@ -92,7 +92,8 @@ version; like any request, it shows GitHub your IP address. Nothing about you
 or your library is sent.
 
 To update, download the new installer and run it. Your libraries, accounts and
-settings stay.
+settings stay. Browser tabs and the home-screen app that are already open reload
+themselves at the next safe screen change after they notice the update.
 
 ## Removing it
 

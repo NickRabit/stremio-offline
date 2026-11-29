@@ -26,7 +26,7 @@ import { ProviderStats, useProviderStats } from "./provider-stats.js";
 import { StatsLog, type TrafficEvent, type TrafficMeta } from "./stats.js";
 import { Throughput } from "./throughput.js";
 import { sourcePace } from "./conversion-pace.js";
-import { build } from "./build.js";
+import { appVersionHeader, build } from "./build.js";
 import { PlaybackManager, sourceTitle } from "./playback.js";
 import { publicAddon, publicAddonRestricted, restoreAddonHosts } from "./security.js";
 import { withProxiedArtwork } from "./addon-view.js";
@@ -867,6 +867,7 @@ app.use("/api", (req, res, next) => {
   res.on("finish", () => log("DEBUG", "API request", { req: id, method: req.method, path: req.path, status: res.statusCode, ms: Date.now() - startedAt }));
   next();
 });
+app.use("/api", appVersionHeader());
 // A client log bundle may carry up to 512 KB, more than an ordinary request. Its own parser
 // runs first, so the smaller limit below never sees the body. The parser sits a little above
 // the route's own ceiling, so a bundle that is over it is refused with the catalogue key

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, describeError } from "./api";
 import { createLiveSearch, type LiveSearch } from "./live-search";
 import { t } from "./i18n";
+import { useUnsavedDraft } from "./unsaved-drafts";
 import type {
   SearchClusterView,
   SearchKindFilter,
@@ -92,6 +93,7 @@ export function useSearchEverywhere(options: {
   const [error, setError] = useState<string | null>(null);
   const [focusAnchor, setFocusAnchorState] = useState<string | null>(null);
   const [scrollTop, setScrollTopState] = useState(0);
+  useUnsavedDraft(draft.trim() !== "" && draft.trim() !== committed.trim(), draft);
 
   const slotRef = useRef<string | null>(null);
   if (slotRef.current === null) slotRef.current = slotId();

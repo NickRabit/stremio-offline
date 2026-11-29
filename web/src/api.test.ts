@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeError, ApiError, api, ChildRefusedError, logDownloadUrl, subtitleUrl } from "./api";
 import { setChildSession } from "./child-policy";
+import { resetUpdateStateForTests, updatePending } from "./app-update";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -8,12 +9,14 @@ const json = (body: unknown, status = 200) =>
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  resetUpdateStateForTests();
   setChildSession(null);
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
 });
 
 afterEach(() => {
+  resetUpdateStateForTests();
   setChildSession(null);
   vi.unstubAllGlobals();
 });
@@ -21,6 +24,24 @@ afterEach(() => {
 const optionsOf = (call = 0) => fetchMock.mock.calls[call][1] as RequestInit;
 
 describe("request", () => {
+  it("notes a different server version on successful responses", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { "content-type": "application/json", "x-app-version": "9.8.7-server" },
+    }));
+    await api.addons();
+    expect(updatePending()).toBe(true);
+  });
+
+  it("notes a different server version before reporting an unsuccessful response", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "No access" }), {
+      status: 403,
+      headers: { "content-type": "application/json", "x-app-version": "9.8.7-server" },
+    }));
+    await expect(api.addons()).rejects.toBeInstanceOf(ApiError);
+    expect(updatePending()).toBe(true);
+  });
+
   it("returns the parsed body", async () => {
     fetchMock.mockResolvedValue(json([{ key: "alpha" }]));
     await expect(api.addons()).resolves.toEqual([{ key: "alpha" }]);

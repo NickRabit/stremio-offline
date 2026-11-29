@@ -10,6 +10,7 @@ import { t } from "./i18n";
 export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>): {
   Screen: ComponentType<P>;
   preload: () => Promise<void>;
+  load: () => Promise<void>;
   ready: () => boolean;
 } {
   let current: Promise<ComponentType<P>> | null = null;
@@ -30,6 +31,7 @@ export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P
   return {
     Screen,
     preload: () => start().then(() => undefined, () => undefined),
+    load: () => start().then(() => undefined),
     ready: () => loaded !== null,
   };
 }
