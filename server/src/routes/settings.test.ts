@@ -1845,3 +1845,25 @@ test("settings export rechecks the captured administrator after flushing metadat
   assert.equal(response.status, 403);
   assert.equal((await response.text()).includes("media.example"), false);
 });
+
+test("settings import leaves the two-factor requirement as it was", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.settings.requireAdminTwoFactor = true;
+
+  const response = await api(harness.base, "/api/settings/import", {
+    method: "POST",
+    user: "ada",
+    body: {
+      format: "stremio-offline-settings",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      settings: { concurrentDownloads: 2, secureMode: true, realDebridToken: "", tmdbApiKey: "", requireAdminTwoFactor: false },
+      addons: [],
+      libraries: [],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(harness.state.settings.requireAdminTwoFactor, true);
+});

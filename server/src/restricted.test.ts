@@ -14,6 +14,7 @@ import {
   restrictedMiddleware,
   restrictedMode,
 } from "./restricted.js";
+import { OPEN_PATHS } from "./roles.js";
 
 const setFlag = (value: string | undefined) => {
   if (value === undefined) delete process.env.RESTRICTED_MODE;
@@ -210,7 +211,6 @@ type Kind = "OPEN" | "DENIED_GETS" | "ALLOWED_MUTATIONS" | "ALLOW_GET" | "IMPLIC
 type Parsed = { method: string; path: string; raw: string };
 
 const IGNORE_PATHS = new Set(["/api/proxy", "/api/subtitle", "/api/library/file", "/{*path}"]);
-const OPEN_PATHS = new Set(["/status", "/auth/login", "/auth/me", "/auth/setup", "/auth/pair/start", "/auth/pair/poll"]);
 
 const parseRoutes = (source: string): Parsed[] => {
   const routes: Parsed[] = [];
@@ -251,11 +251,12 @@ test("index.ts route catalogue: implicit deny passes, orphan allow/deny regexes 
   // covering less with each area that moves into routes/.
   const here = path.dirname(fileURLToPath(import.meta.url));
   const indexSource = readFileSync(path.join(here, "index.ts"), "utf8");
+  const rolesSource = readFileSync(path.join(here, "roles.ts"), "utf8");
   const routeFiles = readdirSync(path.join(here, "routes")).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
   assert.ok(routeFiles.length, "routes/ must hold the modules the routes moved into");
   const source = [indexSource, ...routeFiles.map((name) => readFileSync(path.join(here, "routes", name), "utf8"))].join("\n");
-  const openLiteral = indexSource.match(/const OPEN_PATHS = new Set\(\[([^\]]+)\]\)/);
-  assert.ok(openLiteral, "OPEN_PATHS must be readable from index.ts");
+  const openLiteral = rolesSource.match(/export const OPEN_PATHS: ReadonlySet<string> = new Set\(\[([^\]]+)\]\)/);
+  assert.ok(openLiteral, "OPEN_PATHS must be readable from roles.ts");
   const listed = [...openLiteral[1].matchAll(/"([^"]+)"/g)].map((item) => item[1]);
   assert.deepEqual(new Set(listed), OPEN_PATHS);
 
@@ -279,7 +280,7 @@ test("index.ts route catalogue: implicit deny passes, orphan allow/deny regexes 
   assert.ok((byKind.get("ALLOWED_MUTATIONS") ?? []).some((route) => route.path === "/api/downloads" && route.method === "POST"));
   assert.ok((byKind.get("IGNORE") ?? []).some((route) => route.path === "/api/proxy"));
   assert.ok((byKind.get("IGNORE") ?? []).some((route) => route.path === "/{*path}"));
-  assert.equal((byKind.get("OPEN") ?? []).length, 6);
+  assert.equal((byKind.get("OPEN") ?? []).length, OPEN_PATHS.size);
 
   const apiRoutes = routes.filter((route) => route.path.startsWith("/api/") && !IGNORE_PATHS.has(route.path));
   for (const rule of ALLOWED_MUTATIONS) {

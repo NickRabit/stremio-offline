@@ -291,8 +291,14 @@ const remoteLibrary = (allowedUsers: string[]): RemoteLibraryRecord => ({
 });
 
 test("GET /api/users lists every account with its grants and none of its secrets", async (t) => {
+  const factorSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  const recoveryHash = "a".repeat(64);
+  const bobWithFactor = {
+    ...bob,
+    twoFactor: { secret: factorSecret, enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [recoveryHash] },
+  };
   const harness = await mount({
-    users: [admin, bob],
+    users: [admin, bobWithFactor],
     libraries: (dir) => [library(path.join(dir, "downloads"), [BOB])],
     addons: [addon("alpha", [BOB])],
   });
@@ -306,17 +312,18 @@ test("GET /api/users lists every account with its grants and none of its secrets
     id: BOB, username: "bob", role: "user", disabled: false, mustChangePassword: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     permissions: newUserPermissions(), child: false, catalogue: false, switcher: false, unlock: "password", hasPin: false,
+    twoFactor: true,
     libraries: 1, addons: 1, remoteLibraries: 0,
   });
   assert.deepEqual(body[0]!.libraries, 0, "an administrator is granted nothing by a list");
   const wire = JSON.stringify(body);
-  for (const secret of ["passwordHash", "secret", "revoked", "scrypt", `secret-${BOB}`]) {
+  for (const secret of ["passwordHash", "secret", "revoked", "scrypt", `secret-${BOB}`, factorSecret, recoveryHash]) {
     assert.equal(wire.includes(secret), false, `${secret} must not travel`);
   }
   // Every response goes through publicUser, not just the list.
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "hunter2" } });
   const createdBody = await created.json() as Record<string, unknown>;
-  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "switcher", "unlock", "username"]);
+  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "switcher", "twoFactor", "unlock", "username"]);
 });
 
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
@@ -474,6 +481,45 @@ test("the accounts API is administrator-only", async (t) => {
   const removed = await api(harness.base, `/api/users/${ADA}`, { method: "DELETE", user: BOB });
   assert.equal(removed.status, 403);
   assert.equal(findUserById(harness.store.users(), ADA)?.username, "ada");
+});
+
+test("the administrator requirement can be enabled only after the actor enrols", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const refused = await api(harness.base, "/api/users/two-factor-requirement", {
+    method: "PUT", body: { required: true },
+  });
+  assert.equal(refused.status, 409);
+  assert.equal(await keyOf(refused), "err.twoFactorSelfFirst");
+  const invalid = await api(harness.base, "/api/users/two-factor-requirement", {
+    method: "PUT", body: { required: "yes" },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(await keyOf(invalid), "err.invalidRequest");
+
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === ADA ? {
+      ...user,
+      twoFactor: {
+        secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+        enabledAt: "2026-01-01T00:00:00.000Z",
+        lastStep: 1,
+        recovery: ["a".repeat(64)],
+      },
+    } : user);
+  });
+  const enabled = await api(harness.base, "/api/users/two-factor-requirement", {
+    method: "PUT", body: { required: true },
+  });
+  assert.equal(enabled.status, 200);
+  assert.deepEqual(await enabled.json(), { required: true });
+  assert.deepEqual(await (await api(harness.base, "/api/users/two-factor-requirement")).json(), { required: true });
+
+  const disabled = await api(harness.base, "/api/users/two-factor-requirement", {
+    method: "PUT", body: { required: false },
+  });
+  assert.deepEqual(await disabled.json(), { required: false });
+  assert.equal(Object.prototype.hasOwnProperty.call(harness.store.settings(), "requireAdminTwoFactor"), false);
 });
 
 test("promoting an account leaves its grants where they are", async (t) => {

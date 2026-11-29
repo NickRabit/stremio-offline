@@ -94,6 +94,8 @@ export interface InstanceSettings {
   realDebridToken: string;
   /** Stored locally; never returned by GET /api/settings. */
   tmdbApiKey: string;
+  /** Administrators must enrol before they can use anything else. */
+  requireAdminTwoFactor?: boolean;
 }
 
 /** Settings that belong to the person. Each user has their own. The keys are the ones

@@ -59,6 +59,8 @@ export const DENIED_GETS: Rule[] = [
 /** Authenticated writes that remain legal in restricted mode. Open paths are skipped before this list. */
 export const ALLOWED_MUTATIONS: Rule[] = [
   { method: "POST", pattern: /^\/auth\/logout$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/setup$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/enable$/ },
   { method: "POST", pattern: /^\/watchlist$/ },
   { method: "PATCH", pattern: /^\/views$/ },
   { method: "PATCH", pattern: /^\/search\/preferences$/ },

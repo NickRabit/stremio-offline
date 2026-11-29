@@ -14,6 +14,13 @@ export interface UserPermissions {
   downloadToDevice: boolean;
 }
 
+export interface TwoFactorRecord {
+  secret: string;
+  enabledAt: string;
+  lastStep: number;
+  recovery: string[];
+}
+
 export interface UserRecord {
   /** `usr_` + 8 lowercase hex. Never derived from the name, never reused. */
   id: string;
@@ -44,6 +51,7 @@ export interface UserRecord {
   switcher?: boolean;
   unlock?: UnlockMethod;
   pinHash?: string;
+  twoFactor?: TwoFactorRecord;
 }
 
 /** The choices the follow wizard remembers for one account, so its next run opens where
@@ -112,15 +120,23 @@ export interface PublicUser {
   switcher: boolean;
   unlock: UnlockMethod;
   hasPin: boolean;
+  twoFactor: boolean;
   avatar?: PublicAvatar;
 }
 
 /** Absent means "password". The stored combinations this repairs are refused by every write,
  *  so the fallback only keeps an older or manually edited state usable. */
-export function effectiveUnlock(user: Pick<UserRecord, "unlock" | "pinHash" | "role">): UnlockMethod {
-  if (user.unlock === "none") return user.role === "admin" ? "password" : "none";
+export function effectiveUnlock(user: Pick<UserRecord, "unlock" | "pinHash" | "role" | "twoFactor">): UnlockMethod {
+  if (user.unlock === "none") return user.role === "admin" || user.twoFactor ? "password" : "none";
   if (user.unlock === "pin" && user.pinHash) return "pin";
   return "password";
+}
+
+export function twoFactorSetupRequired(
+  user: Pick<UserRecord, "role" | "child" | "twoFactor">,
+  settings: { requireAdminTwoFactor?: boolean },
+): boolean {
+  return settings.requireAdminTwoFactor === true && user.role === "admin" && !user.child && !user.twoFactor;
 }
 
 /** The closed group a member may list and enter, in account-list order. */
@@ -156,6 +172,7 @@ export function publicUser(record: UserRecord): PublicUser {
     switcher: Boolean(record.switcher),
     unlock: effectiveUnlock(record),
     hasPin: Boolean(record.pinHash),
+    twoFactor: Boolean(record.twoFactor),
     ...avatarField(record),
   };
 }

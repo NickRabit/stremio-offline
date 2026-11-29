@@ -4,7 +4,7 @@ import { hashPassword } from "./auth.js";
 import {
   assertAdminRemains, bumpPermissions, dormantGrants, emptyUserData, enabledAdmins, envResetApplied, envResetPending, findUser, findUserById, forEachUserData,
   effectiveUnlock, migrateUsers, newUserPermissions, newUserId, normalizeUsername, PASSWORD_MIN, PERSONAL_SETTINGS, PIN_PATTERN,
-  publicUser, switchTargets, switcherGroup, USER_ID,
+  publicUser, switchTargets, switcherGroup, twoFactorSetupRequired, USER_ID,
   USERNAME_MIN, usersToBump, type MigratableState, type UserData, type UserRecord,
 } from "./users.js";
 
@@ -54,7 +54,7 @@ test("a name finds its record whichever spelling was typed", () => {
 
 test("the public shape of an account carries neither the hash, the secret nor the ledger", () => {
   const view = publicUser(user({ revoked: { "sid-1": 4102444800000 }, disabled: true, mustChangePassword: true, lastSeenAt: "2026-02-01T00:00:00.000Z" }));
-  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "lastSeenAt", "mustChangePassword", "permissions", "role", "switcher", "unlock", "username"]);
+  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "lastSeenAt", "mustChangePassword", "permissions", "role", "switcher", "twoFactor", "unlock", "username"]);
   assert.equal("passwordHash" in view, false);
   assert.equal("secret" in view, false);
   assert.equal("revoked" in view, false);
@@ -73,6 +73,7 @@ test("the public shape of an account carries neither the hash, the secret nor th
     switcher: false,
     unlock: "password",
     hasPin: false,
+    twoFactor: false,
   });
 });
 
@@ -86,7 +87,7 @@ test("the public shape states the flags a fresh account does not carry", () => {
   assert.equal(view.unlock, "password");
   assert.equal(view.hasPin, false);
   assert.equal("lastSeenAt" in view, false, "an account that was never seen has no such row");
-  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "mustChangePassword", "permissions", "role", "switcher", "unlock", "username"]);
+  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "mustChangePassword", "permissions", "role", "switcher", "twoFactor", "unlock", "username"]);
   assert.notEqual(view.permissions, admin().permissions, "the rights are copied, not handed out live");
 });
 
@@ -103,6 +104,23 @@ test("effective unlock defaults to password and repairs impossible stored combin
   assert.equal(effectiveUnlock({ ...base, unlock: "password" }), "password");
   assert.equal(effectiveUnlock({ ...base, unlock: "pin", pinHash: undefined }), "password");
   assert.equal(effectiveUnlock({ ...base, role: "admin", unlock: "none" }), "password");
+  assert.equal(effectiveUnlock({
+    ...base,
+    unlock: "none",
+    twoFactor: { secret: "secret", enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [] },
+  }), "password");
+});
+
+test("the setup requirement applies only to unenrolled administrators", () => {
+  const settings = { requireAdminTwoFactor: true };
+  assert.equal(twoFactorSetupRequired({ role: "admin" }, settings), true);
+  assert.equal(twoFactorSetupRequired({ role: "user" }, settings), false);
+  assert.equal(twoFactorSetupRequired({ role: "admin", child: true }, settings), false);
+  assert.equal(twoFactorSetupRequired({
+    role: "admin",
+    twoFactor: { secret: "secret", enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [] },
+  }, settings), false);
+  assert.equal(twoFactorSetupRequired({ role: "admin" }, {}), false);
 });
 
 test("the switcher group is closed, ordered and excludes accounts that cannot be entered", () => {

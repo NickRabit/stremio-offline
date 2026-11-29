@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,12 +10,14 @@ import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE,
 import { messageKeyOf } from "../errors.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { Store, type UserPrefs } from "../store.js";
-import { findUserById, type UserRecord } from "../users.js";
+import { totpAt, totpCounter } from "../totp.js";
+import { findUserById, type Role, type UserRecord } from "../users.js";
 import { registerAuthRoutes } from "./auth.js";
 import type { RouteContext } from "./context.js";
 
 interface Harness {
   base: string;
+  dir: string;
   store: Store;
   stopped: Array<string | undefined>;
   stoppedUsers: string[];
@@ -76,6 +78,7 @@ const mount = async (state?: unknown): Promise<Harness> => {
   const { port } = server.address() as AddressInfo;
   return {
     base: `http://127.0.0.1:${port}`,
+    dir,
     store,
     stopped,
     stoppedUsers, sweeps, forgottenUsers,
@@ -107,6 +110,10 @@ interface SeedOptions {
   secret?: string;
   disabled?: boolean;
   prefs?: Partial<UserPrefs>;
+  role?: Role;
+  child?: boolean;
+  unlock?: UserRecord["unlock"];
+  twoFactor?: UserRecord["twoFactor"];
 }
 
 const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRecord> => {
@@ -115,7 +122,10 @@ const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRe
     username: options.username ?? "owner",
     passwordHash: await hashPassword(options.password ?? "current-secret"),
     secret: options.secret ?? "signing-secret",
-    role: "admin",
+    role: options.role ?? "admin",
+    ...(options.child ? { child: true } : {}),
+    ...(options.unlock ? { unlock: options.unlock } : {}),
+    ...(options.twoFactor ? { twoFactor: options.twoFactor } : {}),
     createdAt: "2026-01-01T00:00:00.000Z",
     permissions: { downloadToLibrary: true, downloadToDevice: true },
     permissionsVersion: 0,
@@ -126,6 +136,48 @@ const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRe
     state.userData = { ...(state.userData ?? {}), [record.id]: { prefs: { ...(options.prefs ?? {}) }, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} } };
   });
   return record;
+};
+
+const currentCode = (secret: string) => totpAt(secret, totpCounter(Date.now()));
+
+const nextCode = (secret: string, lastStep: number) =>
+  totpAt(secret, Math.max(totpCounter(Date.now()), lastStep + 1));
+
+const wrongCodeFor = (secret: string, lastStep: number): string => {
+  const current = totpCounter(Date.now());
+  const accepted = new Set([current - 1, current, current + 1].filter((step) => step > lastStep).map((step) => totpAt(secret, step)));
+  let candidate = nextCode(secret, lastStep);
+  while (accepted.has(candidate)) candidate = String((Number(candidate) + 1) % 1_000_000).padStart(6, "0");
+  return candidate;
+};
+
+const enableTwoFactor = async (
+  harness: Harness,
+  cookie: string,
+  password: string,
+): Promise<{ secret: string; recoveryCodes: string[]; cookie: string }> => {
+  const setup = await api(harness.base, "/api/auth/two-factor/setup", {
+    method: "POST", cookie, body: { currentPassword: password },
+  });
+  assert.equal(setup.status, 200);
+  const { secret } = await setup.json() as { secret: string };
+  const enabled = await api(harness.base, "/api/auth/two-factor/enable", {
+    method: "POST", cookie, body: { code: currentCode(secret) },
+  });
+  assert.equal(enabled.status, 200);
+  const { recoveryCodes } = await enabled.json() as { recoveryCodes: string[] };
+  const issued = parseCookies(enabled.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
+  return { secret, recoveryCodes, cookie: `${SESSION_COOKIE}=${issued}` };
+};
+
+const startCodeSignIn = async (harness: Harness, password: string, ip: string): Promise<string> => {
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password }, ip,
+  });
+  assert.equal(response.status, 401);
+  const body = await response.json() as { messageKey?: string; challenge?: string };
+  assert.equal(body.messageKey, "err.secondFactorRequired");
+  return body.challenge!;
 };
 
 /** The oldest shape on disk: one account outside any list, with the personal data beside
@@ -331,7 +383,7 @@ test("signing in as the migrated user works and the cookie names the user id", a
   assert.equal(harness.store.users().length, 1, "the migration leaves the install with one account");
   const response = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "Ondra", password: "migrated-secret" }, ip: "10.1.0.1" });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false });
+  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false });
   const cookie = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(sessionUserId(cookie), owner?.id);
   assert.equal(readSession(owner?.secret ?? "", cookie)?.userId, owner?.id);
@@ -339,7 +391,7 @@ test("signing in as the migrated user works and the cookie names the user id", a
   const me = await api(harness.base, "/api/auth/me", { cookie: `${SESSION_COOKIE}=${cookie}` });
   assert.deepEqual(await me.json(), {
     username: "Ondra", role: "admin", language: "cs", mustChangePassword: false,
-    child: false, catalogue: false, canSwitch: false, hasPin: false,
+    child: false, catalogue: false, canSwitch: false, hasPin: false, twoFactor: false, twoFactorSetupRequired: false,
   });
   assert.deepEqual(harness.store.userData(owner?.id ?? "").progress, { "movie:tt1": { position: 12, duration: 100, title: "Neco", updatedAt: "2026-01-01T00:00:00.000Z" } });
 });
@@ -350,7 +402,7 @@ test("the username signs in whatever its case, the way it was matched when the a
   const [owner] = harness.store.users();
   const response = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "ONdra", password: "migrated-secret" }, ip: "10.1.0.4" });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false }, "the stored spelling is answered, not the typed one");
+  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false }, "the stored spelling is answered, not the typed one");
   const cookie = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(sessionUserId(cookie), owner?.id);
   const wrong = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "ONdra", password: "not-it" }, ip: "10.1.0.4" });
@@ -382,6 +434,8 @@ test("GET /api/auth/me reports whether the switcher is useful and whether this a
     catalogue: true,
     canSwitch: true,
     hasPin: true,
+    twoFactor: false,
+    twoFactorSetupRequired: false,
   });
 
   await harness.store.update((state) => {
@@ -589,7 +643,7 @@ test("PATCH /api/auth/password rotates the caller's secret and leaves another ac
     body: { currentPassword: "current-secret", newPassword: "nove-heslo" },
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { username: "owner", role: "admin", mustChangePassword: false });
+  assert.deepEqual(await response.json(), { username: "owner", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false });
   const changed = findUserById(harness.store.users(), owner.id);
   assert.ok(changed && changed.secret !== "old-secret", "every token issued before the change stops working");
   assert.ok(await verifyPassword("nove-heslo", changed.passwordHash));
@@ -628,4 +682,281 @@ test("POST /api/auth/setup still works from the computer itself while the app is
   t.after(harness.close);
   const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "secret1" } });
   assert.equal(created.status, 201, "the harness connects over loopback");
+});
+
+test("a password sign-in without a factor carries the setup requirement", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await seedUser(harness.store, { password: "current-secret" });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.10.0.1",
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    username: "owner", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false,
+  });
+});
+
+test("two-factor enrolment refreshes the caller session and moves unlock none to password", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret", unlock: "none" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-enrol")}`;
+
+  const wrongPassword = await api(harness.base, "/api/auth/two-factor/setup", {
+    method: "POST", cookie, body: { currentPassword: "wrong" },
+  });
+  assert.equal(wrongPassword.status, 400);
+  assert.equal(await keyOf(wrongPassword), "err.wrongCurrentPassword");
+
+  const setup = await api(harness.base, "/api/auth/two-factor/setup", {
+    method: "POST", cookie, body: { currentPassword: "current-secret" },
+  });
+  assert.equal(setup.status, 200);
+  const setupBody = await setup.json() as { secret: string; otpauthUri: string };
+  assert.match(setupBody.secret, /^[A-Z2-7]{32}$/);
+  assert.match(setupBody.otpauthUri, /^otpauth:\/\/totp\/Stremio%20Offline:owner\?secret=/);
+
+  const right = currentCode(setupBody.secret);
+  const wrong = wrongCodeFor(setupBody.secret, -1);
+  const refused = await api(harness.base, "/api/auth/two-factor/enable", {
+    method: "POST", cookie, body: { code: wrong },
+  });
+  assert.equal(refused.status, 401);
+  assert.equal(await keyOf(refused), "err.badCode");
+
+  const enabled = await api(harness.base, "/api/auth/two-factor/enable", {
+    method: "POST", cookie, body: { code: right },
+  });
+  assert.equal(enabled.status, 200);
+  const enabledBody = await enabled.json() as { recoveryCodes: string[] };
+  assert.equal(enabledBody.recoveryCodes.length, 10);
+  assert.deepEqual(harness.stoppedUsers, [owner.id]);
+
+  const oldSession = await api(harness.base, "/api/auth/me", { cookie });
+  assert.equal(oldSession.status, 401);
+  const issued = parseCookies(enabled.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
+  const newSession = await api(harness.base, "/api/auth/me", { cookie: `${SESSION_COOKIE}=${issued}` });
+  assert.equal(newSession.status, 200);
+  const meText = await newSession.text();
+  const me = JSON.parse(meText) as { twoFactor?: boolean };
+  assert.equal(me.twoFactor, true);
+  assert.equal(meText.includes(setupBody.secret), false);
+  assert.equal(meText.includes(enabledBody.recoveryCodes[0]!), false);
+  const status = await api(harness.base, "/api/auth/two-factor", { cookie: `${SESSION_COOKIE}=${issued}` });
+  assert.deepEqual(await status.json(), {
+    enabled: true,
+    required: false,
+    enabledAt: findUserById(harness.store.users(), owner.id)!.twoFactor!.enabledAt,
+    recoveryCodesLeft: 10,
+  });
+  const stored = findUserById(harness.store.users(), owner.id)!;
+  assert.equal(stored.unlock, "password");
+  assert.equal(stored.permissionsVersion, 1);
+  assert.equal(stored.twoFactor?.secret, setupBody.secret);
+  assert.notEqual(stored.secret, owner.secret);
+});
+
+test("the second sign-in step writes once, consumes TOTP once and spends recovery codes once", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const initialCookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-initial")}`;
+  const enabled = await enableTwoFactor(harness, initialCookie, "current-secret");
+
+  const challenge = await startCodeSignIn(harness, "current-secret", "10.20.0.1");
+  const file = path.join(harness.dir, "state.json");
+  const beforeContents = await readFile(file, "utf8");
+  const beforeMtime = (await stat(file)).mtimeMs;
+  const stepBefore = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const wrong = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge, code: wrongCodeFor(enabled.secret, stepBefore) }, ip: "10.20.0.1",
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(await keyOf(wrong), "err.badCode");
+  assert.equal(await readFile(file, "utf8"), beforeContents);
+  assert.equal((await stat(file)).mtimeMs, beforeMtime);
+
+  const freshChallenge = await startCodeSignIn(harness, "current-secret", "10.20.0.1");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const code = nextCode(enabled.secret, step);
+  const signedIn = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: freshChallenge, code }, ip: "10.20.0.1",
+  });
+  assert.equal(signedIn.status, 200);
+  assert.ok(signedIn.headers.get("set-cookie"));
+
+  const replayChallenge = await startCodeSignIn(harness, "current-secret", "10.20.0.1");
+  const replay = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: replayChallenge, code }, ip: "10.20.0.1",
+  });
+  assert.equal(replay.status, 401);
+  assert.equal(await keyOf(replay), "err.badCode");
+
+  const recoveryChallenge = await startCodeSignIn(harness, "current-secret", "10.20.0.1");
+  const recovery = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: recoveryChallenge, recoveryCode: enabled.recoveryCodes[0] }, ip: "10.20.0.1",
+  });
+  assert.equal(recovery.status, 200);
+  assert.equal((await recovery.json() as { recoveryCodesLeft?: number }).recoveryCodesLeft, 9);
+  assert.ok(recovery.headers.get("set-cookie"));
+
+  const usedAgainChallenge = await startCodeSignIn(harness, "current-secret", "10.20.0.1");
+  const usedAgain = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: usedAgainChallenge, recoveryCode: enabled.recoveryCodes[0] }, ip: "10.20.0.1",
+  });
+  assert.equal(usedAgain.status, 401);
+  assert.equal(await keyOf(usedAgain), "err.badCode");
+});
+
+test("five wrong codes void the challenge even when the sixth code is right", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-five")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  const challenge = await startCodeSignIn(harness, "current-secret", "10.30.0.1");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const wrong = wrongCodeFor(enabled.secret, step);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await api(harness.base, "/api/auth/login/code", {
+      method: "POST", body: { challenge, code: wrong }, ip: "10.30.0.1",
+    });
+    assert.equal(response.status, 401);
+    assert.equal(await keyOf(response), "err.badCode");
+  }
+  const sixth = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge, code: nextCode(enabled.secret, step) }, ip: "10.30.0.1",
+  });
+  assert.equal(sixth.status, 401);
+  assert.equal(await keyOf(sixth), "err.challengeExpired");
+});
+
+test("a password change between the two sign-in steps voids the challenge", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-before-change")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  const challenge = await startCodeSignIn(harness, "current-secret", "10.40.0.1");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const changed = await api(harness.base, "/api/auth/password", {
+    method: "PATCH", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", newPassword: "changed-secret", code: nextCode(enabled.secret, step) },
+  });
+  assert.equal(changed.status, 200);
+  const response = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge, recoveryCode: enabled.recoveryCodes[0] }, ip: "10.40.0.1",
+  });
+  assert.equal(response.status, 401);
+  assert.equal(await keyOf(response), "err.challengeExpired");
+});
+
+test("changing the password with a factor requires a current code or recovery code", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-password-factor")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const noCode = await api(harness.base, "/api/auth/password", {
+    method: "PATCH", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", newPassword: "new-secret" },
+  });
+  assert.equal(noCode.status, 400);
+  assert.equal(await keyOf(noCode), "err.codeRequired");
+  const wrong = await api(harness.base, "/api/auth/password", {
+    method: "PATCH", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", newPassword: "new-secret", code: wrongCodeFor(enabled.secret, step) },
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(await keyOf(wrong), "err.badCode");
+  const changed = await api(harness.base, "/api/auth/password", {
+    method: "PATCH", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", newPassword: "new-secret", code: nextCode(enabled.secret, step) },
+  });
+  assert.equal(changed.status, 200);
+});
+
+test("turning two-factor off requires both secrets and then password-only sign-in works", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-disable")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const noCode = await api(harness.base, "/api/auth/two-factor", {
+    method: "DELETE", cookie: enabled.cookie, body: { currentPassword: "current-secret" },
+  });
+  assert.equal(noCode.status, 400);
+  assert.equal(await keyOf(noCode), "err.codeRequired");
+  const wrong = await api(harness.base, "/api/auth/two-factor", {
+    method: "DELETE", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", code: wrongCodeFor(enabled.secret, step) },
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(await keyOf(wrong), "err.badCode");
+  const removed = await api(harness.base, "/api/auth/two-factor", {
+    method: "DELETE", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", code: nextCode(enabled.secret, step) },
+  });
+  assert.equal(removed.status, 204);
+  const login = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.50.0.1",
+  });
+  assert.equal(login.status, 200);
+});
+
+test("recovery codes require TOTP to regenerate and invalidate the old set", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-recovery")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  const refused = await api(harness.base, "/api/auth/two-factor/recovery-codes", {
+    method: "POST", cookie: enabled.cookie, body: { code: enabled.recoveryCodes[0] },
+  });
+  assert.equal(refused.status, 401);
+  assert.equal(await keyOf(refused), "err.badCode");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const regenerated = await api(harness.base, "/api/auth/two-factor/recovery-codes", {
+    method: "POST", cookie: enabled.cookie, body: { code: nextCode(enabled.secret, step) },
+  });
+  assert.equal(regenerated.status, 200);
+  const recoveryCodes = (await regenerated.json() as { recoveryCodes: string[] }).recoveryCodes;
+  assert.equal(recoveryCodes.length, 10);
+  const challenge = await startCodeSignIn(harness, "current-secret", "10.60.0.1");
+  const old = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge, recoveryCode: enabled.recoveryCodes[0] }, ip: "10.60.0.1",
+  });
+  assert.equal(old.status, 401);
+  assert.equal(await keyOf(old), "err.badCode");
+});
+
+test("a child cannot start two-factor setup", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const child = await seedUser(harness.store, { role: "user", child: true, password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(child.secret, child.id, Date.now() + 60_000, "sid-child")}`;
+  const response = await api(harness.base, "/api/auth/two-factor/setup", {
+    method: "POST", cookie, body: { currentPassword: "current-secret" },
+  });
+  assert.equal(response.status, 403);
+  assert.equal(await keyOf(response), "err.twoFactorNotForChild");
+});
+
+test("an administrator cannot turn off a required factor", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-required")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  await harness.store.update((state) => { state.settings.requireAdminTwoFactor = true; });
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const response = await api(harness.base, "/api/auth/two-factor", {
+    method: "DELETE", cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", code: nextCode(enabled.secret, step) },
+  });
+  assert.equal(response.status, 409);
+  assert.equal(await keyOf(response), "err.twoFactorRequired");
 });

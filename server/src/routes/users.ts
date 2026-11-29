@@ -104,6 +104,27 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
 
   app.get("/api/users", (req, res) => res.json(store.users().map(view)));
 
+  app.get("/api/users/two-factor-requirement", (_req, res) => {
+    res.json({ required: store.settings().requireAdminTwoFactor === true });
+  });
+
+  app.put("/api/users/two-factor-requirement", asyncRoute(async (req, res) => {
+    const actor = actorOf(req);
+    const required = req.body?.required;
+    if (typeof required !== "boolean") throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    await store.update((state) => {
+      assertStillAdmin(state.users ?? [], actor);
+      const live = findUserById(state.users ?? [], actor.id);
+      if (required && !live?.twoFactor) {
+        throw new AppError("Turn on two-factor sign-in for your own account first.", "err.twoFactorSelfFirst", 409);
+      }
+      if (required) state.settings.requireAdminTwoFactor = true;
+      else delete state.settings.requireAdminTwoFactor;
+    });
+    audit("Two-factor requirement changed", actor, actor, { required });
+    res.json({ required });
+  }));
+
   app.post("/api/users", asyncRoute(async (req, res) => {
     const actor = actorOf(req);
     const username = String(req.body?.username ?? "").trim();

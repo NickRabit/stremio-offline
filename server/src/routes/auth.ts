@@ -8,12 +8,44 @@ import { profileAttempts } from "../profile-attempts.js";
 import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
 import type { State } from "../store.js";
 import {
+  hashRecoveryCode, matchRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, secretTag,
+  SignInChallenges, verifyTotp,
+} from "../totp.js";
+import {
   claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
-  avatarField, switchTargets, USERNAME_MIN, type UserRecord,
+  avatarField, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 const logins = new LoginThrottle();
+const challenges = new SignInChallenges();
+const pendingSetups = new Map<string, { secret: string; expiresAt: number }>();
+const SETUP_TTL_MS = 10 * 60_000;
+
+type SecondFactorBody = { code?: unknown; recoveryCode?: unknown };
+type SecondFactorMatch = { ok: true; step?: number; recoveryIndex?: number } | { ok: false };
+
+const secondFactorBody = (value: unknown): SecondFactorBody =>
+  value !== null && typeof value === "object" ? value as SecondFactorBody : {};
+
+const checkSecondFactor = async (user: UserRecord, body: SecondFactorBody): Promise<SecondFactorMatch> => {
+  if (!user.twoFactor) return { ok: false };
+  if (typeof body.code === "string") {
+    const step = verifyTotp(user.twoFactor.secret, body.code, user.twoFactor.lastStep);
+    if (step !== undefined) return { ok: true, step };
+  }
+  if (typeof body.recoveryCode === "string") {
+    const recoveryIndex = matchRecoveryCode(user.twoFactor.recovery, body.recoveryCode);
+    if (recoveryIndex !== -1) return { ok: true, recoveryIndex };
+  }
+  return { ok: false };
+};
+
+const hasSecondFactorCode = (body: SecondFactorBody): boolean =>
+  typeof body.code === "string" || typeof body.recoveryCode === "string";
+
+const requiredFor = (user: UserRecord, settings: { requireAdminTwoFactor?: boolean }): boolean =>
+  user.role === "admin" && !user.child && settings.requireAdminTwoFactor === true;
 
 /** Replaces the one record inside the list the state holds now. A whole array read before
  *  the write must never go back over a change that landed in between. */
@@ -46,6 +78,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       catalogue: Boolean(user.child && user.catalogue),
       canSwitch: switchTargets(ctx.store.users(), user.id).some((profile) => profile.id !== user.id) && !restrictedMode(),
       hasPin: Boolean(user.pinHash),
+      twoFactor: Boolean(user.twoFactor),
+      twoFactorSetupRequired: twoFactorSetupRequired(user, ctx.store.settings()),
       ...avatarField(user),
     });
   });
@@ -131,6 +165,15 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       log("WARN", "Failed sign-in", { username, from });
       return res.status(401).json({ error: "Wrong username or password.", messageKey: "err.badCredentials" });
     }
+    if (signIn.twoFactor) {
+      const challenge = challenges.issue(signIn.id, remember, signIn.secret);
+      log("INFO", "Sign-in password accepted, code required", { username: signIn.username });
+      return res.status(401).json({
+        error: "Enter the code from your authenticator app.",
+        messageKey: "err.secondFactorRequired",
+        challenge,
+      });
+    }
     logins.succeed(from);
     const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
     res.setHeader("set-cookie", sessionCookie(createSession(signIn.secret, signIn.id, expiresAt), remember, ctx.isSecure(req)));
@@ -140,7 +183,218 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     await ctx.store.update((state) => withUser(state, signIn.id, (user) => ({ ...user, lastSeenAt: new Date().toISOString() })));
     profileAttempts.succeed(signIn.id);
     log("INFO", "Sign-in", { username: signIn.username, remember });
-    res.json({ username: signIn.username, role: signIn.role, mustChangePassword: Boolean(signIn.mustChangePassword) });
+    res.json({
+      username: signIn.username,
+      role: signIn.role,
+      mustChangePassword: Boolean(signIn.mustChangePassword),
+      twoFactorSetupRequired: twoFactorSetupRequired(signIn, ctx.store.settings()),
+    });
+  }));
+  app.post("/api/auth/login/code", asyncRoute(async (req, res) => {
+    const body = secondFactorBody(req.body);
+    const from = req.ip ?? "unknown";
+    const wait = logins.retryAfterMs(from);
+    if (wait > 0) {
+      const seconds = Math.ceil(wait / 1000);
+      log("WARN", "Sign-in refused after repeated failures", { from, waitSeconds: seconds });
+      res.setHeader("retry-after", String(seconds));
+      return res.status(429).json({
+        error: `Too many failed attempts. Try again in ${seconds} s.`,
+        messageKey: "err.tooManyAttempts",
+        vars: { seconds },
+      });
+    }
+    const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
+    if (!claims) {
+      return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
+    }
+    const account = findUserById(ctx.store.users(), claims.userId);
+    if (!account || account.disabled || !account.twoFactor || secretTag(account.secret) !== claims.secretTag) {
+      return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
+    }
+    const matched = await checkSecondFactor(account, body);
+    if (!matched.ok) {
+      logins.fail(from);
+      const spent = challenges.fail(claims.id);
+      log("WARN", "Failed sign-in code", { username: account.username, from });
+      if (spent) log("WARN", "Sign-in challenge voided after repeated wrong codes", { username: account.username });
+      return res.status(401).json({ error: "The code is wrong.", messageKey: "err.badCode" });
+    }
+
+    let signedIn!: UserRecord;
+    await ctx.store.update((state) => {
+      const live = findUserById(state.users ?? [], claims.userId);
+      if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
+        throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+      }
+      let factor = live.twoFactor;
+      if (matched.step !== undefined) {
+        if (matched.step <= factor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+        factor = { ...factor, lastStep: matched.step };
+      } else if (typeof body.recoveryCode === "string") {
+        const liveIndex = matchRecoveryCode(factor.recovery, body.recoveryCode);
+        if (liveIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
+        factor = { ...factor, recovery: factor.recovery.filter((_hash, index) => index !== liveIndex) };
+      } else {
+        throw new AppError("The code is wrong.", "err.badCode", 401);
+      }
+      signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
+      withUser(state, live.id, () => signedIn);
+    });
+    challenges.consume(claims.id);
+    logins.succeed(from);
+    profileAttempts.succeed(signedIn.id);
+    const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
+    res.setHeader("set-cookie", sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt), claims.remember, ctx.isSecure(req)));
+    const recoveryCodesLeft = matched.step === undefined ? signedIn.twoFactor?.recovery.length : undefined;
+    log("INFO", "Sign-in", { username: signedIn.username, remember: claims.remember, secondFactor: matched.step === undefined ? "recovery" : "totp" });
+    if (recoveryCodesLeft !== undefined) {
+      log("WARN", "Recovery code used", { username: signedIn.username, left: recoveryCodesLeft });
+    }
+    res.json({
+      username: signedIn.username,
+      role: signedIn.role,
+      mustChangePassword: Boolean(signedIn.mustChangePassword),
+      twoFactorSetupRequired: twoFactorSetupRequired(signedIn, ctx.store.settings()),
+      ...(recoveryCodesLeft === undefined ? {} : { recoveryCodesLeft }),
+    });
+  }));
+  app.get("/api/auth/two-factor", (req, res) => {
+    const user = ctx.currentUser(req);
+    if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    const required = requiredFor(user, ctx.store.settings());
+    if (!user.twoFactor) return res.json({ enabled: false, required });
+    res.json({
+      enabled: true,
+      required,
+      enabledAt: user.twoFactor.enabledAt,
+      recoveryCodesLeft: user.twoFactor.recovery.length,
+    });
+  });
+  app.post("/api/auth/two-factor/setup", asyncRoute(async (req, res) => {
+    const user = ctx.currentUser(req);
+    if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    if (restrictedMode() && !twoFactorSetupRequired(user, ctx.store.settings())) throw new RestrictedError();
+    if (user.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
+    if (user.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    if (!await verifyPassword(currentPassword, user.passwordHash)) {
+      logins.fail(req.ip ?? "unknown");
+      throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
+    }
+    const secret = newTotpSecret();
+    pendingSetups.set(user.id, { secret, expiresAt: Date.now() + SETUP_TTL_MS });
+    res.json({ secret, otpauthUri: otpauthUri(secret, user.username) });
+  }));
+  app.post("/api/auth/two-factor/enable", asyncRoute(async (req, res) => {
+    const user = ctx.currentUser(req);
+    if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    if (restrictedMode() && !twoFactorSetupRequired(user, ctx.store.settings())) throw new RestrictedError();
+    const pending = pendingSetups.get(user.id);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      pendingSetups.delete(user.id);
+      throw new AppError("The setup took too long. Start again.", "err.twoFactorSetupExpired", 410);
+    }
+    const step = verifyTotp(pending.secret, typeof req.body?.code === "string" ? req.body.code : "", -1);
+    if (step === undefined) {
+      logins.fail(req.ip ?? "unknown");
+      throw new AppError("The code is wrong.", "err.badCode", 401);
+    }
+    const codes = newRecoveryCodes();
+    const nextSecret = randomBytes(32).toString("hex");
+    const enabledAt = new Date().toISOString();
+    await ctx.store.update((state) => {
+      const live = findUserById(state.users ?? [], user.id);
+      if (!live) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      if (live.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
+      const unlock = live.unlock === "none" ? "password" as const : live.unlock;
+      withUser(state, live.id, (current) => ({
+        ...current,
+        ...(unlock === undefined ? {} : { unlock }),
+        secret: nextSecret,
+        revoked: {},
+        twoFactor: {
+          secret: pending.secret,
+          enabledAt,
+          lastStep: step,
+          recovery: codes.map(hashRecoveryCode),
+        },
+        ...(live.unlock === "none" ? { permissionsVersion: current.permissionsVersion + 1 } : {}),
+      }));
+    });
+    pendingSetups.delete(user.id);
+    res.setHeader("set-cookie", sessionCookie(
+      createSession(nextSecret, user.id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000),
+      true,
+      ctx.isSecure(req),
+    ));
+    await ctx.stopUserSessions(user.id);
+    log("INFO", "Two-factor sign-in turned on", { username: user.username });
+    res.json({ recoveryCodes: codes });
+  }));
+  app.post("/api/auth/two-factor/recovery-codes", asyncRoute(async (req, res) => {
+    const user = ctx.currentUser(req);
+    if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    if (!user.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    const step = verifyTotp(user.twoFactor.secret, code, user.twoFactor.lastStep);
+    if (step === undefined) {
+      logins.fail(req.ip ?? "unknown");
+      throw new AppError("The code is wrong.", "err.badCode", 401);
+    }
+    const recoveryCodes = newRecoveryCodes();
+    await ctx.store.update((state) => {
+      const live = findUserById(state.users ?? [], user.id);
+      if (!live?.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+      if (step <= live.twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+      withUser(state, live.id, (current) => ({
+        ...current,
+        twoFactor: { ...current.twoFactor!, lastStep: step, recovery: recoveryCodes.map(hashRecoveryCode) },
+      }));
+    });
+    log("INFO", "Recovery codes regenerated", { username: user.username });
+    res.json({ recoveryCodes });
+  }));
+  app.delete("/api/auth/two-factor", asyncRoute(async (req, res) => {
+    const user = ctx.currentUser(req);
+    const body = secondFactorBody(req.body);
+    if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    if (!user.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+    if (requiredFor(user, ctx.store.settings())) {
+      throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
+    }
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    if (!await verifyPassword(currentPassword, user.passwordHash)) {
+      logins.fail(req.ip ?? "unknown");
+      throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
+    }
+    if (!hasSecondFactorCode(body)) throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
+    const matched = await checkSecondFactor(user, body);
+    if (!matched.ok) {
+      logins.fail(req.ip ?? "unknown");
+      throw new AppError("The code is wrong.", "err.badCode", 401);
+    }
+    const nextSecret = randomBytes(32).toString("hex");
+    await ctx.store.update((state) => {
+      const live = findUserById(state.users ?? [], user.id);
+      if (!live) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+      if (requiredFor(live, state.settings)) {
+        throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
+      }
+      withUser(state, live.id, (current) => {
+        const { twoFactor: _removed, ...rest } = current;
+        return { ...rest, secret: nextSecret, revoked: {} };
+      });
+    });
+    res.setHeader("set-cookie", sessionCookie(
+      createSession(nextSecret, user.id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000),
+      true,
+      ctx.isSecure(req),
+    ));
+    await ctx.stopUserSessions(user.id);
+    log("INFO", "Two-factor sign-in turned off", { username: user.username });
+    res.status(204).end();
   }));
   app.post("/api/auth/logout", asyncRoute(async (req, res) => {
     if (logoutDenied(req.body)) throw new RestrictedError();
@@ -167,8 +421,20 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   app.patch("/api/auth/password", asyncRoute(async (req, res) => {
     const account = ctx.currentUser(req);
     if (!account) throw new AppError("No account has been created yet.", "err.noAccount");
-    const current = String(req.body.currentPassword ?? "");
+    const body = secondFactorBody(req.body);
+    const current = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
     if (!await verifyPassword(current, account.passwordHash)) throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
+    let secondFactor: SecondFactorMatch = { ok: true };
+    if (account.twoFactor) {
+      if (!hasSecondFactorCode(body)) {
+        throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
+      }
+      secondFactor = await checkSecondFactor(account, body);
+      if (!secondFactor.ok) {
+        logins.fail(req.ip ?? "unknown");
+        throw new AppError("The code is wrong.", "err.badCode", 401);
+      }
+    }
     const nextPassword = String(req.body.newPassword ?? "");
     if (nextPassword.length < 6) throw new AppError("The new password needs at least 6 characters.", "auth.newPasswordTooShort");
     const username = String(req.body.username ?? account.username).trim() || account.username;
@@ -178,21 +444,52 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const nextSecret = randomBytes(32).toString("hex");
     // The password is the account's own now, so the administrator-set one and the block it
     // carried are gone with it.
+    let updated!: UserRecord;
     await ctx.store.update((state) => {
       // This endpoint renames as well as re-passwords, and a name is how somebody signs in.
       // Without this an account could take a name another one already answers to, and the
       // sign-in would hand the first match to both -- leaving the second unreachable.
       const taken = findUser(state.users ?? [], username);
       if (taken && taken.id !== account.id) throw new AppError("That username is already in use.", "err.usernameTaken", 409);
-      withUser(state, account.id, (user) =>
-        ({ ...user, username, passwordHash, secret: nextSecret, revoked: {}, mustChangePassword: false }));
+      if (!findUserById(state.users ?? [], account.id)) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+      withUser(state, account.id, (user) => {
+        let twoFactor = user.twoFactor;
+        if (twoFactor) {
+          if (account.twoFactor?.secret !== twoFactor.secret) throw new AppError("The code is wrong.", "err.badCode", 401);
+          if (secondFactor.ok && secondFactor.step !== undefined) {
+            if (secondFactor.step <= twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+            twoFactor = { ...twoFactor, lastStep: secondFactor.step };
+          } else if (secondFactor.ok && typeof body.recoveryCode === "string") {
+            const recoveryIndex = matchRecoveryCode(twoFactor.recovery, body.recoveryCode);
+            if (recoveryIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
+            twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, index) => index !== recoveryIndex) };
+          } else {
+            throw new AppError("The code is wrong.", "err.badCode", 401);
+          }
+        }
+        updated = {
+          ...user,
+          username,
+          passwordHash,
+          secret: nextSecret,
+          revoked: {},
+          mustChangePassword: false,
+          ...(twoFactor ? { twoFactor } : {}),
+        };
+        return updated;
+      });
     });
     res.setHeader("set-cookie", sessionCookie(createSession(nextSecret, account.id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000), true, ctx.isSecure(req)));
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
     await ctx.stopUserSessions(account.id);
     log("INFO", "Credentials changed", { username });
-    res.json({ username, role: account.role, mustChangePassword: false });
+    res.json({
+      username,
+      role: updated.role,
+      mustChangePassword: false,
+      twoFactorSetupRequired: twoFactorSetupRequired(updated, ctx.store.settings()),
+    });
   }));
   app.patch("/api/auth/pin", asyncRoute(async (req, res) => {
     const account = ctx.currentUser(req);
