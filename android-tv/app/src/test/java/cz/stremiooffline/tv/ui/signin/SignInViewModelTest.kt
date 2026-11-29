@@ -465,11 +465,64 @@ class SignInViewModelTest {
       viewModel.onPasswordChange("secret")
       viewModel.signIn()
       while (server.requestCount < 3) Thread.sleep(10)
+      val other = MockWebServer()
+      other.start()
+      try {
+        val otherAddress = ServerAddress.parse(other.url("/").toString())!!
+        viewModel.onServerChange(otherAddress.display)
+        settle(viewModel)
+
+        assertNull(viewModel.state.challenge)
+        assertNull(viewModel.state.challengeServer)
+        assertEquals(false, viewModel.state.busy)
+
+        // The new server can be signed in to at once: nothing from the old attempt holds the screen.
+        other.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+        other.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+        other.enqueue(
+          MockResponse().setResponseCode(401)
+            .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"other-tok"}"""),
+        )
+        viewModel.onPasswordChange("secret")
+        viewModel.signIn()
+        settle(viewModel)
+        assertEquals("other-tok", viewModel.state.challenge)
+        assertEquals(otherAddress.display, viewModel.state.challengeServer)
+      } finally {
+        other.shutdown()
+      }
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `a code answered after the address changed signs nobody in`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn: String? = null
+      val viewModel = SignInViewModel(store, { username, _, _, _, _, _, _ -> signedIn = username })
+      openCodeStep(server, viewModel, address)
+      server.enqueue(
+        MockResponse().setBodyDelay(400, TimeUnit.MILLISECONDS)
+          .setHeader("set-cookie", "stremio_offline_session=tv-session; Path=/; HttpOnly; Max-Age=2592000")
+          .setBody("""{"username":"demo","role":"admin","mustChangePassword":false}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home","uiLanguage":"cs"}"""))
+      viewModel.onCodeChange("123456")
+      viewModel.submitCode()
+      while (server.requestCount < 4) Thread.sleep(10)
       viewModel.onServerChange("http://192.0.2.1:8080")
       settle(viewModel)
 
-      assertNull(viewModel.state.challenge)
-      assertNull(viewModel.state.challengeServer)
+      assertNull(signedIn)
+      assertEquals(false, viewModel.state.busy)
+      assertEquals("http://192.0.2.1:8080", viewModel.state.server)
     } finally {
       server.shutdown()
     }

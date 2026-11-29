@@ -169,9 +169,12 @@ class SignInViewModel(
     clientAddress = null
   }
 
+  /** A new address voids every attempt still out against the old one (the generation moves on),
+   *  so none of their answers may keep the screen busy or sign the TV in there. */
   override fun onServerChange(value: String) {
     stopPairing()
     state = state.copy(
+      busy = false,
       server = value,
       check = ServerCheck.Idle,
       error = null,
@@ -225,12 +228,17 @@ class SignInViewModel(
     val username = state.username
     val password = state.password
     val server = state.server
+    val mine = generation
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null, check = ServerCheck.Checking)
       val api = clientFor(address)
       try {
-        state = state.copy(check = ServerCheck.Found(api.status().version))
-        when (val me = runCatching { api.me() }.getOrNull()) {
+        val version = api.status().version
+        if (!isCurrent(mine)) return@launch
+        state = state.copy(check = ServerCheck.Found(version))
+        val existing = runCatching { api.me() }.getOrNull()
+        if (!isCurrent(mine)) return@launch
+        when (val me = existing) {
           MeResult.Setup -> return@launch fail(ApiFailure.NeedsSetup)
           is MeResult.SignedIn -> {
             succeed(
@@ -246,11 +254,10 @@ class SignInViewModel(
           }
           null -> Unit
         }
-        afterLogin(api, api.login(username, password), address)
+        afterLogin(api, api.login(username, password), address, mine)
       } catch (error: ApiError) {
+        if (!isCurrent(mine)) return@launch
         if (error.failure == ApiFailure.SecondFactor && !error.challenge.isNullOrBlank()) {
-          // The address changed while the password was checked: that server's challenge is void.
-          if (state.server != server) return@launch
           state = state.copy(
             busy = false,
             password = "",
@@ -276,12 +283,14 @@ class SignInViewModel(
       state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable), error = ApiFailure.Unreachable)
       return
     }
+    val mine = generation
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null)
       val api = clientFor(address)
       try {
-        afterLogin(api, api.loginCode(challenge, code), address)
+        afterLogin(api, api.loginCode(challenge, code), address, mine)
       } catch (error: ApiError) {
+        if (!isCurrent(mine)) return@launch
         when (error.failure) {
           ApiFailure.BadCode -> state = state.copy(busy = false, code = "", error = ApiFailure.BadCode, errorSeconds = null)
           ApiFailure.ChallengeExpired -> state = state.copy(
@@ -305,7 +314,8 @@ class SignInViewModel(
   }
 
   /** The part of a password sign-in that also follows a correct code. */
-  private suspend fun afterLogin(api: ApiClient, login: LoginResult, address: ServerAddress) {
+  private suspend fun afterLogin(api: ApiClient, login: LoginResult, address: ServerAddress, mine: Long) {
+    if (!isCurrent(mine)) return
     if (login.mustChangePassword) {
       api.logout()
       store.clearSession()
@@ -318,7 +328,9 @@ class SignInViewModel(
       fail(ApiFailure.TwoFactorSetup)
       return
     }
-    val me = api.me() as? MeResult.SignedIn ?: return fail(ApiFailure.SessionExpired)
+    val me = api.me() as? MeResult.SignedIn
+    if (!isCurrent(mine)) return
+    if (me == null) return fail(ApiFailure.SessionExpired)
     succeed(
       address,
       me.username,
