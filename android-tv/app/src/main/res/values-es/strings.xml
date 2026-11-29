@@ -583,5 +583,5 @@
   <string name="err_bad_code">Ese código no es correcto.</string>
   <string name="err_challenge_expired">El inicio de sesión tardó demasiado. Vuelve a introducir la contraseña.</string>
   <string name="tv_err_two_factor_setup">Termina de configurar el inicio de sesión en dos pasos en la interfaz web y vuelve a iniciar sesión.</string>
-  <string name="tv_switch_second_factor">Este perfil usa inicio de sesión en dos pasos. Cierra sesión y usa Iniciar sesión con el teléfono para entrar.</string>
+  <string name="tv_switch_second_factor">Este perfil usa inicio de sesión en dos pasos. Cierra sesión e inicia sesión en él con su código.</string>
 </resources>

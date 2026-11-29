@@ -609,5 +609,5 @@
   <string name="err_bad_code">Ten kod jest nieprawidłowy.</string>
   <string name="err_challenge_expired">Logowanie trwało za długo. Wpisz hasło ponownie.</string>
   <string name="tv_err_two_factor_setup">Dokończ konfigurację logowania dwuetapowego w interfejsie webowym, a potem zaloguj się ponownie.</string>
-  <string name="tv_switch_second_factor">Ten profil używa logowania dwuetapowego. Wyloguj się i wejdź do niego przez Zaloguj telefonem.</string>
+  <string name="tv_switch_second_factor">Ten profil używa logowania dwuetapowego. Wyloguj się i zaloguj do niego z jego kodem.</string>
 </resources>

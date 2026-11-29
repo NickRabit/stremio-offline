@@ -583,5 +583,5 @@
   <string name="err_bad_code">Dieser Code stimmt nicht.</string>
   <string name="err_challenge_expired">Die Anmeldung hat zu lange gedauert. Gib dein Passwort erneut ein.</string>
   <string name="tv_err_two_factor_setup">Schließe die Einrichtung der Zwei-Faktor-Anmeldung in der Weboberfläche ab und melde dich dann erneut an.</string>
-  <string name="tv_switch_second_factor">Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und öffne es über Mit Handy anmelden.</string>
+  <string name="tv_switch_second_factor">Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und mit seinem Code dort an.</string>
 </resources>

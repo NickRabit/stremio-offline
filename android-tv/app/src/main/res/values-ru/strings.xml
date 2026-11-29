@@ -609,5 +609,5 @@
   <string name="err_bad_code">Код неверный.</string>
   <string name="err_challenge_expired">Вход занял слишком много времени. Введите пароль ещё раз.</string>
   <string name="tv_err_two_factor_setup">Завершите настройку двухфакторного входа в веб-интерфейсе и войдите снова.</string>
-  <string name="tv_switch_second_factor">Этот профиль использует двухфакторный вход. Выйдите и откройте его через Вход с телефона.</string>
+  <string name="tv_switch_second_factor">Этот профиль использует двухфакторный вход. Выйдите и войдите в него с его кодом.</string>
 </resources>

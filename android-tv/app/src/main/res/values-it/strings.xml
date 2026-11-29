@@ -583,5 +583,5 @@
   <string name="err_bad_code">Il codice non è corretto.</string>
   <string name="err_challenge_expired">L’accesso ha richiesto troppo tempo. Inserisci di nuovo la password.</string>
   <string name="tv_err_two_factor_setup">Completa la configurazione dell’accesso in due passaggi nell’interfaccia web, poi accedi di nuovo.</string>
-  <string name="tv_switch_second_factor">Questo profilo usa l’accesso in due passaggi. Esci e usa Accedi con il telefono per entrarci.</string>
+  <string name="tv_switch_second_factor">Questo profilo usa l’accesso in due passaggi. Esci e accedi al profilo con il suo codice.</string>
 </resources>

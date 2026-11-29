@@ -583,5 +583,5 @@
   <string name="err_bad_code">That code is not right.</string>
   <string name="err_challenge_expired">The sign-in took too long. Enter your password again.</string>
   <string name="tv_err_two_factor_setup">Finish setting up two-factor sign-in in the web interface, then sign in again.</string>
-  <string name="tv_switch_second_factor">This profile uses two-factor sign-in. Sign out and use Sign in with phone to enter it.</string>
+  <string name="tv_switch_second_factor">This profile uses two-factor sign-in. Sign out and sign in to it with its code.</string>
 </resources>
