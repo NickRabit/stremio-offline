@@ -397,18 +397,20 @@ export function TwoFactorSetupRequired({ session, onSession }: {
   session: Session; onSession: (session: Session) => void;
 }) {
   const { t } = useI18n();
+  const [locked, setLocked] = useState(false);
   const signOut = async () => { try { await api.logout(false); } finally { location.reload(); } };
   const finish = async () => {
     const current = await api.me().catch(() => null);
-    if (current && !("setup" in current)) onSession(current);
+    // The factor is on whatever /auth/me says; a failed read must not leave the gate up.
+    onSession(current && !("setup" in current) ? current : { ...session, twoFactor: true, twoFactorSetupRequired: false });
   };
   return <div className="login-screen">
     <div className="panel login-card">
       <div className="login-brand"><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></div>
       <h2>{t("twoFactor.gateTitle")}</h2>
       <p className="login-lead">{t("twoFactor.gateHint")}</p>
-      <TwoFactorSetup session={session} onFinished={() => void finish()}/>
-      <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
+      <TwoFactorSetup session={session} onFinished={() => void finish()} onLockChange={setLocked}/>
+      {!locked && <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>}
     </div>
   </div>;
 }

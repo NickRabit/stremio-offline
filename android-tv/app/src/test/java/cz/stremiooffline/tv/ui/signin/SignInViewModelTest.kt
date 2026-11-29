@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -440,6 +441,66 @@ class SignInViewModelTest {
       assertEquals(0, signedIn)
       val paths = List(server.requestCount) { server.takeRequest().path }
       assertTrue(paths.contains("/api/auth/logout"))
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `a challenge that arrives after the address changed is dropped`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val viewModel = SignInViewModel(MemoryStore(context), { _, _, _, _, _, _, _ -> })
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+      server.enqueue(
+        MockResponse().setResponseCode(401).setBodyDelay(400, TimeUnit.MILLISECONDS)
+          .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+      )
+      viewModel.reset(address.display, null)
+      viewModel.onUsernameChange("demo")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      while (server.requestCount < 3) Thread.sleep(10)
+      viewModel.onServerChange("http://192.0.2.1:8080")
+      settle(viewModel)
+
+      assertNull(viewModel.state.challenge)
+      assertNull(viewModel.state.challengeServer)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `back is refused while a code is out and the sign-in still completes`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn: String? = null
+      val viewModel = SignInViewModel(store, { username, _, _, _, _, _, _ -> signedIn = username })
+      openCodeStep(server, viewModel, address)
+      server.enqueue(
+        MockResponse().setBodyDelay(400, TimeUnit.MILLISECONDS)
+          .setHeader("set-cookie", "stremio_offline_session=tv-session; Path=/; HttpOnly; Max-Age=2592000")
+          .setBody("""{"username":"demo","role":"admin","mustChangePassword":false}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home","uiLanguage":"cs"}"""))
+      viewModel.onCodeChange("123456")
+      viewModel.submitCode()
+      assertEquals(true, viewModel.state.busy)
+      viewModel.cancelCode()
+      assertEquals("tok", viewModel.state.challenge)
+      settle(viewModel)
+
+      assertEquals("demo", signedIn)
     } finally {
       server.shutdown()
     }

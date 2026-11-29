@@ -27,7 +27,9 @@ export class ProfileAttempts {
     return (this.failures.get(userId)?.count ?? 0) >= this.lockAfter;
   }
 
-  fail(userId: string) {
+  /** Answers the end of the wait this failure set, so a reservation can tell later whether
+   *  another failure has moved it since. */
+  fail(userId: string): number {
     this.prune();
     const entry = this.failures.get(userId) ?? { count: 0, until: 0 };
     entry.count += 1;
@@ -37,22 +39,24 @@ export class ProfileAttempts {
       : 0;
     this.failures.set(userId, entry);
     this.prune();
+    return entry.until;
   }
 
   /** Where the count stood before an attempt is reserved, for `release`. */
-  mark(userId: string): { until: number } {
+  mark(userId: string): { until: number; reservedUntil?: number } {
     return { until: this.failures.get(userId)?.until ?? 0 };
   }
 
   /** Gives back one attempt counted before a secret was checked, when it turned out right but
    *  the switch still needs another step: the count and the end of the wait go back to where
    *  they stood before it, and earlier real failures stay counted. */
-  release(userId: string, before: { until: number }) {
+  release(userId: string, before: { until: number; reservedUntil?: number }) {
     const entry = this.failures.get(userId);
     if (!entry) return;
     entry.count -= 1;
     if (entry.count <= 0) { this.failures.delete(userId); return; }
-    entry.until = before.until;
+    // A real failure that landed after this reservation set its own wait; that one stands.
+    if (before.reservedUntil === undefined || entry.until === before.reservedUntil) entry.until = before.until;
   }
 
   succeed(userId: string) {

@@ -174,10 +174,14 @@ function SetupActions({ flow, onClose }: { flow: SetupFlow; onClose?: () => void
   </>;
 }
 
-export function TwoFactorSetup({ session, onClose, onFinished }: {
+export function TwoFactorSetup({ session, onClose, onFinished, onLockChange }: {
   session: Session; onClose?: () => void; onFinished: () => void;
+  /** Inline only: true while leaving would lose the recovery codes (a request out, or codes shown and not saved). */
+  onLockChange?: (locked: boolean) => void;
 }) {
   const flow = useSetupFlow(onFinished);
+  const locked = flow.busy || (flow.step === 3 && !flow.saved);
+  useEffect(() => { onLockChange?.(locked); }, [locked, onLockChange]);
   const body = <SetupBody session={session} flow={flow}/>;
   const actions = <SetupActions flow={flow} onClose={onClose}/>;
   if (!onClose) return <form className="two-factor-inline" onSubmit={flow.submit}>{body}{actions}</form>;

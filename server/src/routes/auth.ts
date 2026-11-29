@@ -187,6 +187,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       username: signIn.username,
       role: signIn.role,
       mustChangePassword: Boolean(signIn.mustChangePassword),
+      twoFactor: false,
       twoFactorSetupRequired: twoFactorSetupRequired(signIn, ctx.store.settings()),
     });
   }));
@@ -257,6 +258,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       username: signedIn.username,
       role: signedIn.role,
       mustChangePassword: Boolean(signedIn.mustChangePassword),
+      twoFactor: true,
       twoFactorSetupRequired: twoFactorSetupRequired(signedIn, ctx.store.settings()),
       ...(recoveryCodesLeft === undefined ? {} : { recoveryCodesLeft }),
     });
@@ -491,6 +493,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       username,
       role: updated.role,
       mustChangePassword: false,
+      twoFactor: Boolean(updated.twoFactor),
       twoFactorSetupRequired: twoFactorSetupRequired(updated, ctx.store.settings()),
     });
   }));

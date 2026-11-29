@@ -165,6 +165,7 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
             submitFocus = signInFocus,
             phoneFocus = phoneFocus,
             enabled = ready,
+            busy = state.busy,
           )
         } else {
           TvTextField(
@@ -244,6 +245,7 @@ private fun CodeStep(
   submitFocus: FocusRequester,
   phoneFocus: FocusRequester,
   enabled: Boolean,
+  busy: Boolean = false,
 ) {
   Text(
     stringResource(R.string.auth_code_title),
@@ -290,8 +292,8 @@ private fun CodeStep(
     FocusButton(
       text = stringResource(R.string.auth_back),
       onClick = onBack,
-      modifier = Modifier.focusProperties { canFocus = enabled }.testTag(TagCodeBack),
-      enabled = enabled,
+      modifier = Modifier.focusProperties { canFocus = enabled && !busy }.testTag(TagCodeBack),
+      enabled = enabled && !busy,
     )
   }
 }

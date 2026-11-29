@@ -62,6 +62,8 @@ data class SignInState(
   val errorSeconds: Int? = null,
   val pairing: PairingState = PairingState.Idle,
   val challenge: String? = null,
+  /** The address the challenge came from; the code goes there and nowhere else. */
+  val challengeServer: String? = null,
   val code: String = "",
 )
 
@@ -176,6 +178,7 @@ class SignInViewModel(
       errorSeconds = null,
       pairing = PairingState.Idle,
       challenge = null,
+      challengeServer = null,
       code = "",
     )
   }
@@ -221,6 +224,7 @@ class SignInViewModel(
     }
     val username = state.username
     val password = state.password
+    val server = state.server
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null, check = ServerCheck.Checking)
       val api = clientFor(address)
@@ -245,6 +249,8 @@ class SignInViewModel(
         afterLogin(api, api.login(username, password), address)
       } catch (error: ApiError) {
         if (error.failure == ApiFailure.SecondFactor && !error.challenge.isNullOrBlank()) {
+          // The address changed while the password was checked: that server's challenge is void.
+          if (state.server != server) return@launch
           state = state.copy(
             busy = false,
             password = "",
@@ -252,6 +258,7 @@ class SignInViewModel(
             error = null,
             errorSeconds = null,
             challenge = error.challenge,
+            challengeServer = server,
           )
         } else {
           fail(error.failure, error.seconds)
@@ -264,7 +271,7 @@ class SignInViewModel(
     val challenge = state.challenge ?: return
     if (state.busy) return
     val code = state.code
-    val address = ServerAddress.parse(state.server)
+    val address = ServerAddress.parse(state.challengeServer ?: return)
     if (address == null) {
       state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable), error = ApiFailure.Unreachable)
       return
@@ -280,6 +287,7 @@ class SignInViewModel(
           ApiFailure.ChallengeExpired -> state = state.copy(
             busy = false,
             challenge = null,
+            challengeServer = null,
             code = "",
             error = ApiFailure.ChallengeExpired,
             errorSeconds = null,
@@ -290,8 +298,10 @@ class SignInViewModel(
     }
   }
 
+  /** Not while a code is out: its answer could still sign the TV in behind the password form. */
   override fun cancelCode() {
-    state = state.copy(challenge = null, code = "", error = null)
+    if (state.busy) return
+    state = state.copy(challenge = null, challengeServer = null, code = "", error = null)
   }
 
   /** The part of a password sign-in that also follows a correct code. */

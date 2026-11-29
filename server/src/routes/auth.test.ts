@@ -383,7 +383,7 @@ test("signing in as the migrated user works and the cookie names the user id", a
   assert.equal(harness.store.users().length, 1, "the migration leaves the install with one account");
   const response = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "Ondra", password: "migrated-secret" }, ip: "10.1.0.1" });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false });
+  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false, twoFactor: false, twoFactorSetupRequired: false });
   const cookie = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(sessionUserId(cookie), owner?.id);
   assert.equal(readSession(owner?.secret ?? "", cookie)?.userId, owner?.id);
@@ -402,7 +402,7 @@ test("the username signs in whatever its case, the way it was matched when the a
   const [owner] = harness.store.users();
   const response = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "ONdra", password: "migrated-secret" }, ip: "10.1.0.4" });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false }, "the stored spelling is answered, not the typed one");
+  assert.deepEqual(await response.json(), { username: "Ondra", role: "admin", mustChangePassword: false, twoFactor: false, twoFactorSetupRequired: false }, "the stored spelling is answered, not the typed one");
   const cookie = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(sessionUserId(cookie), owner?.id);
   const wrong = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "ONdra", password: "not-it" }, ip: "10.1.0.4" });
@@ -643,7 +643,7 @@ test("PATCH /api/auth/password rotates the caller's secret and leaves another ac
     body: { currentPassword: "current-secret", newPassword: "nove-heslo" },
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { username: "owner", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false });
+  assert.deepEqual(await response.json(), { username: "owner", role: "admin", mustChangePassword: false, twoFactor: false, twoFactorSetupRequired: false });
   const changed = findUserById(harness.store.users(), owner.id);
   assert.ok(changed && changed.secret !== "old-secret", "every token issued before the change stops working");
   assert.ok(await verifyPassword("nove-heslo", changed.passwordHash));
@@ -693,7 +693,7 @@ test("a password sign-in without a factor carries the setup requirement", async 
   });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    username: "owner", role: "admin", mustChangePassword: false, twoFactorSetupRequired: false,
+    username: "owner", role: "admin", mustChangePassword: false, twoFactor: false, twoFactorSetupRequired: false,
   });
 });
 
@@ -798,7 +798,9 @@ test("the second sign-in step writes once, consumes TOTP once and spends recover
     method: "POST", body: { challenge: recoveryChallenge, recoveryCode: enabled.recoveryCodes[0] }, ip: "10.20.0.1",
   });
   assert.equal(recovery.status, 200);
-  assert.equal((await recovery.json() as { recoveryCodesLeft?: number }).recoveryCodesLeft, 9);
+  const recoveryBody = await recovery.json() as { recoveryCodesLeft?: number; twoFactor?: boolean };
+  assert.equal(recoveryBody.recoveryCodesLeft, 9);
+  assert.equal(recoveryBody.twoFactor, true, "the answer says the factor is on, for a client whose /auth/me read fails");
   assert.ok(recovery.headers.get("set-cookie"));
 
   const usedAgainChallenge = await startCodeSignIn(harness, "current-secret", "10.20.0.1");

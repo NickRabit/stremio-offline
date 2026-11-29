@@ -88,7 +88,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     // all read the count as it stood before any of them failed, and none would ever wait.
     const wasLocked = profileAttempts.pinLocked(target.id);
     const reservedFrom = profileAttempts.mark(target.id);
-    if (usePassword || method !== "none") profileAttempts.fail(target.id);
+    if (usePassword || method !== "none") reservedFrom.reservedUntil = profileAttempts.fail(target.id);
 
     if (usePassword) {
       if (await verifyPassword(password, target.passwordHash)) {

@@ -70,3 +70,17 @@ test("releasing a reserved attempt puts the count and the end of the wait back",
   attempts.fail("usr_00000001");
   assert.equal(attempts.retryAfterMs("usr_00000001"), 60_000, "the next real failure continues from six");
 });
+
+test("a release does not undo the wait of a real failure that landed after the reservation", () => {
+  let now = 0;
+  const attempts = new ProfileAttempts(() => now);
+  for (let failure = 0; failure < 5; failure += 1) attempts.fail("usr_00000002");
+  const before = attempts.mark("usr_00000002");
+  before.reservedUntil = attempts.fail("usr_00000002");
+  now = 1_000;
+  attempts.fail("usr_00000002");
+  const realWait = attempts.retryAfterMs("usr_00000002");
+  assert.ok(realWait > 0);
+  attempts.release("usr_00000002", before);
+  assert.equal(attempts.retryAfterMs("usr_00000002"), realWait, "the later real failure keeps its wait");
+});
