@@ -83,6 +83,20 @@ test("a landscape tablet runs the detail beside the search, each toolbar on one 
   expect(Math.max(...layout.filterTops) - Math.min(...layout.filterTops), "source filters on one row").toBeLessThanOrEqual(EDGE);
 });
 
+test("the narrowest landscape tablet keeps the filters on one row with the menu expanded", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "tablet-landscape", "one tablet project is enough for the narrow end");
+  await page.setViewportSize({ width: 981, height: 744 });
+  await openCatalog(page);
+  const expand = page.getByRole("button", { name: "Rozbalit menu" });
+  if (await expand.isVisible()) await expand.click();
+  await expect(page.getByRole("button", { name: "Sbalit menu" })).toBeVisible();
+  // The menu animates open; wait until the results column has settled at its new width.
+  await expect.poll(async () => { const { lastControl, results } = await edges(page); return lastControl! - results!; }).toBeLessThanOrEqual(EDGE);
+  const { controlMiddles, lastControl, results } = await edges(page);
+  expect(Math.max(...controlMiddles) - Math.min(...controlMiddles), "filter controls on one row").toBeLessThanOrEqual(EDGE);
+  expect(lastControl!, "last filter control inside the results column").toBeLessThanOrEqual(results! + EDGE);
+});
+
 test("the filter row ends with the results panel", async ({ page }) => {
   await openCatalog(page);
   const { filters, results, lastControl } = await edges(page);

@@ -2997,9 +2997,10 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 
 /* Filters: one row; the catalogue button gives way first, sorting is an icon over its select. */
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filter-slot{height:auto}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar,:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.catalog-trigger),:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.results-filter){display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0 0 10px}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar,:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.catalog-trigger),:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.results-filter){position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;margin:0 0 10px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>*{grid-area:auto;margin-left:0}
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch{flex:0 0 auto}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch{flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch button{flex:0 0 auto}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-type-switch button{padding:0 8px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger{flex:1 1 0;min-width:84px;max-width:none}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.genre-trigger{flex:0 1 112px;min-width:76px}
@@ -3010,7 +3011,8 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label select:focus{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff795c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h11M3 12h7M3 18h4M17 6v14m0 0-3-3m3 3 3-3'/%3E%3C/svg%3E")!important}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>label select option{color:var(--text)}
 /* Notes take a line of their own under the controls, which keep to one row. */
-:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.filter-note{display:block;flex:0 0 100%;order:9;margin:0}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar:has(>.filter-note){padding-bottom:18px}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.filter-note{display:block;position:absolute;left:0;right:0;bottom:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.shape-toggle{flex:0 0 35px}
 
 /* Detail: a lower head, chips on one row, and the source filters beside the heading. */
