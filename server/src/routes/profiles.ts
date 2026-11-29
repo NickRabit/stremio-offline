@@ -87,6 +87,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     // Counted before the hash and cleared on success: requests sent together would otherwise
     // all read the count as it stood before any of them failed, and none would ever wait.
     const wasLocked = profileAttempts.pinLocked(target.id);
+    const reservedFrom = profileAttempts.mark(target.id);
     if (usePassword || method !== "none") profileAttempts.fail(target.id);
 
     if (usePassword) {
@@ -95,7 +96,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         if (target.twoFactor) {
           if (code === undefined && recoveryCode === undefined) {
             // The password was right: only the attempt this request reserved is given back.
-            profileAttempts.release(target.id);
+            profileAttempts.release(target.id, reservedFrom);
             return res.status(403).json({
               error: "Enter the code from your authenticator app.",
               messageKey: "err.secondFactorRequired",

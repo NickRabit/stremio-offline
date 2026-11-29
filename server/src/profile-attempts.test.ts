@@ -52,3 +52,21 @@ test("profile attempts are counted separately for every target account", () => {
   assert.equal(attempts.retryAfterMs("usr_00000002"), 0);
   assert.equal(attempts.pinLocked("usr_00000002"), false);
 });
+
+test("releasing a reserved attempt puts the count and the end of the wait back", () => {
+  let now = 0;
+  const attempts = new ProfileAttempts(() => now);
+  for (let failure = 0; failure < 6; failure += 1) attempts.fail("usr_00000001");
+  assert.equal(attempts.retryAfterMs("usr_00000001"), 30_000);
+  now = 31_000;
+  assert.equal(attempts.retryAfterMs("usr_00000001"), 0);
+
+  const before = attempts.mark("usr_00000001");
+  attempts.fail("usr_00000001");
+  assert.ok(attempts.retryAfterMs("usr_00000001") > 0, "the reservation waits like a failure");
+  attempts.release("usr_00000001", before);
+  assert.equal(attempts.retryAfterMs("usr_00000001"), 0, "a right password must not start a new wait");
+
+  attempts.fail("usr_00000001");
+  assert.equal(attempts.retryAfterMs("usr_00000001"), 60_000, "the next real failure continues from six");
+});

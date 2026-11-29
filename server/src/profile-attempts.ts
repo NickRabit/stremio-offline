@@ -39,14 +39,20 @@ export class ProfileAttempts {
     this.prune();
   }
 
+  /** Where the count stood before an attempt is reserved, for `release`. */
+  mark(userId: string): { until: number } {
+    return { until: this.failures.get(userId)?.until ?? 0 };
+  }
+
   /** Gives back one attempt counted before a secret was checked, when it turned out right but
-   *  the switch still needs another step. Earlier real failures stay counted. */
-  release(userId: string) {
+   *  the switch still needs another step: the count and the end of the wait go back to where
+   *  they stood before it, and earlier real failures stay counted. */
+  release(userId: string, before: { until: number }) {
     const entry = this.failures.get(userId);
     if (!entry) return;
     entry.count -= 1;
     if (entry.count <= 0) { this.failures.delete(userId); return; }
-    if (entry.count <= this.freeAttempts) entry.until = 0;
+    entry.until = before.until;
   }
 
   succeed(userId: string) {
