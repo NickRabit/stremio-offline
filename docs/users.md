@@ -183,6 +183,29 @@ When typing, O counts as 0 and I or L as 1. The QR link uses the address the TV
 was given, so a phone that reaches the server under another name has to enter
 the code by hand. There is no server discovery or device inventory yet.
 
+### Signing a browser in with a phone
+
+A browser that has no session yet can be signed in the same way. On the sign-in
+screen select **Sign in with phone**: the browser shows a QR code, the short
+code and how long it stays valid. Scan the QR code with a phone; it opens the
+approval on this server, after a sign-in (and the two-factor code, if the
+account has one) when the phone is not signed in yet. Check the device and the
+account there and select **Sign in this device**. The browser then signs itself
+in with its own remembered session. Scanning alone approves nothing.
+
+**Cancel** goes back to the password form. A request that is cancelled, left
+behind or runs out is ended on the server, and a session an approval had
+already issued for it is revoked, so an approval that arrives late never signs
+the browser in. If the browser was signed in with a password in another tab
+meanwhile, that sign-in stays and the approval is dropped.
+
+The QR link is the address the browser has open, a reverse-proxy path prefix
+included. A browser opened on `localhost` (the desktop app, or a browser on the
+server itself) has no address a phone could reach, so it shows no QR code: on a
+phone that is already signed in, open **Settings → Account → Pair a device** and
+type the code. Set `PUBLIC_URL` (see [Configuration](configuration.md)) to give
+those browsers a QR code that points at the address phones use.
+
 ## Switching profiles
 
 A signed-in device can change to another household account without signing out.

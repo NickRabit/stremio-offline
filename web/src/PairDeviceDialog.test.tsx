@@ -80,7 +80,7 @@ describe("PairDeviceDialog", () => {
     const approve = fetchMock.mock.calls.find((call) => String(call[0]).includes("/approve"));
     expect(approve?.[1]).toMatchObject({ method: "POST", headers: { "x-pairing-intent": "approve" } });
     expect(JSON.parse(String((approve?.[1] as RequestInit).body))).toEqual({ code: preview.code, nonce: preview.nonce });
-    expect(onNotify).toHaveBeenCalledWith("Device approved. Finish signing in on the TV.");
+    expect(onNotify).toHaveBeenCalledWith("Device approved. It finishes signing in on its own.");
     expect(onClose).toHaveBeenCalled();
   });
 

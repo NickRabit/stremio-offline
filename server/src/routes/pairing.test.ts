@@ -21,9 +21,9 @@ import { restrictedMiddleware } from "../restricted.js";
 import { defaultInstanceSettings, Store } from "../store.js";
 import { emptyUserData, findUserById, type UserRecord } from "../users.js";
 import type { RouteContext } from "./context.js";
-import { registerPairingRoutes } from "./pairing.js";
+import { parsePublicUrl, registerPairingRoutes } from "./pairing.js";
 
-const OPEN = new Set(["/status", "/auth/login", "/auth/me", "/auth/setup", "/auth/pair/poll", "/auth/pair/start"]);
+const OPEN = new Set(["/status", "/auth/login", "/auth/me", "/auth/setup", "/auth/pair/poll", "/auth/pair/start", "/auth/pair/cancel"]);
 
 interface Harness {
   base: string;
@@ -54,6 +54,7 @@ const mount = async (options: {
   restricted?: boolean;
   mustChange?: boolean;
   gates?: boolean;
+  publicUrl?: string;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-pairing-"));
   const user = options.user ?? account(options.mustChange ? { mustChangePassword: true } : {});
@@ -126,7 +127,7 @@ const mount = async (options: {
   }
   // A separate limiter, exactly like the one mounted by index.ts for password auth.
   app.post("/api/auth/login", authRequestLimiter({ userId: () => undefined }), (_req, res) => res.status(204).end());
-  registerPairingRoutes(app, ctx, registry);
+  registerPairingRoutes(app, ctx, registry, options.publicUrl);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
     const retryAfterMs = (error as { retryAfterMs?: unknown }).retryAfterMs;
@@ -410,4 +411,102 @@ test("a start keyed by IP ignores a supplied session cookie", async (t) => {
     api(harness, "/api/auth/pair/start", { cookie: index % 2 ? harness.cookie : "", body: { deviceLabel: `TV ${index}` } })));
   assert.equal(starts.filter((response) => response.status === 201).length, 20);
   assert.equal((await api(harness, "/api/auth/pair/start", { cookie: harness.cookie, body: { deviceLabel: "21" } })).status, 429);
+});
+
+const approveAs = async (harness: Harness, code: string) => {
+  const preview = await (await inspect(harness, code)).json() as { nonce: string };
+  const approved = await api(harness, "/api/auth/pair/approve", {
+    cookie: harness.cookie,
+    headers: { "x-pairing-intent": "approve" },
+    body: { code, nonce: preview.nonce },
+  });
+  assert.equal(approved.status, 204);
+};
+
+test("cancelling a delivered pairing revokes the session it issued", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(delivered.status, 200);
+  const token = parseCookies(delivered.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
+  const sid = readSession(harness.user.secret, token ?? "")?.sid;
+  assert.ok(sid);
+
+  const cancelled = await api(harness, "/api/auth/pair/cancel", { body: { pollToken: started.pollToken } });
+  assert.equal(cancelled.status, 204);
+  assert.equal(cancelled.headers.get("cache-control"), "private, no-store");
+  assert.ok(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid]);
+  // The phone that approved keeps its own session.
+  assert.equal(findUserById(harness.store.users(), harness.user.id)?.revoked?.["phone-sid"], undefined);
+
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const replay = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(replay.status, 410);
+  assert.equal(replay.headers.get("set-cookie"), null);
+});
+
+test("cancelling a pending or approved pairing ends it without touching any session", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const pending = await start(harness);
+  assert.equal((await api(harness, "/api/auth/pair/cancel", { body: { pollToken: pending.pollToken } })).status, 204);
+  assert.equal((await api(harness, "/api/auth/pair/poll", { body: { pollToken: pending.pollToken } })).status, 410);
+  assert.equal((await inspect(harness, pending.code)).status, 410);
+
+  const approved = await start(harness);
+  await approveAs(harness, approved.code);
+  assert.equal((await api(harness, "/api/auth/pair/cancel", { body: { pollToken: approved.pollToken } })).status, 204);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const late = await api(harness, "/api/auth/pair/poll", { body: { pollToken: approved.pollToken } });
+  assert.equal(late.status, 410);
+  assert.equal(late.headers.get("set-cookie"), null);
+  assert.deepEqual(findUserById(harness.store.users(), harness.user.id)?.revoked ?? {}, {});
+
+  assert.equal((await api(harness, "/api/auth/pair/cancel", { body: { pollToken: pending.pollToken } })).status, 204);
+  assert.equal((await api(harness, "/api/auth/pair/cancel", { body: { pollToken: "short" } })).status, 400);
+});
+
+test("a signed-out poll from a browser that signed in meanwhile hands out no cookie and ends the request", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const refused = await api(harness, "/api/auth/pair/poll", {
+    cookie: harness.cookie,
+    body: { pollToken: started.pollToken, signedOut: true },
+  });
+  assert.equal(refused.status, 409);
+  assert.equal(await keyOf(refused), "err.pairAlreadySignedIn");
+  assert.equal(refused.headers.get("set-cookie"), null);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  assert.equal((await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } })).status, 410);
+
+  // Without the flag the TV protocol is unchanged, and an invalid cookie does not count as signed in.
+  const tv = await start(harness);
+  await approveAs(harness, tv.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", {
+    cookie: `${SESSION_COOKIE}=garbage`,
+    body: { pollToken: tv.pollToken, signedOut: true },
+  });
+  assert.equal(delivered.status, 200);
+  assert.ok(delivered.headers.get("set-cookie"));
+});
+
+test("start offers a configured public address and never a loopback one", async (t) => {
+  const harness = await mount({ publicUrl: "https://media.example.net/offline/" });
+  t.after(harness.close);
+  const started = await (await api(harness, "/api/auth/pair/start", { body: { deviceLabel: "Chrome on macOS" } })).json() as { publicUrl?: string };
+  assert.equal(started.publicUrl, "https://media.example.net/offline/");
+
+  assert.equal(parsePublicUrl("https://media.example.net/offline"), "https://media.example.net/offline/");
+  assert.equal(parsePublicUrl("http://192.168.1.20:8090"), "http://192.168.1.20:8090/");
+  for (const refused of [undefined, "", " ", "http://localhost:8090", "http://127.0.0.1:8090", "http://[::1]:8090", "http://app.localhost",
+    "http://0.0.0.0:8090", "ftp://nas", "https://user:pw@nas/", "https://nas/?x=1", "not a url"]) {
+    assert.equal(parsePublicUrl(refused), undefined, String(refused));
+  }
 });

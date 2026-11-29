@@ -240,6 +240,17 @@ export class PairingRegistry {
     };
   }
 
+  /** Ends a request its own browser gave up on. A session it already issued is handed back
+   *  for revocation, so an answer that arrives after the abandonment signs nobody in. */
+  cancel(pollToken: unknown): { userId: string; sid: string; expiresAt: number } | undefined {
+    if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) throw invalid(400);
+    const record = this.byPoll.get(digest(pollToken));
+    if (!record || !sameDigest(record.pollDigest, digest(pollToken))) return undefined;
+    this.remove(record);
+    const issued = record.issued;
+    return issued && record.approval ? { userId: record.approval.userId, sid: issued.sid, expiresAt: issued.expiresAt } : undefined;
+  }
+
   inspect(codeValue: unknown, session: SessionInfo, users: readonly UserRecord[]): PairingInspection {
     const code = this.lookupCode(codeValue);
     if (code.state !== "pending") {

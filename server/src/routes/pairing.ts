@@ -1,10 +1,26 @@
 import type express from "express";
-import { sessionCookie } from "../auth.js";
+import { pruneRevoked, sessionCookie } from "../auth.js";
 import { AppError } from "../errors.js";
 import { PairingError, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { assertUnrestricted } from "../restricted.js";
 import type { RouteContext } from "./context.js";
+
+/** A phone-reachable address the operator configured for this instance, or nothing. A loopback
+ *  host is refused: a QR pointing at it opens the phone itself. */
+export const parsePublicUrl = (value: string | undefined): string | undefined => {
+  if (!value?.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    if (url.username || url.password || url.search || url.hash) return undefined;
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\./.test(host) || host === "0.0.0.0") return undefined;
+    return url.href.endsWith("/") ? url.href : `${url.href}/`;
+  } catch {
+    return undefined;
+  }
+};
 
 const JSON_ONLY = (req: express.Request): boolean =>
   typeof req.is(["application/json", "application/*+json"]) === "string";
@@ -13,6 +29,7 @@ export function registerPairingRoutes(
   app: express.Application,
   ctx: RouteContext,
   registry = new PairingRegistry(),
+  publicUrl = parsePublicUrl(process.env.PUBLIC_URL),
 ): void {
   const privateResponse: express.RequestHandler = (req, res, next) => {
     res.setHeader("cache-control", "private, no-store");
@@ -50,12 +67,27 @@ export function registerPairingRoutes(
     assertUnrestricted();
     if (ctx.needsSetup()) throw new AppError("No account has been created yet.", "err.noAccount", 409);
     const started = registry.start(req.body?.deviceLabel);
-    res.status(201).json(started);
+    res.status(201).json(publicUrl ? { ...started, publicUrl } : started);
   });
 
-  app.post("/api/auth/pair/poll", privateResponse, pollLimit, (req, res, next) => {
-    assertUnrestricted();
+  const revoke = async (issued: { userId: string; sid: string; expiresAt: number } | undefined) => {
+    if (!issued) return;
+    await ctx.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === issued.userId
+        ? { ...user, revoked: { ...pruneRevoked(user.revoked), [issued.sid]: issued.expiresAt } }
+        : user);
+    });
+  };
+
+  app.post("/api/auth/pair/poll", privateResponse, pollLimit, async (req, res, next) => {
     try {
+      assertUnrestricted();
+      // A browser that asks for this signs in only while it is still signed out: a password
+      // sign-in in another tab must not be replaced by a phone approval that arrives later.
+      if (req.body?.signedOut === true && ctx.currentSession(req)) {
+        await revoke(registry.cancel(req.body?.pollToken));
+        throw new AppError("This browser is already signed in.", "err.pairAlreadySignedIn", 409);
+      }
       const result = registry.poll(req.body?.pollToken, ctx.store.users(), (id) => ctx.store.prefs(id).uiLanguage);
       if (result.status === "pending") return res.json({ status: "pending" });
       res.setHeader("set-cookie", sessionCookie(result.token, true, ctx.isSecure(req)));
@@ -69,6 +101,15 @@ export function registerPairingRoutes(
       if (error instanceof PairingError && error.retryAfterMs) {
         res.setHeader("retry-after", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
       }
+      next(error);
+    }
+  });
+
+  app.post("/api/auth/pair/cancel", privateResponse, pollLimit, async (req, res, next) => {
+    try {
+      await revoke(registry.cancel(req.body?.pollToken));
+      res.status(204).end();
+    } catch (error) {
       next(error);
     }
   });

@@ -1,10 +1,11 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { CirclePlay, KeyRound, Languages, LogOut, ShieldAlert } from "lucide-react";
+import { CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
 import { api, ApiError, describeError } from "./api";
 import type { Session, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
+import { PhoneSignIn } from "./PhoneSignIn";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
@@ -22,7 +23,12 @@ const enabledDate = (value?: string) => {
 const factorBody = (recovery: boolean, factor: string) =>
   recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") };
 
-export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (session: Session) => void }) {
+export function LoginScreen({ setup, onSession, pairCode }: {
+  setup: boolean;
+  onSession: (session: Session) => void;
+  /** The code of a device this phone was asked to approve, kept through the sign-in. */
+  pairCode?: string | null;
+}) {
   const { t, locale, setLocale } = useI18n();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -33,6 +39,7 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [phone, setPhone] = useState(false);
   const pending = useRef(false);
 
   const finish = async (signedIn: Session & { recoveryCodesLeft?: number }) => {
@@ -101,9 +108,18 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
     setError("");
   };
 
+  const brand = <div className="login-brand"><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></div>;
+  if (phone) return <div className="login-screen">
+    <div className="panel login-card">
+      {brand}
+      <PhoneSignIn onSession={onSession} onCancel={() => setPhone(false)}/>
+    </div>
+  </div>;
+
   return <div className="login-screen">
     <form className="panel login-card" onSubmit={submit}>
-      <div className="login-brand"><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></div>
+      {brand}
+      {pairCode && !setup && <p className="login-warning"><Smartphone/> {t("phone.approveAfterSignIn")}</p>}
 
       {challenge ? <>
         <p className="login-lead">{t("auth.codeTitle")}</p>
@@ -138,6 +154,9 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
       {error && <p className="login-error">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {setup ? t("auth.createAccount") : t("auth.signIn")}</button>
       {challenge && <button type="button" onClick={back}>{t("auth.back")}</button>}
+      {!setup && !challenge && !pairCode && <button type="button" className="login-phone" disabled={busy} onClick={() => { setError(""); setPhone(true); }}>
+        <Smartphone/> {t("pair.phone")}
+      </button>}
     </form>
   </div>;
 }

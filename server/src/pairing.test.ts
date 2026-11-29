@@ -275,3 +275,11 @@ test("a live record is never evicted when a duplicate code is requested", () => 
   assert.equal(registry.start(`TV ${started.code}`).code.length, 8);
   assert.deepEqual(registry.poll(started.pollToken, [user()], language), { status: "pending" });
 });
+
+test("cancel removes a record and hands back only a session it already issued", () => {
+  const registry = new PairingRegistry();
+  const pending = registry.start("Browser");
+  assert.equal(registry.cancel(pending.pollToken), undefined);
+  assert.equal(registry.cancel(pending.pollToken), undefined);
+  assert.throws(() => registry.cancel("nope"), (error: unknown) => (error as { status?: number }).status === 400);
+});

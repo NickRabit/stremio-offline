@@ -201,6 +201,15 @@ const q = (values: Record<string, string | number | undefined>) => new URLSearch
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
     request<PairingStart>("/api/auth/pair/start", { method: "POST", body: JSON.stringify({ deviceLabel }), signal }),
+  /** `signedOut` asks the server not to replace a session this browser gained meanwhile. */
+  pollPairing: (pollToken: string) =>
+    request<PairingApproved | { status: "pending" }>("/api/auth/pair/poll", {
+      method: "POST",
+      body: JSON.stringify({ pollToken, signedOut: true }),
+    }),
+  /** Keepalive, so a request abandoned by leaving the page still reaches the server. */
+  cancelPairing: (pollToken: string) =>
+    request<void>("/api/auth/pair/cancel", { method: "POST", body: JSON.stringify({ pollToken }), keepalive: true }),
   inspectPairing: (code: string, signal?: AbortSignal) =>
     request<PairingInspection>("/api/auth/pair/inspect", {
       method: "POST",
