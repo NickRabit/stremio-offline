@@ -20,6 +20,8 @@ await mkdir(downloadDir, { recursive: true });
 // the tests need the same layout the image builds -- not the source tree, where
 // that path is the unbuilt workspace.
 await cp(path.join(root, "server", "dist"), path.join(appDir, "server", "dist"), { recursive: true });
+// The version the server announces to open tabs comes from its package file, as in the image.
+await cp(path.join(root, "server", "package.json"), path.join(appDir, "server", "package.json"));
 await cp(path.join(root, "web", "dist"), path.join(appDir, "web"), { recursive: true });
 
 // Without this flag the server would fetch Cinemeta and OpenSubtitles on first

@@ -82,13 +82,15 @@ const tsxCacheDirectory = path.join(os.tmpdir(), `tsx-${os.userInfo().uid}`);
 const tsxCache = async (dir) => {
   const prefix = path.join(root, dir, "src") + path.sep;
   const byFile = new Map();
-  for (const name of await readdir(tsxCacheDirectory)) {
-    const text = await readFile(path.join(tsxCacheDirectory, name), "utf8");
+  // Another tsx process running on the machine leaves its IPC pipe here; only cache files are read.
+  for (const entry of await readdir(tsxCacheDirectory, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const text = await readFile(path.join(tsxCacheDirectory, entry.name), "utf8");
     if (!text.includes(JSON.stringify(prefix).slice(1, -1))) continue;
-    const entry = JSON.parse(text);
-    const map = typeof entry.map === "string" ? JSON.parse(entry.map) : entry.map;
+    const cached = JSON.parse(text);
+    const map = typeof cached.map === "string" ? JSON.parse(cached.map) : cached.map;
     const file = map?.sources?.length === 1 ? map.sources[0] : null;
-    if (file?.startsWith(prefix)) byFile.set(file, [...(byFile.get(file) ?? []), { code: entry.code, map }]);
+    if (file?.startsWith(prefix)) byFile.set(file, [...(byFile.get(file) ?? []), { code: cached.code, map }]);
   }
   return byFile;
 };
