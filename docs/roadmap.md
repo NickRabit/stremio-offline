@@ -691,6 +691,8 @@ authenticator app (TOTP, RFC 6238):
   this gives away nothing new. It must be offered only for the app's own local
   server, never for a remote one.
 
+The specification is in [two-factor-spec.md](two-factor-spec.md).
+
 ### Sign-in security
 
 Raised by the owner on 2026-11-29, beside two-factor sign-in. What exists today
