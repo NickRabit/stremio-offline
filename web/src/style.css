@@ -2308,6 +2308,14 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
   .catalogue-episodes .episode-current small{grid-column:1/-1}
   .catalogue-episodes .episode-current button{grid-column:3;grid-row:2}
 }
+/* A phone held upright: the detail is pinned between the top bar and the tab bar rather than
+   sized to fit the page. iPhone Safari in a browser tab leaves the page taller than the window
+   (about 40px over, with nothing visible to account for it), so the page itself could be dragged
+   and the detail's own header slid under the top bar; a home-screen app never did. A fixed main
+   adds nothing to the page's height, so there is nothing left to drag. */
+@media(max-width:700px) and (orientation:portrait){
+  main.view-title-detail{position:fixed;z-index:1;inset:0 0 calc(68px + env(safe-area-inset-bottom, 0px)) 0;height:auto}
+}
 @media(max-width:980px) and (max-height:500px) and (orientation:landscape){
   /* A phone on its side leaves the detail a window two hundred pixels tall, and Safari's bars
      change that height as they come and go: a panel sized to the viewport ended short of the

@@ -1,5 +1,5 @@
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
-import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
+import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Volume2, X } from "lucide-react";
@@ -1693,10 +1693,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const togglePip = () => {
     const video = videoRef.current;
     if (!video || !pictureInPictureSupported(video)) return;
+    const entering = !inPictureInPicture(video);
     void togglePictureInPicture(video).then(() => {
+      // A request the browser accepts without a word (iPhone Safari) shows up in the log as
+      // one that never took effect, with what the browser claimed to support.
+      if (entering) window.setTimeout(() => {
+        if (!inPictureInPicture(video)) report("WARN", "Picture in picture did not start", pictureInPictureFacts(video));
+      }, 2000);
       if (playerIsFullscreen(overlayRef.current)) return exitPlayerFullscreen();
     }).catch((error: unknown) => {
-      report("WARN", "Picture in picture refused", { name: error instanceof Error ? error.name : "Error" });
+      report("WARN", "Picture in picture refused", { name: error instanceof Error ? error.name : "Error", message: error instanceof Error ? error.message : String(error), ...pictureInPictureFacts(video) });
     });
   };
 
