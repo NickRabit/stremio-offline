@@ -16,6 +16,7 @@ export const pl: typeof en & Record<string, string> = {
   "menu.server": "Serwer",
   "menu.reconnect": "Połącz ponownie",
   "menu.serverSettings": "Ustawienia serwera…",
+  "menu.recoverAccount": "Odzyskaj konto…",
   "menu.exit": "Wyjdź",
   "menu.help": "Pomoc",
   "menu.project": "Stremio Offline w serwisie GitHub",

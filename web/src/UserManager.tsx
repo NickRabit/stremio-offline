@@ -53,13 +53,16 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
+  const [requirementKnown, setRequirementKnown] = useState(false);
 
   const load = async () => {
     setLoaded(false);
-    const [rows, nextLibraries, nextAddons, nextRemote, servers] = await Promise.allSettled([
+    const [rows, nextLibraries, nextAddons, nextRemote, servers, requirement] = await Promise.allSettled([
       api.users(), api.libraries(), api.addons(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
       restricted ? Promise.resolve({ connections: [], keyConfigured: true }) : api.mediaServers(),
+      api.twoFactorRequirement(),
     ]);
     if (rows.status === "fulfilled") setAccounts(rows.value);
     if (nextLibraries.status === "fulfilled") setLibraries(nextLibraries.value);
@@ -68,7 +71,11 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       ...library, connectionName: servers.status === "fulfilled"
         ? servers.value.connections.find((connection) => connection.id === library.connectionId)?.name : undefined,
     })));
-    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers].find((result) => result.status === "rejected");
+    if (requirement.status === "fulfilled") {
+      setTwoFactorRequired(requirement.value.required === true);
+      setRequirementKnown(true);
+    }
+    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement].find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
     setLoaded(true);
     return rows.status === "fulfilled" ? rows.value : [];
@@ -90,6 +97,19 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       ...row, [field]: Math.max(0, (row[field] ?? 0) + Number(after.includes(row.id)) - Number(before.includes(row.id))),
     }));
 
+  const setRequirement = async (next: boolean) => {
+    const previous = twoFactorRequired;
+    setTwoFactorRequired(next);
+    setBusy(true);
+    try {
+      const answer = await api.setTwoFactorRequirement(next);
+      setTwoFactorRequired(answer.required === true);
+    } catch (error) {
+      setTwoFactorRequired(previous);
+      onError(error);
+    } finally { setBusy(false); }
+  };
+
   const remove = async (account: UserAccount) => {
     if (!confirm(t("users.deleteConfirm", { name: account.username }))) return;
     setBusy(true);
@@ -105,6 +125,11 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   };
 
   return <div className="user-manager">
+    <label className="user-switch">
+      <span className="switch"><input type="checkbox" checked={twoFactorRequired} disabled={restricted || !requirementKnown || busy}
+        aria-label={t("users.twoFactorRequire")} onChange={(event) => void setRequirement(event.target.checked)}/><span/></span>
+      <span><strong>{t("users.twoFactorRequire")}</strong><small>{t("users.twoFactorRequireHint")}</small></span>
+    </label>
     {restricted
       ? <p className="identify-hint">{t("users.restrictedHint")}</p>
       : <div className="library-manager-actions">
@@ -126,6 +151,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
             {account.child && <i className="library-badge profile-marker" title={t("users.childHint")}>{t("users.childBadge")}</i>}
             {account.disabled && <i className="library-badge off">{t("users.disabled")}</i>}
             {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
+            {account.twoFactor && <i className="library-badge">{t("users.twoFactorBadge")}</i>}
           </small>
         </div>
       </div>
@@ -143,7 +169,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     </article>)}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
-      session={session} onClose={() => { setCreating(false); setEditingId(null); }}
+      session={session} restricted={restricted} onClose={() => { setCreating(false); setEditingId(null); }}
       onCreated={async (created) => {
         setAccounts((rows) => [...rows, created]);
         setCreating(false);
@@ -171,10 +197,10 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
 
 /** Everything an administrator decides about one person. Each block writes on its own, the
  *  way the rest of Settings does, so the dialog has no save button to press. */
-function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, onClose, onCreated, onUpdated,
+function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, restricted = false, onClose, onCreated, onUpdated,
   onLibraryUpdated, onRemoteLibraryUpdated, onAddonUpdated, onChanged, onRemove, onNotify, onError }: {
   account: UserAccount | null; accounts: UserAccount[]; libraries: LibraryView[];
-  remoteLibraries: AdminRemoteLibrary[]; addons: Addon[]; session: Session; grantsReady: boolean; onRetryGrants: () => void;
+  remoteLibraries: AdminRemoteLibrary[]; addons: Addon[]; session: Session; restricted?: boolean; grantsReady: boolean; onRetryGrants: () => void;
   onClose: () => void; onCreated: (created: UserAccount) => Promise<void>; onUpdated: (next: UserAccount) => void;
   onLibraryUpdated: (library: LibraryView) => void; onRemoteLibraryUpdated: (remote: AdminRemoteLibrary) => void;
   onAddonUpdated: (addon: Addon) => void;
@@ -235,6 +261,13 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const currentPermissions = creating ? permissions : account.permissions;
   const locked = Boolean(account && isLastAdmin(account, accounts));
   const self = Boolean(account && sameName(account.username, session.username));
+  const resetTwoFactor = () => {
+    if (!account || !confirm(t("users.twoFactorResetConfirm", { name: account.username }))) return;
+    void run(async () => {
+      onUpdated(await api.disableUserTwoFactor(account.id));
+      onNotify(t("users.twoFactorResetDone", { name: account.username }));
+    });
+  };
 
   const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean }) => {
     if (!account) return Promise.resolve();
@@ -487,6 +520,8 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
               why: otherwise the tabs simply vanish on promotion with nothing in their place. */}
           {currentRole === "admin" && <p className="identify-hint">{t("users.seesEverything")}</p>}
           {account && <div className="user-edit-danger">
+            {account.twoFactor && !self && !restricted && <button type="button" className="danger" disabled={busy} onClick={resetTwoFactor}>
+              {t("users.twoFactorReset")}</button>}
             <button type="button" className="danger" disabled={busy || locked || self} onClick={() => void onRemove(account)}>
               <Trash2/> {t("users.deleteAccount")}</button>
             {self && !locked && <p className="identify-hint">{t("users.selfDeleteHint")}</p>}

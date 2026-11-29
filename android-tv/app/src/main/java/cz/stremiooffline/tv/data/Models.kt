@@ -13,6 +13,7 @@ data class LoginResponse(
   val username: String? = null,
   val role: String? = null,
   val mustChangePassword: Boolean = false,
+  val twoFactorSetupRequired: Boolean = false,
 )
 
 @Serializable
@@ -26,6 +27,7 @@ data class MeResponse(
   val child: Boolean = false,
   val catalogue: Boolean = false,
   val avatar: AvatarDto? = null,
+  val twoFactorSetupRequired: Boolean = false,
 )
 
 @Serializable
@@ -51,7 +53,12 @@ data class LanguageDto(val code: String = "", val name: String? = null)
 data class ErrorVars(val seconds: Int? = null)
 
 @Serializable
-data class ErrorBody(val error: String? = null, val messageKey: String? = null, val vars: ErrorVars? = null)
+data class ErrorBody(
+  val error: String? = null,
+  val messageKey: String? = null,
+  val vars: ErrorVars? = null,
+  val challenge: String? = null,
+)
 
 /** One `GET /api/libraries` entry. `writable` arrives only from a server that can say whether
  *  this account may queue a download there; an older one leaves it null. */

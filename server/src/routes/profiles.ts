@@ -1,10 +1,11 @@
 import type express from "express";
-import { createSession, pruneRevoked, sessionCookie, verifyPassword } from "../auth.js";
+import { pruneRevoked, rotatedSessionCookie, verifyPassword } from "../auth.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { assertUnrestricted, restrictedMode } from "../restricted.js";
 import type { State } from "../store.js";
+import { matchRecoveryCode, verifyTotp } from "../totp.js";
 import { avatarField, effectiveUnlock, findUserById, switchTargets, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -46,9 +47,13 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     const id = req.body?.id;
     const pin = req.body?.pin;
     const password = req.body?.password;
+    const code = req.body?.code;
+    const recoveryCode = req.body?.recoveryCode;
     if (typeof id !== "string"
       || (pin !== undefined && typeof pin !== "string")
-      || (password !== undefined && typeof password !== "string")) {
+      || (password !== undefined && typeof password !== "string")
+      || (code !== undefined && typeof code !== "string")
+      || (recoveryCode !== undefined && typeof recoveryCode !== "string")) {
       throw new AppError("The request is not valid.", "err.invalidRequest", 400);
     }
 
@@ -71,6 +76,9 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     const method = effectiveUnlock(target);
     let checkedPasswordHash: string | undefined;
     let checkedPinHash: string | undefined;
+    let checkedStep: number | undefined;
+    let checkedRecovery = false;
+    const factorWasPresent = Boolean(target.twoFactor);
     let failure: AppError | undefined;
 
     if (!usePassword && method === "pin" && profileAttempts.pinLocked(target.id)) {
@@ -79,11 +87,33 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     // Counted before the hash and cleared on success: requests sent together would otherwise
     // all read the count as it stood before any of them failed, and none would ever wait.
     const wasLocked = profileAttempts.pinLocked(target.id);
-    if (usePassword || method !== "none") profileAttempts.fail(target.id);
+    const reservation = usePassword || method !== "none" ? profileAttempts.reserve(target.id) : undefined;
 
     if (usePassword) {
-      if (await verifyPassword(password, target.passwordHash)) checkedPasswordHash = target.passwordHash;
-      else failure = new AppError("Wrong username or password.", "err.badCredentials", 401);
+      if (await verifyPassword(password, target.passwordHash)) {
+        checkedPasswordHash = target.passwordHash;
+        if (target.twoFactor) {
+          if (code === undefined && recoveryCode === undefined) {
+            // The password was right: only the attempt this request reserved is given back.
+            if (reservation) profileAttempts.release(reservation);
+            return res.status(403).json({
+              error: "Enter the code from your authenticator app.",
+              messageKey: "err.secondFactorRequired",
+            });
+          }
+          if (typeof code === "string") {
+            checkedStep = verifyTotp(target.twoFactor.secret, code, target.twoFactor.lastStep);
+          }
+          if (checkedStep === undefined && typeof recoveryCode === "string") {
+            checkedRecovery = matchRecoveryCode(target.twoFactor.recovery, recoveryCode) !== -1;
+          }
+          if (checkedStep === undefined && !checkedRecovery) {
+            failure = new AppError("That code is not right.", "err.badCode", 401);
+          }
+        }
+      } else {
+        failure = new AppError("Wrong username or password.", "err.badCredentials", 401);
+      }
     } else if (method === "pin") {
       if (typeof pin === "string" && target.pinHash && await verifyPassword(pin, target.pinHash)) {
         checkedPinHash = target.pinHash;
@@ -123,24 +153,40 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         || !switchTargets(state.users ?? [], liveCaller.id).some((user) => user.id === liveTarget.id)
         || (checkedPasswordHash !== undefined && liveTarget.passwordHash !== checkedPasswordHash)
         || (checkedPinHash !== undefined && (liveTarget.pinHash !== checkedPinHash || effectiveUnlock(liveTarget) !== "pin"))
-        || (checkedPasswordHash === undefined && checkedPinHash === undefined && effectiveUnlock(liveTarget) !== "none")) {
+        || (checkedPasswordHash === undefined && checkedPinHash === undefined && effectiveUnlock(liveTarget) !== "none")
+        || (checkedPasswordHash !== undefined && factorWasPresent && !liveTarget.twoFactor)
+        || (checkedPasswordHash !== undefined && !factorWasPresent && Boolean(liveTarget.twoFactor))) {
+        throw profileUnavailable();
+      }
+      if (checkedStep !== undefined && (!liveTarget.twoFactor || checkedStep <= liveTarget.twoFactor.lastStep)) {
+        throw profileUnavailable();
+      }
+      if (checkedRecovery && (!liveTarget.twoFactor
+        || matchRecoveryCode(liveTarget.twoFactor.recovery, recoveryCode as string) === -1)) {
         throw profileUnavailable();
       }
       withUser(state, caller.id, (user) => ({
         ...user,
         revoked: { ...pruneRevoked(user.revoked), [info.sid]: info.expiresAt },
       }));
-      withUser(state, target.id, (user) => ({ ...user, lastSeenAt: new Date().toISOString() }));
+      withUser(state, target.id, (user) => {
+        let twoFactor = user.twoFactor;
+        if (checkedStep !== undefined && twoFactor) {
+          twoFactor = { ...twoFactor, lastStep: checkedStep };
+        } else if (checkedRecovery && twoFactor && typeof recoveryCode === "string") {
+          const recoveryIndex = matchRecoveryCode(twoFactor.recovery, recoveryCode);
+          twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, index) => index !== recoveryIndex) };
+        }
+        return {
+          ...user,
+          lastSeenAt: new Date().toISOString(),
+          ...(twoFactor ? { twoFactor } : {}),
+        };
+      });
       tokenSecret = liveTarget.secret;
     });
 
-    const token = createSession(tokenSecret, target.id, info.expiresAt);
-    res.setHeader("set-cookie", sessionCookie(
-      token,
-      true,
-      ctx.isSecure(req),
-      Math.max(1, Math.floor((info.expiresAt - Date.now()) / 1000)),
-    ));
+    res.setHeader("set-cookie", rotatedSessionCookie(tokenSecret, { ...info, userId: target.id }, ctx.isSecure(req)));
     profileAttempts.succeed(target.id);
     await ctx.stopOwnedPlayback(info.sid);
     ctx.forgetMediaPlayback?.(caller.id);

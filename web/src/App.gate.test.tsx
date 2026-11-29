@@ -1,0 +1,96 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { setLocale } from "./i18n";
+import type { Settings } from "./types";
+import { emptyViews } from "./views";
+import { App } from "./App";
+
+const settings: Settings = {
+  concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2,
+  uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
+  mergeByName: true, streamSort: "rule:balanced", trackProgress: true, showResumeRow: true,
+  upNextAt: "end", skipSegmentsAuto: false,
+  libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24,
+  tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster",
+  favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster",
+  homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume",
+  realDebridConfigured: false, tmdbConfigured: false,
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+let root: Root;
+let host: HTMLDivElement;
+let me: Record<string, unknown>;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setLocale("en");
+  sessionStorage.clear();
+  localStorage.clear();
+  me = { username: "ada", role: "admin", twoFactorSetupRequired: true };
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false, media: "", onchange: null,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+  }));
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Element.prototype.scrollTo = () => undefined;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://test").pathname;
+    if (path === "/api/auth/me") return json(me);
+    if (path === "/api/settings") return json(settings);
+    if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
+    if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages" || path === "/api/progress" || path === "/api/watchlist") return json([]);
+    if (path === "/api/downloads") return json({ jobs: [], halt: null, deviceTransfers: [] });
+    if (path === "/api/libraries") return json([]);
+    if (path === "/api/views") return json(emptyViews());
+    if (path === "/api/home") return json({ generatedAt: "", order: [], rows: {} });
+    if (path === "/api/source-profiles") return json({ profiles: [] });
+    if (path === "/api/follows") return json({ follows: [] });
+    if (path === "/api/new-episodes") return json({ items: [] });
+    if (path === "/api/remote-libraries") return json({ libraries: [] });
+    if (path === "/api/library/browse") return json({ path: "", items: [], total: 0, pending: false });
+    if (path === "/api/profiles") return json({ profiles: [] });
+    return json({});
+  }));
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+const flush = async () => {
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); await new Promise((done) => setTimeout(done, 0)); });
+};
+const until = async (ready: () => boolean) => {
+  for (let step = 0; step < 40 && !ready(); step += 1) await flush();
+};
+
+describe("App sign-in gates", () => {
+  it("shows only the two-factor setup card", async () => {
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.textContent?.includes("Set up two-factor sign-in") ?? false);
+
+    expect(host.textContent).toContain("Set up two-factor sign-in");
+    expect(host.querySelector("aside.sidebar")).toBeNull();
+  });
+
+  it("keeps the password change ahead of two-factor setup", async () => {
+    me = { username: "ada", role: "admin", mustChangePassword: true, twoFactorSetupRequired: true };
+    await act(async () => { root.render(<App/>); });
+    await until(() => host.textContent?.includes("just signed in with") ?? false);
+
+    expect(host.textContent).toContain("An administrator set the password ada just signed in with");
+    expect(host.textContent).not.toContain("Set up two-factor sign-in");
+    expect(host.querySelector("aside.sidebar")).toBeNull();
+  });
+});

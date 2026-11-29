@@ -5,6 +5,9 @@
   <string name="auth_username">Nombre de usuario</string>
   <string name="auth_password">Contraseña</string>
   <string name="auth_sign_in">Iniciar sesión</string>
+  <string name="auth_code_title">Inicio de sesión en dos pasos</string>
+  <string name="auth_code">Código</string>
+  <string name="auth_back">Atrás</string>
   <string name="auth_sign_out">Cerrar sesión</string>
   <string name="auth_signed_in_as">Iniciaste sesión como %1$s</string>
   <string name="pair_phone">Iniciar sesión con el teléfono</string>
@@ -575,4 +578,10 @@
   <string name="search_all_people">Personas</string>
   <string name="home_child_empty_text">Lo que veas aparecerá aquí.</string>
   <string name="library_child_empty_text">Un adulto elige lo que hay en tu biblioteca.</string>
+  <string name="tv_err_second_factor">Esta cuenta usa inicio de sesión en dos pasos. Inicia sesión con el teléfono.</string>
+  <string name="tv_code_or_recovery_hint">Introduce el código de seis dígitos de tu app de autenticación o un código de recuperación.</string>
+  <string name="err_bad_code">Ese código no es correcto.</string>
+  <string name="err_challenge_expired">El inicio de sesión tardó demasiado. Vuelve a introducir la contraseña.</string>
+  <string name="tv_err_two_factor_setup">Termina de configurar el inicio de sesión en dos pasos en la interfaz web y vuelve a iniciar sesión.</string>
+  <string name="tv_switch_second_factor">Este perfil usa inicio de sesión en dos pasos. Cierra sesión e inicia sesión en él con su código.</string>
 </resources>

@@ -5,6 +5,9 @@
   <string name="auth_username">Nome de usuário</string>
   <string name="auth_password">Senha</string>
   <string name="auth_sign_in">Entrar</string>
+  <string name="auth_code_title">Login em duas etapas</string>
+  <string name="auth_code">Código</string>
+  <string name="auth_back">Voltar</string>
   <string name="auth_sign_out">Sair</string>
   <string name="auth_signed_in_as">Conectado como %1$s</string>
   <string name="pair_phone">Entrar com o telefone</string>
@@ -575,4 +578,10 @@
   <string name="search_all_people">Pessoas</string>
   <string name="home_child_empty_text">O que você assistir aparece aqui.</string>
   <string name="library_child_empty_text">Um adulto escolhe o que fica na sua biblioteca.</string>
+  <string name="tv_err_second_factor">Esta conta usa login em duas etapas. Entre com o celular.</string>
+  <string name="tv_code_or_recovery_hint">Digite o código de seis dígitos do seu app autenticador ou um código de recuperação.</string>
+  <string name="err_bad_code">Esse código não está correto.</string>
+  <string name="err_challenge_expired">O login demorou demais. Digite a senha novamente.</string>
+  <string name="tv_err_two_factor_setup">Conclua a configuração do login em duas etapas na interface web e entre novamente.</string>
+  <string name="tv_switch_second_factor">Este perfil usa login em duas etapas. Saia e entre nele com o código dele.</string>
 </resources>

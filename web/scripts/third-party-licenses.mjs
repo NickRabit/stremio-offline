@@ -1,7 +1,7 @@
 // Writes the licence texts of every package the web bundle carries into the build output, so
 // the interface ships them wherever it is served: the image, the desktop app, a plain build.
 // Only production dependencies, followed transitively; dev tools never reach the bundle.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,9 +9,18 @@ import { fileURLToPath } from "node:url";
 const webDir = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const output = path.resolve(process.argv[2] ?? path.join(webDir, "dist", "third-party-licenses.txt"));
 
+// A package whose `exports` hide its own package.json is found through the same lookup
+// paths Node walks, upwards from the dependent.
 const packageDirOf = (name, fromDir) => {
   const require = createRequire(path.join(fromDir, "package.json"));
-  return path.dirname(require.resolve(`${name}/package.json`, { paths: [fromDir] }));
+  try {
+    return path.dirname(require.resolve(`${name}/package.json`, { paths: [fromDir] }));
+  } catch (error) {
+    if (error?.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") throw error;
+    const dir = require.resolve.paths(name)?.map((base) => path.join(base, name)).find((candidate) => existsSync(path.join(candidate, "package.json")));
+    if (!dir) throw error;
+    return dir;
+  }
 };
 
 const seen = new Map();

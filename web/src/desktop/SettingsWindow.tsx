@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Download, Info, Languages, Laptop, Network, Pencil, Plus, RefreshCw, RotateCcw, Server, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Copy, Download, Info, KeyRound, Languages, Laptop, Network, Pencil, Plus, RefreshCw, RotateCcw, Server, Trash2, TriangleAlert } from "lucide-react";
 import { LOCALES, LOCALE_NAMES } from "../i18n";
 import { t } from "./text";
 import { SettingControl, SettingsSectionHead } from "../settings-ui";
@@ -22,9 +22,10 @@ export function SettingsWindow({ bridge, state }: { bridge: ShellBridge; state: 
     <div className="shell-settings-body">
       <GeneralSection bridge={bridge} state={state}/>
       <ServerSection bridge={bridge} state={state}/>
-      <ThisMacSection bridge={bridge} state={state}/>
+      {state.local && <ThisMacSection bridge={bridge} state={state}/>}
       <AboutSection bridge={bridge} state={state}/>
-      <ResetSection bridge={bridge} state={state}/>
+      {(state.chosen?.kind === "local" || state.connection?.target.kind === "local") && <RecoverSection bridge={bridge}/>}
+      {state.local && <ResetSection bridge={bridge} state={state}/>}
     </div>
   </div>;
 }
@@ -247,6 +248,57 @@ function ResetSection({ bridge, state }: { bridge: ShellBridge; state: ShellStat
   </section>;
 }
 
+function RecoverSection({ bridge }: { bridge: ShellBridge }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const recover = async () => {
+    if (password !== repeat) {
+      setNotice({ ok: false, text: t("auth.passwordMismatch") });
+      return;
+    }
+    if (password.length < 6) {
+      setNotice({ ok: false, text: t("auth.passwordTooShort") });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await bridge.recoverAccount({ username: username.trim(), password });
+      if (result.outcome === "recovered") {
+        setNotice({ ok: true, text: t("desktop.recoverDone", { name: result.username ?? username.trim() }) });
+        setUsername("");
+        setPassword("");
+        setRepeat("");
+      } else if (result.outcome === "unknown-account") {
+        setNotice({ ok: false, text: t("desktop.recoverUnknown") });
+      } else {
+        setNotice({ ok: false, text: t("desktop.recoverFailed") });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section id="recover" className="settings-section shell-card">
+    <SettingsSectionHead icon={<KeyRound/>} title={t("desktop.sectionRecover")} text={t("desktop.sectionRecoverText")}/>
+    <form className="shell-form" onSubmit={(event) => { event.preventDefault(); void recover(); }}>
+      <label><span>{t("desktop.recoverUsername")}</span>
+        <input value={username} maxLength={200} autoComplete="off" onChange={(event) => setUsername(event.target.value)}/></label>
+      <label><span>{t("desktop.recoverPassword")}</span>
+        <input value={password} type="password" maxLength={1024} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)}/></label>
+      <label><span>{t("desktop.recoverRepeat")}</span>
+        <input value={repeat} type="password" maxLength={1024} autoComplete="new-password" onChange={(event) => setRepeat(event.target.value)}/></label>
+      <p className="shell-step-text">{t("desktop.recoverRestartNote")}</p>
+      {notice && <p className={`shell-probe ${notice.ok ? "ok" : "bad"}`} role={notice.ok ? "status" : "alert"}>
+        {notice.ok ? <Check/> : <TriangleAlert/>}<span>{notice.text}</span>
+      </p>}
+      <div className="shell-actions"><button type="submit" className="primary" disabled={busy}>{t("desktop.recoverButton")}</button></div>
+    </form>
+  </section>;
+}
+
 function AboutSection({ bridge, state }: { bridge: ShellBridge; state: ShellState }) {
   const connection = state.screen.kind === "connected" ? state.connection : null;
   const mode = !connection ? t("desktop.notConnected")
@@ -259,7 +311,7 @@ function AboutSection({ bridge, state }: { bridge: ShellBridge; state: ShellStat
         <dd><button type="button" onClick={() => bridge.openUpdate()}><Download/> {t("desktop.updateDownload", { version: state.app.update.version })}</button></dd></>}
       <dt>{t("desktop.serverVersion")}</dt><dd>{connection ? `${connection.version} · ${connection.name || t("desktop.thisMac")}` : t("desktop.notConnected")}</dd>
       <dt>{t("desktop.mode")}</dt><dd>{mode}</dd>
-      {state.local.ffmpeg && <><dt>{t("desktop.ffmpeg")}</dt><dd>{state.local.ffmpeg}</dd></>}
+      {state.local?.ffmpeg && <><dt>{t("desktop.ffmpeg")}</dt><dd>{state.local.ffmpeg}</dd></>}
     </dl>
   </section>;
 }

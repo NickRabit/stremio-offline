@@ -14,6 +14,7 @@ import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.AvatarDto
 import cz.stremiooffline.tv.data.CookieStore
+import cz.stremiooffline.tv.data.LoginResult
 import cz.stremiooffline.tv.data.MeResult
 import cz.stremiooffline.tv.data.MemorySessionPersistence
 import cz.stremiooffline.tv.data.PairingErrorInfo
@@ -60,6 +61,10 @@ data class SignInState(
   val error: ApiFailure? = null,
   val errorSeconds: Int? = null,
   val pairing: PairingState = PairingState.Idle,
+  val challenge: String? = null,
+  /** The address the challenge came from; the code goes there and nowhere else. */
+  val challengeServer: String? = null,
+  val code: String = "",
 )
 
 fun ApiFailure.messageRes(): Int = when (this) {
@@ -73,6 +78,10 @@ fun ApiFailure.messageRes(): Int = when (this) {
   ApiFailure.NotFound -> R.string.tv_err_generic
   ApiFailure.Forbidden -> R.string.tv_err_generic
   ApiFailure.Generic -> R.string.tv_err_generic
+  ApiFailure.SecondFactor -> R.string.tv_err_second_factor
+  ApiFailure.TwoFactorSetup -> R.string.tv_err_two_factor_setup
+  ApiFailure.BadCode -> R.string.err_bad_code
+  ApiFailure.ChallengeExpired -> R.string.err_challenge_expired
 }
 
 /** The web interface opens the pairing confirmation for `?pair=`; the prefix of a reverse proxy is kept. */
@@ -123,8 +132,11 @@ interface SignInActions {
   fun onServerChange(value: String)
   fun onUsernameChange(value: String)
   fun onPasswordChange(value: String)
+  fun onCodeChange(value: String)
   fun checkServer()
   fun signIn()
+  fun submitCode()
+  fun cancelCode()
   fun startPairing()
   fun cancelPairing()
   fun onScreenLeave()
@@ -144,8 +156,6 @@ class SignInViewModel(
   override var state by mutableStateOf(SignInState())
     private set
 
-  private var client: ApiClient? = null
-  private var clientAddress: String? = null
   private var pairingJob: Job? = null
   private var generation = 0L
 
@@ -153,18 +163,22 @@ class SignInViewModel(
   fun reset(address: String, error: ApiFailure?) {
     stopPairing()
     state = SignInState(server = address, error = error)
-    client = null
-    clientAddress = null
   }
 
+  /** A new address voids every attempt still out against the old one (the generation moves on),
+   *  so none of their answers may keep the screen busy or sign the TV in there. */
   override fun onServerChange(value: String) {
     stopPairing()
     state = state.copy(
+      busy = false,
       server = value,
       check = ServerCheck.Idle,
       error = null,
       errorSeconds = null,
       pairing = PairingState.Idle,
+      challenge = null,
+      challengeServer = null,
+      code = "",
     )
   }
 
@@ -176,6 +190,10 @@ class SignInViewModel(
     state = state.copy(password = value, error = null, errorSeconds = null)
   }
 
+  override fun onCodeChange(value: String) {
+    state = state.copy(code = value, error = null, errorSeconds = null)
+  }
+
   /** The reachability line under the address field, checked when the field is left. */
   override fun checkServer() {
     val address = ServerAddress.parse(state.server)
@@ -183,13 +201,15 @@ class SignInViewModel(
       state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable))
       return
     }
-    if (state.check is ServerCheck.Found && clientAddress == address.display) return
+    if (state.check is ServerCheck.Found) return
+    val mine = generation
     viewModelScope.launch {
       state = state.copy(check = ServerCheck.Checking)
       try {
-        state = state.copy(check = ServerCheck.Found(clientFor(address).status().version))
+        val version = stagedClient(address).status().version
+        if (isCurrent(mine)) state = state.copy(check = ServerCheck.Found(version))
       } catch (error: ApiError) {
-        state = state.copy(check = ServerCheck.Failed(error.failure))
+        if (isCurrent(mine)) state = state.copy(check = ServerCheck.Failed(error.failure))
       }
     }
   }
@@ -205,12 +225,18 @@ class SignInViewModel(
     }
     val username = state.username
     val password = state.password
+    val server = state.server
+    val mine = generation
     viewModelScope.launch {
       state = state.copy(busy = true, error = null, errorSeconds = null, check = ServerCheck.Checking)
-      val api = clientFor(address)
+      val api = stagedClient(address)
       try {
-        state = state.copy(check = ServerCheck.Found(api.status().version))
-        when (val me = runCatching { api.me() }.getOrNull()) {
+        val version = api.status().version
+        if (!isCurrent(mine)) return@launch
+        state = state.copy(check = ServerCheck.Found(version))
+        val existing = runCatching { api.me() }.getOrNull()
+        if (!isCurrent(mine)) return@launch
+        when (val me = existing) {
           MeResult.Setup -> return@launch fail(ApiFailure.NeedsSetup)
           is MeResult.SignedIn -> {
             succeed(
@@ -218,6 +244,7 @@ class SignInViewModel(
               me.username,
               me.language,
               api,
+              mine,
               child = me.child,
               catalogue = me.catalogue,
               avatar = me.avatar,
@@ -226,27 +253,95 @@ class SignInViewModel(
           }
           null -> Unit
         }
-        val login = api.login(username, password)
-        if (login.mustChangePassword) {
-          api.logout()
-          store.clearSession()
-          return@launch fail(ApiFailure.MustChangePassword)
-        }
-        val me = api.me() as? MeResult.SignedIn
-          ?: return@launch fail(ApiFailure.SessionExpired)
-        succeed(
-          address,
-          me.username,
-          me.language,
-          api,
-          child = me.child,
-          catalogue = me.catalogue,
-          avatar = me.avatar,
-        )
+        afterLogin(api, api.login(username, password), address, mine)
       } catch (error: ApiError) {
-        fail(error.failure, error.seconds)
+        if (!isCurrent(mine)) return@launch
+        if (error.failure == ApiFailure.SecondFactor && !error.challenge.isNullOrBlank()) {
+          state = state.copy(
+            busy = false,
+            password = "",
+            code = "",
+            error = null,
+            errorSeconds = null,
+            challenge = error.challenge,
+            challengeServer = server,
+          )
+        } else {
+          fail(error.failure, error.seconds)
+        }
       }
     }
+  }
+
+  override fun submitCode() {
+    val challenge = state.challenge ?: return
+    if (state.busy) return
+    val code = state.code
+    val address = ServerAddress.parse(state.challengeServer ?: return)
+    if (address == null) {
+      state = state.copy(check = ServerCheck.Failed(ApiFailure.Unreachable), error = ApiFailure.Unreachable)
+      return
+    }
+    val mine = generation
+    viewModelScope.launch {
+      state = state.copy(busy = true, error = null, errorSeconds = null)
+      val api = stagedClient(address)
+      try {
+        afterLogin(api, api.loginCode(challenge, code), address, mine)
+      } catch (error: ApiError) {
+        if (!isCurrent(mine)) return@launch
+        when (error.failure) {
+          ApiFailure.BadCode -> state = state.copy(busy = false, code = "", error = ApiFailure.BadCode, errorSeconds = null)
+          ApiFailure.ChallengeExpired -> state = state.copy(
+            busy = false,
+            challenge = null,
+            challengeServer = null,
+            code = "",
+            error = ApiFailure.ChallengeExpired,
+            errorSeconds = null,
+          )
+          else -> fail(error.failure, error.seconds)
+        }
+      }
+    }
+  }
+
+  /** Not while a code is out: its answer could still sign the TV in behind the password form. */
+  override fun cancelCode() {
+    if (state.busy) return
+    state = state.copy(challenge = null, challengeServer = null, code = "", error = null)
+  }
+
+  /** The part of a password sign-in that also follows a correct code. */
+  private suspend fun afterLogin(api: ApiClient, login: LoginResult, address: ServerAddress, mine: Long) {
+    if (!isCurrent(mine)) return
+    if (login.mustChangePassword) {
+      api.logout()
+      if (!isCurrent(mine)) return
+      store.clearSession()
+      fail(ApiFailure.MustChangePassword)
+      return
+    }
+    if (login.twoFactorSetupRequired) {
+      api.logout()
+      if (!isCurrent(mine)) return
+      store.clearSession()
+      fail(ApiFailure.TwoFactorSetup)
+      return
+    }
+    val me = api.me() as? MeResult.SignedIn
+    if (!isCurrent(mine)) return
+    if (me == null) return fail(ApiFailure.SessionExpired)
+    succeed(
+      address,
+      me.username,
+      me.language,
+      api,
+      mine,
+      child = me.child,
+      catalogue = me.catalogue,
+      avatar = me.avatar,
+    )
   }
 
   override fun startPairing() {
@@ -338,16 +433,8 @@ class SignInViewModel(
             catalogue = me.catalogue,
             avatar = me.avatar,
             loadSettings = { transport.settings() },
-          ) {
-            val token = transport.stagedSession()
-            if (token != null) {
-              store.serverUrl = address.display
-              store.saveSession(address.origin, token)
-              true
-            } else {
-              false
-            }
-          }
+            sessionToken = transport::stagedSession,
+          )
           return
         }
         is PairingPollOutcome.Failed -> when (answer.error.failure) {
@@ -388,30 +475,31 @@ class SignInViewModel(
     username: String,
     language: String?,
     api: ApiClient,
-    expectedGeneration: Long? = null,
+    expectedGeneration: Long,
     child: Boolean = false,
     catalogue: Boolean = false,
     avatar: AvatarDto? = null,
     loadSettings: (suspend () -> SettingsResponse)? = null,
-    beforeCommit: () -> Boolean = {
-      store.serverUrl = address.display
-      true
-    },
+    sessionToken: () -> String? = api::currentSession,
   ): Boolean {
-    if (expectedGeneration != null && !isCurrent(expectedGeneration)) return false
+    if (!isCurrent(expectedGeneration)) return false
     // The settings call proves the staged cookie works with the same client before adoption.
     val settings = runCatching { loadSettings?.invoke() ?: api.settings() }.getOrNull()
-    SpoilerSetting.lastKnown = settings?.hideSpoilers ?: false
-    if (expectedGeneration != null && !isCurrent(expectedGeneration)) return false
-    if (!beforeCommit()) {
-      if (expectedGeneration != null) pairingFailed(PairingErrorInfo(PairingFailure.Generic), expectedGeneration)
+    if (!isCurrent(expectedGeneration)) return false
+    val token = sessionToken()
+    if (token == null) {
+      if (state.pairing is PairingState.Idle) fail(ApiFailure.SessionExpired)
+      else pairingFailed(PairingErrorInfo(PairingFailure.Generic), expectedGeneration)
       return false
     }
-    if (expectedGeneration != null && !isCurrent(expectedGeneration)) return false
+    store.saveSession(address.origin, token)
+    store.serverUrl = address.display
+    val active = ApiClient(address, CookieStore(address.origin, store))
+    SpoilerSetting.lastKnown = settings?.hideSpoilers ?: false
     val start = if (child) Section.Home else startSection(settings?.startView)
     val uiLanguage = language ?: settings?.uiLanguage
     state = state.copy(busy = false, pairing = PairingState.Idle)
-    onSignedIn(username, uiLanguage, start, api, child, child && catalogue, avatar)
+    onSignedIn(username, uiLanguage, start, active, child, child && catalogue, avatar)
     return true
   }
 
@@ -423,13 +511,10 @@ class SignInViewModel(
 
   private fun isCurrent(expected: Long): Boolean = generation == expected
 
-  private fun clientFor(address: ServerAddress): ApiClient {
-    val existing = client
-    if (existing != null && clientAddress == address.display) return existing
-    return ApiClient(address, CookieStore(address.origin, store)).also {
-      client = it
-      clientAddress = address.display
-    }
+  private fun stagedClient(address: ServerAddress): ApiClient {
+    val memory = MemorySessionPersistence()
+    memory.saveSession(address.origin, store.loadSession(address.origin))
+    return ApiClient(address, CookieStore(address.origin, memory))
   }
 
   override fun onCleared() {

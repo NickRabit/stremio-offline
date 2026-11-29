@@ -351,7 +351,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         if (record.allowedUsers) addon.allowedUsers = record.allowedUsers;
       }
       const split = splitSettings(backup.settings);
-      state.settings = split.instance;
+      // Who may sign in is not part of a settings backup, in either direction.
+      const requireAdminTwoFactor = state.settings.requireAdminTwoFactor;
+      state.settings = { ...split.instance, ...(requireAdminTwoFactor ? { requireAdminTwoFactor } : {}) };
       state.addons = loaded;
       state.defaultsInstalled = true;
       let profileIdMap = new Map<string, string>();

@@ -28,6 +28,7 @@
     probe: (origin: string) => ipcRenderer.invoke("shell:probe", origin),
     setLocalSettings: (settings: unknown) => ipcRenderer.invoke("shell:setLocalSettings", settings),
     restartLocal: () => ipcRenderer.invoke("shell:restartLocal"),
+    recoverAccount: (input: unknown) => ipcRenderer.invoke("shell:recoverAccount", input),
     setAppPrefs: (prefs: unknown) => ipcRenderer.invoke("shell:setAppPrefs", prefs),
     openUpdate: () => ipcRenderer.send("shell:openUpdate"),
     setLocale: (locale: unknown) => ipcRenderer.invoke("shell:setLocale", locale),

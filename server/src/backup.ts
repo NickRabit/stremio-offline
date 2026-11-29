@@ -85,11 +85,13 @@ export function createSettingsBackup(
     deletedIds: [],
   },
 ): SettingsBackup {
+  const backedUpSettings = structuredClone(settings);
+  delete backedUpSettings.requireAdminTwoFactor;
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    settings: structuredClone(settings),
+    settings: backedUpSettings,
     mediaServers: projectMediaServerConfiguration(mediaServers),
     libraries: libraries.map(({ id, name, type, root }) => ({ id, name, type, root: toPosix(root) })),
     addons: addons.map(({ manifestUrl, role, enabled, globalSearch, showOnHome, homeCatalogs, addedAt, downloadSettings }) => ({

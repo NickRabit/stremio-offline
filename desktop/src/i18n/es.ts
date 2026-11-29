@@ -16,6 +16,7 @@ export const es: typeof en & Record<string, string> = {
   "menu.server": "Servidor",
   "menu.reconnect": "Reconectar",
   "menu.serverSettings": "Configuración del servidor…",
+  "menu.recoverAccount": "Recuperar una cuenta…",
   "menu.exit": "Salir",
   "menu.help": "Ayuda",
   "menu.project": "Stremio Offline en GitHub",

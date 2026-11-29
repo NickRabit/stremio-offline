@@ -5,6 +5,9 @@
   <string name="auth_username">Nom d\'utilisateur</string>
   <string name="auth_password">Mot de passe</string>
   <string name="auth_sign_in">Se connecter</string>
+  <string name="auth_code_title">Connexion en deux étapes</string>
+  <string name="auth_code">Code</string>
+  <string name="auth_back">Retour</string>
   <string name="auth_sign_out">Se déconnecter</string>
   <string name="auth_signed_in_as">Connecté en tant que %1$s</string>
   <string name="pair_phone">Se connecter avec le téléphone</string>
@@ -575,4 +578,10 @@
   <string name="search_all_people">Personnes</string>
   <string name="home_child_empty_text">Ce que tu regardes apparaîtra ici.</string>
   <string name="library_child_empty_text">Un adulte choisit ce qu\'il y a dans ta bibliothèque.</string>
+  <string name="tv_err_second_factor">Ce compte utilise la connexion en deux étapes. Connectez-vous avec votre téléphone.</string>
+  <string name="tv_code_or_recovery_hint">Saisissez le code à six chiffres de votre application d’authentification ou un code de secours.</string>
+  <string name="err_bad_code">Ce code n’est pas correct.</string>
+  <string name="err_challenge_expired">La connexion a pris trop de temps. Saisissez à nouveau votre mot de passe.</string>
+  <string name="tv_err_two_factor_setup">Terminez la configuration de la connexion en deux étapes dans l’interface web, puis reconnectez-vous.</string>
+  <string name="tv_switch_second_factor">Ce profil utilise la connexion en deux étapes. Déconnectez-vous et connectez-vous à ce profil avec son code.</string>
 </resources>

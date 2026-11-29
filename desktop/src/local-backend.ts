@@ -123,6 +123,7 @@ export interface LocalBackendOptions {
   prepareMediaServerKey?: PrepareMediaServerKey;
   /** What the running child reports about its traffic, published or not. */
   onActivity?: (activity: { streaming: boolean; downloading: boolean }) => void;
+  onAccountRecovery?: (result: AccountRecoveryResult) => void;
   stopTimeoutMs?: number;
   startLimitMs?: number;
   /** How a child that ignores the graceful signal is finished off. */
@@ -174,6 +175,21 @@ export function readActivityMessage(message: unknown): { streaming: boolean; dow
   if (record.type !== "activity") return null;
   if (typeof record.streaming !== "boolean") return null;
   return { streaming: record.streaming, downloading: record.downloading === true };
+}
+
+export interface AccountRecoveryResult {
+  outcome: "recovered" | "unknown-account" | "recovery-failed";
+  username: string | null;
+}
+
+export function readAccountRecoveryMessage(message: unknown): AccountRecoveryResult | null {
+  if (typeof message !== "object" || message === null) return null;
+  const record = message as Record<string, unknown>;
+  if (record.type !== "account-recovery") return null;
+  if (record.outcome !== "recovered" && record.outcome !== "unknown-account" && record.outcome !== "recovery-failed") return null;
+  const username = record.username;
+  if (username !== undefined && (typeof username !== "string" || username.length === 0 || username.length > 200)) return null;
+  return { outcome: record.outcome, username: username ?? null };
 }
 
 /** The name macOS announces over Bonjour. `os.hostname()` answers with HostName instead when one
@@ -413,6 +429,7 @@ export class LocalBackend {
   private startHeard: (() => void) | null = null;
   private launchedWith: LocalSettings | null = null;
   private stopPromise: Promise<void> | null = null;
+  private oneShotEnv: Record<string, string> | null = null;
 
   constructor(options: LocalBackendOptions) {
     this.options = options;
@@ -425,6 +442,14 @@ export class LocalBackend {
   /** The settings the running child was started with, or null when none runs. */
   launchedSettings(): LocalSettings | null {
     return this.launchedWith;
+  }
+
+  setOneShotEnv(extra: Record<string, string>): void {
+    this.oneShotEnv = { ...extra };
+  }
+
+  clearOneShotEnv(): void {
+    this.oneShotEnv = null;
   }
 
   start(): Promise<LocalBackendConnection> {
@@ -524,6 +549,8 @@ export class LocalBackend {
 
   private async launch(port: number, settings: LocalSettings, signal: AbortSignal): Promise<LocalBackendConnection> {
     const { options } = this;
+    const oneShotEnv = this.oneShotEnv;
+    this.oneShotEnv = null;
     if (signal.aborted) throw abandoned(signal);
     this.launchedWith = settings;
     const toolsOverride = settings.useSystemFfmpeg ? options.systemTools ?? null : null;
@@ -542,6 +569,7 @@ export class LocalBackend {
     }
     const env = localBackendEnv(process.env, options.userDataDir, port, platform, isDirectory, settings, options.tools ?? null, isCharacterDevice, toolsOverride);
     env[MEDIA_SERVER_KEY_FILE_ENV] = keyFile;
+    if (oneShotEnv) Object.assign(env, oneShotEnv);
     if (signal.aborted) {
       this.launchedWith = null;
       throw abandoned(signal);
@@ -554,6 +582,13 @@ export class LocalBackend {
     });
     const tracked = track(child);
     this.tracked = tracked;
+    const onAccountRecovery = options.onAccountRecovery;
+    if (onAccountRecovery) {
+      child.on("message", (message) => {
+        const recovery = readAccountRecoveryMessage(message);
+        if (recovery !== null) onAccountRecovery(recovery);
+      });
+    }
     child.on("exit", (code) => this.onExit(tracked, code));
     // A fresh child gets the whole limit, and every progress report starts it again.
     const heard = this.startHeard ?? (() => {});

@@ -10,6 +10,10 @@ type Rule = { method: string; pattern: RegExp };
 const match = (rules: Rule[], method: string, path: string) =>
   rules.some((rule) => rule.method === method.toUpperCase() && rule.pattern.test(path));
 
+export const OPEN_PATHS: ReadonlySet<string> = new Set([
+  "/status", "/auth/login", "/auth/login/code", "/auth/me", "/auth/setup", "/auth/pair/start", "/auth/pair/poll",
+]);
+
 /** What an ordinary user may reach. Anything not here is administrator-only:
  *  a route added later is refused until somebody decides otherwise, which is
  *  the safe direction for a gate whose failure mode is disclosure.
@@ -21,6 +25,11 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/auth\/logout$/ },
   { method: "PATCH", pattern: /^\/auth\/password$/ },
   { method: "PATCH", pattern: /^\/auth\/pin$/ },
+  { method: "GET", pattern: /^\/auth\/two-factor$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/setup$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/enable$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/recovery-codes$/ },
+  { method: "DELETE", pattern: /^\/auth\/two-factor$/ },
   // Their own picture, and the pictures of the profiles they may switch to (the handler decides).
   { method: "PATCH", pattern: /^\/auth\/avatar$/ },
   { method: "PUT", pattern: /^\/auth\/avatar\/image$/ },
@@ -328,6 +337,15 @@ export const MUST_CHANGE_ALLOWED: Rule[] = [
 
 export const isMustChangePathAllowed = (method: string, path: string) => match(MUST_CHANGE_ALLOWED, method, path);
 
+export const TWO_FACTOR_SETUP_ALLOWED: Rule[] = [
+  { method: "GET", pattern: /^\/auth\/me$/ },
+  { method: "POST", pattern: /^\/auth\/logout$/ },
+  { method: "PATCH", pattern: /^\/auth\/password$/ },
+  { method: "GET", pattern: /^\/auth\/two-factor$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/setup$/ },
+  { method: "POST", pattern: /^\/auth\/two-factor\/enable$/ },
+];
+
 /** The gate again, at the moment of the write.
  *
  *  The middleware answers once, at the start of the request. An administrator route that
@@ -390,4 +408,16 @@ export const passwordChangeMiddleware = (opts: {
     if (!opts.mustChange(req)) return next();
     if (isMustChangePathAllowed(req.method, req.path)) return next();
     next(new AppError("Change your password before continuing.", "err.mustChangePassword", 403));
+  };
+
+export const twoFactorSetupMiddleware = (opts: {
+  isOpen: (req: Request) => boolean;
+  isInternal: (req: Request) => boolean;
+  required: (req: Request) => boolean | undefined;
+}): RequestHandler =>
+  (req, _res, next) => {
+    if (opts.isOpen(req) || opts.isInternal(req)) return next();
+    if (!opts.required(req)) return next();
+    if (match(TWO_FACTOR_SETUP_ALLOWED, req.method, req.path)) return next();
+    next(new AppError("Set up two-factor sign-in before continuing.", "err.twoFactorSetupRequired", 403));
   };

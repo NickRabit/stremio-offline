@@ -5,6 +5,9 @@
   <string name="auth_username">Benutzername</string>
   <string name="auth_password">Passwort</string>
   <string name="auth_sign_in">Anmelden</string>
+  <string name="auth_code_title">Zwei-Faktor-Anmeldung</string>
+  <string name="auth_code">Code</string>
+  <string name="auth_back">Zurück</string>
   <string name="auth_sign_out">Abmelden</string>
   <string name="auth_signed_in_as">Angemeldet als %1$s</string>
   <string name="pair_phone">Mit Telefon anmelden</string>
@@ -575,4 +578,10 @@
   <string name="search_all_people">Personen</string>
   <string name="home_child_empty_text">Was du dir ansiehst, findest du hier wieder.</string>
   <string name="library_child_empty_text">Was in deiner Bibliothek ist, wählt ein Erwachsener aus.</string>
+  <string name="tv_err_second_factor">Dieses Konto verwendet die Zwei-Faktor-Anmeldung. Melde dich mit dem Handy an.</string>
+  <string name="tv_code_or_recovery_hint">Gib den sechsstelligen Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.</string>
+  <string name="err_bad_code">Dieser Code stimmt nicht.</string>
+  <string name="err_challenge_expired">Die Anmeldung hat zu lange gedauert. Gib dein Passwort erneut ein.</string>
+  <string name="tv_err_two_factor_setup">Schließe die Einrichtung der Zwei-Faktor-Anmeldung in der Weboberfläche ab und melde dich dann erneut an.</string>
+  <string name="tv_switch_second_factor">Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und mit seinem Code dort an.</string>
 </resources>

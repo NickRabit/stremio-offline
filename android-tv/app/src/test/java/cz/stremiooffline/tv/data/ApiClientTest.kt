@@ -103,6 +103,77 @@ class ApiClientTest {
   }
 
   @Test
+  fun `login 401 second factor carries the challenge`() = runTest {
+    server.enqueue(
+      MockResponse().setResponseCode(401)
+        .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+    )
+    try {
+      client(start()).login("demo", "secret")
+      fail("expected second factor")
+    } catch (error: ApiError) {
+      assertEquals(ApiFailure.SecondFactor, error.failure)
+      assertEquals("tok", error.challenge)
+    }
+  }
+
+  @Test
+  fun `loginCode sends code for six digits and recoveryCode otherwise`() = runTest {
+    val api = client(start())
+    server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin"}"""))
+    api.loginCode("tok", " 12 34 56 ")
+    val codeRequest = server.takeRequest()
+    assertEquals("POST", codeRequest.method)
+    assertEquals("/api/auth/login/code", codeRequest.path)
+    assertEquals("""{"challenge":"tok","code":"123456"}""", codeRequest.body.readUtf8())
+
+    server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin"}"""))
+    api.loginCode("tok", " ABCD EFGH ")
+    assertEquals("""{"challenge":"tok","recoveryCode":"ABCDEFGH"}""", server.takeRequest().body.readUtf8())
+  }
+
+  @Test
+  fun `loginCode maps success a wrong code an expired challenge and throttling`() = runTest {
+    val api = client(start())
+    server.enqueue(
+      MockResponse().setBody("""{"username":"demo","role":"admin","mustChangePassword":true,"twoFactorSetupRequired":true}"""),
+    )
+    val signedIn = api.loginCode("tok", "123456")
+    assertEquals(LoginResult("demo", true, true), signedIn)
+
+    server.enqueue(
+      MockResponse().setResponseCode(401)
+        .setBody("""{"error":"The code is wrong.","messageKey":"err.badCode"}"""),
+    )
+    assertFailure(ApiFailure.BadCode) { api.loginCode("tok", "000000") }
+
+    server.enqueue(
+      MockResponse().setResponseCode(401)
+        .setBody("""{"error":"The sign-in took too long. Enter your password again.","messageKey":"err.challengeExpired"}"""),
+    )
+    assertFailure(ApiFailure.ChallengeExpired) { api.loginCode("tok", "000000") }
+
+    server.enqueue(
+      MockResponse().setResponseCode(429)
+        .setBody("""{"error":"Too many failed attempts.","messageKey":"err.tooManyAttempts","vars":{"seconds":9}}"""),
+    )
+    try {
+      api.loginCode("tok", "000000")
+      fail("expected too many attempts")
+    } catch (error: ApiError) {
+      assertEquals(ApiFailure.TooMany, error.failure)
+      assertEquals(9, error.seconds)
+    }
+  }
+
+  @Test
+  fun `login 200 carries twoFactorSetupRequired`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin","twoFactorSetupRequired":true}"""))
+    val result = client(start()).login("demo", "secret")
+    assertEquals(true, result.twoFactorSetupRequired)
+  }
+
+  @Test
   fun `being throttled carries the seconds`() = runTest {
     server.enqueue(
       MockResponse().setResponseCode(429)
@@ -142,6 +213,12 @@ class ApiClientTest {
     val adult = client(start()).me() as MeResult.SignedIn
     assertEquals(false, adult.child)
     assertEquals(false, adult.catalogue)
+  }
+
+  @Test
+  fun `me with twoFactorSetupRequired throws TwoFactorSetup`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"username":"demo","twoFactorSetupRequired":true}"""))
+    assertFailure(ApiFailure.TwoFactorSetup) { client(start()).me() }
   }
 
   @Test
@@ -226,6 +303,23 @@ class ApiClientTest {
         .setBody("""{"error":"Too many failed attempts.","messageKey":"err.tooManyAttempts","vars":{"seconds":30}}"""),
     )
     assertEquals(SwitchOutcome.Wait(30), api.switchProfile("usr_jana", pin = "1234"))
+  }
+
+  @Test
+  fun `switchProfile 403 second factor is told apart from other refusals`() = runTest {
+    val api = client(start())
+
+    server.enqueue(
+      MockResponse().setResponseCode(403)
+        .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired"}"""),
+    )
+    assertEquals(SwitchOutcome.SecondFactor, api.switchProfile("usr_jana", password = "secret"))
+
+    server.enqueue(
+      MockResponse().setResponseCode(403)
+        .setBody("""{"error":"Not allowed.","messageKey":"err.restricted"}"""),
+    )
+    assertEquals(SwitchOutcome.Failed(ApiFailure.Forbidden), api.switchProfile("usr_jana", password = "secret"))
   }
 
   @Test

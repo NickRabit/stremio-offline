@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { api } from "./api";
-import { setLocale } from "./i18n";
-import { AccountSettings } from "./Login";
+import { api, ApiError } from "./api";
+import { localeTag, setLocale } from "./i18n";
+import { AccountSettings, LoginScreen, PasswordChangeRequired } from "./Login";
 import type { Session } from "./types";
 
 let root: Root;
@@ -12,6 +12,8 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  sessionStorage.clear();
+  vi.spyOn(api, "twoFactor").mockResolvedValue({ enabled: false, required: false });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -86,5 +88,150 @@ describe("AccountSettings profile PIN", () => {
     root = createRoot(host);
     await render({ username: "bob", role: "user", hasPin: true }, true);
     expect(host.textContent).not.toContain("Profile PIN");
+  });
+});
+
+const flush = async () => {
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+};
+const challenge = () => new ApiError("Enter the code", 401, undefined, "err.secondFactorRequired", undefined, undefined, undefined, undefined, { challenge: "ch_1" });
+
+describe("LoginScreen two-factor step", () => {
+  const signIn = async () => {
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup={false} onSession={onSession}/>); });
+    const username = host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    const password = host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!;
+    await fill(username, "ada");
+    await fill(password, "secret");
+    await act(async () => { button("Sign in")!.click(); await Promise.resolve(); });
+    await flush();
+    return { onSession };
+  };
+
+  it("asks for a code after the password and submits six digits with the challenge", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    const loginCode = vi.spyOn(api, "loginCode").mockResolvedValue({ username: "ada", role: "admin" });
+    vi.spyOn(api, "me").mockResolvedValue({ username: "ada", role: "admin" });
+    const { onSession } = await signIn();
+
+    expect(host.textContent).toContain("Two-factor sign-in");
+    expect(host.textContent).toContain("Enter the six-digit code from your authenticator app.");
+    const code = host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+    await fill(code, "123456");
+    await flush();
+
+    expect(loginCode).toHaveBeenCalledWith({ challenge: "ch_1", code: "123456" });
+    expect(onSession).toHaveBeenCalledWith({ username: "ada", role: "admin" });
+  });
+
+  it("sends a recovery code when that field is chosen", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    const loginCode = vi.spyOn(api, "loginCode").mockResolvedValue({ username: "ada", role: "admin" });
+    vi.spyOn(api, "me").mockResolvedValue({ username: "ada", role: "admin" });
+    await signIn();
+    await act(async () => { button("Use a recovery code")!.click(); });
+    const recovery = host.querySelector<HTMLInputElement>('input[autocomplete="off"]')!;
+    await fill(recovery, "ABCD-EFGH");
+    await act(async () => { button("Sign in")!.click(); await Promise.resolve(); });
+    await flush();
+
+    expect(loginCode).toHaveBeenCalledWith({ challenge: "ch_1", recoveryCode: "ABCD-EFGH" });
+  });
+
+  it("returns to the password when the challenge expires, and when Back is pressed", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    vi.spyOn(api, "loginCode").mockRejectedValue(new ApiError("expired", 401, undefined, "err.challengeExpired"));
+    await signIn();
+    const code = host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+    await fill(code, "123456");
+    await flush();
+
+    expect(host.textContent).toContain("The sign-in took too long. Enter your password again.");
+    expect(host.querySelector('input[autocomplete="current-password"]')).not.toBeNull();
+    expect(host.querySelector('input[autocomplete="username"]')).toHaveProperty("value", "ada");
+
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')!, "secret");
+    await act(async () => { button("Sign in")!.click(); await Promise.resolve(); });
+    await flush();
+    expect(host.textContent).toContain("Two-factor sign-in");
+    await act(async () => { button("Back")!.click(); });
+    expect(host.textContent).not.toContain("Two-factor sign-in");
+    expect(host.querySelector('input[autocomplete="current-password"]')).not.toBeNull();
+  });
+
+  it("keeps a low recovery-code count for the notice after sign-in", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    vi.spyOn(api, "loginCode").mockResolvedValue({ username: "ada", role: "admin", recoveryCodesLeft: 2 });
+    vi.spyOn(api, "me").mockResolvedValue({ username: "ada", role: "admin" });
+    await signIn();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
+    await flush();
+
+    expect(sessionStorage.getItem("two-factor-notice")).toBe("2 recovery codes left. Make new ones in Settings → Account.");
+  });
+
+  it("stays on the code step and clears a rejected code", async () => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    vi.spyOn(api, "loginCode").mockRejectedValue(new ApiError("nope", 401, undefined, "err.badCode"));
+    await signIn();
+    const code = host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+    await fill(code, "123456");
+    await flush();
+
+    expect(host.textContent).toContain("That code is not right.");
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')?.value).toBe("");
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+  });
+});
+
+describe("PasswordChangeRequired two-factor code", () => {
+  const mount = async (session: Session) => {
+    const onSession = vi.fn();
+    await act(async () => { root.render(<PasswordChangeRequired session={session} onSession={onSession}/>); });
+    return { onSession };
+  };
+
+  it("sends the code with the new password when the account keeps its factor", async () => {
+    const change = vi.spyOn(api, "changeCredentials").mockResolvedValue({ username: "ada", role: "admin", mustChangePassword: false });
+    await mount({ username: "ada", role: "admin", mustChangePassword: true, twoFactor: true });
+    const [current, next, repeat] = host.querySelectorAll<HTMLInputElement>('input[type="password"]');
+    await fill(current, "old-password");
+    await fill(next, "new-password");
+    await fill(repeat, "new-password");
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "654321");
+    await act(async () => { button("Change credentials")!.click(); await Promise.resolve(); });
+
+    expect(change).toHaveBeenCalledWith({ currentPassword: "old-password", newPassword: "new-password", code: "654321" });
+  });
+
+  it("shows no code field when the account has no factor", async () => {
+    await mount({ username: "ada", role: "admin", mustChangePassword: true });
+    expect(host.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
+  });
+});
+
+describe("AccountSettings two-factor section", () => {
+  it("is hidden for a child and in restricted mode", async () => {
+    await render({ username: "kid", role: "user", child: true });
+    expect(host.textContent).not.toContain("Two-factor sign-in");
+    expect(api.twoFactor).not.toHaveBeenCalled();
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render({ username: "ada", role: "admin" }, true);
+    expect(host.textContent).not.toContain("Two-factor sign-in");
+  });
+
+  it("hides Turn off when the server requires the factor and shows when it was turned on", async () => {
+    const enabledAt = "2026-06-15T12:00:00.000Z";
+    vi.mocked(api.twoFactor).mockResolvedValue({ enabled: true, required: true, enabledAt, recoveryCodesLeft: 4 });
+    await render({ username: "ada", role: "admin", twoFactor: true });
+    await flush();
+
+    const date = new Date(enabledAt).toLocaleDateString(localeTag(), { dateStyle: "medium" });
+    expect(host.textContent).toContain(`On since ${date}`);
+    expect(button("Turn off")).toBeUndefined();
+    expect(host.textContent).toContain("Administrators on this server must keep it on.");
   });
 });

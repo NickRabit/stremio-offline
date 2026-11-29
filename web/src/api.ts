@@ -2,7 +2,7 @@ import { serverText, t } from "./i18n";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, Download, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, MediaServerConnection, MediaServerProvider, NewEpisode, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, UserAccount, UserPermissions, UserRole, RenamePlanRow } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, Download, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, MediaServerConnection, MediaServerProvider, NewEpisode, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
@@ -13,7 +13,9 @@ export class ApiError extends Error {
     /** What kind of failure it is and whether trying again helps, as the server classified it. */
     readonly category?: string, readonly retry?: string,
     /** The request id of a failure the server could not explain, to quote when reporting it. */
-    readonly reference?: string) { super(message); }
+    readonly reference?: string,
+    /** The parsed JSON of a refusal, so a caller can read fields such as `challenge`. */
+    readonly body?: Record<string, unknown>) { super(message); }
 }
 
 export class ChildRefusedError extends ApiError {
@@ -162,13 +164,17 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
     }
     noteServerVersion(response.headers.get("x-app-version"));
     if (!response.ok) {
-      const body = await response.json().catch(() => ({} as { error?: string; code?: string; messageKey?: string; vars?: Record<string, string | number>; category?: string; retry?: string; reference?: string }));
+      const parsed: unknown = await response.json().catch(() => ({}));
+      const body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed as { error?: string; code?: string; messageKey?: string; vars?: Record<string, string | number>; category?: string; retry?: string; reference?: string }
+        : {};
       if (response.status === 403 && body.messageKey === "err.notAllowed" && childSession()?.child) throw new ChildRefusedError();
       const retryAfter = Number(response.headers.get("retry-after"));
       const vars = response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0 && body.vars?.seconds === undefined
         ? { ...body.vars, seconds: retryAfter }
         : body.vars;
-      throw new ApiError(body.error ?? `HTTP ${response.status}`, response.status, body.code, body.messageKey, vars, body.category, body.retry, body.reference);
+      throw new ApiError(body.error ?? `HTTP ${response.status}`, response.status, body.code, body.messageKey, vars, body.category, body.retry, body.reference,
+        parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined);
     }
     if (response.status === 204) return undefined as T;
     try {
@@ -513,8 +519,16 @@ export const api = {
   me: () => request<AuthStatus>("/api/auth/me"),
   setup: (username: string, password: string, language: string) => request<Session>("/api/auth/setup", { method: "POST", body: JSON.stringify({ username, password, language }) }),
   login: (username: string, password: string, remember: boolean) => request<Session>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, remember }) }),
+  loginCode: (body: { challenge: string; code?: string; recoveryCode?: string }) =>
+    request<Session & { recoveryCodesLeft?: number }>("/api/auth/login/code", { method: "POST", body: JSON.stringify(body) }),
   logout: (everywhere = false) => request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere }) }),
-  changeCredentials: (payload: { username?: string; currentPassword?: string; newPassword: string }) => request<Session>("/api/auth/password", { method: "PATCH", body: JSON.stringify(payload) }),
+  changeCredentials: (payload: { username?: string; currentPassword?: string; newPassword: string; code?: string; recoveryCode?: string }) => request<Session>("/api/auth/password", { method: "PATCH", body: JSON.stringify(payload) }),
+  twoFactor: () => request<TwoFactorStatus>("/api/auth/two-factor"),
+  twoFactorSetup: (currentPassword: string) => request<TwoFactorSetup>("/api/auth/two-factor/setup", { method: "POST", body: JSON.stringify({ currentPassword }) }),
+  twoFactorEnable: (code: string) => request<{ recoveryCodes: string[] }>("/api/auth/two-factor/enable", { method: "POST", body: JSON.stringify({ code }) }),
+  twoFactorRecoveryCodes: (code: string) => request<{ recoveryCodes: string[] }>("/api/auth/two-factor/recovery-codes", { method: "POST", body: JSON.stringify({ code }) }),
+  twoFactorDisable: (body: { currentPassword: string; code?: string; recoveryCode?: string }) =>
+    request<void>("/api/auth/two-factor", { method: "DELETE", body: JSON.stringify(body) }),
   profiles: () => request<{ profiles: ProfileEntry[] }>("/api/profiles"),
   avatarPresets: () => request<{ presets: string[] }>("/api/avatar/presets"),
   setAvatar: (preset: string | null) =>
@@ -525,7 +539,7 @@ export const api = {
       body: image,
       headers: { "content-type": image.type },
     }),
-  switchProfile: (body: { id: string; pin?: string; password?: string }) =>
+  switchProfile: (body: { id: string; pin?: string; password?: string; code?: string; recoveryCode?: string }) =>
     request<Session>("/api/profiles/switch", { method: "POST", body: JSON.stringify(body) }),
   setOwnPin: (body: { currentPassword: string; pin: string | null }) =>
     request<{ hasPin: boolean }>("/api/auth/pin", { method: "PATCH", body: JSON.stringify(body) }),
@@ -553,6 +567,10 @@ export const api = {
       headers: { "content-type": image.type },
     }),
   deleteUser: (id: string) => request<void>(`/api/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  twoFactorRequirement: () => request<{ required: boolean }>("/api/users/two-factor-requirement"),
+  setTwoFactorRequirement: (required: boolean) =>
+    request<{ required: boolean }>("/api/users/two-factor-requirement", { method: "PUT", body: JSON.stringify({ required }) }),
+  disableUserTwoFactor: (id: string) => request<UserAccount>(`/api/users/${encodeURIComponent(id)}/two-factor`, { method: "DELETE" }),
 
   // Media-server administration. Every identifier travels percent-encoded; the remote
   // library and item ids stay opaque strings the interface never parses.

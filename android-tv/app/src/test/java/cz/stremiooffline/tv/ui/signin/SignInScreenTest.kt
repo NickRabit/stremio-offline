@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
 import cz.stremiooffline.tv.data.ApiFailure
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
@@ -51,6 +52,20 @@ class SignInScreenTest {
     override fun checkServer() {}
 
     override fun signIn() {}
+
+    val submittedCodes = mutableListOf<String>()
+
+    override fun onCodeChange(value: String) {
+      state = state.copy(code = value)
+    }
+
+    override fun submitCode() {
+      submittedCodes += state.code
+    }
+
+    override fun cancelCode() {
+      state = state.copy(challenge = null, code = "", error = null)
+    }
 
     override fun startPairing() {
       state = state.copy(pairing = PairingState.Waiting("ABCDEF23", 300, 5, "http://nas:8090/?pair=ABCDEF23"))
@@ -172,5 +187,74 @@ class SignInScreenTest {
     mount(FakeActions(Ready.copy(pairing = PairingState.Waiting("ABCDEF23", 300, 5, "http://nas:8090/?pair=ABCDEF23"))))
 
     compose.onNodeWithTag(TagPairQr).assertContentDescriptionEquals("http://nas:8090/?pair=ABCDEF23")
+  }
+
+  @Test
+  fun `a second-factor error without a challenge keeps the password fields`() {
+    mount(FakeActions(Ready.copy(error = ApiFailure.SecondFactor)))
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagUsername).assertExists()
+    compose.onNodeWithTag(TagPassword).assertExists()
+    compose.onNodeWithTag(TagCode).assertDoesNotExist()
+    compose.onNodeWithTag(TagAddress).assertIsFocused()
+  }
+
+  @Test
+  fun `a challenge focuses the code field`() {
+    mount(FakeActions(Ready.copy(challenge = "tok")))
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCode).assertIsFocused()
+    compose.onNodeWithTag(TagUsername).assertDoesNotExist()
+    compose.onNodeWithTag(TagPassword).assertDoesNotExist()
+  }
+
+  @Test
+  fun `typing a code and the centre key on submit sends it`() {
+    val actions = FakeActions(Ready.copy(challenge = "tok"))
+    mount(actions)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCode).performKeyInput { pressKey(Key.DirectionCenter) }
+    for (key in listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six)) {
+      compose.onNodeWithTag(TagCode).performKeyInput { pressKey(key) }
+    }
+    compose.onNodeWithTag(TagCode).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(TagSignIn).assertIsFocused()
+    compose.onNodeWithTag(TagSignIn).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    assertEquals(listOf("123456"), actions.submittedCodes)
+  }
+
+  @Test
+  fun `back on the code step returns to the password fields`() {
+    val actions = FakeActions(Ready.copy(challenge = "tok", username = "demo"))
+    mount(actions)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCode).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(TagSignIn).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(TagPhone).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(TagCodeBack).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    compose.onNodeWithTag(TagCode).assertDoesNotExist()
+    compose.onNodeWithTag(TagUsername).assertExists()
+    compose.onNodeWithTag(TagPassword).assertExists()
+    assertEquals(null, actions.state.challenge)
+  }
+
+  @Test
+  fun `sign in with phone is reachable with d-pad down from the code field`() {
+    val actions = FakeActions(Ready.copy(challenge = "tok"))
+    mount(actions)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCode).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(TagSignIn).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.onNodeWithTag(TagPhone).assertIsFocused()
+    compose.onNodeWithTag(TagPhone).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.onNodeWithTag(TagPairCode).assertTextContains("ABCD EF23")
+    assert(actions.state.pairing is PairingState.Waiting)
   }
 }

@@ -1,5 +1,9 @@
+interface AttemptRecord { count: number; until: number }
+
+export interface AttemptReservation { userId: string; entry: AttemptRecord; before: number; after: number }
+
 export class ProfileAttempts {
-  private failures = new Map<string, { count: number; until: number }>();
+  private failures = new Map<string, AttemptRecord>();
   private now: () => number;
 
   constructor(
@@ -28,8 +32,16 @@ export class ProfileAttempts {
   }
 
   fail(userId: string) {
+    this.reserve(userId);
+  }
+
+  /** Counts an attempt before its secret is checked, so concurrent requests all wait. The
+   *  reservation names the very record it counted in, for `release`. */
+  reserve(userId: string): AttemptReservation {
     this.prune();
-    const entry = this.failures.get(userId) ?? { count: 0, until: 0 };
+    const existing = this.failures.get(userId);
+    const before = existing?.until ?? 0;
+    const entry = existing ?? { count: 0, until: 0 };
     entry.count += 1;
     const over = entry.count - this.freeAttempts;
     entry.until = over > 0
@@ -37,6 +49,18 @@ export class ProfileAttempts {
       : 0;
     this.failures.set(userId, entry);
     this.prune();
+    return { userId, entry, before, after: entry.until };
+  }
+
+  /** Gives back an attempt whose secret turned out right while the switch still needs another
+   *  step. Only into the record it was counted in: one that a success cleared and a later
+   *  failure started afresh is somebody else's count. A wait a later real failure set stands. */
+  release(reservation: AttemptReservation) {
+    const entry = this.failures.get(reservation.userId);
+    if (!entry || entry !== reservation.entry) return;
+    entry.count -= 1;
+    if (entry.count <= 0) { this.failures.delete(reservation.userId); return; }
+    if (entry.until === reservation.after) entry.until = reservation.before;
   }
 
   succeed(userId: string) {

@@ -338,6 +338,32 @@ class ProfileSwitcherScreenTest {
     compose.onNodeWithTag(profileTag("usr_jana")).assertExists()
     compose.onNodeWithTag(TagPinPad).assertDoesNotExist()
   }
+
+  @Test
+  fun `a password switch answered second factor stays on the list and does not switch`() {
+    val profiles = listOf(
+      ProfileDto("usr_ondra", "Ondra", "none", current = true),
+      ProfileDto("usr_admin", "Admin", "password"),
+    )
+    val api = FakeProfileApi(profiles, SwitchOutcome.SecondFactor)
+    var switched = 0
+    mount(api, onSwitched = { switched++ })
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagProfilePassword).assertExists()
+    press(Key.DirectionCenter)
+    press(Key.A)
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(profileTag("usr_admin")).assertExists()
+    compose.onNodeWithTag(TagProfilePassword).assertDoesNotExist()
+    compose.onNodeWithText(context.getString(R.string.tv_switch_second_factor)).assertExists()
+    assertEquals(1, api.switchCalls.size)
+    assertEquals("usr_admin", api.switchCalls.single().first)
+    assertEquals(0, switched)
+  }
 }
 
 private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertCountEquals(count: Int) {

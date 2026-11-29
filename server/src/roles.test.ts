@@ -7,8 +7,9 @@ import type { Request, Response } from "express";
 import { RestrictedError, restrictedMiddleware } from "./restricted.js";
 import { AppError } from "./errors.js";
 import {
-  assertStillAdmin, CHILD_ALLOWED, CHILD_CATALOGUE_ALLOWED, ForbiddenError, MUST_CHANGE_ALLOWED, USER_ALLOWED,
-  isChildAllowed, isMustChangePathAllowed, isUserAllowed, passwordChangeMiddleware, roleMiddleware,
+  assertStillAdmin, CHILD_ALLOWED, CHILD_CATALOGUE_ALLOWED, ForbiddenError, MUST_CHANGE_ALLOWED, OPEN_PATHS,
+  TWO_FACTOR_SETUP_ALLOWED, USER_ALLOWED, isChildAllowed, isMustChangePathAllowed, isUserAllowed,
+  passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware,
 } from "./roles.js";
 import type { Role } from "./users.js";
 
@@ -20,6 +21,11 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/auth/logout"],
   ["PATCH", "/auth/password"],
   ["PATCH", "/auth/pin"],
+  ["GET", "/auth/two-factor"],
+  ["POST", "/auth/two-factor/setup"],
+  ["POST", "/auth/two-factor/enable"],
+  ["POST", "/auth/two-factor/recovery-codes"],
+  ["DELETE", "/auth/two-factor"],
   ["PATCH", "/auth/avatar"],
   ["PUT", "/auth/avatar/image"],
   ["GET", "/avatar/presets"],
@@ -384,6 +390,11 @@ const CHILD_REFUSED: Array<[string, string]> = [
   ["PUT", "/follows/defaults"],
   ["PATCH", "/auth/password"],
   ["PATCH", "/auth/pin"],
+  ["GET", "/auth/two-factor"],
+  ["POST", "/auth/two-factor/setup"],
+  ["POST", "/auth/two-factor/enable"],
+  ["POST", "/auth/two-factor/recovery-codes"],
+  ["DELETE", "/auth/two-factor"],
   ["PUT", "/auth/avatar/image"],
   ["PUT", "/addons/order"],
   ["POST", "/auth/pair/inspect"],
@@ -557,6 +568,37 @@ test("the password-change gate passes an account that owes nothing, an open path
   assert.equal(invokePasswordChange("GET", "/media/abc", { mustChange: true, isInternal: true }), undefined);
 });
 
+const invokeTwoFactorSetup = (method: string, path: string, opts?: {
+  required?: boolean;
+  isOpen?: boolean;
+  isInternal?: boolean;
+}) => {
+  let passed: unknown = "not-called";
+  twoFactorSetupMiddleware({
+    isOpen: () => Boolean(opts?.isOpen),
+    isInternal: () => Boolean(opts?.isInternal),
+    required: () => opts?.required,
+  })({ method, path } as Request, {} as Response, ((error?: unknown) => { passed = error; }) as () => void);
+  return passed;
+};
+
+test("the two-factor setup gate reaches only the account and enrolment endpoints", () => {
+  const allowed: Array<[string, string]> = [
+    ["GET", "/auth/me"], ["POST", "/auth/logout"], ["PATCH", "/auth/password"],
+    ["GET", "/auth/two-factor"], ["POST", "/auth/two-factor/setup"], ["POST", "/auth/two-factor/enable"],
+  ];
+  for (const [method, path] of allowed) assert.equal(invokeTwoFactorSetup(method, path, { required: true }), undefined);
+  assert.equal(TWO_FACTOR_SETUP_ALLOWED.length, allowed.length);
+  const refused = invokeTwoFactorSetup("GET", "/users", { required: true });
+  assert.ok(refused instanceof AppError);
+  assert.equal(refused.status, 403);
+  assert.equal(refused.messageKey, "err.twoFactorSetupRequired");
+  assert.equal(invokeTwoFactorSetup("GET", "/users"), undefined);
+  assert.equal(invokeTwoFactorSetup("GET", "/users", { required: true, isOpen: true }), undefined);
+  assert.equal(invokeTwoFactorSetup("GET", "/users", { required: true, isInternal: true }), undefined);
+  assert.equal(OPEN_PATHS.has("/auth/login/code"), true);
+});
+
 test("the role gate and the restricted gate are independent", (t) => {
   const previous = process.env.RESTRICTED_MODE;
   t.after(() => {
@@ -610,6 +652,7 @@ test("the write-time role check refuses every way an actor can have gone stale",
 const ADMIN_ONLY = new Set([
   // Answered before the role gate (OPEN_PATHS), so the allowlist never sees them.
   "POST /auth/setup",
+  "POST /auth/login/code",
   "GET /status",
   // Addons, accounts, servers, logs and statistics.
   "POST /addons", "PATCH /addons/:key", "DELETE /addons/:key", "POST /addons/:key/move",
@@ -617,7 +660,8 @@ const ADMIN_ONLY = new Set([
   "GET /admin/source-profiles", "POST /admin/source-profiles", "PATCH /admin/source-profiles/:id",
   "DELETE /admin/source-profiles/:id", "POST /admin/source-profiles/:id/duplicate",
   "GET /users", "POST /users", "PATCH /users/:id", "DELETE /users/:id", "PATCH /users/:id/password",
-  "PATCH /users/:id/pin",
+  "PATCH /users/:id/pin", "DELETE /users/:id/two-factor",
+  "GET /users/two-factor-requirement", "PUT /users/two-factor-requirement",
   "PATCH /users/:id/avatar",
   "PUT /users/:id/avatar/image",
   "GET /logs", "DELETE /logs", "GET /client-logs", "GET /client-logs/:id", "DELETE /client-logs/:id",

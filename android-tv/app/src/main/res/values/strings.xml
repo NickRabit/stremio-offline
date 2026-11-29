@@ -5,6 +5,9 @@
   <string name="auth_username">Username</string>
   <string name="auth_password">Password</string>
   <string name="auth_sign_in">Sign in</string>
+  <string name="auth_code_title">Two-factor sign-in</string>
+  <string name="auth_code">Code</string>
+  <string name="auth_back">Back</string>
   <string name="auth_sign_out">Sign out</string>
   <string name="auth_signed_in_as">Signed in as %1$s</string>
   <string name="pair_phone">Sign in with phone</string>
@@ -575,4 +578,10 @@
   <string name="search_all_people">People</string>
   <string name="home_child_empty_text">Whatever you watch shows up here.</string>
   <string name="library_child_empty_text">A grown-up chooses what goes into your library.</string>
+  <string name="tv_err_second_factor">This account uses two-factor sign-in. Sign in with your phone.</string>
+  <string name="tv_code_or_recovery_hint">Enter the six-digit code from your authenticator app, or a recovery code.</string>
+  <string name="err_bad_code">That code is not right.</string>
+  <string name="err_challenge_expired">The sign-in took too long. Enter your password again.</string>
+  <string name="tv_err_two_factor_setup">Finish setting up two-factor sign-in in the web interface, then sign in again.</string>
+  <string name="tv_switch_second_factor">This profile uses two-factor sign-in. Sign out and sign in to it with its code.</string>
 </resources>

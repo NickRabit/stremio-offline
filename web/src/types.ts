@@ -668,6 +668,7 @@ export interface UserAccount {
   createdAt: string; lastSeenAt?: string; permissions: UserPermissions;
   switcher: boolean; unlock: "none" | "pin" | "password"; hasPin: boolean;
   libraries: number; addons: number; remoteLibraries?: number;
+  twoFactor?: boolean;
 }
 /** `mustChangePassword` is set when an administrator chose the password this session signed
  *  in with. The server refuses everything but the change itself while it stands. */
@@ -676,6 +677,18 @@ export interface Session {
   child?: boolean; catalogue?: boolean;
   avatar?: Avatar;
   canSwitch?: boolean; hasPin?: boolean;
+  twoFactor?: boolean;
+  twoFactorSetupRequired?: boolean;
+}
+export interface TwoFactorStatus {
+  enabled: boolean;
+  required: boolean;
+  enabledAt?: string;
+  recoveryCodesLeft?: number;
+}
+export interface TwoFactorSetup {
+  secret: string;
+  otpauthUri: string;
 }
 export interface ProfileEntry {
   id: string;

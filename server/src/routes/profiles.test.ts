@@ -12,6 +12,7 @@ import { flushLog, initLogger } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { roleMiddleware } from "../roles.js";
 import { defaultInstanceSettings, Store, type State } from "../store.js";
+import { hashRecoveryCode, totpAt, totpCounter } from "../totp.js";
 import { emptyUserData, findUserById, newUserPermissions, type UserRecord } from "../users.js";
 import { registerAuthRoutes } from "./auth.js";
 import type { RouteContext } from "./context.js";
@@ -22,6 +23,7 @@ const BOB = "usr_00000002";
 const CAROL = "usr_00000003";
 const DAVE = "usr_00000004";
 const ERIN = "usr_00000005";
+const FACTOR_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 
 type AccountOptions = Partial<UserRecord> & Pick<UserRecord, "id" | "username"> & { password?: string };
 
@@ -531,6 +533,209 @@ test("a target PIN changed while its hash is checked is refused", async (t) => {
   assert.deepEqual(harness.stopped, []);
 });
 
+test("a password switch into a two-factor account asks for a code and keeps the caller signed in", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    twoFactor: {
+      secret: FACTOR_SECRET,
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: -1,
+      recovery: [],
+    },
+  });
+  const harness = await mount([alice, bob]);
+  t.after(harness.close);
+  profileAttempts.succeed(BOB);
+  t.after(() => profileAttempts.succeed(BOB));
+  const cookie = cookieFor(alice, "sid-factor-required");
+
+  const response = await api(harness.base, "/api/profiles/switch", {
+    method: "POST", cookie, body: { id: BOB, password: "current-secret" },
+  });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), {
+    error: "Enter the code from your authenticator app.",
+    messageKey: "err.secondFactorRequired",
+  });
+  assert.equal(harness.writes, 0);
+  assert.deepEqual(harness.stopped, []);
+
+  const current = await api(harness.base, "/api/auth/me", { cookie });
+  assert.equal(current.status, 200, "the caller's session was revoked before the switch succeeded");
+
+  // A right password that only leads to the code prompt never counts as a failure.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const again = await api(harness.base, "/api/profiles/switch", {
+      method: "POST", cookie, body: { id: BOB, password: "current-secret" },
+    });
+    assert.equal(again.status, 403);
+  }
+  assert.equal(profileAttempts.retryAfterMs(BOB), 0);
+  assert.equal(profileAttempts.pinLocked(BOB), false);
+});
+
+test("a right TOTP code switches into a two-factor account once", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    twoFactor: {
+      secret: FACTOR_SECRET,
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: -1,
+      recovery: [],
+    },
+  });
+  const harness = await mount([alice, bob]);
+  t.after(harness.close);
+  profileAttempts.succeed(BOB);
+  t.after(() => profileAttempts.succeed(BOB));
+  const step = totpCounter(Date.now());
+  const code = totpAt(FACTOR_SECRET, step);
+
+  const switched = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    cookie: cookieFor(alice, "sid-factor-right"),
+    body: { id: BOB, password: "current-secret", code },
+  });
+  assert.equal(switched.status, 200);
+  assert.equal((await switched.json() as { username: string }).username, "bob");
+  assert.equal(findUserById(harness.store.users(), BOB)?.twoFactor?.lastStep, step);
+
+  const replay = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    cookie: cookieFor(alice, "sid-factor-replay"),
+    body: { id: BOB, password: "current-secret", code },
+  });
+  assert.equal(replay.status, 401);
+  assert.equal(await keyOf(replay), "err.badCode");
+});
+
+test("a recovery code switches into a two-factor account once", async (t) => {
+  const recoveryCode = "ABCDE-FGHJK";
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    twoFactor: {
+      secret: FACTOR_SECRET,
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: -1,
+      recovery: [hashRecoveryCode(recoveryCode)],
+    },
+  });
+  const harness = await mount([alice, bob]);
+  t.after(harness.close);
+  profileAttempts.succeed(BOB);
+  t.after(() => profileAttempts.succeed(BOB));
+
+  const switched = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    cookie: cookieFor(alice, "sid-recovery-first"),
+    body: { id: BOB, password: "current-secret", recoveryCode },
+  });
+  assert.equal(switched.status, 200);
+  assert.deepEqual(findUserById(harness.store.users(), BOB)?.twoFactor?.recovery, []);
+
+  const replay = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    cookie: cookieFor(alice, "sid-recovery-replay"),
+    body: { id: BOB, password: "current-secret", recoveryCode },
+  });
+  assert.equal(replay.status, 401);
+  assert.equal(await keyOf(replay), "err.badCode");
+});
+
+test("wrong profile codes stay counted until the existing throttle answers 429", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    twoFactor: {
+      secret: FACTOR_SECRET,
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: -1,
+      recovery: [],
+    },
+  });
+  const harness = await mount([alice, bob]);
+  t.after(harness.close);
+  profileAttempts.succeed(BOB);
+  t.after(() => profileAttempts.succeed(BOB));
+  const cookie = cookieFor(alice, "sid-factor-wrong");
+
+  for (let count = 0; count < 6; count += 1) {
+    const wrong = await api(harness.base, "/api/profiles/switch", {
+      method: "POST", cookie, body: { id: BOB, password: "current-secret", code: "wrong" },
+    });
+    assert.equal(wrong.status, 401);
+    assert.equal(await keyOf(wrong), "err.badCode");
+  }
+  const blocked = await api(harness.base, "/api/profiles/switch", {
+    method: "POST", cookie, body: { id: BOB, password: "current-secret" },
+  });
+  assert.equal(blocked.status, 429);
+  assert.equal(await keyOf(blocked), "err.tooManyAttempts");
+});
+
+test("PIN switching stays unchanged for a two-factor account", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    unlock: "pin",
+    pinHash: await hashPassword("1234"),
+    twoFactor: {
+      secret: FACTOR_SECRET,
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: 7,
+      recovery: ["a".repeat(64)],
+    },
+  });
+  const harness = await mount([alice, bob]);
+  t.after(harness.close);
+  profileAttempts.succeed(BOB);
+  t.after(() => profileAttempts.succeed(BOB));
+
+  const switched = await api(harness.base, "/api/profiles/switch", {
+    method: "POST",
+    cookie: cookieFor(alice, "sid-factor-pin"),
+    body: { id: BOB, pin: "1234" },
+  });
+  assert.equal(switched.status, 200);
+  const saved = findUserById(harness.store.users(), BOB)?.twoFactor;
+  assert.equal(saved?.lastStep, 7);
+  assert.deepEqual(saved?.recovery, ["a".repeat(64)]);
+});
+
+test("a stored none profile with a factor is never opened without a password", async (t) => {
+  const alice = await account({ id: ALICE, username: "alice" });
+  const bob = await account({
+    id: BOB,
+    username: "bob",
+    unlock: "none",
+    twoFactor: {
+      secret: FACTOR_SECRET,
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      lastStep: -1,
+      recovery: [],
+    },
+  });
+  const harness = await mount([alice, bob]);
+  t.after(harness.close);
+  profileAttempts.succeed(BOB);
+  t.after(() => profileAttempts.succeed(BOB));
+
+  const response = await api(harness.base, "/api/profiles/switch", {
+    method: "POST", cookie: cookieFor(alice, "sid-factor-none"), body: { id: BOB },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(await keyOf(response), "err.badCredentials");
+  assert.equal(harness.writes, 0);
+});
+
 test("invalid switch bodies are refused as invalid requests", async (t) => {
   const alice = await account({ id: ALICE, username: "alice" });
   const bob = await account({ id: BOB, username: "bob", unlock: "none" });
@@ -538,7 +743,14 @@ test("invalid switch bodies are refused as invalid requests", async (t) => {
   t.after(harness.close);
   const cookie = cookieFor(alice, "sid-invalid");
 
-  for (const body of [{}, { id: 1 }, { id: BOB, pin: 1234 }, { id: BOB, password: false }]) {
+  for (const body of [
+    {},
+    { id: 1 },
+    { id: BOB, pin: 1234 },
+    { id: BOB, password: false },
+    { id: BOB, code: 123456 },
+    { id: BOB, recoveryCode: false },
+  ]) {
     const response = await api(harness.base, "/api/profiles/switch", { method: "POST", cookie, body });
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.equal(await keyOf(response), "err.invalidRequest");

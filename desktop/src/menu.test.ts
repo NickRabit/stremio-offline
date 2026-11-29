@@ -5,6 +5,7 @@ import type { ServerProfile } from "./connection-file.js";
 import { catalogue, en } from "./i18n.js";
 import { buildMenuTemplate, type MenuActions, type MenuInput } from "./menu.js";
 import type { Target } from "./shell-api.js";
+import { buildTrayTemplate } from "./tray.js";
 
 const profiles: ServerProfile[] = [
   { id: "one", name: "Living room", origin: "http://192.168.1.10:8090" },
@@ -17,6 +18,7 @@ const build = (over: Partial<MenuInput> = {}) => {
   const calls: Call[] = [];
   const actions: MenuActions = {
     openSettings: () => { calls.push({ action: "openSettings", target: null }); },
+    recoverAccount: () => { calls.push({ action: "recoverAccount", target: null }); },
     reload: () => { calls.push({ action: "reload", target: null }); },
     devTools: () => { calls.push({ action: "devTools", target: null }); },
     connect: (target) => { calls.push({ action: "connect", target }); },
@@ -24,7 +26,7 @@ const build = (over: Partial<MenuInput> = {}) => {
     openProject: () => { calls.push({ action: "openProject", target: null }); },
   };
   const template = buildMenuTemplate({
-    strings: en, profiles, current: null, connected: false, isPackaged: false, actions, platform: "darwin", ...over,
+    strings: en, profiles, current: null, connected: false, isPackaged: false, localAvailable: true, actions, platform: "darwin", ...over,
   });
   return { template, calls };
 };
@@ -55,7 +57,7 @@ test("the menus and their items keep the order the template names", () => {
     ["about", "separator", en["menu.settings"], "separator", "services", "separator", "hide", "hideOthers", "unhide", "separator", "quit"]);
   assert.deepEqual(shape(submenu(template[2])), [en["menu.reload"], "togglefullscreen", en["menu.devTools"]]);
   assert.deepEqual(shape(serverItems(template)),
-    [en["window.thisMac"], "Living room", "NAS", "separator", en["menu.reconnect"], en["menu.serverSettings"]]);
+    [en["window.thisMac"], "Living room", "NAS", "separator", en["menu.reconnect"], en["menu.serverSettings"], en["menu.recoverAccount"]]);
   assert.deepEqual(shape(submenu(template[5])), [en["menu.project"]]);
 });
 
@@ -103,7 +105,7 @@ test("every click reaches its own action", () => {
   fire(template);
   assert.deepEqual(calls.map((call) => call.action === "connect" ?
     `connect:${call.target?.kind === "profile" ? call.target.id : "local"}` : call.action).sort(),
-  ["connect:local", "connect:one", "connect:two", "devTools", "openProject", "openSettings", "openSettings", "reconnect", "reload"]);
+  ["connect:local", "connect:one", "connect:two", "devTools", "openProject", "openSettings", "openSettings", "reconnect", "recoverAccount", "reload"]);
 });
 
 test("Reconnect and the server pickers hand over the target", () => {
@@ -137,7 +139,7 @@ test("the Windows bar is File, Edit, View, Server and Help, with no app menu", (
   assert.equal(submenu(template[0])[2].label, strings["menu.exit"]);
   assert.deepEqual(shape(submenu(template[2])), [strings["menu.reload"], "togglefullscreen", strings["menu.devTools"]]);
   assert.deepEqual(shape(serverItems(template)),
-    [strings["window.thisPC"], "Living room", "NAS", "separator", strings["menu.reconnect"], strings["menu.serverSettings"]]);
+    [strings["window.thisPC"], "Living room", "NAS", "separator", strings["menu.reconnect"], strings["menu.serverSettings"], strings["menu.recoverAccount"]]);
   assert.deepEqual(shape(submenu(template[4])), [strings["menu.project"]]);
 });
 
@@ -165,7 +167,7 @@ test("the Linux bar names the local server a computer, not a Mac", () => {
   const { template } = windows({ platform: "linux", strings });
   assert.deepEqual(shape(template), [strings["menu.file"], "editMenu", strings["menu.view"], strings["menu.server"], "help"]);
   assert.deepEqual(shape(serverItems(template)),
-    [strings["window.thisComputer"], "Living room", "NAS", "separator", strings["menu.reconnect"], strings["menu.serverSettings"]]);
+    [strings["window.thisComputer"], "Living room", "NAS", "separator", strings["menu.reconnect"], strings["menu.serverSettings"], strings["menu.recoverAccount"]]);
 });
 
 test("every Windows entry reaches its own action", () => {
@@ -173,7 +175,7 @@ test("every Windows entry reaches its own action", () => {
   fire(template);
   assert.deepEqual(calls.map((call) => call.action === "connect" ?
     `connect:${call.target?.kind === "profile" ? call.target.id : "local"}` : call.action).sort(),
-  ["connect:local", "connect:one", "connect:two", "devTools", "openProject", "openSettings", "openSettings", "reconnect", "reload"]);
+  ["connect:local", "connect:one", "connect:two", "devTools", "openProject", "openSettings", "openSettings", "reconnect", "recoverAccount", "reload"]);
 });
 
 test("a child account's menu shows the servers and the settings switched off", () => {
@@ -182,7 +184,7 @@ test("a child account's menu shows the servers and the settings switched off", (
     const all = template.flatMap((item) => submenu(item));
     const off = all.filter((item) => item.enabled === false).map((item) => item.label);
     assert.deepEqual(off.sort(), [
-      "Living room", "NAS", en["menu.serverSettings"], en["menu.settings"],
+      "Living room", "NAS", en["menu.recoverAccount"], en["menu.serverSettings"], en["menu.settings"],
       platform === "darwin" ? en["window.thisMac"] : en["window.thisPC"],
     ].sort(), platform);
     assert.equal(all.find((item) => item.label === en["menu.reconnect"])?.enabled, undefined, "reconnecting to the same server stays");
@@ -193,4 +195,39 @@ test("a child account's menu shows the servers and the settings switched off", (
 test("an ordinary account's menu switches nothing off", () => {
   const { template } = build({ current: { kind: "profile", id: "one" }, connected: true });
   assert.deepEqual(template.flatMap((item) => submenu(item)).filter((item) => item.enabled === false), []);
+});
+
+test("account recovery follows local availability, the child lock and its action", () => {
+  const available = build();
+  const recover = serverItems(available.template).find((item) => item.label === en["menu.recoverAccount"]);
+  assert.equal(recover?.enabled, true);
+  (recover?.click as () => void)();
+  assert.deepEqual(available.calls, [{ action: "recoverAccount", target: null }]);
+
+  const unavailable = build({ localAvailable: false });
+  assert.equal(serverItems(unavailable.template).find((item) => item.label === en["menu.recoverAccount"])?.enabled, false);
+
+  const locked = build({ locked: true });
+  assert.equal(serverItems(locked.template).find((item) => item.label === en["menu.recoverAccount"])?.enabled, false);
+});
+
+test("tray account recovery follows local availability and its action", () => {
+  let recovered = 0;
+  const actions = {
+    open: () => undefined,
+    openSettings: () => undefined,
+    recoverAccount: () => { recovered += 1; },
+    connect: () => undefined,
+    quit: () => undefined,
+  };
+  const input = {
+    strings: en, profiles, current: null, connected: false, platform: "darwin" as const, actions,
+  };
+  const unavailable = buildTrayTemplate({ ...input, localAvailable: false });
+  assert.equal(unavailable.find((item) => item.label === en["menu.recoverAccount"])?.enabled, false);
+  const available = buildTrayTemplate({ ...input, localAvailable: true });
+  const recover = available.find((item) => item.label === en["menu.recoverAccount"]);
+  assert.equal(recover?.enabled, true);
+  (recover?.click as () => void)();
+  assert.equal(recovered, 1);
 });

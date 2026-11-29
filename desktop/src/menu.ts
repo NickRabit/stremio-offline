@@ -9,6 +9,7 @@ const APP_NAME = "Stremio Offline";
 
 export interface MenuActions {
   openSettings: () => void;
+  recoverAccount: () => void;
   reload: () => void;
   devTools: () => void;
   connect: (target: Target) => void;
@@ -23,6 +24,7 @@ export interface MenuInput {
   current: Target | null;
   connected: boolean;
   isPackaged: boolean;
+  localAvailable: boolean;
   actions: MenuActions;
   /** The operating system the menu is built for; macOS keeps the app menu. */
   platform?: NodeJS.Platform;
@@ -72,6 +74,7 @@ export function buildMenuTemplate(input: MenuInput): MenuItemConstructorOptions[
     { type: "separator" },
     { label: strings["menu.reconnect"], accelerator: "CmdOrCtrl+Shift+R", click: () => actions.reconnect() },
     { label: strings["menu.serverSettings"], enabled: open, click: () => actions.openSettings() },
+    { label: strings["menu.recoverAccount"], enabled: open && input.localAvailable, click: () => actions.recoverAccount() },
   ];
 
   const help: MenuItemConstructorOptions = { role: "help", submenu: [{ label: strings["menu.project"], click: () => actions.openProject() }] };

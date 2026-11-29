@@ -104,6 +104,27 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
 
   app.get("/api/users", (req, res) => res.json(store.users().map(view)));
 
+  app.get("/api/users/two-factor-requirement", (_req, res) => {
+    res.json({ required: store.settings().requireAdminTwoFactor === true });
+  });
+
+  app.put("/api/users/two-factor-requirement", asyncRoute(async (req, res) => {
+    const actor = actorOf(req);
+    const required = req.body?.required;
+    if (typeof required !== "boolean") throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    await store.update((state) => {
+      assertStillAdmin(state.users ?? [], actor);
+      const live = findUserById(state.users ?? [], actor.id);
+      if (required && !live?.twoFactor) {
+        throw new AppError("Turn on two-factor sign-in for your own account first.", "err.twoFactorSelfFirst", 409);
+      }
+      if (required) state.settings.requireAdminTwoFactor = true;
+      else delete state.settings.requireAdminTwoFactor;
+    });
+    audit("Two-factor requirement changed", actor, actor, { required });
+    res.json({ required });
+  }));
+
   app.post("/api/users", asyncRoute(async (req, res) => {
     const actor = actorOf(req);
     const username = String(req.body?.username ?? "").trim();
@@ -194,6 +215,9 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         const nextCatalogue = nextChild && requestedCatalogue;
         const requestedUnlock = unlock ?? user.unlock;
         let nextUnlock = requestedUnlock;
+        if (unlock === "none" && user.twoFactor) {
+          throw new AppError("An account with two-factor sign-in cannot be opened without a secret.", "err.unlockNeedsSecret", 400);
+        }
         if (nextRole === "admin" && requestedUnlock === "none") {
           if (unlock === "none") {
             throw new AppError("An administrator cannot be opened without a secret.", "err.invalidRequest", 400);
@@ -309,6 +333,31 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const updated = findUserById(store.users(), id)!;
     audit(pin === null ? "PIN removed" : "PIN set", actor, updated);
     res.json(view(updated));
+  }));
+
+  app.delete("/api/users/:id/two-factor", asyncRoute(async (req, res) => {
+    const actor = actorOf(req);
+    const id = String(req.params.id);
+    if (id === actor.id) {
+      throw new AppError("You cannot turn off your own two-factor sign-in.", "err.invalidRequest", 409);
+    }
+    const before = requireUser(id);
+    if (!before.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+    await store.update((state) => {
+      assertStillAdmin(state.users ?? [], actor);
+      withUser(state, id, (user) => {
+        const { twoFactor: _removed, ...rest } = user;
+        return {
+          ...rest,
+          ...(rest.unlock === "none" ? { unlock: "password" as const } : {}),
+          secret: randomBytes(32).toString("hex"),
+          revoked: {},
+        };
+      });
+    });
+    await stopUserSessions(id);
+    audit("Two-factor sign-in turned off by an administrator", actor, before);
+    res.json(view(requireUser(id)));
   }));
 
   app.delete("/api/users/:id", asyncRoute(async (req, res) => {

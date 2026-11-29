@@ -16,6 +16,7 @@ export const sk: typeof en & Record<string, string> = {
   "menu.server": "Server",
   "menu.reconnect": "Znovu sa pripojte",
   "menu.serverSettings": "Nastavenia servera…",
+  "menu.recoverAccount": "Obnoviť účet…",
   "menu.exit": "Ukončiť",
   "menu.help": "Pomocník",
   "menu.project": "Stremio Offline na GitHube",

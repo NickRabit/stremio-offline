@@ -5,6 +5,9 @@
   <string name="auth_username">Nome utente</string>
   <string name="auth_password">Password</string>
   <string name="auth_sign_in">Accedi</string>
+  <string name="auth_code_title">Accesso in due passaggi</string>
+  <string name="auth_code">Codice</string>
+  <string name="auth_back">Indietro</string>
   <string name="auth_sign_out">Esci</string>
   <string name="auth_signed_in_as">Accedi come %1$s</string>
   <string name="pair_phone">Accedi con il telefono</string>
@@ -575,4 +578,10 @@
   <string name="search_all_people">Persone</string>
   <string name="home_child_empty_text">Quello che guardi comparirà qui.</string>
   <string name="library_child_empty_text">Un adulto sceglie cosa c\'è nella tua libreria.</string>
+  <string name="tv_err_second_factor">Questo account usa l’accesso in due passaggi. Accedi con il telefono.</string>
+  <string name="tv_code_or_recovery_hint">Inserisci il codice a sei cifre della tua app di autenticazione o un codice di recupero.</string>
+  <string name="err_bad_code">Il codice non è corretto.</string>
+  <string name="err_challenge_expired">L’accesso ha richiesto troppo tempo. Inserisci di nuovo la password.</string>
+  <string name="tv_err_two_factor_setup">Completa la configurazione dell’accesso in due passaggi nell’interfaccia web, poi accedi di nuovo.</string>
+  <string name="tv_switch_second_factor">Questo profilo usa l’accesso in due passaggi. Esci e accedi al profilo con il suo codice.</string>
 </resources>

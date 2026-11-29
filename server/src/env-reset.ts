@@ -1,0 +1,42 @@
+import { type log } from "./logger.js";
+import type { UtilityParentPort } from "./server-start.js";
+import type { Store } from "./store.js";
+
+export interface EnvResetDeps {
+  store: Pick<Store, "resetPasswordFromEnv">;
+  env: NodeJS.ProcessEnv;
+  log: typeof log;
+  parentPort: UtilityParentPort | null;
+}
+
+export async function applyEnvPasswordReset({ store, env, log, parentPort }: EnvResetDeps): Promise<void> {
+  const resetValue = env.ADMIN_PASSWORD_RESET;
+  if (!resetValue) return;
+  const force = env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND === "1";
+  try {
+    const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, { force });
+    if (force) {
+      parentPort?.postMessage(result.outcome === "reset"
+        ? { type: "account-recovery", outcome: "recovered", username: result.user.username }
+        : result.outcome === "unknown-account"
+          ? { type: "account-recovery", outcome: "unknown-account" }
+          : { type: "account-recovery", outcome: "recovery-failed" });
+    }
+    if (result.outcome === "reset") {
+      log("WARN", "The account password was reset from the environment", { username: result.user.username });
+      if (result.hadTwoFactor) {
+        log("WARN", "Two-factor sign-in was turned off from the environment", { username: result.user.username });
+      }
+    } else if (result.outcome === "unknown-account") {
+      log("WARN", "ADMIN_PASSWORD_RESET names no account", { username: env.ADMIN_USERNAME });
+    } else {
+      log("INFO", "ADMIN_PASSWORD_RESET was already applied; set a different value to reset again", {
+        username: result.user.username,
+      });
+    }
+  } catch (error) {
+    if (!force) throw error;
+    log("ERROR", "Account recovery failed", { username: env.ADMIN_USERNAME, error });
+    parentPort?.postMessage({ type: "account-recovery", outcome: "recovery-failed" });
+  }
+}

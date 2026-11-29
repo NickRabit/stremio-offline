@@ -8,6 +8,7 @@ import { clearHomeCache } from "./home-cache";
 import { t, useI18n, type Key } from "./i18n";
 import { Avatar } from "./Avatar";
 import type { ProfileEntry } from "./types";
+import { TwoFactorCodeField } from "./TwoFactorCodeField";
 
 type Step = "confirm" | "choose" | "unlock";
 type UnlockMode = "pin" | "password";
@@ -37,6 +38,9 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const [selected, setSelected] = useState<ProfileEntry | null>(null);
   const [mode, setMode] = useState<UnlockMode>("password");
   const [secret, setSecret] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
+  const [factor, setFactor] = useState("");
+  const [recovery, setRecovery] = useState(false);
   const [hint, setHint] = useState("");
   const [error, setError] = useState("");
   const [remaining, setRemaining] = useState(0);
@@ -62,8 +66,8 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   }, [busy, onClose]);
 
   useEffect(() => {
-    if (step === "unlock") field.current?.focus({ preventScroll: true });
-  }, [mode, selected?.id, step]);
+    if (step === "unlock" && !needsCode) field.current?.focus({ preventScroll: true });
+  }, [mode, selected?.id, step, needsCode]);
 
   useEffect(() => {
     if (remaining <= 0) return;
@@ -80,7 +84,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     field.current?.focus({ preventScroll: true });
   };
 
-  const switchTo = async (profile: ProfileEntry, body: { pin?: string; password?: string }) => {
+  const switchTo = async (profile: ProfileEntry, body: { pin?: string; password?: string; code?: string; recoveryCode?: string }) => {
     setBusy(true);
     setError("");
     try {
@@ -88,6 +92,18 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
       setSecret("");
       onSwitched();
     } catch (value) {
+      if (value instanceof ApiError && value.messageKey === "err.secondFactorRequired" && body.password !== undefined) {
+        setNeedsCode(true);
+        setFactor("");
+        setRecovery(false);
+        setError("");
+        return;
+      }
+      if (needsCode && value instanceof ApiError && value.messageKey === "err.badCode") {
+        setFactor("");
+        setError(describeError(value));
+        return;
+      }
       clearField();
       if (!(value instanceof ApiError)) {
         setError(describeError(value));
@@ -112,6 +128,9 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
   const choose = (profile: ProfileEntry) => {
     setRemaining(0);
     setError("");
+    setNeedsCode(false);
+    setFactor("");
+    setRecovery(false);
     setSelected(profile);
     setSecret("");
     const locked = profile.pinLocked === true;
@@ -134,8 +153,9 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!selected || busy || remaining > 0 || !secret) return;
-    void switchTo(selected, mode === "pin" ? { pin: secret } : { password: secret });
+    if (!selected || busy || remaining > 0 || !secret || (needsCode && !factor.trim())) return;
+    const second = needsCode ? (recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") }) : {};
+    void switchTo(selected, mode === "pin" ? { pin: secret } : { password: secret, ...second });
   };
 
   const usePassword = () => {
@@ -151,6 +171,9 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setStep("choose");
     setSelected(null);
     setSecret("");
+    setNeedsCode(false);
+    setFactor("");
+    setRecovery(false);
     setHint("");
     setError("");
   };
@@ -239,13 +262,17 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
             {mode === "pin" && <button type="button" className="profile-link" disabled={busy} onClick={usePassword}>
               {t("profiles.usePassword")}
             </button>}
+            {needsCode && <>
+              <p className="profile-hint">{t("profiles.codeHint")}</p>
+              <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery} autoFocus/>
+            </>}
           </div>
           {hint && <p className="login-error" role="alert">{hint}</p>}
         </div>
         <footer className="dialog-foot">
           {error && <p className="login-error" role="alert">{error}</p>}
           <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-          <button type="submit" className="primary" disabled={busy || remaining > 0 || !secret}>{t("profiles.submit")}</button>
+          <button type="submit" className="primary" disabled={busy || remaining > 0 || !secret || (needsCode && !factor.trim())}>{t("profiles.submit")}</button>
         </footer>
       </>}
     </form>

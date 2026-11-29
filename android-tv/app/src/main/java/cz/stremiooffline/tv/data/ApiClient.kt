@@ -30,7 +30,7 @@ import okhttp3.Response
 /** Every way a call can fail, before it is turned into a catalogued message. */
 enum class ApiFailure {
   Unreachable, Incompatible, BadCredentials, TooMany, NeedsSetup, MustChangePassword, SessionExpired,
-  NotFound, Forbidden, Generic
+  NotFound, Forbidden, Generic, SecondFactor, TwoFactorSetup, BadCode, ChallengeExpired
 }
 
 /** A playback call waits for FFmpeg, not for a plain API answer. */
@@ -47,11 +47,12 @@ class ApiError(
    *  one refusal from another (a stale paging cursor, say) reads it rather than the mapped failure. */
   val status: Int? = null,
   val messageKey: String? = null,
+  val challenge: String? = null,
 ) : Exception(serverMessage ?: failure.name)
 
 data class ServerStatus(val version: String, val searchEverywhere: Boolean = false)
 
-data class LoginResult(val username: String, val mustChangePassword: Boolean)
+data class LoginResult(val username: String, val mustChangePassword: Boolean, val twoFactorSetupRequired: Boolean = false)
 
 sealed interface MeResult {
   data object Setup : MeResult
@@ -71,7 +72,7 @@ internal val ApiJson = Json { ignoreUnknownKeys = true }
 /** The typed API of one Stremio Offline server. No call retries on its own. */
 class ApiClient(
   private val address: ServerAddress,
-  cookieStore: CookieStore,
+  private val cookieStore: CookieStore,
   baseClient: OkHttpClient = OkHttpClient(),
 ) : TvApi, ProfileApi {
 
@@ -117,6 +118,8 @@ class ApiClient(
 
   /** The one HTTP client of the session: images and the player share it so they share the cookie. */
   override val http: OkHttpClient get() = client
+
+  fun currentSession(): String? = cookieStore.currentSession()
 
   override val serverAddress: String get() = address.display
 
@@ -200,14 +203,57 @@ class ApiClient(
         return when {
           response.isSuccessful -> {
             val parsed = body.decodeOrNull<LoginResponse>() ?: throw ApiError(ApiFailure.Generic)
-            LoginResult(parsed.username.orEmpty(), parsed.mustChangePassword)
+            LoginResult(parsed.username.orEmpty(), parsed.mustChangePassword, parsed.twoFactorSetupRequired)
           }
-          response.code == 401 -> throw ApiError(
-            if (body.decodeOrNull<ErrorBody>()?.messageKey == "err.badCredentials") ApiFailure.BadCredentials
-            else ApiFailure.Generic
-          )
+          response.code == 401 -> {
+            val parsed = body.decodeOrNull<ErrorBody>()
+            val key = parsed?.messageKey
+            throw ApiError(
+              when (key) {
+                "err.badCredentials" -> ApiFailure.BadCredentials
+                "err.secondFactorRequired" -> ApiFailure.SecondFactor
+                else -> ApiFailure.Generic
+              },
+              challenge = if (key == "err.secondFactorRequired") parsed?.challenge else null,
+            )
+          }
           else -> {
             AppLog.apiFailure("POST", "/api/auth/login", response.code, System.currentTimeMillis() - started)
+            if (response.code == 429) throw ApiError(ApiFailure.TooMany, body.decodeOrNull<ErrorBody>()?.vars?.seconds)
+            throw ApiError(ApiFailure.Generic)
+          }
+        }
+      }
+  }
+
+  suspend fun loginCode(challenge: String, code: String): LoginResult {
+    val started = System.currentTimeMillis()
+    val normalized = code.trim().replace(" ", "")
+    val field = if (normalized.length == 6 && normalized.all { it in '0'..'9' }) "code" else "recoveryCode"
+    val payload = buildJsonObject {
+      put("challenge", challenge)
+      put(field, normalized)
+    }.toString()
+    call(Request.Builder().url(address.resolve("/api/auth/login/code")).post(payload.toRequestBody(mediaType)).build())
+      .closing { response ->
+        val body = readBody(response)
+        return when {
+          response.isSuccessful -> {
+            val parsed = body.decodeOrNull<LoginResponse>() ?: throw ApiError(ApiFailure.Generic)
+            LoginResult(parsed.username.orEmpty(), parsed.mustChangePassword, parsed.twoFactorSetupRequired)
+          }
+          response.code == 401 -> {
+            val key = body.decodeOrNull<ErrorBody>()?.messageKey
+            throw ApiError(
+              when (key) {
+                "err.badCode" -> ApiFailure.BadCode
+                "err.challengeExpired" -> ApiFailure.ChallengeExpired
+                else -> ApiFailure.Generic
+              },
+            )
+          }
+          else -> {
+            AppLog.apiFailure("POST", "/api/auth/login/code", response.code, System.currentTimeMillis() - started)
             if (response.code == 429) throw ApiError(ApiFailure.TooMany, body.decodeOrNull<ErrorBody>()?.vars?.seconds)
             throw ApiError(ApiFailure.Generic)
           }
@@ -286,6 +332,7 @@ class ApiClient(
       val body = readBody(response)
       val parsed = body.decodeOrNull<MeResponse>() ?: throw ApiError(ApiFailure.Incompatible)
       if (parsed.setup) return MeResult.Setup
+      if (parsed.twoFactorSetupRequired) throw ApiError(ApiFailure.TwoFactorSetup)
       val child = parsed.child
       return MeResult.SignedIn(
         parsed.username ?: throw ApiError(ApiFailure.SessionExpired),
@@ -338,6 +385,7 @@ class ApiClient(
           response.code == 401 && error?.messageKey == "err.badPin" -> SwitchOutcome.WrongPin
           response.code == 401 && error?.messageKey == "err.badCredentials" -> SwitchOutcome.WrongPassword
           response.code == 403 && error?.messageKey == "err.pinLocked" -> SwitchOutcome.PinLocked
+          response.code == 403 && error?.messageKey == "err.secondFactorRequired" -> SwitchOutcome.SecondFactor
           response.code == 404 -> SwitchOutcome.Unavailable
           response.code == 429 -> SwitchOutcome.Wait(error?.vars?.seconds ?: 0)
           else -> {

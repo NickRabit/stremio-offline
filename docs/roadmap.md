@@ -48,10 +48,10 @@ metadata store, or scheduler for each platform.
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Proposed | Two-factor sign-in | Codes from an authenticator app (TOTP) at sign-in, required for administrators and optional for everyone else, with one-time recovery codes. Matters most for an instance reachable from outside the home. Raised by the owner on 2026-11-29. See [Two-factor sign-in](#two-factor-sign-in). |
 | Proposed | Sign-in security: overview, bans and alerts | Failed sign-ins in an administrator's section of Statistics, automatic and manual bans of an address or range with unbanning, a temporary lock of an account under attack, and alerts through notifications. Needs the real client address behind a reverse proxy or Cloudflare Tunnel first. Raised by the owner on 2026-11-29. See [Sign-in security](#sign-in-security). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
+| Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. See [Accounts](users.md#two-factor-sign-in). |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
@@ -79,6 +79,10 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Two-factor sign-in**: authenticator-app codes with recovery codes, optional
+  for adults and mandatory for administrators when chosen, with recovery through
+  `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**.
+  [Accounts](users.md#two-factor-sign-in), [specification](two-factor-spec.md).
 - **Libraries**: multiple roots, types, move/copy operations, optional content
   moves when changing a root, staged settings, mosaics and galleries.
   [Libraries](libraries.md).
@@ -660,6 +664,9 @@ here).
 
 ### Two-factor sign-in
 
+Delivered; see [Done](#done) and [two-factor-spec.md](two-factor-spec.md). The
+original proposal follows.
+
 The owner's idea of 2026-11-29; Plex and Emby Connect offer it, Jellyfin only
 through a plugin. A sign-in with a password asks for a six-digit code from an
 authenticator app (TOTP, RFC 6238):
@@ -690,6 +697,8 @@ authenticator app (TOTP, RFC 6238):
   start the app under that system account can already read its data folder, so
   this gives away nothing new. It must be offered only for the app's own local
   server, never for a remote one.
+
+The specification is in [two-factor-spec.md](two-factor-spec.md).
 
 ### Sign-in security
 

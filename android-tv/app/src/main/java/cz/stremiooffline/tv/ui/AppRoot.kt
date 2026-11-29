@@ -142,6 +142,7 @@ class SessionViewModel(
         if (error.failure == ApiFailure.Unreachable) {
           state = SessionState.Offline(address.display)
         } else {
+          if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
           store.clearSession()
           state = SessionState.SignedOut(address.display, error.failure)
         }
@@ -177,7 +178,12 @@ class SessionViewModel(
     viewModelScope.launch {
       val me = try {
         api.me() as? MeResult.SignedIn ?: return@launch
-      } catch (_: Exception) {
+      } catch (error: Exception) {
+        if (error is ApiError && error.failure == ApiFailure.TwoFactorSetup) {
+          api.logout()
+          store.clearSession()
+          state = SessionState.SignedOut(api.serverAddress, ApiFailure.TwoFactorSetup)
+        }
         return@launch
       }
       val current = state as? SessionState.SignedIn ?: return@launch
@@ -200,7 +206,12 @@ class SessionViewModel(
     viewModelScope.launch {
       val me = try {
         current.api.me() as? MeResult.SignedIn ?: return@launch
-      } catch (_: Exception) {
+      } catch (error: Exception) {
+        if (error is ApiError && error.failure == ApiFailure.TwoFactorSetup) {
+          current.api.logout()
+          store.clearSession()
+          state = SessionState.SignedOut(address.display, ApiFailure.TwoFactorSetup)
+        }
         return@launch
       }
       val latest = state as? SessionState.SignedIn ?: return@launch
@@ -245,6 +256,7 @@ class SessionViewModel(
         if (error.failure == ApiFailure.Unreachable) {
           state = SessionState.Offline(address.display)
         } else {
+          if (error.failure == ApiFailure.TwoFactorSetup) api.logout()
           store.clearSession()
           state = SessionState.SignedOut(address.display, error.failure)
         }

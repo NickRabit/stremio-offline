@@ -74,6 +74,7 @@ export function previewBridge(search: string): ShellBridge | null {
     probe: async (origin) => { await wait(600); return origin.includes("192.168.1.20") ? { ok: true, version: "0.4.84", restricted: false, secure: true } : { ok: false, reason: "unreachable" }; },
     setLocalSettings: async (settings) => { emit({ ...state, local: { ...state.local, settings } }); return { ok: true, restartNeeded: state.local.running }; },
     restartLocal: async () => { await wait(800); return { ok: true }; },
+    recoverAccount: async (input) => { await wait(800); return { outcome: "recovered", username: input.username.trim() }; },
     setAppPrefs: async (prefs) => { emit({ ...state, app: { ...state.app, prefs, loginItem: prefs.openAtLogin ? "enabled" : "not-registered" } }); return { ok: true }; },
     openUpdate: () => undefined,
     setLocale: async (locale) => { emit({ ...state, locale: locale ?? "cs", localeChoice: locale }); },

@@ -22,7 +22,8 @@ import { isDeviceTicketDownload } from "./downloads.js";
 import { catalogue } from "./i18n.js";
 import { layout, type PageMode } from "./layout.js";
 import { autostartExecutable, autostartFile, launchedHidden, launchExecutable, loginItemQuery, loginItemStatus, loginItemUpdate, readAutostart, removeAutostart, writeAutostart, type LoginItemReadings, loginItemOn } from "./login-item.js";
-import { bundledMediaTools, DOWNLOADS_DIRECTORY, INSTANCE_DIRECTORY, LOCAL_PARTITION, LocalBackend, LocalPortBusyError, PORT_FILE, type LocalBackendConnection } from "./local-backend.js";
+import { bundledMediaTools, DOWNLOADS_DIRECTORY, INSTANCE_DIRECTORY, LOCAL_PARTITION, LocalBackend, LocalPortBusyError, PORT_FILE, START_LIMIT_MS,
+  type AccountRecoveryResult, type LocalBackendConnection } from "./local-backend.js";
 import { forgetLocalState, removeIfPresent } from "./local-reset.js";
 import { defaultLocalSettings, parseLocalSettings, readLocalSettings, SETTINGS_FILE, writeLocalSettings, type LocalSettings } from "./local-settings.js";
 import { ACCOUNT_REQUEST_FILTERS, accountMayHaveChanged, readChildAccount } from "./child-lock.js";
@@ -120,6 +121,7 @@ let loadFailure: ProbeFailure | null = null;
 let signIn: { ticket: number; target: Target; profile: ServerProfile; server: ServerOrigin } | null = null;
 let localBackend: LocalBackend | null = null;
 let localConnection: LocalBackendConnection | null = null;
+let pendingRecovery: ((result: AccountRecoveryResult) => void) | null = null;
 /** The last streaming report from the running backend. */
 let localStreaming = false;
 /** The last downloading report from the running backend. */
@@ -195,6 +197,11 @@ const shellState: ShellState = {
   },
   toast: null,
 };
+
+/** Recovery acts on the app's own server only, and only while that is the one in use: offering it
+ *  beside a remote profile would read as resetting an account over there. */
+const localInUse = (): boolean => localBackend !== null
+  && (shellState.chosen?.kind === "local" || shellState.connection?.target.kind === "local");
 
 const settingsWindow = new SettingsWindow({
   rendererPage: RENDERER_PAGE,
@@ -274,6 +281,7 @@ const applyMenu = (): void => {
     live ? "connected" : "idle",
     targetKey(shellState.chosen),
     localConnection !== null ? "local-running" : "local-stopped",
+    localInUse() ? "local-available" : "local-unavailable",
     childLocked() ? "locked" : "open",
   ].join("|");
   if (key === menuKey) return;
@@ -285,10 +293,12 @@ const applyMenu = (): void => {
     current: target,
     connected: live,
     isPackaged: app.isPackaged,
+    localAvailable: localInUse(),
     platform: PLATFORM,
     locked: childLocked(),
     actions: {
       openSettings,
+      recoverAccount: openSettings,
       reload: () => {
         const current = shell;
         if (!current) return;
@@ -322,11 +332,13 @@ const applyMenu = (): void => {
     // Without a window the tray still shows what runs: a local backend started hidden, or the choice.
     current: target ?? (localConnection !== null ? { kind: "local" } : shellState.chosen),
     connected: live,
+    localAvailable: localInUse(),
     platform: PLATFORM,
     locked: childLocked(),
     actions: {
       open: () => { void showMainWindow(); },
       openSettings,
+      recoverAccount: openSettings,
       connect: (target) => { menuKey = ""; applyMenu(); if (!childLocked()) void connectTarget(target, { launch: false }); },
       quit: () => app.quit(),
     },
@@ -996,6 +1008,20 @@ const connectTarget = (target: Target, options: { launch: boolean }): Promise<vo
   });
 };
 
+const startLocalInBackground = async (backend: LocalBackend): Promise<boolean> => {
+  try {
+    localConnection = await startForRequest(backend);
+  } catch (error) {
+    console.warn("local backend: " + (error instanceof Error ? error.message : String(error)));
+    pushState();
+    return false;
+  }
+  refreshInitialized();
+  syncAwake();
+  pushState();
+  return true;
+};
+
 const restartLocal = async (): Promise<{ ok: boolean }> => {
   const connection = shellState.connection;
   // With the window closed there is no page to reload, only a backend to restart.
@@ -1021,18 +1047,9 @@ const restartLocal = async (): Promise<{ ok: boolean }> => {
   if (localConnection === null || !backend) return { ok: true };
   return queue.run(async () => {
     await closeLocalBackend();
-    try {
-      localConnection = await startForRequest(backend);
-    } catch (error) {
-      console.warn("local backend: " + (error instanceof Error ? error.message : String(error)));
-      pushState();
-      return { ok: false };
-    }
-    refreshInitialized();
-    syncAwake();
-    pushState();
-    showToast({ id: nextToastId(), kind: "local-restarted" });
-    return { ok: true };
+    const ok = await startLocalInBackground(backend);
+    if (ok) showToast({ id: nextToastId(), kind: "local-restarted" });
+    return { ok };
   });
 };
 
@@ -1594,6 +1611,61 @@ const registerHandlers = () => {
     return restartLocal();
   });
 
+  ipcMain.handle("shell:recoverAccount", async (event, input: unknown): Promise<{
+    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "unavailable";
+    username?: string | null;
+  }> => {
+    assertShellSender(event);
+    const record = typeof input === "object" && input !== null && !Array.isArray(input) ? input as Record<string, unknown> : {};
+    const username = typeof record.username === "string" ? record.username.trim() : "";
+    const password = record.password;
+    const answer = (outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "unavailable", result?: AccountRecoveryResult) => {
+      console.warn(`local backend: account recovery ${outcome}`);
+      return result ? { outcome, username: result.username } : { outcome };
+    };
+    if (username.length === 0 || username.length > 200 || typeof password !== "string" || password.length < 6 || password.length > 1024) {
+      return answer("invalid");
+    }
+    const backend = localBackend;
+    if (backend === null || !localInUse()) return answer("unavailable");
+
+    backend.setOneShotEnv({
+      ADMIN_USERNAME: username,
+      ADMIN_PASSWORD_RESET: password,
+      DESKTOP_ACCOUNT_RECOVERY: "1",
+    });
+    let resolveRecovery!: (result: AccountRecoveryResult) => void;
+    const recovery = new Promise<AccountRecoveryResult>((resolve) => { resolveRecovery = resolve; });
+    pendingRecovery = resolveRecovery;
+    const wasRunning = localConnection !== null;
+    const wasShowingLocal = shell !== null && shellState.screen.kind === "connected"
+      && shellState.connection?.target.kind === "local";
+    let restarted = await restartLocal().catch(() => ({ ok: false }));
+    if (restarted.ok && !wasRunning && !wasShowingLocal) {
+      const started = await queue.run(() => startLocalInBackground(backend));
+      restarted = { ok: started };
+    }
+    // A start that yielded to another request never launched, and must not leave the reset
+    // waiting for the next ordinary start.
+    backend.clearOneShotEnv();
+    if (!restarted.ok) {
+      pendingRecovery = null;
+      return answer("recovery-failed", { outcome: "recovery-failed", username: null });
+    }
+
+    let timeout: NodeJS.Timeout | null = null;
+    const deadline = new Promise<AccountRecoveryResult>((resolve) => {
+      timeout = setTimeout(() => resolve({ outcome: "recovery-failed", username: null }), START_LIMIT_MS);
+    });
+    try {
+      const result = await Promise.race([recovery, deadline]);
+      return answer(result.outcome, result);
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
+      pendingRecovery = null;
+    }
+  });
+
   ipcMain.handle("shell:setLocale", async (event, input: unknown): Promise<void> => {
     assertShellSender(event);
     if (input !== null && !SHELL_LOCALES.includes(input as ShellLocale)) throw new Error("shell: invalid locale");
@@ -1728,6 +1800,11 @@ const createLocalBackend = (): LocalBackend => new LocalBackend({
     localDownloading = activity.downloading;
     syncAwake();
     pushState();
+  },
+  onAccountRecovery: (result) => {
+    const resolve = pendingRecovery;
+    pendingRecovery = null;
+    resolve?.(result);
   },
   onUnexpectedExit: () => {
     localConnection = null;
