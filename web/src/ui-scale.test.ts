@@ -8,6 +8,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("interface scale", () => {
@@ -102,8 +103,13 @@ describe("interface scale", () => {
     expect(document.documentElement.dataset.viewport?.split(" ")).not.toContain("wide-1920");
   });
 
-  it("starts the menu narrow on a landscape tablet until the person chooses", () => {
+  it("starts the menu narrow on a landscape touch tablet until the person chooses", () => {
+    const pointer = (coarse: boolean) => vi.stubGlobal("matchMedia", (query: string) =>
+      ({ matches: coarse && query === "(pointer: coarse)", media: query } as MediaQueryList));
     document.documentElement.dataset.viewport = "catalog-compact catalog-tablet";
+    pointer(false);
+    expect(initialSidebarCollapsed(null), "a laptop window keeps the wide menu").toBe(false);
+    pointer(true);
     expect(initialSidebarCollapsed(null)).toBe(true);
     expect(initialSidebarCollapsed("0")).toBe(false);
     document.documentElement.dataset.viewport = "wide-1100 wide-1920";

@@ -45,9 +45,13 @@ export function viewportConditions(width: number, height: number): string[] {
   return conditions;
 }
 
-/** The menu starts narrow on a landscape tablet until the person chooses; `stored` is that choice. */
-export const initialSidebarCollapsed = (stored: string | null): boolean =>
-  stored === null ? (document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false) : stored === "1";
+/** The menu starts narrow on a touch tablet in landscape until the person chooses; `stored` is
+ *  that choice. A laptop window of the same size keeps the menu it had. */
+export const initialSidebarCollapsed = (stored: string | null): boolean => {
+  if (stored !== null) return stored === "1";
+  const tablet = document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false;
+  return tablet && (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+};
 
 let currentChosen = readUiScale();
 let currentEffective = effectiveUiScale(currentChosen, window.innerWidth, window.innerHeight);
