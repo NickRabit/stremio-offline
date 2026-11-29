@@ -680,6 +680,15 @@ authenticator app (TOTP, RFC 6238):
   boot that sets the new password for `ADMIN_USERNAME` also clears that
   account's second factor and logs that it did, with the same once-only
   guard against a variable left behind.
+- The desktop apps run their own server with no `.env` to edit. The variables
+  reach it only when the app is started from a terminal (the child inherits
+  the app's environment), and **Settings → Reset this computer** wipes the whole
+  local server. So the desktop needs its own route: a **Recover an account**
+  item in the app menu that asks for the account name and a new password and
+  does what `ADMIN_PASSWORD_RESET` does, the second factor included. Whoever can
+  start the app under that system account can already read its data folder, so
+  this gives away nothing new. It must be offered only for the app's own local
+  server, never for a remote one.
 
 ### Considered and declined
 
