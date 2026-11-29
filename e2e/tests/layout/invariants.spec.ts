@@ -173,7 +173,7 @@ test.describe("layout invariants", () => {
     await page.getByRole("tab", { name: "Účet", exact: true }).click();
     await page.getByRole("button", { name: "Spárovat zařízení", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Spárovat zařízení" });
-    await dialog.getByLabel("Kód na televizi").fill(code);
+    await dialog.getByLabel("Kód na zařízení").fill(code);
     await expect(dialog.getByRole("button", { name: "Pokračovat", exact: true })).toBeInViewport();
 
     const viewport = page.viewportSize()!;
