@@ -66,6 +66,7 @@ vi.mock("./RemoteLibraryBrowser", () => {
 import { App } from "./App";
 import {
   UPDATE_RESUME_KEY,
+  VERSION_CHECK_TIMEOUT_MS,
   noteServerVersion,
   resetUpdateStateForTests,
   setDevForTests,
@@ -97,9 +98,27 @@ let reload: Mock<() => void>;
 let apiVersion: string | undefined;
 let statusVersion: string | undefined;
 let statusGate: Promise<void> | undefined;
+let authGate: Promise<void> | undefined;
 let account: { username: string; role: "admin" | "user"; language: string; canSwitch: boolean };
 let statusBody: Record<string, unknown>;
 let idleCallback: IdleRequestCallback | undefined;
+
+const waitForGate = (gate: Promise<void> | undefined, signal?: AbortSignal | null) =>
+  !gate ? Promise.resolve() : new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      signal?.removeEventListener("abort", abort);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    signal?.addEventListener("abort", abort, { once: true });
+    gate.then(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, reject);
+  });
 
 const json = (body: unknown, status = 200, version = apiVersion) =>
   new Response(JSON.stringify(body), {
@@ -124,6 +143,7 @@ beforeEach(() => {
   apiVersion = undefined;
   statusVersion = undefined;
   statusGate = undefined;
+  authGate = undefined;
   state.statsFails = false;
   state.remoteFails = false;
   state.statusCalls = 0;
@@ -145,14 +165,17 @@ beforeEach(() => {
   });
   vi.stubGlobal("cancelIdleCallback", vi.fn());
   Element.prototype.scrollTo = () => undefined;
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
     if (url.pathname === "/api/status") {
       state.statusCalls += 1;
-      if (statusGate) await statusGate;
+      await waitForGate(statusGate, init?.signal);
       return json(statusBody, 200, statusVersion);
     }
-    if (url.pathname === "/api/auth/me") return json(account);
+    if (url.pathname === "/api/auth/me") {
+      await waitForGate(authGate);
+      return json(account);
+    }
     if (url.pathname === "/api/profiles") return json({ profiles: [account] });
     if (url.pathname === "/api/addons") return json([]);
     if (url.pathname === "/api/catalogs") return json([catalog]);
@@ -190,6 +213,7 @@ afterEach(() => {
   host.remove();
   resetDraftsForTests();
   resetUpdateStateForTests();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
@@ -205,6 +229,13 @@ const flush = async () => {
 
 const until = async (ready: () => boolean, label: string) => {
   for (let step = 0; step < 100 && !ready(); step += 1) await flush();
+  expect(ready(), label).toBe(true);
+};
+
+const untilFake = async (ready: () => boolean, label: string) => {
+  for (let step = 0; step < 100 && !ready(); step += 1) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  }
   expect(ready(), label).toBe(true);
 };
 
@@ -259,6 +290,20 @@ describe("automatic update reload", () => {
     expect(JSON.parse(sessionStorage.getItem(UPDATE_RESUME_KEY) ?? "null")).toMatchObject({ view: "stats", account: "alice" });
   });
 
+  it("times out a failed Statistics probe and shows the manual boundary", async () => {
+    await render();
+    state.statsFails = true;
+    heldStatus();
+    vi.useFakeTimers();
+    await act(async () => { navButton(en["nav.stats"])!.click(); });
+    await untilFake(() => state.statusCalls >= 2, "version probe");
+    await act(async () => { await vi.advanceTimersByTimeAsync(VERSION_CHECK_TIMEOUT_MS); });
+    await untilFake(() => host.textContent?.includes(en["common.retry"]) ?? false, "manual retry boundary");
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(UPDATE_RESUME_KEY)).toBeNull();
+  });
+
   it("a stale held probe does not reload or record a resume after playback starts", async () => {
     settings.startView = "home";
     await render();
@@ -274,6 +319,8 @@ describe("automatic update reload", () => {
 
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(UPDATE_RESUME_KEY)).toBeNull();
+    expect(host.querySelector("[data-testid=home]")).not.toBeNull();
+    expect(host.querySelector("[data-testid=stats]")).toBeNull();
   });
 
   it("a stale held probe does not reload or record a resume after a dialog opens", async () => {
@@ -291,6 +338,9 @@ describe("automatic update reload", () => {
 
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(UPDATE_RESUME_KEY)).toBeNull();
+    expect(host.querySelector("[data-testid=home]")).not.toBeNull();
+    expect(host.querySelector("[role=dialog][aria-modal=true]")).not.toBeNull();
+    expect(host.querySelector("[data-testid=stats]")).toBeNull();
   });
 
   it("a stale held probe does not reload or record a resume after a draft is typed", async () => {
@@ -307,6 +357,8 @@ describe("automatic update reload", () => {
 
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(UPDATE_RESUME_KEY)).toBeNull();
+    expect(host.querySelector<HTMLInputElement>(".searchbar input")?.value).toBe("heat");
+    expect(host.querySelector("[data-testid=stats]")).toBeNull();
   });
 
   it("keeps a newer navigation when a held probe resolves", async () => {
@@ -339,6 +391,45 @@ describe("automatic update reload", () => {
     await click(host.querySelector("[data-testid=player] button"), "close player");
     await click(navButton(en["nav.catalog"]), "catalog");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes top-bar Search through update reload", async () => {
+    statusBody = { ...statusBody, searchEverywhere: true };
+    apiVersion = `${__APP_VERSION__}-next`;
+    await render();
+    await click(host.querySelector(".topbar-search"), "top-bar search");
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem(UPDATE_RESUME_KEY) ?? "null"))
+      .toMatchObject({ view: "search", account: "alice" });
+  });
+
+  it("routes the logo through update reload to the configured start view", async () => {
+    settings.startView = "library";
+    await render();
+    await until(() => host.querySelector("main.view-library") !== null, "library start");
+    await click(navButton(en["nav.catalog"]), "catalog");
+    apiVersion = `${__APP_VERSION__}-next`;
+    await act(async () => { await api.status(); });
+    await click(host.querySelector(".brand"), "logo");
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem(UPDATE_RESUME_KEY) ?? "null"))
+      .toMatchObject({ view: "library", account: "alice" });
+  });
+
+  it("keeps the same-view Search shortcut local and does not reload", async () => {
+    statusBody = { ...statusBody, searchEverywhere: true };
+    await render();
+    await click(host.querySelector(".topbar-search"), "open search");
+    await until(() => host.querySelector("[data-search-input]") !== null, "search screen");
+    const input = host.querySelector<HTMLInputElement>("[data-search-input]")!;
+    input.blur();
+    await act(async () => { noteServerVersion(`${__APP_VERSION__}-next`); });
+    await click(host.querySelector(".topbar-search"), "search again");
+    await until(() => document.activeElement === input, "search field focused");
+
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("keeps the catalogue query across views until it is cleared", async () => {
@@ -457,5 +548,24 @@ describe("automatic update reload", () => {
     sessionStorage.setItem(UPDATE_RESUME_KEY, JSON.stringify({ view: "stats", account: "alice", expected: __APP_VERSION__ }));
     await render();
     expect(host.querySelector(".toast")?.textContent).toContain(t("app.updated", { version: __APP_VERSION__ }));
+  });
+
+  it("shows the update notice only after the delayed session renders and times it once", async () => {
+    Reflect.deleteProperty(window, "requestIdleCallback");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    let release!: () => void;
+    authGate = new Promise<void>((done) => { release = done; });
+    sessionStorage.setItem(UPDATE_RESUME_KEY, JSON.stringify({ view: "catalog", account: "alice", expected: __APP_VERSION__ }));
+    await act(async () => { root.render(<StrictMode><App/></StrictMode>); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(host.querySelector(".toast")).toBeNull();
+
+    await act(async () => { release(); });
+    await untilFake(() => host.querySelector(".toast") !== null, "update notice after session");
+    expect(host.querySelectorAll(".toast")).toHaveLength(1);
+    expect(host.querySelector(".toast")?.textContent).toContain(t("app.updated", { version: __APP_VERSION__ }));
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
+    expect(host.querySelector(".toast")).toBeNull();
   });
 });

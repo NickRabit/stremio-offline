@@ -1072,15 +1072,15 @@ export function App() {
   };
   const notify = (text: string) => { setMessage(text); setTimeout(() => setMessage(""), 3200); };
   const updateNoticeHandled = useRef(false);
-  useEffect(() => {
-    if (updateNoticeHandled.current || updateResume.expected === undefined) return;
-    updateNoticeHandled.current = true;
-    if (updateResume.expected === __APP_VERSION__) notify(t("app.updated", { version: __APP_VERSION__ }));
-    else report("WARN", "Update reload landed on the old build", { running: __APP_VERSION__, expected: updateResume.expected });
-  }, []);
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
   useEffect(() => { if (pairLink) clearPairLink(); }, []);
   const ready = Boolean(session);
+  useEffect(() => {
+    if (!ready || updateNoticeHandled.current || updateResume.expected === undefined) return;
+    updateNoticeHandled.current = true;
+    if (updateResume.expected === __APP_VERSION__) notify(t("app.updated", { version: __APP_VERSION__ }));
+    else report("WARN", "Update reload landed on the old build", { running: __APP_VERSION__, expected: updateResume.expected });
+  }, [ready]);
   const fail = (value: unknown) => {
     if (value instanceof ChildRefusedError) return;
     if (value instanceof ApiError && value.status === 401) { setSession(null); return; }
@@ -1393,8 +1393,20 @@ export function App() {
     setRemoteTarget(null);
     setLibraryReset((value) => value + 1);
   };
+  const blockingInteractions = () => ({
+    player: playerOpenRef.current,
+    dialog: Boolean(document.querySelector("dialog[open], [role=dialog], [aria-modal=true]")),
+    drafts: hasUnsavedDrafts(),
+  });
+  const hasNewInteraction = (before: ReturnType<typeof blockingInteractions>) => {
+    const now = blockingInteractions();
+    return (!before.player && now.player)
+      || (!before.dialog && now.dialog)
+      || (!before.drafts && now.drafts);
+  };
   const reloadSafe = (target: View, ticket: number, account: string | undefined) => {
     const currentSession = sessionRef.current;
+    const interactions = blockingInteractions();
     return ticket === openViewTicket.current
       && typeof account === "string"
       && account === currentSession?.username
@@ -1404,9 +1416,9 @@ export function App() {
         childCatalogue: currentSession?.child === true && currentSession.catalogue === true,
         restricted: buildInfoRef.current ? buildInfoRef.current.restricted === true : undefined,
       })
-      && !playerOpenRef.current
-      && !document.querySelector("dialog[open], [role=dialog], [aria-modal=true]")
-      && !hasUnsavedDrafts();
+      && !interactions.player
+      && !interactions.dialog
+      && !interactions.drafts;
   };
   /** Clicking the section we are already in resets it; otherwise the last filters
    * and the page position are restored. */
@@ -1467,6 +1479,7 @@ export function App() {
     const ticket = ++openViewTicket.current;
     const account = sessionRef.current?.username;
     const mayReload = target !== view;
+    const interactionsAtClick = blockingInteractions();
     if (mayReload && updatePending() && account && reloadSafe(target, ticket, account)
       && reloadForUpdate({ view: target, account })) return;
 
@@ -1478,10 +1491,12 @@ export function App() {
 
     navigated.current = true;
     void lazyTarget.load().then(() => {
-      if (ticket === openViewTicket.current) openViewNow(target);
+      if (ticket !== openViewTicket.current || hasNewInteraction(interactionsAtClick)) return;
+      openViewNow(target);
     }).catch(async () => {
       if (!updatePending()) await checkServerVersion();
       if (ticket !== openViewTicket.current) return;
+      if (hasNewInteraction(interactionsAtClick)) return;
       if (mayReload && account && updatePending() && reloadSafe(target, ticket, account)
         && reloadForUpdate({ view: target, account })) return;
       openViewNow(target);
@@ -1625,17 +1640,17 @@ export function App() {
       return;
     }
     if (view === "search") detailReturn.current = null;
-    openView("search");
+    requestView("search");
     focusSearchInput();
   };
   /** The logo leads to the account's own start page: Home or the Library when chosen (a restricted
    *  build has no Home), otherwise a clean catalogue as it always has. */
   const startHome = child || (settings.startView !== "catalog" && !(restricted && settings.startView === "home"));
   const goToStart = () => {
-    if (child) { openView("home"); return; }
+    if (child) { requestView("home"); return; }
     dropPersonLayer();
     if (!startHome) { resetCatalog(); return; }
-    openView(settings.startView === "library" ? "library" : "home");
+    requestView(settings.startView === "library" ? "library" : "home");
   };
   // What the instance owns is administrator-only, and an ordinary user gets the same
   // read-only shape the demo mode uses: the API refuses those writes either way.

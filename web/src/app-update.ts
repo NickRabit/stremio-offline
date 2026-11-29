@@ -2,6 +2,7 @@ import { report } from "./diagnostics";
 
 export const UPDATE_RELOAD_KEY = "app-update-reload";
 export const UPDATE_RESUME_KEY = "app-update-resume";
+export const VERSION_CHECK_TIMEOUT_MS = 5_000;
 
 const RELOAD_GUARD_MS = 5 * 60_000;
 
@@ -27,11 +28,15 @@ export function pendingVersion(): string | undefined {
 export function checkServerVersion(): Promise<boolean> {
   if (!versionCheck) {
     versionCheck = (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), VERSION_CHECK_TIMEOUT_MS);
       try {
-        const response = await fetch("/api/status", { cache: "no-store" });
+        const response = await fetch("/api/status", { cache: "no-store", signal: controller.signal });
         noteServerVersion(response.headers.get("x-app-version"));
       } catch {
         // An unreachable server does not identify an update.
+      } finally {
+        clearTimeout(timeout);
       }
       return updatePending();
     })().finally(() => {

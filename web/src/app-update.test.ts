@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import {
   UPDATE_RELOAD_KEY,
   UPDATE_RESUME_KEY,
+  VERSION_CHECK_TIMEOUT_MS,
   checkServerVersion,
   noteServerVersion,
   pendingVersion,
@@ -28,6 +29,7 @@ describe("app update state", () => {
 
   afterEach(() => {
     resetUpdateStateForTests();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     sessionStorage.clear();
   });
@@ -117,7 +119,10 @@ describe("app update state", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(checkServerVersion()).resolves.toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith("/api/status", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/status", {
+      cache: "no-store",
+      signal: expect.any(AbortSignal),
+    });
     expect(pendingVersion()).toBe(differentVersion);
   });
 
@@ -136,5 +141,30 @@ describe("app update state", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     answer(new Response("{}", { status: 200, headers: { "x-app-version": differentVersion } }));
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+  });
+
+  it("times out a status request and starts a new one afterwards", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (fetchMock.mock.calls.length === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          signal = init?.signal ?? undefined;
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        });
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = checkServerVersion();
+    await vi.advanceTimersByTimeAsync(VERSION_CHECK_TIMEOUT_MS);
+    await expect(first).resolves.toBe(false);
+    expect(signal?.aborted).toBe(true);
+
+    await expect(checkServerVersion()).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
