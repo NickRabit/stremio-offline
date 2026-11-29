@@ -39,6 +39,8 @@ export const ru: Catalog = {
   "auth.createAccount": "Создать учетную запись",
   "auth.signIn": "Войти",
   "auth.usernameTooShort": "Имя пользователя должно состоять как минимум из 3 символов.",
+  "auth.adminPasswordLength": "Пароль администратора должен содержать не менее 12 символов.",
+  "auth.passwordCommon": "Выберите менее распространённый пароль.",
   "auth.passwordTooShort": "Пароль должен состоять как минимум из 6 символов.",
   "auth.passwordMismatch": "Пароли не совпадают.",
   "auth.newPasswordTooShort": "Новый пароль должен состоять как минимум из 6 символов.",

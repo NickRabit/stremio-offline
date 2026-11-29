@@ -10,6 +10,10 @@ preferred languages, tile settings, favourites, watch history, resume
 positions and the sort, filter and layout of the library and download queue are
 kept apart from everybody else's, and its unfinished downloads belong to it.
 
+A new administrator password needs at least 12 characters. Other accounts need
+at least six. New passwords are checked for common choices. Existing passwords
+continue to work until changed.
+
 ## Roles
 
 | Role | What it may do |
@@ -141,7 +145,9 @@ the password they see only the setup and **Sign out** until they finish it.
 Elsewhere:
 
 - **Profile switching.** Entering an account that has the factor with its
-  password also asks for its code. Entering it with a PIN works as before. An
+  password also asks for its code. Entering it with a PIN works as before. On a shared
+  device, choose **Password** for a parent profile if entering it should require
+  the second factor. An
   account with the factor is never opened with **Nothing**.
 - **Android TV.** After the password the TV asks for the code from the app or
   a recovery code; **Sign in with phone** (below) works too. An administrator

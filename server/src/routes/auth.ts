@@ -12,7 +12,7 @@ import {
   SignInChallenges, verifyTotp,
 } from "../totp.js";
 import {
-  claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
+  checkNewPassword, claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
   avatarField, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
@@ -97,7 +97,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const username = String(req.body.username ?? "").trim();
     const password = String(req.body.password ?? "");
     if (username.length < 3) throw new AppError("The username needs at least 3 characters.", "auth.usernameTooShort");
-    if (password.length < 6) throw new AppError("The password needs at least 6 characters.", "auth.passwordTooShort");
+    checkNewPassword(password, "admin");
     const language = isUiLanguage(req.body.language) ? req.body.language : undefined;
     const passwordHash = await hashPassword(password);
     const secret = randomBytes(32).toString("hex");
@@ -441,7 +441,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       }
     }
     const nextPassword = String(req.body.newPassword ?? "");
-    if (nextPassword.length < 6) throw new AppError("The new password needs at least 6 characters.", "auth.newPasswordTooShort");
+    checkNewPassword(nextPassword, account.role, true);
     const username = String(req.body.username ?? account.username).trim() || account.username;
     if (username.length < USERNAME_MIN) throw new AppError(`The username needs at least ${USERNAME_MIN} characters.`, "auth.usernameTooShort");
     const passwordHash = await hashPassword(nextPassword);
@@ -458,6 +458,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       if (taken && taken.id !== account.id) throw new AppError("That username is already in use.", "err.usernameTaken", 409);
       if (findUserById(state.users ?? [], account.id)?.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
       withUser(state, account.id, (user) => {
+        checkNewPassword(nextPassword, user.role, true);
         let twoFactor = user.twoFactor;
         if (twoFactor) {
           if (account.twoFactor?.secret !== twoFactor.secret) throw new AppError("The code is wrong.", "err.badCode", 400);

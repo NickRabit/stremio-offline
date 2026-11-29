@@ -9,7 +9,7 @@ import { ResourceError } from "../media-resources.js";
 import type { State } from "../store.js";
 import {
   assertAdminRemains, effectiveUnlock, emptyUserData, findUser, findUserById, newUserPermissions, newUserId,
-  PASSWORD_MIN, PIN_PATTERN, publicUser, USERNAME_MIN,
+  checkNewPassword, PIN_PATTERN, publicUser, USERNAME_MIN,
   type Role, type UnlockMethod, type UserPermissions, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
@@ -130,8 +130,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const username = String(req.body?.username ?? "").trim();
     if (username.length < USERNAME_MIN) throw new AppError(`The username needs at least ${USERNAME_MIN} characters.`, "auth.usernameTooShort");
     const password = String(req.body?.password ?? "");
-    if (password.length < PASSWORD_MIN) throw new AppError(`The password needs at least ${PASSWORD_MIN} characters.`, "auth.passwordTooShort");
     const role = req.body?.role === undefined ? "user" : roleOf(req.body.role);
+    checkNewPassword(password, role);
     const child = req.body?.child === undefined ? false : flagOf(req.body.child, "child");
     const catalogue = req.body?.catalogue === undefined ? false : flagOf(req.body.catalogue, "catalogue");
     if (role === "admin" && child) {
@@ -286,14 +286,17 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const id = String(req.params.id);
     const before = requireUser(id);
     const password = String(req.body?.password ?? "");
-    if (password.length < PASSWORD_MIN) throw new AppError(`The new password needs at least ${PASSWORD_MIN} characters.`, "auth.newPasswordTooShort");
+    checkNewPassword(password, before.role, true);
     const passwordHash = await hashPassword(password);
     const secret = randomBytes(32).toString("hex");
     await store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       // A child may not change its own password, so the one an administrator chose is final:
       // owing a change would lock the account out of everything, the switcher included.
-      withUser(state, id, (user) => ({ ...user, passwordHash, secret, mustChangePassword: !user.child, revoked: {} }));
+      withUser(state, id, (user) => {
+        checkNewPassword(password, user.role, true);
+        return { ...user, passwordHash, secret, mustChangePassword: !user.child, revoked: {} };
+      });
     });
     // The new secret stops the next request; the sweep reaches the film, the device ticket
     // and the AirPlay grant already in flight on that account's devices. The administrator's

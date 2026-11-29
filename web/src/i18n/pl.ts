@@ -39,6 +39,8 @@ export const pl: Catalog = {
   "auth.createAccount": "Utwórz konto",
   "auth.signIn": "Zaloguj się",
   "auth.usernameTooShort": "Nazwa użytkownika musi zawierać co najmniej 3 znaki.",
+  "auth.adminPasswordLength": "Hasło administratora musi mieć co najmniej 12 znaków.",
+  "auth.passwordCommon": "Wybierz mniej popularne hasło.",
   "auth.passwordTooShort": "Hasło musi mieć co najmniej 6 znaków.",
   "auth.passwordMismatch": "Hasła nie pasują.",
   "auth.newPasswordTooShort": "Nowe hasło musi mieć co najmniej 6 znaków.",

@@ -72,7 +72,7 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
     try {
       if (setup) {
         if (username.trim().length < 3) throw new Error(t("auth.usernameTooShort"));
-        if (password.length < 6) throw new Error(t("auth.passwordTooShort"));
+        if ([...password].length < 12) throw new Error(t("auth.adminPasswordLength"));
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
         onSession(await api.setup(username.trim(), password, locale));
       } else {
@@ -323,7 +323,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <SettingControl title={t("auth.currentPassword")} text={t("auth.currentPasswordHint")}>
           <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required/>
         </SettingControl>
-        <SettingControl title={t("auth.newPassword")} text={t("auth.newPasswordHint")}>
+        <SettingControl title={t("auth.newPassword")} text={t(session.role === "admin" ? "auth.adminPasswordLength" : "auth.newPasswordHint")}>
           <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required/>
         </SettingControl>
         {session.twoFactor && <SettingControl title={t(recovery ? "auth.recoveryCode" : "auth.code")} text={t("auth.codeHint")}>

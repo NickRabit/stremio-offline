@@ -212,6 +212,24 @@ export function findUserById(users: UserRecord[], id: string): UserRecord | unde
 export const USERNAME_MIN = 3;
 export const PASSWORD_MIN = 6;
 
+const commonPasswords = new Set([
+  "123456", "12345678", "123456789", "1234567890", "123456789012", "qwerty", "qwerty123",
+  "password", "password1", "password123", "password1234", "administrator", "admin123", "letmein",
+]);
+
+export function checkNewPassword(password: string, role: Role, changing = false): void {
+  if (password.length < PASSWORD_MIN) {
+    const key = changing ? "auth.newPasswordTooShort" : "auth.passwordTooShort";
+    throw new AppError("The password needs at least 6 characters.", key);
+  }
+  if (role === "admin" && [...password].length < 12) {
+    throw new AppError("Administrator passwords need at least 12 characters.", "auth.adminPasswordLength");
+  }
+  if (commonPasswords.has(password.normalize("NFKC").trim().toLowerCase()) || /^(.)\1+$/us.test(password)) {
+    throw new AppError("Choose a less common password.", "auth.passwordCommon");
+  }
+}
+
 export const enabledAdmins = (users: UserRecord[]): UserRecord[] =>
   users.filter((user) => user.role === "admin" && !user.disabled);
 

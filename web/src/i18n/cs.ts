@@ -43,6 +43,8 @@ export const cs: Catalog = {
   "auth.createAccount": "Založit účet",
   "auth.signIn": "Přihlásit se",
   "auth.usernameTooShort": "Uživatelské jméno musí mít aspoň 3 znaky.",
+  "auth.adminPasswordLength": "Heslo správce musí mít alespoň 12 znaků.",
+  "auth.passwordCommon": "Zvolte méně běžné heslo.",
   "auth.passwordTooShort": "Heslo musí mít aspoň 6 znaků.",
   "auth.passwordMismatch": "Hesla se neshodují.",
   "auth.newPasswordTooShort": "Nové heslo musí mít aspoň 6 znaků.",

@@ -39,6 +39,8 @@ export const de: Catalog = {
   "auth.createAccount": "Konto erstellen",
   "auth.signIn": "Anmelden",
   "auth.usernameTooShort": "Der Benutzername benötigt mindestens 3 Zeichen.",
+  "auth.adminPasswordLength": "Administratorkennwörter müssen mindestens 12 Zeichen lang sein.",
+  "auth.passwordCommon": "Wähle ein weniger verbreitetes Passwort.",
   "auth.passwordTooShort": "Das Passwort benötigt mindestens 6 Zeichen.",
   "auth.passwordMismatch": "Die Passwörter stimmen nicht überein.",
   "auth.newPasswordTooShort": "Das neue Passwort benötigt mindestens 6 Zeichen.",

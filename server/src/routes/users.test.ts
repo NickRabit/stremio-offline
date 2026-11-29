@@ -327,7 +327,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
     assert.equal(wire.includes(secret), false, `${secret} must not travel`);
   }
   // Every response goes through publicUser, not just the list.
-  const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "hunter2" } });
+  const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
   assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "switcher", "twoFactor", "unlock", "username"]);
 });
@@ -336,7 +336,7 @@ test("POST /api/users creates an account with the defaults of a new user", async
   const harness = await mount();
   t.after(harness.close);
 
-  const response = await api(harness.base, "/api/users", { method: "POST", body: { username: "Carol", password: "hunter2", role: "user" } });
+  const response = await api(harness.base, "/api/users", { method: "POST", body: { username: "Carol", password: "unique-test-password", role: "user" } });
   assert.equal(response.status, 201);
   const body = await response.json() as { id: string; username: string; role: string; permissions: unknown };
   assert.equal(body.username, "Carol", "the record keeps the spelling that was typed");
@@ -346,7 +346,7 @@ test("POST /api/users creates an account with the defaults of a new user", async
   assert.equal(record.id, body.id);
   assert.equal(record.passwordHash.startsWith("scrypt$"), true);
   assert.equal(record.secret.length, 64);
-  assert.equal(await verifyPassword("hunter2", record.passwordHash), true);
+  assert.equal(await verifyPassword("unique-test-password", record.passwordHash), true);
   // Empty but for the language, which is seeded from the administrator making the account:
   // nothing has been watched, queued or reordered yet.
   assert.deepEqual({ ...harness.store.userData(record.id), prefs: undefined }, { ...emptyUserData(), prefs: undefined });
@@ -359,7 +359,7 @@ test("POST /api/users creates a child with catalogue browsing", async (t) => {
 
   const response = await api(harness.base, "/api/users", {
     method: "POST",
-    body: { username: "kid", password: "hunter2", role: "user", child: true, catalogue: true },
+    body: { username: "kid", password: "unique-test-password", role: "user", child: true, catalogue: true },
   });
   assert.equal(response.status, 201);
   const body = await response.json() as { child: boolean; catalogue: boolean };
@@ -376,7 +376,7 @@ test("POST /api/users ignores catalogue browsing on a non-child account", async 
 
   const response = await api(harness.base, "/api/users", {
     method: "POST",
-    body: { username: "adult", password: "hunter2", role: "user", catalogue: true },
+    body: { username: "adult", password: "unique-test-password", role: "user", catalogue: true },
   });
   assert.equal(response.status, 201);
   const body = await response.json() as { child: boolean; catalogue: boolean };
@@ -389,7 +389,7 @@ test("POST /api/users ignores profile-switcher fields", async (t) => {
 
   const response = await api(harness.base, "/api/users", {
     method: "POST",
-    body: { username: "Carol", password: "hunter2", role: "admin", switcher: true, unlock: "none" },
+    body: { username: "Carol", password: "unique-test-password", role: "admin", switcher: true, unlock: "none" },
   });
   assert.equal(response.status, 201);
   const created = findUser(harness.store.users(), "Carol")!;
@@ -422,7 +422,7 @@ test("a new account starts in the language the administrator is using", async (t
   });
   t.after(harness.close);
 
-  const response = await api(harness.base, "/api/users", { method: "POST", body: { username: "bob", password: "hunter2" } });
+  const response = await api(harness.base, "/api/users", { method: "POST", body: { username: "bob", password: "unique-test-password" } });
   assert.equal(response.status, 201);
   const created = await response.json() as { id: string };
   // Left unseeded it would answer the built-in English default, and somebody on a Czech
@@ -439,7 +439,7 @@ test("an account creation in flight does not survive the administrator losing th
   // Hashing takes long enough for the gate's answer to go stale inside the request. Ada is
   // demoted while her creation is in the middle of it; without a second look at the write,
   // the request lands and mints an administrator on the authority of a role she no longer has.
-  const creating = api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "hunter2", role: "admin" } });
+  const creating = api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password", role: "admin" } });
   await new Promise((resolve) => setTimeout(resolve, 5));
   await harness.store.update((state) => {
     state.users = (state.users ?? []).map((user) => user.id === ADA ? { ...user, role: "user" as const } : user);
@@ -471,7 +471,7 @@ test("POST /api/users refuses a name that is taken, whatever its case", async (t
   const harness = await mount({ users: [admin, bob] });
   t.after(harness.close);
 
-  const response = await api(harness.base, "/api/users", { method: "POST", body: { username: "BOB", password: "hunter2" } });
+  const response = await api(harness.base, "/api/users", { method: "POST", body: { username: "BOB", password: "unique-test-password" } });
   assert.equal(response.status, 409);
   assert.equal(await keyOf(response), "err.usernameTaken");
   assert.equal(harness.store.users().length, 2);
@@ -568,7 +568,7 @@ test("an administrator cannot be marked as a child", async (t) => {
 
   const created = await api(harness.base, "/api/users", {
     method: "POST",
-    body: { username: "kid-admin", password: "hunter2", role: "admin", child: true },
+    body: { username: "kid-admin", password: "unique-test-password", role: "admin", child: true },
   });
   assert.equal(created.status, 400);
   assert.equal(await keyOf(created), "err.invalidRequest");
@@ -875,7 +875,7 @@ test("an administrator's password reset ends the sessions and leaves the queue r
   const owner = { userId: BOB, sid: "sid-bob", expiresAt: Date.now() + 60_000 };
   const open = harness.resources.add({ url: "http://alpha.test/film.mkv" }, owner, "media");
 
-  const response = await api(harness.base, `/api/users/${BOB}/password`, { method: "PATCH", body: { password: "novy-tajny" } });
+  const response = await api(harness.base, `/api/users/${BOB}/password`, { method: "PATCH", body: { password: "novy-tajny-klic" } });
   assert.equal(response.status, 200);
   assert.throws(() => harness.resources.get(open, "sid-bob", "media"), "what the account held open survived the reset");
   // A reset changes which credential opens the door and takes away no right. The account may
@@ -1092,11 +1092,11 @@ test("an ordinary account can be created and can sign in", async (t) => {
   const harness = await mount();
   t.after(harness.close);
 
-  const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "bob", password: "hunter2", role: "user" } });
+  const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "bob", password: "unique-test-password", role: "user" } });
   assert.equal(created.status, 201);
   const { id } = await created.json() as { id: string };
 
-  const login = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "bob", password: "hunter2", remember: false } });
+  const login = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "bob", password: "unique-test-password", remember: false } });
   assert.equal(login.status, 200);
   const cookie = parseCookies(login.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(sessionUserId(cookie), id, "the session is the new account's own");

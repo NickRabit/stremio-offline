@@ -39,6 +39,8 @@ export const ptBR: Catalog = {
   "auth.createAccount": "Criar conta",
   "auth.signIn": "Entrar",
   "auth.usernameTooShort": "O nome de usuário precisa de pelo menos 3 caracteres.",
+  "auth.adminPasswordLength": "A senha de administrador precisa ter pelo menos 12 caracteres.",
+  "auth.passwordCommon": "Escolha uma senha menos comum.",
   "auth.passwordTooShort": "A senha precisa de pelo menos 6 caracteres.",
   "auth.passwordMismatch": "As senhas não coincidem.",
   "auth.newPasswordTooShort": "A nova senha precisa de pelo menos 6 caracteres.",

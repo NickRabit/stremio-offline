@@ -270,7 +270,7 @@ test("the password gate comes first when an administrator owes both changes", as
   const login = await passwordSignIn(harness, "10.73.0.1");
   const changed = await api(harness.base, "/api/auth/password", {
     method: "PATCH", cookie: cookieOf(login),
-    body: { currentPassword: "current-secret", newPassword: "new-secret" },
+    body: { currentPassword: "current-secret", newPassword: "new-private-secret" },
   });
   assert.equal(changed.status, 200);
   const cookie = cookieOf(changed);

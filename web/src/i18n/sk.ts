@@ -39,6 +39,8 @@ export const sk: Catalog = {
   "auth.createAccount": "Vytvoriť účet",
   "auth.signIn": "Prihlásiť sa",
   "auth.usernameTooShort": "Používateľské meno potrebuje aspoň 3 znaky.",
+  "auth.adminPasswordLength": "Heslo správcu musí mať aspoň 12 znakov.",
+  "auth.passwordCommon": "Zvoľte menej bežné heslo.",
   "auth.passwordTooShort": "Heslo potrebuje aspoň 6 znakov.",
   "auth.passwordMismatch": "Heslá sa nezhodujú.",
   "auth.newPasswordTooShort": "Nové heslo potrebuje aspoň 6 znakov.",

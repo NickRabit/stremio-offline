@@ -47,6 +47,8 @@ export const en = {
   "auth.createAccount": "Create account",
   "auth.signIn": "Sign in",
   "auth.usernameTooShort": "The username needs at least 3 characters.",
+  "auth.adminPasswordLength": "Administrator passwords need at least 12 characters.",
+  "auth.passwordCommon": "Choose a less common password.",
   "auth.passwordTooShort": "The password needs at least 6 characters.",
   "auth.passwordMismatch": "The passwords do not match.",
   "auth.newPasswordTooShort": "The new password needs at least 6 characters.",

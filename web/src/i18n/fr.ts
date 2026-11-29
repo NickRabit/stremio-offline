@@ -39,6 +39,8 @@ export const fr: Catalog = {
   "auth.createAccount": "Créer un compte",
   "auth.signIn": "Se connecter",
   "auth.usernameTooShort": "Le nom d'utilisateur doit comporter au moins 3 caractères.",
+  "auth.adminPasswordLength": "Le mot de passe administrateur doit contenir au moins 12 caractères.",
+  "auth.passwordCommon": "Choisissez un mot de passe moins courant.",
   "auth.passwordTooShort": "Le mot de passe doit comporter au moins 6 caractères.",
   "auth.passwordMismatch": "Les mots de passe ne correspondent pas.",
   "auth.newPasswordTooShort": "Le nouveau mot de passe doit comporter au moins 6 caractères.",

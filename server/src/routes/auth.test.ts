@@ -222,12 +222,16 @@ test("POST /api/auth/setup refuses a short username and a short password", async
   const shortPassword = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "12345" } });
   assert.equal(shortPassword.status, 400);
   assert.equal(await keyOf(shortPassword), "auth.passwordTooShort");
+  for (const [password, key] of [["short-pass", "auth.adminPasswordLength"], ["Password1234", "auth.passwordCommon"]]) {
+    const response = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password } });
+    assert.equal(await keyOf(response), key);
+  }
 });
 
 test("POST /api/auth/setup refuses once an account exists", async (t) => {
   const harness = await mount();
   t.after(harness.close);
-  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "secret1", language: "cs" } });
+  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "test-setup-secret1", language: "cs" } });
   assert.equal(created.status, 201);
   assert.deepEqual(await created.json(), { username: "owner", role: "admin", language: "cs" });
   const [record] = harness.store.users();
@@ -242,7 +246,7 @@ test("POST /api/auth/setup refuses once an account exists", async (t) => {
   // The cookie the setup hands back is a session of the account it just made.
   const cookie = parseCookies(created.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(sessionUserId(cookie), record?.id);
-  const again = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "intruder", password: "secret2" } });
+  const again = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "intruder", password: "test-setup-secret2" } });
   assert.equal(await keyOf(again), "err.setupDone");
 });
 
@@ -254,8 +258,8 @@ test("two setups arriving together leave one account, not two administrators", a
   // so a check made before that await is a check both requests pass. Sent together, without
   // waiting for the first to answer, is exactly the shape that used to produce two.
   const [first, second] = await Promise.all([
-    api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "secret1" } }),
-    api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "intruder", password: "secret2" } }),
+    api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "test-setup-secret1" } }),
+    api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "intruder", password: "test-setup-secret2" } }),
   ]);
   const [won, lost] = first.status === 201 ? [first, second] : [second, first];
   assert.equal(won.status, 201, `neither request won, got ${first.status} and ${second.status}`);
@@ -292,7 +296,7 @@ test("a rename through the password form cannot take a name another account answ
   // accounts called alice would hand the first match to both and leave the second unreachable.
   for (const username of ["alice", "ALICE"]) {
     const taken = await api(harness.base, "/api/auth/password", {
-      method: "PATCH", cookie, body: { username, currentPassword: "current-secret", newPassword: "nove-heslo" },
+      method: "PATCH", cookie, body: { username, currentPassword: "current-secret", newPassword: "nove-dlouhe-heslo" },
     });
     assert.equal(taken.status, 409, username);
     assert.equal(await keyOf(taken), "err.usernameTaken");
@@ -302,7 +306,7 @@ test("a rename through the password form cannot take a name another account answ
     "the password changed although the rename beside it was refused");
 
   const short = await api(harness.base, "/api/auth/password", {
-    method: "PATCH", cookie, body: { username: "ab", currentPassword: "current-secret", newPassword: "nove-heslo" },
+    method: "PATCH", cookie, body: { username: "ab", currentPassword: "current-secret", newPassword: "nove-dlouhe-heslo" },
   });
   assert.equal(short.status, 400);
   assert.equal(await keyOf(short), "auth.usernameTooShort");
@@ -346,7 +350,7 @@ test("setup claims the history an install had before it was sent back to the set
   });
   t.after(harness.close);
 
-  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "secret1", language: "cs" } });
+  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "test-setup-secret1", language: "cs" } });
   assert.equal(created.status, 201);
   const [record] = harness.store.users();
 
@@ -640,13 +644,13 @@ test("PATCH /api/auth/password rotates the caller's secret and leaves another ac
   const token = createSession("old-secret", owner.id, Date.now() + 60_000, "sid-password");
   const response = await api(harness.base, "/api/auth/password", {
     method: "PATCH", cookie: `${SESSION_COOKIE}=${token}`,
-    body: { currentPassword: "current-secret", newPassword: "nove-heslo" },
+    body: { currentPassword: "current-secret", newPassword: "nove-dlouhe-heslo" },
   });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { username: "owner", role: "admin", mustChangePassword: false, twoFactor: false, twoFactorSetupRequired: false });
   const changed = findUserById(harness.store.users(), owner.id);
   assert.ok(changed && changed.secret !== "old-secret", "every token issued before the change stops working");
-  assert.ok(await verifyPassword("nove-heslo", changed.passwordHash));
+  assert.ok(await verifyPassword("nove-dlouhe-heslo", changed.passwordHash));
   // The device that made the change is given a session of the new secret straight away.
   const issued = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
   assert.equal(readSession(changed.secret, issued)?.userId, owner.id);
@@ -680,7 +684,7 @@ test("POST /api/auth/setup still works from the computer itself while the app is
   t.after(() => { if (previous === undefined) delete process.env.HOST_CHECK; else process.env.HOST_CHECK = previous; });
   const harness = await mount();
   t.after(harness.close);
-  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "secret1" } });
+  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "test-setup-secret1" } });
   assert.equal(created.status, 201, "the harness connects over loopback");
 });
 
@@ -863,19 +867,19 @@ test("changing the password with a factor requires a current code or recovery co
   const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
   const noCode = await api(harness.base, "/api/auth/password", {
     method: "PATCH", cookie: enabled.cookie,
-    body: { currentPassword: "current-secret", newPassword: "new-secret" },
+    body: { currentPassword: "current-secret", newPassword: "new-private-secret" },
   });
   assert.equal(noCode.status, 400);
   assert.equal(await keyOf(noCode), "err.codeRequired");
   const wrong = await api(harness.base, "/api/auth/password", {
     method: "PATCH", cookie: enabled.cookie,
-    body: { currentPassword: "current-secret", newPassword: "new-secret", code: wrongCodeFor(enabled.secret, step) },
+    body: { currentPassword: "current-secret", newPassword: "new-private-secret", code: wrongCodeFor(enabled.secret, step) },
   });
   assert.equal(wrong.status, 400);
   assert.equal(await keyOf(wrong), "err.badCode");
   const changed = await api(harness.base, "/api/auth/password", {
     method: "PATCH", cookie: enabled.cookie,
-    body: { currentPassword: "current-secret", newPassword: "new-secret", code: nextCode(enabled.secret, step) },
+    body: { currentPassword: "current-secret", newPassword: "new-private-secret", code: nextCode(enabled.secret, step) },
   });
   assert.equal(changed.status, 200);
 });
