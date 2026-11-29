@@ -48,6 +48,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Proposed | Two-factor sign-in | Codes from an authenticator app (TOTP) at sign-in, required for administrators and optional for everyone else, with one-time recovery codes. Matters most for an instance reachable from outside the home. Raised by the owner on 2026-11-29. See [Two-factor sign-in](#two-factor-sign-in). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
@@ -656,6 +657,30 @@ Also noticed and declined: Stremio's Live TV page with a programme guide
 player) and Nuvio's ClearKey-protected streams on webOS (no such sources
 here).
 
+### Two-factor sign-in
+
+The owner's idea of 2026-11-29; Plex and Emby Connect offer it, Jellyfin only
+through a plugin. A sign-in with a password asks for a six-digit code from an
+authenticator app (TOTP, RFC 6238):
+
+- An account turns it on in **Settings → Account** by scanning a QR code and
+  confirming one code; it gets ten one-time recovery codes, shown once.
+  Administrators can be required to have it; ordinary accounts choose.
+- The secret is stored per account, never exported in a configuration backup
+  in plain form, and never written to a log. A code is accepted once within its
+  window, and failed codes count towards the existing sign-in attempt limit.
+- Sessions already issued, profile switching by PIN and the television's
+  sign-in by code stay as they are: the TV is approved from an account that has
+  already passed the second factor. Changing the password or turning the factor
+  off asks for a current code.
+- Recovery is the hard part to design: a lost phone must not lock the only
+  administrator out for good. A recovery code is the first route. The last one
+  reuses the existing
+  [`ADMIN_PASSWORD_RESET`](configuration.md#account-fallback) path: the
+  boot that sets the new password for `ADMIN_USERNAME` also clears that
+  account's second factor and logs that it did, with the same once-only
+  guard against a variable left behind.
+
 ### Considered and declined
 
 - Live TV and a programme guide (Stremio, Plex, Emby): a different product.
@@ -674,7 +699,7 @@ implements it too. Elsewhere a cheaper implementer with a clear task is enough.
 | Risk | Items | Why |
 | --- | --- | --- |
 | Strongest model throughout | Library bulk rename, guided library split, the system audit and refactoring, send to the television and watch together | Moving files on the NAS together with metadata, favourites and progress must survive a crash and never delete on uncertainty; real-time sync spans three clients. |
-| Strongest model for design and review | Trakt and Simkl, NFO files, the remote bitrate cap, notifications, automatic subtitle sync | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse. |
+| Strongest model for design and review | Trakt and Simkl, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor that must never lock the only administrator out. |
 | Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource |  Contained client or read-only server work with existing patterns to follow. |
 
 ## Engineering health
