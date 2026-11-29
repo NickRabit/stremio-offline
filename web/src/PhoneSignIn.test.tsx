@@ -179,14 +179,30 @@ describe("PhoneSignIn", () => {
     expect(onSession).toHaveBeenCalledWith({ username: "other", role: "admin" });
   });
 
-  it("an answer for a different account than /auth/me reports does not enter", async () => {
+  it("when a newer sign-in holds the browser, it enters as that one and revokes its own session", async () => {
     answer("/api/auth/pair/start", () => json(started, 201));
     answer("/api/auth/pair/poll", () => json({ status: "approved", username: "owner", role: "user", language: "en" }));
     answer("/api/auth/me", () => json({ username: "someone-else", role: "user" }));
+    answer("/api/auth/pair/cancel", () => empty());
     const { onSession } = await mount();
     await advance(5_000);
-    expect(onSession).not.toHaveBeenCalled();
-    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll", "/api/auth/me", "/api/auth/pair/cancel"]);
+    expect(onSession).toHaveBeenCalledWith({ username: "someone-else", role: "user" });
+  });
+
+  it("a cancel that fails is tried again until the server confirms it", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/cancel",
+      () => json({ error: "disk full", messageKey: "err.internal" }, 500),
+      () => { throw new TypeError("Failed to fetch"); },
+      () => empty());
+    const { onCancel } = await mount();
+    await click("Cancel");
+    expect(onCancel).not.toHaveBeenCalled();
+    await advance(1_000);
+    await advance(2_000);
+    expect(paths().filter((path) => path === "/api/auth/pair/cancel")).toHaveLength(3);
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("leaving the screen cancels a waiting request", async () => {

@@ -6,6 +6,7 @@ import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
 import { PhoneSignIn } from "./PhoneSignIn";
+import { withSignInLock } from "./sign-in-lock";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
@@ -61,7 +62,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
     setError("");
     setBusy(true);
     try {
-      await finish(await api.loginCode({ challenge, ...factorBody(recovery, factor) }));
+      await finish(await withSignInLock(() => api.loginCode({ challenge, ...factorBody(recovery, factor) })));
     } catch (value) {
       if (value instanceof ApiError && value.messageKey === "err.challengeExpired") {
         setChallenge("");
@@ -83,10 +84,10 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
         if (username.trim().length < 3) throw new Error(t("auth.usernameTooShort"));
         if (password.length < 6) throw new Error(t("auth.passwordTooShort"));
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
-        onSession(await api.setup(username.trim(), password, locale));
+        onSession(await withSignInLock(() => api.setup(username.trim(), password, locale)));
       } else {
         try {
-          await finish(await api.login(username.trim(), password, remember));
+          await finish(await withSignInLock(() => api.login(username.trim(), password, remember)));
         } catch (value) {
           if (value instanceof ApiError && value.messageKey === "err.secondFactorRequired" && typeof value.body?.challenge === "string") {
             setChallenge(value.body.challenge);

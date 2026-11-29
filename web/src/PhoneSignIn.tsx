@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
 import { api, ApiError, describeError } from "./api";
 import { useI18n } from "./i18n";
+import { withSignInLock } from "./sign-in-lock";
 import type { PairingStart, Session } from "./types";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -51,6 +52,21 @@ type Phase = "starting" | "waiting" | "signingIn" | "expired" | "denied" | "fail
  *  in this component; the QR carries the approval link and the short code. Every request it
  *  gives up on -- cancelled, expired, replaced or left behind -- is cancelled on the server,
  *  which also revokes a session an answer still in flight had already issued. */
+const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+/** A cancel that revokes an issued session must not be lost to one failed request. */
+async function cancelFirmly(pollToken: string): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await api.cancelPairing(pollToken);
+      return;
+    } catch (value) {
+      if (value instanceof ApiError && value.status === 400) return;
+      if (attempt < 3) await pause(attempt * 1000);
+    }
+  }
+}
+
 export function PhoneSignIn({ onSession, onCancel }: {
   onSession: (session: Session) => void;
   onCancel: () => void;
@@ -82,28 +98,36 @@ export function PhoneSignIn({ onSession, onCancel }: {
     const pending = token.current;
     token.current = null;
     await inFlight.current?.catch(() => undefined);
-    if (pending) await api.cancelPairing(pending).catch(() => undefined);
+    if (pending) await cancelFirmly(pending);
   };
 
-  const enter = async (current: number, username?: string) => {
-    setPhase("signingIn");
-    const me = await api.me().catch(() => null);
+  /** Enters as the session the browser holds now. When that is not the account that approved,
+   *  a newer sign-in in another tab won: the session this request issued is revoked unused. */
+  const enter = async (current: number, me: Awaited<ReturnType<typeof api.me>> | null, username?: string) => {
     if (current !== generation.current) return;
-    if (!me || "setup" in me || (username !== undefined && me.username !== username)) {
+    if (!me || "setup" in me) {
       setPhase("failed");
       setError(t("err.pairInvalid"));
       return;
     }
+    const pending = token.current;
     // The session is this browser's now: leaving the screen must not cancel it.
     token.current = null;
     stop();
+    if (pending && username !== undefined && me.username !== username) await cancelFirmly(pending);
     onSession(me);
   };
 
   const poll = async (current: number) => {
     const pollToken = token.current;
     if (!pollToken || current !== generation.current) return;
-    const request = api.pollPairing(pollToken);
+    // Under the sign-in lock, and /auth/me with it, so no other tab's sign-in lands in between.
+    const request = withSignInLock(async () => {
+      const answer = await api.pollPairing(pollToken);
+      if (answer.status === "pending" || current !== generation.current) return { answer, me: null };
+      setPhase("signingIn");
+      return { answer, me: await api.me().catch(() => null) };
+    });
     inFlight.current = request;
     let result: Awaited<typeof request>;
     try {
@@ -113,7 +137,8 @@ export function PhoneSignIn({ onSession, onCancel }: {
       if (value instanceof ApiError && value.messageKey === "err.pairAlreadySignedIn") {
         // A password sign-in in another tab won: carry on as that session.
         token.current = null;
-        await enter(current);
+        setPhase("signingIn");
+        await enter(current, await api.me().catch(() => null));
         return;
       }
       if (value instanceof ApiError && (value.status === 410 || value.status === 400)) {
@@ -136,8 +161,8 @@ export function PhoneSignIn({ onSession, onCancel }: {
       if (inFlight.current === request) inFlight.current = null;
     }
     if (current !== generation.current) return;
-    if (result.status === "pending") schedule(current);
-    else await enter(current, result.username);
+    if (result.answer.status === "pending") schedule(current);
+    else await enter(current, result.me, result.answer.username);
   };
 
   const schedule = (current: number, seconds?: number) => {

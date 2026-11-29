@@ -510,3 +510,55 @@ test("start offers a configured public address and never a loopback one", async 
     assert.equal(parsePublicUrl(refused), undefined, String(refused));
   }
 });
+
+test("a retried poll that already carries this pairing's own session replays it instead of revoking it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken, signedOut: true } });
+  assert.equal(delivered.status, 200);
+  const cookie = delivered.headers.get("set-cookie") ?? "";
+  const token = parseCookies(cookie)[SESSION_COOKIE]!;
+  const sid = readSession(harness.user.secret, token)!.sid;
+
+  // The body was lost but the cookie landed: the retry sends it.
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const retried = await api(harness, "/api/auth/pair/poll", {
+    cookie: `${SESSION_COOKIE}=${token}`,
+    body: { pollToken: started.pollToken, signedOut: true },
+  });
+  assert.equal(retried.status, 200);
+  assert.equal(retried.headers.get("set-cookie"), cookie);
+  assert.equal(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid], undefined);
+
+  // Another session of the same account is still another sign-in.
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const other = await api(harness, "/api/auth/pair/poll", { cookie: harness.cookie, body: { pollToken: started.pollToken, signedOut: true } });
+  assert.equal(other.status, 409);
+  assert.ok(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid]);
+});
+
+test("a revocation that fails to store can be retried with the same token", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  const sid = readSession(harness.user.secret, parseCookies(delivered.headers.get("set-cookie") ?? "")[SESSION_COOKIE]!)!.sid;
+
+  const update = harness.store.update.bind(harness.store);
+  harness.store.update = async () => { throw new Error("disk full"); };
+  const failed = await api(harness, "/api/auth/pair/cancel", { body: { pollToken: started.pollToken } });
+  assert.notEqual(failed.status, 204);
+  assert.equal(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid], undefined);
+  // The request already answers nothing while the revocation is pending.
+  harness.now.value += PAIRING_INTERVAL_MS;
+  assert.equal((await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } })).status, 410);
+
+  harness.store.update = update;
+  assert.equal((await api(harness, "/api/auth/pair/cancel", { body: { pollToken: started.pollToken } })).status, 204);
+  assert.ok(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid]);
+});

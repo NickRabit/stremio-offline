@@ -70,13 +70,18 @@ export function registerPairingRoutes(
     res.status(201).json(publicUrl ? { ...started, publicUrl } : started);
   });
 
-  const revoke = async (issued: { userId: string; sid: string; expiresAt: number } | undefined) => {
-    if (!issued) return;
-    await ctx.store.update((state) => {
-      state.users = (state.users ?? []).map((user) => user.id === issued.userId
-        ? { ...user, revoked: { ...pruneRevoked(user.revoked), [issued.sid]: issued.expiresAt } }
-        : user);
-    });
+  /** Stores the revocation first and forgets the record only once that write landed. */
+  const cancel = async (pollToken: unknown) => {
+    const cancelled = registry.cancel(pollToken);
+    const issued = cancelled.revoke;
+    if (issued) {
+      await ctx.store.update((state) => {
+        state.users = (state.users ?? []).map((user) => user.id === issued.userId
+          ? { ...user, revoked: { ...pruneRevoked(user.revoked), [issued.sid]: issued.expiresAt } }
+          : user);
+      });
+    }
+    cancelled.forget();
   };
 
   app.post("/api/auth/pair/poll", privateResponse, pollLimit, async (req, res, next) => {
@@ -84,8 +89,9 @@ export function registerPairingRoutes(
       assertUnrestricted();
       // A browser that asks for this signs in only while it is still signed out: a password
       // sign-in in another tab must not be replaced by a phone approval that arrives later.
-      if (req.body?.signedOut === true && ctx.currentSession(req)) {
-        await revoke(registry.cancel(req.body?.pollToken));
+      const session = req.body?.signedOut === true ? ctx.currentSession(req) : undefined;
+      if (session && !registry.issuedTo(req.body?.pollToken, session.sid)) {
+        await cancel(req.body?.pollToken);
         throw new AppError("This browser is already signed in.", "err.pairAlreadySignedIn", 409);
       }
       const result = registry.poll(req.body?.pollToken, ctx.store.users(), (id) => ctx.store.prefs(id).uiLanguage);
@@ -107,7 +113,7 @@ export function registerPairingRoutes(
 
   app.post("/api/auth/pair/cancel", privateResponse, pollLimit, async (req, res, next) => {
     try {
-      await revoke(registry.cancel(req.body?.pollToken));
+      await cancel(req.body?.pollToken);
       res.status(204).end();
     } catch (error) {
       next(error);

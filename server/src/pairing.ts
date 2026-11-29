@@ -12,7 +12,7 @@ const POLL_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const NONCE = /^[A-Za-z0-9_-]{43}$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-type PairingState = "pending" | "approved" | "denied" | "delivered";
+type PairingState = "pending" | "approved" | "denied" | "delivered" | "cancelled";
 
 interface Authority {
   userId: string;
@@ -179,7 +179,7 @@ export class PairingRegistry {
     record.lastPollAt = now;
 
     if (record.state === "pending") return { status: "pending" };
-    if (record.state === "denied") throw invalid();
+    if (record.state === "denied" || record.state === "cancelled") throw invalid();
 
     const approval = record.approval;
     if (!approval) {
@@ -240,21 +240,33 @@ export class PairingRegistry {
     };
   }
 
-  /** Ends a request its own browser gave up on. A session it already issued is handed back
-   *  for revocation, so an answer that arrives after the abandonment signs nobody in. */
-  cancel(pollToken: unknown): { userId: string; sid: string; expiresAt: number } | undefined {
+  /** Ends a request its own browser gave up on. The record stops answering at once but is kept
+   *  until `forget` -- after the caller has stored the revocation of a session it already issued
+   *  -- so a failed write can be retried with the same token instead of finding nothing. */
+  cancel(pollToken: unknown): { revoke?: { userId: string; sid: string; expiresAt: number }; forget: () => void } {
     if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) throw invalid(400);
     const record = this.byPoll.get(digest(pollToken));
-    if (!record || !sameDigest(record.pollDigest, digest(pollToken))) return undefined;
-    this.remove(record);
+    if (!record || !sameDigest(record.pollDigest, digest(pollToken))) return { forget: () => undefined };
+    record.state = "cancelled";
     const issued = record.issued;
-    return issued && record.approval ? { userId: record.approval.userId, sid: issued.sid, expiresAt: issued.expiresAt } : undefined;
+    return {
+      ...(issued && record.approval ? { revoke: { userId: record.approval.userId, sid: issued.sid, expiresAt: issued.expiresAt } } : {}),
+      forget: () => { if (this.byPoll.get(record.pollDigest) === record) this.remove(record); },
+    };
+  }
+
+  /** Whether `sid` is the session this request itself delivered: a retried poll that already
+   *  carries it is the same browser finishing, not another sign-in. */
+  issuedTo(pollToken: unknown, sid: string): boolean {
+    if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) return false;
+    const record = this.byPoll.get(digest(pollToken));
+    return Boolean(record && sameDigest(record.pollDigest, digest(pollToken)) && record.state === "delivered" && record.issued?.sid === sid);
   }
 
   inspect(codeValue: unknown, session: SessionInfo, users: readonly UserRecord[]): PairingInspection {
     const code = this.lookupCode(codeValue);
     if (code.state !== "pending") {
-      if (code.state === "denied") throw invalid();
+      if (code.state === "denied" || code.state === "cancelled") throw invalid();
       throw changed();
     }
     const now = this.now();

@@ -98,6 +98,33 @@ const prefixProxy = async (prefix: string) => {
   };
 };
 
+/** Holds the page's next approved poll: the server answers it, and the page sees the answer --
+ *  cookie included -- only once the test releases it. The answer is fetched through a request
+ *  context of its own, because `route.fetch` would store its cookie in the page's context at once. */
+const holdApprovedPoll = async (page: Page, playwright: { request: { newContext: (options: object) => Promise<APIRequestContext> } }) => {
+  let armed = false;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let answered!: (cookie: string) => void;
+  const answer = new Promise<string>((resolve) => { answered = resolve; });
+  const direct = await playwright.request.newContext({ baseURL: appUrl, storageState: signedOut });
+  await page.route("**/api/auth/pair/poll", async (route) => {
+    if (!armed) return route.continue();
+    const { cookie: _cookie, ...headers } = route.request().headers();
+    const response = await direct.post("/api/auth/pair/poll", { headers, data: route.request().postData() ?? "" });
+    answered(response.headers()["set-cookie"] ?? "");
+    await released;
+    await route.fulfill({ response });
+  });
+  return {
+    arm: () => { armed = true; },
+    /** The cookie the held answer carries, once the server has answered. */
+    answer,
+    release,
+    dispose: () => direct.dispose(),
+  };
+};
+
 const signIn = async (page: Page, account: Account) => {
   const form = page.locator("form.login-card");
   await form.locator('input[autocomplete="username"]').fill(account.username);
@@ -215,7 +242,7 @@ const openPairDialog = async (page: Page) => {
   await page.getByRole("button", { name: /^(Pair a device|Spárovat zařízení)$/ }).click();
 };
 
-test("a cancel while an approval is in flight leaves no session, and the next sign-in is the one that counts", async ({ browser, request }) => {
+test("a cancel while an approval is in flight leaves no session, and the next sign-in is the one that counts", async ({ browser, request, playwright }) => {
   test.setTimeout(90_000);
   const second = await createAccount(request, "phone-race");
   const requester = await browser.newContext({ storageState: signedOut });
@@ -224,37 +251,22 @@ test("a cancel while an approval is in flight leaves no session, and the next si
     const page = await requester.newPage();
 
     // Hold the browser's poll: the server answers it, the page does not see the answer until released.
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => { release = resolve; });
-    let heldResponse: Awaited<ReturnType<Route["fetch"]>> | undefined;
-    let polled!: () => void;
-    const pollSeen = new Promise<void>((resolve) => { polled = resolve; });
-    let approved = false;
-    await page.route("**/api/auth/pair/poll", async (route) => {
-      if (!approved) return route.continue();
-      const response = await route.fetch();
-      heldResponse = response;
-      polled();
-      await released;
-      await route.fulfill({ response });
-    });
-
+    const held = await holdApprovedPoll(page, playwright);
     await page.goto("/");
     const { panel, code } = await startPhoneSignIn(page);
     const headers = { "x-pairing-intent": "approve" };
     const preview = await phone.request.post("/api/auth/pair/inspect", { data: { code }, headers });
     expect(preview.ok()).toBe(true);
     const { nonce } = await preview.json() as { nonce: string };
-    approved = true;
+    held.arm();
     expect((await phone.request.post("/api/auth/pair/approve", { data: { code, nonce }, headers })).status()).toBe(204);
 
-    await pollSeen;
-    const lateCookie = heldResponse!.headers()["set-cookie"] ?? "";
+    const lateCookie = await held.answer;
     expect(lateCookie).toContain(`${SESSION}=`);
     const lateToken = /stremio_offline_session=([^;]+)/.exec(lateCookie)![1]!;
 
     await panel.locator("button:not(.primary)").click();
-    release();
+    held.release();
     await expect(page.locator("form.login-card input[autocomplete='username']")).toBeVisible();
 
     // The session the abandoned answer carried is revoked on the server.
@@ -267,6 +279,7 @@ test("a cancel while an approval is in flight leaves no session, and the next si
     await expect(page.locator("aside.sidebar nav")).toBeVisible();
     expect(await whoAmI(page)).toMatchObject({ status: 200, body: { username: second.username } });
     expect(await sessionCookie(requester)).not.toBe(lateToken);
+    await held.dispose();
   } finally {
     await requester.close().catch(() => undefined);
     await request.delete(`/api/users/${second.id}`).catch(() => undefined);
@@ -297,6 +310,48 @@ test("a password sign-in in another tab is not replaced by a phone approval that
     await expect(waiting.locator("aside.sidebar nav")).toBeVisible({ timeout: 15_000 });
     expect(await whoAmI(waiting)).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
     expect(await sessionCookie(requester)).toBe(passwordCookie);
+  } finally {
+    await requester.close().catch(() => undefined);
+    await request.delete(`/api/users/${passwordAccount.id}`).catch(() => undefined);
+  }
+});
+
+test("an approval already on its way cannot overwrite a password sign-in another tab sends meanwhile", async ({ browser, request, playwright }) => {
+  test.setTimeout(90_000);
+  const passwordAccount = await createAccount(request, "phone-held");
+  const requester = await browser.newContext({ storageState: signedOut });
+  try {
+    const waiting = await requester.newPage();
+    const held = await holdApprovedPoll(waiting, playwright);
+    await waiting.goto("/");
+    const { code } = await startPhoneSignIn(waiting);
+    const headers = { "x-pairing-intent": "approve" };
+    const { nonce } = await (await request.post("/api/auth/pair/inspect", { data: { code }, headers })).json() as { nonce: string };
+    held.arm();
+    expect((await request.post("/api/auth/pair/approve", { data: { code, nonce }, headers })).status()).toBe(204);
+    const lateCookie = await held.answer;
+    expect(lateCookie).toContain(`${SESSION}=`);
+    const lateToken = /stremio_offline_session=([^;]+)/.exec(lateCookie)![1]!;
+
+    // The approval is answered on the server but not yet in the browser. Another tab signs in.
+    const other = await requester.newPage();
+    await other.goto("/");
+    const loginAnswered = other.waitForResponse("**/api/auth/login");
+    await signIn(other, passwordAccount);
+    // Either that sign-in waits behind the poll for the shared lock, or it has already landed.
+    const queued = expect.poll(() => other.evaluate(async () =>
+      (await navigator.locks.query()).pending?.filter((lock) => lock.name === "stremio-offline-sign-in").length ?? 0)).toBeGreaterThan(0);
+    await Promise.race([queued, loginAnswered]);
+    held.release();
+    await loginAnswered;
+
+    await expect(other.locator("aside.sidebar nav")).toBeVisible();
+    await expect(waiting.locator("aside.sidebar nav")).toBeVisible({ timeout: 15_000 });
+    expect(await whoAmI(other)).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
+    expect(await whoAmI(waiting)).toMatchObject({ status: 200, body: { username: passwordAccount.username } });
+    // The later sign-in is the browser's session, whatever order the answers arrived in.
+    expect(await sessionCookie(requester)).not.toBe(lateToken);
+    await held.dispose();
   } finally {
     await requester.close().catch(() => undefined);
     await request.delete(`/api/users/${passwordAccount.id}`).catch(() => undefined);
