@@ -19,6 +19,7 @@ import {
   lanAddresses,
   localBackendEnv,
   localHostNames,
+  readAccountRecoveryMessage,
   readActivityMessage,
   readReadyMessage,
   readRememberedPort,
@@ -872,6 +873,64 @@ test("an activity report is the two flags, and only a boolean streaming flag is 
   assert.deepEqual(readActivityMessage({ type: "activity", streaming: true, downloading: "yes" }), { streaming: true, downloading: false });
   const rejected: unknown[] = [null, "activity", {}, { type: "activity" }, { type: "activity", streaming: "yes" }, { type: "ready", port: 8091, address: LOCAL_HOST }];
   for (const message of rejected) assert.equal(readActivityMessage(message), null, JSON.stringify(message));
+});
+
+test("an account recovery report carries one of the three outcomes and an optional valid username", () => {
+  assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "recovered", username: "owner" }),
+    { outcome: "recovered", username: "owner" });
+  assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "unknown-account" }),
+    { outcome: "unknown-account", username: null });
+  assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "recovery-failed" }),
+    { outcome: "recovery-failed", username: null });
+  const rejected: unknown[] = [
+    null,
+    "account-recovery",
+    {},
+    { type: "account-recovery" },
+    { type: "account-recovery", outcome: "reset" },
+    { type: "account-recovery", outcome: "recovered", username: "" },
+    { type: "account-recovery", outcome: "recovered", username: "x".repeat(201) },
+    { type: "account-recovery", outcome: "recovered", username: 42 },
+    { type: "activity", outcome: "recovered", username: "owner" },
+  ];
+  for (const message of rejected) assert.equal(readAccountRecoveryMessage(message), null, JSON.stringify(message));
+});
+
+test("account recovery reports are forwarded before the child becomes ready", async (t) => {
+  const dir = await tempDir(t);
+  const seen: unknown[] = [];
+  const harness = makeBackend(dir, { onAccountRecovery: (result) => seen.push(result) });
+  const started = start(harness);
+  const fork = await harness.nextChild();
+  fork.child.emit("message", { type: "account-recovery", outcome: "recovered", username: "owner" });
+  fork.child.emit("message", { type: "account-recovery", outcome: "recovered", username: "" });
+  fork.child.emit("message", READY);
+  await started;
+  assert.deepEqual(seen, [{ outcome: "recovered", username: "owner" }]);
+  await harness.backend.stop();
+});
+
+test("a one-shot environment reaches one launch and no later one", async (t) => {
+  const dir = await tempDir(t);
+  const harness = makeBackend(dir);
+  harness.backend.setOneShotEnv({ ADMIN_USERNAME: "owner", ADMIN_PASSWORD_RESET: "new-password", DESKTOP_ACCOUNT_RECOVERY: "1" });
+  const first = start(harness);
+  const firstFork = await harness.nextChild();
+  assert.equal(firstFork.options.env.ADMIN_USERNAME, "owner");
+  assert.equal(firstFork.options.env.ADMIN_PASSWORD_RESET, "new-password");
+  assert.equal(firstFork.options.env.DESKTOP_ACCOUNT_RECOVERY, "1");
+  firstFork.child.emit("message", READY);
+  await first;
+  await harness.backend.stop();
+
+  const second = start(harness);
+  const secondFork = await harness.nextChild();
+  assert.equal("ADMIN_USERNAME" in secondFork.options.env, false);
+  assert.equal("ADMIN_PASSWORD_RESET" in secondFork.options.env, false);
+  assert.equal("DESKTOP_ACCOUNT_RECOVERY" in secondFork.options.env, false);
+  secondFork.child.emit("message", READY);
+  await second;
+  await harness.backend.stop();
 });
 
 test("activity reports are forwarded and malformed ones are ignored", async (t) => {

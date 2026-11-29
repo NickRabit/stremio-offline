@@ -18,11 +18,12 @@ const build = (over: Partial<TrayInput> = {}) => {
   const actions: TrayActions = {
     open: () => { calls.push({ action: "open", target: null }); },
     openSettings: () => { calls.push({ action: "openSettings", target: null }); },
+    recoverAccount: () => { calls.push({ action: "recoverAccount", target: null }); },
     connect: (target) => { calls.push({ action: "connect", target }); },
     quit: () => { calls.push({ action: "quit", target: null }); },
   };
   const template = buildTrayTemplate({
-    strings: catalogue("en", "win32"), profiles, current: null, connected: false, platform: "win32", actions, ...over,
+    strings: catalogue("en", "win32"), profiles, current: null, connected: false, platform: "win32", localAvailable: true, actions, ...over,
   });
   return { template, calls };
 };
@@ -31,9 +32,9 @@ test("the tray menu keeps the order: Open, the servers, Settings and Quit", () =
   const strings = catalogue("en", "win32");
   const { template } = build();
   assert.deepEqual(template.map((item) => item.label ?? item.type ?? "?").filter((label) => label !== "separator"),
-    [strings["tray.open"], strings["window.thisPC"], "Living room", "NAS", strings["tray.settings"], strings["tray.quit"]]);
+    [strings["tray.open"], strings["window.thisPC"], "Living room", "NAS", strings["tray.settings"], strings["menu.recoverAccount"], strings["tray.quit"]]);
   assert.deepEqual(template.map((item) => item.type ?? "normal"),
-    ["normal", "separator", "checkbox", "checkbox", "checkbox", "separator", "normal", "separator", "normal"]);
+    ["normal", "separator", "checkbox", "checkbox", "checkbox", "separator", "normal", "normal", "separator", "normal"]);
 });
 
 test("the tray says PC on Windows, computer on Linux and Mac on macOS", () => {
@@ -61,6 +62,7 @@ test("every entry reaches its own action, and the pickers hand over the target",
     { action: "connect", target: { kind: "profile", id: "one" } },
     { action: "connect", target: { kind: "profile", id: "two" } },
     { action: "openSettings", target: null },
+    { action: "recoverAccount", target: null },
     { action: "quit", target: null },
   ]);
 });

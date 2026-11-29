@@ -41,6 +41,7 @@ const makeBridge = (view: ShellView, state: ShellState) => {
     probe: vi.fn(async () => ({ ok: false as const, reason: "unreachable" as const })),
     setLocalSettings: vi.fn(async () => ({ ok: true, restartNeeded: true })),
     restartLocal: vi.fn(async () => ({ ok: true })),
+    recoverAccount: vi.fn<ShellBridge["recoverAccount"]>(async (input) => ({ outcome: "recovered", username: input.username.trim() })),
     setLocale: vi.fn(async () => undefined),
     setAppPrefs: vi.fn(async () => ({ ok: true })),
     openUpdate: vi.fn(),
@@ -259,6 +260,59 @@ it("reset keeps the films unless asked, and forgets servers only when ticked", a
   await click(servers!);
   await click(button("Reset this Mac…"));
   expect(bridge.resetLocal).toHaveBeenLastCalledWith({ deleteDownloads: true, forgetServers: true });
+});
+
+it("account recovery checks the repeated password and length before calling the shell", async () => {
+  const bridge = makeBridge("settings", baseState());
+  await render(bridge);
+  const section = host.querySelector<HTMLElement>("#recover")!;
+  const [username, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
+  await type(username!, "owner");
+  await type(password!, "abcdef");
+  await type(repeat!, "abcdeg");
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("The passwords do not match.");
+  expect(bridge.recoverAccount).not.toHaveBeenCalled();
+
+  await type(password!, "short");
+  await type(repeat!, "short");
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("The password needs at least 6 characters.");
+  expect(bridge.recoverAccount).not.toHaveBeenCalled();
+});
+
+it("account recovery trims the account name and shows every outcome", async () => {
+  const bridge = makeBridge("settings", baseState());
+  await render(bridge);
+  const section = host.querySelector<HTMLElement>("#recover")!;
+  const [username, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
+  await type(username!, "  owner  ");
+  await type(password!, "new-password");
+  await type(repeat!, "new-password");
+  await click(button("Recover the account"));
+  expect(bridge.recoverAccount).toHaveBeenLastCalledWith({ username: "owner", password: "new-password" });
+  expect(host.textContent).toContain("The account owner has a new password");
+  expect(username!.value).toBe("");
+  expect(password!.value).toBe("");
+  expect(repeat!.value).toBe("");
+
+  bridge.recoverAccount.mockResolvedValueOnce({ outcome: "unknown-account" });
+  await type(username!, "missing");
+  await type(password!, "new-password");
+  await type(repeat!, "new-password");
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("There is no account with that name");
+  expect(username!.value).toBe("missing");
+
+  bridge.recoverAccount.mockResolvedValueOnce({ outcome: "recovery-failed" });
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("The account could not be recovered");
+});
+
+it("account recovery is hidden when the app has no local server", async () => {
+  await render(makeBridge("settings", baseState({ local: null as never })));
+  expect(host.querySelector("#recover")).toBeNull();
+  expect(host.textContent).not.toContain("Recover an account");
 });
 
 it("reset offers no Trash for a download folder the app did not create", async () => {
