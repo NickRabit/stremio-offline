@@ -12,5 +12,6 @@ sealed interface SwitchOutcome {
   data object PinLocked : SwitchOutcome
   data class Wait(val seconds: Int) : SwitchOutcome
   data object Unavailable : SwitchOutcome
+  data object SecondFactor : SwitchOutcome
   data class Failed(val failure: ApiFailure) : SwitchOutcome
 }

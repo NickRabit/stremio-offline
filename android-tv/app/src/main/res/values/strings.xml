@@ -575,4 +575,7 @@
   <string name="search_all_people">People</string>
   <string name="home_child_empty_text">Whatever you watch shows up here.</string>
   <string name="library_child_empty_text">A grown-up chooses what goes into your library.</string>
+  <string name="tv_err_second_factor">This account uses two-factor sign-in. Sign in with your phone.</string>
+  <string name="tv_err_two_factor_setup">Finish setting up two-factor sign-in in the web interface, then sign in again.</string>
+  <string name="tv_switch_second_factor">This profile uses two-factor sign-in. Sign out and use Sign in with phone to enter it.</string>
 </resources>

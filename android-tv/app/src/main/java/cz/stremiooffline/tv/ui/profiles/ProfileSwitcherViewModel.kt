@@ -190,6 +190,12 @@ class ProfileSwitcherViewModel(
           error = SwitcherError(R.string.err_profile_unavailable)
           step = SwitcherStep.Choose
         }
+        SwitchOutcome.SecondFactor -> {
+          error = SwitcherError(R.string.tv_switch_second_factor)
+          this@ProfileSwitcherViewModel.password = ""
+          this@ProfileSwitcherViewModel.pin = ""
+          step = SwitcherStep.Choose
+        }
         is SwitchOutcome.Failed -> {
           error = SwitcherError(
             when (outcome.failure) {

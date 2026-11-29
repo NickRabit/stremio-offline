@@ -575,4 +575,7 @@
   <string name="search_all_people">Pessoas</string>
   <string name="home_child_empty_text">O que você assistir aparece aqui.</string>
   <string name="library_child_empty_text">Um adulto escolhe o que fica na sua biblioteca.</string>
+  <string name="tv_err_second_factor">Esta conta usa login em duas etapas. Entre com o celular.</string>
+  <string name="tv_err_two_factor_setup">Conclua a configuração do login em duas etapas na interface web e entre novamente.</string>
+  <string name="tv_switch_second_factor">Este perfil usa login em duas etapas. Saia e use Entrar com o celular para acessá-lo.</string>
 </resources>

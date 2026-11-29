@@ -103,6 +103,22 @@ class ApiClientTest {
   }
 
   @Test
+  fun `login 401 second factor is told apart`() = runTest {
+    server.enqueue(
+      MockResponse().setResponseCode(401)
+        .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+    )
+    assertFailure(ApiFailure.SecondFactor) { client(start()).login("demo", "secret") }
+  }
+
+  @Test
+  fun `login 200 carries twoFactorSetupRequired`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin","twoFactorSetupRequired":true}"""))
+    val result = client(start()).login("demo", "secret")
+    assertEquals(true, result.twoFactorSetupRequired)
+  }
+
+  @Test
   fun `being throttled carries the seconds`() = runTest {
     server.enqueue(
       MockResponse().setResponseCode(429)
@@ -142,6 +158,12 @@ class ApiClientTest {
     val adult = client(start()).me() as MeResult.SignedIn
     assertEquals(false, adult.child)
     assertEquals(false, adult.catalogue)
+  }
+
+  @Test
+  fun `me with twoFactorSetupRequired throws TwoFactorSetup`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"username":"demo","twoFactorSetupRequired":true}"""))
+    assertFailure(ApiFailure.TwoFactorSetup) { client(start()).me() }
   }
 
   @Test
@@ -226,6 +248,23 @@ class ApiClientTest {
         .setBody("""{"error":"Too many failed attempts.","messageKey":"err.tooManyAttempts","vars":{"seconds":30}}"""),
     )
     assertEquals(SwitchOutcome.Wait(30), api.switchProfile("usr_jana", pin = "1234"))
+  }
+
+  @Test
+  fun `switchProfile 403 second factor is told apart from other refusals`() = runTest {
+    val api = client(start())
+
+    server.enqueue(
+      MockResponse().setResponseCode(403)
+        .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired"}"""),
+    )
+    assertEquals(SwitchOutcome.SecondFactor, api.switchProfile("usr_jana", password = "secret"))
+
+    server.enqueue(
+      MockResponse().setResponseCode(403)
+        .setBody("""{"error":"Not allowed.","messageKey":"err.restricted"}"""),
+    )
+    assertEquals(SwitchOutcome.Failed(ApiFailure.Forbidden), api.switchProfile("usr_jana", password = "secret"))
   }
 
   @Test

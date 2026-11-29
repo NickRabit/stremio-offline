@@ -13,6 +13,7 @@ data class LoginResponse(
   val username: String? = null,
   val role: String? = null,
   val mustChangePassword: Boolean = false,
+  val twoFactorSetupRequired: Boolean = false,
 )
 
 @Serializable
@@ -26,6 +27,7 @@ data class MeResponse(
   val child: Boolean = false,
   val catalogue: Boolean = false,
   val avatar: AvatarDto? = null,
+  val twoFactorSetupRequired: Boolean = false,
 )
 
 @Serializable

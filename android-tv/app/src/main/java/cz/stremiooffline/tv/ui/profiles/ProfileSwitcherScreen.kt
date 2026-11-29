@@ -89,6 +89,7 @@ fun ProfileSwitcherScreen(
         profiles = viewModel.profiles,
         failure = viewModel.loadFailure,
         nobody = viewModel.nobody,
+        error = errorText,
         onChoose = viewModel::choose,
         onRetry = viewModel::load,
         onClose = onClose,
@@ -139,6 +140,7 @@ private fun ChooseStep(
   profiles: List<ProfileDto>,
   failure: ApiFailure?,
   nobody: Boolean,
+  error: String?,
   onChoose: (ProfileDto) -> Unit,
   onRetry: () -> Unit,
   onClose: () -> Unit,
@@ -170,6 +172,9 @@ private fun ChooseStep(
       fontWeight = FontWeight.ExtraBold,
       letterSpacing = (-0.8).sp,
     )
+    if (!error.isNullOrEmpty()) {
+      Text(error, color = Tokens.Red, fontSize = 16.sp)
+    }
     if (failure != null) {
       Text(
         stringResource(if (failure == ApiFailure.Unreachable) R.string.tv_err_unreachable else R.string.tv_err_generic),

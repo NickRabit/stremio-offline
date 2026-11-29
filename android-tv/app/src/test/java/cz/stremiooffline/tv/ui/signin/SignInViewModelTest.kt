@@ -2,7 +2,9 @@ package cz.stremiooffline.tv.ui.signin
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.lifecycle.viewModelScope
 import cz.stremiooffline.tv.data.ApiClient
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.CookieStore
 import cz.stremiooffline.tv.data.MemorySessionPersistence
 import cz.stremiooffline.tv.data.MeResult
@@ -17,12 +19,17 @@ import cz.stremiooffline.tv.ui.shell.Section
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -228,6 +235,82 @@ class SignInViewModelTest {
     val prefixed = ServerAddress.parse("https://nas.example/stremio/")!!
     assertEquals("https://nas.example/stremio/?pair=ABCDEF23", pairingLink(prefixed, "ABCDEF23"))
     assertEquals("http://10.0.2.2:8090/?pair=ABCDEF23", pairingLink(ServerAddress.parse("10.0.2.2:8090")!!, "ABCDEF23"))
+  }
+
+  @Test
+  fun `password sign-in answered second factor keeps no session`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn = 0
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> signedIn += 1 })
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+      server.enqueue(
+        MockResponse().setResponseCode(401)
+          .setBody("""{"error":"Second factor required.","messageKey":"err.secondFactorRequired","challenge":"tok"}"""),
+      )
+      viewModel.reset(address.display, null)
+      viewModel.onUsernameChange("demo")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      settle(viewModel)
+
+      assertEquals(ApiFailure.SecondFactor, viewModel.state.error)
+      assertNull(store.loadSession(address.origin))
+      assertEquals(0, signedIn)
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `password sign-in that requires two-factor setup logs out and clears the session`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      var signedIn = 0
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> signedIn += 1 })
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+      server.enqueue(
+        MockResponse()
+          .setHeader("set-cookie", "stremio_offline_session=tmp; Path=/; HttpOnly")
+          .setBody("""{"username":"demo","role":"admin","twoFactorSetupRequired":true}"""),
+      )
+      server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+      server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+      viewModel.reset(address.display, null)
+      viewModel.onUsernameChange("demo")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      settle(viewModel)
+
+      assertEquals(ApiFailure.TwoFactorSetup, viewModel.state.error)
+      assertNull(store.loadSession(address.origin))
+      assertEquals(0, signedIn)
+      val paths = List(server.requestCount) { server.takeRequest().path }
+      assertTrue(paths.contains("/api/auth/logout"))
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  private fun settle(viewModel: SignInViewModel) {
+    runBlocking {
+      val work = viewModel.viewModelScope.coroutineContext.job
+      while (true) {
+        val running = work.children.toList()
+        if (running.isEmpty()) break
+        running.joinAll()
+      }
+    }
   }
 
   private fun viewModel(

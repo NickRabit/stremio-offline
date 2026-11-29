@@ -173,4 +173,16 @@ class SignInScreenTest {
 
     compose.onNodeWithTag(TagPairQr).assertContentDescriptionEquals("http://nas:8090/?pair=ABCDEF23")
   }
+
+  @Test
+  fun `a second-factor error moves focus to sign in with phone and OK starts pairing`() {
+    val actions = FakeActions(Ready.copy(error = ApiFailure.SecondFactor))
+    mount(actions)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagPhone).assertIsFocused()
+    compose.onNodeWithTag(TagPhone).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.onNodeWithTag(TagPairCode).assertTextContains("ABCD EF23")
+    assert(actions.state.pairing is PairingState.Waiting)
+  }
 }

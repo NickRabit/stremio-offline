@@ -103,6 +103,9 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
     else if (wasPairing.value) phoneFocus.requestFocus()
     wasPairing.value = pairingShown
   }
+  LaunchedEffect(state.error) {
+    if (state.error == ApiFailure.SecondFactor) phoneFocus.requestFocus()
+  }
   DisposableEffect(Unit) {
     onDispose { viewModel.onScreenLeave() }
   }

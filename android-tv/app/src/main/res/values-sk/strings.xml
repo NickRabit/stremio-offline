@@ -601,4 +601,7 @@
   <string name="search_all_people">Osoby</string>
   <string name="home_child_empty_text">Čo si pustíš, nájdeš potom tu.</string>
   <string name="library_child_empty_text">Čo bude v knižnici, vyberá rodič.</string>
+  <string name="tv_err_second_factor">Tento účet používa dvojfázové prihlásenie. Prihláste sa telefónom.</string>
+  <string name="tv_err_two_factor_setup">Dokončite nastavenie dvojfázového prihlásenia vo webovom rozhraní a potom sa prihláste znova.</string>
+  <string name="tv_switch_second_factor">Tento profil používa dvojfázové prihlásenie. Odhláste sa a vstúpte doň cez Prihlásiť telefónom.</string>
 </resources>

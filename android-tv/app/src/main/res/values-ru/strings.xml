@@ -601,4 +601,7 @@
   <string name="search_all_people">Люди</string>
   <string name="home_child_empty_text">То, что ты посмотришь, появится здесь.</string>
   <string name="library_child_empty_text">Что будет в библиотеке, выбирает взрослый.</string>
+  <string name="tv_err_second_factor">Эта учётная запись использует двухфакторный вход. Войдите с помощью телефона.</string>
+  <string name="tv_err_two_factor_setup">Завершите настройку двухфакторного входа в веб-интерфейсе и войдите снова.</string>
+  <string name="tv_switch_second_factor">Этот профиль использует двухфакторный вход. Выйдите и откройте его через Вход с телефона.</string>
 </resources>

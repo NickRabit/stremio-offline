@@ -601,4 +601,7 @@
   <string name="search_all_people">Osoby</string>
   <string name="home_child_empty_text">To, co obejrzysz, pojawi się tutaj.</string>
   <string name="library_child_empty_text">O tym, co jest w bibliotece, decyduje dorosły.</string>
+  <string name="tv_err_second_factor">To konto używa logowania dwuetapowego. Zaloguj się telefonem.</string>
+  <string name="tv_err_two_factor_setup">Dokończ konfigurację logowania dwuetapowego w interfejsie webowym, a potem zaloguj się ponownie.</string>
+  <string name="tv_switch_second_factor">Ten profil używa logowania dwuetapowego. Wyloguj się i wejdź do niego przez Zaloguj telefonem.</string>
 </resources>

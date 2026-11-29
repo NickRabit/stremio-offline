@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.data.ApiClient
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.AvatarDto
 import cz.stremiooffline.tv.data.CookieStore
 import cz.stremiooffline.tv.data.ServerAddress
@@ -25,6 +26,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -238,6 +240,46 @@ class SessionViewModelSwitchTest {
     session.refreshPolicy()
     assertSame(initial.api, signedIn(session).api)
     assertEquals(3, server.requestCount)
+  }
+
+  @Test
+  fun `a restored session that requires two-factor setup signs out and clears the store`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("""{"username":"admin","twoFactorSetupRequired":true}"""))
+    server.enqueue(MockResponse().setResponseCode(204))
+
+    val session = session(store)
+    val state = settle(session)
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertEquals(ApiFailure.TwoFactorSetup, (state as SessionState.SignedOut).error)
+    assertNull(store.loadSession(address.origin))
+  }
+
+  @Test
+  fun `refreshPolicy that requires two-factor setup signs out`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","twoFactorSetupRequired":true}"""))
+    server.enqueue(MockResponse().setResponseCode(204))
+    session.refreshPolicy()
+    val state = settle(session)
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertEquals(ApiFailure.TwoFactorSetup, (state as SessionState.SignedOut).error)
+    assertNull(store.loadSession(address.origin))
   }
 
   private class MemoryStore(context: Context) : SessionStore(context) {

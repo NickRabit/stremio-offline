@@ -575,4 +575,7 @@
   <string name="search_all_people">Personnes</string>
   <string name="home_child_empty_text">Ce que tu regardes apparaîtra ici.</string>
   <string name="library_child_empty_text">Un adulte choisit ce qu\'il y a dans ta bibliothèque.</string>
+  <string name="tv_err_second_factor">Ce compte utilise la connexion en deux étapes. Connectez-vous avec votre téléphone.</string>
+  <string name="tv_err_two_factor_setup">Terminez la configuration de la connexion en deux étapes dans l’interface web, puis reconnectez-vous.</string>
+  <string name="tv_switch_second_factor">Ce profil utilise la connexion en deux étapes. Déconnectez-vous et utilisez Se connecter avec le téléphone pour y accéder.</string>
 </resources>

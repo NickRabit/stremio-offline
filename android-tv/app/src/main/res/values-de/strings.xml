@@ -575,4 +575,7 @@
   <string name="search_all_people">Personen</string>
   <string name="home_child_empty_text">Was du dir ansiehst, findest du hier wieder.</string>
   <string name="library_child_empty_text">Was in deiner Bibliothek ist, wählt ein Erwachsener aus.</string>
+  <string name="tv_err_second_factor">Dieses Konto verwendet die Zwei-Faktor-Anmeldung. Melde dich mit dem Handy an.</string>
+  <string name="tv_err_two_factor_setup">Schließe die Einrichtung der Zwei-Faktor-Anmeldung in der Weboberfläche ab und melde dich dann erneut an.</string>
+  <string name="tv_switch_second_factor">Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und öffne es über Mit Handy anmelden.</string>
 </resources>

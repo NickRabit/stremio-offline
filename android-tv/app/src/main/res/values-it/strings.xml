@@ -575,4 +575,7 @@
   <string name="search_all_people">Persone</string>
   <string name="home_child_empty_text">Quello che guardi comparirà qui.</string>
   <string name="library_child_empty_text">Un adulto sceglie cosa c\'è nella tua libreria.</string>
+  <string name="tv_err_second_factor">Questo account usa l’accesso in due passaggi. Accedi con il telefono.</string>
+  <string name="tv_err_two_factor_setup">Completa la configurazione dell’accesso in due passaggi nell’interfaccia web, poi accedi di nuovo.</string>
+  <string name="tv_switch_second_factor">Questo profilo usa l’accesso in due passaggi. Esci e usa Accedi con il telefono per entrarci.</string>
 </resources>

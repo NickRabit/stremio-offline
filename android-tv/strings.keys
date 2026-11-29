@@ -545,3 +545,6 @@ err.personLookupFailed
 searchAll.people
 home.childEmptyText
 library.childEmptyText
+tv.errSecondFactor
+tv.errTwoFactorSetup
+tv.switchSecondFactor

@@ -73,6 +73,8 @@ fun ApiFailure.messageRes(): Int = when (this) {
   ApiFailure.NotFound -> R.string.tv_err_generic
   ApiFailure.Forbidden -> R.string.tv_err_generic
   ApiFailure.Generic -> R.string.tv_err_generic
+  ApiFailure.SecondFactor -> R.string.tv_err_second_factor
+  ApiFailure.TwoFactorSetup -> R.string.tv_err_two_factor_setup
 }
 
 /** The web interface opens the pairing confirmation for `?pair=`; the prefix of a reverse proxy is kept. */
@@ -231,6 +233,11 @@ class SignInViewModel(
           api.logout()
           store.clearSession()
           return@launch fail(ApiFailure.MustChangePassword)
+        }
+        if (login.twoFactorSetupRequired) {
+          api.logout()
+          store.clearSession()
+          return@launch fail(ApiFailure.TwoFactorSetup)
         }
         val me = api.me() as? MeResult.SignedIn
           ?: return@launch fail(ApiFailure.SessionExpired)
