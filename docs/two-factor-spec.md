@@ -109,11 +109,12 @@ All settled with the owner on 2026-11-29; the rest follow the roadmap entry.
     refused with `err.unlockNeedsSecret`; `effectiveUnlock` answers `password`
     for `none` when `twoFactor` is present, so an older or hand-edited state
     stays safe. Turning the factor off leaves the method at `password`.
-13. **Android TV password sign-in — decided 2026-11-29: the proposal.** **Proposal:** the TV does not ask
-    for a code. When the server answers that a code is needed, the TV says the
-    account uses two-factor sign-in and moves the focus to **Sign in with phone**
-    (pairing), which is approved from a browser that has already passed the
-    factor. Alternative: a six-digit code step on the TV, like the PIN pad.
+13. **Android TV password sign-in — the TV asks for the code itself.** First
+    decided as "no code on the TV, point to **Sign in with phone**", changed
+    in review: restricted mode refuses pairing, so a 2FA account could never
+    sign a TV in there. After the password the TV shows a code step (six digits
+    or a recovery code, `POST /api/auth/login/code`), with **Sign in with phone**
+    still beside it.
 14. **The TV pairing, the calendar feed token, device transfers and every
     session already issued stay as they are.**
 
@@ -318,11 +319,12 @@ hint; a "2FA" mark on each account that has the factor; in the account dialog,
 `err.secondFactorRequired` the same dialog asks for the code and resends the
 switch with it; **Cancel** keeps the current profile.
 
-**Android TV** (decision 13 proposal):
+**Android TV** (decision 13):
 
-- **Password sign-in:** a new `ApiFailure.SecondFactor` mapped from 401
-  `err.secondFactorRequired`; the sign-in screen shows the message and moves
-  the D-pad focus to **Sign in with phone**.
+- **Password sign-in:** 401 `err.secondFactorRequired` with a challenge opens a
+  code step on the TV (one field for six digits or a recovery code, **Back**,
+  **Sign in with phone**); `err.badCode` keeps the step, `err.challengeExpired`
+  returns to the password.
 - **Setup gate:** handled like `mustChangePassword` in `SignInViewModel`. After
   a password sign-in whose answer says `twoFactorSetupRequired`, and also when
   a stored session is restored and `/auth/me` says it, the TV signs that session

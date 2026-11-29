@@ -143,10 +143,11 @@ Elsewhere:
 - **Profile switching.** Entering an account that has the factor with its
   password also asks for its code. Entering it with a PIN works as before. An
   account with the factor is never opened with **Nothing**.
-- **Android TV.** The TV does not ask for codes. An account with the factor
-  signs the TV in with **Sign in with phone** (below), which you approve from a
-  browser that already passed the factor. An administrator who still has to set
-  up the factor is asked to do it in the web interface first.
+- **Android TV.** After the password the TV asks for the code from the app or
+  a recovery code; **Sign in with phone** (below) works too. An administrator
+  who still has to set up the factor is asked to do it in the web interface
+  first. A profile with the factor is not entered from the TV's switcher by
+  password: sign out and sign in as that account.
 - **An administrator** can turn another account's factor off in **Settings →
   Users →** the account → **Turn off two-factor sign-in**, for a lost phone.
   The account is signed out everywhere.
