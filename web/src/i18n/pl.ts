@@ -2629,7 +2629,7 @@ export const pl: Catalog = {
   "profiles.codeHint": "Ten profil używa logowania dwuetapowego. Wpisz jego kod.",
   "tv.errSecondFactor": "To konto używa logowania dwuetapowego. Zaloguj się telefonem.",
   "tv.errTwoFactorSetup": "Dokończ konfigurację logowania dwuetapowego w interfejsie webowym, a potem zaloguj się ponownie.",
-  "tv.switchSecondFactor": "Ten profil używa logowania dwuetapowego. Wyloguj się i wejdź do niego przez Zaloguj telefonem.",
+  "tv.switchSecondFactor": "Ten profil używa logowania dwuetapowego. Wyloguj się i zaloguj do niego z jego kodem.",
   "desktop.sectionRecover": "Odzyskaj konto",
   "desktop.sectionRecoverText": "Przy zapomnianym haśle lub zgubionym telefonie: ustawia nowe hasło dla konta na serwerze tej aplikacji i wyłącza jego logowanie dwuetapowe.",
   "desktop.recoverUsername": "Nazwa konta",

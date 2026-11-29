@@ -2612,7 +2612,7 @@ export const es: Catalog = {
   "profiles.codeHint": "Este perfil usa inicio de sesión en dos pasos. Introduce su código.",
   "tv.errSecondFactor": "Esta cuenta usa inicio de sesión en dos pasos. Inicia sesión con el teléfono.",
   "tv.errTwoFactorSetup": "Termina de configurar el inicio de sesión en dos pasos en la interfaz web y vuelve a iniciar sesión.",
-  "tv.switchSecondFactor": "Este perfil usa inicio de sesión en dos pasos. Cierra sesión y usa Iniciar sesión con el teléfono para entrar.",
+  "tv.switchSecondFactor": "Este perfil usa inicio de sesión en dos pasos. Cierra sesión e inicia sesión en él con su código.",
   "desktop.sectionRecover": "Recuperar una cuenta",
   "desktop.sectionRecoverText": "Para una contraseña olvidada o un teléfono perdido: pone una contraseña nueva a una cuenta del servidor de esta app y desactiva su inicio de sesión en dos pasos.",
   "desktop.recoverUsername": "Nombre de la cuenta",

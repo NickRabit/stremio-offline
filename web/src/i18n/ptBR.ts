@@ -2612,7 +2612,7 @@ export const ptBR: Catalog = {
   "profiles.codeHint": "Este perfil usa login em duas etapas. Digite o código dele.",
   "tv.errSecondFactor": "Esta conta usa login em duas etapas. Entre com o celular.",
   "tv.errTwoFactorSetup": "Conclua a configuração do login em duas etapas na interface web e entre novamente.",
-  "tv.switchSecondFactor": "Este perfil usa login em duas etapas. Saia e use Entrar com o celular para acessá-lo.",
+  "tv.switchSecondFactor": "Este perfil usa login em duas etapas. Saia e entre nele com o código dele.",
   "desktop.sectionRecover": "Recuperar uma conta",
   "desktop.sectionRecoverText": "Para uma senha esquecida ou um celular perdido: define uma senha nova para uma conta do servidor deste app e desativa o login em duas etapas dela.",
   "desktop.recoverUsername": "Nome da conta",

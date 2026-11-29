@@ -2682,7 +2682,7 @@ export const cs: Catalog = {
   "profiles.codeHint": "Tento profil používá dvoufázové přihlášení. Zadejte jeho kód.",
   "tv.errSecondFactor": "Tento účet používá dvoufázové přihlášení. Přihlaste se telefonem.",
   "tv.errTwoFactorSetup": "Dokončete nastavení dvoufázového přihlášení ve webovém rozhraní a pak se přihlaste znovu.",
-  "tv.switchSecondFactor": "Tento profil používá dvoufázové přihlášení. Odhlaste se a vstupte do něj přes Přihlásit telefonem.",
+  "tv.switchSecondFactor": "Tento profil používá dvoufázové přihlášení. Odhlaste se a přihlaste se do něj s jeho kódem.",
   "desktop.sectionRecover": "Obnovit účet",
   "desktop.sectionRecoverText": "Při zapomenutém hesle nebo ztraceném telefonu: nastaví účtu na serveru v této aplikaci nové heslo a vypne mu dvoufázové přihlášení.",
   "desktop.recoverUsername": "Jméno účtu",

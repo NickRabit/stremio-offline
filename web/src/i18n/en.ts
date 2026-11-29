@@ -2675,7 +2675,7 @@ export const en = {
   "profiles.codeHint": "This profile uses two-factor sign-in. Enter its code.",
   "tv.errSecondFactor": "This account uses two-factor sign-in. Sign in with your phone.",
   "tv.errTwoFactorSetup": "Finish setting up two-factor sign-in in the web interface, then sign in again.",
-  "tv.switchSecondFactor": "This profile uses two-factor sign-in. Sign out and use Sign in with phone to enter it.",
+  "tv.switchSecondFactor": "This profile uses two-factor sign-in. Sign out and sign in to it with its code.",
   "desktop.sectionRecover": "Recover an account",
   "desktop.sectionRecoverText": "For a forgotten password or a lost phone: sets a new password for an account on the server in this app and turns its two-factor sign-in off.",
   "desktop.recoverUsername": "Account name",

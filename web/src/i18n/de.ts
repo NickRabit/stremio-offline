@@ -2612,7 +2612,7 @@ export const de: Catalog = {
   "profiles.codeHint": "Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Gib seinen Code ein.",
   "tv.errSecondFactor": "Dieses Konto verwendet die Zwei-Faktor-Anmeldung. Melde dich mit dem Handy an.",
   "tv.errTwoFactorSetup": "Schließe die Einrichtung der Zwei-Faktor-Anmeldung in der Weboberfläche ab und melde dich dann erneut an.",
-  "tv.switchSecondFactor": "Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und öffne es über Mit Handy anmelden.",
+  "tv.switchSecondFactor": "Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und mit seinem Code dort an.",
   "desktop.sectionRecover": "Konto wiederherstellen",
   "desktop.sectionRecoverText": "Bei vergessenem Passwort oder verlorenem Handy: setzt für ein Konto auf dem Server dieser App ein neues Passwort und schaltet seine Zwei-Faktor-Anmeldung aus.",
   "desktop.recoverUsername": "Kontoname",

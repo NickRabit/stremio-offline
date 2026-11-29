@@ -2612,7 +2612,7 @@ export const fr: Catalog = {
   "profiles.codeHint": "Ce profil utilise la connexion en deux étapes. Saisissez son code.",
   "tv.errSecondFactor": "Ce compte utilise la connexion en deux étapes. Connectez-vous avec votre téléphone.",
   "tv.errTwoFactorSetup": "Terminez la configuration de la connexion en deux étapes dans l’interface web, puis reconnectez-vous.",
-  "tv.switchSecondFactor": "Ce profil utilise la connexion en deux étapes. Déconnectez-vous et utilisez Se connecter avec le téléphone pour y accéder.",
+  "tv.switchSecondFactor": "Ce profil utilise la connexion en deux étapes. Déconnectez-vous et connectez-vous à ce profil avec son code.",
   "desktop.sectionRecover": "Récupérer un compte",
   "desktop.sectionRecoverText": "En cas de mot de passe oublié ou de téléphone perdu : définit un nouveau mot de passe pour un compte du serveur de cette application et désactive sa connexion en deux étapes.",
   "desktop.recoverUsername": "Nom du compte",

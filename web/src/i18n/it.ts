@@ -2612,7 +2612,7 @@ export const it: Catalog = {
   "profiles.codeHint": "Questo profilo usa l’accesso in due passaggi. Inserisci il suo codice.",
   "tv.errSecondFactor": "Questo account usa l’accesso in due passaggi. Accedi con il telefono.",
   "tv.errTwoFactorSetup": "Completa la configurazione dell’accesso in due passaggi nell’interfaccia web, poi accedi di nuovo.",
-  "tv.switchSecondFactor": "Questo profilo usa l’accesso in due passaggi. Esci e usa Accedi con il telefono per entrarci.",
+  "tv.switchSecondFactor": "Questo profilo usa l’accesso in due passaggi. Esci e accedi al profilo con il suo codice.",
   "desktop.sectionRecover": "Recupera un account",
   "desktop.sectionRecoverText": "Per una password dimenticata o un telefono perso: imposta una nuova password per un account del server di questa app e ne disattiva l’accesso in due passaggi.",
   "desktop.recoverUsername": "Nome dell’account",

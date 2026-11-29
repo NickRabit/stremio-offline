@@ -2626,7 +2626,7 @@ export const sk: Catalog = {
   "profiles.codeHint": "Tento profil používa dvojfázové prihlásenie. Zadajte jeho kód.",
   "tv.errSecondFactor": "Tento účet používa dvojfázové prihlásenie. Prihláste sa telefónom.",
   "tv.errTwoFactorSetup": "Dokončite nastavenie dvojfázového prihlásenia vo webovom rozhraní a potom sa prihláste znova.",
-  "tv.switchSecondFactor": "Tento profil používa dvojfázové prihlásenie. Odhláste sa a vstúpte doň cez Prihlásiť telefónom.",
+  "tv.switchSecondFactor": "Tento profil používa dvojfázové prihlásenie. Odhláste sa a prihláste sa doň s jeho kódom.",
   "desktop.sectionRecover": "Obnoviť účet",
   "desktop.sectionRecoverText": "Pri zabudnutom hesle alebo stratenom telefóne: nastaví účtu na serveri v tejto aplikácii nové heslo a vypne mu dvojfázové prihlásenie.",
   "desktop.recoverUsername": "Meno účtu",
