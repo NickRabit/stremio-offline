@@ -16,6 +16,7 @@ export const ptBR: typeof en & Record<string, string> = {
   "menu.server": "Servidor",
   "menu.reconnect": "Reconectar",
   "menu.serverSettings": "Configurações do servidor…",
+  "menu.recoverAccount": "Recuperar uma conta…",
   "menu.exit": "Sair",
   "menu.help": "Ajuda",
   "menu.project": "Stremio Offline no GitHub",
