@@ -189,7 +189,8 @@ Administrator routes:
 | Method and path | Answer |
 | --- | --- |
 | `DELETE /api/users/:id/two-factor` | 204; refused for the caller's own id. Audited as "Two-factor turned off by an administrator"; stops the target's sessions. |
-| Instance setting `requireAdminTwoFactor` (existing settings route) | Refused with `err.twoFactorSelfFirst` unless the actor has the factor on. |
+| `GET /api/users/two-factor-requirement` | `{required}` |
+| `PUT /api/users/two-factor-requirement` `{required}` | Stores the instance setting `requireAdminTwoFactor`. Turning it on is refused with `err.twoFactorSelfFirst` unless the actor has the factor on. A dedicated route rather than a field of the big settings `PATCH`, and not part of the settings backup: restoring a backup must not change who can sign in. |
 
 `otpauthUri` is `otpauth://totp/Stremio%20Offline:<username>?secret=…&issuer=Stremio%20Offline`
 (algorithm, digits and period left at their defaults).
@@ -351,8 +352,11 @@ Tests that fail before the change, at each layer
   (case, dashes, O/0, I/L/1); challenge expiry, tampering, secret rotation
   voiding it, five-failure cut-off.
 - **Integration, no cookie:** password then `login/code` with no session cookie
-  ends signed in, both normally and with `RESTRICTED_MODE=1`; the same request
-  on the real app (not a router mounted alone), so `OPEN_PATHS` is exercised.
+  ends signed in, both normally and with `RESTRICTED_MODE=1`. `OPEN_PATHS` moves
+  from `index.ts` to an export of `roles.ts`, and the test mounts the auth routes
+  behind the same gate chain `index.ts` uses (session check, role gate, password
+  gate, two-factor gate, restricted gate) with that exported set, so the open
+  path is exercised rather than assumed.
 - **Lockout path:** the only administrator, starting with
   `mustChangePassword: true`, factor required, recovered through
   `ADMIN_PASSWORD_RESET`, in restricted mode: signs in, is gated, finishes
