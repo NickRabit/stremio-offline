@@ -2973,8 +2973,6 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 
 /* Landscape tablet (catalog-tablet, ui-scale.ts): the detail runs the full height of the view
    beside the search and filters, which keep to the results column, one row each. */
-:root[data-viewport~="catalog-tablet"] main.view-catalog{padding-right:16px}
-:root[data-viewport~="catalog-tablet"] .sidebar-collapsed main.view-catalog{padding-left:92px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog>.catalog-view:has(>.catalog-layout){--catalog-cols:minmax(0,.85fr) minmax(0,1fr);--catalog-gap:14px;display:grid;grid-template-columns:var(--catalog-cols);grid-template-rows:auto minmax(0,1fr);column-gap:var(--catalog-gap);row-gap:0}
 :root[data-viewport~="catalog-tablet"] main.view-catalog>.catalog-view:has(>.catalog-layout)>.heading{display:none}
 :root[data-viewport~="catalog-tablet"] main.view-catalog>.catalog-view>.catalog-head{grid-column:1;grid-row:1;min-width:0;grid-template-columns:minmax(0,1fr)}
@@ -3030,7 +3028,6 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
   :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger .picker-addon-logo{display:none}
   :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.genre-trigger{flex-basis:96px}
 }
-:root[data-viewport~="catalog-tablet"] .app-shell:not(.sidebar-collapsed) main.view-catalog{padding-left:242px}
 :root[data-viewport~="catalog-tablet"] .app-shell:not(.sidebar-collapsed) main.view-catalog>.catalog-view:has(>.catalog-layout){--catalog-cols:minmax(0,1fr) minmax(0,1fr)}
 @container (max-width:470px){
   :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.catalog-trigger .catalog-trigger-copy>small{display:none}
