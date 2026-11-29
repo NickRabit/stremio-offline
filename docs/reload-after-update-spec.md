@@ -66,12 +66,16 @@ All of the logic lives here, so it can be unit-tested without React:
 export function noteServerVersion(header: string | null): void;
 /** True once a server answered with a version other than __APP_VERSION__. */
 export function updatePending(): boolean;
+/** Asks the server once (`GET /api/status`, which carries the header) whether it runs another
+ *  version; resolves to `updatePending()` afterwards. Never throws: an unreachable server is
+ *  "no update known". */
+export function checkServerVersion(): Promise<boolean>;
 /** Reloads now if an update is pending and the guard allows it; returns whether it did.
- *  `view` is the top-level view to open after the reload, if any. */
-export function reloadForUpdate(view?: string): boolean;
-/** After start: the view a reload asked for (read once and cleared), and the version just
- *  updated to, for the notice. */
-export function takeUpdateResume(): { view?: string; updatedTo?: string };
+ *  `resume` is what to reopen after the reload. Callers decide whether the moment is safe. */
+export function reloadForUpdate(resume?: { view: string; account: string }): boolean;
+/** After start: the resume entry a reload left (read once and cleared), with the version the
+ *  reload expected to land on. */
+export function takeUpdateResume(): { view?: string; account?: string; expected?: string };
 ```
 
 Rules:
@@ -89,43 +93,90 @@ Rules:
   build*, with both versions.
 - `sessionStorage` may throw (private mode): then skip the guard write and do
   not reload at all. A loop is worse than a stale tab.
-- `reloadForUpdate(view)` writes `view` and the new version to
-  `sessionStorage` under `app-update-resume`, then calls
+- `reloadForUpdate(resume)` writes `{ view, account, expected: <server version> }`
+  to `sessionStorage` under `app-update-resume`, then calls
   `window.location.reload()`. Tests replace the reload through an exported
   setter such as `setReloadForTests(fn)`; follow the `reload` prop pattern
   `LazyScreenBoundary` and `view-boundary.tsx` already use.
 
 ### Web: where the safe moments are
 
-1. **Top-level navigation.** `openView` in `web/src/App.tsx` (every sidebar and
-   menu change of `View` goes through it) calls `reloadForUpdate(target)` first,
-   unless the player is open (`playerOpenRef.current`). If it reloads, it returns
-   without changing the view. After start, `App` reads `takeUpdateResume()` once
-   and, when it names a view the account may open (the same check `openView`
-   makes, `childViewAllowed` included), opens it instead of the start page.
-   Only the top-level `View` is restored; an open title detail is not.
-2. **Back from the background.** On `visibilitychange` to visible, reload if an
-   update is pending, the player is closed, no dialog is open
-   (`document.querySelector("dialog[open], [role=dialog], [aria-modal=true]")`
-   is null) and the focused element is not a text input or textarea with a
-   value. The current top-level view is passed along so it comes back.
-3. **A chunk that fails to load.** When `lazyScreen`'s import rejects while an
-   update is pending, reload at once through `reloadForUpdate` with that
-   screen's view, instead of showing *unreachable*. Without a pending update
-   keep today's behaviour (`LazyScreenBoundary` with *Retry*). Also listen for
-   Vite's `vite:preloadError` event on `window` and handle it the same way.
+A reload is safe only when it is the direct answer to something the person just
+did that leaves the current screen anyway. Switching the top-level view already
+unmounts the screen being left, so whatever was typed there is lost today
+without a reload too; a reload at that moment loses nothing more. Every other
+moment can hit typed text, a dialog or a playing video, so there are exactly
+two triggers:
 
-Never anywhere else: not in the middle of a request, not while the player is
-open, not on a timer.
+1. **Top-level navigation.** `openView` in `web/src/App.tsx` (every sidebar and
+   menu change of `View` goes through it) calls `reloadForUpdate({ view: target,
+   account: session.username })` first, unless the player is open
+   (`playerOpenRef.current`). If it reloads, it returns without changing the
+   view. With the player open nothing happens; the update stays pending for
+   the next navigation after the player closes.
+2. **A chunk that fails on a navigation.** When `openView` is waiting for a lazy
+   screen (`lazyTarget.preload()`, and the render of `SettingsPage`,
+   `StatsPanel`, `RemoteLibraryBrowser` through `LazyScreenBoundary`) and the
+   import rejects:
+   - with an update already pending, reload through `reloadForUpdate` with that
+     view (the player cannot be open here: rule 1 has already returned);
+   - with none pending, call `checkServerVersion()` first. The first click
+     after an idle tab may reach the missing chunk before any API answer has
+     carried the new header, so this check is what turns that click into a
+     reload instead of the manual *Retry*. If it finds another version, reload
+     with that view; otherwise show `LazyScreenBoundary` as today.
+
+   `lazyScreen`'s `preload` therefore needs a way to report the failure to the
+   caller that waits for it (today it swallows it): add a
+   `load: () => Promise<void>` that rejects, keep `preload` for the idle
+   prefetch, and make `openView` use `load`. `LazyScreenBoundary`'s *Retry*
+   runs the same check-then-reload path.
+
+Not triggers, on purpose:
+
+- **The idle prefetch** (the `requestIdleCallback` effect in `App` that
+  preloads the three screens, and the start-page Library preload) never
+  reloads, even with an update pending: it runs while the person may be
+  watching or typing. A failed prefetch only calls `checkServerVersion()` so
+  the next navigation knows.
+- **`vite:preloadError`** on `window` is handled the same way as a failed
+  prefetch: `event.preventDefault()` (so Vite does not throw), then
+  `checkServerVersion()`, no reload. The navigation path above owns reloads.
+- **Coming back from the background.** Dropped: a field the person typed into
+  and then left keeps its text without focus, and no generic check can tell a
+  dirty controlled React input from a clean one. A tab left open simply
+  reloads on its next navigation.
+- Never in the middle of a request, never while the player is open, never on a
+  timer.
+
+### Resuming after the reload
+
+After start, once the session is known (`/api/auth/me` has answered), `App`
+reads `takeUpdateResume()` once. It opens the stored view instead of the start
+page only when all of these hold:
+
+- `account` equals the signed-in `session.username` (another account signing in
+  on that tab after an expired session gets its own start page);
+- the view passes the same gates the navigation shows: `childViewAllowed` for a
+  child, and `session.role === "admin"` for `stats` (the sidebar offers it only
+  to administrators, line `...(session!.role === "admin" ? [{ key: "stats"`,
+  while the render of `view === "stats"` does not check the role). Put that
+  gate in one helper, `viewAllowed(target, session, childCatalogue)`, used by
+  `openView` and the resume alike, so the two cannot drift.
+
+Only the top-level `View` is restored; an open title detail is not.
 
 ### Notice after the reload
 
-When `takeUpdateResume()` returns `updatedTo`, show the ordinary short notice
-(the `setMessage` toast in `App`) with the new i18n key
-`app.updated`: "Updated to version {version}." / Czech "Aplikace byla
-aktualizována na verzi {version}." Add the key to all ten catalogues in
-`web/src/i18n/` (cs, de, en, es, fr, it, pl, ptBR, ru, sk), translated, not
-copied from English.
+Show the ordinary short notice (the `setMessage` toast in `App`) with the new
+i18n key `app.updated` only when `takeUpdateResume().expected` equals
+`__APP_VERSION__`, i.e. the reload really landed on the new build. When it does
+not (a cache or proxy served the old page), show nothing and `report` WARN
+*Update reload landed on the old build* with both versions; the loop guard
+then keeps it from reloading again. Text: "Updated to version {version}." /
+Czech "Aplikace byla aktualizována na verzi {version}." Add the key to all ten
+catalogues in `web/src/i18n/` (cs, de, en, es, fr, it, pl, ptBR, ru, sk),
+translated, not copied from English.
 
 ## Files to change
 
@@ -137,8 +188,8 @@ copied from English.
 | `web/src/vite-env.d.ts` | declare `__APP_VERSION__` |
 | `web/src/app-update.ts` | new module above |
 | `web/src/api.ts` | `performRequest` calls `noteServerVersion(response.headers.get("x-app-version"))` for every response, before the `ok` check |
-| `web/src/App.tsx` | `openView`, the visibility listener, the resume on start, the notice |
-| `web/src/lazy-screen.tsx` | reload on a failed import while an update is pending |
+| `web/src/App.tsx` | `openView` (reload, `load` instead of `preload`), `viewAllowed`, the idle prefetch reporting failures, the resume after `/api/auth/me`, the notice |
+| `web/src/lazy-screen.tsx` | `load()` that rejects; *Retry* through check-then-reload |
 | `web/src/i18n/*.ts` | `app.updated` in all ten |
 | `docs/install-linux.md`, `install-portainer-unraid.md`, `install-windows.md`, `install-synology.md` | one sentence in each *Updating* section (Synology: where it describes an update) saying open tabs reload themselves at the next screen change |
 
@@ -158,14 +209,25 @@ They must fail on today's code first.
   → no reload; `takeUpdateResume` returns the entry once and then nothing.
 - `web/src/api.test.ts`: a response with a different `x-app-version` marks an
   update pending, for a 200 and for a 4xx.
-- App-level test in a new `web/src/update-reload-app.test.tsx`, built like `view-boundary-app.test.tsx` (jsdom): a fetch mock that
-  answers with a newer version, then a sidebar click on Statistics → the reload
-  stub is called and `app-update-resume` names `stats`; with the player open,
-  the same click does not reload. After a simulated restart with the resume
-  entry set, the app opens Statistics and shows the `app.updated` notice.
-- `web/src/lazy-screen.test.tsx`: a rejected import with an update pending
-  reloads instead of rendering the boundary; without one, the boundary shows
-  as today.
+- `web/src/app-update.test.ts` also: `checkServerVersion` marks pending from
+  the `/api/status` header and resolves false when the fetch fails.
+- App-level test in a new `web/src/update-reload-app.test.tsx`, built like
+  `view-boundary-app.test.tsx` (jsdom):
+  - a fetch mock answering with a newer version, then a sidebar click on
+    Statistics → the reload stub is called and `app-update-resume` names
+    `stats` and the account;
+  - the same with the player open → no reload; after closing the player the
+    next click reloads;
+  - **no API answer yet with the new header**, the Statistics chunk rejects and
+    `/api/status` answers with a newer version → reload, no *Retry* shown;
+  - the idle prefetch rejecting with an update pending → no reload;
+  - start with a resume entry naming `stats` for an ordinary account → the
+    start page opens, not Statistics; for another account's name → the start
+    page; for the same administrator → Statistics;
+  - start with a resume entry whose `expected` differs from `__APP_VERSION__`
+    → no `app.updated` notice; equal → the notice.
+- `web/src/lazy-screen.test.tsx`: `load` rejects on a failed import and
+  `preload` still swallows it.
 
 ## Verification
 
@@ -173,4 +235,5 @@ Locally, without pushing: build and run the image on a spare port, open the app
 in a browser, bump the patch version, rebuild and recreate the container, then
 click a sidebar item in the still-open tab. It must reload onto that screen and
 show the notice. Repeat with a video playing: no reload until the player
-closes and the next navigation. Check the iPhone home-screen app the same way.
+closes and the next navigation. Repeat with Settings as the very first click
+after the update (no request in between): it must reload, not show *Retry*. Check the iPhone home-screen app the same way.
