@@ -1,3 +1,4 @@
+import { AppError } from "./errors.js";
 import { type log } from "./logger.js";
 import type { UtilityParentPort } from "./server-start.js";
 import type { Store } from "./store.js";
@@ -35,6 +36,10 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort }: Env
       });
     }
   } catch (error) {
+    if (!force && error instanceof AppError && error.messageKey.startsWith("auth.")) {
+      log("WARN", "ADMIN_PASSWORD_RESET was refused", { reason: error.message });
+      return;
+    }
     if (!force) throw error;
     log("ERROR", "Account recovery failed", { username: env.ADMIN_USERNAME, error });
     parentPort?.postMessage({ type: "account-recovery", outcome: "recovery-failed" });

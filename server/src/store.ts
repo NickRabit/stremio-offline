@@ -23,7 +23,7 @@ import {
   type SourceProfileTemplate,
   type TravelParameters,
 } from "./source-profiles.js";
-import { claimLegacyData, emptyUserData, type EnvReset, envResetApplied, envResetPending, findUser, type MigratableState, migrateUsers, newUserId, type UserData, type UserRecord } from "./users.js";
+import { checkNewPassword, claimLegacyData, emptyUserData, type EnvReset, envResetApplied, envResetPending, findUser, type MigratableState, migrateUsers, newUserId, type UserData, type UserRecord } from "./users.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
 import type { DownloadWindow } from "./api-types.js";
 
@@ -382,6 +382,7 @@ export class Store {
     await this.update((state) => {
       state.users = (state.users ?? []).map((user) => {
         if (user.id !== target.id) return user;
+        checkNewPassword(password, user.role);
         const { twoFactor: _removed, ...rest } = user;
         return {
           ...rest,
