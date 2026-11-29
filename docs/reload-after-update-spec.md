@@ -101,75 +101,61 @@ Rules:
 
 ### Web: where the safe moments are
 
-A reload is safe only when it is the direct answer to something the person just
-did that leaves the current screen anyway. Switching the top-level view already
-unmounts the screen being left, so whatever was typed there is lost today
-without a reload too; a reload at that moment loses nothing more. Every other
-moment can hit typed text, a dialog or a playing video, so there are exactly
-two triggers:
+Only a user-initiated change to a different top-level view can trigger an
+automatic reload. Keep startup navigation and same-view clicks on their
+existing paths. A click on the active Settings item, for example, keeps an
+unsaved API key in its form.
 
-1. **Top-level navigation.** `openView` in `web/src/App.tsx` (every sidebar and
-   menu change of `View` goes through it) calls `reloadForUpdate({ view: target,
-   account: session.username })` first, unless the player is open
-   (`playerOpenRef.current`). If it reloads, it returns without changing the
-   view. With the player open nothing happens; the update stays pending for
-   the next navigation after the player closes.
-2. **A chunk that fails on a navigation.** When `openView` is waiting for a lazy
-   screen (`lazyTarget.preload()`, and the render of `SettingsPage`,
-   `StatsPanel`, `RemoteLibraryBrowser` through `LazyScreenBoundary`) and the
-   import rejects:
-   - with an update already pending, reload through `reloadForUpdate` with that
-     view (the player cannot be open here: rule 1 has already returned);
-   - with none pending, call `checkServerVersion()` first. The first click
-     after an idle tab may reach the missing chunk before any API answer has
-     carried the new header, so this check is what turns that click into a
-     reload instead of the manual *Retry*. If it finds another version, reload
-     with that view; otherwise show `LazyScreenBoundary` as today.
+1. When the user requests a view, capture the navigation ticket and signed-in
+   account. If an update is pending, try to reload before committing the view
+   change. Immediately before every automatic reload, synchronously check that
+   the ticket and account are still current, the target is still allowed, the
+   player is closed, no dialog is open and no unsaved text would be lost.
+   Read the latest state, including after every asynchronous load or version
+   check. A superseded request has no further effect. If a safety check blocks
+   the reload, keep the update pending and preserve normal navigation behavior.
+2. Track drafts through the state that owns them. In particular, the catalogue
+   search text lives in `App` and survives a trip to Statistics and back.
+   An unsubmitted edit blocks automatic reload across views until the user
+   submits, clears or discards it. Apply the same rule to unsaved form fields
+   while mounted. Losing focus leaves the draft dirty. Keep secret form values
+   in the owning component and expose only whether there are unsaved edits.
+3. If navigation needs a lazy screen, use a rejecting `load(): Promise<void>`
+   alongside the existing best-effort `preload()`. On a navigation import
+   failure, check `/api/status` once if no update is known. On completion,
+   apply the same ticket and safety checks. If the request still owns the
+   navigation and recovery cannot reload, show the existing error boundary
+   for the requested screen. Leave any newer navigation alone.
+4. The boundary's explicit *Retry* button keeps its existing full-page reload.
+   It works after connectivity returns even when the server version is unchanged
+   or unknown. It requires no version probe and creates no update notice.
 
-   `lazyScreen`'s `preload` therefore needs a way to report the failure to the
-   caller that waits for it (today it swallows it): add a
-   `load: () => Promise<void>` that rejects, keep `preload` for the idle
-   prefetch, and make `openView` use `load`. `LazyScreenBoundary`'s *Retry*
-   runs the same check-then-reload path.
-
-Not triggers, on purpose:
-
-- **The idle prefetch** (the `requestIdleCallback` effect in `App` that
-  preloads the three screens, and the start-page Library preload) never
-  reloads, even with an update pending: it runs while the person may be
-  watching or typing. A failed prefetch only calls `checkServerVersion()` so
-  the next navigation knows.
-- **`vite:preloadError`** on `window` is handled the same way as a failed
-  prefetch: `event.preventDefault()` (so Vite does not throw), then
-  `checkServerVersion()`, no reload. The navigation path above owns reloads.
-- **Coming back from the background.** Dropped: a field the person typed into
-  and then left keeps its text without focus, and no generic check can tell a
-  dirty controlled React input from a clean one. A tab left open simply
-  reloads on its next navigation.
-- Never in the middle of a request, never while the player is open, never on a
-  timer.
+Idle and start-page prefetches may check the server version after a failure.
+The global `vite:preloadError` listener may also note a possible update, but
+must let the rejection reach the navigation caller. Background work, timers
+and visibility changes never initiate a reload. If the requested screen was
+already prefetched and no response has announced a version change, navigation
+opens it normally. A later response can mark the next safe navigation for reload.
 
 ### Resuming after the reload
 
-After start, once the session is known (`/api/auth/me` has answered), `App`
-reads `takeUpdateResume()` once. It opens the stored view instead of the start
-page only when all of these hold:
+Read the resume entry once and use that same result for startup navigation and
+the notice. Resolve the destination inside the normal start-page decision,
+after `/api/auth/me` identifies the account and the initial `/api/status`
+request settles. Preserve any newer user navigation while those requests run.
 
-- `account` equals the signed-in `session.username` (another account signing in
-  on that tab after an expired session gets its own start page);
-- the view passes the same gates the navigation shows: `childViewAllowed` for a
-  child, and `session.role === "admin"` for `stats` (the sidebar offers it only
-  to administrators, line `...(session!.role === "admin" ? [{ key: "stats"`,
-  while the render of `view === "stats"` does not check the role). Put that
-  gate in one helper, `viewAllowed(target, session, childCatalogue)`, used by
-  `openView` and the resume alike, so the two cannot drift.
-
-Only the top-level `View` is restored; an open title detail is not.
+Restore only a known top-level view for the same signed-in username.
+Use the same availability checks for navigation and resume: child catalogue
+policy, administrator role for Statistics, and Home availability under the
+server's current restricted mode. Pass the resolved server mode to
+`viewAllowed` alongside the session. If the mode is unknown, skip restoring
+Home. If any check fails, use the normal start-page selection. Only the
+top-level view is restored.
 
 ### Notice after the reload
 
 Show the ordinary short notice (the `setMessage` toast in `App`) with the new
-i18n key `app.updated` only when `takeUpdateResume().expected` equals
+i18n key `app.updated` only when the saved resume entry exists and its `expected` equals
 `__APP_VERSION__`, i.e. the reload really landed on the new build. When it does
 not (a cache or proxy served the old page), show nothing and `report` WARN
 *Update reload landed on the old build* with both versions; the loop guard
@@ -188,10 +174,11 @@ translated, not copied from English.
 | `web/src/vite-env.d.ts` | declare `__APP_VERSION__` |
 | `web/src/app-update.ts` | new module above |
 | `web/src/api.ts` | `performRequest` calls `noteServerVersion(response.headers.get("x-app-version"))` for every response, before the `ok` check |
-| `web/src/App.tsx` | `openView` (reload, `load` instead of `preload`), `viewAllowed`, the idle prefetch reporting failures, the resume after `/api/auth/me`, the notice |
-| `web/src/lazy-screen.tsx` | `load()` that rejects; *Retry* through check-then-reload |
+| `web/src/App.tsx` | `openView` (reload, `load` instead of `preload`), `viewAllowed`, the idle prefetch reporting failures, draft and navigation safety checks, resume after session and build resolution, the notice |
+| `web/src/SettingsPage.tsx` and other draft-owning forms | expose dirty state and clear it on successful save, discard or unmount |
+| `web/src/lazy-screen.tsx` | rejecting `load()` for navigation and the existing manual *Retry* |
 | `web/src/i18n/*.ts` | `app.updated` in all ten |
-| `docs/install-linux.md`, `install-portainer-unraid.md`, `install-windows.md`, `install-synology.md` | one sentence in each *Updating* section (Synology: where it describes an update) saying open tabs reload themselves at the next screen change |
+| `docs/install-linux.md`, `install-portainer-unraid.md`, `install-windows.md`, `install-synology.md` | one sentence in each *Updating* section (Synology: where it describes an update) saying open tabs reload themselves at the next safe screen change after detecting an update |
 
 Where a line number in this document and a named function disagree, the name
 wins. Report a contradiction in this specification instead of resolving it.
@@ -220,20 +207,47 @@ They must fail on today's code first.
     next click reloads;
   - **no API answer yet with the new header**, the Statistics chunk rejects and
     `/api/status` answers with a newer version → reload, no *Retry* shown;
+  - hold the version probe open, then start playback, open a dialog, edit a
+    field, or navigate elsewhere before resolving it with a new version. In
+    each case assert that the stale attempt never reloads or writes a resume
+    entry. A newer navigation keeps its destination;
+  - type a catalogue query, blur it, visit Statistics and return. The draft
+    survives and the update stays pending. Clear the query and navigate again
+    to verify that the deferred reload can proceed;
+  - enter an unsaved key in Settings and click Settings again. The form keeps
+    the key and no reload occurs;
+  - navigate to an already prefetched screen before any version mismatch is
+    known. It opens normally. After a response announces an update, the next
+    safe view change reloads;
   - the idle prefetch rejecting with an update pending → no reload;
   - start with a resume entry naming `stats` for an ordinary account → the
     start page opens, not Statistics; for another account's name → the start
     page; for the same administrator → Statistics;
+  - restore Home with a matching account while status is delayed, then return
+    restricted mode. Use the normal restricted start page. If the user
+    navigated while waiting, preserve that choice;
   - start with a resume entry whose `expected` differs from `__APP_VERSION__`
     → no `app.updated` notice; equal → the notice.
 - `web/src/lazy-screen.test.tsx`: `load` rejects on a failed import and
-  `preload` still swallows it.
+  `preload` still swallows it. After a transient import failure with the same
+  server version, clicking *Retry* calls the manual reload exactly once.
 
 ## Verification
 
-Locally, without pushing: build and run the image on a spare port, open the app
-in a browser, bump the patch version, rebuild and recreate the container, then
-click a sidebar item in the still-open tab. It must reload onto that screen and
-show the notice. Repeat with a video playing: no reload until the player
-closes and the next navigation. Repeat with Settings as the very first click
-after the update (no request in between): it must reload, not show *Retry*. Check the iPhone home-screen app the same way.
+Use two local image versions on a spare port and keep the original tab open
+while replacing the container. Verify the following cases independently:
+
+- After an API response announces the new version, navigate to a different
+  screen and verify its destination and update notice. Repeat during playback
+  and with a pending draft. The update waits for a safe navigation.
+- For a missing chunk, block the old Settings chunk in the browser before
+  opening the old build. Let the idle prefetch fail while the old server is
+  still running. After replacing the container, allow the chunk request and
+  click Settings before any API response from the new build. Verify in the
+  network log that the navigation import fails, the version probe reaches the
+  new server and the reload opens Settings.
+- Repeat with the old Settings chunk successfully prefetched. The first click
+  opens Settings normally if the version change is still unknown. After the
+  next API response announces it, a safe change to another screen reloads.
+
+Repeat the ordinary navigation and playback checks in the iPhone home-screen app.
