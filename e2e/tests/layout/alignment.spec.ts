@@ -21,7 +21,12 @@ const edges = (page: Page) => page.evaluate(() => {
   const bar = document.querySelector<HTMLElement>(".filterbar");
   const controls = [...(bar?.children ?? [])]
     .filter((child) => child.getBoundingClientRect().width > 0);
+  const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? null;
   return {
+    tablet: document.documentElement.dataset.viewport?.split(" ").includes("catalog-tablet") ?? false,
+    searchTop: top(".searchbar"),
+    detailTop: top(".detail-panel"),
+    controlTops: controls.map((c) => Math.round(c.getBoundingClientRect().top)),
     search: right(".searchbar"),
     filters: right(".filterbar"),
     results: right(".result-panel"),
@@ -38,10 +43,39 @@ const edges = (page: Page) => page.evaluate(() => {
 
 test("the search bar ends with the sources panel", async ({ page }) => {
   await openCatalog(page);
-  const { search, detail, results } = await edges(page);
+  const { search, detail, results, tablet } = await edges(page);
+  test.skip(tablet, "a landscape tablet keeps the search over the results; the next test covers it");
   // One column or two, the search bar reaches the far edge of the content, which is the
   // sources panel where there is one beside the results.
   expect(Math.abs(search! - Math.max(detail!, results!))).toBeLessThanOrEqual(EDGE);
+});
+
+test("a landscape tablet runs the detail beside the search, each toolbar on one row", async ({ page }) => {
+  await openCatalog(page);
+  const { tablet, search, results, searchTop, detailTop, controlTops } = await edges(page);
+  test.skip(!tablet, "only the landscape tablet layout");
+  expect(Math.abs(detailTop! - searchTop!), "the detail starts level with the search").toBeLessThanOrEqual(EDGE);
+  expect(Math.abs(search! - results!), "the search ends with the results panel").toBeLessThanOrEqual(EDGE);
+  expect(Math.max(...controlTops) - Math.min(...controlTops), "filter controls on one row").toBeLessThanOrEqual(EDGE);
+
+  await chooseCatalog(page, /Filmy/, "movie");
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  const detail = page.locator(".detail-panel");
+  await expect(detail.locator(".stream-list button").first()).toBeVisible();
+  const layout = await detail.evaluate((panel) => {
+    const box = (selector: string) => panel.querySelector(selector)!.getBoundingClientRect();
+    const filters = [...panel.querySelectorAll(".stream-filters label")].map((label) => Math.round(label.getBoundingClientRect().top));
+    return {
+      panel: panel.getBoundingClientRect(),
+      hero: box(".hero"),
+      list: box(".stream-list"),
+      filterTops: filters,
+    };
+  });
+  // The head used to take most of a short panel and leave the list a single row.
+  expect(layout.hero.height, "the title head takes less than half the panel").toBeLessThan(layout.panel.height * 0.45);
+  expect(layout.list.height, "room for several sources").toBeGreaterThanOrEqual(180);
+  expect(Math.max(...layout.filterTops) - Math.min(...layout.filterTops), "source filters on one row").toBeLessThanOrEqual(EDGE);
 });
 
 test("the filter row ends with the results panel", async ({ page }) => {
