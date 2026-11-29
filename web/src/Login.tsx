@@ -17,7 +17,7 @@ export function LoginScreen({ setup, onSession }: { setup: boolean; onSession: (
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useUnsavedDraft(username !== "" || password !== "" || repeat !== "");
+  useUnsavedDraft(username !== "" || password !== "" || repeat !== "", [username, password, repeat].join("\u0000"));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -84,7 +84,10 @@ export function PasswordChangeRequired({ session, onSession }: {
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useUnsavedDraft(currentPassword !== "" || newPassword !== "" || repeat !== "");
+  useUnsavedDraft(
+    currentPassword !== "" || newPassword !== "" || repeat !== "",
+    [currentPassword, newPassword, repeat].join("\u0000"),
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -137,11 +140,14 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [newPin, setNewPin] = useState("");
   const [pinBusy, setPinBusy] = useState(false);
   const [avatarPicker, setAvatarPicker] = useState(false);
-  useUnsavedDraft(username.trim() !== session.username
-    || currentPassword !== ""
-    || newPassword !== ""
-    || pinPassword !== ""
-    || newPin !== "");
+  useUnsavedDraft(
+    username.trim() !== session.username
+      || currentPassword !== ""
+      || newPassword !== ""
+      || pinPassword !== ""
+      || newPin !== "",
+    [username, currentPassword, newPassword, pinPassword, newPin].join("\u0000"),
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

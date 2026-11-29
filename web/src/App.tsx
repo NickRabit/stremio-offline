@@ -88,7 +88,7 @@ import { lazyScreen, LazyScreenBoundary } from "./lazy-screen";
 import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
 import { checkServerVersion, reloadForUpdate, takeUpdateResume, updatePending } from "./app-update";
-import { hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
+import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
@@ -954,7 +954,7 @@ export function App() {
   const [streamAddon, setStreamAddon] = useState(""); const [streamLanguage, setStreamLanguage] = useState(""); const [streamSort, setStreamSort] = useState<StreamOrder>("recommended");
   useEffect(() => { setStreamSort(defaultStreamSort); }, [defaultStreamSort]);
   const [submittedQuery, setSubmittedQuery] = useState(""); const [searchScopeValue, setSearchScopeValue] = useState(""); const [searchable, setSearchable] = useState<SearchableCatalog[]>([]); const [typeFilter, setTypeFilter] = useState(""); const [genre, setGenre] = useState(""); const [sort, setSort] = useState("default"); const [searchSort, setSearchSort] = useState("default");
-  useUnsavedDraft(search.trim() !== "" && search.trim() !== submittedQuery.trim());
+  useUnsavedDraft(search.trim() !== "" && search.trim() !== submittedQuery.trim(), search);
   const [scopePickerOpen, setScopePickerOpen] = useState(false);
   const [searchPromptCatalog, setSearchPromptCatalog] = useState("");
   const catalogSearchInput = useRef<HTMLInputElement>(null);
@@ -1075,12 +1075,13 @@ export function App() {
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
   useEffect(() => { if (pairLink) clearPairLink(); }, []);
   const ready = Boolean(session);
+  const mainUiVisible = ready && !session?.mustChangePassword;
   useEffect(() => {
-    if (!ready || updateNoticeHandled.current || updateResume.expected === undefined) return;
+    if (!mainUiVisible || updateNoticeHandled.current || updateResume.expected === undefined) return;
     updateNoticeHandled.current = true;
     if (updateResume.expected === __APP_VERSION__) notify(t("app.updated", { version: __APP_VERSION__ }));
     else report("WARN", "Update reload landed on the old build", { running: __APP_VERSION__, expected: updateResume.expected });
-  }, [ready]);
+  }, [mainUiVisible]);
   const fail = (value: unknown) => {
     if (value instanceof ChildRefusedError) return;
     if (value instanceof ApiError && value.status === 401) { setSession(null); return; }
@@ -1397,12 +1398,14 @@ export function App() {
     player: playerOpenRef.current,
     dialog: Boolean(document.querySelector("dialog[open], [role=dialog], [aria-modal=true]")),
     drafts: hasUnsavedDrafts(),
+    edits: draftEdits(),
   });
   const hasNewInteraction = (before: ReturnType<typeof blockingInteractions>) => {
     const now = blockingInteractions();
     return (!before.player && now.player)
       || (!before.dialog && now.dialog)
-      || (!before.drafts && now.drafts);
+      || (!before.drafts && now.drafts)
+      || before.edits !== now.edits;
   };
   const reloadSafe = (target: View, ticket: number, account: string | undefined) => {
     const currentSession = sessionRef.current;
@@ -1419,6 +1422,10 @@ export function App() {
       && !interactions.player
       && !interactions.dialog
       && !interactions.drafts;
+  };
+  const tryUpdateReload = (target: View, ticket: number, account = sessionRef.current?.username) => {
+    if (target === view || !updatePending() || !account) return false;
+    return reloadSafe(target, ticket, account) && reloadForUpdate({ view: target, account });
   };
   /** Clicking the section we are already in resets it; otherwise the last filters
    * and the page position are restored. */
@@ -1478,10 +1485,8 @@ export function App() {
   const requestView = (target: View) => {
     const ticket = ++openViewTicket.current;
     const account = sessionRef.current?.username;
-    const mayReload = target !== view;
     const interactionsAtClick = blockingInteractions();
-    if (mayReload && updatePending() && account && reloadSafe(target, ticket, account)
-      && reloadForUpdate({ view: target, account })) return;
+    if (tryUpdateReload(target, ticket, account)) return;
 
     const lazyTarget = target === "settings" ? SettingsPage : target === "stats" ? StatsPanel : target === "library" ? RemoteLibraryBrowser : null;
     if (!lazyTarget || lazyTarget.ready()) {
@@ -1492,13 +1497,13 @@ export function App() {
     navigated.current = true;
     void lazyTarget.load().then(() => {
       if (ticket !== openViewTicket.current || hasNewInteraction(interactionsAtClick)) return;
+      if (tryUpdateReload(target, ticket, account)) return;
       openViewNow(target);
     }).catch(async () => {
       if (!updatePending()) await checkServerVersion();
       if (ticket !== openViewTicket.current) return;
       if (hasNewInteraction(interactionsAtClick)) return;
-      if (mayReload && account && updatePending() && reloadSafe(target, ticket, account)
-        && reloadForUpdate({ view: target, account })) return;
+      if (tryUpdateReload(target, ticket, account)) return;
       openViewNow(target);
     });
   };
@@ -1649,7 +1654,11 @@ export function App() {
   const goToStart = () => {
     if (child) { requestView("home"); return; }
     dropPersonLayer();
-    if (!startHome) { resetCatalog(); return; }
+    if (!startHome) {
+      if (tryUpdateReload("catalog", ++openViewTicket.current)) return;
+      resetCatalog();
+      return;
+    }
     requestView(settings.startView === "library" ? "library" : "home");
   };
   // What the instance owns is administrator-only, and an ordinary user gets the same

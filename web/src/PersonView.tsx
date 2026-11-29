@@ -57,7 +57,7 @@ export function PersonView({ person, language, shape, initialScroll, fromTitle, 
   const [query, setQuery] = useState(person.name);
   const [kind, setKind] = useState<KindFilter>("all");
   const openingAbort = useRef<AbortController | null>(null);
-  useUnsavedDraft(query.trim() !== "" && query.trim() !== person.name.trim());
+  useUnsavedDraft(query.trim() !== "" && query.trim() !== person.name.trim(), query);
 
   useEffect(() => {
     const controller = new AbortController();

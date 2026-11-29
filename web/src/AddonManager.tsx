@@ -47,7 +47,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [editingKey, setEditingKey] = useState<string | null>(null);
-  useUnsavedDraft(url.trim() !== "");
+  useUnsavedDraft(url.trim() !== "", url);
   const editing = addons.find((addon) => addon.key === editingKey) ?? null;
   // An administrator sets the instance's order through `move`; everybody else sets their
   // own after filtering. Restricted mode shows the list read-only, whatever the role.

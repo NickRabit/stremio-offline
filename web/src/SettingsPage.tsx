@@ -37,7 +37,7 @@ import {
 export function TmdbSettings({ configured, onSave, onError, restricted = false }: { configured: boolean; onSave: (patch: SettingsPatch) => Promise<void>; onError: (error: unknown) => void; restricted?: boolean }) {
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
-  useUnsavedDraft(apiKey.trim() !== "");
+  useUnsavedDraft(apiKey.trim() !== "", apiKey);
   const submit = async () => {
     const value = apiKey.trim();
     if (!value) return;
@@ -73,7 +73,7 @@ export function TmdbSettings({ configured, onSave, onError, restricted = false }
 export function RealDebridSettings({ configured, onSave, onError, restricted = false }: { configured: boolean; onSave: (patch: SettingsPatch) => Promise<void>; onError: (error: unknown) => void; restricted?: boolean }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
-  useUnsavedDraft(token.trim() !== "");
+  useUnsavedDraft(token.trim() !== "", token);
   const submit = async () => {
     const value = token.trim();
     if (!value) return;

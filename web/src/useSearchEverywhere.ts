@@ -93,7 +93,7 @@ export function useSearchEverywhere(options: {
   const [error, setError] = useState<string | null>(null);
   const [focusAnchor, setFocusAnchorState] = useState<string | null>(null);
   const [scrollTop, setScrollTopState] = useState(0);
-  useUnsavedDraft(draft.trim() !== "" && draft.trim() !== committed.trim());
+  useUnsavedDraft(draft.trim() !== "" && draft.trim() !== committed.trim(), draft);
 
   const slotRef = useRef<string | null>(null);
   if (slotRef.current === null) slotRef.current = slotId();

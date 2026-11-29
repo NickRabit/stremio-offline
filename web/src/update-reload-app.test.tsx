@@ -8,6 +8,8 @@ import { emptyViews } from "./views";
 
 const state = vi.hoisted(() => ({
   statsFails: false,
+  statsImportGate: null as Promise<void> | null,
+  statsImportCalls: 0,
   remoteFails: false,
   statusCalls: 0,
   report: vi.fn(),
@@ -40,8 +42,10 @@ vi.mock("./Player", () => ({
     open ? <section role="dialog" aria-modal="true" data-testid="player"><button onClick={onClose}>Close player</button></section> : null,
 }));
 
-vi.mock("./Stats", () => {
+vi.mock("./Stats", async () => {
+  state.statsImportCalls += 1;
   if (state.statsFails) throw new Error("missing statistics chunk");
+  await state.statsImportGate;
   return { StatsPanel: () => <div data-testid="stats">Statistics</div> };
 });
 
@@ -50,7 +54,7 @@ vi.mock("./SettingsPage", async () => {
   return {
     SettingsPage: () => {
       const [key, setKey] = useState("");
-      useUnsavedDraft(key.trim() !== "");
+      useUnsavedDraft(key.trim() !== "", key);
       return <section data-testid="settings">
         <label>TMDB key<input aria-label="TMDB key" value={key} onChange={(event) => setKey(event.target.value)}/></label>
       </section>;
@@ -99,7 +103,7 @@ let apiVersion: string | undefined;
 let statusVersion: string | undefined;
 let statusGate: Promise<void> | undefined;
 let authGate: Promise<void> | undefined;
-let account: { username: string; role: "admin" | "user"; language: string; canSwitch: boolean };
+let account: { username: string; role: "admin" | "user"; language: string; canSwitch: boolean; mustChangePassword?: boolean };
 let statusBody: Record<string, unknown>;
 let idleCallback: IdleRequestCallback | undefined;
 
@@ -145,6 +149,8 @@ beforeEach(() => {
   statusGate = undefined;
   authGate = undefined;
   state.statsFails = false;
+  state.statsImportGate = null;
+  state.statsImportCalls = 0;
   state.remoteFails = false;
   state.statusCalls = 0;
   state.report.mockClear();
@@ -175,6 +181,9 @@ beforeEach(() => {
     if (url.pathname === "/api/auth/me") {
       await waitForGate(authGate);
       return json(account);
+    }
+    if (url.pathname === "/api/auth/password" && init?.method === "PATCH") {
+      return json({ ...account, mustChangePassword: false });
     }
     if (url.pathname === "/api/profiles") return json({ profiles: [account] });
     if (url.pathname === "/api/addons") return json([]);
@@ -267,6 +276,19 @@ const heldStatus = () => {
   return release;
 };
 
+const heldStatsImport = () => {
+  let release!: () => void;
+  state.statsImportGate = new Promise<void>((done) => { release = done; });
+  return release;
+};
+
+const setInputNow = async (input: HTMLInputElement, value: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+
 describe("automatic update reload", () => {
   it("reloads to Statistics and records the account after a newer response", async () => {
     apiVersion = `${__APP_VERSION__}-next`;
@@ -300,6 +322,29 @@ describe("automatic update reload", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(VERSION_CHECK_TIMEOUT_MS); });
     await untilFake(() => host.textContent?.includes(en["common.retry"]) ?? false, "manual retry boundary");
 
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(UPDATE_RESUME_KEY)).toBeNull();
+  });
+
+  it("keeps Settings when its draft is edited during a held version probe", async () => {
+    await render();
+    await click(navButton(en["nav.settings"]), "settings");
+    await until(() => host.querySelector("[data-testid=settings]") !== null, "settings screen");
+    const key = host.querySelector<HTMLInputElement>("[aria-label='TMDB key']")!;
+    await setInput(key, "abc");
+
+    state.statsFails = true;
+    statusVersion = `${__APP_VERSION__}-next`;
+    const release = heldStatus();
+    await click(navButton(en["nav.stats"]), "statistics");
+    await until(() => state.statusCalls >= 2, "version probe");
+    await setInput(key, "abcd");
+    await act(async () => { release(); });
+    await flush();
+
+    expect(host.querySelector("[data-testid=settings]")).not.toBeNull();
+    expect(host.querySelector<HTMLInputElement>("[aria-label='TMDB key']")?.value).toBe("abcd");
+    expect(host.querySelector("[data-testid=stats]")).toBeNull();
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(UPDATE_RESUME_KEY)).toBeNull();
   });
@@ -377,6 +422,21 @@ describe("automatic update reload", () => {
     expect(host.querySelector("main.view-favorites")).not.toBeNull();
   });
 
+  it("reloads when an update arrives while a held Statistics chunk is loading", async () => {
+    await render();
+    const release = heldStatsImport();
+    await click(navButton(en["nav.stats"]), "statistics");
+    await until(() => state.statsImportCalls > 0, "statistics import");
+
+    apiVersion = `${__APP_VERSION__}-next`;
+    await act(async () => { await api.status(); });
+    await act(async () => { release(); });
+    await until(() => reload.mock.calls.length === 1, "reload after chunk resolves");
+
+    expect(JSON.parse(sessionStorage.getItem(UPDATE_RESUME_KEY) ?? "null"))
+      .toMatchObject({ view: "stats", account: "alice", expected: apiVersion });
+  });
+
   it("waits for an open player, then reloads on the next view change", async () => {
     settings.startView = "home";
     apiVersion = `${__APP_VERSION__}-next`;
@@ -416,6 +476,31 @@ describe("automatic update reload", () => {
     expect(reload).toHaveBeenCalledTimes(1);
     expect(JSON.parse(sessionStorage.getItem(UPDATE_RESUME_KEY) ?? "null"))
       .toMatchObject({ view: "library", account: "alice" });
+  });
+
+  it("reloads to the Catalogue when the logo opens it from Statistics", async () => {
+    settings.startView = "catalog";
+    await render();
+    await click(navButton(en["nav.stats"]), "statistics");
+    await until(() => host.querySelector("[data-testid=stats]") !== null, "statistics screen");
+    apiVersion = `${__APP_VERSION__}-next`;
+    await act(async () => { await api.status(); });
+
+    await click(host.querySelector(".brand"), "logo");
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem(UPDATE_RESUME_KEY) ?? "null"))
+      .toMatchObject({ view: "catalog", account: "alice" });
+  });
+
+  it("resets an already open Catalogue from the logo without reloading", async () => {
+    await render();
+    const search = host.querySelector<HTMLInputElement>(".searchbar input")!;
+    await setInput(search, "heat");
+    await act(async () => { noteServerVersion(`${__APP_VERSION__}-next`); });
+
+    await click(host.querySelector(".brand"), "logo");
+    expect(host.querySelector<HTMLInputElement>(".searchbar input")?.value).toBe("");
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("keeps the same-view Search shortcut local and does not reload", async () => {
@@ -565,6 +650,33 @@ describe("automatic update reload", () => {
     expect(host.querySelectorAll(".toast")).toHaveLength(1);
     expect(host.querySelector(".toast")?.textContent).toContain(t("app.updated", { version: __APP_VERSION__ }));
 
+    await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
+    expect(host.querySelector(".toast")).toBeNull();
+  });
+
+  it("waits for a required password change before showing the update notice", async () => {
+    Reflect.deleteProperty(window, "requestIdleCallback");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    account = { ...account, mustChangePassword: true };
+    sessionStorage.setItem(UPDATE_RESUME_KEY, JSON.stringify({ view: "catalog", account: "alice", expected: __APP_VERSION__ }));
+    await act(async () => { root.render(<StrictMode><App/></StrictMode>); });
+    await untilFake(() => host.querySelector("form.login-card") !== null, "required password form");
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(host.querySelector(".toast")).toBeNull();
+
+    const inputs = host.querySelectorAll<HTMLInputElement>("form.login-card input");
+    await setInputNow(inputs[0]!, "old-password");
+    await setInputNow(inputs[1]!, "new-password");
+    await setInputNow(inputs[2]!, "new-password");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("form.login-card button.primary")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await untilFake(() => host.querySelector(".app-shell") !== null, "main interface");
+    await untilFake(() => host.querySelector(".toast") !== null, "update notice after password change");
+
+    expect(host.querySelectorAll(".toast")).toHaveLength(1);
+    expect(host.querySelector(".toast")?.textContent).toContain(t("app.updated", { version: __APP_VERSION__ }));
     await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
     expect(host.querySelector(".toast")).toBeNull();
   });
