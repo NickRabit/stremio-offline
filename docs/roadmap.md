@@ -9,7 +9,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `982b60e3` (0.7.171) on 2026-11-29.
+Rechecked against `origin/main` at `19b07f1e` (0.7.174) on 2026-11-29.
 The owner set the order of the next three items on 2026-11-29: the numbered
 rows below, first to third. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18 and 2026-11-29 (see
@@ -51,7 +51,8 @@ metadata store, or scheduler for each platform.
 | Proposed | Sign-in security: overview, bans and alerts | Failed sign-ins in an administrator's section of Statistics, automatic and manual bans of an address or range with unbanning, a temporary lock of an account under attack, and alerts through notifications. Needs the real client address behind a reverse proxy or Cloudflare Tunnel first. Raised by the owner on 2026-11-29. See [Sign-in security](#sign-in-security). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
-| Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. See [Accounts](users.md#two-factor-sign-in). |
+| Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
+| Implemented | Reload after a server update | An open tab, the iPhone home-screen app and the desktop's remote window notice a new server version and reload once at the next safe change of screen, never during playback, with a dialog open or with unsaved text (0.7.172). |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
@@ -81,8 +82,15 @@ Shipped in `main`; implementation details live in the linked guides.
 
 - **Two-factor sign-in**: authenticator-app codes with recovery codes, optional
   for adults and mandatory for administrators when chosen, with recovery through
-  `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**.
+  `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. The
+  Android TV app asks for the code after the password; signing in with a phone
+  works too (0.7.174).
   [Accounts](users.md#two-factor-sign-in), [specification](two-factor-spec.md).
+- **Reload after a server update**: every API answer carries the server
+  version; an open tab, the iPhone home-screen app or the desktop's remote
+  window reloads once at the next safe change of screen onto the screen that
+  was asked for, never during playback, with a dialog open or with unsaved
+  text (0.7.172).
 - **Libraries**: multiple roots, types, move/copy operations, optional content
   moves when changing a root, staged settings, mosaics and galleries.
   [Libraries](libraries.md).
@@ -149,7 +157,9 @@ Shipped in `main`; implementation details live in the linked guides.
   quality, Smaller files, My language only, and their own) in **Settings →
   Download rules**; everyone picks from them for season and whole-show
   downloads and follows, on the web and on the television. Queued jobs and
-  follows keep the rules they were admitted with. [Download rules](downloads.md#download-rules).
+  follows keep the rules they were admitted with. An account's default rules
+  for downloads and follows offer only the rules it may download with
+  (0.7.173). [Download rules](downloads.md#download-rules).
 - **Addons**: scoped search, scheduled/manual manifest refresh, storage rules
   and downloaded-title language. [Addons and downloads](downloads.md).
 - **Search**: search while typing, title-match order of loaded results,
@@ -165,7 +175,10 @@ Shipped in `main`; implementation details live in the linked guides.
   [Desktop guide](../desktop/README.md).
 - **Cloudflare Access**: desktop email-PIN sign-in.
   [Supported sign-in](../desktop/README.md#cloudflare-access).
-- **Phones and tablets**: responsive layouts and Home Screen setup.
+- **Phones and tablets**: responsive layouts and Home Screen setup. On a
+  landscape tablet the catalogue detail runs the full height beside the list
+  and the toolbars fit one row; the menu starts collapsed only on a touch
+  tablet (0.7.173).
   [Mobile guide](mobile.md).
 - **Home**: the queue, Continue watching, new episodes, Ready to play, Recently
   added, Tonight, Favourites (library stars and starred catalogue titles in one
@@ -677,7 +690,8 @@ authenticator app (TOTP, RFC 6238):
 - The secret is stored per account, never exported in a configuration backup
   in plain form, and never written to a log. A code is accepted once within its
   window, and failed codes count towards the existing sign-in attempt limit.
-- Sessions already issued, profile switching by PIN and the television's
+- (As delivered, the TV also asks for the code after a password sign-in.)
+  Sessions already issued, profile switching by PIN and the television's
   sign-in by code stay as they are: the TV is approved from an account that has
   already passed the second factor. Changing the password or turning the factor
   off asks for a current code.
