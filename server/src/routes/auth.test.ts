@@ -1001,3 +1001,35 @@ test("turning the factor off never leaves an account that opens with nothing", a
   assert.equal(off.status, 204);
   assert.equal(findUserById(harness.store.users(), owner.id)!.unlock, "password");
 });
+
+test("turning the factor on keeps a sign-in that was not remembered a browser-session cookie", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret" });
+  const expiresAt = Date.now() + 6 * 60 * 60 * 1000;
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, expiresAt, "sid-short", false)}`;
+  const setup = await api(harness.base, "/api/auth/two-factor/setup", { method: "POST", cookie, body: { currentPassword: "current-secret" } });
+  const { secret } = await setup.json() as { secret: string };
+  const enabled = await api(harness.base, "/api/auth/two-factor/enable", { method: "POST", cookie, body: { code: currentCode(secret) } });
+  assert.equal(enabled.status, 200);
+  const header = enabled.headers.get("set-cookie") ?? "";
+  assert.doesNotMatch(header, /Max-Age/i, "a cookie that was not remembered must not become a 30-day one");
+  const token = parseCookies(header)[SESSION_COOKIE];
+  const info = readSession(findUserById(harness.store.users(), owner.id)!.secret, token);
+  assert.equal(info?.expiresAt, expiresAt);
+  assert.equal(info?.remember, false);
+});
+
+test("turning the factor on keeps a remembered sign-in's expiry", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret" });
+  const expiresAt = Date.now() + 10 * 24 * 60 * 60 * 1000;
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, expiresAt, "sid-long", true)}`;
+  const setup = await api(harness.base, "/api/auth/two-factor/setup", { method: "POST", cookie, body: { currentPassword: "current-secret" } });
+  const { secret } = await setup.json() as { secret: string };
+  const enabled = await api(harness.base, "/api/auth/two-factor/enable", { method: "POST", cookie, body: { code: currentCode(secret) } });
+  const header = enabled.headers.get("set-cookie") ?? "";
+  const maxAge = Number(/Max-Age=(\d+)/i.exec(header)?.[1]);
+  assert.ok(maxAge > 9 * 24 * 60 * 60 && maxAge <= 10 * 24 * 60 * 60, `Max-Age ${maxAge}`);
+});

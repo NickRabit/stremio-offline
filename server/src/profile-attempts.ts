@@ -39,6 +39,16 @@ export class ProfileAttempts {
     this.prune();
   }
 
+  /** Gives back one attempt counted before a secret was checked, when it turned out right but
+   *  the switch still needs another step. Earlier real failures stay counted. */
+  release(userId: string) {
+    const entry = this.failures.get(userId);
+    if (!entry) return;
+    entry.count -= 1;
+    if (entry.count <= 0) { this.failures.delete(userId); return; }
+    if (entry.count <= this.freeAttempts) entry.until = 0;
+  }
+
   succeed(userId: string) {
     this.failures.delete(userId);
   }

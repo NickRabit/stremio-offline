@@ -564,6 +564,16 @@ test("a password switch into a two-factor account asks for a code and keeps the 
 
   const current = await api(harness.base, "/api/auth/me", { cookie });
   assert.equal(current.status, 200, "the caller's session was revoked before the switch succeeded");
+
+  // A right password that only leads to the code prompt never counts as a failure.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const again = await api(harness.base, "/api/profiles/switch", {
+      method: "POST", cookie, body: { id: BOB, password: "current-secret" },
+    });
+    assert.equal(again.status, 403);
+  }
+  assert.equal(profileAttempts.retryAfterMs(BOB), 0);
+  assert.equal(profileAttempts.pinLocked(BOB), false);
 });
 
 test("a right TOTP code switches into a two-factor account once", async (t) => {

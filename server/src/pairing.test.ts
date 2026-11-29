@@ -27,7 +27,7 @@ const user = (over: Partial<UserRecord> = {}): UserRecord => ({
 });
 
 const at = (sessionUser: UserRecord, sid: string, expiresAt: number): SessionInfo =>
-  ({ userId: sessionUser.id, sid, expiresAt });
+  ({ userId: sessionUser.id, sid, expiresAt, remember: true });
 
 const language = () => "en";
 

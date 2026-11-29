@@ -78,4 +78,28 @@ describe("TwoFactorSetup", () => {
     await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
     expect(button("Done")!.disabled).toBe(false);
   });
+
+  it("cannot be closed while the enable request is out, because its answer holds the only copy of the codes", async () => {
+    vi.spyOn(api, "twoFactorSetup").mockResolvedValue({ secret, otpauthUri: "otpauth://totp/x?secret=ABCDEFGHIJKLMNOP" });
+    let answer!: (value: { recoveryCodes: string[] }) => void;
+    vi.spyOn(api, "twoFactorEnable").mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const onClose = vi.fn();
+    const onFinished = vi.fn();
+    await act(async () => { root.render(<TwoFactorSetup session={session} onClose={onClose} onFinished={onFinished}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[type="password"]')!, "secret");
+    await act(async () => { button("Next")!.click(); await Promise.resolve(); });
+    for (let step = 0; step < 20 && !host.querySelector("img.two-factor-qr"); step += 1) await flush();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
+    await act(async () => { button("Next")!.click(); await Promise.resolve(); });
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(button("Cancel")!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${t("common.close")}"]`)!.disabled).toBe(true);
+    await act(async () => { host.querySelector<HTMLElement>(".identify-overlay")!.click(); });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { answer({ recoveryCodes: codes }); });
+    await flush();
+    expect(host.querySelectorAll(".two-factor-codes li")).toHaveLength(10);
+  });
 });

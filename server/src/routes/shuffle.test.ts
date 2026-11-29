@@ -73,7 +73,7 @@ const mount = async (): Promise<Harness> => {
     needsSetup: () => false,
     currentSession: (req) => {
       const user = userOf(req);
-      return user ? { userId: user.id, sid: req.header("x-sid") ?? "sid_alice", expiresAt: Date.now() + 60_000 } : undefined;
+      return user ? { userId: user.id, sid: req.header("x-sid") ?? "sid_alice", expiresAt: Date.now() + 60_000, remember: true } : undefined;
     },
     currentUser: userOf,
     isSecure: () => false,

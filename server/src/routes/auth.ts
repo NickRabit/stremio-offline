@@ -1,6 +1,6 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
-import { clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, REMEMBER_DAYS, sessionCookie, verifyPassword } from "../auth.js";
+import { clearedCookie, createSession, DECOY_HASH, rotatedSessionCookie, hashPassword, LoginThrottle, pruneRevoked, REMEMBER_DAYS, sessionCookie, verifyPassword } from "../auth.js";
 import { AppError } from "../errors.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
@@ -176,7 +176,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     logins.succeed(from);
     const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
-    res.setHeader("set-cookie", sessionCookie(createSession(signIn.secret, signIn.id, expiresAt), remember, ctx.isSecure(req)));
+    res.setHeader("set-cookie", sessionCookie(createSession(signIn.secret, signIn.id, expiresAt, undefined, remember), remember, ctx.isSecure(req)));
     // The column answers "who still uses this account" for an administrator, so it records
     // the sign-in and not every request: writing the state file on each call would be a real
     // cost for a value nobody reads that way.
@@ -247,7 +247,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     logins.succeed(from);
     profileAttempts.succeed(signedIn.id);
     const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
-    res.setHeader("set-cookie", sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt), claims.remember, ctx.isSecure(req)));
+    res.setHeader("set-cookie", sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember), claims.remember, ctx.isSecure(req)));
     const recoveryCodesLeft = matched.step === undefined ? signedIn.twoFactor?.recovery.length : undefined;
     log("INFO", "Sign-in", { username: signedIn.username, remember: claims.remember, secondFactor: matched.step === undefined ? "recovery" : "totp" });
     if (recoveryCodesLeft !== undefined) {
@@ -290,6 +290,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   }));
   app.post("/api/auth/two-factor/enable", asyncRoute(async (req, res) => {
     const user = ctx.currentUser(req);
+    const rotated = ctx.currentSession(req);
     if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
     if (restrictedMode() && !twoFactorSetupRequired(user, ctx.store.settings())) throw new RestrictedError();
     const pending = pendingSetups.get(user.id);
@@ -325,11 +326,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       }));
     });
     pendingSetups.delete(user.id);
-    res.setHeader("set-cookie", sessionCookie(
-      createSession(nextSecret, user.id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000),
-      true,
-      ctx.isSecure(req),
-    ));
+    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned on", { username: user.username });
     res.json({ recoveryCodes: codes });
@@ -360,6 +357,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   }));
   app.delete("/api/auth/two-factor", asyncRoute(async (req, res) => {
     const user = ctx.currentUser(req);
+    const rotated = ctx.currentSession(req);
     const body = secondFactorBody(req.body);
     if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
     if (!user.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
@@ -385,16 +383,17 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       if (requiredFor(live, state.settings)) {
         throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
       }
+      // The code was checked before the write; another request may have spent it since.
+      const spent = matched.step !== undefined
+        ? live.twoFactor.secret !== user.twoFactor!.secret || matched.step <= live.twoFactor.lastStep
+        : typeof body.recoveryCode !== "string" || matchRecoveryCode(live.twoFactor.recovery, body.recoveryCode) === -1;
+      if (spent) throw new AppError("The code is wrong.", "err.badCode", 400);
       withUser(state, live.id, (current) => {
         const { twoFactor: _removed, ...rest } = current;
         return { ...rest, ...(rest.unlock === "none" ? { unlock: "password" as const } : {}), secret: nextSecret, revoked: {} };
       });
     });
-    res.setHeader("set-cookie", sessionCookie(
-      createSession(nextSecret, user.id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000),
-      true,
-      ctx.isSecure(req),
-    ));
+    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned off", { username: user.username });
     res.status(204).end();
@@ -423,6 +422,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   }));
   app.patch("/api/auth/password", asyncRoute(async (req, res) => {
     const account = ctx.currentUser(req);
+    const rotated = ctx.currentSession(req);
     if (!account) throw new AppError("No account has been created yet.", "err.noAccount");
     const body = secondFactorBody(req.body);
     const current = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
@@ -482,7 +482,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         return updated;
       });
     });
-    res.setHeader("set-cookie", sessionCookie(createSession(nextSecret, account.id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000), true, ctx.isSecure(req)));
+    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
     await ctx.stopUserSessions(account.id);

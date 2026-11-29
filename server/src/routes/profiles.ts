@@ -1,5 +1,5 @@
 import type express from "express";
-import { createSession, pruneRevoked, sessionCookie, verifyPassword } from "../auth.js";
+import { pruneRevoked, rotatedSessionCookie, verifyPassword } from "../auth.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -94,6 +94,8 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         checkedPasswordHash = target.passwordHash;
         if (target.twoFactor) {
           if (code === undefined && recoveryCode === undefined) {
+            // The password was right: only the attempt this request reserved is given back.
+            profileAttempts.release(target.id);
             return res.status(403).json({
               error: "Enter the code from your authenticator app.",
               messageKey: "err.secondFactorRequired",
@@ -184,13 +186,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
       tokenSecret = liveTarget.secret;
     });
 
-    const token = createSession(tokenSecret, target.id, info.expiresAt);
-    res.setHeader("set-cookie", sessionCookie(
-      token,
-      true,
-      ctx.isSecure(req),
-      Math.max(1, Math.floor((info.expiresAt - Date.now()) / 1000)),
-    ));
+    res.setHeader("set-cookie", rotatedSessionCookie(tokenSecret, { ...info, userId: target.id }, ctx.isSecure(req)));
     profileAttempts.succeed(target.id);
     await ctx.stopOwnedPlayback(info.sid);
     ctx.forgetMediaPlayback?.(caller.id);

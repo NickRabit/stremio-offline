@@ -167,7 +167,7 @@ function SetupBody({ session, flow }: { session: Session; flow: SetupFlow }) {
 function SetupActions({ flow, onClose }: { flow: SetupFlow; onClose?: () => void }) {
   return <>
     {flow.error && <p className="login-error">{flow.error}</p>}
-    {flow.step !== 3 && onClose && <button type="button" onClick={onClose}>{t("common.cancel")}</button>}
+    {flow.step !== 3 && onClose && <button type="button" onClick={onClose} disabled={flow.busy}>{t("common.cancel")}</button>}
     {flow.step === 3
       ? <button type="submit" className="primary" disabled={!flow.saved}>{t("twoFactor.done")}</button>
       : <button type="submit" className="primary" disabled={flow.busy}>{t("twoFactor.next")}</button>}
@@ -181,7 +181,8 @@ export function TwoFactorSetup({ session, onClose, onFinished }: {
   const body = <SetupBody session={session} flow={flow}/>;
   const actions = <SetupActions flow={flow} onClose={onClose}/>;
   if (!onClose) return <form className="two-factor-inline" onSubmit={flow.submit}>{body}{actions}</form>;
-  const canClose = flow.step !== 3 || flow.saved;
+  // While the enable request is out its answer is the only copy of the recovery codes.
+  const canClose = !flow.busy && (flow.step !== 3 || flow.saved);
   const dismiss = () => { if (flow.step === 3) onFinished(); else onClose(); };
   return <TwoFactorDialog title={flow.step === 3 ? t("twoFactor.recoveryTitle") : t("twoFactor.setupTitle")}
     canClose={canClose} onDismiss={dismiss} onSubmit={flow.submit} foot={actions}>{body}</TwoFactorDialog>;
@@ -236,7 +237,7 @@ export function TwoFactorNewCodesDialog({ session, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const canClose = !codes || saved;
+  const canClose = !busy && (!codes || saved);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
