@@ -9,11 +9,10 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `a5d0c601` (0.7.160) on 2026-11-24.
-The delivery order was set by the owner on 2026-10-30; shipped work has been
-removed from the remaining priorities without changing their relative order.
-The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
-Stremio and Nuvio on 2026-11-05, extended on 2026-11-18 (see
+Rechecked against `origin/main` at `982b60e3` (0.7.171) on 2026-11-29.
+The owner set the order of the next three items on 2026-11-29: the numbered
+rows below, first to third. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
+Stremio and Nuvio on 2026-11-05, extended on 2026-11-18 and 2026-11-29 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
 which items need the strongest model for design and review. The dated engineering audit later in this file is
@@ -29,6 +28,10 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
+| 1 | Notifications | A new episode, a finished or failed download and a full disk reach the household through ntfy, Telegram or browser notifications. Builds on the queue-finished notice that has shipped; ntfy suits a NAS, and the household gets something from it every day. The design must make sure a child never learns a title it may not see. See [Notifications](#notifications). |
+| 2 | Following a series from the television | Follow a series for its new episodes from the Android TV detail, in the same D-pad panel style as the season download that already exists. Small work on a known pattern. See [Android TV](#android-tv). |
+| 3 | Collections, lists and smarter Home rows | TMDB film series and hand-made lists an account can share, then Home rows from a filter, a "Because you watched" row and lists as rows. NuvioTV 1.1 has just added lists to its library (watchlist, manual, external and dynamic), which confirms the direction. See [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
+| Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
 | Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Still open: owned marks for Jellyfin and Emby. [Specification](person-filmography-spec.md). |
@@ -36,15 +39,15 @@ metadata store, or scheduler for each platform.
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Android TV sign-in by code | The TV shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
 | Proposed | Trakt and Simkl | Send what was watched, read the watchlist and history, so people coming from Stremio or Nuvio bring theirs along. See [Trakt and Simkl](#trakt-and-simkl). |
-| Proposed | Notifications | A new episode, a finished or failed download and a full disk reach the household through ntfy, Telegram or browser push. Extends the queue's completion notice. See [Notifications](#notifications). |
-| Proposed | Player extras on the web | Picture in picture, playback speed, dialogue boost and loudness levelling, and a bitrate cap for viewers outside the home network. See [Player extras](#player-extras). |
+| Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. See [Player extras](#player-extras). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
-| Proposed | Collections and shared lists | Film series from TMDB and hand-made lists an account can share with others in the household. See [Collections and lists](#collections-and-lists). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. See [NFO files](#nfo-files). |
 | Proposed | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList with a key in Settings → Services. |
-| Proposed | Subtitle sync and styling | Automatic alignment of addon subtitles to the audio, and subtitle size, colour, background and position, with a separate style for HDR. See [Subtitles](#subtitles). |
+| Proposed | Subtitle sync, TV styling and ASS/SSA | Automatic alignment of addon subtitles to the audio; the web's subtitle styling on Android TV; styled ASS/SSA subtitles with their own fonts, colours and positions. Styling on the web shipped in 0.7.170. See [Subtitles](#subtitles). |
 | Proposed | Night audio on the television | Dynamic range compression and a centre-channel boost inside the Android TV player, so a quiet evening needs no server transcode. See [Night audio on the television](#night-audio-on-the-television). |
-| Proposed | Smarter Home rows | Rows defined by a filter and a sort, a "Because you watched" row from similar titles, and MDBList lists as rows. See [Smarter Home rows](#smarter-home-rows). |
+| Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
@@ -435,7 +438,9 @@ Android 8 and newer (#759), and the download queue opens on the television
 Still open on the television:
 
 - **Following a series** (automatic new episodes) from the TV, in the same panel
-  style as the series download.
+  style as the series download. Second in the owner's order of 2026-11-29.
+- **Playback speed and subtitle styling** on the TV, reading the account's
+  styles set on the web (see [Player extras](#player-extras)).
 
 ### Desktop
 
@@ -497,12 +502,15 @@ the account may not see.
 
 ### Player extras
 
-Playback speed and picture in picture are specified in
+Playback speed, picture in picture and subtitle styling are specified in
 [player-extras-spec.md](player-extras-spec.md).
 
-- **Picture in picture** and **playback speed** in the web player (Emby added
-  speed to its controls, Nuvio added picture in picture). Both are browser
-  features; check that HLS playback and the subtitle overlay survive them.
+- **Picture in picture** and **playback speed** in the web player: implemented
+  in 0.7.170 (Emby added speed to its controls, Nuvio added picture in
+  picture). Where Safari offers its own presentation mode, its answer decides
+  whether the button is shown (0.7.171): an iPhone home-screen app claims the
+  standard API and then refuses every request. Speed on Android TV is still
+  open.
 - **Dialogue boost and loudness levelling** (on Plex's roadmap), as an FFmpeg
   audio filter chosen per account. It turns direct play into a remux or an
   audio transcode, so the player must say so and keep it off by default.
@@ -522,8 +530,7 @@ Shipped, after ideas from Stremio's Android TV and web/desktop updates:
   burst, with the existing seek recovery.
 - **Finish time:** "Ends at 21:50" while the controls are up, from the shown
   position and the live clock; it follows seeks and moves on while paused.
-  There is no playback-speed control yet; if one is added, divide the
-  remaining time by the speed.
+  With playback speed (0.7.170) the remaining time is divided by the speed.
 - **Spoiler-free episodes:** *Blur unwatched episode images* in the TV
   settings, stored with the account. Episodes neither finished nor started show
   their still tiny, dimmed and (Android 12+) blurred. The web shows no episode
@@ -568,9 +575,13 @@ Subtitle styling is specified in
   offset, and keep the manual adjustment as the override.
 - **Subtitle styling** (Nuvio, Stremio): size, colour, background, outline and
   vertical position per account, with an optional separate style for HDR and
-  Dolby Vision, where white text is blinding. Neither client has a setting
-  today: Android TV draws subtitles at a fixed 4.5 % of the screen height
-  (`PlayerSubtitleOverlay.kt`), and the web player uses its own fixed style. Fuller ASS/SSA rendering belongs here too.
+  Dolby Vision, where white text is blinding. Implemented on the web and
+  desktop in 0.7.170. Android TV still draws subtitles at a fixed 4.5 % of the
+  screen height (`PlayerSubtitleOverlay.kt`) and should read the same account
+  styles.
+- **Styled ASS/SSA subtitles** (Stremio's Smart TV app, November 2026): show
+  anime and fansub subtitles with their original fonts, colours and positions
+  instead of flattening them to plain text.
 
 ### Night audio on the television
 
@@ -613,6 +624,38 @@ joining and lets a late viewer catch up. When
 sign-in pairing pattern (short code, QR link, explicit confirmation) rather
 than inventing another invitation flow.
 
+### Rechecked on 2026-11-29
+
+Compared again with Stremio (Web 6.1, Smart TV and the free features of
+November 2026), Nuvio (to 1.5.0), Emby 4.10, Jellyfin 12 and Plex, and checked
+against `main`. NuvioTV 1.1's library lists are folded into
+[Collections and lists](#collections-and-lists). None of the items below exists
+in the code today.
+
+- **Home spotlight** (Stremio Web 6.1 Board Spotlight): a slow slideshow at
+  the top of Home with titles from up to three catalogues or libraries the
+  account picks, OK or a click opening the detail. On a phone it must stay
+  short enough to leave the first row in view; a child account sees only its
+  own libraries and addons.
+- **Media keys and lock-screen controls** (Stremio's Windows app answers the
+  play and pause keys in the background): set the browser's Media Session
+  metadata and actions in the web player, so the keyboard's media keys, the
+  macOS and Windows media overlays, headphones and the phone's lock screen can
+  play, pause and seek, with the title and artwork shown. Nothing in the web
+  or desktop client uses `navigator.mediaSession` today.
+- **Addon order per resource** (Stremio, now free): separate orders for
+  catalogues, search and streams. Today one order per account
+  (`PUT /api/addons/order`) covers all three.
+- **Source filter by description text** (Stremio, now free): hide or prefer
+  sources whose description contains a word, such as a release group. It fits
+  as one more condition in [Download rules](downloads.md#download-rules) and
+  the player's source filters.
+
+Also noticed and declined: Stremio's Live TV page with a programme guide
+(declined below), custom mpv configuration (the desktop app uses the browser
+player) and Nuvio's ClearKey-protected streams on webOS (no such sources
+here).
+
 ### Considered and declined
 
 - Live TV and a programme guide (Stremio, Plex, Emby): a different product.
@@ -632,7 +675,7 @@ implements it too. Elsewhere a cheaper implementer with a clear task is enough.
 | --- | --- | --- |
 | Strongest model throughout | Library bulk rename, guided library split, the system audit and refactoring, send to the television and watch together | Moving files on the NAS together with metadata, favourites and progress must survive a crash and never delete on uncertainty; real-time sync spans three clients. |
 | Strongest model for design and review | Trakt and Simkl, NFO files, the remote bitrate cap, notifications, automatic subtitle sync | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse. |
-| Cheaper implementer | Picture in picture, playback speed, finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling, night audio, smarter Home rows, idle screen, collections | Contained client or read-only server work with existing patterns to follow. |
+| Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource |  Contained client or read-only server work with existing patterns to follow. |
 
 ## Engineering health
 
