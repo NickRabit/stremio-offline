@@ -100,6 +100,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     if (!attempt.admitted) throw tooManyAttempts(attempt.retryAfterMs);
     return attempt;
   };
+  // A signed-in check that passed gives back only its own reservation. Clearing the account's
+  // record instead would let a password-only success (a PIN change) wipe the wrong codes before
+  // it, and guessing a code would never be slowed for somebody who holds session and password.
   const releaseUnlessWrongCode = (reservation: LoginReservation, error: unknown) => {
     if (messageKeyOf(error) !== "err.badCode") accountFailures.release(reservation);
   };
@@ -112,7 +115,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       if (messageKeyOf(error) !== "err.wrongCurrentPassword") releaseUnlessWrongCode(attempt, error);
       throw error;
     }
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
   });
 
   app.get("/api/auth/me", (req, res) => {
@@ -372,7 +375,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     const secret = newTotpSecret();
     pendingSetups.set(user.id, { secret, expiresAt: Date.now() + SETUP_TTL_MS });
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
     res.json({ secret, otpauthUri: otpauthUri(secret, user.username) });
   }));
   app.post("/api/auth/two-factor/enable", asyncRoute(async (req, res) => {
@@ -418,7 +421,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       accountFailures.release(attempt);
       throw error;
     }
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
     pendingSetups.delete(user.id);
     if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     await ctx.stopUserSessions(user.id);
@@ -452,7 +455,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       releaseUnlessWrongCode(attempt, error);
       throw error;
     }
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
     log("INFO", "Recovery codes regenerated", { username: user.username });
     res.json({ recoveryCodes });
   }));
@@ -502,7 +505,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       releaseUnlessWrongCode(attempt, error);
       throw error;
     }
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
     if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned off", { username: user.username });
@@ -616,7 +619,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       releaseUnlessWrongCode(attempt, error);
       throw error;
     }
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
     if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
@@ -667,7 +670,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       accountFailures.release(attempt);
       throw error;
     }
-    accountFailures.succeed(attempt);
+    accountFailures.release(attempt);
     profileAttempts.succeed(account.id);
     log("INFO", pin === null ? "PIN removed" : "PIN set", {
       actor: account.username,

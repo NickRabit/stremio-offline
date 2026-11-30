@@ -723,6 +723,26 @@ test("setup, enable and recovery-code checks are each refused by the shared acco
   assert.ok(Number(recoveryBlocked.headers.get("retry-after")) >= 1);
 });
 
+test("a password-only success does not wipe the wrong two-factor codes counted before it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { role: "user", password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-wipe")}`;
+  const enabled = await enableTwoFactor(harness, cookie, "current-secret");
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const wrong = wrongCodeFor(enabled.secret, step);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const guess = () => api(harness.base, "/api/auth/two-factor/recovery-codes", { method: "POST", cookie: enabled.cookie, body: { code: wrong } });
+  for (let attempt = 0; attempt < 5; attempt += 1) assert.equal((await guess()).status, 400);
+  // The password alone is right: setting a PIN succeeds, and must not reset the count.
+  const pin = await api(harness.base, "/api/auth/pin", { method: "PATCH", cookie: enabled.cookie, body: { currentPassword: "current-secret", pin: "4321" } });
+  assert.equal(pin.status, 200);
+  assert.equal((await guess()).status, 400, "the sixth wrong code is still answered");
+  const blocked = await guess();
+  assert.equal(blocked.status, 429, "and the codes before the PIN change still count towards the pause");
+  assert.equal(await keyOf(blocked), "err.tooManyAttempts");
+});
+
 test("removing a PIN that is the unlock method falls back to password", async (t) => {
   const harness = await mount();
   t.after(harness.close);
