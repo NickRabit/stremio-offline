@@ -106,6 +106,12 @@
           "default": ""
         },
         {
+          "name": "PUBLIC_URL",
+          "label": "Public address",
+          "description": "The address phones reach this instance at, such as https://media.example.net/. Used for the Sign in with phone QR code of a browser opened on localhost.",
+          "default": ""
+        },
+        {
           "name": "IMAGE_CACHE_MB",
           "label": "Artwork cache limit (MB)",
           "description": "Maximum disk space used by the server-side artwork cache.",

@@ -21,7 +21,7 @@ test.describe("auth", () => {
     const form = page.locator("form.login-card");
     await form.getByLabel("Uživatelské jméno").fill("e2e-admin");
     await form.getByLabel("Heslo", { exact: true }).fill("wrong-password");
-    await form.getByRole("button", { name: "Přihlásit se" }).click();
+    await form.getByRole("button", { name: "Přihlásit se", exact: true }).click();
 
     await expect(page.locator(".login-error")).toContainText("Nesprávné jméno nebo heslo.");
   });
@@ -33,7 +33,7 @@ test.describe("auth", () => {
     const form = page.locator("form.login-card");
     await form.getByLabel("Uživatelské jméno").fill("e2e-admin");
     await form.getByLabel("Heslo", { exact: true }).fill("e2e-password");
-    await form.getByRole("button", { name: "Přihlásit se" }).click();
+    await form.getByRole("button", { name: "Přihlásit se", exact: true }).click();
 
     // Short screens hide the catalog heading, so look for the catalog itself.
     await expect(catalogTrigger(page)).toBeVisible();

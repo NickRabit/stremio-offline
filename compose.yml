@@ -36,6 +36,9 @@ services:
       LIBRARY_ROOTS: "${LIBRARY_ROOTS:-}"
       ALLOW_PRIVATE_ADDONS: "${ALLOW_PRIVATE_ADDONS:-0}"
       ALLOW_ADDON_HOSTS: "${ALLOW_ADDON_HOSTS:-}"
+      # The address phones reach this instance at, for the Sign in with phone QR code of a
+      # browser opened on localhost. See docs/configuration.md.
+      PUBLIC_URL: "${PUBLIC_URL:-}"
       RESTRICTED_MODE: "${RESTRICTED_MODE:-0}"
       # Search everywhere: one search over catalogs and libraries. See docs/configuration.md.
       SEARCH_EVERYWHERE_ENABLED: "${SEARCH_EVERYWHERE_ENABLED:-1}"

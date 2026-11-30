@@ -39,14 +39,14 @@ test("a signed-in phone approves an independent TV session and a lost poll can r
     await phone.getByRole("tab", { name: "Account", exact: true }).click();
     await phone.getByRole("button", { name: "Pair a device", exact: true }).click();
     const dialog = phone.getByRole("dialog", { name: "Pair a device" });
-    await dialog.getByLabel("Code on the TV").fill(`${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`);
+    await dialog.getByLabel("Code on the device").fill(`${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`);
     await dialog.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(dialog).toContainText("E2E Bedroom TV");
     await expect(dialog).toContainText(account.username);
     await expect(dialog).toContainText(`${pairing.code.slice(0, 4)} ${pairing.code.slice(4)}`);
     await dialog.getByRole("button", { name: "Sign in this device", exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(phone.getByText("Device approved. Finish signing in on the TV.")).toBeVisible();
+    await expect(phone.getByText("Device approved. It finishes signing in on its own.")).toBeVisible();
 
     const delivered = await tv.post("/api/auth/pair/poll", { data: { pollToken: pairing.pollToken } });
     expect(delivered.status()).toBe(200);

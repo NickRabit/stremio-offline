@@ -17,6 +17,9 @@ services:
       LIBRARY_ROOTS: "${LIBRARY_ROOTS:-}"
       ALLOW_PRIVATE_ADDONS: "${ALLOW_PRIVATE_ADDONS:-0}"
       ALLOW_ADDON_HOSTS: "${ALLOW_ADDON_HOSTS:-}"
+      # The address phones reach this instance at, for the Sign in with phone QR code of a
+      # browser opened on localhost. See docs/configuration.md.
+      PUBLIC_URL: "${PUBLIC_URL:-}"
       IMAGE_CACHE_MB: "${IMAGE_CACHE_MB:-512}"
       ARTWORK_CACHE_MB: "${ARTWORK_CACHE_MB:-256}"
     # Add this block on a Linux host with Intel QuickSync or VAAPI hardware:

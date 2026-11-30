@@ -11,7 +11,7 @@ const match = (rules: Rule[], method: string, path: string) =>
   rules.some((rule) => rule.method === method.toUpperCase() && rule.pattern.test(path));
 
 export const OPEN_PATHS: ReadonlySet<string> = new Set([
-  "/status", "/auth/login", "/auth/login/code", "/auth/me", "/auth/setup", "/auth/pair/start", "/auth/pair/poll",
+  "/status", "/auth/login", "/auth/login/code", "/auth/me", "/auth/setup", "/auth/pair/start", "/auth/pair/poll", "/auth/pair/cancel",
 ]);
 
 /** What an ordinary user may reach. Anything not here is administrator-only:
@@ -39,6 +39,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/profiles\/switch$/ },
   { method: "POST", pattern: /^\/auth\/pair\/start$/ },
   { method: "POST", pattern: /^\/auth\/pair\/poll$/ },
+  { method: "POST", pattern: /^\/auth\/pair\/cancel$/ },
   { method: "POST", pattern: /^\/auth\/pair\/inspect$/ },
   { method: "POST", pattern: /^\/auth\/pair\/approve$/ },
   { method: "POST", pattern: /^\/auth\/pair\/deny$/ },
