@@ -105,6 +105,31 @@ test("repeated sign-in failures buy time and a success clears the record", () =>
   assert.equal(throttle.retryAfterMs("10.0.0.1"), 0);
 });
 
+test("reservations are counted synchronously, and success keeps other keys' history", () => {
+  let now = 0;
+  const throttle = new LoginThrottle(() => now, 5, 1000, 4000);
+  for (let attempt = 0; attempt < 5; attempt += 1) throttle.fail("source");
+
+  const successful = throttle.reserve(["source", "alice"]);
+  assert.equal(successful.admitted, true);
+  if (!successful.admitted) return;
+  throttle.succeed("alice");
+  throttle.release(successful);
+  assert.equal(throttle.retryAfterMs("source"), 0, "releasing a success must not clear five earlier failures");
+
+  const sixth = throttle.reserve(["source", "bob"]);
+  assert.equal(sixth.admitted, true, "the sixth check is the one that starts the pause");
+  if (!sixth.admitted) return;
+  assert.equal(throttle.retryAfterMs("source"), 1000);
+  const blocked = throttle.reserve(["source", "carol"]);
+  assert.deepEqual(blocked, { admitted: false, retryAfterMs: 1000 });
+  assert.equal(throttle.retryAfterMs("carol"), 0, "a refused reservation counts no unused key");
+
+  now = 1000;
+  const next = throttle.reserve(["source", "carol"]);
+  assert.equal(next.admitted, true);
+});
+
 test("a forgotten address starts over and the record does not grow without bound", () => {
   let now = 0;
   const throttle = new LoginThrottle(() => now, 0, 1000, 4000, 10_000, 2);

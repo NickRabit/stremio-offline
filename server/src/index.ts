@@ -104,7 +104,7 @@ import { LibraryRenameRecovery } from "./library-rename-recovery.js";
 import { LibraryOps } from "./library-ops.js";
 import { registerAddonsRoutes } from "./routes/addons.js";
 import { registerAdminSourceProfilesRoutes } from "./routes/admin-source-profiles.js";
-import { registerAuthRoutes } from "./routes/auth.js";
+import { privateAuthResponses, registerAuthRoutes } from "./routes/auth.js";
 import { registerProfilesRoutes } from "./routes/profiles.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
 import { AvatarStore } from "./avatars.js";
@@ -868,6 +868,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 app.use("/api", appVersionHeader());
+app.use("/api/auth", privateAuthResponses);
 // A client log bundle may carry up to 512 KB, more than an ordinary request. Its own parser
 // runs first, so the smaller limit below never sees the body. The parser sits a little above
 // the route's own ceiling, so a bundle that is over it is refused with the catalogue key
@@ -911,11 +912,6 @@ const playbackMeta = (stream: StreamItem): TrafficMeta => {
     : statMeta({ source: "catalog", url: stream.url, title: sourceTitle(stream) || providerOf(stream.url), addonKey: stream.addonKey, addonName: stream.addonName });
 };
 
-app.use("/api/auth/pair", (_req, res, next) => {
-  res.setHeader("cache-control", "private, no-store");
-  res.setHeader("pragma", "no-cache");
-  next();
-});
 const unauthorized = new RepeatFilter();
 app.use("/api", (req, res, next) => {
   if (OPEN_PATHS.has(req.path)) return next();
