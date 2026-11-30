@@ -64,7 +64,7 @@ export function listenForDesktopRecoveryChecks(
     const user = findUser(store.users(), message.username);
     const outcome: DesktopRecoveryCheckOutcome = !user
       ? "unknown-account"
-      : desktopRecoveryKeyMatches(user.desktopRecoveryKey?.digest, message.key)
+      : !user.child && !user.disabled && desktopRecoveryKeyMatches(user.desktopRecoveryKey?.digest, message.key)
         ? "match"
         : "recovery-failed";
     parentPort.postMessage({

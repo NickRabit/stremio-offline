@@ -147,8 +147,7 @@ Elsewhere:
 - **Profile switching.** Entering an account that has the factor with its
   password also asks for its code. Entering it with a PIN works as before. On a shared
   device, choose **Password** for a parent profile if entering it should require
-  the second factor. An
-  account with the factor is never opened with **Nothing**.
+  the second factor. An account with the factor is never opened with **Nothing**.
 - **Android TV.** After the password the TV asks for the code from the app or
   a recovery code; **Sign in with phone** (below) works too. An administrator
   who still has to set up the factor is asked to do it in the web interface
@@ -178,7 +177,8 @@ password and this recovery key. A valid key resets the password once, turns
 two-factor sign-in off, signs the account's devices out and is consumed. A
 missing, wrong or already-used key changes nothing and does not fall back to
 the operator reset. Replacing the key immediately invalidates the old one; an
-operator or administrator password reset also invalidates it. The desktop app
+account password change, password reset, switch to a child profile or account
+disablement also invalidates it. The desktop app
 checks a running local server before restarting it, then checks and consumes
 the key again inside the serialized reset.
 

@@ -16,10 +16,10 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort }: Env
   const resetValue = env.ADMIN_PASSWORD_RESET;
   if (!resetValue) return;
   const force = env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND === "1";
+  if (env.DESKTOP_ACCOUNT_RECOVERY === "1" && !force) return;
   try {
     const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, {
       force,
-      requireRecoveryKey: force,
       ...(force ? { recoveryKey: env.DESKTOP_RECOVERY_KEY } : {}),
     });
     if (force) {

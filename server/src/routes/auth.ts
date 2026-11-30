@@ -1,3 +1,4 @@
+import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 import type express from "express";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -102,6 +103,17 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   const releaseUnlessWrongCode = (reservation: LoginReservation, error: unknown) => {
     if (messageKeyOf(error) !== "err.badCode") accountFailures.release(reservation);
   };
+
+  registerDesktopRecoveryKeyRoutes(app, ctx, async (userId, verify) => {
+    const attempt = reserveAccount(userId);
+    try {
+      await verify();
+    } catch (error) {
+      if (messageKeyOf(error) !== "err.wrongCurrentPassword") releaseUnlessWrongCode(attempt, error);
+      throw error;
+    }
+    accountFailures.succeed(attempt);
+  });
 
   app.get("/api/auth/me", (req, res) => {
     // The language rides along on the one call the sign-in and setup screens can make

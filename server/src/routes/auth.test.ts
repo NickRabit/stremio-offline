@@ -427,7 +427,7 @@ test("POST /api/auth/login answers 401, then 429 with retry-after after six fail
   assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
 });
 
-test("password sign-in reserves before hashing, so a concurrent burst cannot outrun the budget", async (t) => {
+test("password sign-in reserves the normalized account across addresses before hashing", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   await seedUser(harness.store, { password: "right-password" });
@@ -435,7 +435,7 @@ test("password sign-in reserves before hashing, so a concurrent burst cannot out
   const responses = await Promise.all(Array.from({ length: 20 }, (_value, index) => api(harness.base, "/api/auth/login", {
     method: "POST",
     body: { username: index % 2 === 0 ? "owner" : "OWNER", password: "wrong-password" },
-    ip: "10.11.0.1",
+    ip: `10.11.0.${index + 1}`,
   })));
   assert.equal(responses.filter((response) => response.status === 401).length, 6);
   assert.equal(responses.filter((response) => response.status === 429).length, 14);

@@ -13,7 +13,6 @@ import {
   type Role, type UnlockMethod, type UserPermissions, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
-import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 
 export interface UsersDeps extends RouteContext {
   /** Everything one account holds, and its unfinished queue work with the partial files
@@ -42,8 +41,6 @@ const sweepGrants = (state: State, id: string): void => {
 
 export function registerUsersRoutes(app: express.Application, deps: UsersDeps): void {
   const { store, currentUser, deleteUserAccess, permissionsChanged, stopUserSessions } = deps;
-
-  registerDesktopRecoveryKeyRoutes(app, deps);
 
   /** The administrator the request speaks for. The role gate has already refused everybody
    *  else, so a request that names nobody is a bug rather than a case. */
@@ -249,6 +246,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           ...(cutOff ? { secret: randomBytes(32).toString("hex"), revoked: {} } : {}),
           permissions,
         };
+        if (nextChild || cutOff) delete next.desktopRecoveryKey;
         profileChanged = Boolean(next.switcher) !== Boolean(user.switcher)
           || (next.unlock ?? "password") !== (user.unlock ?? "password");
         changed = next.role !== user.role

@@ -1216,20 +1216,20 @@ test("a recovery key resets once, rejects a missing or wrong key, and cannot be 
   const { key } = await issued.json() as { key: string };
   const before = JSON.stringify(findUserById(harness.store.users(), BOB));
   await assert.rejects(
-    harness.store.resetPasswordFromEnv("bob", "missing-key-password", { force: true, requireRecoveryKey: true }),
+    harness.store.resetPasswordFromEnv("bob", "missing-key-password", { force: true }),
     (error: unknown) => (error as { messageKey?: string }).messageKey === "err.desktopRecoveryInvalidKey",
   );
   assert.equal(JSON.stringify(findUserById(harness.store.users(), BOB)), before);
   await assert.rejects(
     harness.store.resetPasswordFromEnv("bob", "wrong-key-password", {
-      force: true, requireRecoveryKey: true, recoveryKey: "0000-0000-0000-0000-0000-0000-0000-0000",
+      force: true, recoveryKey: "0000-0000-0000-0000-0000-0000-0000-0000",
     }),
     (error: unknown) => (error as { messageKey?: string }).messageKey === "err.desktopRecoveryInvalidKey",
   );
   assert.equal(JSON.stringify(findUserById(harness.store.users(), BOB)), before);
 
   const reset = await harness.store.resetPasswordFromEnv("bob", "new-password", {
-    force: true, requireRecoveryKey: true, recoveryKey: key,
+    force: true, recoveryKey: key,
   });
   assert.equal(reset.outcome, "reset");
   const changed = findUserById(harness.store.users(), BOB)!;
@@ -1238,7 +1238,7 @@ test("a recovery key resets once, rejects a missing or wrong key, and cannot be 
   const afterReset = JSON.stringify(changed);
   await assert.rejects(
     harness.store.resetPasswordFromEnv("bob", "replayed-password", {
-      force: true, requireRecoveryKey: true, recoveryKey: key,
+      force: true, recoveryKey: key,
     }),
     (error: unknown) => (error as { messageKey?: string }).messageKey === "err.desktopRecoveryInvalidKey",
   );

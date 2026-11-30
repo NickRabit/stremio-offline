@@ -373,7 +373,7 @@ export class Store {
   async resetPasswordFromEnv(
     username: string | undefined,
     password: string,
-    options?: { force?: boolean; recoveryKey?: string; requireRecoveryKey?: boolean },
+    options?: { force?: boolean; recoveryKey?: string },
   ): Promise<EnvResetOutcome> {
     const target = findUser(this.users(), username ?? "");
     if (!target) return { outcome: "unknown-account" };
@@ -388,8 +388,8 @@ export class Store {
         outcome = { outcome: "unknown-account" };
         return false;
       }
-      if (options?.requireRecoveryKey) {
-        if (!options.recoveryKey || !desktopRecoveryKeyMatches(live.desktopRecoveryKey?.digest, options.recoveryKey)) {
+      if (options?.force) {
+        if (live.child || live.disabled || !options.recoveryKey || !desktopRecoveryKeyMatches(live.desktopRecoveryKey?.digest, options.recoveryKey)) {
           throw new AppError("The recovery key is invalid.", "err.desktopRecoveryInvalidKey", 400);
         }
       }

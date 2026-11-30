@@ -110,8 +110,11 @@ test("forced recovery requires both desktop variables and carries the key", asyn
     const logger = collectLog();
     const parent = collectParent();
     await applyEnvPasswordReset({ store: fake.store, env, log: logger.logger, parentPort: parent.parentPort });
+    if (env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND !== "1") {
+      assert.equal(fake.calls.length, 0);
+      continue;
+    }
     assert.equal(fake.calls[0]?.[2]?.force, env.DESKTOP_LOCAL_BACKEND === "1" && env.DESKTOP_ACCOUNT_RECOVERY === "1");
-    assert.equal(fake.calls[0]?.[2]?.requireRecoveryKey, fake.calls[0]?.[2]?.force);
     assert.equal(fake.calls[0]?.[2]?.recoveryKey, fake.calls[0]?.[2]?.force ? "key-1" : undefined);
     assert.equal(parent.messages.length, fake.calls[0]?.[2]?.force ? 1 : 0);
   }

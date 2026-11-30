@@ -1639,7 +1639,7 @@ const registerHandlers = () => {
       const checked = await backend.checkAccountRecovery(username, recoveryKey);
       if (checked === "unknown-account") return answer("unknown-account");
       if (checked === "recovery-failed") return answer("invalid-key");
-      if (childLocked()) return answer("unavailable");
+      if (checked !== "match" || childLocked()) return answer("unavailable");
 
       backend.setOneShotEnv({
         ADMIN_USERNAME: username,
