@@ -459,6 +459,32 @@ describe("NotificationChannelSettings", () => {
     expect(installed.state.admin.ntfy).toEqual({ enabled: true, server: "https://b.example", allowLan: false, tokenSet: true });
     expect(byAria<HTMLInputElement>(en["notifyAdmin.server"]).value).toBe("https://b.example");
     expect(host.textContent).toContain(en["notifyAdmin.tokenStored"]);
+    expect(token.value).toBe("");
+    expect(save.disabled).toBe(true);
+    await act(async () => { save.click(); await flush(); });
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("discards a token typed before a move to another server in the same tab", async () => {
+    await renderAdmin();
+    const token = byAria<HTMLInputElement>(en["notifyAdmin.token"]);
+    const server = byAria<HTMLInputElement>(en["notifyAdmin.server"]);
+    await act(async () => {
+      for (const [input, value] of [[token, "token-for-original-server"], [server, "https://new.example"]] as const) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    expect(token.value).toBe("token-for-original-server");
+    await act(async () => {
+      server.closest(".credentials-row")!.querySelector<HTMLButtonElement>("button.primary")!.click();
+      await flush();
+    });
+    expect(token.value).toBe("");
+    const saveToken = token.closest(".credentials-row")!.querySelector<HTMLButtonElement>("button.primary")!;
+    expect(saveToken.disabled).toBe(true);
+    await act(async () => { saveToken.click(); await flush(); });
+    expect(writes().map((call) => JSON.parse(call.body!))).toEqual([{ ntfy: { server: "https://new.example" } }]);
   });
 
   it("keeps a typed server address through a parent render and a LAN save until its own save", async () => {

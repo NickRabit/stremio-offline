@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { api, ApiError } from "./api";
 import { copyText } from "./clipboard";
@@ -245,7 +245,13 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
   const [busy, setBusy] = useState(false);
   // null while nothing is typed: the field then shows the address the server confirmed.
   const [serverDraft, setServerDraft] = useState<string | null>(null);
-  const [token, setToken] = useState("");
+  const [tokenDraft, setTokenDraft] = useState<{ value: string; origin: string } | null>(null);
+  const token = tokenDraft?.value ?? "";
+  const acceptView = useCallback((next: NotificationAdminView) => {
+    const origin = originOf(next.ntfy.server);
+    setTokenDraft((draft) => draft?.origin === origin ? draft : null);
+    setView(next);
+  }, []);
   const reportError = useLatest(onError);
   useUnsavedDraft(token.trim() !== "", token);
   useUnsavedDraft(serverDraft !== null && serverDraft.trim() !== (view?.ntfy.server ?? ""), serverDraft ?? "");
@@ -254,11 +260,11 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
     if (restricted) return;
     let active = true;
     void api.notificationAdmin().then(
-      (next) => { if (active) setView(next); },
+      (next) => { if (active) acceptView(next); },
       (error) => { if (active) reportError.current(error); },
     );
     return () => { active = false; };
-  }, [reportError, restricted]);
+  }, [acceptView, reportError, restricted]);
 
   if (restricted || !view) return null;
 
@@ -266,13 +272,14 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
   const save = async (ntfy: Parameters<typeof api.updateNotificationAdmin>[0]["ntfy"]) => {
     setBusy(true);
     try {
-      setView(await api.updateNotificationAdmin({ ntfy }));
+      acceptView(await api.updateNotificationAdmin({ ntfy }));
       return true;
     } catch (error) {
       onError(error);
       // Another tab moved the server: show the address the token would now go to.
       if (error instanceof ApiError && error.messageKey === "err.ntfyServerChanged") {
-        try { setView(await api.notificationAdmin()); } catch { /* the error above is already shown */ }
+        setTokenDraft(null);
+        try { acceptView(await api.notificationAdmin()); } catch { /* the error above is already shown */ }
       }
       return false;
     } finally {
@@ -282,12 +289,12 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
   // The token is bound to the address this tab last confirmed, not to whatever the server holds now.
   const saveToken = async () => {
     const value = token.trim();
-    if (!value) return;
-    if (await save({ token: value, expectedOrigin: originOf(view.ntfy.server) })) setToken("");
+    if (!value || !tokenDraft) return;
+    if (await save({ token: value, expectedOrigin: tokenDraft.origin })) setTokenDraft(null);
   };
   const removeToken = async () => {
     if (!confirm(t("notifyAdmin.tokenRemoveConfirm"))) return;
-    if (await save({ token: "", expectedOrigin: originOf(view.ntfy.server) })) setToken("");
+    if (await save({ token: "", expectedOrigin: originOf(view.ntfy.server) })) setTokenDraft(null);
   };
 
   return <section className="panel settings-section credentials-section notification-channel-section">
@@ -351,7 +358,7 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
               aria-label={t("notifyAdmin.token")}
               value={token}
               disabled={busy}
-              onChange={(event) => setToken(event.target.value)}
+              onChange={(event) => setTokenDraft({ value: event.target.value, origin: originOf(view.ntfy.server) })}
             />
           </label>
           <div className="setting-actions">
