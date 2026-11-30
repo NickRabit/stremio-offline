@@ -118,6 +118,31 @@ export function rotatedSessionCookie(secret: string, info: SessionInfo, secure: 
   return sessionCookie(token, info.remember, secure, info.remember ? seconds : undefined);
 }
 
+const DEVICE_COOKIE_PREFIX = "stremio_offline_device_";
+const DEVICE_DAYS = 365;
+
+/** Proof that this browser once signed in to the account. The account's password hash keys it,
+ *  so a new password retires every device at once. */
+const deviceMac = (user: { id: string; passwordHash: string }): string =>
+  createHmac("sha256", user.passwordHash).update(`device:${user.id}`).digest("base64url");
+
+/** Set beside the session on every sign-in, and kept on sign-out: it is what lets the owner
+ *  past a lock that somebody else's wrong guesses put on the account name. */
+export function deviceCookie(user: { id: string; passwordHash: string }, secure: boolean): string {
+  const parts = [`${DEVICE_COOKIE_PREFIX}${user.id}=${deviceMac(user)}`, "Path=/", "HttpOnly", "SameSite=Lax",
+    `Max-Age=${DEVICE_DAYS * 24 * 60 * 60}`];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function knownDevice(cookieHeader: string | undefined, user: { id: string; passwordHash: string }): boolean {
+  const presented = parseCookies(cookieHeader)[`${DEVICE_COOKIE_PREFIX}${user.id}`];
+  if (!presented) return false;
+  const a = Buffer.from(presented);
+  const b = Buffer.from(deviceMac(user));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export const clearedCookie = () => `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 
 interface LoginFailure {
@@ -179,11 +204,12 @@ export class LoginThrottle {
     return { key, entry, before, after: entry.until };
   }
 
-  /** Counts every key synchronously, or returns the wait without changing any count. */
-  reserve(keys: readonly string[]): LoginAttempt {
+  /** Counts every key synchronously, or returns the wait without changing any count. Only
+   *  `waitKeys` can refuse the attempt; the other keys are still counted. */
+  reserve(keys: readonly string[], waitKeys: readonly string[] = keys): LoginAttempt {
     this.prune();
     let retryAfterMs = 0;
-    for (const key of new Set(keys)) retryAfterMs = Math.max(retryAfterMs, this.waitFor(key));
+    for (const key of new Set(waitKeys)) retryAfterMs = Math.max(retryAfterMs, this.waitFor(key));
     if (retryAfterMs > 0) return { admitted: false, retryAfterMs };
     return { admitted: true, entries: [...new Set(keys)].map((key) => this.count(key)) };
   }

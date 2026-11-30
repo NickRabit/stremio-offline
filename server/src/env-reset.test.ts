@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { applyEnvPasswordReset, type EnvResetDeps } from "./env-reset.js";
+import { AppError } from "./errors.js";
 import { desktopRecoveryDigest } from "./desktop-recovery.js";
 import { type log } from "./logger.js";
 import { defaultInstanceSettings, Store, type EnvResetOutcome } from "./store.js";
@@ -220,4 +221,20 @@ test("an operator reset leaves a required administrator on the setup gate", asyn
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("a reset password the policy refuses changes nothing and is logged as an error naming the rule", async () => {
+  const refused = fakeStore(new AppError("Administrator passwords need at least 12 characters.", "auth.adminPasswordLength"));
+  const refusedLog = collectLog();
+  await applyEnvPasswordReset({
+    store: refused.store,
+    env: { ADMIN_PASSWORD_RESET: "short-pass", ADMIN_USERNAME: "owner" },
+    log: refusedLog.logger,
+    parentPort: null,
+  });
+  assert.deepEqual(refusedLog.calls, [
+    ["ERROR", "ADMIN_PASSWORD_RESET was refused; choose a password that meets the rule and restart", {
+      username: "owner", reason: "Administrator passwords need at least 12 characters.", rule: "auth.adminPasswordLength",
+    }],
+  ]);
 });

@@ -442,6 +442,41 @@ test("password sign-in reserves the normalized account across addresses before h
   assert.ok(responses.filter((response) => response.status === 429).every((response) => Number(response.headers.get("retry-after")) >= 1));
 });
 
+test("a browser that signed in before is not locked out by other people's wrong guesses at its name", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await seedUser(harness.store, { password: "right-password" });
+  const first = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "owner", password: "right-password" }, ip: "192.168.1.10" });
+  assert.equal(first.status, 200);
+  const device = first.headers.getSetCookie().find((cookie) => cookie.startsWith("stremio_offline_device_usr_00000001="));
+  assert.ok(device, "a sign-in leaves a device cookie beside the session");
+  assert.match(device!, /HttpOnly/);
+  const deviceCookie = device!.split(";")[0]!;
+
+  // Somebody guesses at the name from many addresses until the name is locked.
+  // The clock stands still from here, so the lock cannot run out between the requests.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const guesses: number[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    guesses.push((await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "owner", password: "guess" }, ip: `203.0.113.${index + 1}` })).status);
+  }
+  assert.deepEqual(guesses, [401, 401, 401, 401, 401, 401, 429, 429, 429, 429, 429, 429]);
+  const stranger = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "owner", password: "right-password" }, ip: "198.51.100.7" });
+  assert.equal(stranger.status, 429, "a browser without the device cookie is still held by the name's lock");
+
+  const owner = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "right-password" }, ip: "192.168.1.10", cookie: deviceCookie,
+  });
+  assert.equal(owner.status, 200, "the owner's own browser gets in");
+
+  // The cookie proves a past sign-in, not the password: a wrong one is still refused and counted.
+  const wrong = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "nope" }, ip: "192.168.1.11", cookie: deviceCookie,
+  });
+  assert.equal(wrong.status, 401);
+
+});
+
 test("a successful sign-in does not clear failures recorded for another account at the same address", async (t) => {
   const harness = await mount();
   t.after(harness.close);

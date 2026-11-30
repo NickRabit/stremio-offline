@@ -329,6 +329,11 @@ it("account recovery trims the account name and shows every outcome", async () =
   bridge.recoverAccount.mockResolvedValueOnce({ outcome: "invalid-key" });
   await click(button("Recover the account"));
   expect(host.textContent).toContain("That recovery key does not match this account");
+
+  // The rule the server named, not a generic failure.
+  bridge.recoverAccount.mockResolvedValueOnce({ outcome: "weak-password", reason: "auth.adminPasswordLength" });
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("Administrator passwords need at least 12 characters.");
 });
 
 it("account recovery is not offered while a remote server is the one in use", async () => {

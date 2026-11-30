@@ -43,7 +43,11 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort }: Env
     }
   } catch (error) {
     if (!force && error instanceof AppError && error.messageKey.startsWith("auth.")) {
-      log("WARN", "ADMIN_PASSWORD_RESET was refused", { reason: error.message });
+      // Nothing changed, and the operator is locked out until they act: say so as an error,
+      // naming the account and the rule, rather than as a warning nobody reads.
+      log("ERROR", "ADMIN_PASSWORD_RESET was refused; choose a password that meets the rule and restart", {
+        username: env.ADMIN_USERNAME, reason: error.message, rule: error.messageKey,
+      });
       return;
     }
     if (!force) throw error;

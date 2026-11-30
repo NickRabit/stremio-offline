@@ -69,3 +69,26 @@ test("the local recovery check answers without changing the account", () => {
   ]);
   assert.deepEqual(record.desktopRecoveryKey, { digest: desktopRecoveryDigest(key), createdAt: "2026-01-01T00:00:00.000Z" });
 });
+
+test("the local recovery check names the password rule a right key's new password breaks", () => {
+  const key = newDesktopRecoveryKey();
+  const record = { ...user(), desktopRecoveryKey: { digest: desktopRecoveryDigest(key), createdAt: "2026-01-01T00:00:00.000Z" } };
+  const sent: unknown[] = [];
+  let receive!: (message: unknown) => void;
+  listenForDesktopRecoveryChecks({
+    on(_event: "message", listener: (message: unknown) => void) { receive = listener; },
+    postMessage(message: unknown) { sent.push(message); },
+  }, { users: () => [record] }, { DESKTOP_LOCAL_BACKEND: "1" });
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  receive({ type: "desktop-recovery-key-check", requestId: id(1), username: "owner", key, password: "short-pass" });
+  receive({ type: "desktop-recovery-key-check", requestId: id(2), username: "owner", key, password: "password1234" });
+  receive({ type: "desktop-recovery-key-check", requestId: id(3), username: "owner", key, password: "a long enough phrase" });
+  // A wrong key learns nothing about the password.
+  receive({ type: "desktop-recovery-key-check", requestId: id(4), username: "owner", key: "0000-0000-0000-0000-0000-0000-0000-0000", password: "short" });
+  assert.deepEqual(sent, [
+    { type: "desktop-recovery-key-check-result", requestId: id(1), outcome: "weak-password", reason: "auth.adminPasswordLength" },
+    { type: "desktop-recovery-key-check-result", requestId: id(2), outcome: "weak-password", reason: "auth.passwordCommon" },
+    { type: "desktop-recovery-key-check-result", requestId: id(3), outcome: "match" },
+    { type: "desktop-recovery-key-check-result", requestId: id(4), outcome: "recovery-failed" },
+  ]);
+});

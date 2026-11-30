@@ -183,11 +183,17 @@ export interface AccountRecoveryResult {
   username: string | null;
 }
 
-export type AccountRecoveryCheckResult = "match" | "unknown-account" | "recovery-failed" | "unavailable";
+export type AccountRecoveryCheckOutcome = "match" | "unknown-account" | "recovery-failed" | "weak-password" | "unavailable";
 
-interface AccountRecoveryCheckReply {
+/** `reason` is the catalogue key of the password rule a weak password broke. */
+export interface AccountRecoveryCheckResult {
+  outcome: AccountRecoveryCheckOutcome;
+  reason?: string;
+}
+
+interface AccountRecoveryCheckReply extends AccountRecoveryCheckResult {
   requestId: string;
-  outcome: Exclude<AccountRecoveryCheckResult, "unavailable">;
+  outcome: Exclude<AccountRecoveryCheckOutcome, "unavailable">;
 }
 
 export function readAccountRecoveryCheckMessage(message: unknown): AccountRecoveryCheckReply | null {
@@ -195,8 +201,10 @@ export function readAccountRecoveryCheckMessage(message: unknown): AccountRecove
   const record = message as Record<string, unknown>;
   if (record.type !== "desktop-recovery-key-check-result"
     || typeof record.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(record.requestId)
-    || (record.outcome !== "match" && record.outcome !== "unknown-account" && record.outcome !== "recovery-failed")) return null;
-  return { requestId: record.requestId, outcome: record.outcome };
+    || (record.outcome !== "match" && record.outcome !== "unknown-account" && record.outcome !== "recovery-failed"
+      && record.outcome !== "weak-password")) return null;
+  const reason = typeof record.reason === "string" && /^auth\.[A-Za-z]+$/.test(record.reason) ? record.reason : undefined;
+  return { requestId: record.requestId, outcome: record.outcome, ...(reason ? { reason } : {}) };
 }
 
 export function readAccountRecoveryMessage(message: unknown): AccountRecoveryResult | null {
@@ -473,24 +481,27 @@ export class LocalBackend {
     this.oneShotEnv = null;
   }
 
-  checkAccountRecovery(username: string, recoveryKey: string): Promise<AccountRecoveryCheckResult> {
+  checkAccountRecovery(username: string, recoveryKey: string, password?: string): Promise<AccountRecoveryCheckResult> {
     const child = this.tracked?.child;
-    if (!this.connection || !child?.postMessage) return Promise.resolve("unavailable");
+    if (!this.connection || !child?.postMessage) return Promise.resolve({ outcome: "unavailable" });
     const postMessage = child.postMessage.bind(child);
     const requestId = randomUUID();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.recoveryChecks.delete(requestId);
-        resolve("unavailable");
+        resolve({ outcome: "unavailable" });
       }, 5_000);
       timer.unref?.();
       this.recoveryChecks.set(requestId, { resolve, timer });
       try {
-        postMessage({ type: "desktop-recovery-key-check", requestId, username, key: recoveryKey });
+        postMessage({
+          type: "desktop-recovery-key-check", requestId, username, key: recoveryKey,
+          ...(password === undefined ? {} : { password }),
+        });
       } catch {
         clearTimeout(timer);
         this.recoveryChecks.delete(requestId);
-        resolve("unavailable");
+        resolve({ outcome: "unavailable" });
       }
     });
   }
@@ -581,7 +592,7 @@ export class LocalBackend {
     this.launchedWith = null;
     for (const pending of this.recoveryChecks.values()) {
       clearTimeout(pending.timer);
-      pending.resolve("unavailable");
+      pending.resolve({ outcome: "unavailable" });
     }
     this.recoveryChecks.clear();
     if (!tracked || tracked.exited) return Promise.resolve();
@@ -643,7 +654,7 @@ export class LocalBackend {
       if (!reply || !pending) return;
       clearTimeout(pending.timer);
       this.recoveryChecks.delete(reply.requestId);
-      pending.resolve(reply.outcome);
+      pending.resolve(reply.reason ? { outcome: reply.outcome, reason: reply.reason } : { outcome: reply.outcome });
     });
     child.on("exit", (code) => this.onExit(tracked, code));
     // A fresh child gets the whole limit, and every progress report starts it again.
@@ -714,7 +725,7 @@ export class LocalBackend {
     this.launchedWith = null;
     for (const pending of this.recoveryChecks.values()) {
       clearTimeout(pending.timer);
-      pending.resolve("unavailable");
+      pending.resolve({ outcome: "unavailable" });
     }
     this.recoveryChecks.clear();
     if (!wasConnected) return;

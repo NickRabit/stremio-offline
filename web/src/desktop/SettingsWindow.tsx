@@ -15,6 +15,11 @@ const isCurrent = (state: ShellState, target: Target) => {
   return current.kind === target.kind && (current.kind === "local" || (target.kind === "profile" && current.id === target.id));
 };
 
+/** The password rules the server can name when it refuses a recovery password. */
+const PASSWORD_RULES = ["auth.adminPasswordLength", "auth.passwordCommon", "auth.passwordTooShort"] as const;
+const passwordRule = (reason: string | undefined): (typeof PASSWORD_RULES)[number] | "desktop.recoverFailed" =>
+  PASSWORD_RULES.find((rule) => rule === reason) ?? "desktop.recoverFailed";
+
 export function SettingsWindow({ bridge, state }: { bridge: ShellBridge; state: ShellState }) {
   return <div className="shell-settings">
     {/* Windows draws the window's own frame and title; macOS leaves the bar to the page. */}
@@ -283,6 +288,8 @@ function RecoverSection({ bridge }: { bridge: ShellBridge }) {
         setNotice({ ok: false, text: t("desktop.recoverUnknown") });
       } else if (result.outcome === "invalid-key") {
         setNotice({ ok: false, text: t("desktop.recoverKeyInvalid") });
+      } else if (result.outcome === "weak-password") {
+        setNotice({ ok: false, text: t(passwordRule(result.reason)) });
       } else {
         setNotice({ ok: false, text: t("desktop.recoverFailed") });
       }

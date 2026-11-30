@@ -1613,8 +1613,9 @@ const registerHandlers = () => {
   });
 
   ipcMain.handle("shell:recoverAccount", async (event, input: unknown): Promise<{
-    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "unavailable";
+    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "weak-password" | "unavailable";
     username?: string | null;
+    reason?: string;
   }> => {
     assertShellSender(event);
     if (childLocked() || recoveryPending) return { outcome: "unavailable" };
@@ -1636,10 +1637,15 @@ const registerHandlers = () => {
       const backend = localBackend;
       if (backend === null || !localInUse()) return answer("unavailable");
 
-      const checked = await backend.checkAccountRecovery(username, recoveryKey);
-      if (checked === "unknown-account") return answer("unknown-account");
-      if (checked === "recovery-failed") return answer("invalid-key");
-      if (checked !== "match" || childLocked()) return answer("unavailable");
+      // The password goes to the check too: a password the policy refuses must not cost a restart.
+      const checked = await backend.checkAccountRecovery(username, recoveryKey, password);
+      if (checked.outcome === "unknown-account") return answer("unknown-account");
+      if (checked.outcome === "recovery-failed") return answer("invalid-key");
+      if (checked.outcome === "weak-password") {
+        console.warn("local backend: account recovery weak-password");
+        return { outcome: "weak-password", ...(checked.reason ? { reason: checked.reason } : {}) };
+      }
+      if (checked.outcome !== "match" || childLocked()) return answer("unavailable");
 
       backend.setOneShotEnv({
         ADMIN_USERNAME: username,

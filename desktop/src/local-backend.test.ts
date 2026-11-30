@@ -947,14 +947,35 @@ test("a running backend checks a recovery key without consuming it", async (t) =
     requestId: request.requestId,
     outcome: "match",
   });
-  assert.equal(await checking, "match");
+  assert.deepEqual(await checking, { outcome: "match" });
+  await harness.backend.stop();
+});
+
+test("a recovery check sends the new password and carries the rule a weak one broke", async (t) => {
+  const dir = await tempDir(t);
+  const harness = makeBackend(dir);
+  const started = start(harness);
+  const fork = await harness.nextChild();
+  fork.child.emit("message", READY);
+  await started;
+
+  const checking = harness.backend.checkAccountRecovery("owner", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789", "short-pass");
+  const request = fork.child.posted.at(-1) as Record<string, unknown>;
+  assert.equal(request.password, "short-pass");
+  fork.child.emit("message", {
+    type: "desktop-recovery-key-check-result",
+    requestId: request.requestId,
+    outcome: "weak-password",
+    reason: "auth.adminPasswordLength",
+  });
+  assert.deepEqual(await checking, { outcome: "weak-password", reason: "auth.adminPasswordLength" });
   await harness.backend.stop();
 });
 
 test("a recovery key check without a running backend does not restart anything", async (t) => {
   const dir = await tempDir(t);
   const harness = makeBackend(dir);
-  assert.equal(await harness.backend.checkAccountRecovery("owner", "key"), "unavailable");
+  assert.deepEqual(await harness.backend.checkAccountRecovery("owner", "key"), { outcome: "unavailable" });
   assert.equal(harness.forks.length, 0);
 });
 

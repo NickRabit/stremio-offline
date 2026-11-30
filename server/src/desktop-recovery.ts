@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { messageKeyOf } from "./errors.js";
 import type { Store } from "./store.js";
-import { findUser } from "./users.js";
+import { checkNewPassword, findUser } from "./users.js";
 import type { UtilityParentPort } from "./server-start.js";
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -28,13 +29,15 @@ export function desktopRecoveryKeyMatches(digest: string | undefined, key: strin
   return stored.length === wanted.length && timingSafeEqual(stored, wanted);
 }
 
-export type DesktopRecoveryCheckOutcome = "match" | "unknown-account" | "recovery-failed";
+export type DesktopRecoveryCheckOutcome = "match" | "unknown-account" | "recovery-failed" | "weak-password";
 
 interface RecoveryCheckMessage {
   type: "desktop-recovery-key-check";
   requestId: string;
   username: string;
   key: string;
+  /** The new password, so a refusal by the policy is answered before the backend restarts. */
+  password?: string;
 }
 
 const recoveryCheckMessage = (event: unknown): RecoveryCheckMessage | undefined => {
@@ -46,7 +49,8 @@ const recoveryCheckMessage = (event: unknown): RecoveryCheckMessage | undefined 
   if (record.type !== "desktop-recovery-key-check"
     || typeof record.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(record.requestId)
     || typeof record.username !== "string" || record.username.length === 0 || record.username.length > 200
-    || typeof record.key !== "string" || record.key.length === 0 || record.key.length > 256) return undefined;
+    || typeof record.key !== "string" || record.key.length === 0 || record.key.length > 256
+    || (record.password !== undefined && (typeof record.password !== "string" || record.password.length > 1024))) return undefined;
   return record as unknown as RecoveryCheckMessage;
 };
 
@@ -62,15 +66,26 @@ export function listenForDesktopRecoveryChecks(
     const message = recoveryCheckMessage(event);
     if (!message) return;
     const user = findUser(store.users(), message.username);
-    const outcome: DesktopRecoveryCheckOutcome = !user
+    let outcome: DesktopRecoveryCheckOutcome = !user
       ? "unknown-account"
       : !user.child && !user.disabled && desktopRecoveryKeyMatches(user.desktopRecoveryKey?.digest, message.key)
         ? "match"
         : "recovery-failed";
+    let reason: string | undefined;
+    // Only a right key earns the policy's answer; the reset applies the same check again.
+    if (outcome === "match" && user && message.password !== undefined) {
+      try {
+        checkNewPassword(message.password, user.role);
+      } catch (error) {
+        outcome = "weak-password";
+        reason = messageKeyOf(error);
+      }
+    }
     parentPort.postMessage({
       type: "desktop-recovery-key-check-result",
       requestId: message.requestId,
       outcome,
+      ...(reason ? { reason } : {}),
     });
   });
 }
