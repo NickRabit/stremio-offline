@@ -159,6 +159,13 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
           </label>}
           {view.admin && <>
             <label className="rules-check">
+              <input type="checkbox" aria-label={t("notifySettings.event.security")} checked disabled/>
+              <span>{t("notifySettings.event.security")}</span>
+            </label>
+            <small className="setting-note">{t("notifySettings.securityHint")}</small>
+          </>}
+          {view.admin && <>
+            <label className="rules-check">
               <input
                 type="checkbox"
                 aria-label={t("notifySettings.allAccounts")}

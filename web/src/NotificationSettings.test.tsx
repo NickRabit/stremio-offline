@@ -29,6 +29,10 @@ const defaultEvents = (): Record<NotificationKind, boolean> => ({
   "queue.finished": false,
   "queue.halted": false,
   "queue.resumed": false,
+  "security.admins": false,
+  "security.twoFactorWeakened": false,
+  "security.adminSignIn": false,
+  "security.passwordEnvReset": false,
 });
 
 const accountView = (over: Partial<NotificationSettingsView> = {}): NotificationSettingsView => ({
@@ -254,8 +258,23 @@ describe("NotificationSettings", () => {
     });
   });
 
+  it("shows administrator security alerts as always on, with nothing to save", async () => {
+    await renderAccount(accountView({ admin: true }));
+    const checkbox = byAria<HTMLInputElement>(en["notifySettings.event.security"]);
+    expect(checkbox).not.toBeNull();
+    expect(checkbox.checked).toBe(true);
+    expect(checkbox.disabled).toBe(true);
+    expect(document.body.textContent).toContain(en["notifySettings.securityHint"]);
+    await act(async () => {
+      checkbox.click();
+      await flush();
+    });
+    expect(writes()).toEqual([]);
+  });
+
   it("hides administrator-only preferences from an ordinary account", async () => {
     await renderAccount();
+    expect(byAria(en["notifySettings.event.security"])).toBeNull();
     expect(byAria(en["notifySettings.event.queueHalted"])).toBeNull();
     expect(byAria(en["notifySettings.allAccounts"])).toBeNull();
   });
