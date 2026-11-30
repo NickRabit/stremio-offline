@@ -448,7 +448,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         }
         await ctx.store.update((state) => {
           const live = liveTwoFactorAppsUser(state, user);
-          if (live.secret !== pending.accountSecret) {
+          // Checked again here: the confirmation may have waited in the write queue
+          // past the moment the setup ran out.
+          if (live.secret !== pending.accountSecret || pending.expiresAt <= Date.now()) {
             throw new AppError("The setup took too long. Start again.", "err.twoFactorSetupExpired", 410);
           }
           if (live.twoFactor!.apps.length >= MAX_TWO_FACTOR_APPS) {

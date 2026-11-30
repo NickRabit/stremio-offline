@@ -122,6 +122,21 @@ test("legacy records normalize to the reserved migrated app without changing new
   const damaged = normalizeTwoFactor({ enabledAt: "2026-01-01T00:00:00.000Z", recovery: ["hash"] });
   assert.deepEqual(damaged, { enabledAt: "2026-01-01T00:00:00.000Z", apps: [], recovery: ["hash"] },
     "a damaged record stays on, so the password alone never signs in");
+  const healthy = app("tfa_12345678", SECRET_A, 7);
+  const mixed = normalizeTwoFactor({
+    enabledAt: "2026-01-01T00:00:00.000Z",
+    apps: [healthy, { ...app("tfa_87654321", SECRET_C), secret: "not base32!" }, { id: "tfa_11111111" }, "junk"],
+    recovery: ["hash", 5],
+  });
+  assert.deepEqual(mixed, { enabledAt: "2026-01-01T00:00:00.000Z", apps: [healthy], recovery: ["hash"] },
+    "damaged entries are dropped one by one and the healthy app is kept");
+  const step = stepWithDifferentCode();
+  assert.deepEqual(matchFactor(mixed!, { code: totpAt(SECRET_A, step) }, nowForStep(step)),
+    { kind: "app", appId: "tfa_12345678", step }, "the healthy app still signs in");
+  assert.deepEqual(normalizeTwoFactor({ enabledAt: "2026-01-01T00:00:00.000Z", apps: [healthy] }),
+    { enabledAt: "2026-01-01T00:00:00.000Z", apps: [healthy], recovery: [] }, "missing recovery codes read as none");
+  assert.deepEqual(normalizeTwoFactor({ secret: "not base32!", enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [] }),
+    { enabledAt: "2026-01-01T00:00:00.000Z", apps: [], recovery: [] }, "a legacy record with a broken secret stays on");
   for (const value of ["corrupt", 1, true, []]) {
     assert.deepEqual(normalizeTwoFactor(value), { enabledAt: "", apps: [], recovery: [] },
       `a non-object record ${JSON.stringify(value)} stays on`);

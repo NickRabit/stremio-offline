@@ -683,3 +683,31 @@ test("wrong passwords and wrong app codes on every applicable new route trigger 
   });
   assert.equal(deleteBlocked.status, 429);
 });
+
+test("a confirmation that waits in the write queue past the setup's end is refused", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store);
+  const enabled = await enableTwoFactor(harness, cookieFor(owner, "sid-expiry-queue"), { name: "Phone" });
+  const cookie = enabled.cookie;
+  const setup = await api(harness.base, "/api/auth/two-factor/apps/setup", {
+    method: "POST",
+    cookie,
+    body: { currentPassword: "current-secret", code: codeAt(enabled.secret, 1) },
+  });
+  assert.equal(setup.status, 200);
+  const pending = await setup.json() as { setupId: string; secret: string };
+  const later = Date.now() + 10 * 60_000 + 1_000;
+  harness.beforeNextUpdate(async () => {
+    // The setup runs out while the confirmation waits for its write.
+    t.mock.method(Date, "now", () => later);
+  });
+  const late = await api(harness.base, "/api/auth/two-factor/apps", {
+    method: "POST",
+    cookie,
+    body: { setupId: pending.setupId, code: totpAt(pending.secret, totpCounter(later)), name: "Tablet" },
+  });
+  assert.equal(late.status, 410);
+  assert.equal(await keyOf(late), "err.twoFactorSetupExpired");
+  assert.equal(findUserById(harness.store.users(), owner.id)!.twoFactor!.apps.length, 1);
+});

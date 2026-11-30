@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { AppError } from "./errors.js";
-import { matchRecoveryCode, totpAt, totpCounter } from "./totp.js";
+import { base32Decode, matchRecoveryCode, totpAt, totpCounter } from "./totp.js";
 import type { TwoFactorApp, TwoFactorRecord, UserRecord } from "./users.js";
 
 export const MAX_TWO_FACTOR_APPS = 5;
@@ -99,39 +99,54 @@ export function spendFactor(
   return { ...live, recovery: live.recovery.filter((_hash, current) => current !== index) };
 }
 
+const isSecret = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  try {
+    return base32Decode(value).length > 0;
+  } catch {
+    return false;
+  }
+};
+
+const isApp = (value: unknown): value is TwoFactorApp => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const app = value as Record<string, unknown>;
+  return typeof app.id === "string"
+    && typeof app.name === "string"
+    && isSecret(app.secret)
+    && typeof app.addedAt === "string"
+    && Number.isSafeInteger(app.lastStep)
+    && (app.lastUsedAt === undefined || typeof app.lastUsedAt === "string");
+};
+
+const recoveryHashes = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((hash): hash is string => typeof hash === "string") : [];
+
+/**
+ * Reads a stored factor without ever turning two-factor sign-in off by accident.
+ * A damaged entry is dropped on its own, so the healthy apps and recovery codes
+ * keep working; whatever is left, even nothing, keeps the account asking for a
+ * code, because dropping the record would let the password alone in. Only an
+ * absent record means off.
+ */
 export function normalizeTwoFactor(value: unknown): TwoFactorRecord | undefined {
   if (value === undefined || value === null) return undefined;
-  // Anything else that is not a record is damage, not "off": keep the account
-  // asking for a code that nothing can match rather than letting the password alone in.
   if (typeof value !== "object" || Array.isArray(value)) return { enabledAt: "", apps: [], recovery: [] };
-  const record = value as Partial<TwoFactorRecord> & {
-    secret?: unknown;
-    lastStep?: unknown;
-  };
-  if (Array.isArray(record.apps)) return value as TwoFactorRecord;
-  if (typeof record.secret !== "string"
-    || typeof record.enabledAt !== "string"
-    || typeof record.lastStep !== "number"
-    || !Array.isArray(record.recovery)) {
-    // A damaged record keeps two-factor sign-in on with no app that can match:
-    // dropping it would let the password alone in.
-    return {
-      enabledAt: typeof record.enabledAt === "string" ? record.enabledAt : "",
-      apps: [],
-      recovery: Array.isArray(record.recovery) ? record.recovery.filter((hash) => typeof hash === "string") : [],
-    };
+  const record = value as Record<string, unknown>;
+  const enabledAt = typeof record.enabledAt === "string" ? record.enabledAt : "";
+  const recovery = recoveryHashes(record.recovery);
+  if (Array.isArray(record.apps)) {
+    const apps = record.apps.filter(isApp);
+    const intact = enabledAt === record.enabledAt
+      && apps.length === record.apps.length
+      && Array.isArray(record.recovery) && recovery.length === record.recovery.length;
+    return intact ? value as TwoFactorRecord : { enabledAt, apps, recovery };
   }
-  return {
-    enabledAt: record.enabledAt,
-    recovery: record.recovery,
-    apps: [{
-      id: MIGRATED_APP_ID,
-      name: "",
-      secret: record.secret,
-      addedAt: record.enabledAt,
-      lastStep: record.lastStep,
-    }],
-  };
+  // The single-app shape from before several apps; its secret becomes the reserved app.
+  const legacy = isSecret(record.secret) && Number.isSafeInteger(record.lastStep)
+    ? [{ id: MIGRATED_APP_ID, name: "", secret: record.secret, addedAt: enabledAt, lastStep: record.lastStep as number }]
+    : [];
+  return { enabledAt, apps: legacy, recovery };
 }
 
 export function newAppId(apps: readonly TwoFactorApp[]): string {
