@@ -36,6 +36,17 @@ export interface DestinationView {
   createdAt: string;
 }
 
+export interface DestinationRow {
+  id: string;
+  owner: string;
+  kind: string;
+  detail: "titles" | "plain";
+  topic: string | null;
+  endpoint: string | null;
+  data: string | null;
+  disabledReason: string | null;
+}
+
 export const FOLD_MS = 2 * 60_000;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
@@ -192,6 +203,42 @@ export class NotificationStore {
 
   destinationsFor(userId: string): DestinationView[] {
     return (this.destinations.get(userId) ?? []).map((destination) => ({ ...destination }));
+  }
+
+  async destinationRow(id: string): Promise<DestinationRow | undefined> {
+    return await this.database?.get<DestinationRow>(
+      "SELECT id, owner, kind, detail, topic, endpoint, data, disabled_reason AS disabledReason FROM notification_destinations WHERE id = ?",
+      [id],
+    );
+  }
+
+  async disableDestination(id: string, reason: string): Promise<void> {
+    if (!this.database) return;
+    const updatedAt = new Date(this.now()).toISOString();
+    await this.database.batch([
+      {
+        sql: "UPDATE notification_destinations SET disabled_reason = ? WHERE id = ?",
+        params: [reason, id],
+      },
+      {
+        sql: "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE destination = ? AND state IN ('waiting', 'dispatching')",
+        params: [updatedAt, id],
+      },
+    ]);
+    for (const destinations of this.destinations.values()) {
+      const index = destinations.findIndex((destination) => destination.id === id);
+      if (index >= 0) destinations[index] = { ...destinations[index]!, disabledReason: reason };
+    }
+  }
+
+  async deleteDestination(id: string): Promise<void> {
+    if (!this.database) return;
+    await this.database.run("DELETE FROM notification_destinations WHERE id = ?", [id]);
+    for (const [owner, destinations] of this.destinations) {
+      const remaining = destinations.filter((destination) => destination.id !== id);
+      if (remaining.length) this.destinations.set(owner, remaining);
+      else this.destinations.delete(owner);
+    }
   }
 
   stage(events: readonly NotificationEventInput[]): Statement[] {

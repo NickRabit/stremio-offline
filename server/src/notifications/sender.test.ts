@@ -1,0 +1,368 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { openAppDatabase, type AppDatabase } from "../storage/app-database.js";
+import type { AddonRecord } from "../types.js";
+import type { AccessDeps } from "./access.js";
+import {
+  EXPIRE_MS,
+  HOURLY_CAP,
+  NotificationSender,
+  RETRY_MS,
+  type NotificationSenderDeps,
+  type NotificationTransport,
+  type OutgoingMessage,
+  type TransportResult,
+} from "./sender.js";
+import { NotificationStore, type DestinationRow } from "./store.js";
+import { defaultPrefs, type NotificationKind, type NotificationPrefs, type NotificationRecipient } from "./types.js";
+
+const OWNER = "usr_owner";
+const ADMIN = "usr_admin";
+const NOW = Date.parse("2026-11-30T12:00:00.000Z");
+const DESTINATION = "dest-1";
+
+interface Call {
+  destination: DestinationRow;
+  message: OutgoingMessage;
+}
+
+interface Fixture {
+  database: AppDatabase;
+  store: NotificationStore;
+  sender: NotificationSender;
+  calls: Call[];
+  addons: AddonRecord[];
+  setNow(value: number): void;
+  setRestricted(value: boolean): void;
+}
+
+async function fixture(
+  t: TestContext,
+  options: {
+    owner?: string;
+    users?: NotificationRecipient[];
+    prefs?: NotificationPrefs[];
+    transport?: () => Promise<TransportResult>;
+    noTransport?: boolean;
+  } = {},
+): Promise<Fixture> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "notification-sender-"));
+  const database = await openAppDatabase({ dataDir: dir });
+  const owner = options.owner ?? OWNER;
+  const users = options.users ?? [{ id: owner, role: owner === ADMIN ? "admin" : "user" }];
+  let now = NOW;
+  let restricted = false;
+  let sequence = 0;
+  t.after(async () => {
+    await database.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await database.run(
+    "INSERT INTO notification_destinations (id, owner, kind, detail, disabled_reason, created_at) VALUES (?, ?, 'ntfy', 'titles', NULL, ?)",
+    [DESTINATION, owner, new Date(NOW).toISOString()],
+  );
+  for (const prefs of options.prefs ?? []) {
+    await database.run(
+      "INSERT INTO notification_prefs (owner, data, updated_at) VALUES (?, ?, ?)",
+      [owner, JSON.stringify(prefs), new Date(NOW).toISOString()],
+    );
+  }
+
+  const store = new NotificationStore({
+    database,
+    users: () => users,
+    now: () => now,
+    timeZone: () => "UTC",
+    newId: () => `store-${++sequence}`,
+  });
+  await store.load();
+  const addons: AddonRecord[] = [];
+  const access: AccessDeps = {
+    users: () => users,
+    prefsFor: (id) => store.prefsFor(id),
+    addons: () => addons,
+    libraries: () => [],
+  };
+  const calls: Call[] = [];
+  const transport: NotificationTransport = {
+    async send(destination, message) {
+      calls.push({ destination, message });
+      return options.transport ? await options.transport() : { ok: true };
+    },
+  };
+  const deps: NotificationSenderDeps = {
+    database,
+    store,
+    access,
+    language: () => "en",
+    transports: options.noTransport ? {} : { ntfy: transport },
+    now: () => now,
+    timeZone: () => "UTC",
+    restricted: () => restricted,
+    newId: () => `attempt-${++sequence}`,
+  };
+  return {
+    database,
+    store,
+    sender: new NotificationSender(deps),
+    calls,
+    addons,
+    setNow(value) {
+      now = value;
+    },
+    setRestricted(value) {
+      restricted = value;
+    },
+  };
+}
+
+async function stage(
+  fixtureValue: Fixture,
+  kind: NotificationKind,
+  dedupeKey: string,
+  subject: Record<string, unknown>,
+  owner = OWNER,
+): Promise<void> {
+  const statements = fixtureValue.store.stage([{ kind, recipient: owner, dedupeKey, subject }]);
+  if (statements.length) await fixtureValue.database.batch(statements);
+}
+
+async function runWhenDue(fixtureValue: Fixture): Promise<void> {
+  const row = await fixtureValue.database.get<{ due_at: string }>(
+    "SELECT due_at FROM notification_deliveries WHERE state = 'waiting' ORDER BY due_at LIMIT 1",
+  );
+  assert.ok(row);
+  fixtureValue.setNow(Date.parse(row.due_at));
+  await fixtureValue.sender.runOnce();
+}
+
+test("a due delivery is sent once and a future delivery is untouched", async (t) => {
+  const value = await fixture(t);
+  await stage(value, "episode.released", "released:1", { name: "Example", season: 1, episode: 2 });
+  await value.sender.runOnce();
+  assert.equal(value.calls.length, 0);
+  assert.equal((await value.database.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries",
+  ))?.state, "waiting");
+
+  await runWhenDue(value);
+  const row = await value.database.get<{ state: string; dispatched_at: string | null; attempts: number }>(
+    "SELECT state, dispatched_at, attempts FROM notification_deliveries",
+  );
+  assert.deepEqual(row, {
+    state: "sent",
+    dispatched_at: new Date(NOW + 2 * 60_000).toISOString(),
+    attempts: 1,
+  });
+  assert.equal(value.calls.length, 1);
+  assert.equal(value.calls[0]!.message.body, "Example S01E02 is out");
+  await value.sender.runOnce();
+  assert.equal(value.calls.length, 1);
+});
+
+test("events that are no longer accessible are omitted, and an empty delivery is dropped", async (t) => {
+  const value = await fixture(t);
+  await stage(value, "episode.released", "released:allowed", { name: "Visible Show" });
+  await stage(value, "episode.released", "released:blocked", { name: "Blocked Show", addonKey: "removed-addon" });
+  await runWhenDue(value);
+  assert.equal(value.calls.length, 1);
+  assert.ok(value.calls[0]!.message.body.includes("Visible Show"));
+  assert.ok(!value.calls[0]!.message.body.includes("Blocked Show"));
+
+  const blocked = await fixture(t);
+  await stage(blocked, "episode.released", "released:one", { name: "First", addonKey: "removed-addon" });
+  await stage(blocked, "episode.released", "released:two", { name: "Second", addonKey: "removed-addon" });
+  await runWhenDue(blocked);
+  assert.equal(blocked.calls.length, 0);
+  assert.equal((await blocked.database.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries",
+  ))?.state, "dropped");
+});
+
+test("quiet hours hold ordinary kinds while queue halted is urgent", async (t) => {
+  const prefs = defaultPrefs(true);
+  prefs.quiet = { from: "12:05", to: "13:00" };
+  const value = await fixture(t, { owner: ADMIN, prefs: [prefs] });
+  await stage(value, "episode.released", "released:quiet", { name: "Quiet Show" }, ADMIN);
+  await stage(value, "queue.halted", "halted:1", {}, ADMIN);
+  value.setNow(Date.parse("2026-11-30T12:05:00.000Z"));
+  await value.sender.runOnce();
+
+  assert.equal(value.calls.length, 1);
+  assert.equal(value.calls[0]!.message.kind, "queue.halted");
+  assert.deepEqual(await value.database.get<{ due_at: string; state: string }>(
+    "SELECT due_at, state FROM notification_deliveries WHERE kind = 'episode.released'",
+  ), { due_at: "2026-11-30T13:00:00.000Z", state: "waiting" });
+});
+
+test("the hourly cap delays the next message until the first leaves the window", async (t) => {
+  const value = await fixture(t);
+  const dispatchedAt = new Date(NOW - 50 * 60_000).toISOString();
+  for (let index = 0; index < HOURLY_CAP; index += 1) {
+    await stage(value, "episode.released", `sent:${index}`, { name: `Show ${index}` });
+    await value.database.run(
+      "UPDATE notification_deliveries SET state = 'sent', dispatched_at = ? WHERE state = 'waiting'",
+      [dispatchedAt],
+    );
+  }
+  await stage(value, "episode.released", "cap:next", { name: "Next Show" });
+  await runWhenDue(value);
+  assert.equal(value.calls.length, 0);
+  assert.equal((await value.database.get<{ due_at: string; state: string }>(
+    "SELECT due_at, state FROM notification_deliveries WHERE state = 'waiting'",
+  ))?.due_at, new Date(NOW + 10 * 60_000).toISOString());
+});
+
+test("retryable failures use the ladder and succeed on the fourth attempt", async (t) => {
+  const outcomes: TransportResult[] = [
+    { ok: false, retry: true, reason: "temporary" },
+    { ok: false, retry: true, reason: "temporary" },
+    { ok: false, retry: true, reason: "temporary" },
+    { ok: true },
+  ];
+  const value = await fixture(t, { transport: async () => outcomes.shift()! });
+  await stage(value, "episode.released", "released:retry", { name: "Retry Show" });
+  await runWhenDue(value);
+  for (let attempt = 1; attempt < 4; attempt += 1) {
+    const row = await value.database.get<{ attempts: number; due_at: string; state: string }>(
+      "SELECT attempts, due_at, state FROM notification_deliveries",
+    );
+    assert.equal(row?.attempts, attempt);
+    assert.equal(row?.state, "waiting");
+    value.setNow(Date.parse(row!.due_at));
+    await value.sender.runOnce();
+  }
+  assert.equal(value.calls.length, 4);
+  assert.equal((await value.database.get<{ state: string; attempts: number }>(
+    "SELECT state, attempts FROM notification_deliveries",
+  ))?.state, "sent");
+});
+
+test("four failures drop the delivery", async (t) => {
+  const value = await fixture(t, {
+    transport: async () => ({ ok: false, retry: true, reason: "still failing" }),
+  });
+  await stage(value, "episode.released", "released:drop", { name: "Drop Show" });
+  await runWhenDue(value);
+  for (let attempt = 1; attempt < 4; attempt += 1) {
+    const row = await value.database.get<{ due_at: string }>("SELECT due_at FROM notification_deliveries");
+    value.setNow(Date.parse(row!.due_at));
+    await value.sender.runOnce();
+  }
+  assert.equal(value.calls.length, 4);
+  assert.deepEqual(await value.database.get<{ state: string; attempts: number }>(
+    "SELECT state, attempts FROM notification_deliveries",
+  ), { state: "dropped", attempts: 4 });
+});
+
+test("retryAfterMs wins when it is later than the ladder delay", async (t) => {
+  const value = await fixture(t, {
+    transport: async () => ({ ok: false, retry: true, retryAfterMs: 10 * 60_000, reason: "slow down" }),
+  });
+  await stage(value, "episode.released", "released:after", { name: "Later" });
+  await runWhenDue(value);
+  assert.equal((await value.database.get<{ due_at: string }>(
+    "SELECT due_at FROM notification_deliveries",
+  ))?.due_at, new Date(NOW + 2 * 60_000 + 10 * 60_000).toISOString());
+});
+
+test("a gone answer disables a destination and drops its other waiting deliveries", async (t) => {
+  const value = await fixture(t, {
+    transport: async () => ({ ok: false, retry: false, gone: "disable", reason: "revoked" }),
+  });
+  await stage(value, "episode.released", "released:gone", { name: "Gone Show" });
+  await stage(value, "download.failed", "failed:gone", { title: "Gone Download" });
+  await runWhenDue(value);
+  assert.equal(value.calls.length, 1);
+  assert.equal((await value.database.get<{ disabled_reason: string }>(
+    "SELECT disabled_reason FROM notification_destinations",
+  ))?.disabled_reason, "revoked");
+  assert.equal((await value.database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_deliveries WHERE state = 'waiting'",
+  ))?.count, 0);
+});
+
+test("a gone answer can delete the destination", async (t) => {
+  const value = await fixture(t, {
+    transport: async () => ({ ok: false, retry: false, gone: "delete", reason: "gone" }),
+  });
+  await stage(value, "episode.released", "released:delete", { name: "Delete Show" });
+  await runWhenDue(value);
+  assert.equal((await value.database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_destinations",
+  ))?.count, 0);
+  assert.equal((await value.database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_deliveries",
+  ))?.count, 0);
+});
+
+test("an event staged after the first attempt starts a new delivery", async (t) => {
+  const value = await fixture(t, {
+    transport: async () => ({ ok: false, retry: true, reason: "retry" }),
+  });
+  await stage(value, "episode.released", "released:first", { name: "First" });
+  await runWhenDue(value);
+  await stage(value, "episode.released", "released:second", { name: "Second" });
+  assert.equal((await value.database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_deliveries",
+  ))?.count, 2);
+});
+
+test("unfinished deliveries expire after 24 hours", async (t) => {
+  const value = await fixture(t);
+  await stage(value, "episode.released", "released:expire", { name: "Old" });
+  value.setNow(NOW + EXPIRE_MS + 1);
+  await value.sender.runOnce();
+  assert.equal(value.calls.length, 0);
+  assert.equal((await value.database.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries",
+  ))?.state, "dropped");
+});
+
+test("restricted mode changes nothing", async (t) => {
+  const value = await fixture(t);
+  await stage(value, "episode.released", "released:restricted", { name: "Restricted" });
+  value.setRestricted(true);
+  await runWhenDue(value);
+  assert.equal(value.calls.length, 0);
+  assert.deepEqual(await value.database.get<{ state: string; attempts: number }>(
+    "SELECT state, attempts FROM notification_deliveries",
+  ), { state: "waiting", attempts: 0 });
+});
+
+test("a destination kind without a transport is left untouched", async (t) => {
+  const value = await fixture(t, { noTransport: true });
+  await stage(value, "episode.released", "released:no-transport", { name: "Waiting" });
+  await runWhenDue(value);
+  assert.equal((await value.database.get<{ state: string; attempts: number }>(
+    "SELECT state, attempts FROM notification_deliveries",
+  ))?.state, "waiting");
+});
+
+test("a thrown transport error counts as a retry", async (t) => {
+  const value = await fixture(t, {
+    transport: async () => { throw new Error("network down"); },
+  });
+  await stage(value, "episode.released", "released:throw", { name: "Throws" });
+  await runWhenDue(value);
+  assert.deepEqual(await value.database.get<{ state: string; attempts: number; due_at: string }>(
+    "SELECT state, attempts, due_at FROM notification_deliveries",
+  ), {
+    state: "waiting",
+    attempts: 1,
+    due_at: new Date(NOW + 2 * 60_000 + RETRY_MS[0]!).toISOString(),
+  });
+});
+
+test("concurrent runs send a delivery only once", async (t) => {
+  const value = await fixture(t);
+  await stage(value, "episode.released", "released:concurrent", { name: "Once" });
+  const due = await value.database.get<{ due_at: string }>("SELECT due_at FROM notification_deliveries");
+  value.setNow(Date.parse(due!.due_at));
+  await Promise.all([value.sender.runOnce(), value.sender.runOnce()]);
+  assert.equal(value.calls.length, 1);
+});

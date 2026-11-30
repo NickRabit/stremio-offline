@@ -162,6 +162,7 @@ import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type Lib
 import { NotificationStore } from "./notifications/store.js";
 import { createQueueNotifier } from "./notifications/queue-events.js";
 import { createFollowNotifier } from "./notifications/follow-events.js";
+import { NotificationSender } from "./notifications/sender.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -242,6 +243,21 @@ const notifications = new NotificationStore({
 });
 await store.load();
 await notifications.load();
+const notificationSender = new NotificationSender({
+  database,
+  store: notifications,
+  access: {
+    users: () => store.users(),
+    prefsFor: (id) => notifications.prefsFor(id),
+    addons: () => store.addons(),
+    libraries: () => store.libraries(),
+  },
+  language: (id) => store.prefs(id).uiLanguage,
+  transports: {},
+  now: Date.now,
+  timeZone: serverTimeZone,
+  restricted: restrictedMode,
+});
 restoreAddonHosts(store.addons().map((addon) => addon.manifestUrl));
 reportProgress();
 await mediaServers.initialize();
@@ -3393,6 +3409,7 @@ try {
   localSearchIndex?.start();
   // Scheduled without a wait: the first pass fills the caches after the server is already up.
   maintenance.start();
+  notificationSender.start();
   log("INFO", "Stremio Offline is listening", { port: bound.port, address: bound.address });
   void playback.probeCapabilities();
   void installDefaultAddons().then(() => warmHomeCatalogs(), (error) => {
@@ -3446,7 +3463,7 @@ const shutdown = createShutdown({
   maintenance,
   followService,
   killRunningMedia,
-  flushes: [flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
+  flushes: [() => notificationSender.stop(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,
   closeStorage: async () => {

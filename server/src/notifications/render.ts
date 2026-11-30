@@ -1,0 +1,106 @@
+import { NOTIFY_STRINGS, type NotifyText } from "./strings.generated.js";
+import type { NotificationKind } from "./types.js";
+
+export interface RenderedMessage { title: string; body: string }
+
+const DOWNLOAD_COMPLETED = `download.completed`;
+const DOWNLOAD_FAILED = `download.failed`;
+
+const TITLED_KINDS = new Set<NotificationKind>([
+  "episode.released",
+  "episode.downloaded",
+  DOWNLOAD_COMPLETED,
+  DOWNLOAD_FAILED,
+  "follow.attention",
+]);
+
+const NOTIFY_KEY: Partial<Record<NotificationKind, string>> = {
+  "episode.released": "notify.episodeReleased",
+  "episode.downloaded": "notify.episodeDownloaded",
+  [DOWNLOAD_COMPLETED]: "notify.downloadCompleted",
+  [DOWNLOAD_FAILED]: "notify.downloadFailed",
+  "follow.attention": "notify.followAttention",
+};
+
+export function cleanTitle(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  const chars = Array.from(cleaned);
+  return chars.length > 120 ? `${chars.slice(0, 119).join("")}…` : cleaned;
+}
+
+export function itemTitle(kind: NotificationKind, subject: Record<string, unknown>): string | undefined {
+  if (kind === "episode.released" || kind === "follow.attention") {
+    const name = cleanTitle(subject.name);
+    if (!name) return undefined;
+    const { season, episode } = subject;
+    return Number.isInteger(season) && Number.isInteger(episode)
+      ? `${name} S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+      : name;
+  }
+  if (kind === "episode.downloaded" || kind === DOWNLOAD_COMPLETED || kind === DOWNLOAD_FAILED) {
+    return cleanTitle(subject.title);
+  }
+  return undefined;
+}
+
+const pluralForm = (text: Exclude<NotifyText, string>, language: string, count: number): string => {
+  const category = new Intl.PluralRules(language).select(count);
+  return (text as Record<string, string | undefined>)[category] ?? text.other;
+};
+
+const translate = (
+  key: string,
+  values: Record<string, string | number>,
+  language: string,
+  count?: number,
+): string => {
+  const effectiveLanguage = NOTIFY_STRINGS[language] ? language : "en";
+  const entry: NotifyText | undefined = NOTIFY_STRINGS[effectiveLanguage]?.[key] ?? NOTIFY_STRINGS.en?.[key];
+  if (entry === undefined) throw new Error(`Missing notification string ${key}`);
+  const text = typeof entry === "string"
+    ? entry
+    : pluralForm(entry, effectiveLanguage, count ?? 0);
+  return text.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : placeholder);
+};
+
+export function renderMessage(
+  kind: NotificationKind,
+  subjects: readonly Record<string, unknown>[],
+  detail: "titles" | "plain",
+  language: string,
+): RenderedMessage {
+  const title = "Stremio Offline";
+  if (TITLED_KINDS.has(kind)) {
+    const key = NOTIFY_KEY[kind]!;
+    const count = subjects.length;
+    const plain = () => translate(`${key}.plain`, { count }, language, count);
+    if (detail === "plain") return { title, body: plain() };
+
+    const titles = subjects.flatMap((subject) => {
+      const value = itemTitle(kind, subject);
+      return value === undefined ? [] : [value];
+    });
+    if (titles.length === 0) return { title, body: plain() };
+    if (count === 1) return { title, body: translate(`${key}.one`, { title: titles[0]! }, language) };
+
+    let list = titles.slice(0, 5).join(", ");
+    if (count > 5) {
+      const more = count - 5;
+      list += ` ${translate("notify.andMore", { count: more }, language, more)}`;
+    }
+    return { title, body: translate(`${key}.many`, { count, list }, language, count) };
+  }
+
+  if (kind === "queue.finished") {
+    const completed = subjects.reduce((sum, subject) =>
+      sum + (Number.isInteger(subject.completed) ? subject.completed as number : 0), 0);
+    const failed = subjects.reduce((sum, subject) =>
+      sum + (Number.isInteger(subject.failed) ? subject.failed as number : 0), 0);
+    return { title, body: translate("notify.queueFinished", { completed, failed }, language) };
+  }
+  const key = kind === "queue.halted" ? "notify.queueHalted" : "notify.queueResumed";
+  return { title, body: translate(key, {}, language) };
+}
