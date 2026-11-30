@@ -1085,7 +1085,8 @@ export function App() {
   }, [session]);
   const updateNoticeHandled = useRef(false);
   const [pairLink, setPairLink] = useState(() => pairLinkCode());
-  useEffect(() => { if (pairLink) clearPairLink(); }, []);
+  // The code stays in the address until a session exists, so a reload during the sign-in keeps it.
+  useEffect(() => { if (pairLink && session) clearPairLink(); }, [Boolean(session)]);
   const ready = Boolean(session);
   const mainUiVisible = ready && !session?.mustChangePassword;
   useEffect(() => {
@@ -3840,7 +3841,7 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
-  if (!ready) return <LoginScreen setup={setupNeeded} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} pairCode={pairLink} phoneSignIn={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.

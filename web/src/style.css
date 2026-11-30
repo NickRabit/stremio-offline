@@ -667,6 +667,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .pair-facts dt{color:var(--muted)}
 .pair-facts dd{margin:0;min-width:0;overflow-wrap:anywhere;font-weight:600}
 .pair-device-code{display:block;text-align:center;padding:16px 12px;border:1px solid var(--line);border-radius:10px;background:#0b1018;color:var(--text);font-size:clamp(22px,calc(7vw / var(--ui-scale, 1)),34px);font-weight:800;letter-spacing:.16em}
+.phone-sign-in{display:grid;gap:12px;min-width:0}.phone-sign-in-qr{justify-self:center;width:200px;height:200px}.phone-sign-in .pair-facts{justify-self:center}
 .identify-row{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;align-items:end}
 .identify-type{border:0;padding:0;margin:0;display:flex;gap:6px;min-width:0}
 .identify-type legend{font-size:10px;color:var(--muted);padding:0;margin-bottom:6px}

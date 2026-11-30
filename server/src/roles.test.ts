@@ -36,6 +36,7 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/profiles/switch"],
   ["POST", "/auth/pair/start"],
   ["POST", "/auth/pair/poll"],
+  ["POST", "/auth/pair/cancel"],
   ["POST", "/auth/pair/inspect"],
   ["POST", "/auth/pair/approve"],
   ["POST", "/auth/pair/deny"],
@@ -361,6 +362,7 @@ const CHILD_REFUSED: Array<[string, string]> = [
   // simply not on the child list.
   ["POST", "/auth/pair/start"],
   ["POST", "/auth/pair/poll"],
+  ["POST", "/auth/pair/cancel"],
   ["GET", "/downloads"],
   ["POST", "/downloads"],
   ["POST", "/downloads/bulk"],

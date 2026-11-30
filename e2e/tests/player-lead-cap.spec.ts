@@ -16,7 +16,7 @@ test("a paused conversion resumes and a near-edge seek wakes it", async ({ page 
   const form = page.locator("form.login-card");
   await form.getByLabel("Username").fill("leadcap-admin");
   await form.getByLabel("Password", { exact: true }).fill("leadcap-password");
-  await form.getByRole("button", { name: "Sign in" }).click();
+  await form.getByRole("button", { name: "Sign in", exact: true }).click();
 
   await page.getByRole("button", { name: "Catalog", exact: true }).click();
   await chooseCatalog(page, /Filmy/, "movie");

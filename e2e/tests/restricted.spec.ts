@@ -6,7 +6,9 @@ const signIn = async (page: import("@playwright/test").Page) => {
   const form = page.locator("form.login-card");
   await form.getByLabel("Username").fill("restricted-admin");
   await form.getByLabel("Password", { exact: true }).fill("restricted-password");
-  await form.getByRole("button", { name: "Sign in" }).click();
+  // Pairing is off in restricted mode, so the sign-in screen offers no phone.
+  await expect(form.getByRole("button", { name: "Sign in with phone" })).toHaveCount(0);
+  await form.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.locator(".restricted-chip")).toContainText("Demo mode");
 };
 

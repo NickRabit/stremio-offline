@@ -275,3 +275,16 @@ test("a live record is never evicted when a duplicate code is requested", () => 
   assert.equal(registry.start(`TV ${started.code}`).code.length, 8);
   assert.deepEqual(registry.poll(started.pollToken, [user()], language), { status: "pending" });
 });
+
+test("cancel stops a record at once and keeps it until the caller forgets it", () => {
+  const registry = new PairingRegistry();
+  const pending = registry.start("Browser");
+  const cancelled = registry.cancel(pending.pollToken);
+  assert.equal(cancelled.revoke, undefined);
+  assert.throws(() => registry.poll(pending.pollToken, [], () => "en"), (error: unknown) => (error as { status?: number }).status === 410);
+  // Not forgotten yet: a retry still finds it.
+  assert.equal(registry.cancel(pending.pollToken).revoke, undefined);
+  cancelled.forget();
+  assert.equal(registry.issuedTo(pending.pollToken, "any"), false);
+  assert.throws(() => registry.cancel("nope"), (error: unknown) => (error as { status?: number }).status === 400);
+});

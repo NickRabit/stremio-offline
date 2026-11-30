@@ -712,6 +712,8 @@ export interface PairingStart {
   pollToken: string;
   expiresIn: number;
   interval: number;
+  /** The phone-reachable address the operator configured, when there is one. */
+  publicUrl?: string;
 }
 export interface PairingInspection {
   code: string;
