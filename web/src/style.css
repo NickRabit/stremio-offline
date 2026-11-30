@@ -956,6 +956,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .settings-page .credentials-row .setting-actions{border:0;padding:0;flex-shrink:0}
 .settings-page .setting-actions button{min-height:42px;font-size:12px}
 .settings-page .diagnostics-section .settings-section-head{margin:0}
+.notification-channel-section .credentials-row{margin-top:15px}.notification-channel-section .setting-note{margin:6px 0 14px}.notification-section h3{margin:22px 0 6px;font-size:14px}.notification-section .credentials-row{margin:14px 0}.notification-address{display:block;padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:#0d1117;color:var(--accent2);font-size:12px;overflow-wrap:anywhere}
 .home-layout-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:22px 0 0;padding:0;list-style:none}
 .home-layout-row{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#0d1117}
 .home-layout-row.hidden .home-layout-label{color:var(--muted)}

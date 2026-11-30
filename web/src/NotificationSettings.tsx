@@ -187,13 +187,15 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
             ? <button className="primary" disabled={busy} onClick={() => void replaceView(api.setUpNtfy)}>{t("notifySettings.ntfySetUp")}</button>
             : <>
               {ntfy.disabledReason && <p className="notice">{t("notifySettings.disabled")}</p>}
-              <p>{t("notifySettings.ntfyHint")}</p>
+              <p className="setting-note">{t("notifySettings.ntfyHint")}</p>
               <div className="credentials-row">
                 <div className="credentials-field">
                   <span>{t("notifySettings.address")}</span>
-                  <code>{ntfy.subscribeUrl ?? ntfy.topic}</code>
+                  <code className="notification-address">{ntfy.subscribeUrl ?? ntfy.topic}</code>
                 </div>
-                <button disabled={busy} onClick={() => void copyAddress(ntfy)}>{t("common.copy")}</button>
+                <div className="setting-actions">
+                  <button disabled={busy} onClick={() => void copyAddress(ntfy)}>{t("common.copy")}</button>
+                </div>
               </div>
               <SettingControl title={t("notifySettings.detail")} text={t("notifySettings.detailHint")}>
                 <select
@@ -293,7 +295,6 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
               disabled={busy}
               onChange={(event) => setServer(event.target.value)}
             />
-            <small>{t("notifyAdmin.serverHint")}</small>
           </label>
           <div className="setting-actions">
             <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ server: server.trim() })}>
@@ -301,6 +302,7 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
             </button>
           </div>
         </div>
+        <small className="setting-note">{t("notifyAdmin.serverHint")}</small>
         <label className="rules-check">
           <input
             type="checkbox"
@@ -327,13 +329,13 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
               disabled={busy}
               onChange={(event) => setToken(event.target.value)}
             />
-            <small>{t("notifyAdmin.tokenHint")}</small>
           </label>
           <div className="setting-actions">
             <button className="primary" disabled={busy || !token.trim()} onClick={() => void saveToken()}>{t("common.save")}</button>
             {view.ntfy.tokenSet && <button className="danger" disabled={busy} onClick={() => void removeToken()}>{t("common.remove")}</button>}
           </div>
         </div>
+        <small className="setting-note">{t("notifyAdmin.tokenHint")}</small>
       </>}
   </section>;
 }
