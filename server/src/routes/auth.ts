@@ -9,6 +9,7 @@ import { AppError, messageKeyOf } from "../errors.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
+import type { SecurityEvent } from "../notifications/security-events.js";
 import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
 import type { State } from "../store.js";
 import {
@@ -81,6 +82,10 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
 };
 
 export function registerAuthRoutes(app: express.Application, ctx: RouteContext): void {
+  const update = <T>(
+    event: SecurityEvent | undefined,
+    change: () => Promise<T>,
+  ): Promise<T> => event && ctx.security ? ctx.security.around(event, change) : change();
   const challenges = new SignInChallenges();
   const logins = new LoginThrottle();
   const accountFailures = new LoginThrottle();
@@ -204,7 +209,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // A client that sends no language leaves the interface where it is, and the
     // tracks still follow it -- otherwise they would keep the English default.
     const chosen = language ?? ctx.store.prefs(undefined).uiLanguage;
-    await ctx.store.update((state) => {
+    await update({ change: "adminCreated", accountId: id }, () => ctx.store.update((state) => {
       // Checked again here, not only above: hashing a password takes long enough for a second
       // request to arrive in the middle of it, and both would pass a check made before the
       // await. Two administrators would exist, each holding a session nobody handed out.
@@ -224,7 +229,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       // just chosen wins over the one the old settings carried.
       claimLegacyData(state as unknown as MigratableState, id);
       state.schemaVersion = 3;
-    });
+    }));
     res.setHeader("set-cookie", sessionCookie(createSession(secret, id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000), true, ctx.isSecure(req)));
     log("INFO", "Account created on first run", { username, language: chosen });
     res.status(201).json({ username, role: "admin", language: chosen });
@@ -331,7 +336,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
 
     let signedIn!: UserRecord;
     try {
-      await ctx.store.update((state) => {
+      await update(
+        matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
+        () => ctx.store.update((state) => {
         if (!challenges.take(claims.id)) {
           throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
         }
@@ -342,7 +349,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         const factor = spendFactor(live.twoFactor, matched, body, Date.now(), 401);
         signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
         withUser(state, live.id, () => signedIn);
-      });
+      }));
     } catch (error) {
       if (messageKeyOf(error) !== "err.badCode") {
         logins.release(sourceAttempt);
@@ -446,7 +453,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           }
           throw new AppError("The setup took too long. Start again.", "err.twoFactorSetupExpired", 410);
         }
-        await ctx.store.update((state) => {
+        await update(
+          { change: "appAdded", accountId: user.id },
+          () => ctx.store.update((state) => {
           const live = liveTwoFactorAppsUser(state, user);
           // Checked again here: the confirmation may have waited in the write queue
           // past the moment the setup ran out.
@@ -475,7 +484,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           };
           updatedUser = { ...live, twoFactor };
           withUser(state, live.id, () => updatedUser);
-        });
+        }));
         if (pendingAdds.get(user.id) === pending) pendingAdds.delete(user.id);
       });
     } catch (error) {
@@ -513,7 +522,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     let updatedUser!: UserRecord;
     try {
-      await ctx.store.update((state) => {
+      await update(
+        { change: "appRemoved", accountId: user.id },
+        () => ctx.store.update((state) => {
         const live = liveTwoFactorAppsUser(state, user);
         const targets = live.twoFactor!.apps.filter((app) => app.id === id);
         if (targets.length === 0) {
@@ -529,7 +540,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         const twoFactor = { ...spent, apps: spent.apps.filter((app) => app.id !== id) };
         updatedUser = { ...live, twoFactor };
         withUser(state, live.id, () => updatedUser);
-      });
+      }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;
@@ -622,7 +633,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     const recoveryCodes = newRecoveryCodes();
     try {
-      await ctx.store.update((state) => {
+      await update(
+        { change: "recoveryCodes", accountId: user.id },
+        () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], user.id);
         if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
@@ -632,7 +645,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           ...current,
           twoFactor: { ...spent, recovery: recoveryCodes.map(hashRecoveryCode) },
         }));
-      });
+      }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;
@@ -665,7 +678,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     const nextSecret = randomBytes(32).toString("hex");
     try {
-      await ctx.store.update((state) => {
+      await update(
+        { change: "twoFactorSelfOff", accountId: user.id },
+        () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], user.id);
         if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
@@ -678,7 +693,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           const { twoFactor: _removed, ...rest } = current;
           return { ...rest, ...(rest.unlock === "none" ? { unlock: "password" as const } : {}), secret: nextSecret, revoked: {} };
         });
-      });
+      }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;
@@ -755,7 +770,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // carried are gone with it.
     let updated!: UserRecord;
     try {
-      await ctx.store.update((state) => {
+      await update(
+        { change: "passwordChanged", accountId: account.id },
+        () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], account.id);
         if (!live || live.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
@@ -783,7 +800,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           };
           return updated;
         });
-      });
+      }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;

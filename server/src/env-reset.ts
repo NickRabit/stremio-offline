@@ -3,25 +3,32 @@ import { type log } from "./logger.js";
 import type { UtilityParentPort } from "./server-start.js";
 import type { Store } from "./store.js";
 import { listenForDesktopRecoveryChecks } from "./desktop-recovery.js";
+import type { SecurityNotifier } from "./notifications/security-events.js";
+import { findUser } from "./users.js";
 
 export interface EnvResetDeps {
   store: Pick<Store, "resetPasswordFromEnv" | "users">;
   env: NodeJS.ProcessEnv;
   log: typeof log;
   parentPort: UtilityParentPort | null;
+  security?: SecurityNotifier;
 }
 
-export async function applyEnvPasswordReset({ store, env, log, parentPort }: EnvResetDeps): Promise<void> {
+export async function applyEnvPasswordReset({ store, env, log, parentPort, security }: EnvResetDeps): Promise<void> {
   listenForDesktopRecoveryChecks(parentPort, store, env);
   const resetValue = env.ADMIN_PASSWORD_RESET;
   if (!resetValue) return;
   const force = env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND === "1";
   if (env.DESKTOP_ACCOUNT_RECOVERY === "1" && !force) return;
   try {
-    const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, {
+    const reset = () => store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, {
       force,
       ...(force ? { recoveryKey: env.DESKTOP_RECOVERY_KEY } : {}),
     });
+    const target = findUser([...store.users()], env.ADMIN_USERNAME ?? "");
+    const result = security && target
+      ? await security.around({ change: force ? "desktopRecovery" : "envReset", accountId: target.id }, reset)
+      : await reset();
     if (force) {
       parentPort?.postMessage(result.outcome === "reset"
         ? { type: "account-recovery", outcome: "recovered", username: result.user.username }

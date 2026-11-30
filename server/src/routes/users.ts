@@ -6,6 +6,7 @@ import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { assertStillAdmin } from "../roles.js";
 import { ResourceError } from "../media-resources.js";
+import type { SecurityChange, SecurityEvent } from "../notifications/security-events.js";
 import type { State } from "../store.js";
 import {
   assertAdminRemains, effectiveUnlock, emptyUserData, findUser, findUserById, newUserPermissions, newUserId,
@@ -40,7 +41,11 @@ const sweepGrants = (state: State, id: string): void => {
 };
 
 export function registerUsersRoutes(app: express.Application, deps: UsersDeps): void {
-  const { store, currentUser, deleteUserAccess, permissionsChanged, stopUserSessions } = deps;
+  const { store, currentUser, deleteUserAccess, permissionsChanged, stopUserSessions, security } = deps;
+  const update = <T>(
+    event: SecurityEvent | undefined,
+    change: () => Promise<T>,
+  ): Promise<T> => event && security ? security.around(event, change) : change();
 
   /** The administrator the request speaks for. The role gate has already refused everybody
    *  else, so a request that names nobody is a bug rather than a case. */
@@ -112,7 +117,11 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const actor = actorOf(req);
     const required = req.body?.required;
     if (typeof required !== "boolean") throw new AppError("The request is invalid.", "err.invalidRequest", 400);
-    await store.update((state) => {
+    const wasRequired = store.settings().requireAdminTwoFactor === true;
+    const event = required === false && wasRequired
+      ? { change: "twoFactorRequirementOff" as const, accountId: actor.id }
+      : undefined;
+    await update(event, () => store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       const live = findUserById(state.users ?? [], actor.id);
       if (required && !live?.twoFactor) {
@@ -120,7 +129,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       }
       if (required) state.settings.requireAdminTwoFactor = true;
       else delete state.settings.requireAdminTwoFactor;
-    });
+    }));
     audit("Two-factor requirement changed", actor, actor, { required });
     res.json({ required });
   }));
@@ -149,7 +158,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       permissions: permissionsOf(req.body?.permissions, newUserPermissions()),
       permissionsVersion: 0,
     };
-    await store.update((state) => {
+    await update(role === "admin" ? { change: "adminCreated", accountId: record.id } : undefined, () => store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       // Inside the mutator, like every other refusal that reads the list: a name taken in the
       // window between a check before the write and the write itself must not slip through.
@@ -167,7 +176,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         ...(state.userData ?? {}),
         [record.id]: { ...emptyUserData(), prefs: { uiLanguage: chosen, audioLanguage: chosen, subtitleLanguage: chosen } },
       };
-    });
+    }));
     audit("Account created", actor, record, { role: record.role });
     res.status(201).json(view(record));
   }));
@@ -175,7 +184,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
   app.patch("/api/users/:id", asyncRoute(async (req, res) => {
     const actor = actorOf(req);
     const id = String(req.params.id);
-    requireUser(id);
+    const targetBefore = requireUser(id);
     const role = req.body?.role === undefined ? undefined : roleOf(req.body.role);
     const disabled = req.body?.disabled === undefined ? undefined : flagOf(req.body.disabled, "disabled");
     const switcher = req.body?.switcher === undefined ? undefined : flagOf(req.body.switcher, "switcher");
@@ -195,7 +204,19 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     let before!: UserRecord;
     let after!: UserRecord;
     let profileChanged = false;
-    await store.update((state) => {
+    const securityChange: SecurityChange | undefined =
+      role === "admin" && targetBefore.role === "user"
+        ? "adminPromoted"
+        : role === "user" && targetBefore.role === "admin"
+          ? "adminDemoted"
+          : disabled === true && targetBefore.role === "admin" && !targetBefore.disabled
+            ? "adminDisabled"
+            : disabled === false && targetBefore.role === "admin" && targetBefore.disabled
+              ? "adminEnabled"
+              : undefined;
+    await update(
+      securityChange ? { change: securityChange, accountId: id } : undefined,
+      () => store.update((state) => {
       const current = findUserById(state.users ?? [], id);
       if (!current) throw new AppError("That account does not exist.", "err.unknownUser", 404);
       before = current;
@@ -258,7 +279,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         return changed ? { ...next, permissionsVersion: user.permissionsVersion + 1 } : next;
       });
       after = findUserById(state.users ?? [], id)!;
-    });
+    }));
     if (changed) await permissionsChanged(before, after);
     if (role && role !== before.role) audit("Account role changed", actor, after, { from: before.role, to: after.role });
     if (disabled !== undefined && disabled !== Boolean(before.disabled)) audit(disabled ? "Account disabled" : "Account enabled", actor, after);
@@ -290,7 +311,9 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     checkNewPassword(password, before.role, true);
     const passwordHash = await hashPassword(password);
     const secret = randomBytes(32).toString("hex");
-    await store.update((state) => {
+    await update(
+      before.role === "admin" ? { change: "passwordReset", accountId: id } : undefined,
+      () => store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       // A child may not change its own password, so the one an administrator chose is final:
       // owing a change would lock the account out of everything, the switcher included.
@@ -299,7 +322,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         const { desktopRecoveryKey: _removed, ...rest } = user;
         return { ...rest, passwordHash, secret, mustChangePassword: !user.child, revoked: {} };
       });
-    });
+    }));
     // The new secret stops the next request; the sweep reaches the film, the device ticket
     // and the AirPlay grant already in flight on that account's devices. The administrator's
     // own session belongs to another secret and is left alone.
@@ -348,7 +371,9 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     }
     const before = requireUser(id);
     if (!before.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
-    await store.update((state) => {
+    await update(
+      before.role === "admin" ? { change: "twoFactorAdminOff", accountId: id } : undefined,
+      () => store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       withUser(state, id, (user) => {
         const { twoFactor: _removed, ...rest } = user;
@@ -359,7 +384,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           revoked: {},
         };
       });
-    });
+    }));
     await stopUserSessions(id);
     audit("Two-factor sign-in turned off by an administrator", actor, before);
     res.json(view(requireUser(id)));
@@ -369,9 +394,11 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const actor = actorOf(req);
     const id = String(req.params.id);
     if (id === actor.id) throw new AppError("You cannot delete the account you are signed in with.", "err.cannotDeleteSelf", 409);
-    requireUser(id);
+    const before = requireUser(id);
     let removed: UserRecord | undefined;
-    await store.update((state) => {
+    await update(
+      before.role === "admin" ? { change: "adminDeleted", accountId: id } : undefined,
+      () => store.update((state) => {
       removed = findUserById(state.users ?? [], id);
       if (!removed) throw new AppError("That account does not exist.", "err.unknownUser", 404);
       assertAdminRemains(state.users ?? [], { kind: "delete", id });
@@ -379,7 +406,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       if (state.userData) delete state.userData[id];
       // A left-behind id is a dangling reference, and ids are never reused.
       sweepGrants(state, id);
-    });
+    }));
     await deleteUserAccess(id, removed!.avatar);
     audit("Account deleted", actor, removed!);
     res.status(204).end();

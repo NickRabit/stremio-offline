@@ -37,8 +37,16 @@ test("defaults distinguish administrators and ordinary accounts", () => {
   assert.equal(admin.events["queue.finished"], false);
   assert.equal(admin.events["queue.halted"], true);
   assert.equal(admin.events["queue.resumed"], true);
+  assert.equal(admin.events["security.admins"], true);
+  assert.equal(admin.events["security.twoFactorWeakened"], true);
+  assert.equal(admin.events["security.adminSignIn"], true);
+  assert.equal(admin.events["security.passwordEnvReset"], true);
   assert.equal(user.events["queue.halted"], false);
   assert.equal(user.events["queue.resumed"], false);
+  assert.equal(user.events["security.admins"], false);
+  assert.equal(user.events["security.twoFactorWeakened"], false);
+  assert.equal(user.events["security.adminSignIn"], false);
+  assert.equal(user.events["security.passwordEnvReset"], false);
   assert.equal(admin.allAccounts, false);
   assert.equal(admin.quiet, null);
 });
@@ -91,4 +99,15 @@ test("queue state changes go to every eligible administrator in user order", () 
     ], prefsOf),
     ["second", "first"],
   );
+});
+
+test("security changes reach every eligible administrator", () => {
+  for (const kind of [
+    "security.admins",
+    "security.twoFactorWeakened",
+    "security.adminSignIn",
+    "security.passwordEnvReset",
+  ] as const) {
+    assert.deepEqual(recipients(kind, "source"), ["admin", "admin-two"], kind);
+  }
 });

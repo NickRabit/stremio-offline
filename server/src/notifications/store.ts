@@ -6,6 +6,7 @@ import { quietUntil } from "./quiet-hours.js";
 import { ntfyTopic } from "./ntfy.js";
 import {
   ADMIN_KINDS,
+  ALWAYS_ON_KINDS,
   NOTIFICATION_KINDS,
   URGENT_KINDS,
   defaultPrefs,
@@ -98,6 +99,9 @@ const normalizedPrefs = (value: unknown, admin: boolean): NotificationPrefs => {
       const enabled = value.events[kind];
       if (typeof enabled === "boolean") prefs.events[kind] = enabled;
     }
+  }
+  if (admin) {
+    for (const kind of ALWAYS_ON_KINDS) prefs.events[kind] = true;
   }
   prefs.allAccounts = admin && value.allAccounts === true;
   prefs.quiet = quietHours(value.quiet);

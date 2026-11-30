@@ -3,6 +3,7 @@ import { pruneRevoked, rotatedSessionCookie, verifyPassword } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
+import type { SecurityEvent } from "../notifications/security-events.js";
 import { assertUnrestricted, restrictedMode } from "../restricted.js";
 import type { State } from "../store.js";
 import { matchFactor, spendFactor, type FactorMatch } from "../two-factor.js";
@@ -17,6 +18,10 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
 };
 
 export function registerProfilesRoutes(app: express.Application, ctx: RouteContext): void {
+  const update = <T>(
+    event: SecurityEvent | undefined,
+    change: () => Promise<T>,
+  ): Promise<T> => event && ctx.security ? ctx.security.around(event, change) : change();
   app.get("/api/profiles", (req, res) => {
     res.setHeader("cache-control", "private, no-store");
     const caller = ctx.currentUser(req);
@@ -135,7 +140,9 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     }
 
     let tokenSecret = "";
-    await ctx.store.update((state) => {
+    await update(
+      factor?.kind === "recovery" ? { change: "recoverySignIn", accountId: target.id } : undefined,
+      () => ctx.store.update((state) => {
       const liveCaller = findUserById(state.users ?? [], caller.id);
       const liveTarget = findUserById(state.users ?? [], target.id);
       // A sign-out or another switch of this same session landed while the secret was hashed:
@@ -174,7 +181,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         };
       });
       tokenSecret = liveTarget.secret;
-    });
+    }));
 
     res.setHeader("set-cookie", rotatedSessionCookie(tokenSecret, { ...info, userId: target.id }, ctx.isSecure(req)));
     profileAttempts.succeed(target.id);

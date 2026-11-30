@@ -3,15 +3,19 @@ import { AppError } from "../errors.js";
 import { subscribeUrl } from "../notifications/ntfy.js";
 import { textFor } from "../notifications/render.js";
 import { sameOriginOnly } from "../notifications/same-origin.js";
+import type { SecurityNotifier } from "../notifications/security-events.js";
 import type { NotificationTransport } from "../notifications/sender.js";
-import type { NtfyChannel, NotificationStore } from "../notifications/store.js";
-import { ADMIN_KINDS, NOTIFICATION_KINDS, defaultPrefs, type NotificationKind, type QuietHours } from "../notifications/types.js";
+import { serverOrigin, type DestinationRow, type NtfyChannel, type NotificationStore } from "../notifications/store.js";
+import {
+  ADMIN_KINDS, ALWAYS_ON_KINDS, NOTIFICATION_KINDS, defaultPrefs, type NotificationKind, type QuietHours,
+} from "../notifications/types.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface NotificationRouteDeps extends RouteContext {
   notifications: NotificationStore;
   transports: Partial<Record<string, NotificationTransport>>;
   language: (userId: string) => string;
+  security?: SecurityNotifier;
 }
 
 const TEST_COOLDOWN_MS = 30_000;
@@ -122,6 +126,11 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       for (const [kind, value] of Object.entries(events)) {
         if (!NOTIFICATION_KINDS.includes(kind as NotificationKind) || typeof value !== "boolean") throw invalidRequest();
         const known = kind as NotificationKind;
+        if (ALWAYS_ON_KINDS.has(known)) {
+          if (value === false) throw new AppError("Security alerts cannot be switched off.", "err.notAllowed", 403);
+          if (!isAdmin) throw new AppError("This account may not do that.", "err.notAllowed", 403);
+          continue;
+        }
         if (value && ADMIN_KINDS.has(known) && !isAdmin) {
           throw new AppError("This account may not do that.", "err.notAllowed", 403);
         }
@@ -169,7 +178,13 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
         409,
       );
     }
+    const existing = user.role === "admin"
+      ? deps.notifications.destinationsFor(user.id).find((destination) => destination.kind === "ntfy")
+      : undefined;
+    const old = existing && deps.security ? await deps.notifications.destinationRow(existing.id) : undefined;
+    if (old && deps.security) await deps.security.farewell("topicRegenerated", [old]);
     await deps.notifications.createOrRegenerateNtfy(user.id);
+    if (existing) await deps.security?.raise({ change: "topicRegenerated", accountId: user.id });
     res.json(response(user.id, user.role === "admin"));
   }));
 
@@ -192,7 +207,12 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     requireAvailable();
     const id = String(req.params.id);
     if (!deps.notifications.ownedDestination(user.id, id)) throw notFound();
+    const row = user.role === "admin" && deps.security
+      ? await deps.notifications.destinationRow(id)
+      : undefined;
+    if (row && deps.security) await deps.security.farewell("destinationRemoved", [row]);
     await deps.notifications.removeDestination(user.id, id);
+    if (user.role === "admin") await deps.security?.raise({ change: "destinationRemoved", accountId: user.id });
     res.json(response(user.id, user.role === "admin"));
   }));
 
@@ -253,7 +273,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
 
   app.patch("/api/notifications/admin", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
     res.setHeader("cache-control", "private, no-store");
-    admin(req);
+    const user = admin(req);
     requireAvailable();
     if (!isObject(req.body) || !isObject(req.body.ntfy)) throw invalidRequest();
     const patch: Partial<NtfyChannel> = {};
@@ -277,9 +297,30 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     // A token without a new address is for the server the caller saw; without saying which,
     // it could land on one another tab has switched to meanwhile.
     if (patch.token !== undefined && patch.server === undefined && input.expectedOrigin === undefined) throw invalidRequest();
+    const oldChannel = deps.notifications.ntfyChannel();
+    if (typeof input.expectedOrigin === "string" && serverOrigin(oldChannel.server) !== input.expectedOrigin) {
+      throw new AppError(
+        "The ntfy server was changed in the meantime. Check the address and enter the token again.",
+        "err.ntfyServerChanged",
+        409,
+      );
+    }
+    const originChanged = patch.server !== undefined
+      && serverOrigin(patch.server) !== serverOrigin(oldChannel.server);
+    const changed = (patch.enabled === false && oldChannel.enabled) || originChanged;
+    if (changed && deps.security) {
+      const destinations = (await Promise.all(deps.store.users()
+        .filter((recipient) => recipient.role === "admin" && !recipient.child && !recipient.disabled)
+        .flatMap((recipient) => deps.notifications.destinationsFor(recipient.id)
+          .filter((destination) => destination.kind === "ntfy" && destination.disabledReason === null)
+          .map((destination) => deps.notifications.destinationRow(destination.id)))))
+        .filter((destination): destination is DestinationRow => destination !== undefined);
+      await deps.security.farewell("channelChanged", destinations);
+    }
     await deps.notifications.saveNtfyChannel(patch, {
       ...(typeof input.expectedOrigin === "string" ? { expectedOrigin: input.expectedOrigin } : {}),
     });
+    if (changed) await deps.security?.raise({ change: "channelChanged", accountId: user.id });
     res.json(adminResponse());
   }));
 
