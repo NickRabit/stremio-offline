@@ -245,6 +245,59 @@ describe("library browsing", () => {
     expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
   });
 
+  it("keeps the appended page when the re-read after entering the library lands after it", async () => {
+    vi.useFakeTimers();
+    const items = named("Entry", 61);
+    const releaseLoadMore = hold((url) => url.pathname === "/api/library/browse"
+      && url.searchParams.get("skip") === "60");
+    browseReply = (url) => json(url.searchParams.get("skip") === "60"
+      ? page([items[60]!], 61)
+      : page(items.slice(0, 60), 61));
+    const firstPage = (url: URL) => !url.searchParams.has("skip") && !url.searchParams.has("prewarm");
+
+    await openLibrary();
+    await until(() => labels().length === 60 && host.querySelector(".load-more button") !== null, "first page");
+    const readsBefore = browseUrls.filter(firstPage).length;
+    const releaseReread = hold((url) => url.pathname === "/api/library/browse" && firstPage(url));
+
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-panel .load-more button")!.click(); });
+    await until(() => browseUrls.some((url) => url.searchParams.get("skip") === "60"), "load more request");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await until(() => browseUrls.filter(firstPage).length > readsBefore, "re-read after entering the library");
+
+    releaseLoadMore();
+    await until(() => labels().length === 61, "second page");
+    releaseReread();
+    await flush();
+    await flush();
+
+    expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
+  });
+
+  it("re-reads every loaded entry when the re-read after entering the library starts after an appended page", async () => {
+    vi.useFakeTimers();
+    const items = named("Entry", 61);
+    browseReply = (url) => {
+      if (url.searchParams.get("skip") === "60") return json(page([items[60]!], 61));
+      return json(page(items.slice(0, Number(url.searchParams.get("limit") ?? 60)), 61));
+    };
+    const firstPage = (url: URL) => !url.searchParams.has("skip") && !url.searchParams.has("prewarm");
+
+    await openLibrary();
+    await until(() => labels().length === 60 && host.querySelector(".load-more button") !== null, "first page");
+    const readsBefore = browseUrls.filter(firstPage).length;
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-panel .load-more button")!.click(); });
+    await until(() => labels().length === 61, "second page");
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await until(() => browseUrls.filter(firstPage).length > readsBefore, "re-read after entering the library");
+    await flush();
+    await flush();
+
+    expect(browseUrls.filter(firstPage).at(-1)!.searchParams.get("limit")).toBe("61");
+    expect(labels()).toEqual(items.map((item) => item.kind === "folder" ? item.name : ""));
+  });
+
   it("uses the saved library sort for the first listing", async () => {
     viewsReply = {
       ...emptyViews(),
