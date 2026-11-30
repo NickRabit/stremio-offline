@@ -1870,6 +1870,7 @@ export const en = {
   "err.notificationChannelOff": "Notifications through ntfy are not switched on on this server.",
   "err.notificationTestCooldown": "A test was sent a moment ago, try again shortly.",
   "err.ntfyServerInvalid": "Enter the ntfy server as an http or https address without a user name, query or fragment.",
+  "err.ntfyServerChanged": "The ntfy server was changed in the meantime. Check the address and enter the token again.",
   "err.followInvalid": "The follow settings are not valid.",
   "err.followRetentionAdmin": "Only an administrator can delete watched episodes automatically.",
   "err.noMatchingSource": "No matching source was found.",

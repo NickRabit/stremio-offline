@@ -1775,6 +1775,7 @@ export const ru: Catalog = {
   "err.notificationChannelOff": "Уведомления через ntfy на этом сервере не включены.",
   "err.notificationTestCooldown": "Тест был отправлен только что, попробуйте ещё раз чуть позже.",
   "err.ntfyServerInvalid": "Укажите сервер ntfy как адрес http или https без имени пользователя, запроса и фрагмента.",
+  "err.ntfyServerChanged": "Сервер ntfy за это время изменился. Проверьте адрес и введите токен ещё раз.",
   "err.followInvalid": "Настройки отслеживания недействительны.",
   "err.followRetentionAdmin": "Только администратор может автоматически удалять просмотренные серии.",
   "err.noMatchingSource": "Подходящий источник не найден.",

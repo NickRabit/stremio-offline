@@ -1773,6 +1773,7 @@ export const de: Catalog = {
   "err.notificationChannelOff": "Benachrichtigungen über ntfy sind auf diesem Server nicht eingeschaltet.",
   "err.notificationTestCooldown": "Gerade wurde ein Test gesendet, versuchen Sie es in Kürze erneut.",
   "err.ntfyServerInvalid": "Geben Sie den ntfy-Server als http- oder https-Adresse ohne Benutzernamen, Abfrage oder Fragment ein.",
+  "err.ntfyServerChanged": "Der ntfy-Server wurde inzwischen geändert. Prüfen Sie die Adresse und geben Sie das Token erneut ein.",
   "err.followInvalid": "Die Einstellungen für die Nachverfolgung sind nicht gültig.",
   "err.followRetentionAdmin": "Nur ein Administrator kann angesehene Folgen automatisch löschen.",
   "err.noMatchingSource": "Es wurde keine passende Quelle gefunden.",

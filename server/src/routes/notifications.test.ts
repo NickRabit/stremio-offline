@@ -493,7 +493,7 @@ test("administrators configure ntfy without receiving its token", async (t) => {
   const cleared = await api(harness.base, "/api/notifications/admin", {
     method: "PATCH",
     cookie,
-    body: { ntfy: { token: "" } },
+    body: { ntfy: { token: "", expectedOrigin: "https://ntfy.example" } },
   });
   assert.equal(cleared.status, 200);
   assert.equal((await cleared.json() as { ntfy: { tokenSet: boolean } }).ntfy.tokenSet, false);
@@ -740,4 +740,41 @@ test("notification mutations report unavailable SQLite storage", async (t) => {
     assert.equal(response.status, 409, method);
     assert.equal(await keyOf(response), "err.notificationsUnavailable");
   }
+});
+
+test("a token saved in a tab that still shows an older server is refused and lands on no server", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin]);
+  t.after(harness.close);
+  const firstTab = cookieFor(admin, "sid-admin-tab-1");
+  const secondTab = cookieFor(admin, "sid-admin-tab-2");
+  const patch = (cookie: string, ntfy: Record<string, unknown>) =>
+    api(harness.base, "/api/notifications/admin", { method: "PATCH", cookie, body: { ntfy } });
+
+  assert.equal((await patch(firstTab, { enabled: true, server: "https://a.example", token: "token-a" })).status, 200);
+  // The first tab now shows A. The second moves to B and gives B its own token.
+  assert.equal((await patch(secondTab, { server: "https://b.example" })).status, 200);
+  assert.equal(harness.notifications.ntfyChannel().token, "", "moving to B dropped A's token");
+  assert.equal((await patch(secondTab, { token: "token-b", expectedOrigin: "https://b.example" })).status, 200);
+
+  const stale = await patch(firstTab, { token: "token-for-a", expectedOrigin: "https://a.example" });
+  assert.equal(stale.status, 409);
+  assert.equal(await keyOf(stale), "err.ntfyServerChanged");
+  assert.deepEqual(harness.notifications.ntfyChannel(), {
+    enabled: true, server: "https://b.example", allowLan: false, token: "token-b",
+  });
+
+  const staleRemoval = await patch(firstTab, { token: "", expectedOrigin: "https://a.example" });
+  assert.equal(staleRemoval.status, 409);
+  assert.equal(harness.notifications.ntfyChannel().token, "token-b");
+
+  const unbound = await patch(firstTab, { token: "token-without-origin" });
+  assert.equal(unbound.status, 400);
+  assert.equal(harness.notifications.ntfyChannel().token, "token-b");
+
+  const together = await patch(firstTab, { server: "https://c.example", token: "token-c" });
+  assert.equal(together.status, 200);
+  assert.deepEqual(harness.notifications.ntfyChannel(), {
+    enabled: true, server: "https://c.example", allowLan: false, token: "token-c",
+  });
 });

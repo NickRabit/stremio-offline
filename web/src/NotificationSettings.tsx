@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { copyText } from "./clipboard";
 import { t } from "./i18n";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
@@ -28,6 +28,12 @@ const EVENT_OPTIONS = [
 ] as const;
 
 const DEFAULT_QUIET = { from: "22:00", to: "07:00" };
+
+/** The origin a token is meant for, compared by the server with the address it holds now. */
+const originOf = (server: string): string => {
+  if (server === "") return "";
+  try { return new URL(server).origin; } catch { return server; }
+};
 
 /** The latest callback without making it a load dependency: a parent that renders again with a
  *  new function must not reload the section and throw away what is being typed. */
@@ -264,19 +270,24 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
       return true;
     } catch (error) {
       onError(error);
+      // Another tab moved the server: show the address the token would now go to.
+      if (error instanceof ApiError && error.messageKey === "err.ntfyServerChanged") {
+        try { setView(await api.notificationAdmin()); } catch { /* the error above is already shown */ }
+      }
       return false;
     } finally {
       setBusy(false);
     }
   };
+  // The token is bound to the address this tab last confirmed, not to whatever the server holds now.
   const saveToken = async () => {
     const value = token.trim();
     if (!value) return;
-    if (await save({ token: value })) setToken("");
+    if (await save({ token: value, expectedOrigin: originOf(view.ntfy.server) })) setToken("");
   };
   const removeToken = async () => {
     if (!confirm(t("notifyAdmin.tokenRemoveConfirm"))) return;
-    if (await save({ token: "" })) setToken("");
+    if (await save({ token: "", expectedOrigin: originOf(view.ntfy.server) })) setToken("");
   };
 
   return <section className="panel settings-section credentials-section notification-channel-section">

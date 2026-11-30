@@ -126,8 +126,12 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
     if (url === "/api/notifications/admin") {
       if (method === "PATCH") {
         const patch = JSON.parse(body ?? "{}") as {
-          ntfy: Partial<NotificationAdminView["ntfy"]> & { token?: string };
+          ntfy: Partial<NotificationAdminView["ntfy"]> & { token?: string; expectedOrigin?: string };
         };
+        if (patch.ntfy.expectedOrigin !== undefined && patch.ntfy.expectedOrigin !== new URL(state.admin.ntfy.server).origin) {
+          return json({ error: "The ntfy server was changed in the meantime.", messageKey: "err.ntfyServerChanged" }, 409);
+        }
+        delete patch.ntfy.expectedOrigin;
         const tokenSet = patch.ntfy.token === undefined ? state.admin.ntfy.tokenSet : patch.ntfy.token !== "";
         state.admin = {
           ...state.admin,
@@ -424,6 +428,39 @@ describe("NotificationSettings", () => {
 });
 
 describe("NotificationChannelSettings", () => {
+  it("binds a token to the server this tab showed and reloads when another tab moved it", async () => {
+    const installed = installFetch(accountView(), adminView({
+      ntfy: { enabled: true, server: "https://a.example/ntfy", allowLan: false, tokenSet: false },
+    }));
+    await act(async () => {
+      root.render(<NotificationChannelSettings onNotify={onNotify} onError={onError}/>);
+      await flush();
+    });
+    // Another tab moves the channel to B and stores B's own token.
+    installed.state.admin = adminView({ ntfy: { enabled: true, server: "https://b.example", allowLan: false, tokenSet: true } });
+
+    const token = byAria<HTMLInputElement>(en["notifyAdmin.token"]);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(token, "token-for-a");
+      token.dispatchEvent(new Event("input", { bubbles: true }));
+      token.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const save = token.closest(".credentials-row")!.querySelector<HTMLButtonElement>("button.primary")!;
+    await act(async () => {
+      save.click();
+      await flush();
+      await flush();
+      await flush();
+    });
+
+    expect(JSON.parse(writes()[0]!.body!)).toEqual({ ntfy: { token: "token-for-a", expectedOrigin: "https://a.example" } });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect((onError.mock.calls[0]![0] as { messageKey?: string }).messageKey).toBe("err.ntfyServerChanged");
+    expect(installed.state.admin.ntfy).toEqual({ enabled: true, server: "https://b.example", allowLan: false, tokenSet: true });
+    expect(byAria<HTMLInputElement>(en["notifyAdmin.server"]).value).toBe("https://b.example");
+    expect(host.textContent).toContain(en["notifyAdmin.tokenStored"]);
+  });
+
   it("keeps a typed server address through a parent render and a LAN save until its own save", async () => {
     await renderAdmin();
     const server = () => byAria<HTMLInputElement>(en["notifyAdmin.server"]);
@@ -522,7 +559,8 @@ describe("NotificationChannelSettings", () => {
       await flush();
     });
     expect(confirmMock).toHaveBeenCalledWith(en["notifyAdmin.tokenRemoveConfirm"]);
-    expect(JSON.parse(writes()[1].body!)).toEqual({ ntfy: { token: "" } });
+    expect(JSON.parse(writes()[0].body!)).toEqual({ ntfy: { token: "very-secret-token", expectedOrigin: "https://ntfy.sh" } });
+    expect(JSON.parse(writes()[1].body!)).toEqual({ ntfy: { token: "", expectedOrigin: "https://ntfy.sh" } });
     expect(host.textContent).toContain(en["notifyAdmin.tokenMissing"]);
   });
 

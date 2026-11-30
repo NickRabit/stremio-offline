@@ -527,3 +527,49 @@ test("moving ntfy to another origin drops the token in the same write unless a n
   await store.saveNtfyChannel({ server: "https://ntfy.example" });
   assert.equal(store.ntfyChannel().token, "set-before-server", "a token entered before any server stays with the first server");
 });
+
+test("ntfy changes run one after another: a change sent during a write sees what that write stored", async (t) => {
+  const { database } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
+  let pause: { started: () => void; release: Promise<void> } | undefined;
+  let failNext = false;
+  const gated = new Proxy(database, {
+    get(target, property) {
+      if (property === "run") {
+        return async (...args: Parameters<AppDatabase["run"]>) => {
+          if (failNext) { failNext = false; throw new Error("disk went away"); }
+          const gate = pause;
+          pause = undefined;
+          if (gate) { gate.started(); await gate.release; }
+          return target.run(...args);
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const store = new NotificationStore({ database: gated, users: () => [{ id: ADMIN, role: "admin" }], now: () => NOW, timeZone: () => "UTC" });
+  await store.load();
+  await store.saveNtfyChannel({ enabled: false, server: "https://a.example", token: "token-a" });
+
+  let release!: () => void;
+  let started!: () => void;
+  const writing = new Promise<void>((resolve) => { started = resolve; });
+  pause = { started, release: new Promise<void>((resolve) => { release = resolve; }) };
+  const move = store.saveNtfyChannel({ server: "https://b.example" });
+  await writing;
+  const enable = store.saveNtfyChannel({ enabled: true });
+  release();
+  await Promise.all([move, enable]);
+
+  const expected = { enabled: true, server: "https://b.example", allowLan: false, token: "" };
+  assert.deepEqual(store.ntfyChannel(), expected);
+  const reloaded = new NotificationStore({ database, users: () => [], now: () => NOW, timeZone: () => "UTC" });
+  await reloaded.load();
+  assert.deepEqual(reloaded.ntfyChannel(), expected);
+
+  failNext = true;
+  await assert.rejects(store.saveNtfyChannel({ allowLan: true }), /disk went away/);
+  assert.deepEqual(store.ntfyChannel(), expected, "a failed write leaves memory as stored");
+  await store.saveNtfyChannel({ allowLan: true });
+  assert.equal(store.ntfyChannel().allowLan, true, "the next change is not blocked");
+});

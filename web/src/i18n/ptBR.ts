@@ -1773,6 +1773,7 @@ export const ptBR: Catalog = {
   "err.notificationChannelOff": "As notificações pelo ntfy não estão ativadas neste servidor.",
   "err.notificationTestCooldown": "Um teste foi enviado há um momento, tente novamente em breve.",
   "err.ntfyServerInvalid": "Informe o servidor ntfy como um endereço http ou https sem nome de usuário, consulta ou fragmento.",
+  "err.ntfyServerChanged": "O servidor ntfy foi alterado nesse meio-tempo. Confira o endereço e informe o token novamente.",
   "err.followInvalid": "As configurações de acompanhamento não são válidas.",
   "err.followRetentionAdmin": "Somente um administrador pode excluir automaticamente episódios assistidos.",
   "err.noMatchingSource": "Nenhuma fonte compatível foi encontrada.",

@@ -1775,6 +1775,7 @@ export const sk: Catalog = {
   "err.notificationChannelOff": "Notifikácie cez ntfy nie sú na tomto serveri zapnuté.",
   "err.notificationTestCooldown": "Skúška prebehla pred chvíľou, skúste to o chvíľu.",
   "err.ntfyServerInvalid": "Zadajte server ntfy ako adresu http alebo https bez používateľského mena, dopytu a fragmentu.",
+  "err.ntfyServerChanged": "Server ntfy sa medzitým zmenil. Skontrolujte adresu a zadajte token znova.",
   "err.followInvalid": "Nastavenia sledovania nie sú platné.",
   "err.followRetentionAdmin": "Automaticky mazať pozreté diely môže len administrátor.",
   "err.noMatchingSource": "Nenašiel sa žiadny vyhovujúci zdroj.",

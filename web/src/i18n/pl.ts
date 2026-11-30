@@ -1775,6 +1775,7 @@ export const pl: Catalog = {
   "err.notificationChannelOff": "Powiadomienia przez ntfy nie są włączone na tym serwerze.",
   "err.notificationTestCooldown": "Test został wysłany przed chwilą, spróbuj ponownie za moment.",
   "err.ntfyServerInvalid": "Podaj serwer ntfy jako adres http lub https bez nazwy użytkownika, zapytania i fragmentu.",
+  "err.ntfyServerChanged": "W międzyczasie serwer ntfy został zmieniony. Sprawdź adres i wpisz token ponownie.",
   "err.followInvalid": "Ustawienia obserwowania nie są prawidłowe.",
   "err.followRetentionAdmin": "Tylko administrator może automatycznie usuwać obejrzane odcinki.",
   "err.noMatchingSource": "Nie znaleziono pasującego źródła.",

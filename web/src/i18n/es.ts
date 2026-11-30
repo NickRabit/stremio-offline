@@ -1773,6 +1773,7 @@ export const es: Catalog = {
   "err.notificationChannelOff": "Las notificaciones por ntfy no están activadas en este servidor.",
   "err.notificationTestCooldown": "Se envió una prueba hace un momento, inténtalo de nuevo en breve.",
   "err.ntfyServerInvalid": "Introduce el servidor ntfy como una dirección http o https sin nombre de usuario, consulta ni fragmento.",
+  "err.ntfyServerChanged": "El servidor ntfy ha cambiado mientras tanto. Comprueba la dirección e introduce el token de nuevo.",
   "err.followInvalid": "La configuración de seguimiento no es válida.",
   "err.followRetentionAdmin": "Solo un administrador puede eliminar automáticamente los episodios vistos.",
   "err.noMatchingSource": "No se encontró ninguna fuente compatible.",

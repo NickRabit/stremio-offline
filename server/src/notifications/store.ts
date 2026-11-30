@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AppError } from "../errors.js";
 import { DOWNLOAD_WINDOW_TIME } from "../download-window.js";
 import type { AppDatabase, Statement } from "../storage/app-database.js";
 import { quietUntil } from "./quiet-hours.js";
@@ -121,7 +122,7 @@ const ntfyChannelFrom = (value: unknown): NtfyChannel => {
   return channel;
 };
 
-const serverOrigin = (server: string): string => {
+export const serverOrigin = (server: string): string => {
   if (server === "") return "";
   try { return new URL(server).origin; } catch { return server; }
 };
@@ -135,6 +136,7 @@ export class NotificationStore {
   private readonly storedPrefs = new Map<string, unknown>();
   private readonly destinations = new Map<string, DestinationView[]>();
   private ntfy = defaultNtfyChannel();
+  private ntfyChain: Promise<unknown> = Promise.resolve();
   private haltAt: string | undefined;
 
   constructor(deps: NotificationStoreDeps) {
@@ -207,27 +209,39 @@ export class NotificationStore {
   }
 
   /** A token belongs to the server it was entered for: moving to another origin drops it in the
-   *  same write, unless the same patch brings a new one. A new path on the same origin keeps it. */
-  async saveNtfyChannel(patch: Partial<NtfyChannel>): Promise<NtfyChannelView> {
-    const next = { ...this.ntfy, ...patch };
-    if (patch.token === undefined && this.ntfy.server !== "" && serverOrigin(next.server) !== serverOrigin(this.ntfy.server)) {
-      next.token = "";
-    }
-    if (JSON.stringify(next) !== JSON.stringify(this.ntfy)) {
-      if (this.database) {
+   *  same write, unless the same patch brings a new one. A new path on the same origin keeps it.
+   *  `expectedOrigin` is the origin the caller saw; a server changed since then refuses the write.
+   *  Changes run one after another, each reading what the previous one stored. */
+  saveNtfyChannel(patch: Partial<NtfyChannel>, options: { expectedOrigin?: string } = {}): Promise<NtfyChannelView> {
+    const run = this.ntfyChain.then(async () => {
+      const current = this.ntfy;
+      if (options.expectedOrigin !== undefined && serverOrigin(current.server) !== options.expectedOrigin) {
+        throw new AppError(
+          "The ntfy server was changed in the meantime. Check the address and enter the token again.",
+          "err.ntfyServerChanged",
+          409,
+        );
+      }
+      const next = { ...current, ...patch };
+      if (patch.token === undefined && current.server !== "" && serverOrigin(next.server) !== serverOrigin(current.server)) {
+        next.token = "";
+      }
+      if (JSON.stringify(next) !== JSON.stringify(current) && this.database) {
         await this.database.run(
           "INSERT INTO notification_channels (kind, data, updated_at) VALUES ('ntfy', ?, ?) ON CONFLICT(kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
           [JSON.stringify(next), new Date(this.now()).toISOString()],
         );
         this.ntfy = next;
       }
-    }
-    return {
-      enabled: this.ntfy.enabled,
-      server: this.ntfy.server,
-      allowLan: this.ntfy.allowLan,
-      tokenSet: this.ntfy.token !== "",
-    };
+      return {
+        enabled: this.ntfy.enabled,
+        server: this.ntfy.server,
+        allowLan: this.ntfy.allowLan,
+        tokenSet: this.ntfy.token !== "",
+      };
+    });
+    this.ntfyChain = run.catch(() => undefined);
+    return run;
   }
 
   haltStartedAt(): string | undefined {

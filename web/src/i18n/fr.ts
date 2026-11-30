@@ -1773,6 +1773,7 @@ export const fr: Catalog = {
   "err.notificationChannelOff": "Les notifications via ntfy ne sont pas activées sur ce serveur.",
   "err.notificationTestCooldown": "Un test vient d'être envoyé, réessayez bientôt.",
   "err.ntfyServerInvalid": "Saisissez le serveur ntfy sous la forme d'une adresse http ou https sans nom d'utilisateur, requête ni fragment.",
+  "err.ntfyServerChanged": "Le serveur ntfy a été modifié entre-temps. Vérifiez l'adresse et saisissez à nouveau le jeton.",
   "err.followInvalid": "Les paramètres de suivi ne sont pas valides.",
   "err.followRetentionAdmin": "Seul un administrateur peut supprimer automatiquement les épisodes vus.",
   "err.noMatchingSource": "Aucune source correspondante n'a été trouvée.",

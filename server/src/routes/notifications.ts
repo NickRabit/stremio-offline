@@ -273,7 +273,13 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       if (token.length > 200) throw invalidRequest();
       patch.token = token;
     }
-    await deps.notifications.saveNtfyChannel(patch);
+    if (input.expectedOrigin !== undefined && typeof input.expectedOrigin !== "string") throw invalidRequest();
+    // A token without a new address is for the server the caller saw; without saying which,
+    // it could land on one another tab has switched to meanwhile.
+    if (patch.token !== undefined && patch.server === undefined && input.expectedOrigin === undefined) throw invalidRequest();
+    await deps.notifications.saveNtfyChannel(patch, {
+      ...(typeof input.expectedOrigin === "string" ? { expectedOrigin: input.expectedOrigin } : {}),
+    });
     res.json(adminResponse());
   }));
 

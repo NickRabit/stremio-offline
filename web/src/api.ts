@@ -355,7 +355,7 @@ export const api = {
   testNotificationDestination: (id: string) =>
     request<{ ok: boolean }>(`/api/notifications/destinations/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" }),
   notificationAdmin: () => request<NotificationAdminView>("/api/notifications/admin"),
-  updateNotificationAdmin: (patch: { ntfy: { enabled?: boolean; server?: string; allowLan?: boolean; token?: string } }) =>
+  updateNotificationAdmin: (patch: { ntfy: { enabled?: boolean; server?: string; allowLan?: boolean; token?: string; expectedOrigin?: string } }) =>
     request<NotificationAdminView>("/api/notifications/admin", { method: "PATCH", body: JSON.stringify(patch) }),
   views: () => request<UserViews>("/api/views"),
   updateViews: (patch: Partial<UserViews>) => request<UserViews>("/api/views", { method: "PATCH", body: JSON.stringify(patch) }),

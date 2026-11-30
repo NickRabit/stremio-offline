@@ -1866,6 +1866,7 @@ export const cs: Catalog = {
   "err.notificationChannelOff": "Notifikace přes ntfy nejsou na tomto serveru zapnuté.",
   "err.notificationTestCooldown": "Zkouška proběhla před chvílí, zkuste to za moment.",
   "err.ntfyServerInvalid": "Zadejte server ntfy jako adresu http nebo https bez uživatelského jména, dotazu a fragmentu.",
+  "err.ntfyServerChanged": "Server ntfy se mezitím změnil. Zkontrolujte adresu a zadejte token znovu.",
   "err.followInvalid": "Nastavení sledování není platné.",
   "err.followRetentionAdmin": "Automaticky mazat zhlédnuté díly může jen administrátor.",
   "err.noMatchingSource": "Nenašel se žádný vyhovující zdroj.",
