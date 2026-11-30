@@ -87,18 +87,18 @@ delivery, never stored rendered.
     below), not in `runCheck`, which only reaches follows that are `due`.
   - `follow.attention`: in `FollowService.setDownload`, on a transition into
     `attention`, and in `setWaiting` for the third failed attempt.
-- **`episode.released` needs a watermark**, because `newEpisodes()` records
-  nothing. Each follow gets `releaseNotifiedThrough` (ISO time), stored on the
-  follow row. It is set to *now* when the follow is created, when the feature
-  is first switched on (migration), and when the owner first turns on any
-  notification. The sweep raises an episode when its `released` lies in
-  `(releaseNotifiedThrough, now]` and it passes the rest of the `newEpisodes()`
-  rule (not ambiguous, after the follow's creation, after the watched marker),
-  then moves the watermark to *now* — **one write per follow only when an
-  episode crossed it**, none otherwise. An episode released more than
-  **7 days** before the sweep (after a long downtime) is skipped silently; it
-  still shows on Home. Turning notifications off and on again sets the
-  watermark to *now*, so nothing old is replayed.
+- **Release eligibility is per episode.** Keep a release activation time on the
+  follow. Initialize it on migration or follow creation and reset it when the
+  owner enables release notifications after having no active release destination.
+  On every tick, including after metadata reconciliation, consider every stored
+  episode released after activation, within the past seven days and no later
+  than now. Apply the ambiguity, follow creation and watched-marker checks.
+  A newly discovered episode or corrected date uses the same rules even when
+  another episode with a later release time has already been announced.
+  Record a persistent announced flag keyed by follow and episode in the same
+  transaction as its first wanted release event. Preserve it across metadata
+  refreshes, date edits and outbox pruning until follow deletion. An idle sweep
+  writes nothing.
 - `episode.released` fires for `notify` and `download` follows alike; the
   owner's preferences decide whether they want both it and
   `episode.downloaded`.
@@ -114,11 +114,11 @@ delivery, never stored rendered.
   - Not for `err.followEpisodeAmbiguous` or `err.followNoReleaseDate`: those
     describe the listing, appear in bulk when a series is followed, and the app
     already shows them.
-- **`download.failed` once per failure kind:** a manual `retry` keeps the job
-  id. A failure raises an event unless the job's last failure event carried
-  the same error key (`setError`'s key); a retry that fails differently is a
-  new event. The last key is looked up in the outbox (decision 3), so nothing
-  is written when nobody wants failures.
+- **Manual download failures:** keep the last notified error key and a failure
+  sequence on the durable job, across retries and outbox pruning. When a wanted
+  failure differs from the last notified key, increment the sequence and use
+  it in the transition key. Update both fields with the outbox commit. Repeated
+  attempts with the same key leave both fields unchanged.
 - **New rule:** a follow whose addon the owner may no longer use sends
   nothing. Nothing else in the app hides such a follow today; this rule is
   notification-only and does not change other routes.
@@ -178,17 +178,22 @@ CREATE TABLE notification_events (
   owner TEXT NOT NULL,                  -- the recipient
   kind TEXT NOT NULL,
   subject TEXT NOT NULL,                -- JSON, see below
-  dedupe_key TEXT NOT NULL UNIQUE,      -- e.g. 'released:<followId>:<episodeKey>', 'failed:<jobId>:<errorKey>'
-  created_at TEXT NOT NULL
+  dedupe_key TEXT NOT NULL,             -- e.g. 'released:<followId>:<episodeKey>', 'failed:<jobId>:<sequence>'
+  created_at TEXT NOT NULL,
+  UNIQUE (owner, dedupe_key)
 );
 CREATE INDEX notification_events_owner ON notification_events(owner, created_at);
 CREATE TABLE notification_deliveries (  -- one row per destination and folded message
   id TEXT PRIMARY KEY,
   destination TEXT NOT NULL REFERENCES notification_destinations(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                   -- event kind used for folding
+  created_at TEXT NOT NULL,
+  dispatched_at TEXT,                   -- first accepted dispatch for the hourly cap
   event_ids TEXT NOT NULL,              -- JSON array, the events folded into this message
   due_at TEXT NOT NULL,                 -- end of the folding window or of quiet hours
+  attempt_id TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL,                  -- 'waiting' | 'sent' | 'dropped'
+  state TEXT NOT NULL,                  -- 'waiting' | 'dispatching' | 'awaiting_collection' | 'sent' | 'dropped'
   updated_at TEXT NOT NULL
 );
 CREATE INDEX notification_deliveries_due ON notification_deliveries(state, due_at);
@@ -203,9 +208,17 @@ CREATE TABLE notification_halt (id INTEGER PRIMARY KEY CHECK (id = 1), started_a
   check uses these facts and the owner's current role: the addon must still
   exist, be enabled and allowed; the library must still be visible. Without
   access facts (none recorded) the title-free text is used.
-- The event is matched against the owner's preferences first; **no row is
-  written when no destination wants it.** The watermark of decision 2 is the
-  only write in that case, and only when an episode crossed it.
+- Match each recipient's preferences and destinations separately. Insert one
+  event per interested recipient and fold it into that recipient's deliveries.
+  Replaying a committed transition adds neither an event nor another reference
+  in a folded batch. An unwanted transition adds no notification writes.
+- Extend the existing SQLite source-write batch with the event, folded
+  deliveries and producer bookkeeping. For queue jobs derive transitions from
+  the last committed row in `DownloadQueue.write`. Stage the drain and halt
+  changes and publish their in-memory state only after commit. Follow updates,
+  including release markers and attention transitions, use the same transaction
+  rule. On rollback, keep the last committed comparison state for retry. On
+  restart, reload committed state before evaluating transitions.
 - Preferences and destinations are row-level SQLite, never `state.json`;
   saving unchanged settings writes nothing.
 - Account deletion and demotion to child delete the account's rows in all four
@@ -215,8 +228,9 @@ CREATE TABLE notification_halt (id INTEGER PRIMARY KEY CHECK (id = 1), started_a
 - `notification_halt` holds the running halt, so a restart with the halt
   rebuilt from paused jobs does not send `queue.halted` again;
   `queue.resumed` deletes it.
-- After a restart, a `waiting` delivery younger than 24 h is sent; older ones
-  become `dropped` and are logged once.
+- Expire every unfinished batch 24 hours after creation, including during
+  normal operation and before collection. Record one drop. Resume surviving
+  batches according to their persisted state after restart.
 - **One instance per data folder.** The sender, the release sweep and the
   queue already assume one process; the specification states it rather than
   adding leases. The desktop's local backend has its own data folder and its
@@ -244,8 +258,7 @@ browser now**.
   read from `registration.pushManager.getSubscription()`. Cleanup is
   idempotent and also runs from `deleteUserAccess` and `permissionsChanged`.
 - `pending` answers:
-  - when the subscription's owner **is** the current viewer: that owner's
-    undelivered messages **for this subscription**, rendered in the viewer's
+  - when the subscription's owner **is** the current viewer: eligible dispatched batches **for this subscription** (decision 8), rendered in the viewer's
     language with the detail level chosen for this browser;
   - otherwise (another profile, a child): one fixed text with no title and
     no link target ("Something new in Stremio Offline for another profile");
@@ -266,20 +279,21 @@ browser now**.
 - **Detail level per browser:** "with titles" or "without titles" (decision 5)
   is chosen for each browser subscription too, so a family tablet signed in as
   the parent does not put titles on its lock screen.
-- **Nothing stays on screen for the next profile.** On profile switch and
-  sign-out the page closes every notification of this origin
-  (`registration.getNotifications()` → `close()`) before the switch completes,
-  and again after it succeeds.
-- **No late notification from the previous profile.** A `pending` fetch that
-  started with the old cookie can finish after that close. The page keeps a
-  **viewer epoch** in IndexedDB (a counter) and increments it before a switch
-  or sign-out; the worker reads the epoch before its fetch and again
-  immediately before `showNotification`, and shows the fixed title-free text
-  instead when it changed.
-- **A changed viewer closes them too.** When `GET /api/auth/me` returns
-  another account, a child flag, a disabled account or 401 (an administrator
-  demoted or disabled the account, or a sign-out elsewhere), the page bumps
-  the epoch and closes every notification before drawing anything.
+- **Serialize viewer changes and display across tabs and the worker.** Use
+  one exclusive origin-wide Web Lock for switch, sign-out, detected viewer
+  changes and notification display. Under the lock, persist a new generation
+  and a switching flag in IndexedDB, close existing notifications, then perform
+  the session change. Confirm the current viewer through `auth/me`, close any
+  remaining notifications, and persist the confirmed viewer and clear the flag
+  before releasing the lock. On interruption leave titles suppressed until a
+  page reconciles the session under the same lock. Apply this cleanup before
+  rendering a changed, disabled, signed-out or demoted viewer.
+- A worker snapshots the confirmed viewer and generation under that lock,
+  fetches pending outside it, then reacquires it. Display titled text only if
+  both snapshots agree, the response identifies the same adult viewer, and
+  neither snapshot indicates a transition. Hold the lock until
+  `showNotification` settles. For an unconfirmed viewer, failed check, or a
+  browser without the shared lock, display only the fixed title-free text.
 - **The service worker has no `fetch` handler and caches nothing.** It handles
   `push` and `notificationclick` only; a click opens the app's start page for a
   title-free notification and the relevant page (Following, Downloads) for a
@@ -351,10 +365,10 @@ account**, and the account switches titles on after reading that warning
 
 Events are folded per **destination and kind** in a tumbling window:
 
-- The first event with no `waiting` delivery for that destination and kind
+- The first event with no open, never-attempted `waiting` delivery for that destination and kind
   creates one, `due_at = now + 2 minutes` (or the end of quiet hours, if
   later). Further events of the same kind are appended to its `event_ids`
-  until it is sent; they do not move `due_at`.
+  until its first attempt; they do not move `due_at`.
 - At send time the message says "3 episodes are downloaded: …" with at most
   five titles, then "and 4 more". A season of 40 completing within the window
   is **one** message per destination; one completing over twenty minutes is
@@ -362,8 +376,10 @@ Events are folded per **destination and kind** in a tumbling window:
 - Preferences, the destination and every event's delivery check are evaluated
   again **at send time**; events that no longer pass are left out, and a
   message left empty is `dropped`.
-- Quiet hours (decision 6) only set `due_at`; folding continues while held, so
-  a night's events arrive as one message per kind in the morning.
+- Evaluate quiet hours at the actual dispatch of every held kind, including
+  retries and sends delayed by the hourly cap. If inside the current quiet
+  window, move the due time to its end and check again then. A night's events
+  can fold together. Halt and resume bypass the folding delay and quiet hours.
 
 ### 8. Delivery
 
@@ -371,6 +387,25 @@ One in-process sender polls `notification_deliveries` for `waiting` rows
 whose `due_at` has passed (an index lookup, every 15 s; no write when nothing
 is due).
 
+- Freeze batch membership on first attempt. For push, persist `dispatching`
+  before the provider call. This allows an early worker to collect the batch
+  even before the provider response. On acceptance, conditionally advance to
+  `awaiting_collection`; the sender never polls this state for another wake-up.
+  Record the accepted dispatch time for the cap. For ntfy, acceptance is final.
+- In one transaction, `pending` claims only unexpired push batches for the
+  authenticated subscription owner that are `dispatching` or
+  `awaiting_collection`. Recheck access, preferences, restricted mode and
+  quiet hours for held kinds. Render eligible batches and mark them `sent` before returning
+  them with the confirmed viewer ID. An early collection proves dispatch and
+  records its time. A delayed provider result cannot reopen a collected batch.
+  A different viewer consumes nothing. If collection is now in quiet hours,
+  return the held batch to `waiting` for a wake-up after the window, retaining
+  frozen membership. Guard provider callbacks by attempt identity (persist a
+  fresh attempt ID at each dispatch) and expected state.
+- On startup recover interrupted `dispatching` attempts via the bounded retry
+  policy. A crash with unknown provider outcome can repeat a wake-up; an
+  already collected batch cannot be claimed again. A lost HTTP response after
+  collection can lose the browser display. The receipt measures collection.
 - ntfy and Web Push requests use `safeFetch` (the address policy) and **their
   own `OutboundGuard` instance**, so a failing addon cannot open the circuit
   for notifications and the reverse.
@@ -381,15 +416,15 @@ is due).
 - A response that means "gone": Web Push 401/403/404/410 **deletes** the
   subscription (the browser makes a new one on its next visit); ntfy 401/403
   (token changed or revoked) sets `disabled_reason` on the destination and
-  shows it in the account's settings. Either way its waiting rows are dropped. A disabled destination gets no
+  shows it in the account's settings. Either way its unfinished batches are discarded. A disabled destination gets no
   new rows; turning it on again does not replay anything.
-- **Cap:** at most 20 *messages* (sent deliveries, not attempts) an hour per
+- **Cap:** at most 20 *messages* (distinct accepted dispatches, counted once per batch) an hour per
   destination; further messages wait for the next hour. `queue.halted` is
   never capped. The public ntfy.sh server also has its own daily limit for
   anonymous senders (check its current documentation at implementation);
   folding keeps a household well below it.
-- Nothing is sent in restricted mode; rows stay `waiting` and the 24 h rule of
-  decision 3 applies.
+- Restricted mode suspends dispatch and collection. Unfinished batches keep
+  their state until service resumes or their 24-hour lifetime ends.
 
 ### 9. Translations without a second catalogue
 
@@ -417,7 +452,7 @@ missing in any language. English is the fallback.
 ### 11. Clients
 
 - **Web and the iPhone home-screen app**: settings page, service worker, the
-  close-on-switch rule and the viewer epoch. The in-app drain notice is
+  close-on-switch rule and the shared viewer lock. The in-app drain notice is
   unchanged.
 - **Desktop apps** (later PR): Electron has no push service; while the app runs
   it reads `pending` and shows system notifications, and clears them on profile
@@ -493,30 +528,34 @@ child and shared-device boundary and must exist before any channel ships.
     string test.
 19. No SQLite write for an event nobody wants (count writes).
 20. Account deletion removes its destinations, subscriptions and messages.
-21. ★ A `pending` fetch is in flight with the parent's cookie when the page
-    switches to the child: the worker sees the changed viewer epoch and shows
-    the fixed title-free text, not the parent's title.
+21. ★ Exercise both orderings with two tabs and a worker. Start a worker after
+    switch initiation but before cookie replacement. Separately pause a titled
+    display after its final check and initiate a switch. No old title remains
+    when the child takes over. Interrupt a switch and verify title suppression
+    until the viewer is confirmed.
 22. ★ An administrator demotes or disables an account while its titled
     notification is on screen: the next `auth/me` on that device closes it.
 23. The addon of a follow is disabled (`enabled: false`) but still granted:
     nothing with a title is sent. The job's library is withdrawn from the
     owner between completion and delivery: the same. Both also after the job
     or follow was removed (checked from the subject's access facts).
-24. First release sweep after upgrading, and after a 10-day downtime: no
-    notification for episodes released before the watermark or more than
-    7 days ago; one for an episode released an hour after the watermark.
-    Turning notifications off and on does not replay old episodes.
+24. After activation or a ten-day downtime, enforce the activation cutoff and
+    seven-day limit. Announce a newly discovered or corrected 11:00 release
+    after announcing another episode released at noon. Repeated sweeps and
+    metadata edits produce one notice per episode. Re-enabling after opt-out
+    does not replay earlier releases.
 25. A follow job fails: nothing on the first and second failure, one
     `follow.attention` on the third, none on the fourth. A follow created for a
     series with ten episodes without a date: no notification.
-26. A manual retry that fails with the same error key: no second
-    `download.failed`; with a different key: one.
-27. Quiet hours 22:00–07:00: three episodes at 23:00 arrive as one message at
-    07:00; `queue.halted` at 23:00 arrives at once.
+26. Manual failures A, A, B, A yield three notices. Prune the outbox and
+    retry with A once more. The job's last notified key still suppresses it.
+27. Quiet hours 22:00–07:00: hold a 21:59 event due at 22:01, a retry and a
+    cap-delayed send due overnight until 07:00. Three fresh episodes at 23:00
+    fold together. A halt at 23:00 dispatches immediately.
 28. The 21st message in an hour to one destination waits for the next hour;
     retries of one message count once.
 29. A browser registers an endpoint that another account holds: the endpoint
-    now belongs to the caller only, and the previous owner's waiting rows for
+    now belongs to the caller only, and the previous owner's unfinished rows for
     it are dropped. Sign-out in that browser with `pushEndpoint` deletes it.
 30. The VAPID key pair changes: the page re-subscribes on the next start and
     the stored endpoint is replaced; the old one answering 403 is deleted.
@@ -525,12 +564,23 @@ child and shared-device boundary and must exist before any channel ships.
 32. A new ntfy destination on an instance with a child account starts
     "without titles".
 
+33. One job completion wanted by its owner and two administrators produces
+    three recipient events. Replaying it leaves each destination with one copy.
+34. Fail the source-and-outbox transaction, then retry. Restart immediately
+    after a successful commit. Verify matching source and outbox state and
+    exactly one eligible event per recipient for job, drain, halt and follow
+    transitions, including the release marker.
+35. Provider acceptance followed by a delayed worker causes one wake-up. A
+    child consumes nothing. The owner collects only the dispatched batch and
+    leaves a later waiting batch alone. Repeat with collection before provider
+    acknowledgement, concurrent collections, expiry, and restart in each state.
+
 ## Suggested PR boundaries
 
 One feature, one PR chain, screenshots once at the end:
 
 1. **Core**: the migration, events from `downloads.ts` and `follows.ts` (row
-   writer, halt, drain, release sweep with its watermark, attention), the
+   writer, halt, drain, release sweep with per-episode markers, attention), the
    delivery check, folding and the sender loop with a test transport, the
    preferences routes and settings page section, the string generator,
    `sameOriginOnly`. No outside channel; the in-app drain notice is untouched.
