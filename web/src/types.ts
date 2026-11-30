@@ -690,6 +690,13 @@ export interface TwoFactorStatus {
   required: boolean;
   enabledAt?: string;
   recoveryCodesLeft?: number;
+  apps: TwoFactorApp[];
+}
+export interface TwoFactorApp {
+  id: string;
+  name: string;
+  addedAt: string;
+  lastUsedAt?: string;
 }
 export interface DesktopRecoveryKeyStatus {
   available: boolean;
@@ -701,6 +708,11 @@ export interface DesktopRecoveryKey {
   createdAt: string;
 }
 export interface TwoFactorSetup {
+  secret: string;
+  otpauthUri: string;
+}
+export interface TwoFactorAppSetup {
+  setupId: string;
   secret: string;
   otpauthUri: string;
 }

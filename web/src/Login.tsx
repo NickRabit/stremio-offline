@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
 import { api, ApiError, describeError } from "./api";
-import type { DesktopRecoveryKeyStatus, Session, TwoFactorStatus } from "./types";
+import type { DesktopRecoveryKeyStatus, Session, TwoFactorApp, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
@@ -10,7 +10,7 @@ import { withSignInLock } from "./sign-in-lock";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
-import { TwoFactorDisableDialog, TwoFactorNewCodesDialog, TwoFactorSetup } from "./TwoFactorSetup";
+import { TwoFactorAddAppDialog, TwoFactorDisableDialog, TwoFactorNewCodesDialog, TwoFactorRemoveAppDialog, TwoFactorSetup } from "./TwoFactorSetup";
 import { DesktopRecoveryKeyDialog } from "./DesktopRecoveryKeyDialog";
 import { useUnsavedDraft } from "./unsaved-drafts";
 
@@ -251,6 +251,8 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [setupOpen, setSetupOpen] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
   const [codesOpen, setCodesOpen] = useState(false);
+  const [addAppOpen, setAddAppOpen] = useState(false);
+  const [removeApp, setRemoveApp] = useState<TwoFactorApp | null>(null);
   const showTwoFactor = !restricted && !session.child;
   const [desktopRecovery, setDesktopRecovery] = useState<DesktopRecoveryKeyStatus | null>(null);
   const [desktopRecoveryOpen, setDesktopRecoveryOpen] = useState(false);
@@ -388,8 +390,25 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <p>{t("twoFactor.onSince", { date: enabledDate(twoFactorStatus.enabledAt) })}</p>
         <p>{t("twoFactor.codesLeft", { count: twoFactorStatus.recoveryCodesLeft ?? 0 })}</p>
         {twoFactorStatus.required && <p className="identify-hint">{t("twoFactor.requiredHint")}</p>}
+        <h3>{t("twoFactor.apps")}</h3>
+        <ul className="two-factor-apps">
+          {twoFactorStatus.apps.map((app) => <li key={app.id}>
+            <strong>{app.name || t("twoFactor.appUnnamed")}</strong>
+            <span className="two-factor-app-details">
+              <span>{t("twoFactor.appAddedOn", { date: enabledDate(app.addedAt) })}</span>
+              <span>{app.lastUsedAt
+                ? t("twoFactor.appLastUsed", { date: enabledDate(app.lastUsedAt) })
+                : t("twoFactor.appNeverUsed")}</span>
+            </span>
+            <button type="button" disabled={twoFactorStatus.apps.length === 1}
+              title={twoFactorStatus.apps.length === 1 ? t("twoFactor.removeOnlyApp") : undefined}
+              onClick={() => setRemoveApp(app)}>{t("twoFactor.removeApp")}</button>
+            {twoFactorStatus.apps.length === 1 && <small>{t("twoFactor.removeOnlyApp")}</small>}
+          </li>)}
+        </ul>
         <div className="setting-actions">
           <button type="button" onClick={() => setCodesOpen(true)}>{t("twoFactor.newCodes")}</button>
+          {twoFactorStatus.apps.length < 5 && <button type="button" onClick={() => setAddAppOpen(true)}>{t("twoFactor.addApp")}</button>}
           {!twoFactorStatus.required && <button type="button" className="danger" onClick={() => setDisableOpen(true)}>{t("twoFactor.turnOff")}</button>}
         </div>
       </>}
@@ -417,6 +436,19 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
       setCodesOpen(false);
       void api.twoFactor().then(setTwoFactorStatus).catch(onError);
     }}/>}
+    {addAppOpen && twoFactorStatus && <TwoFactorAddAppDialog session={session} nextNumber={twoFactorStatus.apps.length + 1}
+      onClose={() => setAddAppOpen(false)}
+      onDone={() => {
+        setAddAppOpen(false);
+        onNotify(t("twoFactor.appAdded"));
+        void reloadAccount().catch(onError);
+      }}/>}
+    {removeApp && <TwoFactorRemoveAppDialog app={removeApp} onClose={() => setRemoveApp(null)}
+      onDone={() => {
+        setRemoveApp(null);
+        onNotify(t("twoFactor.appRemoved"));
+        void reloadAccount().catch(onError);
+      }}/>}
     {desktopRecoveryOpen && desktopRecovery && <DesktopRecoveryKeyDialog session={session} replacing={desktopRecovery.enabled}
       onClose={() => setDesktopRecoveryOpen(false)}
       onIssued={() => {
