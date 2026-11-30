@@ -83,4 +83,26 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE meta_stale (key TEXT PRIMARY KEY, data TEXT NOT NULL, at INTEGER NOT NULL) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 13,
+    statements: [
+      "CREATE TABLE notification_prefs (owner TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT, WITHOUT ROWID",
+      "CREATE TABLE notification_destinations (id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, topic TEXT, endpoint TEXT UNIQUE, data TEXT, disabled_reason TEXT, created_at TEXT NOT NULL) STRICT",
+      "CREATE INDEX notification_destinations_owner ON notification_destinations(owner)",
+      "CREATE TABLE notification_events (id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, dedupe_key TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (owner, dedupe_key)) STRICT",
+      "CREATE INDEX notification_events_created ON notification_events(created_at)",
+      "CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, destination TEXT NOT NULL REFERENCES notification_destinations(id) ON DELETE CASCADE, kind TEXT NOT NULL, created_at TEXT NOT NULL, due_at TEXT NOT NULL, dispatched_at TEXT, attempt_id TEXT, attempts INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT",
+      "CREATE INDEX notification_deliveries_due ON notification_deliveries(state, due_at)",
+      "CREATE UNIQUE INDEX notification_deliveries_open ON notification_deliveries(destination, kind) WHERE state = 'waiting' AND attempts = 0",
+      "CREATE TABLE notification_delivery_events (delivery_id TEXT NOT NULL REFERENCES notification_deliveries(id) ON DELETE CASCADE, event_id TEXT NOT NULL REFERENCES notification_events(id) ON DELETE CASCADE, PRIMARY KEY (delivery_id, event_id)) STRICT, WITHOUT ROWID",
+      "CREATE INDEX notification_delivery_events_event ON notification_delivery_events(event_id)",
+      "CREATE TABLE notification_halt (id INTEGER PRIMARY KEY CHECK (id = 1), started_at TEXT NOT NULL) STRICT",
+    ],
+  },
+  {
+    version: 14,
+    statements: [
+      "CREATE TABLE notification_channels (kind TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

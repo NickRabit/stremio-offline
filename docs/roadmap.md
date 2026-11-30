@@ -28,7 +28,7 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 | Notifications | A new episode, a finished or failed download and a full disk reach the household through ntfy, Telegram or browser notifications. Builds on the queue-finished notice that has shipped; ntfy suits a NAS, and the household gets something from it every day. The design must make sure a child never learns a title it may not see. See [Notifications](#notifications). |
+| 1 | Notifications: browser notifications | ntfy has shipped (0.7.177). Next: Web Push for the browser and the iPhone home-screen app, after a payload-free push prototype on a real iPhone through the tunnel; then Telegram and desktop system notifications on the same core. See [Notifications](#notifications). |
 | 2 | Following a series from the television | Follow a series for its new episodes from the Android TV detail, in the same D-pad panel style as the season download that already exists. Small work on a known pattern. See [Android TV](#android-tv). |
 | 3 | Collections, lists and smarter Home rows | TMDB film series and hand-made lists an account can share, then Home rows from a filter, a "Because you watched" row and lists as rows. NuvioTV 1.1 has just added lists to its library (watchlist, manual, external and dynamic), which confirms the direction. See [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
@@ -511,13 +511,23 @@ export.
 
 ### Notifications
 
-Plex and Emby notify about new media and server events. Proposed channels:
-ntfy (self-hosted, fits a NAS), Telegram and Web Push for an installed web
-app. Events: a new episode of a followed series is ready, a download finished
-or failed, the disk is full, and the queue drained (the completion notice under
-[Queue controls](#queue-controls)). Administrators configure channels; each
-account chooses its own events. Never put a title or a path in a notification
-the account may not see.
+Specification: [notifications-spec.md](notifications-spec.md).
+
+Shipped in 0.7.177: the core and **ntfy**. An administrator turns ntfy on in
+Settings -> Services (server, home-network switch, optional token kept out of
+the settings backup); each adult account creates its own server-generated ntfy
+address in Settings -> Account -> Notifications and chooses its events, quiet
+hours and whether titles are shown. Events: a new episode of a followed series,
+a followed episode downloaded, any other download finished or failed, an
+automatic download that needs attention, the queue finished, the queue stopped
+or runs again (administrators). Events are written in the same SQLite batch as
+the change that caused them, folded per two minutes, checked again at delivery
+against what the account may see, and never sent to child accounts.
+Notifications need SQLite storage.
+
+Still open: Web Push (browser and iPhone home-screen app; prototype the
+payload-free push with a credentialed fetch on a real iPhone first), Telegram,
+desktop system notifications.
 
 ### Player extras
 

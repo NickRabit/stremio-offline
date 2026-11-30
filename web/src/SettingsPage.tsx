@@ -7,6 +7,7 @@ import { LibraryManager } from "./LibraryManager";
 import { MediaServerManager } from "./MediaServerManager";
 import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
+import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
 import { Heading, SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
@@ -436,6 +437,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       {tab === "services" && <>
       {admin && <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>}
       {admin && <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>}
+      {admin && <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>}
       {admin && <section className="panel settings-section"><SettingsSectionHead icon={<PackagePlus/>} title={t("settings.addonsTitle")} text={t("settings.addonsText")}/>
         <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
           <select aria-label={t("settings.addonRefreshLabel")} disabled={restricted} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>
@@ -508,6 +510,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           </select></SettingControl>
       </section>}
       <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
+      <NotificationSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       {!restricted && admin && <section className="panel settings-section backup-section"><SettingsSectionHead icon={<FileJson/>} title={t("settings.backupTitle")} text={t("settings.backupText")}/><p>{t("settings.backupBody")}</p><p className="notice">{t("settings.backupWarning")}</p><p>{t("settings.backupRemote")}</p><div className="setting-actions"><button disabled={backupBusy} onClick={() => void exportSettings()}><Download/> {t("settings.export")}</button><button disabled={backupBusy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button><input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/></div></section>}
       {!restricted && admin && <DiagnosticsSection build={build} onNotify={onNotify} onError={onError}/>}
       </>}

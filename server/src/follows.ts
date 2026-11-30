@@ -43,6 +43,7 @@ export interface FollowEpisode {
   theatricalAt?: string;
   firstSeenAt: string;
   ambiguous?: boolean;
+  releaseNotified?: true;
   download?: EpisodeDownload;
 }
 
@@ -120,6 +121,23 @@ export interface Follow {
   lastErrorKey?: string;
   autoDownload?: FollowAutoDownload;
   episodes: Record<string, FollowEpisode>;
+}
+
+export interface FollowNotificationStage {
+  statements: Statement[];
+  committed(): void;
+}
+
+export interface FollowNotificationHook {
+  /** Which of `episodes` an event was staged for; the caller flags exactly those. */
+  released(follow: Readonly<Follow>, episodes: readonly FollowEpisode[]): FollowNotificationStage & { announced: string[] };
+  attention(follow: Readonly<Follow>, dedupeKey: string, detail: { episodeKey?: string; reasonKey: string }): FollowNotificationStage;
+}
+
+export interface FollowStagedExtra {
+  statements: Statement[];
+  committed(): void;
+  revert(): void;
 }
 
 /** Episode keys arrive from routes and the queue, so inherited names never count as rows. */
@@ -858,6 +876,7 @@ export class FollowStore {
   constructor(dataDir: string) { this.file = path.join(dataDir, "follows.json"); }
 
   get unavailable(): boolean { return this.unreadable; }
+  get usesDatabase(): boolean { return this.database !== undefined; }
 
   attachDatabase(database: AppDatabase): void {
     if (this.loaded) throw new Error("The follow store database must be attached before load.");
@@ -1071,13 +1090,17 @@ export class FollowStore {
     return follow;
   }
 
-  async update(id: string, mutate: (follow: Follow) => void): Promise<Follow> {
+  async update(
+    id: string,
+    mutate: (follow: Follow) => void,
+    extra?: (follow: Follow) => FollowStagedExtra | undefined,
+  ): Promise<Follow> {
     this.assertWritable();
     const follow = this.get(id);
     if (!follow) throw new AppError("The item was not found.", "err.itemNotFound", 404);
     mutate(follow);
     follow.updatedAt = new Date().toISOString();
-    await this.persist();
+    await this.persist(extra?.(follow));
     return follow;
   }
 
@@ -1105,15 +1128,17 @@ export class FollowStore {
     const at = new Date(result.now).toISOString();
     if ("episodes" in result) {
       for (const episode of result.episodes) {
+        const providerEpisode = { ...episode };
+        delete providerEpisode.releaseNotified;
         const existing = followEpisodeAt(follow, episode.key);
         if (!existing) {
-          follow.episodes[episode.key] = episode;
+          follow.episodes[episode.key] = providerEpisode;
           continue;
         }
         // A key already seen keeps the moment it was first seen and the download it carries;
         // everything else the provider now says about it wins. A field the new check leaves out
         // is cleared rather than inherited, so a corrected date or a dropped flag does not linger.
-        const merged: FollowEpisode = { ...existing, ...episode, firstSeenAt: existing.firstSeenAt };
+        const merged: FollowEpisode = { ...existing, ...providerEpisode, firstSeenAt: existing.firstSeenAt };
         if (episode.released === undefined) delete merged.released;
         if (episode.releasedSource === undefined) delete merged.releasedSource;
         if (episode.dateUncertain === undefined) delete merged.dateUncertain;
@@ -1146,25 +1171,32 @@ export class FollowStore {
 
   /** One chain, so writes land in the order they were asked for, and the caller waits for
    *  its own write rather than for the previous one to settle. */
-  private persist(): Promise<void> {
+  private persist(extra?: FollowStagedExtra): Promise<void> {
     const next = this.chain.then(async () => {
       if (this.unreadable) return;
       if (this.database) {
-        const statements: Statement[] = [];
-        const nextPersisted = new Map<string, { position: number; json: string }>();
-        for (const [position, follow] of this.follows.entries()) {
-          const json = JSON.stringify(follow);
-          nextPersisted.set(follow.id, { position, json });
-          const stored = this.persisted.get(follow.id);
-          if (!stored || stored.position !== position || stored.json !== json) {
-            statements.push({ sql: FOLLOW_UPSERT, params: [follow.id, position, json] });
+        try {
+          const statements: Statement[] = [];
+          const nextPersisted = new Map<string, { position: number; json: string }>();
+          for (const [position, follow] of this.follows.entries()) {
+            const json = JSON.stringify(follow);
+            nextPersisted.set(follow.id, { position, json });
+            const stored = this.persisted.get(follow.id);
+            if (!stored || stored.position !== position || stored.json !== json) {
+              statements.push({ sql: FOLLOW_UPSERT, params: [follow.id, position, json] });
+            }
           }
+          for (const id of this.persisted.keys()) {
+            if (!nextPersisted.has(id)) statements.push({ sql: "DELETE FROM follows WHERE id = ?", params: [id] });
+          }
+          if (extra?.statements.length) statements.push(...extra.statements);
+          if (statements.length) await this.database.batch(statements);
+          this.persisted = nextPersisted;
+          extra?.committed();
+        } catch (error) {
+          extra?.revert();
+          throw error;
         }
-        for (const id of this.persisted.keys()) {
-          if (!nextPersisted.has(id)) statements.push({ sql: "DELETE FROM follows WHERE id = ?", params: [id] });
-        }
-        if (statements.length) await this.database.batch(statements);
-        this.persisted = nextPersisted;
         return;
       }
       await writeFile(`${this.file}.tmp`, JSON.stringify({ version: 1, follows: this.follows }), { mode: 0o600 });
@@ -1249,6 +1281,7 @@ export interface FollowDeps {
     sourceProfile: FollowSourceProfile,
     mediaKind: "episode" | "movie",
   ) => SourceAdmissionSnapshotV1;
+  notifications?: FollowNotificationHook;
   tickMs?: number;
   concurrency?: number;
 }
@@ -1330,6 +1363,11 @@ export class FollowService {
 
   private async runTick(): Promise<void> {
     if (this.stopping) return;
+    try {
+      await this.releaseSweep();
+    } catch (error) {
+      log("WARN", "Release notifications could not be staged", { error: error instanceof Error ? error.message : String(error) });
+    }
     const due = this.deps.store.due(this.deps.now());
     let next = 0;
     const workers = Array.from({ length: Math.min(this.concurrency, due.length) }, async () => {
@@ -1354,6 +1392,49 @@ export class FollowService {
     const run = this.chain.then(fn);
     this.chain = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  private async releaseSweep(): Promise<void> {
+    const notifications = this.deps.notifications;
+    if (!notifications || !this.deps.store.usesDatabase) return;
+    await this.locked(async () => {
+      const now = this.deps.now();
+      const floor = now - 7 * DAY_MS;
+      for (const snapshot of this.deps.store.all()) {
+        if (!snapshot.enabled) continue;
+        const createdAt = Date.parse(snapshot.createdAt);
+        const marker = this.watchedFor(snapshot);
+        const candidates = Object.values(snapshot.episodes).filter((episode) => {
+          if (episode.ambiguous || episode.dateUncertain || !episode.released || episode.releaseNotified) return false;
+          const released = Date.parse(episode.released);
+          return released <= now
+            && released >= floor
+            && released > createdAt
+            && (!marker || afterMarker(episode, marker));
+        });
+        if (!candidates.length) continue;
+        const stage = notifications.released(snapshot, candidates);
+        const candidateKeys = new Set(candidates.map((episode) => episode.key));
+        const announced = stage.announced.filter((key) => candidateKeys.has(key));
+        if (!announced.length) continue;
+        await this.deps.store.update(snapshot.id, (current) => {
+          for (const key of announced) {
+            const episode = followEpisodeAt(current, key);
+            if (episode) episode.releaseNotified = true;
+          }
+        }, () => ({
+          statements: stage.statements,
+          committed: () => stage.committed(),
+          revert: () => {
+            const current = this.deps.store.get(snapshot.id);
+            for (const key of announced) {
+              const episode = followEpisodeAt(current, key);
+              if (episode) delete episode.releaseNotified;
+            }
+          },
+        }));
+      }
+    });
   }
 
   /** A second call for the same follow while one is in flight joins it rather than
@@ -1445,12 +1526,39 @@ export class FollowService {
     return `${followId}:${episodeKey}:${generation}`;
   }
 
-  private async setDownload(followId: string, episodeKey: string, download: EpisodeDownload): Promise<void> {
+  private attentionExtra(
+    follow: Readonly<Follow>,
+    dedupeKey: string,
+    detail: { episodeKey?: string; reasonKey: string },
+  ): ((follow: Follow) => FollowStagedExtra | undefined) | undefined {
+    const notifications = this.deps.notifications;
+    if (!notifications || !this.deps.store.usesDatabase) return undefined;
+    return (current) => {
+      if (current.ownerUserId !== follow.ownerUserId) return undefined;
+      const stage = notifications.attention(current, dedupeKey, detail);
+      return { ...stage, revert() {} };
+    };
+  }
+
+  private async setDownload(
+    followId: string,
+    episodeKey: string,
+    download: EpisodeDownload,
+    extra?: (follow: Follow) => FollowStagedExtra | undefined,
+  ): Promise<void> {
+    const before = this.deps.store.get(followId);
+    const previous = followEpisodeAt(before, episodeKey)?.download;
+    let stagedExtra = extra;
+    const reasonKey = download.reasonKey;
+    if (before && previous?.state !== "attention" && download.state === "attention"
+      && reasonKey && reasonKey !== "err.followEpisodeAmbiguous" && reasonKey !== "err.followNoReleaseDate") {
+      stagedExtra = this.attentionExtra(before, `attention:${download.intent}`, { episodeKey, reasonKey });
+    }
     await this.deps.store.update(followId, (current) => {
       const episode = followEpisodeAt(current, episodeKey);
       if (!episode) return;
       episode.download = { ...download, updatedAt: new Date(this.deps.now()).toISOString() };
-    });
+    }, stagedExtra);
   }
 
   private jobTitle(follow: Follow, episode: FollowEpisode): string {
@@ -1497,7 +1605,12 @@ export class FollowService {
     if (!follow) return;
     if (!this.mayQueue(follow)) {
       if (follow.autoDownload!.blockedKey !== "err.downloadLibraryNotAllowed") {
-        await this.deps.store.update(followId, (current) => { if (current.autoDownload) current.autoDownload.blockedKey = "err.downloadLibraryNotAllowed"; });
+        const changedAt = new Date(this.deps.now()).toISOString();
+        await this.deps.store.update(followId, (current) => {
+          if (current.autoDownload) current.autoDownload.blockedKey = "err.downloadLibraryNotAllowed";
+        }, this.attentionExtra(follow, `blocked:${followId}:${changedAt}`, {
+          reasonKey: "err.downloadLibraryNotAllowed",
+        }));
       }
       return;
     }
@@ -1674,16 +1787,19 @@ export class FollowService {
     const preferred = preferredAudio?.mode === "strict" && "code" in preferredAudio.preferred
       ? preferredAudio.preferred.code
       : undefined;
+    const reasonKey = preferred === undefined
+      ? job.errorKey ?? "err.followDownloadFailed"
+      : "err.waitingForPreferredAudio";
     await this.setDownload(followId, episodeKey, {
       ...download, state: "waiting", attempts,
-      reasonKey: preferred === undefined
-        ? job.errorKey ?? "err.followDownloadFailed"
-        : "err.waitingForPreferredAudio",
+      reasonKey,
       reasonVars: preferred === undefined ? job.errorVars : { language: preferred },
       nextAttemptAt: new Date(grace !== undefined ? Math.min(ladder, grace) : ladder).toISOString(),
       graceUntil: grace !== undefined ? new Date(grace).toISOString() : undefined,
       updatedAt: "",
-    });
+    }, attempts === 3 && follow
+      ? this.attentionExtra(follow, `attempts:${download.intent}`, { episodeKey, reasonKey })
+      : undefined);
   }
 
   /** Reconciles every episode that has a download with what the queue now says about it. */
@@ -1933,7 +2049,14 @@ export class FollowService {
       }
       if (!follow.autoDownload) return;
       if (!this.mayQueue(follow)) {
-        await this.deps.store.update(followId, (current) => { if (current.autoDownload) current.autoDownload.blockedKey = "err.downloadLibraryNotAllowed"; });
+        if (follow.autoDownload.blockedKey !== "err.downloadLibraryNotAllowed") {
+          const changedAt = new Date(this.deps.now()).toISOString();
+          await this.deps.store.update(followId, (current) => {
+            if (current.autoDownload) current.autoDownload.blockedKey = "err.downloadLibraryNotAllowed";
+          }, this.attentionExtra(follow, `blocked:${followId}:${changedAt}`, {
+            reasonKey: "err.downloadLibraryNotAllowed",
+          }));
+        }
         return;
       }
       // An explicit retry does not re-apply the start rule: the episode was asked for.
