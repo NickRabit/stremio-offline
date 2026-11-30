@@ -11,6 +11,7 @@ import { addonAllowed, allowedAddons, fetchCatalogPage, loadAddon, metadata, ord
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
 import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
+import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
@@ -120,6 +121,7 @@ import { calendarFeedHandler, registerFollowRoutes } from "./routes/follows.js";
 import { registerIntroSegmentRoutes } from "./routes/intro-segments.js";
 import { registerLibrariesRoutes } from "./routes/libraries.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
+import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
 import { registerHomeRoutes } from "./routes/home.js";
 import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
@@ -157,6 +159,7 @@ import { StaleMetaStore } from "./meta-stale.js";
 import { connectivity } from "./connectivity.js";
 import { PathReservations, queuedItemPaths, reservationPause } from "./path-reservations.js";
 import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type LibraryBusyDeps } from "./library-busy.js";
+import { NotificationStore } from "./notifications/store.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -229,7 +232,14 @@ try {
   });
   throw error;
 }
+const notifications = new NotificationStore({
+  database,
+  users: () => store.users(),
+  now: Date.now,
+  timeZone: serverTimeZone,
+});
 await store.load();
+await notifications.load();
 restoreAddonHosts(store.addons().map((addon) => addon.manifestUrl));
 reportProgress();
 await mediaServers.initialize();
@@ -789,11 +799,20 @@ const stopUserSessions = (userId: string) => {
   catalogSearchSessions?.dropUser(userId);
   return revocations.stopUserSessions(userId);
 };
+const deleteNotificationAccount = (userId: string) => {
+  void notifications.deleteAccount(userId).catch((error) => {
+    log("WARN", "Notification data could not be deleted", {
+      userId,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  });
+};
 /** An account that is gone: what it holds open, its unfinished queue work and the partial
  *  files behind it. A finished file is library content and never leaves with the account. */
 const deleteUserAccess = (userId: string, avatar?: UserRecord["avatar"]) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
+  deleteNotificationAccount(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
@@ -803,6 +822,7 @@ const deleteUserAccess = (userId: string, avatar?: UserRecord["avatar"]) => {
 const permissionsChanged = (before: UserRecord, after: UserRecord) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
+  if (!before.child && after.child) deleteNotificationAccount(after.id);
   return revocations.permissionsChanged(before, after);
 };
 /** One account's hold on one library or addon. Passing no user sweeps everybody,
@@ -988,6 +1008,7 @@ const routeContext: RouteContext = {
 };
 registerAuthRoutes(app, routeContext);
 registerProfilesRoutes(app, routeContext);
+registerNotificationRoutes(app, { ...routeContext, notifications });
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
 registerPairingRoutes(app, routeContext);
 registerUsersRoutes(app, { ...routeContext, deleteUserAccess, permissionsChanged });
@@ -1518,6 +1539,7 @@ const maintenance = createMaintenance({
     { name: "images", run: () => images.maintain() },
     { name: "artworks", run: () => artworks.maintain() },
     { name: "remote-images", run: () => remoteImages.maintain() },
+    { name: "notifications", run: () => notifications.prune() },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
     {

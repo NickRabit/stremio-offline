@@ -97,6 +97,9 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/follows\/[^/]+\/episodes$/ },
   { method: "GET", pattern: /^\/follows\/[^/]+\/preview$/ },
   { method: "POST", pattern: /^\/follows\/[^/]+\/episodes\/[^/]+\/(skip|retry)$/ },
+  // The account's own notification preferences and destinations.
+  { method: "GET", pattern: /^\/notifications\/settings$/ },
+  { method: "PATCH", pattern: /^\/notifications\/settings$/ },
   // Browsing and playing.
   { method: "GET", pattern: /^\/library$/ },
   { method: "GET", pattern: /^\/library\/browse$/ },

@@ -1,0 +1,351 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { openAppDatabase, type AppDatabase } from "../storage/app-database.js";
+import { FOLD_MS, NotificationStore, type NotificationStoreDeps } from "./store.js";
+import { defaultPrefs, type NotificationRecipient } from "./types.js";
+
+const ADMIN = "usr_00000001";
+const USER = "usr_00000002";
+const OTHER = "usr_00000003";
+const NOW = Date.parse("2026-11-30T12:00:00.000Z");
+
+interface Counts { run: number; batch: number }
+
+const counted = (database: AppDatabase): { database: AppDatabase; counts: Counts } => {
+  const counts: Counts = { run: 0, batch: 0 };
+  const proxy = new Proxy(database, {
+    get(target, property) {
+      if (property === "run") {
+        return (...args: Parameters<AppDatabase["run"]>) => {
+          counts.run += 1;
+          return target.run(...args);
+        };
+      }
+      if (property === "batch") {
+        return (...args: Parameters<AppDatabase["batch"]>) => {
+          counts.batch += 1;
+          return target.batch(...args);
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { database: proxy, counts };
+};
+
+interface Fixture {
+  database: AppDatabase;
+  store: NotificationStore;
+  users: NotificationRecipient[];
+  counts: Counts;
+}
+
+async function fixture(
+  t: TestContext,
+  options: {
+    users?: NotificationRecipient[];
+    destinations?: Array<{ id: string; owner: string; kind?: string; disabledReason?: string | null }>;
+    prefs?: Array<{ owner: string; data: unknown }>;
+    available?: boolean;
+    now?: number;
+  } = {},
+): Promise<Fixture> {
+  const dir = mkdtempSync(path.join(tmpdir(), "notification-store-"));
+  const raw = options.available === false ? undefined : await openAppDatabase({ dataDir: dir });
+  t.after(async () => {
+    if (raw) await raw.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const users = options.users ?? [{ id: USER, role: "user" }];
+  if (raw) {
+    for (const destination of options.destinations ?? []) {
+      await raw.run(
+        "INSERT INTO notification_destinations (id, owner, kind, detail, disabled_reason, created_at) VALUES (?, ?, ?, 'titles', ?, ?)",
+        [destination.id, destination.owner, destination.kind ?? "ntfy", destination.disabledReason ?? null, new Date(NOW).toISOString()],
+      );
+    }
+    for (const prefs of options.prefs ?? []) {
+      await raw.run(
+        "INSERT INTO notification_prefs (owner, data, updated_at) VALUES (?, ?, ?)",
+        [prefs.owner, JSON.stringify(prefs.data), new Date(NOW).toISOString()],
+      );
+    }
+  }
+  const wrapped = raw ? counted(raw) : { database: undefined, counts: { run: 0, batch: 0 } };
+  const deps: NotificationStoreDeps = {
+    database: wrapped.database,
+    users: () => users,
+    now: () => options.now ?? NOW,
+    timeZone: () => "UTC",
+    newId: (() => {
+      let id = 0;
+      return () => `generated-${++id}`;
+    })(),
+  };
+  const store = new NotificationStore(deps);
+  await store.load();
+  wrapped.counts.run = 0;
+  wrapped.counts.batch = 0;
+  return {
+    database: raw!,
+    store,
+    users,
+    counts: wrapped.counts,
+  };
+}
+
+const event = (recipient: string, dedupeKey: string, kind: Parameters<NotificationStore["stage"]>[0][number]["kind"] = "episode.released") => ({
+  kind,
+  recipient,
+  dedupeKey,
+  subject: { title: "An event" },
+});
+
+test("loads defaults and clamps administrator preferences after demotion", async (t) => {
+  const users: NotificationRecipient[] = [
+    { id: ADMIN, role: "admin" },
+    { id: USER, role: "user" },
+  ];
+  const data = defaultPrefs(true);
+  data.events["download.completed"] = true;
+  data.allAccounts = true;
+  data.quiet = { from: "22:00", to: "07:00" };
+  const { store } = await fixture(t, { users, prefs: [{ owner: ADMIN, data }] });
+
+  assert.deepEqual(store.prefsFor(ADMIN), data);
+  assert.deepEqual(store.prefsFor(USER), defaultPrefs(false));
+
+  users[0] = { id: ADMIN, role: "user" };
+  const demoted = store.prefsFor(ADMIN);
+  assert.equal(demoted.events["queue.halted"], false);
+  assert.equal(demoted.events["queue.resumed"], false);
+  assert.equal(demoted.events["download.completed"], true);
+  assert.equal(demoted.allAccounts, false);
+  assert.deepEqual(demoted.quiet, { from: "22:00", to: "07:00" });
+});
+
+test("saving unchanged preferences writes nothing and a change performs one write", async (t) => {
+  const { store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
+  const unchanged = defaultPrefs(true);
+  assert.deepEqual(await store.savePrefs(ADMIN, unchanged), unchanged);
+  assert.equal(counts.run, 0);
+
+  const changed = defaultPrefs(true);
+  changed.events["download.completed"] = true;
+  assert.deepEqual(await store.savePrefs(ADMIN, changed), changed);
+  assert.equal(counts.run, 1);
+  assert.deepEqual(store.prefsFor(ADMIN), changed);
+  await store.savePrefs(ADMIN, changed);
+  assert.equal(counts.run, 1);
+});
+
+test("stage skips every unwanted or undeliverable event", async (t) => {
+  const scenarios: Array<{
+    name: string;
+    users: NotificationRecipient[];
+    destinations: Array<{ id: string; owner: string; disabledReason?: string | null }>;
+    event: ReturnType<typeof event>;
+    available?: boolean;
+  }> = [
+    { name: "no destination", users: [{ id: USER, role: "user" }], destinations: [], event: event(USER, "none") },
+    {
+      name: "disabled destination",
+      users: [{ id: USER, role: "user" }],
+      destinations: [{ id: "d1", owner: USER, disabledReason: "gone" }],
+      event: event(USER, "disabled-destination"),
+    },
+    {
+      name: "kind switched off",
+      users: [{ id: USER, role: "user" }],
+      destinations: [{ id: "d2", owner: USER }],
+      event: event(USER, "off", "download.completed"),
+    },
+    {
+      name: "child recipient",
+      users: [{ id: USER, role: "user", child: true }],
+      destinations: [{ id: "d3", owner: USER }],
+      event: event(USER, "child"),
+    },
+    {
+      name: "disabled recipient",
+      users: [{ id: USER, role: "user", disabled: true }],
+      destinations: [{ id: "d4", owner: USER }],
+      event: event(USER, "disabled-user"),
+    },
+    {
+      name: "admin kind for user",
+      users: [{ id: USER, role: "user" }],
+      destinations: [{ id: "d5", owner: USER }],
+      event: event(USER, "halt", "queue.halted"),
+    },
+    {
+      name: "unavailable",
+      users: [{ id: USER, role: "user" }],
+      destinations: [],
+      event: event(USER, "unavailable"),
+      available: false,
+    },
+  ];
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async (subtest) => {
+      const { store } = await fixture(subtest, scenario);
+      assert.deepEqual(store.stage([scenario.event]), []);
+    });
+  }
+});
+
+test("one event creates one folded delivery for one active destination", async (t) => {
+  const { database, store } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  const statements = store.stage([event(USER, "released:1")]);
+  assert.equal(statements.length, 3);
+  await database.batch(statements);
+
+  assert.deepEqual(await database.all("SELECT owner, kind, dedupe_key FROM notification_events"), [{
+    owner: USER,
+    kind: "episode.released",
+    dedupe_key: "released:1",
+  }]);
+  assert.deepEqual(await database.all("SELECT destination, kind, state, attempts, due_at FROM notification_deliveries"), [{
+    destination: "dest-1",
+    kind: "episode.released",
+    state: "waiting",
+    attempts: 0,
+    due_at: new Date(NOW + FOLD_MS).toISOString(),
+  }]);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_delivery_events"))?.count, 1);
+});
+
+test("events fold by recipient, destination and kind", async (t) => {
+  const { database, store } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  await database.batch(store.stage([
+    event(USER, "released:1"),
+    event(USER, "released:2"),
+  ]));
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_deliveries"))?.count, 1);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_delivery_events"))?.count, 2);
+
+  await database.batch(store.stage([event(USER, "failed:1", "download.failed")]));
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_deliveries"))?.count, 2);
+});
+
+test("replaying a committed event adds no event or second link", async (t) => {
+  const { database, store } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  const staged = [event(USER, "released:same")];
+  await database.batch(store.stage(staged));
+  await database.batch(store.stage(staged));
+
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_events"))?.count, 1);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_deliveries"))?.count, 1);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_delivery_events"))?.count, 1);
+});
+
+test("an attempted open delivery no longer folds a new event", async (t) => {
+  const { database, store } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  await database.batch(store.stage([event(USER, "released:1")]));
+  await database.run("UPDATE notification_deliveries SET attempts = 1");
+  await database.batch(store.stage([event(USER, "released:2")]));
+
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_deliveries"))?.count, 2);
+});
+
+test("each active destination receives its own folded delivery", async (t) => {
+  const { database, store } = await fixture(t, {
+    destinations: [
+      { id: "dest-1", owner: USER },
+      { id: "dest-2", owner: USER, kind: "push" },
+    ],
+  });
+  await database.batch(store.stage([event(USER, "released:1")]));
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_deliveries"))?.count, 2);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_delivery_events"))?.count, 2);
+});
+
+test("quiet hours delay ordinary events while urgent queue events bypass them", async (t) => {
+  const now = Date.parse("2026-11-29T23:00:00.000Z");
+  const { database, store } = await fixture(t, {
+    users: [{ id: ADMIN, role: "admin" }],
+    destinations: [{ id: "dest-1", owner: ADMIN }],
+    now,
+  });
+  const prefs = store.prefsFor(ADMIN);
+  prefs.quiet = { from: "22:00", to: "07:00" };
+  await store.savePrefs(ADMIN, prefs);
+
+  await database.batch(store.stage([event(ADMIN, "released:1")]));
+  await database.batch(store.stage([event(ADMIN, "halt:1", "queue.halted")]));
+  assert.deepEqual(
+    await database.all("SELECT kind, due_at FROM notification_deliveries ORDER BY kind"),
+    [
+      { kind: "episode.released", due_at: "2026-11-30T07:00:00.000Z" },
+      { kind: "queue.halted", due_at: "2026-11-29T23:00:00.000Z" },
+    ],
+  );
+});
+
+test("deleting an account removes all of its notification rows and leaves another account's", async (t) => {
+  const { database, store } = await fixture(t, {
+    users: [{ id: USER, role: "user" }, { id: OTHER, role: "user" }],
+    destinations: [
+      { id: "dest-user", owner: USER },
+      { id: "dest-other", owner: OTHER },
+    ],
+  });
+  const userPrefs = defaultPrefs(false);
+  userPrefs.events["download.completed"] = true;
+  const otherPrefs = defaultPrefs(false);
+  otherPrefs.events["download.completed"] = true;
+  await store.savePrefs(USER, userPrefs);
+  await store.savePrefs(OTHER, otherPrefs);
+  await database.batch(store.stage([
+    event(USER, "released:user"),
+    event(OTHER, "released:other"),
+  ]));
+
+  await store.deleteAccount(USER);
+  assert.deepEqual(await database.all("SELECT owner FROM notification_prefs"), [{ owner: OTHER }]);
+  assert.deepEqual(await database.all("SELECT owner FROM notification_events"), [{ owner: OTHER }]);
+  assert.deepEqual(await database.all("SELECT owner FROM notification_destinations"), [{ owner: OTHER }]);
+  assert.deepEqual(
+    await database.all("SELECT d.destination FROM notification_deliveries d JOIN notification_destinations x ON x.id = d.destination"),
+    [{ destination: "dest-other" }],
+  );
+  assert.deepEqual(store.destinationsFor(USER), []);
+});
+
+test("pruning removes old finished deliveries and unreferenced events", async (t) => {
+  const { database, store } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER }],
+  });
+  const old = new Date(NOW - 31 * 24 * 60 * 60_000).toISOString();
+  for (const id of ["old-free", "old-sent", "old-waiting"]) {
+    await database.run(
+      "INSERT INTO notification_events (id, owner, kind, subject, dedupe_key, created_at) VALUES (?, ?, 'episode.released', '{}', ?, ?)",
+      [id, USER, id, old],
+    );
+  }
+  await database.run(
+    "INSERT INTO notification_deliveries (id, destination, kind, created_at, due_at, attempts, state, updated_at) VALUES ('sent', 'dest-1', 'episode.released', ?, ?, 0, 'sent', ?)",
+    [old, old, old],
+  );
+  await database.run(
+    "INSERT INTO notification_deliveries (id, destination, kind, created_at, due_at, attempts, state, updated_at) VALUES ('waiting', 'dest-1', 'download.failed', ?, ?, 0, 'waiting', ?)",
+    [old, old, old],
+  );
+  await database.run("INSERT INTO notification_delivery_events (delivery_id, event_id) VALUES ('sent', 'old-sent'), ('waiting', 'old-waiting')");
+
+  await store.prune();
+  assert.deepEqual(await database.all("SELECT id FROM notification_deliveries"), [{ id: "waiting" }]);
+  assert.deepEqual(await database.all("SELECT id FROM notification_events"), [{ id: "old-waiting" }]);
+});

@@ -152,53 +152,24 @@ that notifications are not available, and no event is raised.
 
 Schema (one migration, the next free `MIGRATIONS` version):
 
-```sql
-CREATE TABLE notification_prefs (       -- one row per adult account that saved settings
-  owner TEXT PRIMARY KEY,
-  events TEXT NOT NULL,                 -- JSON: { "episode.released": true, ... }
-  all_accounts INTEGER NOT NULL DEFAULT 0,  -- administrators only
-  quiet_from TEXT, quiet_to TEXT,       -- "22:00", "07:00" in the instance time zone
-  updated_at TEXT NOT NULL
-);
-CREATE TABLE notification_destinations (
-  id TEXT PRIMARY KEY,
-  owner TEXT NOT NULL,
-  kind TEXT NOT NULL,                   -- 'ntfy' | 'push'
-  detail TEXT NOT NULL,                 -- 'titles' | 'plain'
-  topic TEXT,                           -- ntfy, server-generated
-  endpoint TEXT UNIQUE,                 -- push; globally unique
-  p256dh TEXT, auth TEXT,               -- push keys (unused by payload-free push, kept for later)
-  vapid_key_id TEXT,                    -- which VAPID public key it was made with
-  disabled_reason TEXT,                 -- set on 401/403/404/410
-  created_at TEXT NOT NULL
-);
-CREATE INDEX notification_destinations_owner ON notification_destinations(owner);
-CREATE TABLE notification_events (
-  id TEXT PRIMARY KEY,
-  owner TEXT NOT NULL,                  -- the recipient
-  kind TEXT NOT NULL,
-  subject TEXT NOT NULL,                -- JSON, see below
-  dedupe_key TEXT NOT NULL,             -- e.g. 'released:<followId>:<episodeKey>', 'failed:<jobId>:<sequence>'
-  created_at TEXT NOT NULL,
-  UNIQUE (owner, dedupe_key)
-);
-CREATE INDEX notification_events_owner ON notification_events(owner, created_at);
-CREATE TABLE notification_deliveries (  -- one row per destination and folded message
-  id TEXT PRIMARY KEY,
-  destination TEXT NOT NULL REFERENCES notification_destinations(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,                   -- event kind used for folding
-  created_at TEXT NOT NULL,
-  dispatched_at TEXT,                   -- first accepted dispatch for the hourly cap
-  event_ids TEXT NOT NULL,              -- JSON array, the events folded into this message
-  due_at TEXT NOT NULL,                 -- end of the folding window or of quiet hours
-  attempt_id TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL,                  -- 'waiting' | 'dispatching' | 'awaiting_collection' | 'sent' | 'dropped'
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX notification_deliveries_due ON notification_deliveries(state, due_at);
-CREATE TABLE notification_halt (id INTEGER PRIMARY KEY CHECK (id = 1), started_at TEXT NOT NULL);
-```
+The schema is migration 13 in `server/src/storage/migrations.ts` (NOTIF-1);
+that file is authoritative. In short:
+
+- `notification_prefs (owner, data, updated_at)`: preferences as one JSON value
+  (`events`, `allAccounts`, `quiet`).
+- `notification_destinations (id, owner, kind, detail, topic, endpoint UNIQUE,
+  data, disabled_reason, created_at)`: `data` holds channel-specific JSON
+  (push keys, the VAPID key id).
+- `notification_events (id, owner, kind, subject, dedupe_key, created_at,
+  UNIQUE (owner, dedupe_key))`.
+- `notification_deliveries (id, destination, kind, created_at, due_at,
+  dispatched_at, attempt_id, attempts, state, updated_at)` with a partial
+  unique index allowing **one open delivery** (`state = 'waiting' AND
+  attempts = 0`) per destination and kind.
+- `notification_delivery_events (delivery_id, event_id)`: which events a
+  folded delivery carries (a link table instead of a JSON array, so folding
+  and replay are plain conditional inserts in the producer's batch).
+- `notification_halt (id = 1, started_at)`.
 
 - `subject` holds ids (follow id and episode key, job id, a non-rendered
   `sourceOwner` under the administrator flag), the **access facts** needed to
