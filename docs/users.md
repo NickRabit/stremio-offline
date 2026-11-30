@@ -129,6 +129,14 @@ counted per source address and per account name at that address. A pause at one
 address leaves other addresses free to sign in, including first-time browsers.
 Clients that the server sees at the same address share the source limit.
 
+On SQLite-backed installations, administrators can read the public sign-in
+history through `/api/security/sign-ins`, or its hourly summary through
+`/api/security/sign-ins/summary`. Detailed attempts are kept for 30 days or
+50,000 rows, and hourly totals for 90 days. The JSON-only storage fallback
+keeps no persistent history. A successful sign-in is marked when its address
+or coarse device description has not been seen for that account in the
+previous 30 days.
+
 ### Two-factor sign-in
 
 An adult account can ask for a second step at sign-in: a six-digit code from an

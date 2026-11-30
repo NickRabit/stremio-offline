@@ -1,6 +1,8 @@
 import type express from "express";
 import { pruneRevoked, revocationExpiry, sessionCookie, sessionLifetimeMs } from "../auth.js";
+import { clientAddress, clientAddressLabel } from "../client-address.js";
 import { AppError } from "../errors.js";
+import { log } from "../logger.js";
 import { PairingError, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { assertUnrestricted } from "../restricted.js";
@@ -24,6 +26,11 @@ export const parsePublicUrl = (value: string | undefined): string | undefined =>
 
 const JSON_ONLY = (req: express.Request): boolean =>
   typeof req.is(["application/json", "application/*+json"]) === "string";
+
+const auditLogContext = (
+  event: string | undefined,
+  fallback: Record<string, unknown>,
+): Record<string, unknown> => event ? { event } : fallback;
 
 export function registerPairingRoutes(
   app: express.Application,
@@ -112,6 +119,19 @@ export function registerPairingRoutes(
         ctx.isSecure(req),
         result.maxAgeSeconds,
       ));
+      if (result.firstDelivery) {
+        const client = clientAddress(req);
+        const event = await (ctx.signInHistory?.record({
+          outcome: "success",
+          address: client,
+          userId: result.userId,
+          userAgent: req.get("user-agent"),
+        }) ?? Promise.resolve(undefined));
+        log("INFO", "Sign-in", auditLogContext(event, {
+          username: result.username,
+          from: clientAddressLabel(client),
+        }));
+      }
       return res.json({
         status: "approved",
         username: result.username,

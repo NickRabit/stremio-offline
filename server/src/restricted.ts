@@ -40,6 +40,8 @@ export const DENIED_GETS: Rule[] = [
   { method: "GET", pattern: /^\/logs$/ },
   { method: "GET", pattern: /^\/diagnostics$/ },
   { method: "GET", pattern: /^\/admin\/source-profiles$/ },
+  { method: "GET", pattern: /^\/security\/sign-ins$/ },
+  { method: "GET", pattern: /^\/security\/sign-ins\/summary$/ },
   // Both name directories on the host, which the picker exists to disclose on an install
   // whose owner is at the keyboard. `GET /libraries` stays allowed: it carries names,
   // types and counts, and the interface renders nothing else.

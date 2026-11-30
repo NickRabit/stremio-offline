@@ -111,4 +111,14 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE security_intents (id TEXT PRIMARY KEY, change TEXT NOT NULL, account TEXT NOT NULL, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 16,
+    statements: [
+      "CREATE TABLE sign_in_attempts (id TEXT PRIMARY KEY, at INTEGER NOT NULL, outcome TEXT NOT NULL, source TEXT NOT NULL, typed_name TEXT, user_id TEXT, device TEXT NOT NULL, new_address INTEGER NOT NULL DEFAULT 0, new_device INTEGER NOT NULL DEFAULT 0) STRICT",
+      "CREATE INDEX sign_in_attempts_at ON sign_in_attempts(at)",
+      "CREATE INDEX sign_in_attempts_source_at ON sign_in_attempts(source, at)",
+      "CREATE TABLE sign_in_hourly (hour INTEGER NOT NULL, outcome TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (hour, outcome)) STRICT, WITHOUT ROWID",
+      "CREATE TABLE sign_in_seen (user_id TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (user_id, kind, value)) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

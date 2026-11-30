@@ -12,6 +12,7 @@ import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import type { SecurityEvent } from "../notifications/security-events.js";
 import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
+import type { SignInRecordInput } from "../sign-in-history.js";
 import type { State } from "../store.js";
 import {
   hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, secretTag, SignInChallenges, verifyTotp,
@@ -59,6 +60,12 @@ const sendTooManyAttempts = (res: express.Response, retryAfterMs: number) => {
     vars: { seconds },
   });
 };
+
+const auditLogContext = (
+  event: string | undefined,
+  fallback: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => event ? { event, ...extra } : { ...fallback, ...extra };
 
 export const privateAuthResponses: express.RequestHandler = (_req, res, next) => {
   res.setHeader("cache-control", "private, no-store");
@@ -145,6 +152,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   const failedTwoFactorCode = (user: UserRecord) => {
     log("WARN", "Failed two-factor code", { username: user.username });
   };
+  const recordSignIn = (input: SignInRecordInput): Promise<string | undefined> =>
+    ctx.signInHistory?.record(input) ?? Promise.resolve(undefined);
 
   registerDesktopRecoveryKeyRoutes(app, ctx, async (userId, verify) => {
     const attempt = reserveAccount(userId);
@@ -243,14 +252,18 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const remember = Boolean(req.body.remember);
     const client = clientAddress(req);
     const from = clientAddressLabel(client);
+    const userAgent = req.get("user-agent");
     const clientKey = clientAddressKey(client);
     const accountKey = signInAccountKey(username, clientKey);
     const stored = findUser(ctx.store.users(), username);
     const attempt = logins.reserve([accountKey, sourceKey(clientKey)]);
     if (!attempt.admitted) {
-      log("WARN", "Sign-in refused after repeated failures", {
-        username, from, waitSeconds: Math.ceil(attempt.retryAfterMs / 1000),
-      });
+      const event = await recordSignIn({ outcome: "throttled", address: client, typedName: username, userAgent });
+      log("WARN", "Sign-in refused after repeated failures", auditLogContext(
+        event,
+        { username, from },
+        { waitSeconds: Math.ceil(attempt.retryAfterMs / 1000) },
+      ));
       return sendTooManyAttempts(res, attempt.retryAfterMs);
     }
     // A disabled account is answered exactly like one that is not there at all: the
@@ -269,13 +282,27 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // names unique, so any case of it is the same account.
     const signIn = passwordMatches ? account : undefined;
     if (!signIn) {
-      log("WARN", "Failed sign-in", { username, from });
+      const event = await recordSignIn({
+        outcome: "password_failed",
+        address: client,
+        typedName: username,
+        ...(account ? { userId: account.id } : {}),
+        userAgent,
+      });
+      log("WARN", "Failed sign-in", auditLogContext(event, { username, from }));
       return res.status(401).json({ error: "Wrong username or password.", messageKey: "err.badCredentials" });
     }
     if (signIn.twoFactor) {
       logins.release(attempt);
       const challenge = challenges.issue(signIn.id, remember, signIn.secret);
-      log("INFO", "Sign-in password accepted, code required", { username: signIn.username });
+      const event = await recordSignIn({
+        outcome: "factor_required",
+        address: client,
+        typedName: username,
+        userId: signIn.id,
+        userAgent,
+      });
+      log("INFO", "Sign-in password accepted, code required", auditLogContext(event, { username: signIn.username }));
       return res.status(401).json({
         error: "Enter the code from your authenticator app.",
         messageKey: "err.secondFactorRequired",
@@ -294,11 +321,18 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // the sign-in and not every request: writing the state file on each call would be a real
     // cost for a value nobody reads that way.
     await ctx.store.update((state) => withUser(state, signIn.id, (user) => ({ ...user, lastSeenAt: new Date().toISOString() })));
+    const event = await recordSignIn({
+      outcome: "success",
+      address: client,
+      typedName: username,
+      userId: signIn.id,
+      userAgent,
+    });
     // A success clears this name's history, while the source keeps other names' failures.
     logins.succeed(accountKey);
     logins.release(attempt);
     profileAttempts.succeed(signIn.id);
-    log("INFO", "Sign-in", { username: signIn.username, remember });
+    log("INFO", "Sign-in", auditLogContext(event, { username: signIn.username }, { remember }));
     res.json({
       username: signIn.username,
       role: signIn.role,
@@ -311,39 +345,54 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const body = secondFactorBody(req.body);
     const client = clientAddress(req);
     const from = clientAddressLabel(client);
+    const userAgent = req.get("user-agent");
     const clientKey = clientAddressKey(client);
     const sourceAttempt = logins.reserve([sourceKey(clientKey)]);
     if (!sourceAttempt.admitted) {
-      log("WARN", "Sign-in refused after repeated failures", {
-        from, waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000),
-      });
+      const event = await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      log("WARN", "Sign-in refused after repeated failures", auditLogContext(
+        event,
+        { from },
+        { waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000) },
+      ));
       return sendTooManyAttempts(res, sourceAttempt.retryAfterMs);
     }
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
     if (!claims) {
       if (claims === null) logins.release(sourceAttempt);
+      await recordSignIn({ outcome: "challenge_expired", address: client, userAgent });
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     const account = findUserById(ctx.store.users(), claims.userId);
     if (!account || account.disabled || !account.twoFactor || secretTag(account.secret) !== claims.secretTag) {
       logins.release(sourceAttempt);
+      await recordSignIn({ outcome: "challenge_expired", address: client, userAgent });
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     const accountAttempt = logins.reserve([signInAccountKey(account.username, clientKey)]);
     if (!accountAttempt.admitted) {
       logins.release(sourceAttempt);
-      log("WARN", "Sign-in refused after repeated failures", {
-        username: account.username,
-        from,
-        waitSeconds: Math.ceil(accountAttempt.retryAfterMs / 1000),
-      });
+      const event = await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      log("WARN", "Sign-in refused after repeated failures", auditLogContext(
+        event,
+        { username: account.username, from },
+        { waitSeconds: Math.ceil(accountAttempt.retryAfterMs / 1000) },
+      ));
       return sendTooManyAttempts(res, accountAttempt.retryAfterMs);
     }
     const matched = matchFactor(account.twoFactor, body);
     if (!matched) {
       const spent = challenges.fail(claims.id);
-      log("WARN", "Failed sign-in code", { username: account.username, from });
-      if (spent) log("WARN", "Sign-in challenge voided after repeated wrong codes", { username: account.username });
+      const event = await recordSignIn({
+        outcome: "factor_failed",
+        address: client,
+        userId: account.id,
+        userAgent,
+      });
+      log("WARN", "Failed sign-in code", auditLogContext(event, { username: account.username, from }));
+      if (spent) {
+        log("WARN", "Sign-in challenge voided after repeated wrong codes", auditLogContext(event, { username: account.username }));
+      }
       return res.status(401).json({ error: "The code is wrong.", messageKey: "err.badCode" });
     }
 
@@ -364,7 +413,19 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         withUser(state, live.id, () => signedIn);
       }));
     } catch (error) {
-      if (messageKeyOf(error) !== "err.badCode") {
+      if (messageKeyOf(error) === "err.badCode") {
+        const event = await recordSignIn({
+          outcome: "factor_failed",
+          address: client,
+          userId: account.id,
+          userAgent,
+        });
+        log("WARN", "Failed sign-in code", auditLogContext(event, { username: account.username, from }));
+      } else if (messageKeyOf(error) === "err.challengeExpired") {
+        logins.release(sourceAttempt);
+        logins.release(accountAttempt);
+        await recordSignIn({ outcome: "challenge_expired", address: client, userAgent });
+      } else {
         logins.release(sourceAttempt);
         logins.release(accountAttempt);
       }
@@ -382,9 +443,19 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       claims.remember ? Math.floor(lifetimeMs / 1000) : undefined,
     ));
     const recoveryCodesLeft = matched.kind === "recovery" ? signedIn.twoFactor?.recovery.length : undefined;
-    log("INFO", "Sign-in", { username: signedIn.username, remember: claims.remember, secondFactor: matched.kind === "recovery" ? "recovery" : "totp" });
+    const event = await recordSignIn({
+      outcome: "success",
+      address: client,
+      userId: signedIn.id,
+      userAgent,
+    });
+    log("INFO", "Sign-in", auditLogContext(
+      event,
+      { username: signedIn.username },
+      { remember: claims.remember, secondFactor: matched.kind === "recovery" ? "recovery" : "totp" },
+    ));
     if (recoveryCodesLeft !== undefined) {
-      log("WARN", "Recovery code used", { username: signedIn.username, left: recoveryCodesLeft });
+      log("WARN", "Recovery code used", auditLogContext(event, { username: signedIn.username }, { left: recoveryCodesLeft }));
     }
     res.json({
       username: signedIn.username,

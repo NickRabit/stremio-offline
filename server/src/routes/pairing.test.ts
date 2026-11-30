@@ -15,10 +15,12 @@ import {
   type SessionInfo,
 } from "../auth.js";
 import { messageKeyOf } from "../errors.js";
+import { flushLog, initLogger, readLog } from "../logger.js";
 import { PAIRING_INTERVAL_MS, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { passwordChangeMiddleware, roleMiddleware } from "../roles.js";
 import { restrictedMiddleware } from "../restricted.js";
+import type { SignInHistory, SignInRecordInput } from "../sign-in-history.js";
 import { defaultInstanceSettings, Store } from "../store.js";
 import { emptyUserData, findUserById, type UserRecord } from "../users.js";
 import type { RouteContext } from "./context.js";
@@ -28,12 +30,14 @@ const OPEN = new Set(["/status", "/auth/login", "/auth/me", "/auth/setup", "/aut
 
 interface Harness {
   base: string;
+  dir: string;
   store: Store;
   user: UserRecord;
   cookie: string;
   registry: PairingRegistry;
   now: { value: number };
   accessChecks: { count: number };
+  audit?: { records: SignInRecordInput[] };
   close(): Promise<void>;
 }
 
@@ -56,6 +60,7 @@ const mount = async (options: {
   mustChange?: boolean;
   gates?: boolean;
   publicUrl?: string;
+  audit?: { records: SignInRecordInput[] };
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-pairing-"));
   const user = options.user ?? account(options.mustChange ? { mustChangePassword: true } : {});
@@ -85,6 +90,14 @@ const mount = async (options: {
   };
   const ctx: RouteContext = {
     store,
+    ...(options.audit ? {
+      signInHistory: {
+        record: async (input: SignInRecordInput) => {
+          options.audit!.records.push(input);
+          return `pair-event-${options.audit!.records.length}`;
+        },
+      } as unknown as SignInHistory,
+    } : {}),
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser: (req) => {
@@ -149,12 +162,14 @@ const mount = async (options: {
     : createSession(user.secret, user.id, now.value + 60_000, "phone-sid");
   return {
     base: `http://127.0.0.1:${port}`,
+    dir,
     store,
     user,
     cookie: `${SESSION_COOKIE}=${cookieToken}`,
     registry,
     now,
     accessChecks,
+    audit: options.audit,
     close: async () => {
       delete process.env.RESTRICTED_MODE;
       server.closeAllConnections();
@@ -276,6 +291,35 @@ test("the ordinary-user flow inspects, explicitly approves, then delivers and re
   assert.equal(/Max-Age=(\d+)/.exec(replayCookie)?.[1], String(maxAge), "a replay answers the very same cookie");
   assert.match(replayCookie, /;\s*Secure(?:;|$)/);
   assert.ok(harness.accessChecks.count >= 2, "approval checks requireAccess in the route context");
+});
+
+test("pairing records one success at the polling address and logs only its event reference", async (t) => {
+  const audit = { records: [] as SignInRecordInput[] };
+  const harness = await mount({ audit });
+  t.after(harness.close);
+  await initLogger(harness.dir);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "198.51.100.25" },
+  });
+  assert.equal(delivered.status, 200);
+  assert.equal(audit.records.length, 1);
+  assert.equal(audit.records[0]?.outcome, "success");
+  assert.deepEqual(audit.records[0]?.address, { resolved: true, address: "198.51.100.25" });
+  assert.equal(audit.records[0]?.userId, harness.user.id);
+
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const replay = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(replay.status, 200);
+  assert.equal(audit.records.length, 1, "a redelivered session is not a second sign-in");
+
+  await flushLog();
+  const signIn = await readLog({ level: "INFO", search: "Sign-in" });
+  assert.match(signIn, /"event":"pair-event-1"/);
+  assert.doesNotMatch(signIn, /"username"|"from"/);
 });
 
 test("per-record polling gets retry-after and never extends the original deadline", async (t) => {

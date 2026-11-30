@@ -12,7 +12,9 @@ import {
 } from "../auth.js";
 import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
+import { flushLog, initLogger, readLog } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
+import type { SignInHistory, SignInRecordInput } from "../sign-in-history.js";
 import { Store, type UserPrefs } from "../store.js";
 import { totpAt, totpCounter } from "../totp.js";
 import { findUserById, type Role, type UserRecord } from "../users.js";
@@ -29,13 +31,18 @@ interface Harness {
   /** Which sweep ran, so a test can tell a session teardown from a whole-account one. */
   sweeps: string[];
   beforeNextUpdate(run: () => Promise<void>): void;
+  audit?: AuditCapture;
   close(): Promise<void>;
+}
+
+interface AuditCapture {
+  records: SignInRecordInput[];
 }
 
 /** The routes take everything they need from the context, so the app here is a real
  *  express instance with the same state the server passes in -- only the store is
  *  redirected to a throwaway directory. A `state` replaces the file it loads. */
-const mount = async (state?: unknown, options: { vary?: string } = {}): Promise<Harness> => {
+const mount = async (state?: unknown, options: { vary?: string; audit?: AuditCapture } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-auth-"));
   if (state) await writeFile(path.join(dir, "state.json"), JSON.stringify(state));
   const store = new Store(dir, dir);
@@ -63,6 +70,14 @@ const mount = async (state?: unknown, options: { vary?: string } = {}): Promise<
   };
   const ctx: RouteContext = {
     store,
+    ...(options.audit ? {
+      signInHistory: {
+        record: async (input: SignInRecordInput) => {
+          options.audit!.records.push(input);
+          return `event-${options.audit!.records.length}`;
+        },
+      } as unknown as SignInHistory,
+    } : {}),
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser: (req) => {
@@ -96,6 +111,7 @@ const mount = async (state?: unknown, options: { vary?: string } = {}): Promise<
     store,
     stopped,
     stoppedUsers, sweeps, forgottenUsers,
+    audit: options.audit,
     beforeNextUpdate: (run) => { beforeUpdate = run; },
     close: async () => {
       server.closeAllConnections();
@@ -874,6 +890,129 @@ test("a disabled account is refused exactly like a wrong password", async (t) =>
   assert.equal(response.status, 401);
   assert.equal(await keyOf(response), "err.badCredentials", "a different answer would tell a guesser the account exists");
   assert.equal(response.headers.get("set-cookie"), null);
+});
+
+test("public sign-in routes record every outcome with the enabled account match", async (t) => {
+  const audit: AuditCapture = { records: [] };
+  const harness = await mount(undefined, { audit });
+  t.after(harness.close);
+  await initLogger(harness.dir);
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG));
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  await seedUser(harness.store, {
+    id: "usr_00000002", username: "disabled", password: "current-secret", disabled: true,
+  });
+
+  for (const [username, password, ip] of [
+    ["missing", "current-secret", "10.90.0.1"],
+    ["disabled", "current-secret", "10.90.0.2"],
+    ["owner", "wrong", "10.90.0.3"],
+  ] as const) {
+    const response = await api(harness.base, "/api/auth/login", { method: "POST", body: { username, password }, ip });
+    assert.equal(response.status, 401);
+  }
+  assert.deepEqual(audit.records.slice(0, 3).map((record) => [record.outcome, record.userId]), [
+    ["password_failed", undefined],
+    ["password_failed", undefined],
+    ["password_failed", owner.id],
+  ]);
+
+  const initial = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-audit")}`;
+  const enabled = await enableTwoFactor(harness, initial, "current-secret");
+  const required = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.90.0.4",
+  });
+  const requiredBody = await required.clone().json() as { messageKey?: string; challenge: string };
+  assert.equal(requiredBody.messageKey, "err.secondFactorRequired");
+  const challenge = requiredBody.challenge;
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const failed = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge, code: wrongCodeFor(enabled.secret, step) }, ip: "10.90.0.4",
+  });
+  assert.equal(await keyOf(failed), "err.badCode");
+  const expired = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: "not-a-challenge" }, ip: "10.90.0.4",
+  });
+  assert.equal(await keyOf(expired), "err.challengeExpired");
+  const nextChallenge = await startCodeSignIn(harness, "current-secret", "10.90.0.4");
+  const succeeded = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: nextChallenge, code: nextCode(enabled.secret, step) }, ip: "10.90.0.4",
+  });
+  assert.equal(succeeded.status, 200);
+
+  assert.deepEqual(audit.records.slice(3).map((record) => [record.outcome, record.userId]), [
+    ["factor_required", owner.id],
+    ["factor_failed", owner.id],
+    ["challenge_expired", undefined],
+    ["factor_required", owner.id],
+    ["success", owner.id],
+  ]);
+  assert.equal(audit.records[1]?.typedName, "disabled");
+  assert.equal(audit.records[1]?.userId, undefined);
+
+  await flushLog();
+  const failedLine = await readLog({ level: "WARN", search: "Failed sign-in" });
+  assert.match(failedLine, /"event":"event-\d+"/);
+  assert.doesNotMatch(failedLine, /"username"|"from"/);
+});
+
+test("a code rejected while committing the sign-in records one factor failure", async (t) => {
+  const audit: AuditCapture = { records: [] };
+  const harness = await mount(undefined, { audit });
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const initial = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-audit-commit")}`;
+  const enabled = await enableTwoFactor(harness, initial, "current-secret");
+  const challenge = await startCodeSignIn(harness, "current-secret", "10.91.0.1");
+  harness.beforeNextUpdate(async () => {
+    await harness.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === owner.id && user.twoFactor
+        ? { ...user, twoFactor: { ...user.twoFactor, recovery: [] } }
+        : user);
+    });
+  });
+  const rejected = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge, recoveryCode: enabled.recoveryCodes[0] }, ip: "10.91.0.1",
+  });
+  assert.equal(rejected.status, 401);
+  assert.equal(await keyOf(rejected), "err.badCode");
+  assert.deepEqual(audit.records.map((record) => record.outcome), ["factor_required", "factor_failed"]);
+  assert.equal(audit.records.filter((record) => record.outcome === "factor_failed").length, 1);
+});
+
+test("an auth throttle records a null account and leaves names and addresses in a fallback log", async (t) => {
+  const audit: AuditCapture = { records: [] };
+  const harness = await mount(undefined, { audit });
+  t.after(harness.close);
+  await initLogger(harness.dir);
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG));
+  await seedUser(harness.store, { password: "current-secret" });
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const response = await api(harness.base, "/api/auth/login", {
+      method: "POST", body: { username: "owner", password: "wrong" }, ip: "10.92.0.1",
+    });
+    assert.equal(response.status, 401);
+  }
+  const throttled = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.92.0.1",
+  });
+  assert.equal(throttled.status, 429);
+  assert.equal(audit.records.at(-1)?.outcome, "throttled");
+  assert.equal(audit.records.at(-1)?.userId, undefined);
+
+  const fallback = await mount();
+  t.after(fallback.close);
+  await initLogger(fallback.dir);
+  const response = await api(fallback.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "wrong" }, ip: "10.92.0.2",
+  });
+  assert.equal(response.status, 401);
+  await flushLog();
+  const line = await readLog({ level: "WARN", search: "Failed sign-in" });
+  assert.match(line, /"username":"owner"/);
+  assert.match(line, /"from":"10\.92\.0\.2"/);
 });
 
 test("an unknown name and a wrong password answer the same way", async (t) => {

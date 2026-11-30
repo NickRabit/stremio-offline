@@ -125,6 +125,7 @@ import { registerLibrariesRoutes } from "./routes/libraries.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
+import { registerSecurityRoutes } from "./routes/security.js";
 import { registerHomeRoutes } from "./routes/home.js";
 import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
@@ -139,6 +140,7 @@ import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission
 import { SourceAdmissionRejected } from "./source-admission.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { remoteDownloadAccessible } from "./media-server-download.js";
+import { SignInHistory } from "./sign-in-history.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
 import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media-server-playback.js";
@@ -224,6 +226,7 @@ const mediaServerPersonal = new MediaServerPersonal(store, mediaServers, async (
 let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
+const signInHistory = new SignInHistory({ now: Date.now });
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
@@ -237,6 +240,7 @@ try {
     fingerprints.attachDatabase(database);
     externalIds.attachDatabase(database);
     staleMeta.attachDatabase(database);
+    signInHistory.attachDatabase(database);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -1068,7 +1072,7 @@ setInterval(() => {
 }, 1000).unref();
 
 const routeContext: RouteContext = {
-  store, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
+  store, signInHistory, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   requireAccess, stopContentAccess, security,
 };
@@ -1080,6 +1084,7 @@ registerNotificationRoutes(app, {
   transports: notificationTransports,
   language: notificationLanguage,
 });
+registerSecurityRoutes(app, routeContext);
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
 registerPairingRoutes(app, routeContext);
 registerUsersRoutes(app, { ...routeContext, deleteUserAccess, permissionsChanged });
@@ -1611,6 +1616,7 @@ const maintenance = createMaintenance({
     { name: "artworks", run: () => artworks.maintain() },
     { name: "remote-images", run: () => remoteImages.maintain() },
     { name: "notifications", run: () => notifications.prune() },
+    { name: "sign-in-history", run: () => signInHistory.prune() },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
     {

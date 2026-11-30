@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import test, { type TestContext } from "node:test";
+import type { ClientAddress } from "./client-address.js";
+import {
+  decodeSignInCursor,
+  deviceDescription,
+  SIGN_IN_OUTCOMES,
+  SignInHistory,
+  type SignInOutcome,
+  type SignInRecordInput,
+} from "./sign-in-history.js";
+import { openAppDatabase, type AppDatabase } from "./storage/app-database.js";
+
+const NOW = Date.parse("2026-11-30T12:34:56.000Z");
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const CHROME_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36";
+const FIREFOX_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0";
+const SAFARI_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15";
+
+const address = (value: string): ClientAddress => ({ resolved: true, address: value });
+
+interface Fixture {
+  database: AppDatabase;
+  history: SignInHistory;
+  now: { value: number };
+  batchCalls(): number;
+}
+
+async function fixture(t: TestContext): Promise<Fixture> {
+  const dir = mkdtempSync(path.join(tmpdir(), "sign-in-history-"));
+  const raw = await openAppDatabase({ dataDir: dir });
+  let batches = 0;
+  const database = new Proxy(raw, {
+    get(target, property) {
+      if (property === "batch") {
+        return (...args: Parameters<AppDatabase["batch"]>) => {
+          batches += 1;
+          return target.batch(...args);
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const now = { value: NOW };
+  let sequence = 0;
+  const history = new SignInHistory({
+    now: () => now.value,
+    newId: () => `evt_${String(++sequence).padStart(6, "0")}`,
+  });
+  history.attachDatabase(database);
+  t.after(async () => {
+    await raw.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { database: raw, history, now, batchCalls: () => batches };
+}
+
+const success = (
+  source: string,
+  userId = "usr_00000001",
+  userAgent = CHROME_WINDOWS,
+): SignInRecordInput => ({
+  outcome: "success",
+  address: address(source),
+  userId,
+  userAgent,
+});
+
+const pageItems = async (history: SignInHistory) =>
+  (await history.page({ hours: 24 * 365, limit: 100 })).items;
+
+test("each outcome writes its detail and hourly increment in one batch", async (t) => {
+  const { database, history, batchCalls } = await fixture(t);
+  for (const outcome of SIGN_IN_OUTCOMES) {
+    const before = batchCalls();
+    const id = await history.record({
+      outcome,
+      address: address("203.0.113.8"),
+      typedName: outcome === "password_failed" ? "alice" : undefined,
+      userId: outcome === "password_failed" || outcome === "success" ? "usr_00000001" : undefined,
+      userAgent: CHROME_WINDOWS,
+    });
+    if (outcome === "throttled" || outcome === "challenge_expired") assert.equal(id, undefined, outcome);
+    else assert.ok(id, outcome);
+    assert.equal(batchCalls(), before + 1, `${outcome} used more than one batch`);
+  }
+  const rows = await database.all<{ outcome: string; count: number }>(
+    "SELECT outcome, count FROM sign_in_hourly ORDER BY outcome",
+  );
+  assert.equal(rows.length, SIGN_IN_OUTCOMES.length);
+  assert.ok(rows.every((row) => row.count === 1));
+});
+
+test("an unresolved source writes only the anonymous hourly total", async (t) => {
+  const { database, history } = await fixture(t);
+  const id = await history.record({
+    outcome: "password_failed",
+    address: { resolved: false, peer: "untrusted-proxy" },
+    typedName: "alice",
+  });
+  assert.equal(id, undefined);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts"))?.count, 0);
+  assert.deepEqual(
+    await database.get("SELECT outcome, count FROM sign_in_hourly"),
+    { outcome: "unresolved", count: 1 },
+  );
+});
+
+test("typed names are bounded, and device descriptions never expose versions", () => {
+  assert.equal(deviceDescription(CHROME_WINDOWS), "Chrome · Windows");
+  assert.equal(deviceDescription("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1"), "Safari · iOS");
+  assert.equal(deviceDescription("Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0"), "Firefox · Linux");
+  assert.equal(deviceDescription("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"), "Edge · macOS");
+  assert.equal(deviceDescription("Mozilla/5.0 AppleWebKit/537.36 Chrome/140.0.0.0 Electron/40.0.0 Safari/537.36"), "Desktop app");
+  assert.equal(deviceDescription("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0.0.0 Electron/40.0.0 Safari/537.36"), "Desktop app · macOS");
+  assert.equal(deviceDescription("okhttp/5.5.1"), "Android TV app");
+  assert.equal(deviceDescription(undefined), "Unknown");
+  const started = performance.now();
+  assert.equal(deviceDescription("a".repeat(10_000)), "Unknown");
+  assert.ok(performance.now() - started < 250);
+});
+
+test("typed names drop control characters and truncate to 64 UTF-16 units", async (t) => {
+  const { history, database } = await fixture(t);
+  await history.record({
+    outcome: "password_failed",
+    address: address("203.0.113.9"),
+    typedName: `\u0000 ${"a".repeat(20)}\u009f${"b".repeat(100)}\u007f`,
+  });
+  const row = await database.get<{ typed_name: string }>("SELECT typed_name FROM sign_in_attempts");
+  assert.equal(row?.typed_name, ` ${"a".repeat(20)}${("b".repeat(100))}`.trim().slice(0, 64));
+  assert.equal(row?.typed_name?.length, 64);
+});
+
+test("seen flags cover first, address, device and aged-out successes", async (t) => {
+  const { history, now } = await fixture(t);
+  await history.record(success("203.0.113.10"));
+  await history.record(success("203.0.113.11"));
+  await history.record(success("203.0.113.11", "usr_00000001", FIREFOX_WINDOWS));
+  const items = await pageItems(history);
+  assert.deepEqual(items.map(({ newAddress, newDevice }) => [newAddress, newDevice]), [
+    [false, true],
+    [true, false],
+    [false, false],
+  ]);
+
+  now.value += 31 * DAY;
+  await history.record(success("203.0.113.12", "usr_00000001", SAFARI_MAC));
+  const aged = (await pageItems(history))[0];
+  assert.equal(aged?.newAddress, false);
+  assert.equal(aged?.newDevice, false);
+});
+
+test("the 257th distinct address evicts the least recently seen and returning is new", async (t) => {
+  const { history, database, now } = await fixture(t);
+  const sources = Array.from({ length: 257 }, (_value, index) => `10.${index >> 12}.${(index >> 4) & 255}.${(index & 15) + 1}`);
+  for (const source of sources) {
+    await history.record(success(source));
+    now.value += 1;
+  }
+  assert.equal(
+    (await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_seen WHERE user_id = 'usr_00000001' AND kind = 'address'"))?.count,
+    256,
+  );
+  assert.equal(
+    (await database.get("SELECT value FROM sign_in_seen WHERE user_id = 'usr_00000001' AND kind = 'address' AND value = ?", [sources[0]!])),
+    undefined,
+  );
+  await history.record(success(sources[0]!));
+  assert.equal((await pageItems(history))[0]?.newAddress, true);
+});
+
+test("retention removes old attempts, hourly rows and seen values", async (t) => {
+  const { history, database, now } = await fixture(t);
+  const old = now.value - 31 * DAY;
+  const oldHourly = now.value - 91 * DAY;
+  await database.batch([
+    {
+      sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, device) VALUES ('old', ?, 'success', '203.0.113.20', 'Unknown')",
+      params: [old],
+    },
+    {
+      sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, device) VALUES ('new', ?, 'success', '203.0.113.21', 'Unknown')",
+      params: [now.value],
+    },
+    { sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, 'success', 1)", params: [Math.floor(oldHourly / HOUR)] },
+    { sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, 'success', 1)", params: [Math.floor(now.value / HOUR)] },
+    {
+      sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES ('usr_1', 'address', 'old', ?, ?)",
+      params: [old, old],
+    },
+    {
+      sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES ('usr_1', 'address', 'new', ?, ?)",
+      params: [now.value, now.value],
+    },
+  ]);
+  await history.prune();
+  assert.deepEqual(await database.all("SELECT id FROM sign_in_attempts ORDER BY id"), [{ id: "new" }]);
+  assert.deepEqual(await database.all("SELECT hour FROM sign_in_hourly"), [{ hour: Math.floor(now.value / HOUR) }]);
+  assert.deepEqual(await database.all("SELECT value FROM sign_in_seen"), [{ value: "new" }]);
+});
+
+test("retention keeps at most 50,000 attempts and removes the oldest", async (t) => {
+  const { history, database, now } = await fixture(t);
+  await database.run(
+    `WITH RECURSIVE sequence(value) AS (
+       SELECT 1
+       UNION ALL
+       SELECT value + 1 FROM sequence WHERE value < 50001
+     )
+     INSERT INTO sign_in_attempts (id, at, outcome, source, device)
+     SELECT printf('bulk_%05d', value), ?, 'password_failed', '203.0.113.30', 'Unknown'
+     FROM sequence`,
+    [now.value],
+  );
+  await history.prune();
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts"))?.count, 50_000);
+  assert.equal(await database.get("SELECT id FROM sign_in_attempts WHERE id = 'bulk_00001'"), undefined);
+  assert.ok(await database.get("SELECT id FROM sign_in_attempts WHERE id = 'bulk_00002'"));
+});
+
+test("page cursors are stable across equal timestamps and filters apply", async (t) => {
+  const { history } = await fixture(t);
+  const outcomes: SignInOutcome[] = ["password_failed", "factor_failed", "success", "throttled"];
+  for (const [index, outcome] of outcomes.entries()) {
+    await history.record({
+      outcome,
+      address: address(index < 2 ? "2001:db8::1" : "2001:db8::2"),
+      userId: outcome === "success" ? "usr_00000001" : undefined,
+      userAgent: CHROME_WINDOWS,
+    });
+  }
+  const first = await history.page({
+    hours: 24,
+    limit: 1,
+    source: "2001:db8::1",
+    usernameOf: (id) => id === "usr_00000001" ? "alice" : undefined,
+  });
+  assert.equal(first.items.length, 1);
+  assert.ok(first.next);
+  const second = await history.page({
+    hours: 24,
+    limit: 1,
+    source: "2001:db8::1",
+    before: decodeSignInCursor(first.next),
+  });
+  assert.deepEqual(
+    [...first.items, ...second.items].map((item) => item.id).sort(),
+    ["evt_000001", "evt_000002"],
+  );
+  assert.equal(first.items[0]?.account, null);
+  const success = await history.page({ hours: 24, outcome: "success" });
+  assert.equal(success.items.length, 1);
+  assert.deepEqual(success.items[0]?.account, null, "an account name is only present when the route supplies the current lookup");
+  const one = await history.page({ hours: 24, limit: 1 });
+  assert.equal(one.items.length, 1);
+  assert.ok(one.next);
+  const max = await history.page({ hours: 24, limit: 100 });
+  assert.equal(max.items.length, 3, "the throttled refusal is counted, not stored");
+  assert.equal(max.next, undefined);
+});
+
+test("summary totals all outcomes and orders top sources by failures then recency", async (t) => {
+  const { history, now } = await fixture(t);
+  await history.record({ outcome: "password_failed", address: address("203.0.113.41"), userAgent: CHROME_WINDOWS });
+  now.value += 1;
+  await history.record({ outcome: "factor_failed", address: address("203.0.113.42"), userAgent: CHROME_WINDOWS });
+  now.value += 1;
+  await history.record({ outcome: "password_failed", address: address("203.0.113.42"), userAgent: CHROME_WINDOWS });
+  now.value += 1;
+  await history.record({ outcome: "success", address: address("203.0.113.41"), userId: "usr_00000001", userAgent: CHROME_WINDOWS });
+  now.value += 1;
+  await history.record({ outcome: "password_failed", address: { resolved: false, peer: "proxy" }, userAgent: CHROME_WINDOWS });
+
+  const result = await history.summary({ from: NOW - HOUR, to: now.value });
+  assert.equal(result.totals.password_failed, 2);
+  assert.equal(result.totals.factor_failed, 1);
+  assert.equal(result.totals.success, 1);
+  assert.equal(result.totals.unresolved, 1);
+  assert.equal(result.totals.factor_required, 0);
+  assert.deepEqual(result.topSources, [
+    { source: "203.0.113.42", failures: 2, lastAt: NOW + 2 },
+    { source: "203.0.113.41", failures: 1, lastAt: NOW },
+  ]);
+});
+
+test("a detached history is unavailable, records nothing and leaves the database empty", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sign-in-history-detached-"));
+  const database = await openAppDatabase({ dataDir: dir });
+  t.after(async () => {
+    await database.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const history = new SignInHistory({ now: () => NOW });
+  assert.equal(history.available, false);
+  assert.equal(await history.record(success("203.0.113.50")), undefined);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts"))?.count, 0);
+  assert.deepEqual(await history.page({ hours: 1 }), { items: [] });
+});
+
+test("refusals only increment the hourly total and store no detail row", async (t) => {
+  const { history, database, now } = await fixture(t);
+  for (const outcome of ["throttled", "challenge_expired", "throttled"] as const) {
+    assert.equal(await history.record({ outcome, address: address("203.0.113.40"), typedName: "x", userAgent: CHROME_WINDOWS }), undefined);
+  }
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts"))?.count, 0);
+  const summary = await history.summary({ from: now.value - 3_600_000, to: now.value });
+  assert.equal(summary.totals.throttled, 2);
+  assert.equal(summary.totals.challenge_expired, 1);
+  assert.equal(summary.totals.unresolved, 0);
+});
