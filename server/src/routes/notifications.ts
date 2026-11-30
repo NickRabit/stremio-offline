@@ -305,9 +305,16 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
         409,
       );
     }
-    const originChanged = patch.server !== undefined
-      && serverOrigin(patch.server) !== serverOrigin(oldChannel.server);
-    const changed = (patch.enabled === false && oldChannel.enabled) || originChanged;
+    // Anything that can stop the current server from receiving counts: switching it off, another
+    // address or path, another token (a wrong one disables every destination on its first 401) and
+    // the home-network switch. A channel that was not delivering yet has nothing to silence.
+    const delivering = oldChannel.enabled && oldChannel.server !== "";
+    const changed = delivering && (
+      patch.enabled === false
+      || (patch.server !== undefined && patch.server !== oldChannel.server)
+      || (patch.token !== undefined && patch.token !== oldChannel.token)
+      || (patch.allowLan !== undefined && patch.allowLan !== oldChannel.allowLan)
+    );
     if (changed && deps.security) {
       const destinations = (await Promise.all(deps.store.users()
         .filter((recipient) => recipient.role === "admin" && !recipient.child && !recipient.disabled)

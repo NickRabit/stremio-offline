@@ -872,6 +872,57 @@ const cases = (): ChangeCase[] => [
     },
   },
   {
+    change: "appAdded",
+    name: "POST /api/auth/two-factor/enable turns two-factor sign-in on for an administrator",
+    users: () => [account(A, "ada", "admin"), account(B, "bea", "admin"), adminTarget()],
+    run: async (harness) => {
+      const cookie = harness.cookie(C);
+      const setup = await api(harness.base, "/api/auth/two-factor/setup", {
+        method: "POST", cookie, body: { currentPassword: PASSWORD },
+      });
+      assert.equal(setup.status, 200);
+      const { secret } = await setup.json() as { secret: string };
+      assert.equal((await api(harness.base, "/api/auth/two-factor/enable", {
+        method: "POST", cookie, body: { code: currentCode(secret), name: "Phone" },
+      })).status, 200);
+    },
+  },
+  {
+    change: "channelChanged",
+    name: "PATCH /api/notifications/admin replaces the ntfy token",
+    users: () => [account(A, "ada", "admin"), account(B, "bea", "admin")],
+    run: async (harness) => {
+      assert.equal((await api(harness.base, "/api/notifications/admin", {
+        method: "PATCH", cookie: harness.cookie(A),
+        body: { ntfy: { token: "tk_wrong", expectedOrigin: "https://ntfy.example" } },
+      })).status, 200);
+      assert.deepEqual(harness.sent.map((entry) => entry.destination.owner).sort(), [A, B]);
+      assert.ok(harness.sent.every((entry) => entry.channel?.token === ""), "sent before the new token was saved");
+    },
+  },
+  {
+    change: "channelChanged",
+    name: "PATCH /api/notifications/admin moves ntfy to another path on the same server",
+    users: () => [account(A, "ada", "admin"), account(B, "bea", "admin")],
+    run: async (harness) => {
+      assert.equal((await api(harness.base, "/api/notifications/admin", {
+        method: "PATCH", cookie: harness.cookie(A), body: { ntfy: { server: "https://ntfy.example/elsewhere" } },
+      })).status, 200);
+      assert.ok(harness.sent.every((entry) => entry.channel?.server === "https://ntfy.example"));
+    },
+  },
+  {
+    change: "channelChanged",
+    name: "PATCH /api/notifications/admin switches the home-network setting",
+    users: () => [account(A, "ada", "admin"), account(B, "bea", "admin")],
+    run: async (harness) => {
+      assert.equal((await api(harness.base, "/api/notifications/admin", {
+        method: "PATCH", cookie: harness.cookie(A), body: { ntfy: { allowLan: true } },
+      })).status, 200);
+      assert.equal(harness.sent.length, 2);
+    },
+  },
+  {
     change: "envReset",
     name: "ADMIN_PASSWORD_RESET resets an administrator",
     users: () => [account(A, "ada", "admin"), account(B, "bea", "admin"), adminTarget()],
@@ -914,6 +965,46 @@ test("every security change raises exactly one event per eligible administrator"
       assert.deepEqual(await intentRows(harness.database), [], label);
     });
   }
+});
+
+test("an administrator who is demoted, disabled or deleted is told directly", async (t) => {
+  const runs: Array<{ name: string; change: SecurityChange; request: { method: string; path: string; body: Record<string, unknown>; status: number } }> = [
+    { name: "demoted", change: "adminDemoted", request: { method: "PATCH", path: `/api/users/${C}`, body: { role: "user" }, status: 200 } },
+    { name: "disabled", change: "adminDisabled", request: { method: "PATCH", path: `/api/users/${C}`, body: { disabled: true }, status: 200 } },
+    { name: "deleted", change: "adminDeleted", request: { method: "DELETE", path: `/api/users/${C}`, body: {}, status: 204 } },
+  ];
+  for (const run of runs) {
+    await t.test(run.name, async (subtest) => {
+      const harness = await routeFixture(subtest, {
+        users: [account(A, "ada", "admin"), adminTarget()],
+        destinations: [
+          { id: "dest-a", owner: A, topic: "aaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          { id: "dest-c", owner: C, topic: "cccccccccccccccccccccccccc" },
+        ],
+      });
+      assert.equal((await api(harness.base, run.request.path, {
+        method: run.request.method, cookie: harness.cookie(A), body: run.request.body,
+      })).status, run.request.status);
+      const toTarget = harness.sent.filter((entry) => entry.destination.owner === C);
+      assert.equal(toTarget.length, 1, `${run.name}: one direct message to the affected administrator`);
+      assert.equal(toTarget[0]!.destination.topic, "cccccccccccccccccccccccccc");
+      assert.equal(toTarget[0]!.message.kind, "security.admins");
+      assert.deepEqual((await eventRows(harness.database)).map((row) => row.owner), [A], `${run.name}: the remaining administrator gets the event`);
+    });
+  }
+});
+
+test("a refused demotion sends no farewell", async (t) => {
+  const harness = await routeFixture(t, {
+    users: [account(A, "ada", "admin")],
+    destinations: [{ id: "dest-a", owner: A, topic: "aaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+  });
+  const response = await api(harness.base, `/api/users/${A}`, {
+    method: "PATCH", cookie: harness.cookie(A), body: { role: "user" },
+  });
+  assert.notEqual(response.status, 200);
+  assert.deepEqual(harness.sent, []);
+  assert.deepEqual(await eventRows(harness.database), []);
 });
 
 const requireKind = (change: SecurityChange) => {
@@ -1138,14 +1229,30 @@ test("security preferences normalize to on after an administrator stores false",
   ] as const) assert.equal(saved.events[kind], true, kind);
 });
 
-test("changing only the ntfy path raises no security change", async (t) => {
+test("saving the ntfy settings unchanged, or setting up a channel that was off, raises nothing", async (t) => {
   const harness = await routeFixture(t, {
     users: [account(A, "ada", "admin"), account(B, "bea", "admin")],
   });
   const response = await api(harness.base, "/api/notifications/admin", {
     method: "PATCH",
     cookie: harness.cookie(A),
-    body: { ntfy: { server: "https://ntfy.example/other-path" } },
+    body: { ntfy: { server: "https://ntfy.example", enabled: true } },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(harness.sent, []);
+  assert.deepEqual(await eventRows(harness.database), []);
+  assert.deepEqual(await intentRows(harness.database), []);
+});
+
+test("a channel that was not delivering has nothing to silence", async (t) => {
+  const harness = await routeFixture(t, {
+    users: [account(A, "ada", "admin"), account(B, "bea", "admin")],
+    ntfy: { enabled: false, server: "https://ntfy.example" },
+  });
+  const response = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie: harness.cookie(A),
+    body: { ntfy: { server: "https://ntfy.other", enabled: true } },
   });
   assert.equal(response.status, 200);
   assert.deepEqual(await eventRows(harness.database), []);

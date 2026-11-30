@@ -280,6 +280,10 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       });
       after = findUserById(state.users ?? [], id)!;
     }));
+    // The account that stops being an administrator is no longer reached by the alert itself.
+    if (securityChange === "adminDemoted" || securityChange === "adminDisabled") {
+      await security?.farewellAccount(securityChange, id);
+    }
     if (changed) await permissionsChanged(before, after);
     if (role && role !== before.role) audit("Account role changed", actor, after, { from: before.role, to: after.role });
     if (disabled !== undefined && disabled !== Boolean(before.disabled)) audit(disabled ? "Account disabled" : "Account enabled", actor, after);
@@ -407,6 +411,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       // A left-behind id is a dangling reference, and ids are never reused.
       sweepGrants(state, id);
     }));
+    // Before its destinations go with the account.
+    if (before.role === "admin") await security?.farewellAccount("adminDeleted", id);
     await deleteUserAccess(id, removed!.avatar);
     audit("Account deleted", actor, removed!);
     res.status(204).end();

@@ -585,7 +585,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const nextSecret = randomBytes(32).toString("hex");
     const enabledAt = new Date().toISOString();
     try {
-      await ctx.store.update((state) => {
+      // The first app counts too: whoever holds the session and the password could enrol their
+      // own phone and leave the owner's recovery codes on screen for nobody.
+      await update({ change: "appAdded", accountId: user.id }, () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], user.id);
         if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
@@ -609,7 +611,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           },
           ...(live.unlock === "none" ? { permissionsVersion: current.permissionsVersion + 1 } : {}),
         }));
-      });
+      }));
     } catch (error) {
       accountFailures.release(attempt);
       throw error;

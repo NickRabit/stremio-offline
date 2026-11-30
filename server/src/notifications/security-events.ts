@@ -224,6 +224,17 @@ export class SecurityNotifier {
     }
   }
 
+  /** The farewell for every active destination of one account: used when the account itself
+   *  stops being an administrator, so the pipeline will no longer reach it. */
+  async farewellAccount(change: SecurityChange, accountId: string): Promise<void> {
+    if (!this.database || !this.notifications.available) return;
+    const rows = (await Promise.all(this.notifications.destinationsFor(accountId)
+      .filter((destination) => destination.disabledReason === null)
+      .map((destination) => this.notifications.destinationRow(destination.id))))
+      .filter((row): row is DestinationRow => row !== undefined);
+    if (rows.length) await this.farewell(change, rows);
+  }
+
   async recover(): Promise<void> {
     const database = this.database;
     if (!database || !this.notifications.available) return;

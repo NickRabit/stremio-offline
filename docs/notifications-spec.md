@@ -443,17 +443,21 @@ notice, which come with that specification.
   disabled, enabled again or deleted; two-factor sign-in turned off on an
   administrator account (by its owner or another administrator) or no longer
   required for administrators; on an administrator account an authenticator
-  app added or removed, new recovery codes, a password changed or reset by
-  another administrator, a sign-in with a recovery code; an administrator's
-  ntfy destination removed or its address replaced, ntfy switched off or moved
-  to another server; `ADMIN_PASSWORD_RESET` or a desktop recovery key applied.
+  app added or removed (the first one too, when two-factor sign-in is turned
+  on), new recovery codes, a password changed or reset by another
+  administrator, a sign-in with a recovery code; an administrator's ntfy
+  destination removed or its address replaced; ntfy switched off, moved to
+  another address or path, given another token, or its home-network switch
+  changed while it was delivering; `ADMIN_PASSWORD_RESET` or a desktop recovery key applied.
   Ordinary and child accounts raise nothing, and ordinary sign-ins never do.
 - **Always on and urgent**: the four kinds cannot be switched off (whoever
   took over an administrator account could otherwise silence them first), and
   they skip the fold delay, quiet hours and the hourly cap.
 - **Before silencing**: a destination that is about to be removed, an address
-  about to be replaced and a channel about to be switched off or moved first
-  get one best-effort message directly, so the old phone still hears it.
+  about to be replaced and a channel about to change first get one
+  best-effort message directly, so the old phone still hears it. An
+  administrator who is demoted, disabled or deleted is no longer reached by
+  the alert, so that account's own destinations get the same direct message.
 - **No loss, no duplicates**: accounts are written to `state.json` and
   notifications to SQLite, so a change first writes an intent row
   (`security_intents`, with a hash of the account's security fields), and the
