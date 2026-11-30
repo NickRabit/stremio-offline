@@ -63,13 +63,24 @@ authenticated sessions keep working so an administrator can undo a mistake.
   body and header. Web and TV show the ban on password and code entry. On a pairing poll,
   stop and explain a permanent ban or a wait beyond the remaining pairing lifetime. For a
   shorter wait, resume at the indicated time. Test both clients with all three outcomes.
-- Lock fresh sign-ins for one normalized name for 15 minutes after 30 failures across at least
+- Lock fresh sign-ins for one name for 15 minutes after 30 failures across at least
   three distinct sources in a rolling hour. Apply equivalent counters, verification work and
   public responses for unknown, disabled and existing names. A locked name receives the usual
   generic credential failure. Show a lock on a real account only to administrators in
   **Settings → Users**. Attempts during a lock cannot refresh its deadline or add failures to
   the next window. Expiry or manual unlock starts a fresh window. Preserve source history
   across successful sign-ins.
+- Key the lock and its failure counters by what the typed name resolves to at the moment of
+  the attempt. A name that belongs to an existing account counts against that account's ID.
+  Any other name counts against its normalized form. Both keys use the same thresholds,
+  verification work and public responses, so the key never shows publicly. A name-keyed lock
+  or counter applies only while no account holds that name.
+- An account-bound lock follows the account, not its name. Renaming an account keeps its
+  active lock and counters on the same ID with the original expiry. A rename never extends,
+  shortens or clears them, and needs no policy write. Administrators see and unlock the lock
+  by account ID under the current name. An account later created under the freed name has its
+  own ID and inherits neither the lock nor the counters of the renamed account. Attempts on the
+  freed name follow the usual rules for whatever that name now resolves to.
 - Support manual IPv4 or IPv6 addresses and CIDRs for one hour, one day, seven days or
   indefinitely. Store the actor, reason, start and expiry. Allow administrators to list and
   remove individual rules. Show overlapping active rules after removal. Normalize before
@@ -95,7 +106,7 @@ authenticated sessions keep working so an administrator can undo a mistake.
   | --- | --- |
   | Operator `ADMIN_PASSWORD_RESET`, any target role | Installation-wide: every automatic and manual source ban, every account lock, and the source and account failure counters behind them. |
   | Desktop recovery key, administrator account | The same installation-wide scope. |
-  | Desktop recovery key, ordinary account | Only that account: its lock and its per-name failure counters across all sources. |
+  | Desktop recovery key, ordinary account | Only that account: its lock and its account-keyed failure counters across all sources. |
 
   Desktop recovery of an ordinary account leaves every source ban, every source counter and
   every other account's lock and counters in force. No recovery changes the allow-list,
@@ -163,8 +174,8 @@ Extend `server/src/notifications` with administrator-only kinds for an automatic
 burst (10 verified failures from one source in ten minutes), and a completed administrator
 sign-in from a newly seen address. Reuse the existing preferences, destination setup, ntfy
 delivery, localized rendering and send-time access checks. Stage eligible events with
-NotificationStore.stage in the same SQLite batch as the security transition. Use an opaque
-transition identifier in the dedupe key. Extend both recipient selection and the
+NotificationStore.stage in the same SQLite batch as the security transition. Use the ban's stable event
+ID, an opaque transition identifier, in the dedupe key. Extend both recipient selection and the
 administrator-only kind set. Existing saved preferences need explicit defaults for the new
 keys. Enable the three kinds by default for eligible administrators with a configured
 destination. An administrator can disable each independently.
@@ -172,11 +183,17 @@ destination. An administrator can disable each independently.
 Use generic external text even for detailed destinations, for example “Repeated sign-in
 failures detected. Open Statistics for details.” Keep names, addresses and device descriptions
 inside the administrator view. Distinguish a security event from a delivered message. Every
-committed automatic ban records exactly one logical notification event, with its own
-transition identifier in the dedupe key, whether or not it is delivered right away. Delivery
-reuses the existing folding in `NotificationStore.stage`: events of one kind for one
-recipient and one destination join the same waiting delivery, whose due time follows the
-existing fold delay and quiet hours. The new kinds are not urgent kinds. A folded ban message
+committed automatic ban writes exactly one audit record of the ban transition, with a stable
+event ID, to the security history. That record exists whether or not anyone is notified.
+`NotificationStore.stage` then writes one notification event row for each eligible recipient
+who has the kind enabled and an active destination, as it does today. Each row carries the
+stable event ID in its dedupe key, so every recipient's row refers to the same ban. Zero
+eligible recipients means no notification rows. A retried or replayed transition writes
+neither a second audit record nor a second row for any recipient: the audit record is unique
+by event ID, and notification rows are unique by recipient and dedupe key. Delivery reuses
+the existing folding in `NotificationStore.stage`: events of one kind for one recipient and
+one destination join the same waiting delivery, whose due time follows the existing fold
+delay and quiet hours. The new kinds are not urgent kinds. A folded ban message
 states the localized number of bans, for example “3 sign-in sources were banned. Open
 Statistics for details.”, and never lists addresses, names or devices. Record at most one
 burst event per source per hour. Deduplicate new-address alerts per administrator account and address within
@@ -214,12 +231,20 @@ Delivery must run outside the authentication request.
      permanent rule, the response is the permanent ban without Retry-After. Remove the
      permanent rule while the timed ban is still active and verify the next response reports
      the timed ban and its own expiry. Remove the last rule and verify sign-in is admitted.
+   - Rename: lock account A, then rename it. Create account B under A's original name. Verify
+     an administrator still sees A's lock in **Settings → Users** with its original expiry and
+     can unlock it there. Verify B signs in with correct credentials. Verify that a wrong
+     password for A's new name, B's name and an unknown name gets the same public response.
 4. Wire the three alerts to the shipped notification pipeline. Verify one event per crossing
    under concurrency and restart, preference migration, generic English/Czech content, quiet
    hours, delivery failure and a recipient demoted or disabled before send.
+   - Event records: commit an automatic ban with no eligible recipient and verify the ban and
+     exactly one audit record. Commit another with two eligible administrators and verify
+     one audit record and two notification event rows that share its event ID. Replay each
+     transition and verify that neither count grows.
    - Folding: with one eligible administrator, one ntfy destination and quiet hours active,
-     commit two automatic bans on different sources. Verify two recorded events and no
-     message during quiet hours, then exactly one message after quiet hours end that reports
+     commit two automatic bans on different sources. Verify two audit records, two
+     notification event rows and no message during quiet hours, then exactly one message after quiet hours end that reports
      two bans in English and Czech and contains no address or account name.
 
    Verify the administrator UI at desktop and mobile sizes after functional checks pass.
