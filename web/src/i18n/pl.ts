@@ -1771,6 +1771,7 @@ export const pl: Catalog = {
   "err.libraryOpsUnreadable": "Nie udało się odczytać pliku operacji biblioteki.",
   "err.followMetaUnavailable": "Nie udało się wczytać szczegółów serialu.",
   "err.followCooldown": "Sprawdzono chwilę temu, spróbuj ponownie za moment.",
+  "err.notificationsUnavailable": "Powiadomienia nie są dostępne na tym serwerze.",
   "err.followInvalid": "Ustawienia obserwowania nie są prawidłowe.",
   "err.followRetentionAdmin": "Tylko administrator może automatycznie usuwać obejrzane odcinki.",
   "err.noMatchingSource": "Nie znaleziono pasującego źródła.",

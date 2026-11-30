@@ -1769,6 +1769,7 @@ export const it: Catalog = {
   "err.libraryOpsUnreadable": "Non è stato possibile leggere il file delle operazioni della libreria.",
   "err.followMetaUnavailable": "Non è stato possibile caricare i dettagli della serie.",
   "err.followCooldown": "Controllato poco fa, riprova tra poco.",
+  "err.notificationsUnavailable": "Le notifiche non sono disponibili su questo server.",
   "err.followInvalid": "Le impostazioni di monitoraggio non sono valide.",
   "err.followRetentionAdmin": "Solo un amministratore può eliminare automaticamente gli episodi visti.",
   "err.noMatchingSource": "Non è stata trovata alcuna fonte corrispondente.",

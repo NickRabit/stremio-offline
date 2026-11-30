@@ -1862,6 +1862,7 @@ export const cs: Catalog = {
   "err.libraryOpsUnreadable": "Soubor operací s knihovnou se nepodařilo načíst.",
   "err.followMetaUnavailable": "Podrobnosti seriálu se nepodařilo načíst.",
   "err.followCooldown": "Kontrola proběhla před chvílí, zkuste to za moment.",
+  "err.notificationsUnavailable": "Notifikace na tomto serveru nejsou k dispozici.",
   "err.followInvalid": "Nastavení sledování není platné.",
   "err.followRetentionAdmin": "Automaticky mazat zhlédnuté díly může jen administrátor.",
   "err.noMatchingSource": "Nenašel se žádný vyhovující zdroj.",

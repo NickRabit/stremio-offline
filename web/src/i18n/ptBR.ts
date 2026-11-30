@@ -1769,6 +1769,7 @@ export const ptBR: Catalog = {
   "err.libraryOpsUnreadable": "Não foi possível ler o arquivo de operações da biblioteca.",
   "err.followMetaUnavailable": "Não foi possível carregar os detalhes da série.",
   "err.followCooldown": "Verificado há um momento, tente novamente em breve.",
+  "err.notificationsUnavailable": "As notificações não estão disponíveis neste servidor.",
   "err.followInvalid": "As configurações de acompanhamento não são válidas.",
   "err.followRetentionAdmin": "Somente um administrador pode excluir automaticamente episódios assistidos.",
   "err.noMatchingSource": "Nenhuma fonte compatível foi encontrada.",

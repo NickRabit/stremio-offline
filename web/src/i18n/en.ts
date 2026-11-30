@@ -1866,6 +1866,7 @@ export const en = {
   "err.libraryOpsUnreadable": "The library operations file could not be read.",
   "err.followMetaUnavailable": "The series details could not be loaded.",
   "err.followCooldown": "Checked a moment ago, try again shortly.",
+  "err.notificationsUnavailable": "Notifications are not available on this server.",
   "err.followInvalid": "The follow settings are not valid.",
   "err.followRetentionAdmin": "Only an administrator can delete watched episodes automatically.",
   "err.noMatchingSource": "No matching source was found.",
