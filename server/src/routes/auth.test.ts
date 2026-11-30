@@ -427,7 +427,7 @@ test("POST /api/auth/login answers 401, then 429 with retry-after after six fail
   assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
 });
 
-test("password sign-in reserves the normalized account across addresses before hashing", async (t) => {
+test("password sign-in reserves the normalized account at one address before hashing", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   await seedUser(harness.store, { password: "right-password" });
@@ -435,46 +435,15 @@ test("password sign-in reserves the normalized account across addresses before h
   const responses = await Promise.all(Array.from({ length: 20 }, (_value, index) => api(harness.base, "/api/auth/login", {
     method: "POST",
     body: { username: index % 2 === 0 ? "owner" : "OWNER", password: "wrong-password" },
-    ip: `10.11.0.${index + 1}`,
+    ip: "10.11.0.1",
   })));
   assert.equal(responses.filter((response) => response.status === 401).length, 6);
   assert.equal(responses.filter((response) => response.status === 429).length, 14);
   assert.ok(responses.filter((response) => response.status === 429).every((response) => Number(response.headers.get("retry-after")) >= 1));
-});
-
-test("a browser that signed in before is not locked out by other people's wrong guesses at its name", async (t) => {
-  const harness = await mount();
-  t.after(harness.close);
-  await seedUser(harness.store, { password: "right-password" });
-  const first = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "owner", password: "right-password" }, ip: "192.168.1.10" });
-  assert.equal(first.status, 200);
-  const device = first.headers.getSetCookie().find((cookie) => cookie.startsWith("stremio_offline_device_usr_00000001="));
-  assert.ok(device, "a sign-in leaves a device cookie beside the session");
-  assert.match(device!, /HttpOnly/);
-  const deviceCookie = device!.split(";")[0]!;
-
-  // Somebody guesses at the name from many addresses until the name is locked.
-  // The clock stands still from here, so the lock cannot run out between the requests.
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const guesses: number[] = [];
-  for (let index = 0; index < 12; index += 1) {
-    guesses.push((await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "owner", password: "guess" }, ip: `203.0.113.${index + 1}` })).status);
-  }
-  assert.deepEqual(guesses, [401, 401, 401, 401, 401, 401, 429, 429, 429, 429, 429, 429]);
-  const stranger = await api(harness.base, "/api/auth/login", { method: "POST", body: { username: "owner", password: "right-password" }, ip: "198.51.100.7" });
-  assert.equal(stranger.status, 429, "a browser without the device cookie is still held by the name's lock");
-
-  const owner = await api(harness.base, "/api/auth/login", {
-    method: "POST", body: { username: "owner", password: "right-password" }, ip: "192.168.1.10", cookie: deviceCookie,
+  const freshBrowser = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "right-password" }, ip: "10.11.0.2",
   });
-  assert.equal(owner.status, 200, "the owner's own browser gets in");
-
-  // The cookie proves a past sign-in, not the password: a wrong one is still refused and counted.
-  const wrong = await api(harness.base, "/api/auth/login", {
-    method: "POST", body: { username: "owner", password: "nope" }, ip: "192.168.1.11", cookie: deviceCookie,
-  });
-  assert.equal(wrong.status, 401);
-
+  assert.equal(freshBrowser.status, 200);
 });
 
 test("a successful sign-in does not clear failures recorded for another account at the same address", async (t) => {
@@ -1082,6 +1051,25 @@ test("five wrong codes void the challenge even when the sixth code is right", as
   });
   assert.equal(sixth.status, 401);
   assert.equal(await keyOf(sixth), "err.challengeExpired");
+});
+
+test("an expired issued challenge leaves the source budget available for a fresh sign-in", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const harness = await mount();
+  t.after(harness.close);
+  await seedUser(harness.store, {
+    twoFactor: { secret: "JBSWY3DPEHPK3PXP", enabledAt: new Date().toISOString(), lastStep: -1, recovery: [] },
+  });
+  const ip = "10.31.0.2";
+  const challenge = await startCodeSignIn(harness, "current-secret", ip);
+  t.mock.timers.tick(6 * 60_000);
+  for (let index = 0; index < 7; index++) {
+    const response = await api(harness.base, "/api/auth/login/code", {
+      method: "POST", body: { challenge, code: "000000" }, ip,
+    });
+    assert.equal(await keyOf(response), "err.challengeExpired");
+  }
+  await startCodeSignIn(harness, "current-secret", ip);
 });
 
 test("wrong sign-in challenges consume the source budget before another challenge is read", async (t) => {

@@ -116,16 +116,9 @@ signed out. The administrator never has to know the new value.
 
 After five failed sign-ins, further failures pause sign-in, doubling from a
 second up to a minute; the count is forgotten after fifteen minutes. Failures are
-counted twice: per address, and per account name across all addresses, so guesses
-spread over many machines are slowed as well. The cap stays low on purpose —
-behind a reverse proxy every request arrives from the same address, so a long
-lock would keep the household out as effectively as an attacker.
-
-Anybody can put the account name's pause on by guessing wrong, so it does not
-apply to a browser that has signed in to that account before: every sign-in
-leaves a device cookie for the account, kept through sign-out and retired when
-the password changes. During an attack, a new device can still be signed in
-from a signed-in phone with **Pair a device**.
+counted per source address and per account name at that address. A pause at one
+address leaves other addresses free to sign in, including first-time browsers.
+Clients that the server sees at the same address share the source limit.
 
 ### Two-factor sign-in
 

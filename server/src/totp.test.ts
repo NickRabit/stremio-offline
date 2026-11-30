@@ -77,7 +77,7 @@ test("sign-in challenges round trip, reject tampering and expire", () => {
   });
   assert.equal(challenges.read(token.slice(0, -1) + (token.endsWith("A") ? "B" : "A")), undefined);
   now = 1_001_000;
-  assert.equal(challenges.read(token), undefined);
+  assert.equal(challenges.read(token), null);
 });
 
 test("a challenge is voided by its fifth failure and consumed after success", () => {
@@ -86,12 +86,12 @@ test("a challenge is voided by its fifth failure and consumed after success", ()
   const id = failures.read(failed)!.id;
   assert.deepEqual([1, 2, 3, 4].map(() => failures.fail(id)), [false, false, false, false]);
   assert.equal(failures.fail(id), true);
-  assert.equal(failures.read(failed), undefined);
+  assert.equal(failures.read(failed), null);
 
   const consumed = failures.issue("usr_00000002", false, "secret");
   const consumedId = failures.read(consumed)!.id;
   failures.consume(consumedId);
-  assert.equal(failures.read(consumed), undefined);
+  assert.equal(failures.read(consumed), null);
 });
 
 test("a challenge can be taken once, and not after its budget is spent", () => {

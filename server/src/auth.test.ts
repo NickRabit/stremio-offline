@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession, secretEquals, sessionCookie, sessionUserId, verifyPassword, deviceCookie, knownDevice } from "./auth.js";
+import { createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession, secretEquals, sessionCookie, sessionUserId, verifyPassword } from "./auth.js";
 
 test("a password hash holds no password and the same password hashes differently every time", async () => {
   const first = await hashPassword("tajneheslo");
@@ -154,16 +154,4 @@ test("the decoy hash costs a real scrypt round and never matches", async () => {
   assert.match(DECOY_HASH, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
   assert.equal(await verifyPassword("", DECOY_HASH), false);
   assert.equal(await verifyPassword("admin", DECOY_HASH), false);
-});
-
-test("a device cookie answers only for its account and only until the password changes", () => {
-  const user = { id: "usr_00000001", passwordHash: "scrypt$aa$bb" };
-  const cookie = deviceCookie(user, true);
-  assert.match(cookie, /^stremio_offline_device_usr_00000001=[\w-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure$/);
-  const header = `other=1; ${cookie.split(";")[0]}`;
-  assert.equal(knownDevice(header, user), true);
-  assert.equal(knownDevice(header, { ...user, passwordHash: "scrypt$cc$dd" }), false);
-  assert.equal(knownDevice(header, { ...user, id: "usr_00000002" }), false);
-  assert.equal(knownDevice(undefined, user), false);
-  assert.equal(knownDevice("stremio_offline_device_usr_00000001=forged", user), false);
 });

@@ -2,7 +2,7 @@ import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 import type express from "express";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  clearedCookie, createSession, DECOY_HASH, deviceCookie, hashPassword, knownDevice, LoginThrottle, pruneRevoked,
+  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked,
   REMEMBER_DAYS, rotatedSessionCookie, sessionCookie, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
@@ -21,7 +21,6 @@ import {
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
-const challenges = new SignInChallenges();
 const pendingSetups = new Map<string, { secret: string; expiresAt: number }>();
 const SETUP_TTL_MS = 10 * 60_000;
 
@@ -85,14 +84,15 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
 };
 
 export function registerAuthRoutes(app: express.Application, ctx: RouteContext): void {
+  const challenges = new SignInChallenges();
   const logins = new LoginThrottle();
   const accountFailures = new LoginThrottle();
-  // Sign-in has a source-wide ceiling plus a normalized account record. Signed-in
+  // Sign-in has a source-wide ceiling plus an account record for that source. Signed-in
   // password and factor checks share one record per account id.
   const sourceKey = (address: string) => `source:${address}`;
-  const signInAccountKey = (username: string) => {
+  const signInAccountKey = (username: string, address: string) => {
     const digest = createHash("sha256").update(normalizeUsername(username)).digest("hex");
-    return `sign-in:${digest}`;
+    return `sign-in:${address}:${digest}`;
   };
   const signedInAccountKey = (userId: string) => `account:${userId}`;
   const reserveAccount = (userId: string): LoginReservation => {
@@ -192,10 +192,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       claimLegacyData(state as unknown as MigratableState, id);
       state.schemaVersion = 3;
     });
-    res.setHeader("set-cookie", [
-      sessionCookie(createSession(secret, id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000), true, ctx.isSecure(req)),
-      deviceCookie({ id, passwordHash }, ctx.isSecure(req)),
-    ]);
+    res.setHeader("set-cookie", sessionCookie(createSession(secret, id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000), true, ctx.isSecure(req)));
     log("INFO", "Account created on first run", { username, language: chosen });
     res.status(201).json({ username, role: "admin", language: chosen });
   }));
@@ -204,13 +201,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const password = String(req.body.password ?? "");
     const remember = Boolean(req.body.remember);
     const from = req.ip ?? "unknown";
-    const accountKey = signInAccountKey(username);
+    const accountKey = signInAccountKey(username, from);
     const stored = findUser(ctx.store.users(), username);
-    // The account name's lock stops guesses spread over many addresses, and anybody can put it
-    // on by guessing wrong. A browser that signed in to this account before is not held by it,
-    // so the owner is never locked out of their own devices; its address's lock still holds.
-    const known = Boolean(stored && !stored.disabled && knownDevice(req.headers.cookie, stored));
-    const attempt = logins.reserve([accountKey, sourceKey(from)], known ? [sourceKey(from)] : undefined);
+    const attempt = logins.reserve([accountKey, sourceKey(from)]);
     if (!attempt.admitted) {
       log("WARN", "Sign-in refused after repeated failures", {
         username, from, waitSeconds: Math.ceil(attempt.retryAfterMs / 1000),
@@ -247,10 +240,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       });
     }
     const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
-    res.setHeader("set-cookie", [
-      sessionCookie(createSession(signIn.secret, signIn.id, expiresAt, undefined, remember), remember, ctx.isSecure(req)),
-      deviceCookie(signIn, ctx.isSecure(req)),
-    ]);
+    res.setHeader("set-cookie", sessionCookie(createSession(signIn.secret, signIn.id, expiresAt, undefined, remember), remember, ctx.isSecure(req)));
     // The column answers "who still uses this account" for an administrator, so it records
     // the sign-in and not every request: writing the state file on each call would be a real
     // cost for a value nobody reads that way.
@@ -280,14 +270,15 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
     if (!claims) {
+      if (claims === null) logins.release(sourceAttempt);
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     const account = findUserById(ctx.store.users(), claims.userId);
     if (!account || account.disabled || !account.twoFactor || secretTag(account.secret) !== claims.secretTag) {
+      logins.release(sourceAttempt);
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
-    const accountAttempt = logins.reserve([signInAccountKey(account.username)],
-      knownDevice(req.headers.cookie, account) ? [] : undefined);
+    const accountAttempt = logins.reserve([signInAccountKey(account.username, from)]);
     if (!accountAttempt.admitted) {
       logins.release(sourceAttempt);
       log("WARN", "Sign-in refused after repeated failures", {
@@ -306,36 +297,41 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
 
     let signedIn!: UserRecord;
-    await ctx.store.update((state) => {
-      if (!challenges.take(claims.id)) {
-        throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+    try {
+      await ctx.store.update((state) => {
+        if (!challenges.take(claims.id)) {
+          throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+        }
+        const live = findUserById(state.users ?? [], claims.userId);
+        if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
+          throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+        }
+        let factor = live.twoFactor;
+        if (matched.step !== undefined) {
+          if (matched.step <= factor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+          factor = { ...factor, lastStep: matched.step };
+        } else if (typeof body.recoveryCode === "string") {
+          const liveIndex = matchRecoveryCode(factor.recovery, body.recoveryCode);
+          if (liveIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
+          factor = { ...factor, recovery: factor.recovery.filter((_hash, index) => index !== liveIndex) };
+        } else {
+          throw new AppError("The code is wrong.", "err.badCode", 401);
+        }
+        signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
+        withUser(state, live.id, () => signedIn);
+      });
+    } catch (error) {
+      if (messageKeyOf(error) !== "err.badCode") {
+        logins.release(sourceAttempt);
+        logins.release(accountAttempt);
       }
-      const live = findUserById(state.users ?? [], claims.userId);
-      if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
-        throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
-      }
-      let factor = live.twoFactor;
-      if (matched.step !== undefined) {
-        if (matched.step <= factor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
-        factor = { ...factor, lastStep: matched.step };
-      } else if (typeof body.recoveryCode === "string") {
-        const liveIndex = matchRecoveryCode(factor.recovery, body.recoveryCode);
-        if (liveIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
-        factor = { ...factor, recovery: factor.recovery.filter((_hash, index) => index !== liveIndex) };
-      } else {
-        throw new AppError("The code is wrong.", "err.badCode", 401);
-      }
-      signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
-      withUser(state, live.id, () => signedIn);
-    });
+      throw error;
+    }
     logins.succeed(accountAttempt);
     logins.release(sourceAttempt);
     profileAttempts.succeed(signedIn.id);
     const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
-    res.setHeader("set-cookie", [
-      sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember), claims.remember, ctx.isSecure(req)),
-      deviceCookie(signedIn, ctx.isSecure(req)),
-    ]);
+    res.setHeader("set-cookie", sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember), claims.remember, ctx.isSecure(req)));
     const recoveryCodesLeft = matched.step === undefined ? signedIn.twoFactor?.recovery.length : undefined;
     log("INFO", "Sign-in", { username: signedIn.username, remember: claims.remember, secondFactor: matched.step === undefined ? "recovery" : "totp" });
     if (recoveryCodesLeft !== undefined) {
