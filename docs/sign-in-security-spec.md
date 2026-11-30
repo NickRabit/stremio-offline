@@ -174,8 +174,8 @@ Extend `server/src/notifications` with administrator-only kinds for an automatic
 burst (10 verified failures from one source in ten minutes), and a completed administrator
 sign-in from a newly seen address. Reuse the existing preferences, destination setup, ntfy
 delivery, localized rendering and send-time access checks. Stage eligible events with
-NotificationStore.stage in the same SQLite batch as the security transition. Use the ban's stable event
-ID, an opaque transition identifier, in the dedupe key. Extend both recipient selection and the
+`NotificationStore.stage` in the same SQLite batch as the security transition. Use the
+triggering security event's stable, opaque ID in the dedupe key. Extend both recipient selection and the
 administrator-only kind set. Existing saved preferences need explicit defaults for the new
 keys. Enable the three kinds by default for eligible administrators with a configured
 destination. An administrator can disable each independently.
@@ -242,6 +242,11 @@ Delivery must run outside the authentication request.
      exactly one audit record. Commit another with two eligible administrators and verify
      one audit record and two notification event rows that share its event ID. Replay each
      transition and verify that neither count grows.
+   - Burst before a ban: start with empty counters and one eligible administrator with an
+     active ntfy destination. Record ten verified failures from one public address within
+     ten minutes. Verify one burst notification event and no ban. Replay the burst with
+     the same event ID, then run delivery after the fold delay with quiet hours off.
+     Verify one notification event and one delivered burst message in total.
    - Folding: with one eligible administrator, one ntfy destination and quiet hours active,
      commit two automatic bans on different sources. Verify two audit records, two
      notification event rows and no message during quiet hours, then exactly one message after quiet hours end that reports
