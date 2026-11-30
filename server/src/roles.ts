@@ -30,6 +30,8 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/auth\/two-factor\/enable$/ },
   { method: "POST", pattern: /^\/auth\/two-factor\/recovery-codes$/ },
   { method: "DELETE", pattern: /^\/auth\/two-factor$/ },
+  { method: "GET", pattern: /^\/auth\/desktop-recovery-key$/ },
+  { method: "POST", pattern: /^\/auth\/desktop-recovery-key$/ },
   // Their own picture, and the pictures of the profiles they may switch to (the handler decides).
   { method: "PATCH", pattern: /^\/auth\/avatar$/ },
   { method: "PUT", pattern: /^\/auth\/avatar\/image$/ },

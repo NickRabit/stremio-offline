@@ -17,8 +17,9 @@ import { profileAttempts } from "../profile-attempts.js";
 import { Revocations, type ActiveTransfer, type RevocationQueue } from "../revocation.js";
 import { roleMiddleware } from "../roles.js";
 import { defaultInstanceSettings, Store, type State } from "../store.js";
+import { hashRecoveryCode, totpAt, totpCounter } from "../totp.js";
 import type { AddonRecord } from "../types.js";
-import { emptyUserData, findUser, findUserById, newUserPermissions, PASSWORD_MIN, USERNAME_MIN, type UserData, type UserRecord } from "../users.js";
+import { emptyUserData, findUser, findUserById, newUserPermissions, PASSWORD_MIN, publicUser, USERNAME_MIN, type UserData, type UserRecord } from "../users.js";
 import { registerAuthRoutes } from "./auth.js";
 import type { RouteContext } from "./context.js";
 import { registerUsersRoutes, type UsersDeps } from "./users.js";
@@ -1105,4 +1106,154 @@ test("an ordinary account can be created and can sign in", async (t) => {
   const refused = await api(harness.base, "/api/users", { cookie });
   assert.equal(refused.status, 403);
   assert.equal(await keyOf(refused), "err.notAllowed");
+});
+
+const withDesktopRecovery = (t: import("node:test").TestContext, enabled = true) => {
+  const previous = process.env.DESKTOP_LOCAL_BACKEND;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DESKTOP_LOCAL_BACKEND;
+    else process.env.DESKTOP_LOCAL_BACKEND = previous;
+  });
+  if (enabled) process.env.DESKTOP_LOCAL_BACKEND = "1";
+  else delete process.env.DESKTOP_LOCAL_BACKEND;
+};
+
+test("desktop recovery status is available only on the local desktop backend", async (t) => {
+  withDesktopRecovery(t, false);
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/auth/desktop-recovery-key", { user: BOB });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { available: false, enabled: false });
+});
+
+test("an adult creates and replaces a single recovery key without exposing its digest", async (t) => {
+  withDesktopRecovery(t);
+  const passwordHash = await hashPassword("current-secret");
+  const harness = await mount({ users: [admin, { ...bob, passwordHash }] });
+  t.after(harness.close);
+
+  const status = await api(harness.base, "/api/auth/desktop-recovery-key", { user: BOB });
+  assert.deepEqual(await status.json(), { available: true, enabled: false });
+  const firstResponse = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret" },
+  });
+  assert.equal(firstResponse.status, 200);
+  const first = await firstResponse.json() as { key: string; createdAt: string };
+  assert.match(first.key, /^(?:[0-9ABCDEFGHJKMNPQRSTVWXYZ]{4}-){7}[0-9ABCDEFGHJKMNPQRSTVWXYZ]{4}$/);
+  const stored = findUserById(harness.store.users(), BOB)!;
+  assert.equal(stored.desktopRecoveryKey?.digest.length, 64);
+  assert.equal(JSON.stringify(stored).includes(first.key), false);
+  assert.equal(JSON.stringify(publicUser(stored)).includes(stored.desktopRecoveryKey!.digest), false);
+
+  const secondResponse = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret" },
+  });
+  const second = await secondResponse.json() as { key: string };
+  assert.notEqual(second.key, first.key);
+  assert.notEqual(findUserById(harness.store.users(), BOB)?.desktopRecoveryKey?.digest, stored.desktopRecoveryKey?.digest);
+
+  const reset = await api(harness.base, `/api/users/${BOB}/password`, {
+    method: "PATCH", body: { password: "administrator-reset" },
+  });
+  assert.equal(reset.status, 200);
+  assert.equal(findUserById(harness.store.users(), BOB)?.desktopRecoveryKey, undefined);
+});
+
+test("recovery key creation checks a live factor and consumes a recovery code in the write", async (t) => {
+  withDesktopRecovery(t);
+  const passwordHash = await hashPassword("current-secret");
+  const factorSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  const recoveryCode = "ABCDE-FGHJK";
+  const harness = await mount({
+    users: [admin, {
+      ...bob,
+      passwordHash,
+      twoFactor: {
+        secret: factorSecret,
+        enabledAt: "2026-01-01T00:00:00.000Z",
+        lastStep: totpCounter(Date.now()) - 2,
+        recovery: [hashRecoveryCode(recoveryCode)],
+      },
+    }],
+  });
+  t.after(harness.close);
+
+  const missing = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret" },
+  });
+  assert.equal(missing.status, 400);
+  assert.equal(await keyOf(missing), "err.codeRequired");
+
+  const issued = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret", recoveryCode },
+  });
+  assert.equal(issued.status, 200);
+  assert.deepEqual(findUserById(harness.store.users(), BOB)?.twoFactor?.recovery, []);
+
+  const code = totpAt(factorSecret, totpCounter(Date.now()));
+  const withCode = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret", code },
+  });
+  assert.equal(withCode.status, 200);
+  const replay = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret", code },
+  });
+  assert.equal(replay.status, 400);
+  assert.equal(await keyOf(replay), "err.badCode");
+});
+
+test("a recovery key resets once, rejects a missing or wrong key, and cannot be replayed", async (t) => {
+  withDesktopRecovery(t);
+  const passwordHash = await hashPassword("current-secret");
+  const harness = await mount({ users: [admin, { ...bob, passwordHash }] });
+  t.after(harness.close);
+
+  const issued = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "current-secret" },
+  });
+  const { key } = await issued.json() as { key: string };
+  const before = JSON.stringify(findUserById(harness.store.users(), BOB));
+  await assert.rejects(
+    harness.store.resetPasswordFromEnv("bob", "missing-key-password", { force: true, requireRecoveryKey: true }),
+    (error: unknown) => (error as { messageKey?: string }).messageKey === "err.desktopRecoveryInvalidKey",
+  );
+  assert.equal(JSON.stringify(findUserById(harness.store.users(), BOB)), before);
+  await assert.rejects(
+    harness.store.resetPasswordFromEnv("bob", "wrong-key-password", {
+      force: true, requireRecoveryKey: true, recoveryKey: "0000-0000-0000-0000-0000-0000-0000-0000",
+    }),
+    (error: unknown) => (error as { messageKey?: string }).messageKey === "err.desktopRecoveryInvalidKey",
+  );
+  assert.equal(JSON.stringify(findUserById(harness.store.users(), BOB)), before);
+
+  const reset = await harness.store.resetPasswordFromEnv("bob", "new-password", {
+    force: true, requireRecoveryKey: true, recoveryKey: key,
+  });
+  assert.equal(reset.outcome, "reset");
+  const changed = findUserById(harness.store.users(), BOB)!;
+  assert.equal(changed.desktopRecoveryKey, undefined);
+  assert.equal(await verifyPassword("new-password", changed.passwordHash), true);
+  const afterReset = JSON.stringify(changed);
+  await assert.rejects(
+    harness.store.resetPasswordFromEnv("bob", "replayed-password", {
+      force: true, requireRecoveryKey: true, recoveryKey: key,
+    }),
+    (error: unknown) => (error as { messageKey?: string }).messageKey === "err.desktopRecoveryInvalidKey",
+  );
+  assert.equal(JSON.stringify(findUserById(harness.store.users(), BOB)), afterReset);
+});
+
+test("a child cannot provision a desktop recovery key", async (t) => {
+  withDesktopRecovery(t);
+  const harness = await mount({ users: [admin, { ...bob, child: true }] });
+  t.after(harness.close);
+
+  const status = await api(harness.base, "/api/auth/desktop-recovery-key", { user: BOB });
+  assert.equal(status.status, 403);
+  const issue = await api(harness.base, "/api/auth/desktop-recovery-key", {
+    method: "POST", user: BOB, body: { currentPassword: "anything" },
+  });
+  assert.equal(issue.status, 403);
 });

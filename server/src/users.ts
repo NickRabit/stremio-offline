@@ -21,6 +21,11 @@ export interface TwoFactorRecord {
   recovery: string[];
 }
 
+export interface DesktopRecoveryKeyRecord {
+  digest: string;
+  createdAt: string;
+}
+
 export interface UserRecord {
   /** `usr_` + 8 lowercase hex. Never derived from the name, never reused. */
   id: string;
@@ -52,6 +57,8 @@ export interface UserRecord {
   unlock?: UnlockMethod;
   pinHash?: string;
   twoFactor?: TwoFactorRecord;
+  /** A single-use password-recovery key. Only its digest is stored. */
+  desktopRecoveryKey?: DesktopRecoveryKeyRecord;
 }
 
 /** The choices the follow wizard remembers for one account, so its next run opens where

@@ -122,6 +122,7 @@ let signIn: { ticket: number; target: Target; profile: ServerProfile; server: Se
 let localBackend: LocalBackend | null = null;
 let localConnection: LocalBackendConnection | null = null;
 let pendingRecovery: ((result: AccountRecoveryResult) => void) | null = null;
+let recoveryPending = false;
 /** The last streaming report from the running backend. */
 let localStreaming = false;
 /** The last downloading report from the running backend. */
@@ -1612,57 +1613,72 @@ const registerHandlers = () => {
   });
 
   ipcMain.handle("shell:recoverAccount", async (event, input: unknown): Promise<{
-    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "unavailable";
+    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "unavailable";
     username?: string | null;
   }> => {
     assertShellSender(event);
-    const record = typeof input === "object" && input !== null && !Array.isArray(input) ? input as Record<string, unknown> : {};
-    const username = typeof record.username === "string" ? record.username.trim() : "";
-    const password = record.password;
-    const answer = (outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "unavailable", result?: AccountRecoveryResult) => {
-      console.warn(`local backend: account recovery ${outcome}`);
-      return result ? { outcome, username: result.username } : { outcome };
-    };
-    if (username.length === 0 || username.length > 200 || typeof password !== "string" || password.length < 6 || password.length > 1024) {
-      return answer("invalid");
-    }
-    const backend = localBackend;
-    if (backend === null || !localInUse()) return answer("unavailable");
-
-    backend.setOneShotEnv({
-      ADMIN_USERNAME: username,
-      ADMIN_PASSWORD_RESET: password,
-      DESKTOP_ACCOUNT_RECOVERY: "1",
-    });
-    let resolveRecovery!: (result: AccountRecoveryResult) => void;
-    const recovery = new Promise<AccountRecoveryResult>((resolve) => { resolveRecovery = resolve; });
-    pendingRecovery = resolveRecovery;
-    const wasRunning = localConnection !== null;
-    const wasShowingLocal = shell !== null && shellState.screen.kind === "connected"
-      && shellState.connection?.target.kind === "local";
-    let restarted = await restartLocal().catch(() => ({ ok: false }));
-    if (restarted.ok && !wasRunning && !wasShowingLocal) {
-      const started = await queue.run(() => startLocalInBackground(backend));
-      restarted = { ok: started };
-    }
-    // A start that yielded to another request never launched, and must not leave the reset
-    // waiting for the next ordinary start.
-    backend.clearOneShotEnv();
-    if (!restarted.ok) {
-      pendingRecovery = null;
-      return answer("recovery-failed", { outcome: "recovery-failed", username: null });
-    }
-
-    let timeout: NodeJS.Timeout | null = null;
-    const deadline = new Promise<AccountRecoveryResult>((resolve) => {
-      timeout = setTimeout(() => resolve({ outcome: "recovery-failed", username: null }), START_LIMIT_MS);
-    });
+    if (childLocked() || recoveryPending) return { outcome: "unavailable" };
+    recoveryPending = true;
     try {
-      const result = await Promise.race([recovery, deadline]);
-      return answer(result.outcome, result);
+      const record = typeof input === "object" && input !== null && !Array.isArray(input) ? input as Record<string, unknown> : {};
+      const username = typeof record.username === "string" ? record.username.trim() : "";
+      const password = record.password;
+      const recoveryKey = typeof record.recoveryKey === "string" ? record.recoveryKey.trim() : "";
+      const answer = (outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "unavailable", result?: AccountRecoveryResult) => {
+        console.warn(`local backend: account recovery ${outcome}`);
+        return result ? { outcome, username: result.username } : { outcome };
+      };
+      const key = recoveryKey.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+      if (username.length === 0 || username.length > 200 || typeof password !== "string" || password.length < 6 || password.length > 1024
+        || !/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{32}$/.test(key)) {
+        return answer("invalid");
+      }
+      const backend = localBackend;
+      if (backend === null || !localInUse()) return answer("unavailable");
+
+      const checked = await backend.checkAccountRecovery(username, recoveryKey);
+      if (checked === "unknown-account") return answer("unknown-account");
+      if (checked === "recovery-failed") return answer("invalid-key");
+      if (childLocked()) return answer("unavailable");
+
+      backend.setOneShotEnv({
+        ADMIN_USERNAME: username,
+        ADMIN_PASSWORD_RESET: password,
+        DESKTOP_ACCOUNT_RECOVERY: "1",
+        DESKTOP_RECOVERY_KEY: recoveryKey,
+      });
+      let resolveRecovery!: (result: AccountRecoveryResult) => void;
+      const recovery = new Promise<AccountRecoveryResult>((resolve) => { resolveRecovery = resolve; });
+      pendingRecovery = resolveRecovery;
+      const wasRunning = localConnection !== null;
+      const wasShowingLocal = shell !== null && shellState.screen.kind === "connected"
+        && shellState.connection?.target.kind === "local";
+      let restarted = await restartLocal().catch(() => ({ ok: false }));
+      if (restarted.ok && !wasRunning && !wasShowingLocal) {
+        const started = await queue.run(() => startLocalInBackground(backend));
+        restarted = { ok: started };
+      }
+      // A start that yielded to another request never launched, and must not leave the reset
+      // waiting for the next ordinary start.
+      backend.clearOneShotEnv();
+      if (!restarted.ok) {
+        pendingRecovery = null;
+        return answer("recovery-failed", { outcome: "recovery-failed", username: null });
+      }
+
+      let timeout: NodeJS.Timeout | null = null;
+      const deadline = new Promise<AccountRecoveryResult>((resolve) => {
+        timeout = setTimeout(() => resolve({ outcome: "recovery-failed", username: null }), START_LIMIT_MS);
+      });
+      try {
+        const result = await Promise.race([recovery, deadline]);
+        return answer(result.outcome, result);
+      } finally {
+        if (timeout !== null) clearTimeout(timeout);
+        pendingRecovery = null;
+      }
     } finally {
-      if (timeout !== null) clearTimeout(timeout);
-      pendingRecovery = null;
+      recoveryPending = false;
     }
   });
 

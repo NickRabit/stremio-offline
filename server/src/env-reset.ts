@@ -2,20 +2,26 @@ import { AppError } from "./errors.js";
 import { type log } from "./logger.js";
 import type { UtilityParentPort } from "./server-start.js";
 import type { Store } from "./store.js";
+import { listenForDesktopRecoveryChecks } from "./desktop-recovery.js";
 
 export interface EnvResetDeps {
-  store: Pick<Store, "resetPasswordFromEnv">;
+  store: Pick<Store, "resetPasswordFromEnv" | "users">;
   env: NodeJS.ProcessEnv;
   log: typeof log;
   parentPort: UtilityParentPort | null;
 }
 
 export async function applyEnvPasswordReset({ store, env, log, parentPort }: EnvResetDeps): Promise<void> {
+  listenForDesktopRecoveryChecks(parentPort, store, env);
   const resetValue = env.ADMIN_PASSWORD_RESET;
   if (!resetValue) return;
   const force = env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND === "1";
   try {
-    const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, { force });
+    const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, {
+      force,
+      requireRecoveryKey: force,
+      ...(force ? { recoveryKey: env.DESKTOP_RECOVERY_KEY } : {}),
+    });
     if (force) {
       parentPort?.postMessage(result.outcome === "reset"
         ? { type: "account-recovery", outcome: "recovered", username: result.user.username }

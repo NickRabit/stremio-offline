@@ -686,6 +686,15 @@ export interface TwoFactorStatus {
   enabledAt?: string;
   recoveryCodesLeft?: number;
 }
+export interface DesktopRecoveryKeyStatus {
+  available: boolean;
+  enabled: boolean;
+  createdAt?: string;
+}
+export interface DesktopRecoveryKey {
+  key: string;
+  createdAt: string;
+}
 export interface TwoFactorSetup {
   secret: string;
   otpauthUri: string;

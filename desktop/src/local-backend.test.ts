@@ -20,6 +20,7 @@ import {
   localBackendEnv,
   localHostNames,
   readAccountRecoveryMessage,
+  readAccountRecoveryCheckMessage,
   readActivityMessage,
   readReadyMessage,
   readRememberedPort,
@@ -36,6 +37,7 @@ class FakeChild implements LocalBackendChild {
   pid: number | undefined = 4321;
   kills = 0;
   ignoreKill = false;
+  posted: unknown[] = [];
   private readonly listeners = new Map<string, Set<(...args: any[]) => void>>();
 
   on(event: string, listener: (...args: any[]) => void): this {
@@ -60,6 +62,10 @@ class FakeChild implements LocalBackendChild {
 
   emit(event: string, ...args: any[]): void {
     for (const listener of [...(this.listeners.get(event) ?? [])]) listener(...args);
+  }
+
+  postMessage(message: unknown): void {
+    this.posted.push(message);
   }
 
   kill(): boolean {
@@ -894,6 +900,19 @@ test("an account recovery report carries one of the three outcomes and an option
     { type: "activity", outcome: "recovered", username: "owner" },
   ];
   for (const message of rejected) assert.equal(readAccountRecoveryMessage(message), null, JSON.stringify(message));
+  assert.deepEqual(readAccountRecoveryCheckMessage({
+    type: "desktop-recovery-key-check-result",
+    requestId: "00000000-0000-4000-8000-000000000000",
+    outcome: "recovery-failed",
+  }), {
+    requestId: "00000000-0000-4000-8000-000000000000",
+    outcome: "recovery-failed",
+  });
+  assert.equal(readAccountRecoveryCheckMessage({
+    type: "desktop-recovery-key-check-result",
+    requestId: "bad",
+    outcome: "match",
+  }), null);
 });
 
 test("account recovery reports are forwarded before the child becomes ready", async (t) => {
@@ -908,6 +927,35 @@ test("account recovery reports are forwarded before the child becomes ready", as
   await started;
   assert.deepEqual(seen, [{ outcome: "recovered", username: "owner" }]);
   await harness.backend.stop();
+});
+
+test("a running backend checks a recovery key without consuming it", async (t) => {
+  const dir = await tempDir(t);
+  const harness = makeBackend(dir);
+  const started = start(harness);
+  const fork = await harness.nextChild();
+  fork.child.emit("message", READY);
+  await started;
+
+  const checking = harness.backend.checkAccountRecovery("owner", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
+  const request = fork.child.posted.at(-1) as Record<string, unknown>;
+  assert.equal(request.type, "desktop-recovery-key-check");
+  assert.equal(request.username, "owner");
+  assert.equal(request.key, "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
+  fork.child.emit("message", {
+    type: "desktop-recovery-key-check-result",
+    requestId: request.requestId,
+    outcome: "match",
+  });
+  assert.equal(await checking, "match");
+  await harness.backend.stop();
+});
+
+test("a recovery key check without a running backend does not restart anything", async (t) => {
+  const dir = await tempDir(t);
+  const harness = makeBackend(dir);
+  assert.equal(await harness.backend.checkAccountRecovery("owner", "key"), "unavailable");
+  assert.equal(harness.forks.length, 0);
 });
 
 test("a one-shot environment reaches one launch and no later one", async (t) => {

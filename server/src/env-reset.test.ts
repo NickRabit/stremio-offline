@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { applyEnvPasswordReset, type EnvResetDeps } from "./env-reset.js";
+import { desktopRecoveryDigest } from "./desktop-recovery.js";
 import { type log } from "./logger.js";
 import { defaultInstanceSettings, Store, type EnvResetOutcome } from "./store.js";
 import { emptyUserData, findUserById, newUserPermissions, twoFactorSetupRequired, type UserRecord } from "./users.js";
@@ -42,6 +43,7 @@ const collectParent = () => {
 const fakeStore = (result: EnvResetOutcome | Error) => {
   const calls: Array<Parameters<EnvResetDeps["store"]["resetPasswordFromEnv"]>> = [];
   const store: EnvResetDeps["store"] = {
+    users: () => [],
     async resetPasswordFromEnv(...args) {
       calls.push(args);
       if (result instanceof Error) throw result;
@@ -92,15 +94,16 @@ test("environment resets log each outcome with the required message", async () =
   ]);
 });
 
-test("forced recovery requires both desktop variables", async () => {
+test("forced recovery requires both desktop variables and carries the key", async () => {
   for (const env of [
-    { ADMIN_PASSWORD_RESET: "new-secret", ADMIN_USERNAME: "owner", DESKTOP_ACCOUNT_RECOVERY: "1" },
-    { ADMIN_PASSWORD_RESET: "new-secret", ADMIN_USERNAME: "owner", DESKTOP_LOCAL_BACKEND: "1" },
+    { ADMIN_PASSWORD_RESET: "new-secret", ADMIN_USERNAME: "owner", DESKTOP_ACCOUNT_RECOVERY: "1", DESKTOP_RECOVERY_KEY: "key-1" },
+    { ADMIN_PASSWORD_RESET: "new-secret", ADMIN_USERNAME: "owner", DESKTOP_LOCAL_BACKEND: "1", DESKTOP_RECOVERY_KEY: "key-1" },
     {
       ADMIN_PASSWORD_RESET: "new-secret",
       ADMIN_USERNAME: "owner",
       DESKTOP_ACCOUNT_RECOVERY: "1",
       DESKTOP_LOCAL_BACKEND: "1",
+      DESKTOP_RECOVERY_KEY: "key-1",
     },
   ]) {
     const fake = fakeStore({ outcome: "reset", user: USER, hadTwoFactor: false });
@@ -108,6 +111,8 @@ test("forced recovery requires both desktop variables", async () => {
     const parent = collectParent();
     await applyEnvPasswordReset({ store: fake.store, env, log: logger.logger, parentPort: parent.parentPort });
     assert.equal(fake.calls[0]?.[2]?.force, env.DESKTOP_LOCAL_BACKEND === "1" && env.DESKTOP_ACCOUNT_RECOVERY === "1");
+    assert.equal(fake.calls[0]?.[2]?.requireRecoveryKey, fake.calls[0]?.[2]?.force);
+    assert.equal(fake.calls[0]?.[2]?.recoveryKey, fake.calls[0]?.[2]?.force ? "key-1" : undefined);
     assert.equal(parent.messages.length, fake.calls[0]?.[2]?.force ? 1 : 0);
   }
 });
@@ -118,6 +123,7 @@ test("forced recovery posts one parent message for every store outcome", async (
     ADMIN_USERNAME: "owner",
     DESKTOP_ACCOUNT_RECOVERY: "1",
     DESKTOP_LOCAL_BACKEND: "1",
+    DESKTOP_RECOVERY_KEY: "key-1",
   };
   const cases: Array<{ result: EnvResetOutcome | Error; expected: unknown }> = [
     {
@@ -174,6 +180,10 @@ test("an operator reset leaves a required administrator on the setup gate", asyn
     const admin: UserRecord = {
       ...USER,
       mustChangePassword: true,
+      desktopRecoveryKey: {
+        digest: desktopRecoveryDigest("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
       twoFactor: {
         secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
         enabledAt: "2026-01-01T00:00:00.000Z",
@@ -201,6 +211,7 @@ test("an operator reset leaves a required administrator on the setup gate", asyn
 
     const recovered = findUserById(store.users(), admin.id)!;
     assert.equal(recovered.twoFactor, undefined);
+    assert.equal(recovered.desktopRecoveryKey, undefined);
     assert.equal(recovered.mustChangePassword, false);
     assert.equal(twoFactorSetupRequired(recovered, store.settings()), true);
   } finally {

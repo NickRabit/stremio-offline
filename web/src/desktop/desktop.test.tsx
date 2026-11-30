@@ -266,8 +266,9 @@ it("account recovery checks the repeated password and length before calling the 
   const bridge = makeBridge("settings", baseState({ chosen: { kind: "local" } }));
   await render(bridge);
   const section = host.querySelector<HTMLElement>("#recover")!;
-  const [username, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
+  const [username, recoveryKey, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
   await type(username!, "owner");
+  await type(recoveryKey!, "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
   await type(password!, "abcdef");
   await type(repeat!, "abcdeg");
   await click(button("Recover the account"));
@@ -281,16 +282,32 @@ it("account recovery checks the repeated password and length before calling the 
   expect(bridge.recoverAccount).not.toHaveBeenCalled();
 });
 
+it("account recovery requires the desktop recovery key", async () => {
+  const bridge = makeBridge("settings", baseState({ chosen: { kind: "local" } }));
+  await render(bridge);
+  const section = host.querySelector<HTMLElement>("#recover")!;
+  const [username, , password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
+  await type(username!, "owner");
+  await type(password!, "new-password");
+  await type(repeat!, "new-password");
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("That recovery key does not match this account.");
+  expect(bridge.recoverAccount).not.toHaveBeenCalled();
+});
+
 it("account recovery trims the account name and shows every outcome", async () => {
   const bridge = makeBridge("settings", baseState({ chosen: { kind: "local" } }));
   await render(bridge);
   const section = host.querySelector<HTMLElement>("#recover")!;
-  const [username, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
+  const [username, recoveryKey, password, repeat] = [...section.querySelectorAll<HTMLInputElement>("input")];
   await type(username!, "  owner  ");
+  await type(recoveryKey!, "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
   await type(password!, "new-password");
   await type(repeat!, "new-password");
   await click(button("Recover the account"));
-  expect(bridge.recoverAccount).toHaveBeenLastCalledWith({ username: "owner", password: "new-password" });
+  expect(bridge.recoverAccount).toHaveBeenLastCalledWith({
+    username: "owner", recoveryKey: "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789", password: "new-password",
+  });
   expect(host.textContent).toContain("The account owner has a new password");
   expect(username!.value).toBe("");
   expect(password!.value).toBe("");
@@ -298,6 +315,7 @@ it("account recovery trims the account name and shows every outcome", async () =
 
   bridge.recoverAccount.mockResolvedValueOnce({ outcome: "unknown-account" });
   await type(username!, "missing");
+  await type(recoveryKey!, "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
   await type(password!, "new-password");
   await type(repeat!, "new-password");
   await click(button("Recover the account"));
@@ -307,6 +325,10 @@ it("account recovery trims the account name and shows every outcome", async () =
   bridge.recoverAccount.mockResolvedValueOnce({ outcome: "recovery-failed" });
   await click(button("Recover the account"));
   expect(host.textContent).toContain("The account could not be recovered");
+
+  bridge.recoverAccount.mockResolvedValueOnce({ outcome: "invalid-key" });
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("That recovery key does not match this account");
 });
 
 it("account recovery is not offered while a remote server is the one in use", async () => {

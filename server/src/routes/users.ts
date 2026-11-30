@@ -13,6 +13,7 @@ import {
   type Role, type UnlockMethod, type UserPermissions, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
+import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 
 export interface UsersDeps extends RouteContext {
   /** Everything one account holds, and its unfinished queue work with the partial files
@@ -41,6 +42,8 @@ const sweepGrants = (state: State, id: string): void => {
 
 export function registerUsersRoutes(app: express.Application, deps: UsersDeps): void {
   const { store, currentUser, deleteUserAccess, permissionsChanged, stopUserSessions } = deps;
+
+  registerDesktopRecoveryKeyRoutes(app, deps);
 
   /** The administrator the request speaks for. The role gate has already refused everybody
    *  else, so a request that names nobody is a bug rather than a case. */
@@ -295,7 +298,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       // owing a change would lock the account out of everything, the switcher included.
       withUser(state, id, (user) => {
         checkNewPassword(password, user.role, true);
-        return { ...user, passwordHash, secret, mustChangePassword: !user.child, revoked: {} };
+        const { desktopRecoveryKey: _removed, ...rest } = user;
+        return { ...rest, passwordHash, secret, mustChangePassword: !user.child, revoked: {} };
       });
     });
     // The new secret stops the next request; the sweep reaches the film, the device ticket

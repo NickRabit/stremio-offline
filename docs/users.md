@@ -162,6 +162,26 @@ The secret behind the codes is stored in the data folder beside the password
 hash. It is never in the settings backup and never in the log. Restoring a
 settings backup leaves the administrator requirement as it was.
 
+### Desktop recovery key
+
+An adult account on the desktop app can prepare a separate recovery key in
+**Settings → Account → Desktop recovery key**. It is independent of two-factor
+sign-in: the account creates or replaces it with its current password, and when
+two-factor sign-in is on it also confirms a current authenticator code or uses
+one of its one-time two-factor recovery codes. The server shows the new key
+once and stores only its digest. The digest is never included in account data,
+the settings backup or a log.
+
+If the password and authenticator are both unavailable, **Recover an account…**
+in the desktop app's Server or tray menu asks for the account name, the new
+password and this recovery key. A valid key resets the password once, turns
+two-factor sign-in off, signs the account's devices out and is consumed. A
+missing, wrong or already-used key changes nothing and does not fall back to
+the operator reset. Replacing the key immediately invalidates the old one; an
+operator or administrator password reset also invalidates it. The desktop app
+checks a running local server before restarting it, then checks and consumes
+the key again inside the serialized reset.
+
 ### Signing a TV in with a code
 
 The Android TV app can request a short code instead of having a password typed
@@ -335,10 +355,12 @@ In order of preference:
    sets a new password, turns two-factor sign-in off and lifts a pending
    password change for that one account.
 4. **The desktop app:** **Recover an account…** in the **Server** menu or the
-   tray menu opens Settings with a section that asks for the account name and a
-   new password. The app restarts its own server once to apply it, and does
-   what `ADMIN_PASSWORD_RESET` does. It only acts on the app's own server, never
-   on a remote one.
+   tray menu opens Settings with a section that asks for the account name,
+   desktop recovery key and a new password. The key must first be prepared in
+   **Settings → Account** while signed in. The app restarts its own server to
+   apply a valid reset. It only acts on the app's own server, never on a remote
+   one. Installations with no recovery key prepared can still use the unattended
+   `ADMIN_PASSWORD_RESET` operator fallback described above.
 
 If administrators must use two-factor sign-in, a recovered administrator sets
 it up again right after signing in; that works in restricted mode too.

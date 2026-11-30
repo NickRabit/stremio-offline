@@ -27,6 +27,8 @@ const alwaysRefused = [
   ["PUT", "/api/follows/defaults"],
   ["PATCH", "/api/auth/password"],
   ["PATCH", "/api/auth/pin"],
+  ["GET", "/api/auth/desktop-recovery-key"],
+  ["POST", "/api/auth/desktop-recovery-key"],
   ["PUT", "/api/auth/avatar/image"],
   ["PUT", "/api/addons/order"],
   ["POST", "/api/auth/pair/inspect"],

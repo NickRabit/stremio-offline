@@ -86,11 +86,11 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
 export function registerAuthRoutes(app: express.Application, ctx: RouteContext): void {
   const logins = new LoginThrottle();
   const accountFailures = new LoginThrottle();
-  // Sign-in has a source-wide ceiling plus a normalized account/address record. Signed-in
+  // Sign-in has a source-wide ceiling plus a normalized account record. Signed-in
   // password and factor checks share one record per account id.
   const sourceKey = (address: string) => `source:${address}`;
-  const signInAccountKey = (username: string, address: string) => {
-    const digest = createHash("sha256").update(JSON.stringify([normalizeUsername(username), address])).digest("hex");
+  const signInAccountKey = (username: string) => {
+    const digest = createHash("sha256").update(normalizeUsername(username)).digest("hex");
     return `sign-in:${digest}`;
   };
   const signedInAccountKey = (userId: string) => `account:${userId}`;
@@ -186,7 +186,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const password = String(req.body.password ?? "");
     const remember = Boolean(req.body.remember);
     const from = req.ip ?? "unknown";
-    const accountKey = signInAccountKey(username, from);
+    const accountKey = signInAccountKey(username);
     const attempt = logins.reserve([accountKey, sourceKey(from)]);
     if (!attempt.admitted) {
       log("WARN", "Sign-in refused after repeated failures", {
@@ -261,7 +261,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     if (!account || account.disabled || !account.twoFactor || secretTag(account.secret) !== claims.secretTag) {
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
-    const accountAttempt = logins.reserve([signInAccountKey(account.username, from)]);
+    const accountAttempt = logins.reserve([signInAccountKey(account.username)]);
     if (!accountAttempt.admitted) {
       logins.release(sourceAttempt);
       log("WARN", "Sign-in refused after repeated failures", {

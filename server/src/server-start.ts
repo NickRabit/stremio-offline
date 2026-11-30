@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 /** A narrow view of `process.parentPort`, the channel Electron adds to a utility process. */
 export interface UtilityParentPort {
   postMessage(message: unknown): void;
+  on?(event: "message", listener: (message: unknown) => void): unknown;
 }
 
 /** What the helper needs from an express application, so a test can pass a bare listener. */
