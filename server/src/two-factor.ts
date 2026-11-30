@@ -101,7 +101,9 @@ export function spendFactor(
 
 export function normalizeTwoFactor(value: unknown): TwoFactorRecord | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "object" || Array.isArray(value)) return undefined;
+  // Anything else that is not a record is damage, not "off": keep the account
+  // asking for a code that nothing can match rather than letting the password alone in.
+  if (typeof value !== "object" || Array.isArray(value)) return { enabledAt: "", apps: [], recovery: [] };
   const record = value as Partial<TwoFactorRecord> & {
     secret?: unknown;
     lastStep?: unknown;

@@ -122,6 +122,10 @@ test("legacy records normalize to the reserved migrated app without changing new
   const damaged = normalizeTwoFactor({ enabledAt: "2026-01-01T00:00:00.000Z", recovery: ["hash"] });
   assert.deepEqual(damaged, { enabledAt: "2026-01-01T00:00:00.000Z", apps: [], recovery: ["hash"] },
     "a damaged record stays on, so the password alone never signs in");
+  for (const value of ["corrupt", 1, true, []]) {
+    assert.deepEqual(normalizeTwoFactor(value), { enabledAt: "", apps: [], recovery: [] },
+      `a non-object record ${JSON.stringify(value)} stays on`);
+  }
 });
 
 test("newAppId avoids the reserved and in-use identifiers", () => {
