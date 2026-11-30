@@ -157,9 +157,11 @@ export interface ShellBridge {
   /** Restarts the local backend with the stored settings (and reconnects the main window if it
    *  showed it). The page asks for confirmation first when `local.busy`. */
   restartLocal(): Promise<{ ok: boolean }>;
-  recoverAccount(input: { username: string; password: string }): Promise<{
-    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "unavailable";
+  recoverAccount(input: { username: string; password: string; recoveryKey: string }): Promise<{
+    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "weak-password" | "unavailable";
     username?: string | null;
+    /** For "weak-password": the catalogue key of the password rule it broke. */
+    reason?: string;
   }>;
   /** Stores the language choice (null = follow the system); menus and pages switch at once. */
   setLocale(locale: ShellLocale | null): Promise<void>;

@@ -1,20 +1,27 @@
+import { AppError } from "./errors.js";
 import { type log } from "./logger.js";
 import type { UtilityParentPort } from "./server-start.js";
 import type { Store } from "./store.js";
+import { listenForDesktopRecoveryChecks } from "./desktop-recovery.js";
 
 export interface EnvResetDeps {
-  store: Pick<Store, "resetPasswordFromEnv">;
+  store: Pick<Store, "resetPasswordFromEnv" | "users">;
   env: NodeJS.ProcessEnv;
   log: typeof log;
   parentPort: UtilityParentPort | null;
 }
 
 export async function applyEnvPasswordReset({ store, env, log, parentPort }: EnvResetDeps): Promise<void> {
+  listenForDesktopRecoveryChecks(parentPort, store, env);
   const resetValue = env.ADMIN_PASSWORD_RESET;
   if (!resetValue) return;
   const force = env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND === "1";
+  if (env.DESKTOP_ACCOUNT_RECOVERY === "1" && !force) return;
   try {
-    const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, { force });
+    const result = await store.resetPasswordFromEnv(env.ADMIN_USERNAME, resetValue, {
+      force,
+      ...(force ? { recoveryKey: env.DESKTOP_RECOVERY_KEY } : {}),
+    });
     if (force) {
       parentPort?.postMessage(result.outcome === "reset"
         ? { type: "account-recovery", outcome: "recovered", username: result.user.username }
@@ -35,6 +42,14 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort }: Env
       });
     }
   } catch (error) {
+    if (!force && error instanceof AppError && error.messageKey.startsWith("auth.")) {
+      // Nothing changed, and the operator is locked out until they act: say so as an error,
+      // naming the account and the rule, rather than as a warning nobody reads.
+      log("ERROR", "ADMIN_PASSWORD_RESET was refused; choose a password that meets the rule and restart", {
+        username: env.ADMIN_USERNAME, reason: error.message, rule: error.messageKey,
+      });
+      return;
+    }
     if (!force) throw error;
     log("ERROR", "Account recovery failed", { username: env.ADMIN_USERNAME, error });
     parentPort?.postMessage({ type: "account-recovery", outcome: "recovery-failed" });

@@ -15,6 +15,11 @@ const isCurrent = (state: ShellState, target: Target) => {
   return current.kind === target.kind && (current.kind === "local" || (target.kind === "profile" && current.id === target.id));
 };
 
+/** The password rules the server can name when it refuses a recovery password. */
+const PASSWORD_RULES = ["auth.adminPasswordLength", "auth.passwordCommon", "auth.passwordTooShort"] as const;
+const passwordRule = (reason: string | undefined): (typeof PASSWORD_RULES)[number] | "desktop.recoverFailed" =>
+  PASSWORD_RULES.find((rule) => rule === reason) ?? "desktop.recoverFailed";
+
 export function SettingsWindow({ bridge, state }: { bridge: ShellBridge; state: ShellState }) {
   return <div className="shell-settings">
     {/* Windows draws the window's own frame and title; macOS leaves the bar to the page. */}
@@ -250,6 +255,7 @@ function ResetSection({ bridge, state }: { bridge: ShellBridge; state: ShellStat
 
 function RecoverSection({ bridge }: { bridge: ShellBridge }) {
   const [username, setUsername] = useState("");
+  const [recoveryKey, setRecoveryKey] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
@@ -263,17 +269,27 @@ function RecoverSection({ bridge }: { bridge: ShellBridge }) {
       setNotice({ ok: false, text: t("auth.passwordTooShort") });
       return;
     }
+    const key = recoveryKey.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+    if (!/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{32}$/.test(key)) {
+      setNotice({ ok: false, text: t("desktop.recoverKeyInvalid") });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
-      const result = await bridge.recoverAccount({ username: username.trim(), password });
+      const result = await bridge.recoverAccount({ username: username.trim(), password, recoveryKey });
       if (result.outcome === "recovered") {
         setNotice({ ok: true, text: t("desktop.recoverDone", { name: result.username ?? username.trim() }) });
         setUsername("");
+        setRecoveryKey("");
         setPassword("");
         setRepeat("");
       } else if (result.outcome === "unknown-account") {
         setNotice({ ok: false, text: t("desktop.recoverUnknown") });
+      } else if (result.outcome === "invalid-key") {
+        setNotice({ ok: false, text: t("desktop.recoverKeyInvalid") });
+      } else if (result.outcome === "weak-password") {
+        setNotice({ ok: false, text: t(passwordRule(result.reason)) });
       } else {
         setNotice({ ok: false, text: t("desktop.recoverFailed") });
       }
@@ -286,6 +302,9 @@ function RecoverSection({ bridge }: { bridge: ShellBridge }) {
     <form className="shell-form" onSubmit={(event) => { event.preventDefault(); void recover(); }}>
       <label><span>{t("desktop.recoverUsername")}</span>
         <input value={username} maxLength={200} autoComplete="off" onChange={(event) => setUsername(event.target.value)}/></label>
+      <label><span>{t("desktop.recoverKey")}</span>
+        <input value={recoveryKey} maxLength={256} autoComplete="off" spellCheck={false} onChange={(event) => setRecoveryKey(event.target.value)}/></label>
+      <p className="shell-step-text">{t("desktop.recoverKeyHint")}</p>
       <label><span>{t("desktop.recoverPassword")}</span>
         <input value={password} type="password" maxLength={1024} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)}/></label>
       <label><span>{t("desktop.recoverRepeat")}</span>

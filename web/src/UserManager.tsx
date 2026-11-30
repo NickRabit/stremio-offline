@@ -481,7 +481,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
             <button type="button" className={creating ? "primary" : undefined} disabled={busy || !canApply()}
               onClick={applyPassword}>{t(creating ? "auth.createAccount" : "users.password")}</button>
           </div>
-          <p className="identify-hint">{t(creating ? "users.newAccountHint" : "users.passwordHint")}</p>
+          <p className="identify-hint">{t(creating ? "users.newAccountHint" : "users.passwordHint")} {currentRole === "admin" && t("auth.adminPasswordLength")}</p>
           {account && <section className="profile-block">
             <h3><Users/> {t("users.profileSwitching")}</h3>
             {switchFor(t("users.inSwitcher"), t("users.inSwitcherHint"), account.switcher, false,

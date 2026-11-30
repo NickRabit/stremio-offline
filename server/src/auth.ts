@@ -120,15 +120,35 @@ export function rotatedSessionCookie(secret: string, info: SessionInfo, secure: 
 
 export const clearedCookie = () => `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 
+interface LoginFailure {
+  count: number;
+  until: number;
+  at: number;
+}
+
+interface ReservedLoginFailure {
+  key: string;
+  entry: LoginFailure;
+  before: number;
+  after: number;
+}
+
+export interface LoginReservation {
+  admitted: true;
+  entries: ReservedLoginFailure[];
+}
+
+export type LoginAttempt = LoginReservation | { admitted: false; retryAfterMs: number };
+
 /**
- * Sign-in has no other cost to an attacker, so repeated failures have to buy time.
- * The pause doubles with every failure past the free attempts and is capped low
- * enough that a mistyped password never locks the household out -- behind a reverse
- * proxy every request arrives from the same address, so a long lock would hit the
- * legitimate user as hard as anyone else.
+ * Sign-in and account verification have no other cost to an attacker, so repeated
+ * failures buy time. Six failures start a one-second pause, each further failure doubles
+ * it up to one minute, records expire after fifteen quiet minutes, and at most 5,000 keys
+ * are retained. A reservation counts before the expensive check; a successful check can
+ * release only its own reservations without clearing failures recorded for other keys.
  */
 export class LoginThrottle {
-  private failures = new Map<string, { count: number; until: number; at: number }>();
+  private failures = new Map<string, LoginFailure>();
 
   constructor(private now = Date.now, private freeAttempts = 5, private lockMs = 1000,
     private maxLockMs = 60_000, private forgetMs = 15 * 60_000, private maxKeys = 5000) {}
@@ -138,23 +158,57 @@ export class LoginThrottle {
     while (this.failures.size > this.maxKeys) this.failures.delete(this.failures.keys().next().value!);
   }
 
-  /** Milliseconds the caller has to wait, or 0 when the attempt may proceed. */
-  retryAfterMs(key: string): number {
-    this.prune();
+  private waitFor(key: string): number {
     return Math.max(0, (this.failures.get(key)?.until ?? 0) - this.now());
   }
 
-  fail(key: string) {
+  /** Milliseconds the caller has to wait, or 0 when the attempt may proceed. */
+  retryAfterMs(key: string): number {
     this.prune();
+    return this.waitFor(key);
+  }
+
+  private count(key: string): ReservedLoginFailure {
     const entry = this.failures.get(key) ?? { count: 0, until: 0, at: this.now() };
+    const before = entry.until;
     entry.count += 1;
     entry.at = this.now();
     const over = entry.count - this.freeAttempts;
     entry.until = over > 0 ? this.now() + Math.min(this.maxLockMs, this.lockMs * 2 ** (over - 1)) : 0;
     this.failures.set(key, entry);
+    return { key, entry, before, after: entry.until };
   }
 
-  succeed(key: string) {
-    this.failures.delete(key);
+  /** Counts every key synchronously, or returns the wait without changing any count. */
+  reserve(keys: readonly string[]): LoginAttempt {
+    this.prune();
+    let retryAfterMs = 0;
+    for (const key of new Set(keys)) retryAfterMs = Math.max(retryAfterMs, this.waitFor(key));
+    if (retryAfterMs > 0) return { admitted: false, retryAfterMs };
+    return { admitted: true, entries: [...new Set(keys)].map((key) => this.count(key)) };
+  }
+
+  /** Gives back a reservation whose secret was right, leaving older failures in place. */
+  release(reservation: LoginReservation) {
+    for (const { key, entry, before, after } of reservation.entries) {
+      const current = this.failures.get(key);
+      if (current !== entry) continue;
+      current.count -= 1;
+      if (current.count <= 0) {
+        this.failures.delete(key);
+        continue;
+      }
+      if (current.until === after) current.until = before;
+    }
+  }
+
+  fail(key: string) {
+    this.prune();
+    this.count(key);
+  }
+
+  succeed(target: string | LoginReservation) {
+    const keys = typeof target === "string" ? [target] : target.entries.map(({ key }) => key);
+    for (const key of keys) this.failures.delete(key);
   }
 }

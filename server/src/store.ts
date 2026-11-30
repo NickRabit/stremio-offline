@@ -23,9 +23,11 @@ import {
   type SourceProfileTemplate,
   type TravelParameters,
 } from "./source-profiles.js";
-import { claimLegacyData, emptyUserData, type EnvReset, envResetApplied, envResetPending, findUser, type MigratableState, migrateUsers, newUserId, type UserData, type UserRecord } from "./users.js";
+import { checkNewPassword, claimLegacyData, emptyUserData, type EnvReset, envResetApplied, envResetPending, findUser, findUserById, type MigratableState, migrateUsers, newUserId, type UserData, type UserRecord } from "./users.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
 import type { DownloadWindow } from "./api-types.js";
+import { AppError } from "./errors.js";
+import { desktopRecoveryKeyMatches } from "./desktop-recovery.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -371,7 +373,7 @@ export class Store {
   async resetPasswordFromEnv(
     username: string | undefined,
     password: string,
-    options?: { force?: boolean },
+    options?: { force?: boolean; recoveryKey?: string },
   ): Promise<EnvResetOutcome> {
     const target = findUser(this.users(), username ?? "");
     if (!target) return { outcome: "unknown-account" };
@@ -379,10 +381,23 @@ export class Store {
       return { outcome: "already-applied", user: target };
     }
     const passwordHash = await hashPassword(password);
+    let outcome: EnvResetOutcome | undefined;
     await this.update((state) => {
+      const live = findUserById(state.users ?? [], target.id);
+      if (!live) {
+        outcome = { outcome: "unknown-account" };
+        return false;
+      }
+      if (options?.force) {
+        if (live.child || live.disabled || !options.recoveryKey || !desktopRecoveryKeyMatches(live.desktopRecoveryKey?.digest, options.recoveryKey)) {
+          throw new AppError("The recovery key is invalid.", "err.desktopRecoveryInvalidKey", 400);
+        }
+      }
+      outcome = { outcome: "reset", user: live, hadTwoFactor: Boolean(live.twoFactor) };
       state.users = (state.users ?? []).map((user) => {
         if (user.id !== target.id) return user;
-        const { twoFactor: _removed, ...rest } = user;
+        checkNewPassword(password, user.role);
+        const { twoFactor: _removed, desktopRecoveryKey: _recoveryKey, ...rest } = user;
         return {
           ...rest,
           ...(rest.unlock === "none" ? { unlock: "password" as const } : {}),
@@ -394,7 +409,7 @@ export class Store {
       });
       if (!options?.force) state.envReset = envResetApplied(target.id, passwordHash);
     });
-    return { outcome: "reset", user: target, hadTwoFactor: Boolean(target.twoFactor) };
+    return outcome ?? { outcome: "unknown-account" };
   }
 
   /** An install configured only with `ADMIN_USERNAME` / `ADMIN_PASSWORD` never created a

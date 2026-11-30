@@ -10,6 +10,10 @@ preferred languages, tile settings, favourites, watch history, resume
 positions and the sort, filter and layout of the library and download queue are
 kept apart from everybody else's, and its unfinished downloads belong to it.
 
+A new administrator password needs at least 12 characters. Other accounts need
+at least six. New passwords are checked for common choices. Existing passwords
+continue to work until changed.
+
 ## Roles
 
 | Role | What it may do |
@@ -110,11 +114,11 @@ An administrator who sets somebody's password marks it **must change**: the
 account is asked for a new one at its next sign-in, and its other devices are
 signed out. The administrator never has to know the new value.
 
-After five failed sign-ins from one address, further failures pause sign-in,
-doubling from a second up to a minute; a success clears the record and the count
-is forgotten after fifteen minutes. The cap stays low on purpose — behind a
-reverse proxy every request arrives from the same address, so a long lock would
-keep the household out as effectively as an attacker.
+After five failed sign-ins, further failures pause sign-in, doubling from a
+second up to a minute; the count is forgotten after fifteen minutes. Failures are
+counted per source address and per account name at that address. A pause at one
+address leaves other addresses free to sign in, including first-time browsers.
+Clients that the server sees at the same address share the source limit.
 
 ### Two-factor sign-in
 
@@ -141,8 +145,9 @@ the password they see only the setup and **Sign out** until they finish it.
 Elsewhere:
 
 - **Profile switching.** Entering an account that has the factor with its
-  password also asks for its code. Entering it with a PIN works as before. An
-  account with the factor is never opened with **Nothing**.
+  password also asks for its code. Entering it with a PIN works as before. On a shared
+  device, choose **Password** for a parent profile if entering it should require
+  the second factor. An account with the factor is never opened with **Nothing**.
 - **Android TV.** After the password the TV asks for the code from the app or
   a recovery code; **Sign in with phone** (below) works too. An administrator
   who still has to set up the factor is asked to do it in the web interface
@@ -155,6 +160,27 @@ Elsewhere:
 The secret behind the codes is stored in the data folder beside the password
 hash. It is never in the settings backup and never in the log. Restoring a
 settings backup leaves the administrator requirement as it was.
+
+### Desktop recovery key
+
+An adult account on the desktop app can prepare a separate recovery key in
+**Settings → Account → Desktop recovery key**. It is independent of two-factor
+sign-in: the account creates or replaces it with its current password, and when
+two-factor sign-in is on it also confirms a current authenticator code or uses
+one of its one-time two-factor recovery codes. The server shows the new key
+once and stores only its digest. The digest is never included in account data,
+the settings backup or a log.
+
+If the password and authenticator are both unavailable, **Recover an account…**
+in the desktop app's Server or tray menu asks for the account name, the new
+password and this recovery key. A valid key resets the password once, turns
+two-factor sign-in off, signs the account's devices out and is consumed. A
+missing, wrong or already-used key changes nothing and does not fall back to
+the operator reset. Replacing the key immediately invalidates the old one; an
+account password change, password reset, switch to a child profile or account
+disablement also invalidates it. The desktop app
+checks a running local server before restarting it, then checks and consumes
+the key again inside the serialized reset.
 
 ### Signing a TV in with a code
 
@@ -352,10 +378,12 @@ In order of preference:
    sets a new password, turns two-factor sign-in off and lifts a pending
    password change for that one account.
 4. **The desktop app:** **Recover an account…** in the **Server** menu or the
-   tray menu opens Settings with a section that asks for the account name and a
-   new password. The app restarts its own server once to apply it, and does
-   what `ADMIN_PASSWORD_RESET` does. It only acts on the app's own server, never
-   on a remote one.
+   tray menu opens Settings with a section that asks for the account name,
+   desktop recovery key and a new password. The key must first be prepared in
+   **Settings → Account** while signed in. The app restarts its own server to
+   apply a valid reset. It only acts on the app's own server, never on a remote
+   one. Installations with no recovery key prepared can still use the unattended
+   `ADMIN_PASSWORD_RESET` operator fallback described above.
 
 If administrators must use two-factor sign-in, a recovered administrator sets
 it up again right after signing in; that works in restricted mode too.

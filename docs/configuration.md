@@ -318,4 +318,13 @@ because the data directory is already mounted.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | *(unset)* | Seeds the first administrator on an install that has never had an account, so a container can come up ready to use. They are not a way to sign in afterwards: once the account exists, its own password is the only one accepted. Further accounts are made in **Settings → Users**; see [Accounts](users.md). |
-| `ADMIN_PASSWORD_RESET` | *(unset)* | Recovery for a forgotten password or a lost phone. With `ADMIN_USERNAME` naming the account, the next boot sets this as its password, turns its two-factor sign-in off, lifts a pending password change, signs its devices out and logs a warning naming it. A name that matches no account is logged as a warning; a value already applied is logged as such and does nothing. The value is recorded in the state, so the same one does nothing on later restarts and a variable left behind cannot silently reset the account on every container update. Clear it once you are back in: anyone who can read the configuration can read it. |
+| `ADMIN_PASSWORD_RESET` | *(unset)* | Recovery for a forgotten password or a lost phone. With `ADMIN_USERNAME` naming the account, the next boot sets this as its password, turns its two-factor sign-in off, lifts a pending password change, signs its devices out and logs a warning naming it. A name that matches no account is logged as a warning; a value already applied is logged as such and does nothing. The value is recorded in the state, so the same one does nothing on later restarts and a variable left behind cannot silently reset the account on every container update. Clear it once you are back in: anyone who can read the configuration can read it. The password follows the same rules as one chosen in the app: at least 12 characters for an administrator, and not a common one. A value that breaks them changes nothing and is logged as an error naming the rule. |
+
+This unattended operator reset remains available on desktop installations that
+have no recovery key prepared. It is separate from the manual recovery form in
+the desktop app's Settings window: that form requires the account's one-time
+desktop recovery key and never falls back to `ADMIN_PASSWORD_RESET` when the key
+is missing, invalid or already used. The key is created in the web interface
+under **Settings → Account** while signed in; its digest is stored in
+`state.json` and it is never included in a settings backup. An operator or
+administrator password reset invalidates an outstanding key.

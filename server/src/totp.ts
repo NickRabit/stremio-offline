@@ -167,7 +167,8 @@ export class SignInChallenges {
     return `${payload}.${signature}`;
   }
 
-  read(token: string): ChallengeClaims | undefined {
+  /** A signed but inactive challenge returns null. Malformed or unsigned input returns undefined. */
+  read(token: string): ChallengeClaims | null | undefined {
     this.prune();
     const parts = token.split(".");
     if (parts.length !== 2 || !parts[0] || !parts[1]) return undefined;
@@ -181,7 +182,7 @@ export class SignInChallenges {
         || typeof claims.expiresAt !== "number"
         || typeof claims.id !== "string") return undefined;
       const state = this.states.get(claims.id);
-      if (!state || state.failures >= this.maxFailures || state.claims.expiresAt <= this.now()) return undefined;
+      if (!state || state.failures >= this.maxFailures || state.claims.expiresAt <= this.now()) return null;
       return state.claims;
     } catch {
       return undefined;

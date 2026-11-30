@@ -1,3 +1,4 @@
+import { desktopRecoveryDigest, newDesktopRecoveryKey } from "./desktop-recovery.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -648,14 +649,15 @@ test("the operator's password reset reports all three outcomes and removes a fac
       } : user);
     });
 
-    const applied = await first.resetPasswordFromEnv("Ondra", "nove-heslo");
+    await assert.rejects(first.resetPasswordFromEnv("Ondra", "Password1234"), /less common/);
+    const applied = await first.resetPasswordFromEnv("Ondra", "nove-dlouhe-heslo");
     assert.equal(first.users()[0]!.unlock, "password", "a reset never leaves an account that opens with nothing");
     assert.equal(applied.outcome, "reset");
     if (applied.outcome !== "reset") return;
     assert.equal(applied.user.id, id, "the reset answers the account as it was before the change");
     assert.equal(applied.hadTwoFactor, true);
     const reset = first.users()[0]!;
-    assert.ok(await verifyPassword("nove-heslo", reset.passwordHash));
+    assert.ok(await verifyPassword("nove-dlouhe-heslo", reset.passwordHash));
     assert.equal(reset.twoFactor, undefined);
     assert.equal(reset.mustChangePassword, false);
     assert.deepEqual(reset.revoked, {});
@@ -665,20 +667,20 @@ test("the operator's password reset reports all three outcomes and removes a fac
     assert.notEqual(reset.passwordHash, hashBefore);
 
     const second = new Store(directory); await second.load();
-    const repeated = await second.resetPasswordFromEnv("Ondra", "nove-heslo");
+    const repeated = await second.resetPasswordFromEnv("Ondra", "nove-dlouhe-heslo");
     assert.equal(repeated.outcome, "already-applied");
     if (repeated.outcome === "already-applied") assert.equal(repeated.user.id, id);
     assert.equal(second.users()[0]!.passwordHash, first.users()[0]!.passwordHash);
     assert.equal(second.users()[0]!.secret, rotated);
 
     const third = new Store(directory); await third.load();
-    const changed = await third.resetPasswordFromEnv("Ondra", "jine-heslo");
+    const changed = await third.resetPasswordFromEnv("Ondra", "jine-dlouhe-heslo");
     assert.equal(changed.outcome, "reset");
     if (changed.outcome === "reset") {
       assert.equal(changed.user.id, id);
       assert.equal(changed.hadTwoFactor, false);
     }
-    assert.ok(await verifyPassword("jine-heslo", third.users()[0]!.passwordHash));
+    assert.ok(await verifyPassword("jine-dlouhe-heslo", third.users()[0]!.passwordHash));
 
     const fourth = new Store(directory); await fourth.load();
     assert.deepEqual(await fourth.resetPasswordFromEnv("nikdo", "dalsi-heslo"), { outcome: "unknown-account" });
@@ -687,7 +689,7 @@ test("the operator's password reset reports all three outcomes and removes a fac
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("a forced operator reset reuses the applied value without changing the ledger", async () => {
+test("a desktop recovery reuses the applied value without changing the ledger", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-"));
   try {
     const file = path.join(directory, "state.json");
@@ -697,12 +699,14 @@ test("a forced operator reset reuses the applied value without changing the ledg
     }));
     const first = new Store(directory); await first.load();
     const id = first.users()[0]!.id;
-    assert.equal((await first.resetPasswordFromEnv("Ondra", "old-reset")).outcome, "reset");
+    assert.equal((await first.resetPasswordFromEnv("Ondra", "previous-reset-password")).outcome, "reset");
     const ledger = JSON.stringify(first.envReset());
 
+    const recoveryKey = newDesktopRecoveryKey();
     await first.update((state) => {
       state.users = (state.users ?? []).map((user) => user.id === id ? {
         ...user,
+        desktopRecoveryKey: { digest: desktopRecoveryDigest(recoveryKey), createdAt: user.createdAt },
         mustChangePassword: true,
         twoFactor: {
           secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
@@ -713,7 +717,7 @@ test("a forced operator reset reuses the applied value without changing the ledg
       } : user);
     });
 
-    const forced = await first.resetPasswordFromEnv("Ondra", "old-reset", { force: true });
+    const forced = await first.resetPasswordFromEnv("Ondra", "previous-reset-password", { force: true, recoveryKey });
     assert.equal(forced.outcome, "reset");
     if (forced.outcome !== "reset") return;
     assert.equal(forced.hadTwoFactor, true);
@@ -722,7 +726,7 @@ test("a forced operator reset reuses the applied value without changing the ledg
     assert.equal(JSON.stringify(first.envReset()), ledger);
 
     const second = new Store(directory); await second.load();
-    assert.equal((await second.resetPasswordFromEnv("Ondra", "old-reset")).outcome, "already-applied");
+    assert.equal((await second.resetPasswordFromEnv("Ondra", "previous-reset-password")).outcome, "already-applied");
     assert.equal(JSON.stringify(second.envReset()), ledger);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

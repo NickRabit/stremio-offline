@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
 import { api, ApiError, describeError } from "./api";
-import type { Session, TwoFactorStatus } from "./types";
+import type { DesktopRecoveryKeyStatus, Session, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
@@ -11,6 +11,7 @@ import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import { TwoFactorDisableDialog, TwoFactorNewCodesDialog, TwoFactorSetup } from "./TwoFactorSetup";
+import { DesktopRecoveryKeyDialog } from "./DesktopRecoveryKeyDialog";
 import { useUnsavedDraft } from "./unsaved-drafts";
 
 const NOTICE_KEY = "two-factor-notice";
@@ -82,7 +83,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
     try {
       if (setup) {
         if (username.trim().length < 3) throw new Error(t("auth.usernameTooShort"));
-        if (password.length < 6) throw new Error(t("auth.passwordTooShort"));
+        if ([...password].length < 12) throw new Error(t("auth.adminPasswordLength"));
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
         onSession(await withSignInLock(() => api.setup(username.trim(), password, locale)));
       } else {
@@ -251,6 +252,8 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
   const [disableOpen, setDisableOpen] = useState(false);
   const [codesOpen, setCodesOpen] = useState(false);
   const showTwoFactor = !restricted && !session.child;
+  const [desktopRecovery, setDesktopRecovery] = useState<DesktopRecoveryKeyStatus | null>(null);
+  const [desktopRecoveryOpen, setDesktopRecoveryOpen] = useState(false);
 
   useEffect(() => {
     if (!showTwoFactor) return;
@@ -262,6 +265,18 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     });
     return () => { alive = false; };
   }, [showTwoFactor]);
+
+  useEffect(() => {
+    if (restricted || session.child) {
+      setDesktopRecovery(null);
+      return;
+    }
+    let alive = true;
+    api.desktopRecoveryKey().then((status) => { if (alive) setDesktopRecovery(status); }, (error) => {
+      if (alive) onError(error);
+    });
+    return () => { alive = false; };
+  }, [restricted, session.child]);
 
   const reloadAccount = async () => {
     setTwoFactorStatus(await api.twoFactor());
@@ -345,7 +360,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         <SettingControl title={t("auth.currentPassword")} text={t("auth.currentPasswordHint")}>
           <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required/>
         </SettingControl>
-        <SettingControl title={t("auth.newPassword")} text={t("auth.newPasswordHint")}>
+        <SettingControl title={t("auth.newPassword")} text={t(session.role === "admin" ? "auth.adminPasswordLength" : "auth.newPasswordHint")}>
           <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required/>
         </SettingControl>
         {session.twoFactor && <SettingControl title={t(recovery ? "auth.recoveryCode" : "auth.code")} text={t("auth.codeHint")}>
@@ -379,6 +394,15 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
         </div>
       </>}
     </section>}
+    {desktopRecovery?.available && <section className="panel settings-section desktop-recovery-settings">
+      <SettingsSectionHead icon={<KeyRound/>} title={t("desktopRecovery.title")} text={t("desktopRecovery.hint")}/>
+      <p>{t(desktopRecovery.enabled ? "desktopRecovery.enabled" : "desktopRecovery.missing")}</p>
+      <div className="setting-actions">
+        <button type="button" className="primary" onClick={() => setDesktopRecoveryOpen(true)}>
+          {t(desktopRecovery.enabled ? "desktopRecovery.replace" : "desktopRecovery.create")}
+        </button>
+      </div>
+    </section>}
     {setupOpen && <TwoFactorSetup session={session} onClose={() => setSetupOpen(false)} onFinished={() => {
       setSetupOpen(false);
       onNotify(t("twoFactor.turnedOn"));
@@ -393,6 +417,12 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
       setCodesOpen(false);
       void api.twoFactor().then(setTwoFactorStatus).catch(onError);
     }}/>}
+    {desktopRecoveryOpen && desktopRecovery && <DesktopRecoveryKeyDialog session={session} replacing={desktopRecovery.enabled}
+      onClose={() => setDesktopRecoveryOpen(false)}
+      onIssued={() => {
+        setDesktopRecovery({ available: true, enabled: true });
+        onNotify(t("desktopRecovery.issued"));
+      }}/>}
     {!restricted && <section className="panel settings-section avatar-settings">
       <SettingsSectionHead icon={<Avatar name={session.username} avatar={session.avatar} size={28}/>} title={t("avatar.title")}/>
       <div className="avatar-setting-row">

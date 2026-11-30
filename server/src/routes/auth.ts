@@ -1,7 +1,11 @@
+import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 import type express from "express";
-import { randomBytes } from "node:crypto";
-import { clearedCookie, createSession, DECOY_HASH, rotatedSessionCookie, hashPassword, LoginThrottle, pruneRevoked, REMEMBER_DAYS, sessionCookie, verifyPassword } from "../auth.js";
-import { AppError } from "../errors.js";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked,
+  REMEMBER_DAYS, rotatedSessionCookie, sessionCookie, verifyPassword, type LoginReservation,
+} from "../auth.js";
+import { AppError, messageKeyOf } from "../errors.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -12,15 +16,41 @@ import {
   SignInChallenges, verifyTotp,
 } from "../totp.js";
 import {
-  claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
-  avatarField, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
+  checkNewPassword, claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
+  avatarField, normalizeUsername, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
-const logins = new LoginThrottle();
-const challenges = new SignInChallenges();
 const pendingSetups = new Map<string, { secret: string; expiresAt: number }>();
 const SETUP_TTL_MS = 10 * 60_000;
+
+const tooManyAttempts = (retryAfterMs: number): AppError => {
+  const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+  const error = new AppError(
+    `Too many failed attempts. Try again in ${seconds} s.`,
+    "err.tooManyAttempts",
+    429,
+    { seconds },
+  ) as AppError & { retryAfterMs: number };
+  error.retryAfterMs = seconds * 1000;
+  return error;
+};
+
+const sendTooManyAttempts = (res: express.Response, retryAfterMs: number) => {
+  const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+  return res.status(429).setHeader("retry-after", String(seconds)).json({
+    error: `Too many failed attempts. Try again in ${seconds} s.`,
+    messageKey: "err.tooManyAttempts",
+    vars: { seconds },
+  });
+};
+
+export const privateAuthResponses: express.RequestHandler = (_req, res, next) => {
+  res.setHeader("cache-control", "private, no-store");
+  res.setHeader("pragma", "no-cache");
+  res.vary("Cookie");
+  next();
+};
 
 type SecondFactorBody = { code?: unknown; recoveryCode?: unknown };
 type SecondFactorMatch = { ok: true; step?: number; recoveryIndex?: number } | { ok: false };
@@ -54,6 +84,40 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
 };
 
 export function registerAuthRoutes(app: express.Application, ctx: RouteContext): void {
+  const challenges = new SignInChallenges();
+  const logins = new LoginThrottle();
+  const accountFailures = new LoginThrottle();
+  // Sign-in has a source-wide ceiling plus an account record for that source. Signed-in
+  // password and factor checks share one record per account id.
+  const sourceKey = (address: string) => `source:${address}`;
+  const signInAccountKey = (username: string, address: string) => {
+    const digest = createHash("sha256").update(normalizeUsername(username)).digest("hex");
+    return `sign-in:${address}:${digest}`;
+  };
+  const signedInAccountKey = (userId: string) => `account:${userId}`;
+  const reserveAccount = (userId: string): LoginReservation => {
+    const attempt = accountFailures.reserve([signedInAccountKey(userId)]);
+    if (!attempt.admitted) throw tooManyAttempts(attempt.retryAfterMs);
+    return attempt;
+  };
+  // A signed-in check that passed gives back only its own reservation. Clearing the account's
+  // record instead would let a password-only success (a PIN change) wipe the wrong codes before
+  // it, and guessing a code would never be slowed for somebody who holds session and password.
+  const releaseUnlessWrongCode = (reservation: LoginReservation, error: unknown) => {
+    if (messageKeyOf(error) !== "err.badCode") accountFailures.release(reservation);
+  };
+
+  registerDesktopRecoveryKeyRoutes(app, ctx, async (userId, verify) => {
+    const attempt = reserveAccount(userId);
+    try {
+      await verify();
+    } catch (error) {
+      if (messageKeyOf(error) !== "err.wrongCurrentPassword") releaseUnlessWrongCode(attempt, error);
+      throw error;
+    }
+    accountFailures.release(attempt);
+  });
+
   app.get("/api/auth/me", (req, res) => {
     // The language rides along on the one call the sign-in and setup screens can make
     // unauthenticated; without it they would render before knowing which one to use.
@@ -97,7 +161,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const username = String(req.body.username ?? "").trim();
     const password = String(req.body.password ?? "");
     if (username.length < 3) throw new AppError("The username needs at least 3 characters.", "auth.usernameTooShort");
-    if (password.length < 6) throw new AppError("The password needs at least 6 characters.", "auth.passwordTooShort");
+    checkNewPassword(password, "admin");
     const language = isUiLanguage(req.body.language) ? req.body.language : undefined;
     const passwordHash = await hashPassword(password);
     const secret = randomBytes(32).toString("hex");
@@ -137,14 +201,15 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const password = String(req.body.password ?? "");
     const remember = Boolean(req.body.remember);
     const from = req.ip ?? "unknown";
-    const wait = logins.retryAfterMs(from);
-    if (wait > 0) {
-      const seconds = Math.ceil(wait / 1000);
-      log("WARN", "Sign-in refused after repeated failures", { username, from, waitSeconds: seconds });
-      res.setHeader("retry-after", String(seconds));
-      return res.status(429).json({ error: `Too many failed attempts. Try again in ${seconds} s.`, messageKey: "err.tooManyAttempts", vars: { seconds } });
-    }
+    const accountKey = signInAccountKey(username, from);
     const stored = findUser(ctx.store.users(), username);
+    const attempt = logins.reserve([accountKey, sourceKey(from)]);
+    if (!attempt.admitted) {
+      log("WARN", "Sign-in refused after repeated failures", {
+        username, from, waitSeconds: Math.ceil(attempt.retryAfterMs / 1000),
+      });
+      return sendTooManyAttempts(res, attempt.retryAfterMs);
+    }
     // A disabled account is answered exactly like one that is not there at all: the
     // reason is not something a guess may learn.
     const account = stored?.disabled ? undefined : stored;
@@ -161,11 +226,11 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // names unique, so any case of it is the same account.
     const signIn = passwordMatches ? account : undefined;
     if (!signIn) {
-      logins.fail(from);
       log("WARN", "Failed sign-in", { username, from });
       return res.status(401).json({ error: "Wrong username or password.", messageKey: "err.badCredentials" });
     }
     if (signIn.twoFactor) {
+      logins.release(attempt);
       const challenge = challenges.issue(signIn.id, remember, signIn.secret);
       log("INFO", "Sign-in password accepted, code required", { username: signIn.username });
       return res.status(401).json({
@@ -174,13 +239,15 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         challenge,
       });
     }
-    logins.succeed(from);
     const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
     res.setHeader("set-cookie", sessionCookie(createSession(signIn.secret, signIn.id, expiresAt, undefined, remember), remember, ctx.isSecure(req)));
     // The column answers "who still uses this account" for an administrator, so it records
     // the sign-in and not every request: writing the state file on each call would be a real
     // cost for a value nobody reads that way.
     await ctx.store.update((state) => withUser(state, signIn.id, (user) => ({ ...user, lastSeenAt: new Date().toISOString() })));
+    // A success clears this name's history, while the source keeps other names' failures.
+    logins.succeed(accountKey);
+    logins.release(attempt);
     profileAttempts.succeed(signIn.id);
     log("INFO", "Sign-in", { username: signIn.username, remember });
     res.json({
@@ -194,28 +261,35 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   app.post("/api/auth/login/code", asyncRoute(async (req, res) => {
     const body = secondFactorBody(req.body);
     const from = req.ip ?? "unknown";
-    const wait = logins.retryAfterMs(from);
-    if (wait > 0) {
-      const seconds = Math.ceil(wait / 1000);
-      log("WARN", "Sign-in refused after repeated failures", { from, waitSeconds: seconds });
-      res.setHeader("retry-after", String(seconds));
-      return res.status(429).json({
-        error: `Too many failed attempts. Try again in ${seconds} s.`,
-        messageKey: "err.tooManyAttempts",
-        vars: { seconds },
+    const sourceAttempt = logins.reserve([sourceKey(from)]);
+    if (!sourceAttempt.admitted) {
+      log("WARN", "Sign-in refused after repeated failures", {
+        from, waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000),
       });
+      return sendTooManyAttempts(res, sourceAttempt.retryAfterMs);
     }
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
     if (!claims) {
+      if (claims === null) logins.release(sourceAttempt);
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     const account = findUserById(ctx.store.users(), claims.userId);
     if (!account || account.disabled || !account.twoFactor || secretTag(account.secret) !== claims.secretTag) {
+      logins.release(sourceAttempt);
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
+    }
+    const accountAttempt = logins.reserve([signInAccountKey(account.username, from)]);
+    if (!accountAttempt.admitted) {
+      logins.release(sourceAttempt);
+      log("WARN", "Sign-in refused after repeated failures", {
+        username: account.username,
+        from,
+        waitSeconds: Math.ceil(accountAttempt.retryAfterMs / 1000),
+      });
+      return sendTooManyAttempts(res, accountAttempt.retryAfterMs);
     }
     const matched = await checkSecondFactor(account, body);
     if (!matched.ok) {
-      logins.fail(from);
       const spent = challenges.fail(claims.id);
       log("WARN", "Failed sign-in code", { username: account.username, from });
       if (spent) log("WARN", "Sign-in challenge voided after repeated wrong codes", { username: account.username });
@@ -223,29 +297,38 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
 
     let signedIn!: UserRecord;
-    await ctx.store.update((state) => {
-      if (!challenges.take(claims.id)) {
-        throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+    try {
+      await ctx.store.update((state) => {
+        if (!challenges.take(claims.id)) {
+          throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+        }
+        const live = findUserById(state.users ?? [], claims.userId);
+        if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
+          throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+        }
+        let factor = live.twoFactor;
+        if (matched.step !== undefined) {
+          if (matched.step <= factor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
+          factor = { ...factor, lastStep: matched.step };
+        } else if (typeof body.recoveryCode === "string") {
+          const liveIndex = matchRecoveryCode(factor.recovery, body.recoveryCode);
+          if (liveIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
+          factor = { ...factor, recovery: factor.recovery.filter((_hash, index) => index !== liveIndex) };
+        } else {
+          throw new AppError("The code is wrong.", "err.badCode", 401);
+        }
+        signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
+        withUser(state, live.id, () => signedIn);
+      });
+    } catch (error) {
+      if (messageKeyOf(error) !== "err.badCode") {
+        logins.release(sourceAttempt);
+        logins.release(accountAttempt);
       }
-      const live = findUserById(state.users ?? [], claims.userId);
-      if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
-        throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
-      }
-      let factor = live.twoFactor;
-      if (matched.step !== undefined) {
-        if (matched.step <= factor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 401);
-        factor = { ...factor, lastStep: matched.step };
-      } else if (typeof body.recoveryCode === "string") {
-        const liveIndex = matchRecoveryCode(factor.recovery, body.recoveryCode);
-        if (liveIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 401);
-        factor = { ...factor, recovery: factor.recovery.filter((_hash, index) => index !== liveIndex) };
-      } else {
-        throw new AppError("The code is wrong.", "err.badCode", 401);
-      }
-      signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
-      withUser(state, live.id, () => signedIn);
-    });
-    logins.succeed(from);
+      throw error;
+    }
+    logins.succeed(accountAttempt);
+    logins.release(sourceAttempt);
     profileAttempts.succeed(signedIn.id);
     const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
     res.setHeader("set-cookie", sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember), claims.remember, ctx.isSecure(req)));
@@ -281,13 +364,14 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     if (restrictedMode() && !twoFactorSetupRequired(user, ctx.store.settings())) throw new RestrictedError();
     if (user.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
     if (user.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
+    const attempt = reserveAccount(user.id);
     const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
     if (!await verifyPassword(currentPassword, user.passwordHash)) {
-      logins.fail(req.ip ?? "unknown");
       throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
     }
     const secret = newTotpSecret();
     pendingSetups.set(user.id, { secret, expiresAt: Date.now() + SETUP_TTL_MS });
+    accountFailures.release(attempt);
     res.json({ secret, otpauthUri: otpauthUri(secret, user.username) });
   }));
   app.post("/api/auth/two-factor/enable", asyncRoute(async (req, res) => {
@@ -300,33 +384,40 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       pendingSetups.delete(user.id);
       throw new AppError("The setup took too long. Start again.", "err.twoFactorSetupExpired", 410);
     }
+    const attempt = reserveAccount(user.id);
     const step = verifyTotp(pending.secret, typeof req.body?.code === "string" ? req.body.code : "", -1);
     if (step === undefined) {
-      logins.fail(req.ip ?? "unknown");
       throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const codes = newRecoveryCodes();
     const nextSecret = randomBytes(32).toString("hex");
     const enabledAt = new Date().toISOString();
-    await ctx.store.update((state) => {
-      const live = findUserById(state.users ?? [], user.id);
-      if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
-      if (live.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
-      const unlock = live.unlock === "none" ? "password" as const : live.unlock;
-      withUser(state, live.id, (current) => ({
-        ...current,
-        ...(unlock === undefined ? {} : { unlock }),
-        secret: nextSecret,
-        revoked: {},
-        twoFactor: {
-          secret: pending.secret,
-          enabledAt,
-          lastStep: step,
-          recovery: codes.map(hashRecoveryCode),
-        },
-        ...(live.unlock === "none" ? { permissionsVersion: current.permissionsVersion + 1 } : {}),
-      }));
-    });
+    try {
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], user.id);
+        if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
+        if (live.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
+        const unlock = live.unlock === "none" ? "password" as const : live.unlock;
+        withUser(state, live.id, (current) => ({
+          ...current,
+          ...(unlock === undefined ? {} : { unlock }),
+          secret: nextSecret,
+          revoked: {},
+          twoFactor: {
+            secret: pending.secret,
+            enabledAt,
+            lastStep: step,
+            recovery: codes.map(hashRecoveryCode),
+          },
+          ...(live.unlock === "none" ? { permissionsVersion: current.permissionsVersion + 1 } : {}),
+        }));
+      });
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
+    accountFailures.release(attempt);
     pendingSetups.delete(user.id);
     if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     await ctx.stopUserSessions(user.id);
@@ -337,23 +428,30 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const user = ctx.currentUser(req);
     if (!user) throw new AppError("Not signed in.", "err.notSignedIn", 401);
     if (!user.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+    const attempt = reserveAccount(user.id);
     const code = typeof req.body?.code === "string" ? req.body.code : "";
     const step = verifyTotp(user.twoFactor.secret, code, user.twoFactor.lastStep);
     if (step === undefined) {
-      logins.fail(req.ip ?? "unknown");
       throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const recoveryCodes = newRecoveryCodes();
-    await ctx.store.update((state) => {
-      const live = findUserById(state.users ?? [], user.id);
-      if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
-      if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
-      if (step <= live.twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
-      withUser(state, live.id, (current) => ({
-        ...current,
-        twoFactor: { ...current.twoFactor!, lastStep: step, recovery: recoveryCodes.map(hashRecoveryCode) },
-      }));
-    });
+    try {
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], user.id);
+        if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
+        if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+        if (step <= live.twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
+        withUser(state, live.id, (current) => ({
+          ...current,
+          twoFactor: { ...current.twoFactor!, lastStep: step, recovery: recoveryCodes.map(hashRecoveryCode) },
+        }));
+      });
+    } catch (error) {
+      releaseUnlessWrongCode(attempt, error);
+      throw error;
+    }
+    accountFailures.release(attempt);
     log("INFO", "Recovery codes regenerated", { username: user.username });
     res.json({ recoveryCodes });
   }));
@@ -366,35 +464,44 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     if (requiredFor(user, ctx.store.settings())) {
       throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
     }
+    const attempt = reserveAccount(user.id);
     const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
     if (!await verifyPassword(currentPassword, user.passwordHash)) {
-      logins.fail(req.ip ?? "unknown");
       throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
     }
-    if (!hasSecondFactorCode(body)) throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
+    if (!hasSecondFactorCode(body)) {
+      accountFailures.release(attempt);
+      throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
+    }
     const matched = await checkSecondFactor(user, body);
     if (!matched.ok) {
-      logins.fail(req.ip ?? "unknown");
       throw new AppError("The code is wrong.", "err.badCode", 400);
     }
     const nextSecret = randomBytes(32).toString("hex");
-    await ctx.store.update((state) => {
-      const live = findUserById(state.users ?? [], user.id);
-      if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
-      if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
-      if (requiredFor(live, state.settings)) {
-        throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
-      }
-      // The code was checked before the write; another request may have spent it since.
-      const spent = matched.step !== undefined
-        ? live.twoFactor.secret !== user.twoFactor!.secret || matched.step <= live.twoFactor.lastStep
-        : typeof body.recoveryCode !== "string" || matchRecoveryCode(live.twoFactor.recovery, body.recoveryCode) === -1;
-      if (spent) throw new AppError("The code is wrong.", "err.badCode", 400);
-      withUser(state, live.id, (current) => {
-        const { twoFactor: _removed, ...rest } = current;
-        return { ...rest, ...(rest.unlock === "none" ? { unlock: "password" as const } : {}), secret: nextSecret, revoked: {} };
+    try {
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], user.id);
+        if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
+        if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
+        if (requiredFor(live, state.settings)) {
+          throw new AppError("Administrators on this server must keep two-factor sign-in on.", "err.twoFactorRequired", 409);
+        }
+        // The code was checked before the write; another request may have spent it since.
+        const spent = matched.step !== undefined
+          ? live.twoFactor.secret !== user.twoFactor!.secret || matched.step <= live.twoFactor.lastStep
+          : typeof body.recoveryCode !== "string" || matchRecoveryCode(live.twoFactor.recovery, body.recoveryCode) === -1;
+        if (spent) throw new AppError("The code is wrong.", "err.badCode", 400);
+        withUser(state, live.id, (current) => {
+          const { twoFactor: _removed, ...rest } = current;
+          return { ...rest, ...(rest.unlock === "none" ? { unlock: "password" as const } : {}), secret: nextSecret, revoked: {} };
+        });
       });
-    });
+    } catch (error) {
+      releaseUnlessWrongCode(attempt, error);
+      throw error;
+    }
+    accountFailures.release(attempt);
     if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned off", { username: user.username });
@@ -427,63 +534,88 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const rotated = ctx.currentSession(req);
     if (!account) throw new AppError("No account has been created yet.", "err.noAccount");
     const body = secondFactorBody(req.body);
+    const attempt = reserveAccount(account.id);
     const current = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
     if (!await verifyPassword(current, account.passwordHash)) throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
     let secondFactor: SecondFactorMatch = { ok: true };
     if (account.twoFactor) {
       if (!hasSecondFactorCode(body)) {
+        accountFailures.release(attempt);
         throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
       }
       secondFactor = await checkSecondFactor(account, body);
       if (!secondFactor.ok) {
-        logins.fail(req.ip ?? "unknown");
         throw new AppError("The code is wrong.", "err.badCode", 400);
       }
     }
     const nextPassword = String(req.body.newPassword ?? "");
-    if (nextPassword.length < 6) throw new AppError("The new password needs at least 6 characters.", "auth.newPasswordTooShort");
+    try {
+      checkNewPassword(nextPassword, account.role, true);
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
     const username = String(req.body.username ?? account.username).trim() || account.username;
-    if (username.length < USERNAME_MIN) throw new AppError(`The username needs at least ${USERNAME_MIN} characters.`, "auth.usernameTooShort");
-    const passwordHash = await hashPassword(nextPassword);
+    if (username.length < USERNAME_MIN) {
+      accountFailures.release(attempt);
+      throw new AppError(`The username needs at least ${USERNAME_MIN} characters.`, "auth.usernameTooShort");
+    }
+    let passwordHash: string;
+    try {
+      passwordHash = await hashPassword(nextPassword);
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
     // A new secret invalidates every token issued so far, other devices included.
     const nextSecret = randomBytes(32).toString("hex");
     // The password is the account's own now, so the administrator-set one and the block it
     // carried are gone with it.
     let updated!: UserRecord;
-    await ctx.store.update((state) => {
-      // This endpoint renames as well as re-passwords, and a name is how somebody signs in.
-      // Without this an account could take a name another one already answers to, and the
-      // sign-in would hand the first match to both -- leaving the second unreachable.
-      const taken = findUser(state.users ?? [], username);
-      if (taken && taken.id !== account.id) throw new AppError("That username is already in use.", "err.usernameTaken", 409);
-      if (findUserById(state.users ?? [], account.id)?.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
-      withUser(state, account.id, (user) => {
-        let twoFactor = user.twoFactor;
-        if (twoFactor) {
-          if (account.twoFactor?.secret !== twoFactor.secret) throw new AppError("The code is wrong.", "err.badCode", 400);
-          if (secondFactor.ok && secondFactor.step !== undefined) {
-            if (secondFactor.step <= twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
-            twoFactor = { ...twoFactor, lastStep: secondFactor.step };
-          } else if (secondFactor.ok && typeof body.recoveryCode === "string") {
-            const recoveryIndex = matchRecoveryCode(twoFactor.recovery, body.recoveryCode);
-            if (recoveryIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 400);
-            twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, index) => index !== recoveryIndex) };
-          } else {
-            throw new AppError("The code is wrong.", "err.badCode", 400);
+    try {
+      await ctx.store.update((state) => {
+        const live = findUserById(state.users ?? [], account.id);
+        if (!live || live.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (live.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
+        // This endpoint renames as well as re-passwords, and a name is how somebody signs in.
+        // Without this an account could take a name another one already answers to, and the
+        // sign-in would hand the first match to both -- leaving the second unreachable.
+        const taken = findUser(state.users ?? [], username);
+        if (taken && taken.id !== account.id) throw new AppError("That username is already in use.", "err.usernameTaken", 409);
+        withUser(state, account.id, (user) => {
+          checkNewPassword(nextPassword, user.role, true);
+          let twoFactor = user.twoFactor;
+          if (twoFactor) {
+            if (account.twoFactor?.secret !== twoFactor.secret) throw new AppError("The code is wrong.", "err.badCode", 400);
+            if (secondFactor.ok && secondFactor.step !== undefined) {
+              if (secondFactor.step <= twoFactor.lastStep) throw new AppError("The code is wrong.", "err.badCode", 400);
+              twoFactor = { ...twoFactor, lastStep: secondFactor.step };
+            } else if (secondFactor.ok && typeof body.recoveryCode === "string") {
+              const recoveryIndex = matchRecoveryCode(twoFactor.recovery, body.recoveryCode);
+              if (recoveryIndex === -1) throw new AppError("The code is wrong.", "err.badCode", 400);
+              twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, index) => index !== recoveryIndex) };
+            } else {
+              throw new AppError("The code is wrong.", "err.badCode", 400);
+            }
           }
-        }
-        updated = {
-          ...user,
-          username,
-          passwordHash,
-          secret: nextSecret,
-          revoked: {},
-          mustChangePassword: false,
-          ...(twoFactor ? { twoFactor } : {}),
-        };
-        return updated;
+          const { desktopRecoveryKey: _oldKey, ...rest } = user;
+          updated = {
+            ...rest,
+            username,
+            passwordHash,
+            secret: nextSecret,
+            revoked: {},
+            mustChangePassword: false,
+            ...(twoFactor ? { twoFactor } : {}),
+          };
+          return updated;
+        });
       });
-    });
+    } catch (error) {
+      releaseUnlessWrongCode(attempt, error);
+      throw error;
+    }
+    accountFailures.release(attempt);
     if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
@@ -500,26 +632,41 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   app.patch("/api/auth/pin", asyncRoute(async (req, res) => {
     const account = ctx.currentUser(req);
     if (!account) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    const attempt = reserveAccount(account.id);
     if (!await verifyPassword(String(req.body?.currentPassword ?? ""), account.passwordHash)) {
       throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
     }
     const pin = req.body?.pin;
     if (pin !== null && (typeof pin !== "string" || !PIN_PATTERN.test(pin))) {
+      accountFailures.release(attempt);
       throw new AppError("A PIN is 4 to 8 digits.", "err.pinFormat", 400);
     }
-    const pinHash = pin === null ? undefined : await hashPassword(pin);
-    await ctx.store.update((state) => {
-      const user = findUserById(state.users ?? [], account.id);
-      if (!user || user.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
-      withUser(state, account.id, (current) => {
-        const { pinHash: _removed, ...rest } = current;
-        return {
-          ...rest,
-          ...(pinHash ? { pinHash } : {}),
-          ...(pin === null && current.unlock === "pin" ? { unlock: "password" as const } : {}),
-        };
+    let pinHash: string | undefined;
+    try {
+      pinHash = pin === null ? undefined : await hashPassword(pin);
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
+    try {
+      await ctx.store.update((state) => {
+        const user = findUserById(state.users ?? [], account.id);
+        if (!user || user.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (user.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
+        withUser(state, account.id, (current) => {
+          const { pinHash: _removed, ...rest } = current;
+          return {
+            ...rest,
+            ...(pinHash ? { pinHash } : {}),
+            ...(pin === null && current.unlock === "pin" ? { unlock: "password" as const } : {}),
+          };
+        });
       });
-    });
+    } catch (error) {
+      accountFailures.release(attempt);
+      throw error;
+    }
+    accountFailures.release(attempt);
     profileAttempts.succeed(account.id);
     log("INFO", pin === null ? "PIN removed" : "PIN set", {
       actor: account.username,

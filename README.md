@@ -302,7 +302,7 @@ stay on original quality. [More on playback](docs/playback.md).
 **Do not publish the app directly to the internet.** Login exists, but over
 plain HTTP the session cookie travels in the clear. Put an HTTPS reverse proxy
 in front of it or use a VPN; once the server sees `X-Forwarded-Proto: https` it
-marks the cookie `Secure` itself.
+marks the cookie `Secure` itself. Use a trusted network for plain HTTP: it also carries passwords, authenticator setup keys and recovery codes. When pairing a phone or TV over a shared network, open the protected address on both devices.
 
 - The server never runs addon code; it only reads their JSON APIs.
 - Secure mode (**Settings -> Privacy**, on by default) keeps the browser talking

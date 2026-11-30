@@ -14,6 +14,7 @@ beforeEach(() => {
   setLocale("en");
   sessionStorage.clear();
   vi.spyOn(api, "twoFactor").mockResolvedValue({ enabled: false, required: false });
+  vi.spyOn(api, "desktopRecoveryKey").mockResolvedValue({ available: false, enabled: false });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -233,5 +234,33 @@ describe("AccountSettings two-factor section", () => {
     expect(host.textContent).toContain(`On since ${date}`);
     expect(button("Turn off")).toBeUndefined();
     expect(host.textContent).toContain("Administrators on this server must keep it on.");
+  });
+});
+
+describe("AccountSettings desktop recovery key", () => {
+  it("is hidden when unavailable and issues a key only after password confirmation", async () => {
+    await render({ username: "ada", role: "admin" });
+    expect(host.textContent).not.toContain("Desktop recovery key");
+
+    vi.mocked(api.desktopRecoveryKey).mockResolvedValue({ available: true, enabled: false });
+    const issue = vi.spyOn(api, "issueDesktopRecoveryKey").mockResolvedValue({
+      key: "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789",
+      createdAt: "2026-11-30T00:00:00.000Z",
+    });
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render({ username: "ada", role: "admin" });
+    await flush();
+    expect(host.textContent).toContain("Desktop recovery key");
+    expect(host.textContent).toContain("No recovery key is ready");
+
+    await act(async () => { button("Create recovery key")!.click(); });
+    await fill(host.querySelector<HTMLInputElement>('.desktop-recovery-card input[type="password"]')!, "current-secret");
+    await act(async () => { button("Create key")!.click(); await Promise.resolve(); });
+    await flush();
+
+    expect(issue).toHaveBeenCalledWith({ currentPassword: "current-secret" });
+    expect(host.textContent).toContain("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
+    expect(button("Done")).toHaveProperty("disabled", true);
   });
 });
