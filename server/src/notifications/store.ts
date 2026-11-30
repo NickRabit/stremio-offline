@@ -83,6 +83,7 @@ export class NotificationStore {
   private readonly newId: () => string;
   private readonly storedPrefs = new Map<string, unknown>();
   private readonly destinations = new Map<string, DestinationView[]>();
+  private haltAt: string | undefined;
 
   constructor(deps: NotificationStoreDeps) {
     this.database = deps.database;
@@ -99,8 +100,9 @@ export class NotificationStore {
   async load(): Promise<void> {
     this.storedPrefs.clear();
     this.destinations.clear();
+    this.haltAt = undefined;
     if (!this.database) return;
-    const [prefs, destinations] = await Promise.all([
+    const [prefs, destinations, halt] = await Promise.all([
       this.database.all<{ owner: string; data: string }>("SELECT owner, data FROM notification_prefs"),
       this.database.all<{
         id: string;
@@ -110,6 +112,7 @@ export class NotificationStore {
         disabled_reason: string | null;
         created_at: string;
       }>("SELECT id, owner, kind, detail, disabled_reason, created_at FROM notification_destinations"),
+      this.database.get<{ started_at: string }>("SELECT started_at FROM notification_halt WHERE id = 1"),
     ]);
     for (const row of prefs) {
       try {
@@ -129,6 +132,15 @@ export class NotificationStore {
       });
       this.destinations.set(row.owner, list);
     }
+    this.haltAt = halt?.started_at;
+  }
+
+  haltStartedAt(): string | undefined {
+    return this.haltAt;
+  }
+
+  setHaltStartedAt(value: string | undefined): void {
+    this.haltAt = value;
   }
 
   prefsFor(userId: string): NotificationPrefs {

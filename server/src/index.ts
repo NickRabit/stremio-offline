@@ -160,6 +160,7 @@ import { connectivity } from "./connectivity.js";
 import { PathReservations, queuedItemPaths, reservationPause } from "./path-reservations.js";
 import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type LibraryBusyDeps } from "./library-busy.js";
 import { NotificationStore } from "./notifications/store.js";
+import { createQueueNotifier } from "./notifications/queue-events.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -459,6 +460,11 @@ const queue = new DownloadQueue(() => store.settings().concurrentDownloads, () =
       { ownerUserId, type: source.type, videoId: source.videoId, sourceAdmission },
       existingLocalCopyDeps(),
     ),
+  notifications: createQueueNotifier({
+    store: notifications,
+    users: () => store.users(),
+    followAddonKey: (id) => followStore.get(id)?.addonKey,
+  }),
   remoteDownload: remoteDownloadBackend,
   rememberDebridReady: (infoHash) => debridReady.remember(infoHash),
   ownerSeesLibrary: (ownerUserId, libraryId) => {

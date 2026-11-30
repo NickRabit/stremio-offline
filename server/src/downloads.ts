@@ -167,6 +167,9 @@ export interface DownloadJob {
    *  A failure whose text is built from a source's own words carries none. */
   errorKey?: string;
   errorVars?: Record<string, string | number>;
+  /** The error key of the last failure a notification was raised for, and how many were raised. */
+  notifiedFailureKey?: string;
+  notifiedFailureSeq?: number;
   retryCount?: number; pauseReason?: PauseReason; notBefore?: number;
   debrid?: { torrentId?: string; progress?: number; status?: string };
   /** When Real-Debrid was first asked to fetch this source; the timeout counts from here so a
@@ -478,6 +481,7 @@ export interface QueueHooks {
   spaceCheckMs?: number;
   /** How many connections one file is split across. */
   segments?: () => number;
+  notifications?: QueueNotificationHook;
   /** Bytes per second shared by every running transfer. `0` or absent means no limit. */
   speedLimit?: () => number;
   /** The backend a remote original copy runs on. Absent means no remote copy can be admitted
@@ -518,6 +522,35 @@ export interface QueueHooks {
   beforeRemove?: (job: Readonly<DownloadJob>, reason: "user" | "account") => Promise<void>;
   /** The finished rows that `clearCompleted` is about to drop, before they go. */
   beforeClearCompleted?: (jobs: ReadonlyArray<Readonly<DownloadJob>>) => Promise<void>;
+}
+
+export interface QueueJobTransition {
+  job: Readonly<DownloadJob>;
+  owner: string | undefined;
+  status: "completed" | "failed";
+  failureSeq?: number;
+}
+
+export type QueueNotice =
+  | {
+      kind: "finished";
+      drainId: string;
+      completed: ReadonlyArray<{ id: string; owner: string | undefined }>;
+      failed: ReadonlyArray<{ id: string; owner: string | undefined }>;
+    }
+  | { kind: "halted"; at: string }
+  | { kind: "resumed" };
+
+export interface QueueNotificationStage {
+  statements: Statement[];
+  /** Failed transitions (by job id) that produced statements: their key is recorded on the job. */
+  failuresNotified: string[];
+  /** Called once after the batch committed. */
+  committed(): void;
+}
+
+export interface QueueNotificationHook {
+  stage(input: { transitions: QueueJobTransition[]; notices: QueueNotice[] }): QueueNotificationStage;
 }
 
 const exists = async (file: string) => { try { await stat(file); return true; } catch { return false; } };
@@ -743,6 +776,13 @@ function parseQueueJobs(parsed: unknown): DownloadJob[] {
   for (const [index, rawJob] of parsed.entries()) {
     if (rawJob === null || typeof rawJob !== "object") continue;
     const row = rawJob as Record<string, unknown>;
+    if (Object.hasOwn(row, "notifiedFailureKey") && typeof row.notifiedFailureKey !== "string") {
+      delete row.notifiedFailureKey;
+    }
+    if (Object.hasOwn(row, "notifiedFailureSeq")
+      && (typeof row.notifiedFailureSeq !== "number" || !Number.isSafeInteger(row.notifiedFailureSeq) || row.notifiedFailureSeq < 0)) {
+      delete row.notifiedFailureSeq;
+    }
     const snapshot = Object.hasOwn(rawJob, "sourceAdmission")
       ? parseDownloadSourceAdmissionSnapshotV1((rawJob as { sourceAdmission: unknown }).sourceAdmission)
       : undefined;
@@ -837,7 +877,8 @@ export class DownloadQueue {
   private jobs: DownloadJob[] = [];
   private database?: AppDatabase;
   private loaded = false;
-  private persisted = new Map<string, { position: number; json: string }>();
+  private persisted = new Map<string, { position: number; json: string; status: DownloadStatus }>();
+  private pendingNotices: QueueNotice[] = [];
   private active = new Map<string, AbortController>();
   /** The transfers still in flight, so stop() can wait for their last state write. */
   private running = new Set<Promise<void>>();
@@ -905,6 +946,7 @@ export class DownloadQueue {
   private readonly retryDelay: (retryCount: number, retryAfterMs?: number) => number;
   private debrid?: DebridEngine;
   private readonly rememberDebridReady?: QueueHooks["rememberDebridReady"];
+  private readonly notifications?: QueueNotificationHook;
   private readonly debridPollMs: number;
   private readonly debridRetryMs: number;
   private readonly debridTimeoutMs: number;
@@ -962,6 +1004,7 @@ export class DownloadQueue {
     this.retryDelay = hooks.retryDelay ?? retryDelayMs;
     this.debrid = hooks.debrid;
     this.rememberDebridReady = hooks.rememberDebridReady;
+    this.notifications = hooks.notifications;
     this.debridPollMs = hooks.debridPollMs ?? 15_000;
     this.debridRetryMs = hooks.debridRetryMs ?? 30_000;
     this.debridTimeoutMs = hooks.debridTimeoutMs ?? 72 * 60 * 60_000;
@@ -1076,8 +1119,12 @@ export class DownloadQueue {
           }
           return job;
         });
-        this.jobs = parseQueueJobs(parsed);
-        this.persisted = new Map(rows.map((row) => [row.id, { position: row.position, json: row.data }]));
+        const jobs = parseQueueJobs(parsed);
+        this.jobs = jobs;
+        this.persisted = new Map(rows.map((row, index) => [
+          row.id,
+          { position: row.position, json: row.data, status: jobs[index]!.status },
+        ]));
       } catch (error) {
         this.markQueueUnreadable("The download queue database could not be read", error);
         return false;
@@ -1143,7 +1190,10 @@ export class DownloadQueue {
       return false;
     }
     this.jobs = jobs;
-    this.persisted = new Map(jobs.map((job, position) => [job.id, { position, json: JSON.stringify(job) }]));
+    this.persisted = new Map(jobs.map((job, position) => [
+      job.id,
+      { position, json: JSON.stringify(job), status: job.status },
+    ]));
     await this.moveQueueFileAside(database, String(importedAt));
     return true;
   }
@@ -2619,6 +2669,7 @@ export class DownloadQueue {
       sourceSubtitleAddonIdentity: _sourceSubtitleAddonIdentity,
       sourceFallbackAttempts: _sourceFallbackAttempts,
       travelTemporaryFailures: _travelTemporaryFailures, travelBudgetAttempts: _travelBudgetAttempts,
+      notifiedFailureKey: _notifiedFailureKey, notifiedFailureSeq: _notifiedFailureSeq,
       rulesTemporaryFailures: _rulesTemporaryFailures, rulesBudgetAttempts: _rulesBudgetAttempts, ...rest
     } = job;
     const origin = downloadOrigin(job);
@@ -2641,13 +2692,45 @@ export class DownloadQueue {
       if (this.unreadable) return;
       await change?.apply();
       this.trackRun();
+      let stage: QueueNotificationStage | undefined;
+      let stagedNotices: QueueNotice[] = [];
+      const failureFields = new Map<string, Pick<DownloadJob, "notifiedFailureKey" | "notifiedFailureSeq">>();
       try {
         if (this.database) {
+          if (this.notifications) {
+            const transitions: QueueJobTransition[] = [];
+            for (const job of this.jobs) {
+              const stored = this.persisted.get(job.id);
+              if (!stored || stored.status === job.status) continue;
+              if (job.status !== "completed" && job.status !== "failed") continue;
+              if (job.status === "failed" && (job.errorKey ?? "unknown") === job.notifiedFailureKey) continue;
+              transitions.push({
+                job,
+                owner: this.ownerOf(job),
+                status: job.status,
+                ...(job.status === "failed" ? { failureSeq: (job.notifiedFailureSeq ?? 0) + 1 } : {}),
+              });
+            }
+            stagedNotices = [...this.pendingNotices];
+            stage = this.notifications.stage({ transitions, notices: stagedNotices });
+            for (const id of stage.failuresNotified) {
+              const job = this.jobs.find((candidate) => candidate.id === id);
+              if (!job) continue;
+              failureFields.set(id, {
+                notifiedFailureKey: job.notifiedFailureKey,
+                notifiedFailureSeq: job.notifiedFailureSeq,
+              });
+              job.notifiedFailureKey = job.errorKey ?? "unknown";
+              job.notifiedFailureSeq = (job.notifiedFailureSeq ?? 0) + 1;
+            }
+          } else {
+            this.pendingNotices = [];
+          }
           const statements: Statement[] = [];
-          const next = new Map<string, { position: number; json: string }>();
+          const next = new Map<string, { position: number; json: string; status: DownloadStatus }>();
           for (const [position, job] of this.jobs.entries()) {
             const json = JSON.stringify(job);
-            next.set(job.id, { position, json });
+            next.set(job.id, { position, json, status: job.status });
             const stored = this.persisted.get(job.id);
             if (!stored || stored.position !== position || stored.json !== json) {
               statements.push({ sql: DOWNLOAD_JOB_UPSERT, params: [job.id, position, json] });
@@ -2656,14 +2739,30 @@ export class DownloadQueue {
           for (const id of this.persisted.keys()) {
             if (!next.has(id)) statements.push({ sql: "DELETE FROM download_jobs WHERE id = ?", params: [id] });
           }
+          if (stage?.statements.length) statements.push(...stage.statements);
           if (statements.length) await this.database.batch(statements);
           this.persisted = next;
+          if (stage) {
+            const handed = new Set(stagedNotices);
+            this.pendingNotices = this.pendingNotices.filter((notice) => !handed.has(notice));
+            stage.committed();
+          } else this.pendingNotices = [];
           return;
         }
+        this.pendingNotices = [];
         const tmp = `${this.stateFile}.tmp`;
         await this.writeState(tmp, JSON.stringify(this.jobs, null, 2));
         await renameWithRetry(tmp, this.stateFile);
       } catch (error) {
+        for (const [id, fields] of failureFields) {
+          const job = this.jobs.find((candidate) => candidate.id === id);
+          if (!job) continue;
+          if (fields.notifiedFailureKey === undefined) delete job.notifiedFailureKey;
+          else job.notifiedFailureKey = fields.notifiedFailureKey;
+          if (fields.notifiedFailureSeq === undefined) delete job.notifiedFailureSeq;
+          else job.notifiedFailureSeq = fields.notifiedFailureSeq;
+        }
+        if (!this.database) this.pendingNotices = [];
         change?.revert();
         throw error;
       }
@@ -2780,6 +2879,7 @@ export class DownloadQueue {
   }
 
   private releaseStorageHalt() {
+    if (this.halt) this.pendingNotices.push({ kind: "resumed" });
     this.halt = undefined;
     if (this.spaceWatch) { clearInterval(this.spaceWatch); this.spaceWatch = undefined; }
     for (const job of this.jobs) {
@@ -2859,7 +2959,9 @@ export class DownloadQueue {
   }
 
   private async haltForStorage(reason: { message: string; key: string }) {
+    const wasHalted = this.halt !== undefined;
     this.halt = { reason: "storage", at: new Date().toISOString(), message: reason.message, messageKey: reason.key };
+    if (!wasHalted) this.pendingNotices.push({ kind: "halted", at: this.halt.at });
     for (const job of this.jobs) {
       if (!this.active.has(job.id) && job.status !== "downloading") continue;
       this.pauseRequested.add(job.id);
@@ -2990,7 +3092,7 @@ export class DownloadQueue {
       const run = this.run;
       this.run = undefined;
       if (run.completed.size || run.failed.size) {
-        this.lastDrain = {
+        const drain: QueueDrain = {
           id: randomUUID(),
           at: new Date(this.now()).toISOString(),
           completed: [...run.completed.values()],
@@ -3000,6 +3102,13 @@ export class DownloadQueue {
               && (job.pauseReason === "user" || job.pauseReason === "library" || job.pauseReason === "permission"))
             .map((job) => ({ id: job.id, owner: this.ownerOf(job) })),
         };
+        this.lastDrain = drain;
+        this.pendingNotices.push({
+          kind: "finished",
+          drainId: drain.id,
+          completed: drain.completed,
+          failed: drain.failed,
+        });
         for (const entry of [...run.completed.values(), ...run.failed.values()]) {
           if (entry.owner !== undefined) this.ownerDrains.set(entry.owner, this.lastDrain);
         }
