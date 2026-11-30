@@ -742,11 +742,10 @@ Raised by the owner on 2026-11-29, beside two-factor sign-in. What exists today
   profile switch` and `PIN locked`. The only place to read them in the app is
   the log in **Settings → Diagnostics**. Statistics count traffic and activity
   only, and **Settings → Users** shows only when an account last signed in.
-- Per address, five failures pass; after that each attempt waits 1, 2, 4 s and
-  so on up to 60 s. A success clears the count and fifteen quiet minutes forget
-  it. The count lives in memory, so a restart resets it. There is no longer ban
-  and no limit per account, and the television's pairing has only the general
-  request limit.
+- Password and second-factor sign-in share an in-memory source limit and a
+  limit per name at that source. Signed-in credential checks have a separate
+  account limit. Pairing has start, poll and approval limits. Persistent bans
+  and a cross-source sign-in lock are proposed below.
 - An unknown name, a wrong password and a disabled account get the same answer
   in the same time, so guessing does not reveal which accounts exist. That must
   stay.
@@ -781,10 +780,13 @@ What to build, in this order:
    address they are connected from; private addresses are slowed, never banned
    automatically; and the
    [`ADMIN_PASSWORD_RESET`](configuration.md#account-fallback) boot and the
-   desktop's **Recover an account** clear the bans and account locks, so nobody
-   is locked out for good.
+   desktop's **Recover an account** restore access within the scope of the
+   authenticated recovery. Only administrator or operator recovery clears
+   installation-wide bans.
 5. **Alerts.** Through [Notifications](#notifications): an automatic ban, a
    burst of failures, or an administrator signing in from a new address.
+
+The [implementation specification](sign-in-security-spec.md) defines the proposed defaults, recovery rules, ntfy integration and acceptance tests.
 
 ### Considered and declined
 
