@@ -19,6 +19,27 @@ same list with short comments.
 | `PUID` / `PGID` | `1000` / `1000` | User the process runs as. Match the owner of `DOWNLOAD_PATH`. |
 | `FIX_PERMISSIONS` | `0` | `1` chowns the whole download folder once at start. Slow on a large library. |
 
+## Reverse proxy and client address
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRUST_PROXY` | empty | Comma-separated addresses or CIDRs of reverse proxies allowed to name the client. Empty trusts no proxy. Hop counts and blanket ranges are refused at startup. |
+| `TRUST_PROXY_HEADER` | `x-forwarded-for` | Which header those proxies set. `cf-connecting-ip` for a cloudflared tunnel. |
+
+**Direct:** nothing to set. Forwarding headers are ignored.
+
+**Reverse proxy:** set `TRUST_PROXY` to the proxy's address. The proxy must append to
+`X-Forwarded-For`, and only the proxy may reach the app's port.
+
+**cloudflared:** set `TRUST_PROXY` to the cloudflared container or host address and
+`TRUST_PROXY_HEADER=cf-connecting-ip`; do not publish the app port. Cloudflare overwrites
+the header, which is why only that mode reads it.
+
+Trust only the proxy's own address or network, and firewall or bind the app port so it is
+reachable only through that proxy. A request whose client cannot be determined is throttled
+by the proxy's address and logged as `unresolved`, and first-run setup and the desktop's
+local checks always use the real connection, never these headers.
+
 ## Logging
 
 | Variable | Default | Meaning |

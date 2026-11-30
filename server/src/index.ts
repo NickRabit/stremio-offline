@@ -15,6 +15,7 @@ import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
+import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, parseClientAddressConfig } from "./client-address.js";
 import { createSourceResolver, type SourceResolverDeps } from "./source-resolver.js";
 import {
   createProviderPriorityProfileResolver,
@@ -169,6 +170,13 @@ import { createNtfyTransport } from "./notifications/ntfy.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
+// A malformed proxy list must stop the server before it touches any state.
+try {
+  configureClientAddresses(parseClientAddressConfig(process.env));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
 // Before anything reads the state: a v1 file gains its library and qualified keys.
 const libraryMigration = await migrateStateFile(DATA_DIR, DOWNLOAD_DIR);
 reportProgress();
@@ -985,6 +993,7 @@ app.use("/api", (req, res, next) => {
   if (OPEN_PATHS.has(req.path)) return next();
   if (internalMediaRequest(req) || airplayRequest(req)) return next();
   if (!currentUser(req)) {
+    const client = clientAddress(req);
     // This one never reaches the error handler, so without a line here a run of refused
     // requests -- an expired session, or somebody trying the API from outside -- leaves no
     // trace above DEBUG. Only whether a session cookie came along is recorded, never its value.
@@ -992,9 +1001,9 @@ app.use("/api", (req, res, next) => {
     // The session state is part of the key: a browser whose sign-in ran out says something
     // a stream of requests carrying no cookie at all does not, and it must not be swallowed
     // by whichever of the two knocked first.
-    const repeat = unauthorized.record(`${req.ip ?? "unknown"} ${req.path} ${session}`);
+    const repeat = unauthorized.record(`${clientAddressKey(client)} ${req.path} ${session}`);
     if (repeat) log("WARN", "Request without a valid session", {
-      req: req.id, method: req.method, path: req.path, from: req.ip ?? "unknown", session,
+      req: req.id, method: req.method, path: req.path, from: clientAddressLabel(client), session,
       ...(repeat.suppressed ? { alsoRefused: repeat.suppressed } : {}),
     });
     return res.status(401).json({ error: "Not signed in.", messageKey: "err.notSignedIn" });

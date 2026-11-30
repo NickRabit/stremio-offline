@@ -6,6 +6,7 @@ import {
   rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
+import { clientAddress, clientAddressKey, clientAddressLabel } from "../client-address.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -240,10 +241,12 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const username = String(req.body.username ?? "");
     const password = String(req.body.password ?? "");
     const remember = Boolean(req.body.remember);
-    const from = req.ip ?? "unknown";
-    const accountKey = signInAccountKey(username, from);
+    const client = clientAddress(req);
+    const from = clientAddressLabel(client);
+    const clientKey = clientAddressKey(client);
+    const accountKey = signInAccountKey(username, clientKey);
     const stored = findUser(ctx.store.users(), username);
-    const attempt = logins.reserve([accountKey, sourceKey(from)]);
+    const attempt = logins.reserve([accountKey, sourceKey(clientKey)]);
     if (!attempt.admitted) {
       log("WARN", "Sign-in refused after repeated failures", {
         username, from, waitSeconds: Math.ceil(attempt.retryAfterMs / 1000),
@@ -306,8 +309,10 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   }));
   app.post("/api/auth/login/code", asyncRoute(async (req, res) => {
     const body = secondFactorBody(req.body);
-    const from = req.ip ?? "unknown";
-    const sourceAttempt = logins.reserve([sourceKey(from)]);
+    const client = clientAddress(req);
+    const from = clientAddressLabel(client);
+    const clientKey = clientAddressKey(client);
+    const sourceAttempt = logins.reserve([sourceKey(clientKey)]);
     if (!sourceAttempt.admitted) {
       log("WARN", "Sign-in refused after repeated failures", {
         from, waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000),
@@ -324,7 +329,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       logins.release(sourceAttempt);
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
-    const accountAttempt = logins.reserve([signInAccountKey(account.username, from)]);
+    const accountAttempt = logins.reserve([signInAccountKey(account.username, clientKey)]);
     if (!accountAttempt.admitted) {
       logins.release(sourceAttempt);
       log("WARN", "Sign-in refused after repeated failures", {

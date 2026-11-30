@@ -10,6 +10,7 @@ import {
   createSession, hashPassword, parseCookies, pruneRevoked, readSession, SESSION_COOKIE, sessionCookie,
   sessionLifetimeMs, sessionUserId, verifyPassword, type SessionInfo,
 } from "../auth.js";
+import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { Store, type UserPrefs } from "../store.js";
@@ -76,8 +77,6 @@ const mount = async (state?: unknown, options: { vary?: string } = {}): Promise<
     stopContentAccess: async () => undefined,
   };
   const app = express();
-  // A test that counts failures names its own source through `x-forwarded-for`.
-  app.set("trust proxy", true);
   if (options.vary) app.use("/api/auth", (_req, res, next) => { res.setHeader("vary", options.vary!); next(); });
   app.use("/api/auth", privateAuthResponses);
   app.use(express.json());
@@ -444,23 +443,108 @@ test("POST /api/auth/login answers 401, then 429 with retry-after after six fail
   assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
 });
 
+test("varying X-Forwarded-For does not escape the direct peer's sign-in throttle", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await seedUser(harness.store, { password: "right-password" });
+  try {
+    configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await api(harness.base, "/api/auth/login", {
+        method: "POST",
+        body: { username: "owner", password: "wrong-password" },
+        ip: `203.0.113.${attempt + 1}`,
+      });
+      assert.equal(response.status, 401);
+    }
+    const blocked = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "right-password" },
+      ip: "198.51.100.1",
+    });
+    assert.equal(blocked.status, 429);
+    assert.equal(await keyOf(blocked), "err.tooManyAttempts");
+  } finally {
+    configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  }
+});
+
+test("trusted proxy clients get independent sign-in throttles", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await seedUser(harness.store, { password: "right-password" });
+  try {
+    configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await api(harness.base, "/api/auth/login", {
+        method: "POST",
+        body: { username: "owner", password: "wrong-password" },
+        ip: "203.0.113.1",
+      });
+      assert.equal(response.status, 401);
+    }
+    const blocked = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "right-password" },
+      ip: "203.0.113.1",
+    });
+    assert.equal(blocked.status, 429);
+    const independent = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "right-password" },
+      ip: "203.0.113.2",
+    });
+    assert.equal(independent.status, 200);
+  } finally {
+    configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  }
+});
+
+test("an unresolved trusted-proxy client still has a sign-in throttle", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await seedUser(harness.store, { password: "right-password" });
+  try {
+    configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await api(harness.base, "/api/auth/login", {
+        method: "POST",
+        body: { username: "owner", password: "wrong-password" },
+      });
+      assert.equal(response.status, 401);
+    }
+    const blocked = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "right-password" },
+    });
+    assert.equal(blocked.status, 429);
+  } finally {
+    configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  }
+});
+
 test("password sign-in reserves the normalized account at one address before hashing", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   await seedUser(harness.store, { password: "right-password" });
 
-  const responses = await Promise.all(Array.from({ length: 20 }, (_value, index) => api(harness.base, "/api/auth/login", {
-    method: "POST",
-    body: { username: index % 2 === 0 ? "owner" : "OWNER", password: "wrong-password" },
-    ip: "10.11.0.1",
-  })));
-  assert.equal(responses.filter((response) => response.status === 401).length, 6);
-  assert.equal(responses.filter((response) => response.status === 429).length, 14);
-  assert.ok(responses.filter((response) => response.status === 429).every((response) => Number(response.headers.get("retry-after")) >= 1));
-  const freshBrowser = await api(harness.base, "/api/auth/login", {
-    method: "POST", body: { username: "owner", password: "right-password" }, ip: "10.11.0.2",
-  });
-  assert.equal(freshBrowser.status, 200);
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  try {
+    const responses = await Promise.all(Array.from({ length: 20 }, (_value, index) => api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: index % 2 === 0 ? "owner" : "OWNER", password: "wrong-password" },
+      ip: "10.11.0.1",
+    })));
+    assert.equal(responses.filter((response) => response.status === 401).length, 6);
+    assert.equal(responses.filter((response) => response.status === 429).length, 14);
+    assert.ok(responses.filter((response) => response.status === 429).every((response) => Number(response.headers.get("retry-after")) >= 1));
+    const freshBrowser = await api(harness.base, "/api/auth/login", {
+      method: "POST", body: { username: "owner", password: "right-password" }, ip: "10.11.0.2",
+    });
+    assert.equal(freshBrowser.status, 200);
+  } finally {
+    configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  }
 });
 
 test("a successful sign-in does not clear failures recorded for another account at the same address", async (t) => {
@@ -949,8 +1033,17 @@ test("POST /api/auth/setup still works from the computer itself while the app is
   t.after(() => { if (previous === undefined) delete process.env.HOST_CHECK; else process.env.HOST_CHECK = previous; });
   const harness = await mount();
   t.after(harness.close);
-  const created = await api(harness.base, "/api/auth/setup", { method: "POST", body: { username: "owner", password: "test-setup-secret1" } });
-  assert.equal(created.status, 201, "the harness connects over loopback");
+  try {
+    configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+    const created = await api(harness.base, "/api/auth/setup", {
+      method: "POST",
+      body: { username: "owner", password: "test-setup-secret1" },
+      ip: "203.0.113.1",
+    });
+    assert.equal(created.status, 201, "the setup check uses the loopback socket, not the forwarding header");
+  } finally {
+    configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  }
 });
 
 test("a password sign-in without a factor carries the setup requirement", async (t) => {

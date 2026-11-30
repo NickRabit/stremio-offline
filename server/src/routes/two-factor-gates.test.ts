@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
+import { configureClientAddresses } from "../client-address.js";
 import {
   createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, type SessionInfo,
 } from "../auth.js";
@@ -106,7 +107,8 @@ const mount = async (options: {
   };
 
   const app = express();
-  app.set("trust proxy", true);
+  // Requests name their source through `x-forwarded-for`, as behind a trusted proxy.
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
   app.use(express.json());
   app.use("/api", (req, res, next) => {
     if (OPEN_PATHS.has(req.path)) return next();

@@ -1,5 +1,6 @@
 import type express from "express";
 import { build } from "../build.js";
+import { clientAddress, clientAddressKey } from "../client-address.js";
 import { CLIENT_LOG_MAX_BYTES, CLIENT_LOG_MAX_LINES, type ClientLogLine, type ClientLogStore } from "../client-logs.js";
 import type { DownloadQueue } from "../downloads.js";
 import { AppError } from "../errors.js";
@@ -128,7 +129,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
   }));
   app.post("/api/client-log", (req, res) => {
     const now = Date.now();
-    const who = currentUser(req)?.username ?? req.ip ?? "anonymous";
+    const who = currentUser(req)?.username ?? clientAddressKey(clientAddress(req));
     const bucket = clientReports.get(who);
     if (!bucket || bucket.resetAt <= now) clientReports.set(who, { count: 1, resetAt: now + 60_000 });
     // A looping player can report an error a hundred times a second; the excess is dropped quietly.
@@ -160,7 +161,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
    *  read the list back. */
   app.post("/api/client-log/bundle", asyncRoute(async (req, res) => {
     const user = currentUser(req);
-    const who = user?.username ?? req.ip ?? "anonymous";
+    const who = user?.username ?? clientAddressKey(clientAddress(req));
     const now = Date.now();
     const bucket = clientBundles.get(who);
     if (!bucket || bucket.resetAt <= now) clientBundles.set(who, { count: 1, resetAt: now + 3_600_000 });

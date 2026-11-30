@@ -1,5 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { ipKeyGenerator, MemoryStore, rateLimit, type Options, type RateLimitInfo } from "express-rate-limit";
+import { clientAddress } from "./client-address.js";
 
 const MINUTE_MS = 60_000;
 const API_REQUESTS_PER_MINUTE = 3000;
@@ -41,8 +42,13 @@ export class BoundedMemoryStore extends MemoryStore {
   }
 }
 
-const requester = (req: Request, userId?: string): string =>
-  userId ? `user:${userId}` : `ip:${ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? "unknown")}`;
+const requester = (req: Request, userId?: string): string => {
+  if (userId) return `user:${userId}`;
+  const address = clientAddress(req);
+  return address.resolved
+    ? `ip:${ipKeyGenerator(address.address)}`
+    : `unresolved:${ipKeyGenerator(address.peer)}`;
+};
 
 const retrySeconds = (req: Request, options: Options): number => {
   const info = (req as Request & { rateLimit?: RateLimitInfo }).rateLimit;
