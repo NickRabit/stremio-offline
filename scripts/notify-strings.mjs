@@ -73,7 +73,8 @@ async function main() {
       return undefined;
     }
   })();
-  if (current === content) return;
+  // A Windows checkout may hand the file over with CRLF line endings; the content is what counts.
+  if (current?.replace(/\r\n/g, "\n") === content) return;
   if (check) {
     console.error(`${path.relative(ROOT, OUTPUT)} is stale; run \`npm run notify:strings\`.`);
     process.exitCode = 1;
