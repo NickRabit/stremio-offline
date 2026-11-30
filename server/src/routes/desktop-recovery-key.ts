@@ -6,7 +6,7 @@ import { log } from "../logger.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { restrictedMode } from "../restricted.js";
 import { ForbiddenError } from "../roles.js";
-import { matchRecoveryCode, verifyTotp } from "../totp.js";
+import { matchFactor, spendFactor } from "../two-factor.js";
 import { findUserById, twoFactorSetupRequired, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -61,17 +61,12 @@ export function registerDesktopRecoveryKeyRoutes(app: express.Application, ctx: 
         }
         let twoFactor = live.twoFactor;
         if (twoFactor) {
-          if (code !== undefined) {
-            const step = verifyTotp(twoFactor.secret, code, twoFactor.lastStep);
-            if (step === undefined) throw new AppError("The code is wrong.", "err.badCode", 400);
-            twoFactor = { ...twoFactor, lastStep: step };
-          } else if (recoveryCode !== undefined) {
-            const index = matchRecoveryCode(twoFactor.recovery, recoveryCode);
-            if (index === -1) throw new AppError("The code is wrong.", "err.badCode", 400);
-            twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, current) => current !== index) };
-          } else {
+          if (code === undefined && recoveryCode === undefined) {
             throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
           }
+          const matched = matchFactor(twoFactor, { code, recoveryCode });
+          if (!matched) throw new AppError("The code is wrong.", "err.badCode", 400);
+          twoFactor = spendFactor(twoFactor, matched, { code, recoveryCode });
         }
         createdAt = new Date().toISOString();
         state.users = (state.users ?? []).map((user) => user.id === live.id ? {

@@ -52,9 +52,14 @@ const mount = async (options: {
     ...(options.mustChangePassword ? { mustChangePassword: true } : {}),
     ...(options.factor ? {
       twoFactor: {
-        secret: FACTOR_SECRET,
         enabledAt: "2026-01-01T00:00:00.000Z",
-        lastStep: -1,
+        apps: [{
+          id: "tfa_00000001",
+          name: "",
+          secret: FACTOR_SECRET,
+          addedAt: "2026-01-01T00:00:00.000Z",
+          lastStep: -1,
+        }],
         recovery: ["a".repeat(64)],
       },
     } : {}),
