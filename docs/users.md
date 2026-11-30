@@ -130,6 +130,17 @@ dialog then shows ten **recovery codes** once; copy or download them, because
 each one signs you in a single time when the phone is not at hand. **New
 recovery codes** in the same section replaces the whole set.
 
+An account can have up to five authenticator apps, for example a phone and a
+tablet, or a phone and a password manager. Each app has its own key and a name
+shown in the same section with when it was added and last used; a code from any
+of them is accepted. **Add another app** asks for the password and a code from
+an app already set up, or a recovery code (which is then used up, even if the
+new app is never finished), and then shows a new QR code. **Remove** beside an
+app asks for the password and a code from any app or a recovery code. The last
+app cannot be removed; **Turn off** does that. Adding or removing an app keeps
+the other apps, the recovery codes and every signed-in device as they are. A
+lost phone: remove its app, then use **Sign out everywhere**.
+
 From then on a sign-in with the password asks for a code, or a recovery code
 through **Use a recovery code**. Sessions already signed in stay signed in, and
 turning the factor on or off signs the account's other devices out. Changing
@@ -157,7 +168,7 @@ Elsewhere:
   Users →** the account → **Turn off two-factor sign-in**, for a lost phone.
   The account is signed out everywhere.
 
-The secret behind the codes is stored in the data folder beside the password
+The secrets behind the codes are stored in the data folder beside the password
 hash. It is never in the settings backup and never in the log. Restoring a
 settings backup leaves the administrator requirement as it was.
 

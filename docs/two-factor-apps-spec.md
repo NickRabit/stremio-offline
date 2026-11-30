@@ -1,6 +1,6 @@
 # Two-factor sign-in with several authenticator apps
 
-Status: proposed. Builds on [two-factor-spec.md](two-factor-spec.md), which
+Status: implemented. Builds on [two-factor-spec.md](two-factor-spec.md), which
 stays the contract for everything this document does not change.
 
 ## Goal
