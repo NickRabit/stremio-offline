@@ -69,6 +69,7 @@ delivery, never stored rendered.
 | `follow.attention` — an automatic download of a follow needs the owner (rules below) | on | follow owner | as `episode.released` | yes |
 | `queue.finished` — the existing drain | off | as `drainFor` | — | counts only |
 | `queue.halted` / `queue.resumed` | on for administrators | administrators | role still admin | no |
+| `security.admins`, `security.twoFactorWeakened`, `security.adminSignIn`, `security.passwordEnvReset` — a security change on an administrator account (see [Security alerts](#security-alerts-for-administrators)) | always on for administrators, cannot be switched off | every administrator | role still admin | no, and never an account name |
 
 - **"May use the addon"** means `addonAllowed(addon, owner)` **and**
   `addon.enabled`; an addon that no longer exists counts as not allowed. A
@@ -430,6 +431,41 @@ missing in any language. English is the fallback.
   it reads `pending` and shows system notifications, and clears them on profile
   switch and sign-out, as the web does. The browser option is hidden there.
 - **Android TV**: nothing. A television is shared by definition.
+
+## Security alerts for administrators
+
+Added with several authenticator apps (0.7.178). The design is the section
+"Account security alerts" of [sign-in-security-spec.md](sign-in-security-spec.md);
+this branch implements it without the security history and the Statistics
+notice, which come with that specification.
+
+- **What raises one**: an administrator account created, promoted, demoted,
+  disabled, enabled again or deleted; two-factor sign-in turned off on an
+  administrator account (by its owner or another administrator) or no longer
+  required for administrators; on an administrator account an authenticator
+  app added or removed, new recovery codes, a password changed or reset by
+  another administrator, a sign-in with a recovery code; an administrator's
+  ntfy destination removed or its address replaced, ntfy switched off or moved
+  to another server; `ADMIN_PASSWORD_RESET` or a desktop recovery key applied.
+  Ordinary and child accounts raise nothing, and ordinary sign-ins never do.
+- **Always on and urgent**: the four kinds cannot be switched off (whoever
+  took over an administrator account could otherwise silence them first), and
+  they skip the fold delay, quiet hours and the hourly cap.
+- **Before silencing**: a destination that is about to be removed, an address
+  about to be replaced and a channel about to be switched off or moved first
+  get one best-effort message directly, so the old phone still hears it.
+- **No loss, no duplicates**: accounts are written to `state.json` and
+  notifications to SQLite, so a change first writes an intent row
+  (`security_intents`, with a hash of the account's security fields), and the
+  event is staged in the same SQLite batch that deletes the intent. At start-up
+  an intent whose account changed is completed and one whose account did not
+  is dropped.
+- **Text**: one generic sentence per change plus what to do if it was not you,
+  at either detail level. No account name, actor or address.
+- **Limits**: without an ntfy destination an administrator hears nothing until
+  the Statistics notice of the sign-in security specification ships. With one
+  administrator alone, a removed destination can only be warned by its own
+  farewell message.
 
 ## Server contract
 

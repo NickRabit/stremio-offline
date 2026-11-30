@@ -167,6 +167,12 @@ Elsewhere:
 - **An administrator** can turn another account's factor off in **Settings →
   Users →** the account → **Turn off two-factor sign-in**, for a lost phone.
   The account is signed out everywhere.
+- **Security alerts.** When an administrator account changes how it signs in
+  (an app added or removed, new recovery codes, a new password, the factor
+  turned off, a sign-in with a recovery code), when an administrator is added
+  or removed, or when the requirement is switched off, every administrator gets
+  a notification through ntfy at once, even in quiet hours. These alerts cannot
+  be switched off. See [Security alerts](notifications-spec.md#security-alerts-for-administrators).
 
 The secrets behind the codes are stored in the data folder beside the password
 hash. It is never in the settings backup and never in the log. Restoring a

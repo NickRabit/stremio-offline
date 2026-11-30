@@ -521,7 +521,8 @@ address in Settings -> Account -> Notifications and chooses its events, quiet
 hours and whether titles are shown. Events: a new episode of a followed series,
 a followed episode downloaded, any other download finished or failed, an
 automatic download that needs attention, the queue finished, the queue stopped
-or runs again (administrators). Events are written in the same SQLite batch as
+or runs again (administrators), and security changes on administrator
+accounts (0.7.178, always on: see [Security alerts](notifications-spec.md#security-alerts-for-administrators)). Events are written in the same SQLite batch as
 the change that caused them, folded per two minutes, checked again at delivery
 against what the account may see, and never sent to child accounts.
 Notifications need SQLite storage.
