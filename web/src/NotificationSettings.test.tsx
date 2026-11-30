@@ -64,6 +64,8 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
     account: initialAccount,
     admin: initialAdmin,
     testOk: true,
+    failSettingsPatch: false,
+    disableOnFailedTest: false,
   };
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -73,6 +75,10 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
     calls.push({ url, method, body });
 
     if (url === "/api/notifications/settings") {
+      if (method === "PATCH" && state.failSettingsPatch) {
+        state.failSettingsPatch = false;
+        return json({ error: "The settings could not be saved.", messageKey: "err.invalidRequest" }, 500);
+      }
       if (method === "PATCH") {
         const patch = JSON.parse(body ?? "{}") as {
           events?: Partial<Record<NotificationKind, boolean>>;
@@ -109,6 +115,12 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
       return json(state.account);
     }
     if (url === "/api/notifications/destinations/ntfy%2F1/test") {
+      if (!state.testOk && state.disableOnFailedTest) {
+        state.account = {
+          ...state.account,
+          destinations: state.account.destinations.map((item) => ({ ...item, disabledReason: "unauthorized" })),
+        };
+      }
       return json({ ok: state.testOk });
     }
     if (url === "/api/notifications/admin") {
@@ -326,6 +338,68 @@ describe("NotificationSettings", () => {
     expect(onNotify).toHaveBeenLastCalledWith(en["notifySettings.testFailed"]);
   });
 
+  it("restores the confirmed quiet time after a failed save and builds the next save from it", async () => {
+    const installed = installFetch(accountView({
+      prefs: { events: defaultEvents(), allAccounts: false, quiet: { from: "22:00", to: "07:00" } },
+    }));
+    await act(async () => {
+      root.render(<NotificationSettings onNotify={onNotify} onError={onError}/>);
+      await flush();
+    });
+    const from = () => byAria<HTMLInputElement>(en["notifySettings.quietFrom"]);
+    const to = () => byAria<HTMLInputElement>(en["notifySettings.quietTo"]);
+    const type = async (input: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+        await flush();
+      });
+    };
+
+    installed.state.failSettingsPatch = true;
+    await type(from(), "23:00");
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(from().value).toBe("22:00");
+
+    await type(from(), "");
+    expect(from().value).toBe("22:00");
+    expect(writes()).toHaveLength(1);
+
+    await type(to(), "06:00");
+    expect(JSON.parse(writes()[1]!.body!)).toEqual({ quiet: { from: "22:00", to: "06:00" } });
+    expect(from().value).toBe("22:00");
+    expect(to().value).toBe("06:00");
+  });
+
+  it("shows the destination as switched off right after a refused test, and active after a passing failure", async () => {
+    const installed = installFetch(accountView({ destinations: [destination()] }));
+    await act(async () => {
+      root.render(<NotificationSettings onNotify={onNotify} onError={onError}/>);
+      await flush();
+    });
+    const test = () => [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["notifySettings.test"])!;
+
+    installed.state.testOk = false;
+    await act(async () => {
+      test().click();
+      await flush();
+      await flush();
+    });
+    expect(onNotify).toHaveBeenLastCalledWith(en["notifySettings.testFailed"]);
+    expect(host.textContent).not.toContain(en["notifySettings.disabled"]);
+
+    installed.state.disableOnFailedTest = true;
+    await act(async () => {
+      test().click();
+      await flush();
+      await flush();
+    });
+    expect(host.textContent).toContain(en["notifySettings.disabled"]);
+  });
+
   it("asks before regenerating or removing and does nothing when declined", async () => {
     await renderAccount(accountView({ destinations: [destination()] }));
     const confirmMock = vi.fn(() => false);
@@ -350,6 +424,43 @@ describe("NotificationSettings", () => {
 });
 
 describe("NotificationChannelSettings", () => {
+  it("keeps a typed server address through a parent render and a LAN save until its own save", async () => {
+    await renderAdmin();
+    const server = () => byAria<HTMLInputElement>(en["notifyAdmin.server"]);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(server(), "https://typed.example");
+      server().dispatchEvent(new Event("input", { bubbles: true }));
+      server().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([input, init]) =>
+      String(input) === "/api/notifications/admin" && (init?.method ?? "GET") === "GET").length;
+    const readsBefore = reads();
+    await act(async () => {
+      root.render(<NotificationChannelSettings onNotify={onNotify} onError={() => onError()}/>);
+      await flush();
+    });
+    expect(reads()).toBe(readsBefore);
+    expect(server().value).toBe("https://typed.example");
+
+    await act(async () => {
+      byAria<HTMLInputElement>(en["notifyAdmin.lan"]).click();
+      await flush();
+    });
+    expect(server().value).toBe("https://typed.example");
+    expect(writes().map((call) => JSON.parse(call.body!))).toEqual([{ ntfy: { allowLan: true } }]);
+
+    const save = server().closest(".credentials-row")!.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => {
+      save.click();
+      await flush();
+    });
+    expect(writes().map((call) => JSON.parse(call.body!))).toEqual([
+      { ntfy: { allowLan: true } },
+      { ntfy: { server: "https://typed.example" } },
+    ]);
+    expect(server().value).toBe("https://typed.example");
+  });
   it("saves enabled, server, and LAN changes", async () => {
     await renderAdmin();
     const enabled = byAria<HTMLSelectElement>(en["notifyAdmin.enabled"]);

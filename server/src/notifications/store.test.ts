@@ -499,3 +499,31 @@ test("pruning removes old finished deliveries and unreferenced events", async (t
   assert.deepEqual(await database.all("SELECT id FROM notification_deliveries"), [{ id: "waiting" }]);
   assert.deepEqual(await database.all("SELECT id FROM notification_events"), [{ id: "old-waiting" }]);
 });
+
+test("moving ntfy to another origin drops the token in the same write unless a new one comes with it", async (t) => {
+  const { store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
+  await store.saveNtfyChannel({ enabled: true, server: "https://ntfy.example", token: "old-token" });
+  const writes = counts.run;
+
+  await store.saveNtfyChannel({ server: "https://ntfy.example/sub/path" });
+  assert.equal(store.ntfyChannel().token, "old-token", "a new path on the same origin keeps the token");
+
+  await store.saveNtfyChannel({ server: "https://ntfy.example:8443" });
+  assert.equal(store.ntfyChannel().token, "", "a new port is a new origin");
+  assert.equal(counts.run, writes + 2, "address and token change in one write");
+
+  await store.saveNtfyChannel({ server: "https://ntfy.example", token: "fresh-token" });
+  await store.saveNtfyChannel({ server: "http://ntfy.example" });
+  assert.equal(store.ntfyChannel().token, "", "a new scheme is a new origin");
+
+  await store.saveNtfyChannel({ server: "https://ntfy.example", token: "fresh-token" });
+  await store.saveNtfyChannel({ server: "https://other.example", token: "other-token" });
+  assert.deepEqual(store.ntfyChannel(), { enabled: true, server: "https://other.example", allowLan: false, token: "other-token" });
+
+  await store.saveNtfyChannel({ server: "" });
+  assert.equal(store.ntfyChannel().token, "", "clearing the server drops the token");
+
+  await store.saveNtfyChannel({ token: "set-before-server" });
+  await store.saveNtfyChannel({ server: "https://ntfy.example" });
+  assert.equal(store.ntfyChannel().token, "set-before-server", "a token entered before any server stays with the first server");
+});

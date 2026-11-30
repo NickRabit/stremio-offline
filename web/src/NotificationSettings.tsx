@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
@@ -29,20 +29,29 @@ const EVENT_OPTIONS = [
 
 const DEFAULT_QUIET = { from: "22:00", to: "07:00" };
 
+/** The latest callback without making it a load dependency: a parent that renders again with a
+ *  new function must not reload the section and throw away what is being typed. */
+function useLatest<T>(value: T) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
 export function NotificationSettings({ restricted = false, onNotify, onError }: AccountProps) {
   const [view, setView] = useState<NotificationSettingsView | null>(null);
   const [busy, setBusy] = useState(false);
   const [quietTimes, setQuietTimes] = useState(DEFAULT_QUIET);
+  const reportError = useLatest(onError);
 
   useEffect(() => {
     if (restricted) return;
     let active = true;
     void api.notificationSettings().then(
       (next) => { if (active) setView(next); },
-      (error) => { if (active) onError(error); },
+      (error) => { if (active) reportError.current(error); },
     );
     return () => { active = false; };
-  }, [onError, restricted]);
+  }, [reportError, restricted]);
 
   useEffect(() => {
     if (view?.prefs.quiet) setQuietTimes(view.prefs.quiet);
@@ -54,8 +63,8 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
   const showNtfy = view.channels.ntfy || Boolean(ntfy);
   const updateSettings = async (patch: Parameters<typeof api.updateNotificationSettings>[0]) => {
     setBusy(true);
-    try { setView(await api.updateNotificationSettings(patch)); }
-    catch (error) { onError(error); }
+    try { setView(await api.updateNotificationSettings(patch)); return true; }
+    catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
   const replaceView = async (request: () => Promise<NotificationSettingsView>) => {
@@ -78,14 +87,16 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
     setQuietTimes(DEFAULT_QUIET);
     void updateSettings({ quiet: DEFAULT_QUIET });
   };
-  const changeQuietTime = (field: "from" | "to", value: string) => {
-    const next = { ...quietTimes, [field]: value };
-    if (next.from === next.to) {
-      setQuietTimes((current) => ({ ...current }));
+  const changeQuietTime = async (field: "from" | "to", value: string) => {
+    // Built from what the server confirmed, so a field whose save failed never rides along.
+    const confirmed = view.prefs.quiet ?? DEFAULT_QUIET;
+    const next = { ...confirmed, [field]: value };
+    if (!value || next.from === next.to) {
+      setQuietTimes(confirmed);
       return;
     }
     setQuietTimes(next);
-    void updateSettings({ quiet: next });
+    if (!await updateSettings({ quiet: next })) setQuietTimes(confirmed);
   };
   const copyAddress = async (destination: NotificationDestination) => {
     try {
@@ -98,6 +109,8 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
     try {
       const result = await api.testNotificationDestination(destination.id);
       onNotify(t(result.ok ? "notifySettings.testSent" : "notifySettings.testFailed"));
+      // A refused test may have switched the destination off; show what the server now holds.
+      if (!result.ok) setView(await api.notificationSettings());
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   };
@@ -169,14 +182,14 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
                 aria-label={t("notifySettings.quietFrom")}
                 value={quietTimes.from}
                 disabled={busy}
-                onChange={(event) => changeQuietTime("from", event.target.value)}
+                onChange={(event) => void changeQuietTime("from", event.target.value)}
               />
               <input
                 type="time"
                 aria-label={t("notifySettings.quietTo")}
                 value={quietTimes.to}
                 disabled={busy}
-                onChange={(event) => changeQuietTime("to", event.target.value)}
+                onChange={(event) => void changeQuietTime("to", event.target.value)}
               />
             </div>}
           </div>
@@ -224,26 +237,26 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
 export function NotificationChannelSettings({ restricted = false, onError }: AccountProps) {
   const [view, setView] = useState<NotificationAdminView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [server, setServer] = useState("");
+  // null while nothing is typed: the field then shows the address the server confirmed.
+  const [serverDraft, setServerDraft] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  const reportError = useLatest(onError);
   useUnsavedDraft(token.trim() !== "", token);
+  useUnsavedDraft(serverDraft !== null && serverDraft.trim() !== (view?.ntfy.server ?? ""), serverDraft ?? "");
 
   useEffect(() => {
     if (restricted) return;
     let active = true;
     void api.notificationAdmin().then(
       (next) => { if (active) setView(next); },
-      (error) => { if (active) onError(error); },
+      (error) => { if (active) reportError.current(error); },
     );
     return () => { active = false; };
-  }, [onError, restricted]);
-
-  useEffect(() => {
-    if (view) setServer(view.ntfy.server);
-  }, [view]);
+  }, [reportError, restricted]);
 
   if (restricted || !view) return null;
 
+  const server = serverDraft ?? view.ntfy.server;
   const save = async (ntfy: Parameters<typeof api.updateNotificationAdmin>[0]["ntfy"]) => {
     setBusy(true);
     try {
@@ -293,11 +306,11 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
               aria-label={t("notifyAdmin.server")}
               value={server}
               disabled={busy}
-              onChange={(event) => setServer(event.target.value)}
+              onChange={(event) => setServerDraft(event.target.value)}
             />
           </label>
           <div className="setting-actions">
-            <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ server: server.trim() })}>
+            <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ server: server.trim() }).then((saved) => { if (saved) setServerDraft(null); })}>
               {t("common.save")}
             </button>
           </div>

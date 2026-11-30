@@ -159,3 +159,30 @@ test("a channel without a server or a destination without a topic makes no reque
   }
   assert.equal(fake.calls.length, 0);
 });
+
+test("the first message after a move to another origin carries no old credentials", async (t) => {
+  const { NotificationStore } = await import("./store.js");
+  const { openAppDatabase } = await import("../storage/app-database.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const dir = mkdtempSync(path.join(tmpdir(), "ntfy-origin-"));
+  const database = await openAppDatabase({ dataDir: dir });
+  t.after(async () => { await database.close(); rmSync(dir, { recursive: true, force: true }); });
+  const store = new NotificationStore({ database, users: () => [], now: Date.now, timeZone: () => "UTC" });
+  await store.load();
+  await store.saveNtfyChannel({ enabled: true, server: "https://old.example", token: "old-token" });
+
+  const fake = fakeFetch(() => bodyResponse(200));
+  const transport = createNtfyTransport({ channel: () => store.ntfyChannel(), fetch: fake.fetch });
+
+  await store.saveNtfyChannel({ server: "https://new.example" });
+  await transport.send(destination, message());
+  assert.equal(fake.calls[0]!.url, `https://new.example/${destination.topic}`);
+  assert.equal(new Headers(fake.calls[0]!.init.headers).get("authorization"), null);
+
+  await store.saveNtfyChannel({ server: "https://third.example", token: "third-token" });
+  await transport.send(destination, message());
+  assert.equal(fake.calls[1]!.url, `https://third.example/${destination.topic}`);
+  assert.equal(new Headers(fake.calls[1]!.init.headers).get("authorization"), "Bearer third-token");
+});

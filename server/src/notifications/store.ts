@@ -121,6 +121,11 @@ const ntfyChannelFrom = (value: unknown): NtfyChannel => {
   return channel;
 };
 
+const serverOrigin = (server: string): string => {
+  if (server === "") return "";
+  try { return new URL(server).origin; } catch { return server; }
+};
+
 export class NotificationStore {
   private readonly database: AppDatabase | undefined;
   private readonly users: () => readonly NotificationRecipient[];
@@ -201,8 +206,13 @@ export class NotificationStore {
     return { ntfy: this.ntfy.enabled && this.ntfy.server !== "" };
   }
 
+  /** A token belongs to the server it was entered for: moving to another origin drops it in the
+   *  same write, unless the same patch brings a new one. A new path on the same origin keeps it. */
   async saveNtfyChannel(patch: Partial<NtfyChannel>): Promise<NtfyChannelView> {
     const next = { ...this.ntfy, ...patch };
+    if (patch.token === undefined && this.ntfy.server !== "" && serverOrigin(next.server) !== serverOrigin(this.ntfy.server)) {
+      next.token = "";
+    }
     if (JSON.stringify(next) !== JSON.stringify(this.ntfy)) {
       if (this.database) {
         await this.database.run(
