@@ -1940,10 +1940,30 @@ setInterval(() => {}, 1000);
       signalEvents.on("signal", read);
     });
   };
-  const produce = async (outTime: number, end = false, output?: ReturnType<typeof once>) => {
-    await writeFile(control, JSON.stringify({ outTime, end }));
-    process.kill(session.process.pid!, "SIGUSR1");
-    if (output) await output;
+  /** Hands the fake one command and resolves once it has answered that very command. The fake reads
+   *  the control file when the signal arrives, so the next command must not be written before then:
+   *  waiting for any stdout chunk could take the startup progress line for the reply, and the fake
+   *  would then read the next command (an `end` exits) before that command's own signal is sent. */
+  const produce = async (outTime: number, end = false) => {
+    const child = session.process;
+    const reply = `out_time_us=${Math.round(outTime * 1_000_000)}\nprogress=${end ? "end" : "continue"}\n`;
+    let text = "";
+    let onData!: (chunk: Buffer | string) => void;
+    let onClose!: () => void;
+    const answered = new Promise<void>((resolve, reject) => {
+      onData = (chunk) => { text += String(chunk); if (text.includes(reply)) resolve(); };
+      onClose = () => reject(new Error(`The fake FFmpeg closed before answering ${JSON.stringify(reply)}`));
+      child.stdout!.on("data", onData);
+      child.once("close", onClose);
+    });
+    try {
+      await writeFile(control, JSON.stringify({ outTime, end }));
+      process.kill(child.pid!, "SIGUSR1");
+      await answered;
+    } finally {
+      child.stdout!.off("data", onData);
+      child.off("close", onClose);
+    }
   };
 
   t.after(async () => {
@@ -2025,8 +2045,7 @@ test("the lead cap suspends at the high mark, resumes at the low mark, and stops
 
 test("the lead cap never suspends before the first segment of the generation is fetched", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
   const { manager, session, signals, nextSignal, produce } = await leadCapFixture(t, "300", "lead-first-segment");
-  const output = once(session.process.stdout!, "data");
-  await produce(900, false, output);
+  await produce(900);
   assert.equal(signals.includes("SIGSTOP"), false);
 
   const stopped = nextSignal();
@@ -2107,8 +2126,7 @@ test("a waiting position is dropped once the client fetched up to it", { timeout
 
 test("the cap ignores a waiting position while it is off", { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
   const { manager, session, signals, produce } = await leadCapFixture(t, "0", "lead-waiting-off");
-  const output = once(session.process.stdout!, "data");
-  await produce(900, false, output);
+  await produce(900);
 
   manager.waitingFor(session.id, 850);
   await flushPlayback();
@@ -2248,8 +2266,7 @@ for (const row of [
 ] as const) {
   test(`the lead cap stays off when ${row.name}`, { timeout: 20_000, skip: FAKE_FFMPEG_SKIP }, async (t) => {
     const { manager, session, signals, produce } = await leadCapFixture(t, row.high, `lead-off-${row.name}`);
-    const output = once(session.process.stdout!, "data");
-    await produce(900, false, output);
+    await produce(900);
     manager.fetched(session.id, String(session.generation), "seg-0-000180.m4s");
     await waitForLedger(session, () => session.ledger.generations.get(session.generation)?.furthestSegment === 180);
     assert.equal(session.ledger.generations.get(session.generation).fetchedSeconds, undefined, "the playlist is not read while the cap is off");
@@ -2312,7 +2329,7 @@ test("a failed seek restores the playing monitor so the cap keeps applying", { t
   assert.equal(signals[beforeEdge], "SIGCONT");
 
   const beforeStop = signals.length;
-  await produce(1800, false, once(session.process.stdout!, "data"));
+  await produce(1800);
   assert.equal(signals[beforeStop], "SIGSTOP");
   assert.deepEqual(signals, ["SIGSTOP", "SIGCONT", "SIGSTOP", "SIGCONT", "SIGSTOP"]);
   await manager.stop(session.id);
