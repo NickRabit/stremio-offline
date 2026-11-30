@@ -190,7 +190,12 @@ who has the kind enabled and an active destination, as it does today. Each row c
 stable event ID in its dedupe key, so every recipient's row refers to the same ban. Zero
 eligible recipients means no notification rows. A retried or replayed transition writes
 neither a second audit record nor a second row for any recipient: the audit record is unique
-by event ID, and notification rows are unique by recipient and dedupe key. Delivery reuses
+by event ID, and notification rows are unique by recipient and dedupe key. Select recipients
+and destinations only on the first successful commit of a security transition. A replay of
+that commit skips notification staging entirely, even after preferences change or a new
+destination is added. On dispatch, recheck the original recipient's current access and
+preferences. A rolled-back transition remains eligible for its first successful commit.
+Delivery reuses
 the existing folding in `NotificationStore.stage`: events of one kind for one recipient and
 one destination join the same waiting delivery, whose due time follows the existing fold
 delay and quiet hours. The new kinds are not urgent kinds. A folded ban message
@@ -242,6 +247,11 @@ Delivery must run outside the authentication request.
      exactly one audit record. Commit another with two eligible administrators and verify
      one audit record and two notification event rows that share its event ID. Replay each
      transition and verify that neither count grows.
+   - Changed destinations: after the first ban commits with no recipients, enable alerts
+     for an administrator and replay that ban. Verify zero notification rows and deliveries.
+     After a subsequent ban is delivered, add a second eligible administrator with a
+     destination and replay the delivered ban. Verify no new event rows, delivery rows or
+     outbound messages. A fresh ban reaches both administrators.
    - Burst before a ban: start with empty counters and one eligible administrator with an
      active ntfy destination. Record ten verified failures from one public address within
      ten minutes. Verify one burst notification event and no ban. Replay the burst with
