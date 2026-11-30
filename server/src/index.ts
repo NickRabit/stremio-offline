@@ -161,6 +161,7 @@ import { PathReservations, queuedItemPaths, reservationPause } from "./path-rese
 import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type LibraryBusyDeps } from "./library-busy.js";
 import { NotificationStore } from "./notifications/store.js";
 import { createQueueNotifier } from "./notifications/queue-events.js";
+import { createFollowNotifier } from "./notifications/follow-events.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -2513,6 +2514,7 @@ const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta
  *  past the cache, so a new episode is seen the day it appears. */
 const followService = new FollowService({
   store: followStore,
+  notifications: createFollowNotifier({ store: notifications, users: () => store.users() }),
   now: () => Date.now(),
   owner: (userId) => {
     const user = findUserById(store.users(), userId);

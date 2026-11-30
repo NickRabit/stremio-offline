@@ -148,17 +148,46 @@ export class NotificationStore {
     return normalizedPrefs(this.storedPrefs.get(userId), admin);
   }
 
+  releaseSince(userId: string): string | undefined {
+    const stored = this.storedPrefs.get(userId);
+    return isObject(stored) && typeof stored.releaseSince === "string" ? stored.releaseSince : undefined;
+  }
+
   async savePrefs(userId: string, next: NotificationPrefs): Promise<NotificationPrefs> {
     const admin = this.users().find((user) => user.id === userId)?.role === "admin";
     const normalized = normalizedPrefs(next, admin);
-    if (JSON.stringify(normalized) === JSON.stringify(this.prefsFor(userId))) return normalized;
+    const stored = this.storedPrefs.get(userId);
+    const storedEvents = isObject(stored) && isObject(stored.events) ? stored.events : undefined;
+    const storedReleaseWanted = this.storedPrefs.has(userId)
+      ? storedEvents?.["episode.released"] !== false
+      : false;
+    const releaseWanted = normalized.events["episode.released"];
+    const releaseSince = this.releaseSince(userId);
+    const startsReleases = releaseWanted && !storedReleaseWanted;
+    if (JSON.stringify(normalized) === JSON.stringify(this.prefsFor(userId)) && !startsReleases) return normalized;
     if (!this.database) return normalized;
+    const data = {
+      ...normalized,
+      ...(releaseSince || startsReleases ? { releaseSince: startsReleases ? new Date(this.now()).toISOString() : releaseSince } : {}),
+    };
     await this.database.run(
       "INSERT INTO notification_prefs (owner, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(owner) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-      [userId, JSON.stringify(normalized), new Date(this.now()).toISOString()],
+      [userId, JSON.stringify(data), new Date(this.now()).toISOString()],
     );
-    this.storedPrefs.set(userId, normalized);
+    this.storedPrefs.set(userId, data);
     return copyPrefs(normalized);
+  }
+
+  /** Called on the transition to having an active destination: announcements start now. */
+  async markReleaseWanted(userId: string): Promise<void> {
+    const since = new Date(this.now()).toISOString();
+    if (!this.database || this.releaseSince(userId) === since) return;
+    const data = { ...this.prefsFor(userId), releaseSince: since };
+    await this.database.run(
+      "INSERT INTO notification_prefs (owner, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(owner) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+      [userId, JSON.stringify(data), new Date(this.now()).toISOString()],
+    );
+    this.storedPrefs.set(userId, data);
   }
 
   destinationsFor(userId: string): DestinationView[] {

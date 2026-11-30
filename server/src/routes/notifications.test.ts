@@ -246,7 +246,7 @@ test("PATCH merges changes and answers the saved preferences", async (t) => {
   assert.equal(harness.writes(), 1);
 });
 
-test("PATCH leaves an unchanged preference set unwritten", async (t) => {
+test("PATCH writes releaseSince when default-on releases start with no preferences row", async (t) => {
   const user = account(USER, "user");
   const harness = await mount([user]);
   t.after(harness.close);
@@ -256,7 +256,8 @@ test("PATCH leaves an unchanged preference set unwritten", async (t) => {
     body: { events: { "episode.released": true }, allAccounts: false },
   });
   assert.equal(response.status, 200);
-  assert.equal(harness.writes(), 0);
+  assert.equal(harness.writes(), 1);
+  assert.ok(harness.notifications.releaseSince(USER));
 });
 
 test("ordinary accounts cannot enable administrator-only settings", async (t) => {

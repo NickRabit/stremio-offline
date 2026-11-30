@@ -128,19 +128,20 @@ test("loads defaults and clamps administrator preferences after demotion", async
   assert.deepEqual(demoted.quiet, { from: "22:00", to: "07:00" });
 });
 
-test("saving unchanged preferences writes nothing and a change performs one write", async (t) => {
+test("saving default-on preferences creates releaseSince and later unchanged saves write nothing", async (t) => {
   const { store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
   const unchanged = defaultPrefs(true);
   assert.deepEqual(await store.savePrefs(ADMIN, unchanged), unchanged);
-  assert.equal(counts.run, 0);
+  assert.equal(counts.run, 1);
+  assert.ok(store.releaseSince(ADMIN));
 
   const changed = defaultPrefs(true);
   changed.events["download.completed"] = true;
   assert.deepEqual(await store.savePrefs(ADMIN, changed), changed);
-  assert.equal(counts.run, 1);
+  assert.equal(counts.run, 2);
   assert.deepEqual(store.prefsFor(ADMIN), changed);
   await store.savePrefs(ADMIN, changed);
-  assert.equal(counts.run, 1);
+  assert.equal(counts.run, 2);
 });
 
 test("stage skips every unwanted or undeliverable event", async (t) => {
