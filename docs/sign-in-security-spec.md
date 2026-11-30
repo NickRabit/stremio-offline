@@ -75,17 +75,32 @@ authenticated sessions keep working so an administrator can undo a mistake.
   remove individual rules. Show overlapping active rules after removal. Normalize before
   matching and reject a rule covering the acting administrator's current address, a trusted
   proxy or an allow-listed address.
+- When several active bans match one address, automatic or manual, host or CIDR, the
+  strictest one decides. A permanent ban wins over any timed ban: the response carries the
+  permanent-ban key and no Retry-After. If every matching ban is timed, use the latest expiry
+  for both the Retry-After header and the remaining seconds in the body. The result does not
+  depend on the order in which the rules were created. Evaluate it from the rules active at
+  request time, never from a cached verdict, so removing a rule or reaching an expiry
+  immediately yields the result of the remaining rules, or no ban when none remain.
 - Seed the allow-list with loopback, RFC 1918 and IPv6 unique-local ranges. Allow
   administrators to add or remove home-network exceptions. Always exempt private, loopback and
   link-local addresses from automatic bans. Allow-list entries suppress address bans only.
   Retain short throttling and account protection. If the current address is unresolved,
   disable manual ban creation until the administrator connects from a resolvable address.
   Reject conflicting manual rules when changing either list.
-- A successful operator `ADMIN_PASSWORD_RESET` restores access by clearing bans, account locks
-  and their triggering counters. A successful local desktop recovery with the existing
-  one-time recovery key restores the recovered account. Only recovery of an administrator may
-  clear installation-wide bans. Preserve the audit trail and the account’s disabled status.
-  Failed, cancelled and remote recovery cannot clear policy. Store a pending cleanup ID and
+- The scope of a successful recovery depends on its method and on the role of the recovered
+  account:
+
+  | Recovery | Clears |
+  | --- | --- |
+  | Operator `ADMIN_PASSWORD_RESET`, any target role | Installation-wide: every automatic and manual source ban, every account lock, and the source and account failure counters behind them. |
+  | Desktop recovery key, administrator account | The same installation-wide scope. |
+  | Desktop recovery key, ordinary account | Only that account: its lock and its per-name failure counters across all sources. |
+
+  Desktop recovery of an ordinary account leaves every source ban, every source counter and
+  every other account's lock and counters in force. No recovery changes the allow-list,
+  removes audit history or changes the account's disabled status. Failed, cancelled and
+  remote recovery cannot clear policy. Store a pending cleanup ID and
   scope in the same state.json write that changes the credential and consumes the recovery
   key. Before accepting sign-ins, apply that ID once in a SQLite transaction, record
   completion there, then remove the pending marker. Resume an interrupted cleanup on boot
@@ -156,8 +171,15 @@ destination. An administrator can disable each independently.
 
 Use generic external text even for detailed destinations, for example “Repeated sign-in
 failures detected. Open Statistics for details.” Keep names, addresses and device descriptions
-inside the administrator view. Send one alert per committed ban and at most one burst per
-source per hour. Deduplicate new-address alerts per administrator account and address within
+inside the administrator view. Distinguish a security event from a delivered message. Every
+committed automatic ban records exactly one logical notification event, with its own
+transition identifier in the dedupe key, whether or not it is delivered right away. Delivery
+reuses the existing folding in `NotificationStore.stage`: events of one kind for one
+recipient and one destination join the same waiting delivery, whose due time follows the
+existing fold delay and quiet hours. The new kinds are not urgent kinds. A folded ban message
+states the localized number of bans, for example “3 sign-in sources were banned. Open
+Statistics for details.”, and never lists addresses, names or devices. Record at most one
+burst event per source per hour. Deduplicate new-address alerts per administrator account and address within
 the baseline period. All three kinds respect quiet hours and existing delivery caps. Preserve
 a committed security decision when notifications are disabled, unavailable or retried.
 Delivery must run outside the authentication request.
@@ -181,7 +203,23 @@ Delivery must run outside the authentication request.
    Exercise password, factor and web/TV pairing session issuance through their real routes.
    Confirm the response for a locked identity preserves account privacy. Exercise both reset
    paths in JSON-only mode, restart, then enable SQLite and verify newly created bans survive.
+   - Recovery scope: lock an ordinary account while an unrelated source ban is active. Recover
+     the account with the desktop key and verify the lock and its counters are gone while the
+     source ban still refuses that source with its original expiry. Recreate the same state and
+     recover the same account with `ADMIN_PASSWORD_RESET`; verify the source ban, the lock and
+     the counters are all gone. Repeat the desktop path for an administrator and verify the
+     installation-wide result.
+   - Overlap: create a host ban and a covering CIDR ban for the same address in both orders.
+     With two timed bans, both the header and the body report the later expiry. With one
+     permanent rule, the response is the permanent ban without Retry-After. Remove the
+     permanent rule while the timed ban is still active and verify the next response reports
+     the timed ban and its own expiry. Remove the last rule and verify sign-in is admitted.
 4. Wire the three alerts to the shipped notification pipeline. Verify one event per crossing
    under concurrency and restart, preference migration, generic English/Czech content, quiet
-   hours, delivery failure and a recipient demoted or disabled before send. Verify the
-   administrator UI at desktop and mobile sizes after functional checks pass.
+   hours, delivery failure and a recipient demoted or disabled before send.
+   - Folding: with one eligible administrator, one ntfy destination and quiet hours active,
+     commit two automatic bans on different sources. Verify two recorded events and no
+     message during quiet hours, then exactly one message after quiet hours end that reports
+     two bans in English and Czech and contains no address or account name.
+
+   Verify the administrator UI at desktop and mobile sizes after functional checks pass.

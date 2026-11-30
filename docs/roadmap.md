@@ -775,16 +775,20 @@ What to build, in this order:
 4. **Manual ban and unban.** *Ban* beside any address in the overview, an
    address or a range (CIDR, such as `203.0.113.0/24`) added by hand, for good
    or for 1 hour, 24 hours or 7 days, with a note of who banned it and why; a
-   list of bans with *Unban*. An allow-list of addresses that are never banned,
+   list of bans with *Unban*. Where bans overlap, a permanent one wins, otherwise
+   the latest expiry. An allow-list of addresses that are never banned,
    the home network by default. Safeguards: an administrator cannot ban the
    address they are connected from; private addresses are slowed, never banned
    automatically; and the
    [`ADMIN_PASSWORD_RESET`](configuration.md#account-fallback) boot and the
    desktop's **Recover an account** restore access within the scope of the
-   authenticated recovery. Only administrator or operator recovery clears
-   installation-wide bans.
+   authenticated recovery. The operator reset and desktop recovery of an
+   administrator clear every ban and lock; desktop recovery of an ordinary
+   account clears only that account's lock.
 5. **Alerts.** Through [Notifications](#notifications): an automatic ban, a
-   burst of failures, or an administrator signing in from a new address.
+   burst of failures, or an administrator signing in from a new address. Each
+   ban is its own event; bans waiting for delivery, for example during quiet
+   hours, arrive as one message with their count.
 
 The [implementation specification](sign-in-security-spec.md) defines the proposed defaults, recovery rules, ntfy integration and acceptance tests.
 
