@@ -10,6 +10,15 @@ import { DEFAULT_SUBTITLE_STYLE } from "./subtitle-style";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const notificationStub = (url: string) => {
+  if (url === "/api/notifications/settings") {
+    return Promise.resolve(json({ available: false, prefs: {}, destinations: [], channels: { ntfy: false }, admin: false }));
+  }
+  if (url === "/api/notifications/admin") {
+    return Promise.resolve(json({ available: false, ntfy: { enabled: false, server: "", allowLan: false, tokenSet: false } }));
+  }
+};
+
 const settings = (over: Partial<AppSettings> = {}): AppSettings => ({
   concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2,
   uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
@@ -37,7 +46,10 @@ beforeEach(() => {
   localStorage.clear();
   document.documentElement.removeAttribute("style");
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-    if (String(input).includes("/api/home/layout")) {
+    const url = String(input);
+    const notifications = notificationStub(url);
+    if (notifications) return notifications;
+    if (url.includes("/api/home/layout")) {
       return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
     }
     return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
@@ -79,6 +91,8 @@ const selectTab = async (name: string) => {
 const stubSourceProfiles = () => {
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
+    const notifications = notificationStub(url);
+    if (notifications) return notifications;
     if (url === "/api/source-profiles") return Promise.resolve(json({ profiles: sourceProfiles }));
     if (url === "/api/admin/source-profiles") return Promise.resolve(json({ profiles: sourceProfiles }));
     if (url === "/api/addons") return Promise.resolve(json([]));
@@ -97,6 +111,8 @@ describe("SettingsPage tabs", () => {
   it("shows an administrator seven tabs and keeps the instance services out of Downloads", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
       if (url.includes("/api/media-servers/libraries")) return Promise.resolve(json({ libraries: [] }));
       if (url.includes("/api/media-servers")) return Promise.resolve(json({ connections: [], keyConfigured: true }));
       if (url.includes("/api/libraries")) return Promise.resolve(json([]));
@@ -113,7 +129,7 @@ describe("SettingsPage tabs", () => {
     expect(host.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).toBeNull();
 
     await selectTab("Services");
-    expect(host.querySelectorAll(".credentials-section")).toHaveLength(2);
+    expect(host.querySelectorAll(".credentials-section")).toHaveLength(3);
     expect(host.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).not.toBeNull();
   });
 
@@ -135,6 +151,8 @@ describe("SettingsPage tabs", () => {
   it("moves an administrator along the tab strip with the arrow keys and End", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
       if (url.includes("/api/media-servers/libraries")) return Promise.resolve(json({ libraries: [] }));
       if (url.includes("/api/media-servers")) return Promise.resolve(json({ connections: [], keyConfigured: true }));
       if (url.includes("/api/libraries")) return Promise.resolve(json([]));
@@ -328,6 +346,8 @@ describe("SettingsPage tabs", () => {
   it("shows an administrator the Libraries tab, and Playback only once it is chosen", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
       if (url.includes("/api/media-servers/libraries")) return Promise.resolve(json({ libraries: [] }));
       if (url.includes("/api/media-servers")) return Promise.resolve(json({ connections: [], keyConfigured: true }));
       if (url.includes("/api/libraries")) return Promise.resolve(json([]));
