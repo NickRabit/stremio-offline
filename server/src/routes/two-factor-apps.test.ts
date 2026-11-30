@@ -307,6 +307,32 @@ test("an added app signs in, replays are refused, removal is isolated and the la
   assert.equal(await keyOf(last), "err.twoFactorLastApp");
 });
 
+test("duplicate stored IDs are repaired on reload and removal preserves the other app", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const first = appRecord("tfa_00000001", newTotpSecret());
+  const second = { ...first, secret: newTotpSecret(), lastStep: 42 };
+  const recoveryCode = "ABCDE-FGHIJ";
+  const factor = factorRecord([first, second], [hashRecoveryCode(recoveryCode)]);
+  const user = await seedUser(harness.store, { twoFactor: factor });
+  const remove = (id: string) => api(harness.base, `/api/auth/two-factor/apps/${id}`, {
+    method: "DELETE", cookie: cookieFor(user, "remove"), body: { currentPassword: "current-secret", recoveryCode },
+  });
+
+  assert.equal((await remove(first.id)).status, 409);
+  assert.deepEqual(findUserById(harness.store.users(), user.id)?.twoFactor, factor);
+
+  await harness.store.load();
+  const repaired = findUserById(harness.store.users(), user.id)!.twoFactor!.apps;
+  assert.deepEqual(repaired[0], first);
+  assert.notEqual(repaired[1]!.id, first.id);
+  assert.deepEqual(repaired[1], { ...second, id: repaired[1]!.id });
+  await harness.store.load();
+  assert.deepEqual(findUserById(harness.store.users(), user.id)!.twoFactor!.apps, repaired);
+  assert.equal((await remove(first.id)).status, 200);
+  assert.deepEqual(findUserById(harness.store.users(), user.id)!.twoFactor!.apps, [repaired[1]]);
+});
+
 test("starting an add requires a factor and spends a recovery code even without confirmation", async (t) => {
   const harness = await mount();
   t.after(harness.close);

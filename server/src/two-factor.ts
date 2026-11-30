@@ -137,7 +137,26 @@ export function normalizeTwoFactor(value: unknown): TwoFactorRecord | undefined 
   const recovery = recoveryHashes(record.recovery);
   if (Array.isArray(record.apps)) {
     const apps = record.apps.filter(isApp);
-    const intact = enabledAt === record.enabledAt
+    const occupied = new Set(apps.map((app) => app.id));
+    const uniqueIds = occupied.size === apps.length;
+    if (!uniqueIds) {
+      // Reserve all original IDs first, including those later in the list.
+      const seen = new Set<string>();
+      let next = 1;
+      for (const [index, app] of apps.entries()) {
+        if (seen.has(app.id)) {
+          let id: string;
+          do {
+            id = `tfa_${next.toString(16).padStart(8, "0")}`;
+            next += 1;
+          } while (occupied.has(id));
+          occupied.add(id);
+          apps[index] = { ...app, id };
+        }
+        seen.add(app.id);
+      }
+    }
+    const intact = uniqueIds && enabledAt === record.enabledAt
       && apps.length === record.apps.length
       && Array.isArray(record.recovery) && recovery.length === record.recovery.length;
     return intact ? value as TwoFactorRecord : { enabledAt, apps, recovery };

@@ -515,8 +515,12 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     try {
       await ctx.store.update((state) => {
         const live = liveTwoFactorAppsUser(state, user);
-        if (!live.twoFactor!.apps.some((app) => app.id === id)) {
+        const targets = live.twoFactor!.apps.filter((app) => app.id === id);
+        if (targets.length === 0) {
           throw new AppError("That authenticator app no longer exists.", "err.twoFactorAppMissing", 404);
+        }
+        if (targets.length > 1) {
+          throw new AppError("The authenticator app identifier is ambiguous.", "err.invalidRequest", 409);
         }
         if (live.twoFactor!.apps.length === 1) {
           throw new AppError("The last authenticator app cannot be removed. Turn off two-factor sign-in instead.", "err.twoFactorLastApp", 409);
