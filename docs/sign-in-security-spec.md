@@ -1,7 +1,8 @@
 # Sign-in security
 
 This feature gives administrators a history of sign-in attempts, controls for blocking new
-sign-ins and three alerts through the existing notification service. The proposed defaults
+sign-ins, three sign-in alerts and four account security alerts through the existing
+notification service. The proposed defaults
 below are acceptance criteria for the first release.
 
 ## Client address
@@ -206,6 +207,94 @@ the baseline period. All three kinds respect quiet hours and existing delivery c
 a committed security decision when notifications are disabled, unavailable or retried.
 Delivery must run outside the authentication request.
 
+## Account security alerts
+
+The three kinds above watch sign-in attempts. Nothing yet tells an administrator that an
+account's security changed after a successful sign-in. A takeover typically needs that
+step: a stolen password and one code are enough to add an attacker's authenticator app,
+switch two-factor sign-in off or create a second administrator. Comparable products log
+these changes and alert on few of them: Google Workspace alerts on suspicious sign-ins and
+only logs two-factor changes, and Plex's per-sign-in mail is widely ignored. NIST SP
+800-63B-4 §4.6 requires telling the subscriber when an authenticator is added. These alerts
+therefore cover only rare changes that hand out control of the instance. They never fire on
+ordinary sign-ins, profile switches or sign-outs.
+
+### Kinds
+
+Add four administrator-only kinds:
+
+| Kind | Raised when | Raised in |
+| --- | --- | --- |
+| `security.admins` | The set of active administrators changes: an account is created as an administrator, promoted, demoted, disabled, re-enabled while an administrator, or deleted while an administrator. | `routes/users.ts` (`POST /api/users`, `PATCH /api/users/:id`, `DELETE /api/users/:id`) |
+| `security.twoFactorWeakened` | Two-factor sign-in is turned off on an administrator account, by its owner (`DELETE /api/auth/two-factor`) or by another administrator (`DELETE /api/users/:id/two-factor`). The instance requirement for administrators is switched off (`PUT /api/users/two-factor-requirement` with `required: false`). | `routes/auth.ts`, `routes/users.ts` |
+| `security.adminSignIn` | On an administrator account: an authenticator app is added or removed, recovery codes are regenerated, the password is changed by the owner or reset by another administrator, or a sign-in completes with a recovery code. | `routes/auth.ts`, `routes/users.ts` |
+| `security.passwordEnvReset` | `ADMIN_PASSWORD_RESET` is applied at startup. | `env-reset.ts` |
+
+An account counts as an administrator by its role *before* the change. A promotion is
+judged after it. Ordinary and child accounts raise none of these kinds. The first account
+created by `POST /api/auth/setup` raises nothing, because no administrator exists yet to
+tell. Turning two-factor sign-in on, adding a first app and other changes that only
+strengthen an account raise nothing.
+
+Every eligible administrator receives each event, including the actor and the affected
+account. A takeover cannot be told apart from the owner's own change, so the owner is
+told either way. In a household with one administrator that one account is the only
+recipient.
+
+Device pairing approvals and desktop recovery keys also grant long-lived access. They are
+left out of this release and listed as a follow-up, so the first release stays small enough
+to be read.
+
+### Delivery
+
+- **Always on.** These four kinds cannot be switched off. Settings shows them as always on.
+  An attacker holding an administrator session could otherwise silence them before acting.
+  Saved preferences need no migration, because the kinds are not preference keys.
+- **Urgent.** They join the urgent kinds. They are delivered at once, bypass the fold delay
+  and quiet hours, and fold only with events of the same kind that are already due.
+- **Silencing is visible.** Removing an administrator's last active destination or
+  regenerating its ntfy topic raises a `security.adminSignIn` event, which reaches every
+  other eligible administrator and the history. One administrator alone cannot be
+  protected this way. The history entry and the in-app notice below are the record.
+- **In-app notice.** Every event is written to the security history. Administrators see
+  unread account security events as a count on **Statistics → Sign-in security** and on
+  the administrator's Settings entry. Opening the list marks them read for that
+  administrator. Without an ntfy destination this is the only channel, so it is not
+  optional.
+- **Text.** It uses the same generic style as the sign-in alerts, for example “An
+  administrator account's sign-in settings changed. Open Statistics for details.” The
+  account name, actor and address stay inside the administrator view. Open question for
+  the owner: should a destination set to "with titles" also carry the account name
+  (“A new authenticator app was added to *ondra*”)?
+- **JSON fallback.** As with the rest of this feature, an installation without SQLite
+  shows these alerts as unavailable and keeps today's log lines.
+
+### Recording without loss or duplicates
+
+Accounts live in `state.json`, written by `Store.update`. Security history and
+notifications live in SQLite. One change cannot commit in both at once, so it goes through
+an intent row:
+
+1. Before `Store.update`, write a `security_intents` row in SQLite. It holds a new stable
+   event ID, the kind, the affected account ID, the actor and a fingerprint of the account's
+   security fields as they will be after the change. The fingerprint is a hash of the role,
+   disabled flag, presence of the account, password hash, two-factor app IDs and recovery
+   hash count. It never holds the fields themselves.
+2. Run the change. When it commits, write the history record and the
+   `NotificationStore.stage` statements in one SQLite batch keyed by the event ID, and delete
+   the intent in the same batch.
+3. When the change throws or is refused, delete the intent.
+4. At startup, after the store loads, complete each remaining intent whose fingerprint
+   matches the live account, as in step 2, and drop the others. A crash between the two
+   writes therefore leads to exactly one alert or none, and never to one for a change that
+   did not happen.
+
+A recovery-code sign-in has no account change to fingerprint beyond the spent hash. Its
+fingerprint uses the recovery hash count after the spend. `ADMIN_PASSWORD_RESET` goes
+through the same intent around its own `Store.update`. Run it after the startup pass in
+step 4. The existing ledger (`envResetPending`) already skips a value that was applied, so
+a restart with the same value raises nothing new.
+
 ## Delivery and acceptance
 
 1. Ship trusted address resolution and operator configuration first. Cover direct and
@@ -261,5 +350,24 @@ Delivery must run outside the authentication request.
      commit two automatic bans on different sources. Verify two audit records, two
      notification event rows and no message during quiet hours, then exactly one message after quiet hours end that reports
      two bans in English and Czech and contains no address or account name.
+5. Wire the account security alerts. They depend on the history from step 2 and the
+   pipeline from step 4. Every scenario uses two eligible administrators, A and B, each with
+   an active ntfy destination, plus an ordinary account U.
+   - Coverage: for each change in the kinds table, perform it through its real route and
+     verify one history record and one event row per administrator. Perform the same
+     changes on U and verify none.
+   - Always on and urgent: with quiet hours active and every switchable kind off for both
+     administrators, A adds an authenticator app. Verify immediate delivery to both, and
+     that the preferences route refuses to switch the kind off.
+   - Silencing: A removes its only destination. Verify B receives a `security.adminSignIn`
+     message and the history records the removal. Then A promotes U. Verify B receives a
+     `security.admins` message and A sees an unread count in Statistics.
+   - Crash between writes: inject a failure after `Store.update` commits and before the
+     SQLite batch, then restart. Verify exactly one history record and one message per
+     administrator. Inject a failure inside `Store.update` instead, restart, and verify none.
+   - Environment reset: apply `ADMIN_PASSWORD_RESET`, restart twice with the same value,
+     and verify exactly one `security.passwordEnvReset` event in total.
+   - Privacy: verify the English and Czech messages carry no account name, actor or address
+     at either detail level, unless the owner answers the open question otherwise.
 
    Verify the administrator UI at desktop and mobile sizes after functional checks pass.
