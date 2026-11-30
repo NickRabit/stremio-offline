@@ -7,7 +7,7 @@ stays the contract for everything this document does not change.
 
 An account with two-factor sign-in can have more than one authenticator app:
 a phone and a tablet, or a phone and a password manager. Each app has its own
-secret and its own name. A code from any of them is accepted. One app can be
+secret and its own name. Any enrolled app can supply the sign-in code. One app can be
 removed (a lost phone) without touching the others or the recovery codes.
 
 Today the account holds exactly one TOTP secret. The secret is shown once, when
@@ -57,7 +57,9 @@ Read these before changing anything.
 
 2. **The old shape is read, never written.** A stored `{ secret, lastStep }`
    record is normalized in memory when the state is loaded: one app named
-   `""`, `id` from a new `newTwoFactorAppId` in `users.ts`, `addedAt = enabledAt`. Migration alone
+   `""` with the reserved account-local ID `tfa_00000000` and
+   `addedAt = enabledAt`. Preserve the secret, replay step and recovery hashes.
+   New app IDs exclude the reserved value and all IDs in use on the account. Migration alone
    triggers no write. The new shape reaches the disk with the next ordinary
    write of the state. The web shows an empty name as `twoFactor.appUnnamed`.
 
@@ -66,10 +68,13 @@ Read these before changing anything.
    attempt, under the throttle that already exists. A sixth is refused with
    `err.twoFactorAppLimit` (409).
 
-4. **Replay protection is per app.** A code is accepted when it matches an
-   app at a step above that app's `lastStep`. Spending it raises that app's
-   `lastStep` and sets its `lastUsedAt`. Two apps have different secrets, so
-   a code seen on one can never be replayed against another.
+4. **A TOTP code must identify one app and one step.** Compare the digits
+   against every app at every step in the ±1 window, including steps already
+   spent. Accept exactly one match whose step exceeds that app's `lastStep`.
+   An ambiguous code returns the existing bad-code response and spends nothing;
+   the user can enter the next code. At commit, repeat this check against the
+   live list and current window, require the same app and step, then update
+   only its `lastStep` and `lastUsedAt`.
 
 5. **Adding an app needs the password and a factor already on the account.**
    Either a code from any existing app or a recovery code, which is spent. A
@@ -120,20 +125,35 @@ Read these before changing anything.
 
 ## Endpoints
 
-All of these are new except `GET /api/auth/two-factor`. All answer
-`private, no-store` (already true under `/api/auth`). Each goes into
-`USER_ALLOWED` in `server/src/roles.ts` (with the matching `roles.test.ts`
-rows) and is refused for a child account, in restricted mode, and when the
-account has no `twoFactor`. None goes into `TWO_FACTOR_SETUP_ALLOWED` or
-`ALLOWED_MUTATIONS`. Each one that checks a password or code reserves on
-`accountFailures` exactly like `DELETE /api/auth/two-factor` does.
+All responses use `private, no-store`. The existing status GET keeps its
+access rules, including access during mandatory first setup. It retains the
+existing fields and adds an `apps` array. Only the three new mutations need
+entries in `USER_ALLOWED` and corresponding role tests. They require a
+signed-in adult with 2FA enabled, outside restricted mode. Recheck eligibility
+in the live write. Keep these mutations out of `TWO_FACTOR_SETUP_ALLOWED`
+and `ALLOWED_MUTATIONS`. Reserve password and code checks on `accountFailures`
+as for `DELETE /api/auth/two-factor`.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `GET /api/auth/two-factor` | – | Adds `apps: [{ id, name, addedAt, lastUsedAt? }]`. Never a secret. |
-| `POST /api/auth/two-factor/apps/setup` | `{ currentPassword, code }` or `{ currentPassword, recoveryCode }` | Verifies, spends the factor in the store write, then holds a pending secret for this account for ten minutes in its own map (not `pendingSetups`, so an unfinished first setup and an added app never overwrite each other). Answers `{ secret, otpauthUri }`; the URI's label is the account name, as today. A second call replaces the pending secret. |
-| `POST /api/auth/two-factor/apps` | `{ code, name }` | Checks `code` against the pending secret (step window as `enable`). Inside the store write: the record still exists, is under the cap, the account `secret` is unchanged since setup. Appends the app with `lastStep` set to the matched step, drops the pending secret and answers the status view. A wrong code is 400 `err.badCode` and keeps the pending secret; an expired one is 410 `err.twoFactorSetupExpired`. |
+| `GET /api/auth/two-factor` | – | Returns public app metadata `[{ id, name, addedAt, lastUsedAt? }]` in `apps`. When disabled, returns 200 with `enabled: false`, the existing `required` value and `apps: []`. |
+| `POST /api/auth/two-factor/apps/setup` | `{ currentPassword, code }` or `{ currentPassword, recoveryCode }` | Checks the password. In the live write, check the five-app limit before spending the existing factor. On success, replace the account's pending add and return `{ setupId, secret, otpauthUri }`. The URI uses the account name. At capacity return 409 `err.twoFactorAppLimit` with the factor and pending add untouched. |
+| `POST /api/auth/two-factor/apps` | `{ setupId, code, name }` | Confirm the identified add using the pending app's code. Append one app with `lastStep` set to the matched step and return the status view. A wrong code returns 400 `err.badCode` and leaves the current setup available. |
 | `DELETE /api/auth/two-factor/apps/:id` | `{ currentPassword, code }` or `{ currentPassword, recoveryCode }` | Verifies and spends the factor, then removes the app in the same write. 404 `err.twoFactorAppMissing` for an unknown id, 409 `err.twoFactorLastApp` for the last one. Answers the status view. |
+
+Each successful add setup gets a fresh opaque `setupId`. Its in-memory entry
+binds the ID, pending secret, account ID, account signing secret and ten-minute
+expiry. Keep it separate from first enrollment. Serialize setup replacement
+and confirmation per account through completion of the store write. Publish
+the replacement only after the factor spend commits.
+
+Inside the serialized confirmation write, require the caller's current pending
+ID, a live expiry, unchanged account signing secret, eligibility and room under
+the cap before verifying the new code. A missing, replaced, expired or already
+confirmed ID returns 410 `err.twoFactorSetupExpired` and leaves any newer
+entry intact. Consume the exact entry after the append commits and before
+releasing serialization. A failed persistence attempt leaves the setup
+retryable until expiry.
 
 Names: trimmed. An empty name or one over 40 characters is 400
 `err.invalidRequest`, as are control characters. Two apps may share a name.
@@ -149,14 +169,15 @@ Follow [ui-conventions.md](ui-conventions.md) for every dialog.
   **Add another app**, hidden at five.
 - **Add another app** dialog:
   1. Password and code: the existing `TwoFactorCodeField` with its switch to a
-     recovery code.
+     recovery code. Before submission, explain that a successful first step
+     spends the recovery code even if the user later cancels.
   2. QR code and the text key, as in `TwoFactorSetup`, plus a name field
      prefilled with `twoFactor.appDefaultName` ({n} = the next number).
-  3. A code from the new app. Success closes the dialog, shows
+  3. Submit the new app’s code, name and the `setupId` returned with its QR. Success closes the dialog, shows
      `twoFactor.appAdded` and reloads the status.
 
-  The dialog cannot close while a request runs. Closing it early leaves
-  nothing behind: the pending secret expires on the server.
+  The dialog cannot close while a request runs. Closing after step one leaves the app
+  unenrolled. The pending secret expires and the factor spend stands.
 - **Remove** dialog: password and code, a sentence naming the app, and the
   hint about **Sign out everywhere**. Success shows `twoFactor.appRemoved`.
 - The first setup (`TwoFactorSetup`) gains the same name field on its QR
@@ -170,7 +191,7 @@ New catalogue keys, in **all ten** web catalogues (`web/src/i18n/*.ts`):
 `twoFactor.appLastUsed`, `twoFactor.appNeverUsed`, `twoFactor.addApp`,
 `twoFactor.addAppTitle`, `twoFactor.addAppHint`, `twoFactor.appName`,
 `twoFactor.removeApp`, `twoFactor.removeAppTitle`, `twoFactor.removeAppHint`,
-`twoFactor.removeOnlyApp`, `err.twoFactorAppLimit`, `err.twoFactorLastApp`,
+`twoFactor.appRecoverySpendHint`, `twoFactor.removeOnlyApp`, `err.twoFactorAppLimit`, `err.twoFactorLastApp`,
 `err.twoFactorAppMissing`. None of them is in `android-tv/strings.keys`.
 
 ## What does not change
@@ -195,12 +216,25 @@ The change is done when these pass, each written to fail before the change
 where that is possible.
 
 Server (`node:test`):
-- `two-factor.ts`: `matchFactor` finds the right app among several, honours
-  each app's `lastStep`, and prefers nothing (two apps, both match: the first
-  wins, deterministically). `spendFactor` refuses a spent step, a removed app,
-  a changed secret and a spent recovery code.
-- Normalization: an old-shape record loads as one app with the same secret and
-  `lastStep`, and loading alone writes nothing to disk.
+- Use fixed steps and a deterministic collision fixture. Two matching apps
+  must reject the same digits on both submissions, including when one of the
+  matching steps has already been spent. Neither replay guard changes. A
+  subsequent unique code advances only its app. Repeat the collision check
+  when the live app list changes between match and spend.
+- `spendFactor` refuses a spent step, removed app, changed secret or spent
+  recovery code.
+- Load the same legacy state twice without an intervening write. Both loads
+  expose the same reserved ID and preserve the secret, step and recovery
+  hashes. After an ordinary write and reload the ID still matches.
+- Confirm the same setup concurrently: exactly one append succeeds, the
+  other returns 410. Replace an open setup and submit its old ID: the old
+  confirmation returns 410 and the replacement is still confirmable.
+- At capacity, starting setup with the last recovery code returns 409 and
+  preserves the code. Confirmation also checks the live cap. Below capacity,
+  cancelling after successful setup leaves the recovery code spent.
+- Status GET without 2FA returns 200 and an empty array both for an optional
+  enrollment and for an administrator on the mandatory setup gate. Verify
+  the previous access rules in restricted mode as well.
 - Routes: add → second app's code signs in through `/login/code`; a code
   replayed on the same app is refused; the first app's codes keep working;
   remove the first → its code is refused and the second's still works; the
@@ -216,7 +250,7 @@ Server (`node:test`):
 
 Web (Vitest): the list, the add dialog's three steps, the remove dialog,
 **Remove** disabled on the last app, **Add** hidden at five, busy dialogs
-cannot close.
+cannot close. Verify the recovery-code warning appears before the first submission.
 
 End to end (Playwright, its own account): turn on with app A, add app B,
 sign in with B's code, remove A, A's code is refused, B's works. Then the
