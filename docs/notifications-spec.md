@@ -1,6 +1,7 @@
 # Notifications
 
-Status: proposed, not implemented; revised after a fresh-context review on
+Status: the core and ntfy shipped in 0.7.177 (PR boundaries 1 and 2 below);
+Web Push, Telegram and desktop notifications are still proposed. Revised after a fresh-context review on
 2026-11-29 and a second review (DeepSeek, checked against 0.7.176) on
 2026-11-30. Roadmap entry: [Notifications](roadmap.md#notifications), first in
 the owner's order of 2026-11-29.
