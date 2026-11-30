@@ -9,7 +9,10 @@ below are acceptance criteria for the first release.
 Use one address resolver for sign-in enforcement, its audit trail and source-based request
 limits. By default use the socket peer. Accept an explicit list of proxy addresses or CIDRs in
 `TRUST_PROXY`. Reject malformed settings, blanket trust and hop counts at startup. For a
-trusted peer, walk X-Forwarded-For from right to left to the first untrusted hop. Support
+direct untrusted peer, ignore forwarding headers entirely. For a trusted peer, walk
+X-Forwarded-For from right to left, stopping at the first untrusted address. Ignore entries
+to its left. An absent client, an all-trusted chain or malformed data in the suffix needed
+to identify the client yields an unresolved address. Support
 CF-Connecting-IP only in an explicitly configured Cloudflare ingress mode with a trusted
 immediate peer that overwrites that header. Document direct, reverse-proxy and cloudflared
 deployments, including the requirement that only the trusted proxy may reach the trusted
@@ -19,7 +22,8 @@ Normalize IPv4-mapped IPv6 and canonicalize IPv6 before lookup. Missing or malfo
 identity gets the short peer-based throttle and an unresolved-address marker. Keep unresolved
 identities out of durable source counters, distinct-source counts, alerts and known-address
 history. Record at most an anonymous unresolved total. Never create a durable ban against an
-unresolved identity or a configured proxy. Keep socket-local setup and recovery checks, cookie
+unresolved identity or a configured proxy. Reapply proxy exclusions when matching stored
+rules, including after an operator changes the trusted ranges. Keep socket-local setup and recovery checks, cookie
 security and host/origin validation independent of forwarded client identity.
 
 ## What counts
@@ -54,7 +58,11 @@ authenticated sessions keep working so an administrator can undo a mistake.
   A second automatic ban within 30 days lasts seven days. Start a fresh counting window after
   expiry or explicit unban. Requests during a ban never extend it. Return a localized 429 for
   any name at that source. Include Retry-After for a timed ban and omit it for a permanent
-  rule.
+  rule. Distinguish a source ban from the short throttle with localized error keys for timed
+  and permanent bans. For a timed ban, return the same remaining seconds in the response
+  body and header. Web and TV show the ban on password and code entry. On a pairing poll,
+  stop and explain a permanent ban or a wait beyond the remaining pairing lifetime. For a
+  shorter wait, resume at the indicated time. Test both clients with all three outcomes.
 - Lock fresh sign-ins for one normalized name for 15 minutes after 30 failures across at least
   three distinct sources in a rolling hour. Apply equivalent counters, verification work and
   public responses for unknown, disabled and existing names. A locked name receives the usual
@@ -81,8 +89,10 @@ authenticated sessions keep working so an administrator can undo a mistake.
   scope in the same state.json write that changes the credential and consumes the recovery
   key. Before accepting sign-ins, apply that ID once in a SQLite transaction, record
   completion there, then remove the pending marker. Resume an interrupted cleanup on boot
-  without another key. An unchanged environment reset on a later boot must leave subsequent
-  bans intact.
+  without another key. Report recovery as complete only after the applicable cleanup commits. An unchanged environment reset on a later boot must leave subsequent
+  bans intact. In supported JSON-only mode, complete the existing credential reset and key
+  consumption without creating a SQLite cleanup marker. A later first SQLite boot must never
+  replay that reset against new rules.
 
 ## Storage and administrator interface
 
@@ -103,7 +113,9 @@ Add **Statistics → Sign-in security** with a period selector, failure totals, 
 a paginated time-ordered list. Show time, outcome, normalized source, bounded and escaped
 typed name, an administrator-only account match, and a coarse device description. Show
 first-seen address/device changes after a completed sign-in. Use the prior successful sign-ins
-of that account within 30 days as the baseline. The first observed success seeds it silently.
+of that account within 30 days as the baseline. The first observed success seeds it silently, as does the first success after all observations
+have aged out. Compare address and device independently. A new browser at a familiar address
+adds a device change to Statistics and leaves the new-address alert silent.
 Maintain a separate 30-day last-seen table, updated on success, with at most 256
 address/device records per account. Evict the least recently seen at the cap and treat a
 returning evicted address as new. Keep alert deduplication independent of audit pruning. Use
@@ -125,7 +137,10 @@ unlock in Users. Validate authorization on every read and mutation using existin
 administrator and restricted-mode guards. Explicitly deny all new history, rule and exception
 GET routes in restricted mode, including any equivalent data added to existing responses. Use
 the existing mutation origin checks, dialog conventions and English/Czech catalogues. Return
-bounded pages and validate filters, ranges, addresses and reasons server-side.
+bounded pages and validate filters, ranges, addresses and reasons server-side. Send
+`Cache-Control: private, no-store` on every response containing history, rules, exceptions
+or account lock state, including existing endpoints. Clear displayed and in-memory security
+data on profile change or sign-out and discard outstanding responses from the prior session.
 
 ## Notifications
 
@@ -151,17 +166,21 @@ Delivery must run outside the authentication request.
 
 1. Ship trusted address resolution and operator configuration first. Cover direct and
    multi-hop requests, Cloudflare mode, malformed inputs, IPv4/IPv6 normalization and
-   unchanged socket-local authorization.
+   unchanged socket-local authorization. Test irrelevant headers from direct peers and entries
+   beyond the first untrusted hop, an all-trusted chain, and an existing rule after a proxy
+   configuration change.
 2. Ship SQLite audit history and the administrator overview. Verify period totals, paging,
    retention at both bounds, bounded inputs and denial of reads and writes to ordinary and
-   child accounts and restricted-mode clients.
+   child accounts and restricted-mode clients. Check cache headers and switch from an
+   administrator to an ordinary account while a history request is in flight.
 3. Ship persistent enforcement, controls and recovery together. With an injected clock, cover
    exact thresholds, rollover, concurrent outcomes, restart, expiry, overlap, protected CIDRs,
    recovery failure and the last administrator regaining access. Inject failures between
    credential, policy and audit writes. Verify that no session cookie or pairing token is
    exposed prematurely. Repeat a request during a lock and verify its original expiry.
    Exercise password, factor and web/TV pairing session issuance through their real routes.
-   Confirm the response for a locked identity preserves account privacy.
+   Confirm the response for a locked identity preserves account privacy. Exercise both reset
+   paths in JSON-only mode, restart, then enable SQLite and verify newly created bans survive.
 4. Wire the three alerts to the shipped notification pipeline. Verify one event per crossing
    under concurrency and restart, preference migration, generic English/Czech content, quiet
    hours, delivery failure and a recipient demoted or disabled before send. Verify the
