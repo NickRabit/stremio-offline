@@ -1770,6 +1770,9 @@ export const de: Catalog = {
   "err.followMetaUnavailable": "Die Seriendetails konnten nicht geladen werden.",
   "err.followCooldown": "Erst kürzlich geprüft, versuchen Sie es in Kürze erneut.",
   "err.notificationsUnavailable": "Benachrichtigungen sind auf diesem Server nicht verfügbar.",
+  "err.notificationChannelOff": "Benachrichtigungen über ntfy sind auf diesem Server nicht eingeschaltet.",
+  "err.notificationTestCooldown": "Gerade wurde ein Test gesendet, versuchen Sie es in Kürze erneut.",
+  "err.ntfyServerInvalid": "Geben Sie den ntfy-Server als http- oder https-Adresse ohne Benutzernamen, Abfrage oder Fragment ein.",
   "err.followInvalid": "Die Einstellungen für die Nachverfolgung sind nicht gültig.",
   "err.followRetentionAdmin": "Nur ein Administrator kann angesehene Folgen automatisch löschen.",
   "err.noMatchingSource": "Es wurde keine passende Quelle gefunden.",
@@ -2679,5 +2682,6 @@ export const de: Catalog = {
   "notify.queueFinished": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen, {failed} fehlgeschlagen",
   "notify.queueHalted": "Die Download-Warteschlange wurde angehalten: Ein Datenträger ist voll oder nicht verfügbar",
   "notify.queueResumed": "Die Download-Warteschlange läuft wieder",
+  "notify.test": "Dies ist eine Testbenachrichtigung von Stremio Offline.",
   "notify.andMore": { one: "und 1 weiterer", other: "und {count} weitere" },
 };

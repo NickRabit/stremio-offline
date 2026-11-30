@@ -1770,6 +1770,9 @@ export const ptBR: Catalog = {
   "err.followMetaUnavailable": "Não foi possível carregar os detalhes da série.",
   "err.followCooldown": "Verificado há um momento, tente novamente em breve.",
   "err.notificationsUnavailable": "As notificações não estão disponíveis neste servidor.",
+  "err.notificationChannelOff": "As notificações pelo ntfy não estão ativadas neste servidor.",
+  "err.notificationTestCooldown": "Um teste foi enviado há um momento, tente novamente em breve.",
+  "err.ntfyServerInvalid": "Informe o servidor ntfy como um endereço http ou https sem nome de usuário, consulta ou fragmento.",
   "err.followInvalid": "As configurações de acompanhamento não são válidas.",
   "err.followRetentionAdmin": "Somente um administrador pode excluir automaticamente episódios assistidos.",
   "err.noMatchingSource": "Nenhuma fonte compatível foi encontrada.",
@@ -2679,5 +2682,6 @@ export const ptBR: Catalog = {
   "notify.queueFinished": "A fila de downloads terminou: {completed} baixados, {failed} com falha",
   "notify.queueHalted": "A fila de downloads parou: um disco está cheio ou indisponível",
   "notify.queueResumed": "A fila de downloads voltou a funcionar",
+  "notify.test": "Esta é uma notificação de teste do Stremio Offline.",
   "notify.andMore": { one: "e mais {count}", other: "e mais {count}" },
 };

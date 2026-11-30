@@ -1863,6 +1863,9 @@ export const cs: Catalog = {
   "err.followMetaUnavailable": "Podrobnosti seriálu se nepodařilo načíst.",
   "err.followCooldown": "Kontrola proběhla před chvílí, zkuste to za moment.",
   "err.notificationsUnavailable": "Notifikace na tomto serveru nejsou k dispozici.",
+  "err.notificationChannelOff": "Notifikace přes ntfy nejsou na tomto serveru zapnuté.",
+  "err.notificationTestCooldown": "Zkouška proběhla před chvílí, zkuste to za moment.",
+  "err.ntfyServerInvalid": "Zadejte server ntfy jako adresu http nebo https bez uživatelského jména, dotazu a fragmentu.",
   "err.followInvalid": "Nastavení sledování není platné.",
   "err.followRetentionAdmin": "Automaticky mazat zhlédnuté díly může jen administrátor.",
   "err.noMatchingSource": "Nenašel se žádný vyhovující zdroj.",
@@ -2749,5 +2752,6 @@ export const cs: Catalog = {
   "notify.queueFinished": "Fronta stahování doběhla: staženo {completed}, nezdařilo se {failed}",
   "notify.queueHalted": "Fronta stahování se zastavila: disk je plný nebo nedostupný",
   "notify.queueResumed": "Fronta stahování znovu běží",
+  "notify.test": "Toto je zkušební notifikace ze Stremio Offline.",
   "notify.andMore": { one: "a 1 další", few: "a {count} další", other: "a {count} dalších" },
 };

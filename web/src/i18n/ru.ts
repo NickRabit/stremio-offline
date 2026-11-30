@@ -1772,6 +1772,9 @@ export const ru: Catalog = {
   "err.followMetaUnavailable": "Не удалось загрузить сведения о сериале.",
   "err.followCooldown": "Проверено только что, попробуйте ещё раз чуть позже.",
   "err.notificationsUnavailable": "Уведомления на этом сервере недоступны.",
+  "err.notificationChannelOff": "Уведомления через ntfy на этом сервере не включены.",
+  "err.notificationTestCooldown": "Тест был отправлен только что, попробуйте ещё раз чуть позже.",
+  "err.ntfyServerInvalid": "Укажите сервер ntfy как адрес http или https без имени пользователя, запроса и фрагмента.",
   "err.followInvalid": "Настройки отслеживания недействительны.",
   "err.followRetentionAdmin": "Только администратор может автоматически удалять просмотренные серии.",
   "err.noMatchingSource": "Подходящий источник не найден.",
@@ -2696,5 +2699,6 @@ export const ru: Catalog = {
   "notify.queueFinished": "Очередь загрузок завершена: скачано {completed}, с ошибкой {failed}",
   "notify.queueHalted": "Очередь загрузок остановлена: диск заполнен или недоступен",
   "notify.queueResumed": "Очередь загрузок снова работает",
+  "notify.test": "Это тестовое уведомление от Stremio Offline.",
   "notify.andMore": { one: "и ещё {count}", other: "и ещё {count}" },
 };

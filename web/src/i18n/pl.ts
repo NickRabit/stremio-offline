@@ -1772,6 +1772,9 @@ export const pl: Catalog = {
   "err.followMetaUnavailable": "Nie udało się wczytać szczegółów serialu.",
   "err.followCooldown": "Sprawdzono chwilę temu, spróbuj ponownie za moment.",
   "err.notificationsUnavailable": "Powiadomienia nie są dostępne na tym serwerze.",
+  "err.notificationChannelOff": "Powiadomienia przez ntfy nie są włączone na tym serwerze.",
+  "err.notificationTestCooldown": "Test został wysłany przed chwilą, spróbuj ponownie za moment.",
+  "err.ntfyServerInvalid": "Podaj serwer ntfy jako adres http lub https bez nazwy użytkownika, zapytania i fragmentu.",
   "err.followInvalid": "Ustawienia obserwowania nie są prawidłowe.",
   "err.followRetentionAdmin": "Tylko administrator może automatycznie usuwać obejrzane odcinki.",
   "err.noMatchingSource": "Nie znaleziono pasującego źródła.",
@@ -2696,5 +2699,6 @@ export const pl: Catalog = {
   "notify.queueFinished": "Kolejka pobierania zakończona: pobrano {completed}, nieudane {failed}",
   "notify.queueHalted": "Kolejka pobierania zatrzymała się: dysk jest pełny lub niedostępny",
   "notify.queueResumed": "Kolejka pobierania znów działa",
+  "notify.test": "To jest powiadomienie testowe ze Stremio Offline.",
   "notify.andMore": { one: "i 1 inny", few: "i {count} inne", many: "i {count} innych", other: "i {count} innego" },
 };
