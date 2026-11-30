@@ -23,7 +23,7 @@ same list with short comments.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TRUST_PROXY` | empty | Comma-separated addresses or CIDRs of reverse proxies allowed to name the client. Empty trusts no proxy. Hop counts and blanket ranges are refused at startup. |
+| `TRUST_PROXY` | empty | Comma-separated addresses or CIDRs of reverse proxies allowed to name the client. Empty trusts no proxy. Hop counts, blanket ranges and IPv6 ranges that would cover every IPv4 address are refused at startup. |
 | `TRUST_PROXY_HEADER` | `x-forwarded-for` | Which header those proxies set. `cf-connecting-ip` for a cloudflared tunnel. |
 
 **Direct:** nothing to set. Forwarding headers are ignored.

@@ -6,6 +6,7 @@ import {
   clientAddress,
   clientAddressKey,
   clientAddressLabel,
+  ClientAddressConfigError,
   configureClientAddresses,
   DEFAULT_CLIENT_ADDRESS_CONFIG,
   isTrustedProxy,
@@ -205,4 +206,15 @@ test("clientAddress resolves once per request", () => {
     socket: { remoteAddress: "127.0.0.1" },
     headers: { "x-forwarded-for": "203.0.113.9" },
   } as unknown as Request), { resolved: true, address: "203.0.113.9" });
+});
+
+test("parseClientAddressConfig refuses an IPv6 range that covers the mapped IPv4 space", () => {
+  for (const entry of ["::/1", "::/64", "::1/64", "::/80", "::/96"]) {
+    if (entry === "::/96") {
+      assert.deepEqual(parseClientAddressConfig({ TRUST_PROXY: entry }).trusted, ["::/96"]);
+      continue;
+    }
+    assert.throws(() => parseClientAddressConfig({ TRUST_PROXY: entry }), ClientAddressConfigError, entry);
+  }
+  assert.deepEqual(parseClientAddressConfig({ TRUST_PROXY: "fd00::/8,2001:db8::/32" }).trusted, ["fd00::/8", "2001:db8::/32"]);
 });

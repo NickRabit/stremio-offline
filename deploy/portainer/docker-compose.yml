@@ -20,6 +20,9 @@ services:
       # The address phones reach this instance at, for the Sign in with phone QR code of a
       # browser opened on localhost. See docs/configuration.md.
       PUBLIC_URL: "${PUBLIC_URL:-}"
+      # Proxies allowed to name clients; empty trusts none. See docs/configuration.md.
+      TRUST_PROXY: "${TRUST_PROXY:-}"
+      TRUST_PROXY_HEADER: "${TRUST_PROXY_HEADER:-}"
       IMAGE_CACHE_MB: "${IMAGE_CACHE_MB:-512}"
       ARTWORK_CACHE_MB: "${ARTWORK_CACHE_MB:-256}"
     # Add this block on a Linux host with Intel QuickSync or VAAPI hardware:

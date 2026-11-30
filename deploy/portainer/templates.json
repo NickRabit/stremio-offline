@@ -112,6 +112,18 @@
           "default": ""
         },
         {
+          "name": "TRUST_PROXY",
+          "label": "Trusted proxies",
+          "description": "Comma-separated addresses or CIDRs of reverse proxies allowed to name the client. Empty trusts no proxy.",
+          "default": ""
+        },
+        {
+          "name": "TRUST_PROXY_HEADER",
+          "label": "Proxy client header",
+          "description": "x-forwarded-for (default) or cf-connecting-ip behind a cloudflared tunnel.",
+          "default": ""
+        },
+        {
           "name": "IMAGE_CACHE_MB",
           "label": "Artwork cache limit (MB)",
           "description": "Maximum disk space used by the server-side artwork cache.",

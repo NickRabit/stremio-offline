@@ -121,7 +121,17 @@ const parseProxyEntry = (entry: string): string => {
   if (prefix < 1 || prefix > bits) {
     throw configError("TRUST_PROXY", entry, prefix === 0 ? "blanket trust is not allowed" : "prefix is out of range");
   }
-  return `${maskedNetwork(address, prefix)}/${prefix}`;
+  const network = maskedNetwork(address, prefix);
+  // Node matches IPv4 peers against IPv6 rules through ::ffff:0:0/96, so a wide IPv6 range
+  // written without the mapped form would silently trust every IPv4 client.
+  if (!mapped && bits === 128 && prefix <= 96) {
+    const range = new BlockList();
+    range.addSubnet(network, prefix, "ipv6");
+    if (range.check("::ffff:0:0", "ipv6")) {
+      throw configError("TRUST_PROXY", entry, "the range covers every IPv4 address");
+    }
+  }
+  return `${network}/${prefix}`;
 };
 
 /** Throws ClientAddressConfigError naming the variable and the offending entry. */
