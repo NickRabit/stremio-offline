@@ -163,6 +163,7 @@ import { NotificationStore } from "./notifications/store.js";
 import { createQueueNotifier } from "./notifications/queue-events.js";
 import { createFollowNotifier } from "./notifications/follow-events.js";
 import { NotificationSender } from "./notifications/sender.js";
+import { createNtfyTransport } from "./notifications/ntfy.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -243,6 +244,9 @@ const notifications = new NotificationStore({
 });
 await store.load();
 await notifications.load();
+const notificationTransports = {
+  ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),
+};
 const notificationSender = new NotificationSender({
   database,
   store: notifications,
@@ -253,7 +257,7 @@ const notificationSender = new NotificationSender({
     libraries: () => store.libraries(),
   },
   language: (id) => store.prefs(id).uiLanguage,
-  transports: {},
+  transports: notificationTransports,
   now: Date.now,
   timeZone: serverTimeZone,
   restricted: restrictedMode,
@@ -1031,7 +1035,12 @@ const routeContext: RouteContext = {
 };
 registerAuthRoutes(app, routeContext);
 registerProfilesRoutes(app, routeContext);
-registerNotificationRoutes(app, { ...routeContext, notifications });
+registerNotificationRoutes(app, {
+  ...routeContext,
+  notifications,
+  transports: notificationTransports,
+  language: (id) => store.prefs(id).uiLanguage,
+});
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
 registerPairingRoutes(app, routeContext);
 registerUsersRoutes(app, { ...routeContext, deleteUserAccess, permissionsChanged });

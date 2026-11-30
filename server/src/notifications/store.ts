@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DOWNLOAD_WINDOW_TIME } from "../download-window.js";
 import type { AppDatabase, Statement } from "../storage/app-database.js";
 import { quietUntil } from "./quiet-hours.js";
+import { ntfyTopic } from "./ntfy.js";
 import {
   ADMIN_KINDS,
   NOTIFICATION_KINDS,
@@ -32,8 +33,23 @@ export interface DestinationView {
   id: string;
   kind: string;
   detail: "titles" | "plain";
+  topic: string | null;
   disabledReason: string | null;
   createdAt: string;
+}
+
+export interface NtfyChannel {
+  enabled: boolean;
+  server: string;
+  allowLan: boolean;
+  token: string;
+}
+
+export interface NtfyChannelView {
+  enabled: boolean;
+  server: string;
+  allowLan: boolean;
+  tokenSet: boolean;
 }
 
 export interface DestinationRow {
@@ -49,6 +65,13 @@ export interface DestinationRow {
 
 export const FOLD_MS = 2 * 60_000;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
+
+const defaultNtfyChannel = (): NtfyChannel => ({
+  enabled: false,
+  server: "",
+  allowLan: false,
+  token: "",
+});
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -86,6 +109,18 @@ const copyPrefs = (prefs: NotificationPrefs): NotificationPrefs => ({
   quiet: prefs.quiet ? { ...prefs.quiet } : null,
 });
 
+const copyDestination = (destination: DestinationView): DestinationView => ({ ...destination });
+
+const ntfyChannelFrom = (value: unknown): NtfyChannel => {
+  const channel = defaultNtfyChannel();
+  if (!isObject(value)) return channel;
+  if (typeof value.enabled === "boolean") channel.enabled = value.enabled;
+  if (typeof value.server === "string") channel.server = value.server;
+  if (typeof value.allowLan === "boolean") channel.allowLan = value.allowLan;
+  if (typeof value.token === "string") channel.token = value.token;
+  return channel;
+};
+
 export class NotificationStore {
   private readonly database: AppDatabase | undefined;
   private readonly users: () => readonly NotificationRecipient[];
@@ -94,6 +129,7 @@ export class NotificationStore {
   private readonly newId: () => string;
   private readonly storedPrefs = new Map<string, unknown>();
   private readonly destinations = new Map<string, DestinationView[]>();
+  private ntfy = defaultNtfyChannel();
   private haltAt: string | undefined;
 
   constructor(deps: NotificationStoreDeps) {
@@ -111,18 +147,21 @@ export class NotificationStore {
   async load(): Promise<void> {
     this.storedPrefs.clear();
     this.destinations.clear();
+    this.ntfy = defaultNtfyChannel();
     this.haltAt = undefined;
     if (!this.database) return;
-    const [prefs, destinations, halt] = await Promise.all([
+    const [prefs, destinations, channels, halt] = await Promise.all([
       this.database.all<{ owner: string; data: string }>("SELECT owner, data FROM notification_prefs"),
       this.database.all<{
         id: string;
         owner: string;
         kind: string;
         detail: "titles" | "plain";
+        topic: string | null;
         disabled_reason: string | null;
         created_at: string;
-      }>("SELECT id, owner, kind, detail, disabled_reason, created_at FROM notification_destinations"),
+      }>("SELECT id, owner, kind, detail, topic, disabled_reason, created_at FROM notification_destinations"),
+      this.database.get<{ data: string }>("SELECT data FROM notification_channels WHERE kind = 'ntfy'"),
       this.database.get<{ started_at: string }>("SELECT started_at FROM notification_halt WHERE id = 1"),
     ]);
     for (const row of prefs) {
@@ -138,12 +177,47 @@ export class NotificationStore {
         id: row.id,
         kind: row.kind,
         detail: row.detail,
+        topic: row.topic,
         disabledReason: row.disabled_reason,
         createdAt: row.created_at,
       });
       this.destinations.set(row.owner, list);
     }
+    if (channels) {
+      try {
+        this.ntfy = ntfyChannelFrom(JSON.parse(channels.data));
+      } catch {
+        this.ntfy = defaultNtfyChannel();
+      }
+    }
     this.haltAt = halt?.started_at;
+  }
+
+  ntfyChannel(): NtfyChannel {
+    return { ...this.ntfy };
+  }
+
+  channelsView(): { ntfy: boolean } {
+    return { ntfy: this.ntfy.enabled && this.ntfy.server !== "" };
+  }
+
+  async saveNtfyChannel(patch: Partial<NtfyChannel>): Promise<NtfyChannelView> {
+    const next = { ...this.ntfy, ...patch };
+    if (JSON.stringify(next) !== JSON.stringify(this.ntfy)) {
+      if (this.database) {
+        await this.database.run(
+          "INSERT INTO notification_channels (kind, data, updated_at) VALUES ('ntfy', ?, ?) ON CONFLICT(kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+          [JSON.stringify(next), new Date(this.now()).toISOString()],
+        );
+        this.ntfy = next;
+      }
+    }
+    return {
+      enabled: this.ntfy.enabled,
+      server: this.ntfy.server,
+      allowLan: this.ntfy.allowLan,
+      tokenSet: this.ntfy.token !== "",
+    };
   }
 
   haltStartedAt(): string | undefined {
@@ -202,7 +276,82 @@ export class NotificationStore {
   }
 
   destinationsFor(userId: string): DestinationView[] {
-    return (this.destinations.get(userId) ?? []).map((destination) => ({ ...destination }));
+    return (this.destinations.get(userId) ?? []).map(copyDestination);
+  }
+
+  ownedDestination(owner: string, id: string): DestinationView | undefined {
+    const destination = (this.destinations.get(owner) ?? []).find((candidate) => candidate.id === id);
+    return destination ? copyDestination(destination) : undefined;
+  }
+
+  async createOrRegenerateNtfy(owner: string): Promise<DestinationView> {
+    if (!this.database) throw new Error("Notification storage is unavailable.");
+    const existing = (this.destinations.get(owner) ?? []).find((destination) => destination.kind === "ntfy");
+    const activeBefore = (this.destinations.get(owner) ?? [])
+      .some((destination) => destination.disabledReason === null);
+    const topic = ntfyTopic();
+    const updatedAt = new Date(this.now()).toISOString();
+    let view: DestinationView;
+
+    if (existing) {
+      await this.database.batch([
+        {
+          sql: "UPDATE notification_destinations SET topic = ?, disabled_reason = NULL WHERE id = ? AND owner = ?",
+          params: [topic, existing.id, owner],
+        },
+        {
+          sql: "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE destination = ? AND state = 'waiting'",
+          params: [updatedAt, existing.id],
+        },
+      ]);
+      view = { ...existing, topic, disabledReason: null };
+      const destinations = this.destinations.get(owner)!;
+      destinations[destinations.indexOf(existing)] = view;
+    } else {
+      view = {
+        id: this.newId(),
+        kind: "ntfy",
+        detail: this.users().some((user) => user.child) ? "plain" : "titles",
+        topic,
+        disabledReason: null,
+        createdAt: updatedAt,
+      };
+      await this.database.run(
+        "INSERT INTO notification_destinations (id, owner, kind, detail, topic, disabled_reason, created_at) VALUES (?, ?, 'ntfy', ?, ?, NULL, ?)",
+        [view.id, owner, view.detail, topic, updatedAt],
+      );
+      const destinations = this.destinations.get(owner) ?? [];
+      destinations.push(view);
+      this.destinations.set(owner, destinations);
+    }
+
+    if (!activeBefore) await this.markReleaseWanted(owner);
+    return copyDestination(view);
+  }
+
+  async setDestinationDetail(
+    owner: string,
+    id: string,
+    detail: "titles" | "plain",
+  ): Promise<DestinationView | undefined> {
+    const existing = this.ownedDestination(owner, id);
+    if (!existing || !this.database) return undefined;
+    if (existing.detail === detail) return existing;
+    const changed = await this.database.run(
+      "UPDATE notification_destinations SET detail = ? WHERE id = ? AND owner = ?",
+      [detail, id, owner],
+    );
+    if (changed.changes === 0) return undefined;
+    const destinations = this.destinations.get(owner)!;
+    const index = destinations.findIndex((destination) => destination.id === id)!;
+    const view = { ...existing, detail };
+    destinations[index] = view;
+    return copyDestination(view);
+  }
+
+  async removeDestination(owner: string, id: string): Promise<void> {
+    if (!this.ownedDestination(owner, id)) return;
+    await this.deleteDestination(id);
   }
 
   async destinationRow(id: string): Promise<DestinationRow | undefined> {

@@ -8,7 +8,8 @@ import { test } from "node:test";
 import express from "express";
 import { createSession, parseCookies, readSession, SESSION_COOKIE, sessionUserId, type SessionInfo } from "../auth.js";
 import { messageKeyOf } from "../errors.js";
-import { NotificationStore } from "../notifications/store.js";
+import type { OutgoingMessage, TransportResult } from "../notifications/sender.js";
+import { NotificationStore, type DestinationRow, type NtfyChannel } from "../notifications/store.js";
 import { defaultPrefs } from "../notifications/types.js";
 import { roleMiddleware } from "../roles.js";
 import { openAppDatabase, type AppDatabase } from "../storage/app-database.js";
@@ -60,11 +61,26 @@ interface Harness {
   base: string;
   store: Store;
   notifications: NotificationStore;
+  sent: Array<{ destination: DestinationRow; message: OutgoingMessage }>;
+  setTransportResult(result: TransportResult): void;
+  setLanguage(language: string): void;
   writes(): number;
   close(): Promise<void>;
 }
 
-async function mount(users: UserRecord[], available = true): Promise<Harness> {
+interface MountOptions {
+  destinations?: Array<{
+    id: string;
+    owner: string;
+    kind?: string;
+    detail?: "titles" | "plain";
+    topic?: string | null;
+    disabledReason?: string | null;
+  }>;
+  ntfy?: Partial<NtfyChannel>;
+}
+
+async function mount(users: UserRecord[], available = true, options: MountOptions = {}): Promise<Harness> {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-notifications-"));
   const state: State = {
     schemaVersion: 3,
@@ -83,10 +99,20 @@ async function mount(users: UserRecord[], available = true): Promise<Harness> {
 
   const raw = available ? await openAppDatabase({ dataDir: dir }) : undefined;
   if (raw) {
-    await raw.run(
-      "INSERT INTO notification_destinations (id, owner, kind, detail, disabled_reason, created_at) VALUES ('dest-1', ?, 'ntfy', 'titles', NULL, ?)",
-      [USER, "2026-01-01T00:00:00.000Z"],
-    );
+    for (const destination of options.destinations ?? []) {
+      await raw.run(
+        "INSERT INTO notification_destinations (id, owner, kind, detail, topic, disabled_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+          destination.id,
+          destination.owner,
+          destination.kind ?? "ntfy",
+          destination.detail ?? "titles",
+          destination.topic ?? null,
+          destination.disabledReason ?? null,
+          "2026-01-01T00:00:00.000Z",
+        ],
+      );
+    }
   }
   const wrapped = raw ? counted(raw) : { database: undefined, writes: () => 0 };
   const notifications = new NotificationStore({
@@ -96,6 +122,7 @@ async function mount(users: UserRecord[], available = true): Promise<Harness> {
     timeZone: () => "UTC",
   });
   await notifications.load();
+  await notifications.saveNtfyChannel(options.ntfy ?? {});
 
   const currentSession = (req: express.Request): SessionInfo | undefined => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
@@ -133,7 +160,22 @@ async function mount(users: UserRecord[], available = true): Promise<Harness> {
       return user ? { child: Boolean(user.child), catalogue: Boolean(user.catalogue) } : undefined;
     },
   }));
-  registerNotificationRoutes(app, { ...ctx, notifications });
+  const sent: Harness["sent"] = [];
+  let transportResult: TransportResult = { ok: true };
+  let language = "en";
+  registerNotificationRoutes(app, {
+    ...ctx,
+    notifications,
+    transports: {
+      ntfy: {
+        async send(destination, message) {
+          sent.push({ destination, message });
+          return transportResult;
+        },
+      },
+    },
+    language: () => language,
+  });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
     res.status(status).json({
@@ -149,6 +191,13 @@ async function mount(users: UserRecord[], available = true): Promise<Harness> {
     base: `http://127.0.0.1:${port}`,
     store,
     notifications,
+    sent,
+    setTransportResult(result) {
+      transportResult = result;
+    },
+    setLanguage(value) {
+      language = value;
+    },
     writes: wrapped.writes,
     close: async () => {
       server.closeAllConnections();
@@ -189,7 +238,10 @@ const keyOf = async (response: Response) =>
 test("GET returns defaults, destinations, admin state and private caching", async (t) => {
   const user = account(USER, "user");
   const admin = account(ADMIN, "admin");
-  const harness = await mount([admin, user]);
+  const harness = await mount([admin, user], true, {
+    destinations: [{ id: "dest-1", owner: USER, topic: "abcdefghijklmnopqrstuvwxyz" }],
+    ntfy: { enabled: true, server: "https://ntfy.example" },
+  });
   t.after(harness.close);
 
   const response = await api(harness.base, "/api/notifications/settings", {
@@ -204,9 +256,12 @@ test("GET returns defaults, destinations, admin state and private caching", asyn
       id: "dest-1",
       kind: "ntfy",
       detail: "titles",
+      topic: "abcdefghijklmnopqrstuvwxyz",
       disabledReason: null,
       createdAt: "2026-01-01T00:00:00.000Z",
+      subscribeUrl: "https://ntfy.example/abcdefghijklmnopqrstuvwxyz",
     }],
+    channels: { ntfy: true },
     admin: false,
   });
 
@@ -372,6 +427,7 @@ test("JSON storage reports notifications unavailable", async (t) => {
     available: false,
     prefs: defaultPrefs(false),
     destinations: [],
+    channels: { ntfy: false },
     admin: false,
   });
 
@@ -393,4 +449,295 @@ test("both handlers refuse a request without a user", async (t) => {
   const patch = await api(harness.base, "/api/notifications/settings", { method: "PATCH", body: {} });
   assert.equal(patch.status, 401);
   assert.equal(await keyOf(patch), "err.notSignedIn");
+});
+
+test("administrators configure ntfy without receiving its token", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin]);
+  t.after(harness.close);
+  const cookie = cookieFor(admin, "sid-admin-config");
+
+  const initial = await api(harness.base, "/api/notifications/admin", { cookie });
+  assert.equal(initial.status, 200);
+  assert.deepEqual(await initial.json(), {
+    available: true,
+    ntfy: { enabled: false, server: "", allowLan: false, tokenSet: false },
+  });
+
+  const saved = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie,
+    body: {
+      ntfy: {
+        enabled: true,
+        server: "https://ntfy.example///",
+        allowLan: true,
+        token: "  secret-token  ",
+      },
+    },
+  });
+  assert.equal(saved.status, 200);
+  const savedBody = await saved.json();
+  assert.deepEqual(savedBody, {
+    available: true,
+    ntfy: { enabled: true, server: "https://ntfy.example", allowLan: true, tokenSet: true },
+  });
+  assert.ok(!JSON.stringify(savedBody).includes("secret-token"));
+  assert.deepEqual(harness.notifications.ntfyChannel(), {
+    enabled: true,
+    server: "https://ntfy.example",
+    allowLan: true,
+    token: "secret-token",
+  });
+
+  const cleared = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie,
+    body: { ntfy: { token: "" } },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json() as { ntfy: { tokenSet: boolean } }).ntfy.tokenSet, false);
+});
+
+test("the administrator route validates server and token fields", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin]);
+  t.after(harness.close);
+  const cookie = cookieFor(admin, "sid-admin-invalid");
+  for (const ntfy of [
+    { server: "ftp://ntfy.example" },
+    { server: "https://user:password@ntfy.example" },
+    { server: "https://ntfy.example?topic=secret" },
+    { server: "https://ntfy.example#secret" },
+    { server: `https://ntfy.example/${"x".repeat(300)}` },
+    { enabled: "yes" },
+    { allowLan: "yes" },
+    { token: "x".repeat(201) },
+    { token: 42 },
+  ]) {
+    const response = await api(harness.base, "/api/notifications/admin", {
+      method: "PATCH",
+      cookie,
+      body: { ntfy },
+    });
+    assert.equal(response.status, 400, JSON.stringify(ntfy));
+    assert.equal(
+      await keyOf(response),
+      ntfy.server === undefined ? "err.invalidRequest" : "err.ntfyServerInvalid",
+      JSON.stringify(ntfy),
+    );
+  }
+
+  const crossSite = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie,
+    body: { ntfy: { enabled: true } },
+    fetchSite: "cross-site",
+  });
+  assert.equal(crossSite.status, 403);
+  assert.equal(await keyOf(crossSite), "err.notAllowed");
+});
+
+test("ordinary accounts cannot read or change administrator channel settings", async (t) => {
+  const user = account(USER, "user");
+  const harness = await mount([user]);
+  t.after(harness.close);
+  const cookie = cookieFor(user, "sid-admin-refused");
+  for (const [method, body] of [["GET", undefined], ["PATCH", { ntfy: { enabled: true } }]] as const) {
+    const response = await api(harness.base, "/api/notifications/admin", { method, cookie, body });
+    assert.equal(response.status, 403, method);
+    assert.equal(await keyOf(response), "err.notAllowed");
+  }
+});
+
+test("account ntfy creation is unavailable when the channel is off and creates a server topic when on", async (t) => {
+  const user = account(USER, "user");
+  const off = await mount([user]);
+  t.after(off.close);
+  const cookie = cookieFor(user, "sid-ntfy-off");
+  const refused = await api(off.base, "/api/notifications/ntfy", { method: "POST", cookie, body: {} });
+  assert.equal(refused.status, 409);
+  assert.equal(await keyOf(refused), "err.notificationChannelOff");
+
+  const on = await mount([user], true, { ntfy: { enabled: true, server: "https://ntfy.example" } });
+  t.after(on.close);
+  const created = await api(on.base, "/api/notifications/ntfy", {
+    method: "POST",
+    cookie: cookieFor(user, "sid-ntfy-on"),
+    body: { topic: "client-topic-is-ignored" },
+  });
+  assert.equal(created.status, 200);
+  const body = await created.json() as {
+    destinations: Array<{ topic: string; subscribeUrl: string }>;
+    channels: { ntfy: boolean };
+  };
+  assert.equal(body.channels.ntfy, true);
+  assert.equal(body.destinations.length, 1);
+  assert.equal(body.destinations[0]!.topic.length, 26);
+  assert.notEqual(body.destinations[0]!.topic, "client-topic-is-ignored");
+  assert.equal(body.destinations[0]!.subscribeUrl, `https://ntfy.example/${body.destinations[0]!.topic}`);
+});
+
+test("destination detail, removal and tests are scoped to the owner", async (t) => {
+  const user = account(USER, "user");
+  const other = account("usr_00000009", "user");
+  const harness = await mount([user, other], true, {
+    destinations: [{ id: "dest-1", owner: USER, topic: "abcdefghijklmnopqrstuvwxyz" }],
+    ntfy: { enabled: true, server: "https://ntfy.example" },
+  });
+  t.after(harness.close);
+  const otherCookie = cookieFor(other, "sid-other-destination");
+  for (const [method, path, body] of [
+    ["PATCH", "/api/notifications/destinations/dest-1", { detail: "plain" }],
+    ["DELETE", "/api/notifications/destinations/dest-1", {}],
+    ["POST", "/api/notifications/destinations/dest-1/test", {}],
+  ] as const) {
+    const response = await api(harness.base, path, { method, cookie: otherCookie, body });
+    assert.equal(response.status, 404, method);
+    assert.equal(await keyOf(response), "err.itemNotFound");
+  }
+
+  const userCookie = cookieFor(user, "sid-user-destination");
+  const invalid = await api(harness.base, "/api/notifications/destinations/dest-1", {
+    method: "PATCH",
+    cookie: userCookie,
+    body: { detail: "full" },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(await keyOf(invalid), "err.invalidRequest");
+
+  const detail = await api(harness.base, "/api/notifications/destinations/dest-1", {
+    method: "PATCH",
+    cookie: userCookie,
+    body: { detail: "plain" },
+  });
+  assert.equal(detail.status, 200);
+  assert.equal((await detail.json() as { destinations: Array<{ detail: string }> }).destinations[0]!.detail, "plain");
+
+  harness.setLanguage("cs");
+  const tested = await api(harness.base, "/api/notifications/destinations/dest-1/test", {
+    method: "POST",
+    cookie: userCookie,
+    body: {},
+  });
+  assert.equal(tested.status, 200);
+  assert.deepEqual(await tested.json(), { ok: true });
+  assert.deepEqual(harness.sent[0]!.message, {
+    title: "Stremio Offline",
+    body: "Toto je zkušební notifikace ze Stremio Offline.",
+    kind: "queue.resumed",
+    urgent: false,
+    deliveryId: "test",
+  });
+  assert.equal(harness.sent[0]!.destination.owner, USER);
+
+  const cooled = await api(harness.base, "/api/notifications/destinations/dest-1/test", {
+    method: "POST",
+    cookie: userCookie,
+    body: {},
+  });
+  assert.equal(cooled.status, 429);
+  assert.equal(await keyOf(cooled), "err.notificationTestCooldown");
+
+  const removed = await api(harness.base, "/api/notifications/destinations/dest-1", {
+    method: "DELETE",
+    cookie: userCookie,
+    body: {},
+  });
+  assert.equal(removed.status, 200);
+  assert.deepEqual((await removed.json() as { destinations: unknown[] }).destinations, []);
+});
+
+test("a failed test answers 200 false and an unauthorized result disables the destination", async (t) => {
+  const user = account(USER, "user");
+  const harness = await mount([user], true, {
+    destinations: [{ id: "dest-1", owner: USER, topic: "abcdefghijklmnopqrstuvwxyz" }],
+    ntfy: { enabled: true, server: "https://ntfy.example" },
+  });
+  t.after(harness.close);
+  harness.setTransportResult({ ok: false, retry: false, gone: "disable", reason: "unauthorized" });
+  const cookie = cookieFor(user, "sid-test-gone");
+  const response = await api(harness.base, "/api/notifications/destinations/dest-1/test", {
+    method: "POST",
+    cookie,
+    body: {},
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: false });
+  assert.equal(harness.notifications.ownedDestination(USER, "dest-1")?.disabledReason, "unauthorized");
+});
+
+test("new notification writes refuse children, cross-site requests and non-JSON bodies", async (t) => {
+  const child = account(CHILD, "user", { child: true });
+  const user = account(USER, "user");
+  const harness = await mount([child, user], true, {
+    destinations: [{ id: "dest-1", owner: USER, topic: "abcdefghijklmnopqrstuvwxyz" }],
+    ntfy: { enabled: true, server: "https://ntfy.example" },
+  });
+  t.after(harness.close);
+  const routes = [
+    ["POST", "/api/notifications/ntfy", {}],
+    ["PATCH", "/api/notifications/destinations/dest-1", { detail: "plain" }],
+    ["DELETE", "/api/notifications/destinations/dest-1", {}],
+    ["POST", "/api/notifications/destinations/dest-1/test", {}],
+  ] as const;
+  const childCookie = cookieFor(child, "sid-child-new-routes");
+  for (const [method, path, body] of routes) {
+    const response = await api(harness.base, path, { method, cookie: childCookie, body });
+    assert.equal(response.status, 403, `${method} child`);
+    assert.equal(await keyOf(response), "err.notAllowed");
+  }
+
+  const userCookie = cookieFor(user, "sid-cross-site-new-routes");
+  for (const [method, path, body] of routes) {
+    const response = await api(harness.base, path, { method, cookie: userCookie, body, fetchSite: "cross-site" });
+    assert.equal(response.status, 403, `${method} cross-site`);
+    assert.equal(await keyOf(response), "err.notAllowed");
+  }
+
+  const plain = await api(harness.base, "/api/notifications/destinations/dest-1", {
+    method: "PATCH",
+    cookie: userCookie,
+    rawBody: "{\"detail\":\"plain\"}",
+    contentType: "text/plain",
+  });
+  assert.equal(plain.status, 415);
+  assert.equal(await keyOf(plain), "err.invalidRequest");
+});
+
+test("all notification reads keep the configured token out of account responses", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const user = account(USER, "user");
+  const token = "token-that-must-not-be-returned";
+  const harness = await mount([admin, user], true, {
+    destinations: [{ id: "dest-1", owner: USER, topic: "abcdefghijklmnopqrstuvwxyz" }],
+    ntfy: { enabled: true, server: "https://ntfy.example", token },
+  });
+  t.after(harness.close);
+  for (const [path, cookie] of [
+    ["/api/notifications/settings", cookieFor(user, "sid-token-settings")],
+    ["/api/notifications/admin", cookieFor(admin, "sid-token-admin")],
+  ] as const) {
+    const response = await api(harness.base, path, { cookie });
+    const text = await response.text();
+    assert.equal(response.status, 200);
+    assert.ok(!text.includes(token), path);
+  }
+});
+
+test("notification mutations report unavailable SQLite storage", async (t) => {
+  const user = account(USER, "user");
+  const harness = await mount([user], false);
+  t.after(harness.close);
+  const cookie = cookieFor(user, "sid-mutations-unavailable");
+  for (const [method, path, body] of [
+    ["POST", "/api/notifications/ntfy", {}],
+    ["PATCH", "/api/notifications/destinations/missing", { detail: "plain" }],
+    ["DELETE", "/api/notifications/destinations/missing", {}],
+    ["POST", "/api/notifications/destinations/missing/test", {}],
+  ] as const) {
+    const response = await api(harness.base, path, { method, cookie, body });
+    assert.equal(response.status, 409, method);
+    assert.equal(await keyOf(response), "err.notificationsUnavailable");
+  }
 });

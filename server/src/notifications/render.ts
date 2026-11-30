@@ -66,6 +66,14 @@ const translate = (
     Object.hasOwn(values, name) ? String(values[name]) : placeholder);
 };
 
+export function textFor(
+  key: string,
+  language: string,
+  values: Record<string, string | number> = {},
+): string {
+  return translate(key, values, language);
+}
+
 export function renderMessage(
   kind: NotificationKind,
   subjects: readonly Record<string, unknown>[],

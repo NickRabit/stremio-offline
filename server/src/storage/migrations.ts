@@ -99,4 +99,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE notification_halt (id INTEGER PRIMARY KEY CHECK (id = 1), started_at TEXT NOT NULL) STRICT",
     ],
   },
+  {
+    version: 14,
+    statements: [
+      "CREATE TABLE notification_channels (kind TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

@@ -20,7 +20,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"A followed title needs your attention","other":"{count} followed titles need your attention"},
       "notify.queueFinished": "The download queue finished: {completed} downloaded, {failed} failed",
       "notify.queueHalted": "The download queue stopped: a disk is full or not available",
-      "notify.queueResumed": "The download queue is running again"
+      "notify.queueResumed": "The download queue is running again",
+      "notify.test": "This is a test notification from Stremio Offline."
   },
   "cs": {
       "notify.andMore": {"one":"a 1 další","few":"a {count} další","other":"a {count} dalších"},
@@ -41,7 +42,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Sledovaný titul potřebuje vaši pozornost","few":"{count} sledované tituly potřebují vaši pozornost","other":"{count} sledovaných titulů potřebuje vaši pozornost"},
       "notify.queueFinished": "Fronta stahování doběhla: staženo {completed}, nezdařilo se {failed}",
       "notify.queueHalted": "Fronta stahování se zastavila: disk je plný nebo nedostupný",
-      "notify.queueResumed": "Fronta stahování znovu běží"
+      "notify.queueResumed": "Fronta stahování znovu běží",
+      "notify.test": "Toto je zkušební notifikace ze Stremio Offline."
   },
   "sk": {
       "notify.andMore": {"one":"a 1 ďalší","few":"a {count} ďalšie","other":"a {count} ďalších"},
@@ -62,7 +64,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Sledovaný titul potrebuje vašu pozornosť","few":"{count} sledované tituly potrebujú vašu pozornosť","other":"{count} sledovaných titulov potrebuje vašu pozornosť"},
       "notify.queueFinished": "Fronta sťahovania dobehla: stiahnuté {completed}, nepodarilo sa {failed}",
       "notify.queueHalted": "Fronta sťahovania sa zastavila: disk je plný alebo nedostupný",
-      "notify.queueResumed": "Fronta sťahovania opäť beží"
+      "notify.queueResumed": "Fronta sťahovania opäť beží",
+      "notify.test": "Toto je skúšobná notifikácia zo Stremio Offline."
   },
   "de": {
       "notify.andMore": {"one":"und 1 weiterer","other":"und {count} weitere"},
@@ -83,7 +86,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Ein gefolgter Titel braucht Ihre Aufmerksamkeit","other":"{count} gefolgte Titel brauchen Ihre Aufmerksamkeit"},
       "notify.queueFinished": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen, {failed} fehlgeschlagen",
       "notify.queueHalted": "Die Download-Warteschlange wurde angehalten: Ein Datenträger ist voll oder nicht verfügbar",
-      "notify.queueResumed": "Die Download-Warteschlange läuft wieder"
+      "notify.queueResumed": "Die Download-Warteschlange läuft wieder",
+      "notify.test": "Dies ist eine Testbenachrichtigung von Stremio Offline."
   },
   "es": {
       "notify.andMore": {"one":"y 1 más","other":"y {count} más"},
@@ -104,7 +108,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Un título seguido requiere tu atención","other":"{count} títulos seguidos requieren tu atención"},
       "notify.queueFinished": "La cola de descargas ha terminado: {completed} descargadas, {failed} fallidas",
       "notify.queueHalted": "La cola de descargas se ha detenido: un disco está lleno o no está disponible",
-      "notify.queueResumed": "La cola de descargas vuelve a funcionar"
+      "notify.queueResumed": "La cola de descargas vuelve a funcionar",
+      "notify.test": "Esta es una notificación de prueba de Stremio Offline."
   },
   "fr": {
       "notify.andMore": {"one":"et {count} autre","other":"et {count} autres"},
@@ -125,7 +130,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"{count} titre suivi demande votre attention","other":"{count} titres suivis demandent votre attention"},
       "notify.queueFinished": "La file de téléchargement est terminée : {completed} téléchargés, {failed} en échec",
       "notify.queueHalted": "La file de téléchargement s'est arrêtée : un disque est plein ou indisponible",
-      "notify.queueResumed": "La file de téléchargement a repris"
+      "notify.queueResumed": "La file de téléchargement a repris",
+      "notify.test": "Ceci est une notification de test de Stremio Offline."
   },
   "it": {
       "notify.andMore": {"one":"e 1 altro","other":"e altri {count}"},
@@ -146,7 +152,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Un titolo seguito richiede la tua attenzione","other":"{count} titoli seguiti richiedono la tua attenzione"},
       "notify.queueFinished": "La coda dei download è terminata: {completed} scaricati, {failed} non riusciti",
       "notify.queueHalted": "La coda dei download si è fermata: un disco è pieno o non disponibile",
-      "notify.queueResumed": "La coda dei download è ripartita"
+      "notify.queueResumed": "La coda dei download è ripartita",
+      "notify.test": "Questa è una notifica di prova da Stremio Offline."
   },
   "pl": {
       "notify.andMore": {"one":"i 1 inny","few":"i {count} inne","many":"i {count} innych","other":"i {count} innego"},
@@ -167,7 +174,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Obserwowany tytuł wymaga uwagi","few":"{count} obserwowane tytuły wymagają uwagi","many":"{count} obserwowanych tytułów wymaga uwagi","other":"{count} obserwowanego tytułu wymaga uwagi"},
       "notify.queueFinished": "Kolejka pobierania zakończona: pobrano {completed}, nieudane {failed}",
       "notify.queueHalted": "Kolejka pobierania zatrzymała się: dysk jest pełny lub niedostępny",
-      "notify.queueResumed": "Kolejka pobierania znów działa"
+      "notify.queueResumed": "Kolejka pobierania znów działa",
+      "notify.test": "To jest powiadomienie testowe ze Stremio Offline."
   },
   "pt-BR": {
       "notify.andMore": {"one":"e mais {count}","other":"e mais {count}"},
@@ -188,7 +196,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"{count} título acompanhado precisa da sua atenção","other":"{count} títulos acompanhados precisam da sua atenção"},
       "notify.queueFinished": "A fila de downloads terminou: {completed} baixados, {failed} com falha",
       "notify.queueHalted": "A fila de downloads parou: um disco está cheio ou indisponível",
-      "notify.queueResumed": "A fila de downloads voltou a funcionar"
+      "notify.queueResumed": "A fila de downloads voltou a funcionar",
+      "notify.test": "Esta é uma notificação de teste do Stremio Offline."
   },
   "ru": {
       "notify.andMore": {"one":"и ещё {count}","other":"и ещё {count}"},
@@ -209,6 +218,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.plain": {"one":"Отслеживаемое требует вашего внимания ({count})","other":"Отслеживаемое требует вашего внимания ({count})"},
       "notify.queueFinished": "Очередь загрузок завершена: скачано {completed}, с ошибкой {failed}",
       "notify.queueHalted": "Очередь загрузок остановлена: диск заполнен или недоступен",
-      "notify.queueResumed": "Очередь загрузок снова работает"
+      "notify.queueResumed": "Очередь загрузок снова работает",
+      "notify.test": "Это тестовое уведомление от Stremio Offline."
   }
 };

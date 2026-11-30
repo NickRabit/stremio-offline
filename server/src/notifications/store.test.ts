@@ -48,7 +48,14 @@ async function fixture(
   t: TestContext,
   options: {
     users?: NotificationRecipient[];
-    destinations?: Array<{ id: string; owner: string; kind?: string; disabledReason?: string | null }>;
+    destinations?: Array<{
+      id: string;
+      owner: string;
+      kind?: string;
+      detail?: "titles" | "plain";
+      topic?: string;
+      disabledReason?: string | null;
+    }>;
     prefs?: Array<{ owner: string; data: unknown }>;
     available?: boolean;
     now?: number;
@@ -64,8 +71,16 @@ async function fixture(
   if (raw) {
     for (const destination of options.destinations ?? []) {
       await raw.run(
-        "INSERT INTO notification_destinations (id, owner, kind, detail, disabled_reason, created_at) VALUES (?, ?, ?, 'titles', ?, ?)",
-        [destination.id, destination.owner, destination.kind ?? "ntfy", destination.disabledReason ?? null, new Date(NOW).toISOString()],
+        "INSERT INTO notification_destinations (id, owner, kind, detail, topic, disabled_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+          destination.id,
+          destination.owner,
+          destination.kind ?? "ntfy",
+          destination.detail ?? "titles",
+          destination.topic ?? null,
+          destination.disabledReason ?? null,
+          new Date(NOW).toISOString(),
+        ],
       );
     }
     for (const prefs of options.prefs ?? []) {
@@ -142,6 +157,140 @@ test("saving default-on preferences creates releaseSince and later unchanged sav
   assert.deepEqual(store.prefsFor(ADMIN), changed);
   await store.savePrefs(ADMIN, changed);
   assert.equal(counts.run, 2);
+});
+
+test("ntfy channel configuration round-trips and unchanged saves write nothing", async (t) => {
+  const { database, store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
+  assert.deepEqual(store.ntfyChannel(), { enabled: false, server: "", allowLan: false, token: "" });
+  assert.deepEqual(store.channelsView(), { ntfy: false });
+
+  const saved = await store.saveNtfyChannel({
+    enabled: true,
+    server: "https://ntfy.example",
+    allowLan: true,
+    token: "secret-token",
+  });
+  assert.deepEqual(saved, {
+    enabled: true,
+    server: "https://ntfy.example",
+    allowLan: true,
+    tokenSet: true,
+  });
+  assert.deepEqual(store.channelsView(), { ntfy: true });
+  assert.equal(counts.run, 1);
+  assert.deepEqual(await database.get("SELECT kind FROM notification_channels"), { kind: "ntfy" });
+
+  await store.saveNtfyChannel({ enabled: true, server: "https://ntfy.example" });
+  assert.equal(counts.run, 1);
+
+  const reloaded = new NotificationStore({
+    database,
+    users: () => [{ id: ADMIN, role: "admin" }],
+    now: () => NOW,
+    timeZone: () => "UTC",
+  });
+  await reloaded.load();
+  assert.deepEqual(reloaded.ntfyChannel(), {
+    enabled: true,
+    server: "https://ntfy.example",
+    allowLan: true,
+    token: "secret-token",
+  });
+});
+
+test("a new ntfy destination chooses detail by child presence and starts releases", async (t) => {
+  for (const [users, detail] of [
+    [[{ id: USER, role: "user" }], "titles"],
+    [[{ id: USER, role: "user" }, { id: OTHER, role: "user", child: true }], "plain"],
+  ] as const) {
+    await t.test(detail, async (subtest) => {
+      const { store, counts } = await fixture(subtest, { users: [...users] });
+      const destination = await store.createOrRegenerateNtfy(USER);
+      assert.equal(destination.detail, detail);
+      assert.equal(destination.topic?.length, 26);
+      assert.match(destination.topic!, /^[a-z2-7]+$/);
+      assert.equal(counts.run, 2, "the insert and markReleaseWanted");
+      assert.ok(store.releaseSince(USER));
+      assert.deepEqual(store.destinationsFor(USER), [destination]);
+    });
+  }
+});
+
+test("only the owner's first active destination starts releases", async (t) => {
+  const { store, counts } = await fixture(t, {
+    destinations: [{ id: "push-1", owner: USER, kind: "push" }],
+  });
+  const destination = await store.createOrRegenerateNtfy(USER);
+  assert.equal(destination.kind, "ntfy");
+  assert.equal(counts.run, 1);
+  assert.equal(store.releaseSince(USER), undefined);
+});
+
+test("regenerating an ntfy topic clears disablement and drops waiting deliveries", async (t) => {
+  const oldTopic = "abcdefghijklmnopqrstuvwxyz";
+  const { database, store, counts } = await fixture(t, {
+    destinations: [{
+      id: "dest-1",
+      owner: USER,
+      detail: "plain",
+      topic: oldTopic,
+      disabledReason: "unauthorized",
+    }],
+  });
+  const old = new Date(NOW).toISOString();
+  await database.run(
+    "INSERT INTO notification_deliveries (id, destination, kind, created_at, due_at, attempts, state, updated_at) VALUES ('waiting', 'dest-1', 'episode.released', ?, ?, 0, 'waiting', ?)",
+    [old, old, old],
+  );
+  await database.run(
+    "INSERT INTO notification_deliveries (id, destination, kind, created_at, due_at, attempts, state, updated_at) VALUES ('dispatching', 'dest-1', 'episode.released', ?, ?, 1, 'dispatching', ?)",
+    [old, old, old],
+  );
+  counts.run = 0;
+  counts.batch = 0;
+
+  const destination = await store.createOrRegenerateNtfy(USER);
+  assert.notEqual(destination.topic, oldTopic);
+  assert.equal(destination.topic?.length, 26);
+  assert.equal(destination.detail, "plain");
+  assert.equal(destination.disabledReason, null);
+  assert.equal(counts.batch, 1);
+  assert.equal(counts.run, 1, "markReleaseWanted after re-enabling");
+  assert.deepEqual(
+    await database.all("SELECT id, state FROM notification_deliveries ORDER BY id"),
+    [{ id: "dispatching", state: "dispatching" }, { id: "waiting", state: "dropped" }],
+  );
+});
+
+test("regenerating an active destination does not mark releases again", async (t) => {
+  const { store, counts } = await fixture(t, {
+    destinations: [{ id: "dest-1", owner: USER, topic: "abcdefghijklmnopqrstuvwxyz" }],
+  });
+  await store.createOrRegenerateNtfy(USER);
+  assert.equal(counts.run, 0);
+  assert.equal(counts.batch, 1);
+  assert.equal(store.releaseSince(USER), undefined);
+});
+
+test("destination detail changes only for its owner and only when different", async (t) => {
+  const { store, counts } = await fixture(t, {
+    users: [{ id: USER, role: "user" }, { id: OTHER, role: "user" }],
+    destinations: [{ id: "dest-1", owner: USER, detail: "titles" }],
+  });
+  assert.deepEqual(await store.setDestinationDetail(OTHER, "dest-1", "plain"), undefined);
+  assert.deepEqual(await store.setDestinationDetail(USER, "missing", "plain"), undefined);
+  assert.equal(counts.run, 0);
+
+  assert.equal((await store.setDestinationDetail(USER, "dest-1", "titles"))?.detail, "titles");
+  assert.equal(counts.run, 0);
+  assert.equal((await store.setDestinationDetail(USER, "dest-1", "plain"))?.detail, "plain");
+  assert.equal(counts.run, 1);
+  assert.equal(store.ownedDestination(OTHER, "dest-1"), undefined);
+
+  await store.removeDestination(OTHER, "dest-1");
+  assert.ok(store.ownedDestination(USER, "dest-1"));
+  await store.removeDestination(USER, "dest-1");
+  assert.equal(store.ownedDestination(USER, "dest-1"), undefined);
 });
 
 test("stage skips every unwanted or undeliverable event", async (t) => {

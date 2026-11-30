@@ -100,6 +100,10 @@ export const USER_ALLOWED: Rule[] = [
   // The account's own notification preferences and destinations.
   { method: "GET", pattern: /^\/notifications\/settings$/ },
   { method: "PATCH", pattern: /^\/notifications\/settings$/ },
+  { method: "POST", pattern: /^\/notifications\/ntfy$/ },
+  { method: "PATCH", pattern: /^\/notifications\/destinations\/[^/]+$/ },
+  { method: "DELETE", pattern: /^\/notifications\/destinations\/[^/]+$/ },
+  { method: "POST", pattern: /^\/notifications\/destinations\/[^/]+\/test$/ },
   // Browsing and playing.
   { method: "GET", pattern: /^\/library$/ },
   { method: "GET", pattern: /^\/library\/browse$/ },
