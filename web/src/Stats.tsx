@@ -3,6 +3,7 @@ import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
 import { localeTag, serverText, t, useI18n } from "./i18n";
+import { SignInSecurity } from "./SignInSecurity";
 
 const size = (value: number) => !value ? "0 B"
   : value >= 1e12 ? `${(value / 1e12).toFixed(2)} TB`
@@ -314,6 +315,7 @@ function ActivityHistory({ hours, onError }: { hours: number; onError: (error: u
 
 export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const { t } = useI18n();
+  const [section, setSection] = useState<"traffic" | "signIns">("traffic");
   const [hours, setHours] = useState(720);
   const [displayed, setDisplayed] = useState<{ hours: number; data: StatsSummary } | null>(null);
   const displayedRef = useRef(displayed);
@@ -384,56 +386,68 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     });
     return { lines, colors };
   }, [summary, chosen]);
+  const periods = section === "signIns" ? PERIODS.filter((period) => period.hours <= 2160) : PERIODS;
 
   return <section className="stats-page">
     <div className="stats-head">
       <div>
-        <h2>{t("stats.title")}</h2>
-        <p>{summary?.since
+        <h2>{section === "signIns" ? t("stats.section.signIns") : t("stats.title")}</h2>
+        <p>{section === "signIns" ? "\u00a0" : summary?.since
           ? t("stats.lead", { since: new Date(summary.since).toLocaleDateString(localeTag()) })
           : summary ? t("stats.leadEmpty") : "\u00a0"}</p>
       </div>
-      <FilterTabs className="stats-periods" label={t("stats.periodGroup")} value={String(hours)} onChange={(value) => setHours(Number(value))}
-        tabs={PERIODS.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
+      <div className="stats-head-controls">
+        <FilterTabs className="stats-sections" label={t("stats.section.group")} value={section} onChange={(value) => {
+          setSection(value);
+          if (value === "signIns" && hours > 2160) setHours(2160);
+        }} tabs={[
+          { value: "traffic", label: t("stats.section.traffic") },
+          { value: "signIns", label: t("stats.section.signIns") },
+        ]}/>
+        <FilterTabs className="stats-periods" label={t("stats.periodGroup")} value={String(hours)} onChange={(value) => setHours(Number(value))}
+          tabs={periods.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
+      </div>
     </div>
 
-    <Live streams={streams} now={now}/>
+    {section === "traffic" ? <>
+      <Live streams={streams} now={now}/>
 
-    {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
-      className={stale ? "stats-body stats-stale" : "stats-body"} aria-busy={stale ? true : undefined}>
-      <div className="stats-cards">
-        <Card title={t("stats.card.hour")} window={summary.hour}/>
-        <Card title={t("stats.card.day")} window={summary.day}/>
-        <Card title={t("stats.card.week")} window={summary.week}/>
-        <Card title={t("stats.card.month")} window={summary.month}/>
-        <Card title={t("stats.card.total")} window={summary.total}/>
-      </div>
-
-      {summary.images && <ImageCountsPanel images={summary.images}/>}
-      {summary.provider && <ProviderCallsPanel provider={summary.provider}/>}
-
-      <section className="panel stats-graph">
-        <div className="stats-graph-head">
-          <h3>{lines.length ? t("stats.chosenTrend") : t("stats.periodTrend")}</h3>
-          {lines.length > 0 && <div className="stats-legend">
-            {lines.map((line) => <span key={line.id}><i style={{ background: line.color }}/>{line.label}</span>)}
-            <button className="link-button" onClick={() => setChosen(new Set())}>{t("stats.clearSelection")}</button>
-          </div>}
+      {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
+        className={stale ? "stats-body stats-stale" : "stats-body"} aria-busy={stale ? true : undefined}>
+        <div className="stats-cards">
+          <Card title={t("stats.card.hour")} window={summary.hour}/>
+          <Card title={t("stats.card.day")} window={summary.day}/>
+          <Card title={t("stats.card.week")} window={summary.week}/>
+          <Card title={t("stats.card.month")} window={summary.month}/>
+          <Card title={t("stats.card.total")} window={summary.total}/>
         </div>
-        {summary.points.some((point) => point.bytes) || lines.length
-          ? <Chart summary={summary} lines={lines}/>
-          : <p className="stats-empty">{t("stats.noTraffic")}</p>}
-      </section>
 
-      <ActivityHistory key={displayed!.hours} hours={displayed!.hours} onError={onError}/>
+        {summary.images && <ImageCountsPanel images={summary.images}/>}
+        {summary.provider && <ProviderCallsPanel provider={summary.provider}/>}
 
-      <p className="stats-hint">{t("stats.hint")}</p>
+        <section className="panel stats-graph">
+          <div className="stats-graph-head">
+            <h3>{lines.length ? t("stats.chosenTrend") : t("stats.periodTrend")}</h3>
+            {lines.length > 0 && <div className="stats-legend">
+              {lines.map((line) => <span key={line.id}><i style={{ background: line.color }}/>{line.label}</span>)}
+              <button className="link-button" onClick={() => setChosen(new Set())}>{t("stats.clearSelection")}</button>
+            </div>}
+          </div>
+          {summary.points.some((point) => point.bytes) || lines.length
+            ? <Chart summary={summary} lines={lines}/>
+            : <p className="stats-empty">{t("stats.noTraffic")}</p>}
+        </section>
 
-      <div className="stats-columns">
-        <Breakdown title={t("stats.byProvider")} kind="provider" items={summary.providers} chosen={chosen} onToggle={toggle} colors={colors} cap={VISIBLE_ROWS}/>
-        <Breakdown title={t("stats.byAddon")} kind="addon" items={summary.addons} chosen={chosen} onToggle={toggle} colors={colors} cap={VISIBLE_ROWS}/>
-        <Breakdown title={t("stats.bySource")} kind="source" items={summary.sources} chosen={chosen} onToggle={toggle} colors={colors}/>
-      </div>
-    </div>}
+        <ActivityHistory key={displayed!.hours} hours={displayed!.hours} onError={onError}/>
+
+        <p className="stats-hint">{t("stats.hint")}</p>
+
+        <div className="stats-columns">
+          <Breakdown title={t("stats.byProvider")} kind="provider" items={summary.providers} chosen={chosen} onToggle={toggle} colors={colors} cap={VISIBLE_ROWS}/>
+          <Breakdown title={t("stats.byAddon")} kind="addon" items={summary.addons} chosen={chosen} onToggle={toggle} colors={colors} cap={VISIBLE_ROWS}/>
+          <Breakdown title={t("stats.bySource")} kind="source" items={summary.sources} chosen={chosen} onToggle={toggle} colors={colors}/>
+        </div>
+      </div>}
+    </> : <SignInSecurity hours={hours} onError={onError}/>}
   </section>;
 }

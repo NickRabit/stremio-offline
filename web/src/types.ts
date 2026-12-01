@@ -1063,3 +1063,32 @@ export interface StatsActivity {
 export interface StatsActivityPage {
   items: StatsActivity[]; total: number; next?: number; users: Array<{ id: string; username: string }>;
 }
+export type SignInOutcome =
+  | "password_failed"
+  | "factor_required"
+  | "factor_failed"
+  | "success"
+  | "throttled"
+  | "challenge_expired";
+export interface SignInItem {
+  id: string;
+  at: number;
+  outcome: SignInOutcome;
+  source: string;
+  typedName: string | null;
+  account: { id: string; username: string } | null;
+  device: string;
+  newAddress: boolean;
+  newDevice: boolean;
+}
+export interface SignInSummary {
+  from: number;
+  to: number;
+  totals: Record<SignInOutcome | "unresolved", number>;
+  topSources: Array<{ source: string; failures: number; lastAt: number }>;
+}
+export interface SignInPage {
+  items: SignInItem[];
+  next?: string;
+}
+export type Unavailable = { available: false };
