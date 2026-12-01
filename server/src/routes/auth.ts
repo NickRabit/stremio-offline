@@ -479,7 +479,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         }
         if (await gate.isLocked(lockKey)) {
           await guard.refusal({ outcome: "throttled", address: client, userAgent });
-          return { kind: "wrong", locked: true };
+          // Spends the challenge like a wrong code, so a lock cannot be told apart by a
+          // challenge that never runs out; a lock lifted early leaves the remaining tries.
+          return { kind: "wrong", locked: true, spent: challenges.fail(claims.id) };
         }
         if (!matched) {
           const spent = challenges.fail(claims.id);
@@ -554,7 +556,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       // As on the password route: a lock keeps both reservations, like a wrong code.
       log("WARN", "Failed sign-in code", decision.locked ? {} : auditLogContext(decision.event, { username: account.username, from }));
       if (decision.spent) {
-        log("WARN", "Sign-in challenge voided after repeated wrong codes", auditLogContext(decision.event, { username: account.username }));
+        log("WARN", "Sign-in challenge voided after repeated wrong codes", decision.locked ? {} : auditLogContext(decision.event, { username: account.username }));
       }
       return res.status(401).json({ error: "The code is wrong.", messageKey: "err.badCode" });
     }

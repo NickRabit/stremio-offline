@@ -2041,6 +2041,50 @@ test("a failed strict success write answers 503 without a cookie", async (t) => 
   assert.equal(response.headers.get("set-cookie"), null);
 });
 
+test("the ban check inside the section decides when a ban lands after the pre-check", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
+  let watch = false;
+  let precheckResolve!: () => void;
+  const precheck = new Promise<void>((resolve) => { precheckResolve = resolve; });
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "all") {
+          return (sql: string, params?: Parameters<AppDatabase["all"]>[1]) => {
+            if (watch && sql.includes("sign_in_bans")) {
+              watch = false;
+              precheckResolve();
+            }
+            return target.all(sql, params);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  await seedUser(harness.store, { password: "right-password" });
+  watch = true;
+  const login = api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "203.0.113.90",
+  });
+  // The pre-check has read the (empty) ban table; the password is still being verified, so this
+  // section queues before the login's final one and the ban it writes must be seen there.
+  await precheck;
+  await harness.policy!.exclusive(async () => {
+    await harness.database!.run(
+      "INSERT INTO sign_in_bans (id, kind, family, network, prefix, started_at, expires_at) VALUES ('late', 'manual', 4, '203.0.113.0', 24, ?, NULL)",
+      [Date.now()],
+    );
+  });
+  const response = await login;
+  assert.equal(response.status, 429);
+  assert.equal(await keyOf(response.clone()), "err.signInBannedPermanent");
+  assert.equal(response.headers.get("set-cookie"), null);
+});
+
 test("concurrent successful logins wait for the twentieth failure's ban decision", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
   let blockFailures = false;
@@ -2177,6 +2221,31 @@ test("a locked account rejects the right code without consuming its challenge", 
   });
   assert.equal(delivered.status, 200);
   assert.ok(delivered.headers.get("set-cookie"));
+});
+
+test("a lock spends the challenge like wrong codes do, so it cannot be told apart", async (t) => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t);
+  const owner = await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+  const challenge = await startCodeSignIn(harness, "right-password", "203.0.113.59");
+  await harness.database!.run(
+    "INSERT INTO sign_in_locks (lock_key, started_at, until) VALUES (?, ?, ?)",
+    [`account:${owner.id}`, Date.now(), Date.now() + 15 * 60_000],
+  );
+  const keys: Array<string | undefined> = [];
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    // A fresh address each time keeps the in-memory throttle out of the picture.
+    const response = await api(harness.base, "/api/auth/login/code", {
+      method: "POST",
+      body: { challenge, code: nextCode(secret, -1) },
+      ip: `203.0.113.${60 + attempt}`,
+    });
+    keys.push(await keyOf(response));
+  }
+  assert.deepEqual(keys, [...Array<string>(5).fill("err.badCode"), "err.challengeExpired"]);
 });
 
 test("login/code refuses a banned source before reading a challenge", async (t) => {
