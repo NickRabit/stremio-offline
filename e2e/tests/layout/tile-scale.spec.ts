@@ -2,8 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { chooseCatalog } from "../catalog-picker";
 import { goToView } from "../nav";
 
-// One tile-size step is one tile across the pages. Home's strip shows the step's width
-// exactly; a grid may only stretch a tile towards the next column, never shrink it.
+// One tile-size step is one tile across the pages: Home's strip and the grids draw the same width.
 // Before the shared scale the catalogue beside its panel drew medium posters at 126 px
 // against Home's 208 px.
 
@@ -53,8 +52,7 @@ test.describe("tile scale", () => {
       await save(page, { ...defaults, tileSize, homeTileShape: "poster" });
       const { home, catalog, library } = await tileWidths(page);
       for (const grid of [catalog, library]) {
-        expect(grid).toBeGreaterThanOrEqual(home - 1);
-        expect(grid).toBeLessThanOrEqual(home * 1.5 + 16);
+        expect(Math.abs(grid - home)).toBeLessThanOrEqual(1);
       }
     });
   }

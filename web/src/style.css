@@ -592,6 +592,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 .library-page{--library-tile-poster:var(--tile-poster);--library-tile-wide:var(--tile-wide)}
 .library-page .browse-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--library-tile-min,var(--library-tile-poster,155px))),1fr));gap:20px 16px}
+/* Beside a window wide enough, a grid keeps the step's exact width instead of stretching to the
+   row: stretched, the two columns beside the catalogue panel made medium and large one size. */
+@media(min-width:701px){.app-shell .poster-grid{grid-template-columns:repeat(auto-fill,min(100%,var(--catalog-tile-min,var(--catalog-tile-poster,115px))))}.app-shell .browse-grid{grid-template-columns:repeat(auto-fill,min(100%,var(--browse-tile-min,190px)))}.library-page .browse-grid{grid-template-columns:repeat(auto-fill,min(100%,var(--library-tile-min,var(--library-tile-poster,155px))))}}
 .library-open{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;min-width:0}
 .library-page .browse-grid .browse-item{display:flex;flex-direction:column}
 /* A listing can hold thousands of tiles. The ones outside the scroller are neither laid out nor
