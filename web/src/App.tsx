@@ -1877,8 +1877,9 @@ export function App() {
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) { fail(e); }
   };
-  // A child's catalogue opens in the panel: the full detail is not theirs to reach from here.
-  const catalogOpensDetail = !child && settings.catalogOpen === "detail";
+  // A child picks by the picture, not by the copy: their catalogue is always the wide grid that
+  // opens the full detail, with no switch to find. (A child without the catalogue never sees it.)
+  const catalogOpensDetail = child || settings.catalogOpen === "detail";
   const toggleCatalogOpen = () => {
     // An open title would keep the panel on screen and the switch would seem to do nothing.
     if (!catalogOpensDetail && selected) closeMeta();
