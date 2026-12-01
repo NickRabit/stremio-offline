@@ -1447,6 +1447,7 @@ export const ru: Catalog = {
   "settings.tile.small": "Маленький",
   "settings.tile.medium": "Средний (по умолчанию)",
   "settings.tile.large": "Большой",
+  "settings.tile.xlarge": "Очень большой",
   "settings.streamSort": "Исходный порядок по умолчанию",
   "settings.defaultRules": "Правила по умолчанию",
   "settings.defaultRulesHint": "«Рекомендуется» сортирует источники по этим правилам, а «Воспроизвести» выбирает первый подходящий.",

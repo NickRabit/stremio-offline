@@ -1521,6 +1521,7 @@ export const cs: Catalog = {
   "settings.tile.small": "Malé",
   "settings.tile.medium": "Střední (výchozí)",
   "settings.tile.large": "Velké",
+  "settings.tile.xlarge": "Extra velké",
   "settings.streamSort": "Výchozí řazení zdrojů",
   "settings.defaultRules": "Výchozí pravidla",
   "settings.defaultRulesHint": "Podle nich se řadí „Doporučené“ a Přehrát vybere první zdroj, který je splňuje.",

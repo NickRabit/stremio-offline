@@ -1445,6 +1445,7 @@ export const it: Catalog = {
   "settings.tile.small": "Piccolo",
   "settings.tile.medium": "Medio (predefinito)",
   "settings.tile.large": "Grande",
+  "settings.tile.xlarge": "Molto grande",
   "settings.streamSort": "Ordine di origine predefinito",
   "settings.defaultRules": "Regole predefinite",
   "settings.defaultRulesHint": "«Consigliato» ordina le fonti secondo queste regole e Riproduci sceglie la prima che le rispetta.",

@@ -232,10 +232,9 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
   .timeline-preview{bottom:calc(50% + 18px);padding:4px 8px;font-size:12px}
 }
 .player-overlay.mobile-landscape .timeline-bar{height:40px}
-/* Tile widths follow the panel the grid sits in, not the window: the catalogue grid
-   shares its row with the detail panel, whose width must not move. The floor is what
-   makes a narrowing panel drop a column instead of shrinking every tile. */
-.tile-size-compact{--catalog-tile-poster:clamp(78px,9cqw,130px);--catalog-tile-wide:clamp(150px,17.5cqw,260px);--browse-tile-min:clamp(110px,5.5cqw,150px);--section-tile-wide:clamp(180px,9cqw,250px);--home-tile-width:clamp(120px,12cqw,168px)}.tile-size-small{--catalog-tile-poster:clamp(96px,11cqw,160px);--catalog-tile-wide:clamp(170px,22cqw,320px);--browse-tile-min:clamp(130px,6.5cqw,180px);--section-tile-wide:clamp(210px,11cqw,290px);--home-tile-width:clamp(132px,13cqw,184px)}.tile-size-medium{--catalog-tile-poster:clamp(112px,13cqw,195px);--catalog-tile-wide:clamp(200px,28cqw,420px);--browse-tile-min:clamp(155px,8cqw,220px);--section-tile-wide:clamp(250px,13cqw,350px);--home-tile-width:clamp(148px,15cqw,208px)}.tile-size-large{--catalog-tile-poster:clamp(150px,20cqw,300px);--catalog-tile-wide:clamp(280px,41cqw,560px);--browse-tile-min:clamp(155px,12cqw,300px);--section-tile-wide:clamp(250px,20cqw,560px);--home-tile-width:clamp(172px,18cqw,260px)}.catalog-shape-poster{--catalog-tile-aspect:2/3}.catalog-shape-wide{--catalog-tile-aspect:16/9;--catalog-tile-min:var(--catalog-tile-wide)}.library-shape-poster{--library-tile-aspect:2/3}.library-shape-wide{--library-tile-aspect:16/9}.library-shape-wide .library-page{--library-tile-min:var(--library-tile-wide)}.favorites-grid.tile-shape-wide,.section-grid.tile-shape-wide,.following-grid.tile-shape-wide{--browse-tile-min:var(--section-tile-wide)}.app-shell .poster-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--catalog-tile-min,var(--catalog-tile-poster,115px))),1fr))}.app-shell .browse-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--browse-tile-min,190px)),1fr))}
+/* One tile size for every page: the width follows the window, not the panel a grid sits in,
+   so a step means the same tile on Home, in the catalogue and in the library. */
+.app-shell{--tile-n:180;--tile-poster:clamp(calc(var(--tile-n) * .85px),calc(var(--tile-n) * .8px + var(--tile-n) * .01389vw / var(--ui-scale, 1)),calc(var(--tile-n) * 1.2px));--tile-wide:calc(var(--tile-poster) * 1.5);--catalog-tile-poster:var(--tile-poster);--catalog-tile-wide:var(--tile-wide);--browse-tile-min:var(--tile-poster);--section-tile-wide:var(--tile-wide);--home-tile-width:var(--tile-wide)}.app-shell.home-shape-poster{--home-tile-width:var(--tile-poster)}.tile-size-compact{--tile-n:130}.tile-size-small{--tile-n:155}.tile-size-medium{--tile-n:180}.tile-size-large{--tile-n:215}.tile-size-xlarge{--tile-n:260}@media(max-width:700px){.app-shell{--tile-poster:calc(var(--tile-n) * .62px)}}.catalog-shape-poster{--catalog-tile-aspect:2/3}.catalog-shape-wide{--catalog-tile-aspect:16/9;--catalog-tile-min:var(--catalog-tile-wide)}.library-shape-poster{--library-tile-aspect:2/3}.library-shape-wide{--library-tile-aspect:16/9}.library-shape-wide .library-page{--library-tile-min:var(--library-tile-wide)}.favorites-grid.tile-shape-wide,.section-grid.tile-shape-wide,.following-grid.tile-shape-wide{--browse-tile-min:var(--section-tile-wide)}.app-shell .poster-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--catalog-tile-min,var(--catalog-tile-poster,115px))),1fr))}.app-shell .browse-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--browse-tile-min,190px)),1fr))}
 
 /* Download statistics. The .panel class gives no inner padding in this application -- other
    panels carry it in their own content -- so it is added here, or the text and bars would
@@ -591,9 +590,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   .browse-tools .search-input{min-width:0}
 }
 
-.library-page{--library-tile-poster:clamp(155px,12cqw,300px);--library-tile-wide:clamp(250px,20cqw,560px)}.tile-size-large .library-page{--library-tile-poster:clamp(155px,12cqw,300px);--library-tile-wide:clamp(250px,20cqw,560px)}
+.library-page{--library-tile-poster:var(--tile-poster);--library-tile-wide:var(--tile-wide)}
 .library-page .browse-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--library-tile-min,var(--library-tile-poster,155px))),1fr));gap:20px 16px}
-.tile-size-compact .library-page{--library-tile-poster:clamp(110px,5.5cqw,150px);--library-tile-wide:clamp(180px,9cqw,250px)}.tile-size-small .library-page{--library-tile-poster:clamp(130px,6.5cqw,180px);--library-tile-wide:clamp(210px,11cqw,290px)}.tile-size-medium .library-page{--library-tile-poster:clamp(155px,8cqw,220px);--library-tile-wide:clamp(250px,13cqw,350px)}
 .library-open{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;min-width:0}
 .library-page .browse-grid .browse-item{display:flex;flex-direction:column}
 /* A listing can hold thousands of tiles. The ones outside the scroller are neither laid out nor
@@ -3083,12 +3081,6 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-trigger-copy{position:static;width:auto;height:auto;min-width:0;overflow:hidden;clip:auto;clip-path:none}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-chevron{display:inline-flex;flex:0 0 auto;margin-left:auto}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-shared-mark{display:none}
-/* The tile sizes scale with the results panel. Across the whole width that would double every
-   poster; the tiles keep the size they have beside the side panel, and the grid gains columns. */
-.tile-size-compact .catalog-open-detail{--catalog-tile-poster:clamp(78px,5cqw,130px);--catalog-tile-wide:clamp(150px,9.6cqw,260px)}
-.tile-size-small .catalog-open-detail{--catalog-tile-poster:clamp(96px,6cqw,160px);--catalog-tile-wide:clamp(170px,12cqw,320px)}
-.tile-size-medium .catalog-open-detail{--catalog-tile-poster:clamp(112px,7.2cqw,195px);--catalog-tile-wide:clamp(200px,15.4cqw,420px)}
-.tile-size-large .catalog-open-detail{--catalog-tile-poster:clamp(150px,11cqw,300px);--catalog-tile-wide:clamp(280px,22.5cqw,560px)}
 /* Desktop, scrolled into the results: the heading and the search bar fold away as they do on a
    phone, and the filter row stays, with the button that brings search back. */
 @media(min-width:981px){

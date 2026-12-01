@@ -1445,6 +1445,7 @@ export const ptBR: Catalog = {
   "settings.tile.small": "Pequeno",
   "settings.tile.medium": "Médio (padrão)",
   "settings.tile.large": "Grande",
+  "settings.tile.xlarge": "Muito grande",
   "settings.streamSort": "Ordem de origem padrão",
   "settings.defaultRules": "Regras padrão",
   "settings.defaultRulesHint": "“Recomendado” ordena as fontes por estas regras, e Reproduzir escolhe a primeira que as cumpre.",

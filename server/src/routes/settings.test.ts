@@ -422,6 +422,16 @@ test("PATCH /api/settings answers an ordinary account with the same narrowed vie
   assert.equal("tmdbConfigured" in body, false);
 });
 
+test("PATCH /api/settings keeps the extra-large tile step and drops an unknown one", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const stored = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { tileSize: "xlarge" } });
+  assert.equal((await stored.json() as { tileSize: string }).tileSize, "xlarge");
+  const unknown = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { tileSize: "huge" } });
+  assert.equal((await unknown.json() as { tileSize: string }).tileSize, "medium");
+});
+
 test("PATCH /api/settings stores each library page shape separately", async (t) => {
   const harness = await mount();
   t.after(harness.close);

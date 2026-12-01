@@ -599,7 +599,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       }
       if (req.body.tileSize !== undefined) {
         const value = String(req.body.tileSize);
-        prefs.tileSize = value === "compact" || value === "small" || value === "large" ? value : "medium";
+        prefs.tileSize = value === "compact" || value === "small" || value === "large" || value === "xlarge" ? value : "medium";
       }
       if (req.body.catalogTileShape !== undefined) {
         prefs.catalogTileShape = String(req.body.catalogTileShape) === "wide" ? "wide" : "poster";
