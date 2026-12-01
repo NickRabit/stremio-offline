@@ -4,6 +4,7 @@ import { goToView } from "../nav";
 test("sign-in security rows fit long names and addresses", async ({ page }) => {
   const typedName = "A".repeat(64);
   const source = "2001:0db8:85a3:0000:0000:8a2e:0370:7334";
+  const range = "2001:db8:85a3::/64";
   const at = Date.parse("2026-09-21T12:00:00Z");
 
   await page.route("**/api/security/sign-ins**", (route) => {
@@ -37,6 +38,25 @@ test("sign-in security rows fit long names and addresses", async ({ page }) => {
       }],
     } });
   });
+
+  await page.route("**/api/security/rules", (route) => route.fulfill({ json: {
+    available: true,
+    bans: [{
+      id: "ban-1",
+      kind: "manual",
+      range,
+      startedAt: at,
+      expiresAt: at + 86_400_000,
+      actor: "ada",
+      reason: "R".repeat(64),
+    }],
+    exceptions: [
+      { id: "allow-1", range: "192.0.2.0/24", createdAt: at, actor: null, seeded: true },
+      { id: "allow-2", range: "2001:db8:abcd::/48", createdAt: at, actor: "ada", seeded: false },
+    ],
+    currentAddress: source,
+    canCreateBan: true,
+  } }));
 
   await page.goto("/");
   await goToView(page, "Statistiky");

@@ -1091,4 +1091,32 @@ export interface SignInPage {
   items: SignInItem[];
   next?: string;
 }
+export type BanDuration = "hour" | "day" | "week" | "permanent";
+export interface BanRule {
+  id: string;
+  kind: "auto" | "manual";
+  range: string;
+  startedAt: number;
+  expiresAt: number | null;
+  actor: string | null;
+  reason: string | null;
+}
+export interface AllowEntry {
+  id: string;
+  range: string;
+  createdAt: number;
+  actor: string | null;
+  seeded: boolean;
+}
+export interface SignInRules {
+  bans: BanRule[];
+  exceptions: AllowEntry[];
+  currentAddress: string | null;
+  canCreateBan: boolean;
+}
+export interface SignInLock {
+  userId: string;
+  username: string;
+  until: number;
+}
 export type Unavailable = { available: false };

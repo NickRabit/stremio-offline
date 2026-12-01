@@ -2750,7 +2750,7 @@ export const it: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Accesso bloccato",
   "users.signInLockedUntil": "L'accesso è bloccato fino a {time} dopo ripetuti tentativi falliti.",
-  "users.unlock": "Sblocca accesso",
+  "users.unlockSignIn": "Sblocca accesso",
   "users.unlockConfirm": "Sbloccare l'accesso di {name}?",
   "users.unlocked": "Accesso sbloccato.",
   "users.twoFactorReset": "Disattiva l’accesso in due passaggi",

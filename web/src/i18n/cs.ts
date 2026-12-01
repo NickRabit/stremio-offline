@@ -2820,7 +2820,7 @@ export const cs: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Přihlášení zamčeno",
   "users.signInLockedUntil": "Přihlášení je po opakovaných neúspěšných pokusech zamčené do {time}.",
-  "users.unlock": "Odemknout přihlášení",
+  "users.unlockSignIn": "Odemknout přihlášení",
   "users.unlockConfirm": "Odemknout přihlášení pro {name}?",
   "users.unlocked": "Přihlášení je odemčené.",
   "users.twoFactorReset": "Vypnout dvoufázové přihlášení",

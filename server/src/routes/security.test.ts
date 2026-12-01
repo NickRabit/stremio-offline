@@ -585,3 +585,33 @@ test("an engine storage failure is a 503 and leaves no ban or audit row", async 
   assert.deepEqual((await listed.json() as { bans: BanRule[] }).bans, []);
   assert.equal(await tableCount(harness.database!, "sign_in_policy_actions"), 0);
 });
+
+test("the lock list leaves out accounts that no longer exist", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  for (const source of ["198.51.100.30", "198.51.100.31", "198.51.100.32"]) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await harness.policy!.recordFailure({
+        address: { resolved: true, address: source },
+        key: { kind: "account", id: USER },
+      });
+    }
+  }
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).filter((user) => user.id !== USER);
+  });
+  const response = await get(harness, "/api/security/locks");
+  assert.equal(response.status, 200);
+  assert.deepEqual(((await response.json()) as { locks: unknown[] }).locks, []);
+});
+
+test("the rule and lock lists take no query keys", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  for (const pathname of ["/api/security/rules?x=1", "/api/security/locks?x=1"]) {
+    const response = await get(harness, pathname);
+    assertPrivate(response, pathname);
+    assert.equal(response.status, 400, pathname);
+    assert.equal(await messageKey(response), "err.invalidRequest");
+  }
+});

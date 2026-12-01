@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { localeTag, t, useI18n, type Key } from "./i18n";
-import type { SignInItem, SignInOutcome, SignInPage, SignInSummary, Unavailable } from "./types";
+import { SignInRules, type SignInRulesNotice } from "./SignInRules";
+import type { BanRule, SignInItem, SignInOutcome, SignInPage, SignInRules as SignInRulesValue, SignInSummary, Unavailable } from "./types";
 
 const TOTALS = [
   "password_failed",
@@ -22,6 +23,10 @@ const OUTCOME_OPTIONS = [
 
 type SummaryResponse = ({ available: true } & SignInSummary) | Unavailable;
 type PageResponse = ({ available: true } & SignInPage) | Unavailable;
+type RulesResponse = ({ available: true } & SignInRulesValue) | Unavailable;
+
+const hostRange = (source: string) => `${source}${source.includes(":") ? "/128" : "/32"}`;
+const activeBan = (ban: BanRule) => ban.expiresAt === null || ban.expiresAt > Date.now();
 
 function NamedText({ message, name }: { message: Key; name: string }) {
   const text = t(message);
@@ -53,17 +58,23 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
   useI18n();
   const [summary, setSummary] = useState<SummaryResponse>();
   const [page, setPage] = useState<PageResponse>();
+  const [rules, setRules] = useState<RulesResponse>();
   const [outcome, setOutcome] = useState<SignInOutcome | "">("");
   const [source, setSource] = useState<string>();
   const [before, setBefore] = useState<string>();
   const [previous, setPrevious] = useState<Array<string | undefined>>([]);
+  const [draftRange, setDraftRange] = useState("");
+  const [ruleNotice, setRuleNotice] = useState<SignInRulesNotice | null>(null);
+  const [sourceBusy, setSourceBusy] = useState<string>();
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [pageLoading, setPageLoading] = useState(true);
+  const [rulesLoading, setRulesLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const reasonRef = useRef<HTMLInputElement>(null);
   const scope = useRef({ hours, outcome, source });
   const filtersChanged = scope.current.hours !== hours || scope.current.outcome !== outcome || scope.current.source !== source;
   const requestBefore = filtersChanged ? undefined : before;
-  const loading = summaryLoading || pageLoading;
+  const loading = summaryLoading || pageLoading || rulesLoading;
   const resetPaging = () => {
     setBefore(undefined);
     setPrevious([]);
@@ -99,6 +110,16 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
     return () => { alive = false; };
   }, [hours, outcome, source, requestBefore, revision]);
 
+  useEffect(() => {
+    let alive = true;
+    setRulesLoading(true);
+    api.signInRules()
+      .then((data) => { if (alive) setRules(data); })
+      .catch((error) => { if (alive) { setRules(undefined); onError(error); } })
+      .finally(() => { if (alive) setRulesLoading(false); });
+    return () => { alive = false; };
+  }, [revision]);
+
   if (summary?.available === false || page?.available === false) {
     return <section className="panel stats-signins" aria-busy={loading}>
       <p className="stats-empty">{t("stats.signIns.unavailable")}</p>
@@ -108,6 +129,30 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
   const refresh = () => {
     resetPaging();
     setRevision((value) => value + 1);
+  };
+
+  const unblockSource = async (source: string) => {
+    if (rules?.available !== true) return;
+    const range = hostRange(source);
+    const bans = rules.bans.filter((ban) => activeBan(ban) && ban.range === range);
+    if (!bans.length || !confirm(t("stats.rules.removeBanConfirm", { range }))) return;
+    setSourceBusy(source);
+    try {
+      const answers = await Promise.all(bans.map((ban) => api.removeSignInBan(ban.id)));
+      const overlapping = [...new Set(answers.flatMap((answer) => answer.overlapping.map((ban) => ban.range)))];
+      setRuleNotice(overlapping.length ? { range, ranges: overlapping.join(", ") } : null);
+      refresh();
+    } catch (error) {
+      onError(error);
+    } finally {
+      setSourceBusy(undefined);
+    }
+  };
+
+  const blockSource = (source: string) => {
+    setDraftRange(source);
+    reasonRef.current?.focus();
+    reasonRef.current?.scrollIntoView?.({ block: "nearest" });
   };
 
   return <section className="panel stats-signins" aria-busy={loading}>
@@ -126,17 +171,30 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
         {!summary.topSources.length
           ? <p className="stats-empty">{t("stats.signIns.noFailures")}</p>
           : <ul className="stats-signins-sources">
-              {summary.topSources.map((item) => <li key={item.source}>
-                <button type="button" className="stats-signins-source-button"
-                  aria-pressed={item.source === source}
-                  title={t("stats.signIns.showSource", { source: item.source })}
-                  onClick={() => { setSource(item.source); resetPaging(); }}>
-                  <span>{item.source}</span>
-                  <small>{t("stats.signIns.failures", { count: item.failures })} · {t("stats.signIns.lastAt", {
-                    time: new Date(item.lastAt).toLocaleString(localeTag()),
-                  })}</small>
-                </button>
-              </li>)}
+              {summary.topSources.map((item) => {
+                const range = hostRange(item.source);
+                const exactBan = rules?.available === true
+                  && rules.bans.some((ban) => activeBan(ban) && ban.range === range);
+                return <li key={item.source}>
+                  <div className="stats-signins-source-actions">
+                    <button type="button" className="stats-signins-source-button"
+                      aria-pressed={item.source === source}
+                      title={t("stats.signIns.showSource", { source: item.source })}
+                      onClick={() => { setSource(item.source); resetPaging(); }}>
+                      <span>{item.source}</span>
+                      <small>{t("stats.signIns.failures", { count: item.failures })} · {t("stats.signIns.lastAt", {
+                        time: new Date(item.lastAt).toLocaleString(localeTag()),
+                      })}</small>
+                    </button>
+                    {exactBan && <span className="stats-signins-badge">{t("stats.rules.blocked")}</span>}
+                    {rules?.available === true && (exactBan
+                      ? <button type="button" disabled={sourceBusy !== undefined}
+                          onClick={() => void unblockSource(item.source)}>{t("stats.rules.unblock")}</button>
+                      : <button type="button" disabled={!rules.canCreateBan || sourceBusy !== undefined}
+                          onClick={() => blockSource(item.source)}>{t("stats.rules.block")}</button>)}
+                  </div>
+                </li>;
+              })}
             </ul>}
       </section>
     </>}
@@ -178,6 +236,9 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
           setBefore(page.next);
         }}>{t("stats.history.next")}</button>
       </div>
+      {rules?.available === true && <SignInRules rules={rules} draftRange={draftRange}
+        onDraftRange={setDraftRange} reasonRef={reasonRef} notice={ruleNotice} onNotice={setRuleNotice}
+        onChanged={refresh} onError={onError}/>}
     </section>
   </section>;
 }

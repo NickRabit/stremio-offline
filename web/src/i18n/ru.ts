@@ -2767,7 +2767,7 @@ export const ru: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Вход заблокирован",
   "users.signInLockedUntil": "Вход заблокирован до {time} после повторных неудачных попыток.",
-  "users.unlock": "Разблокировать вход",
+  "users.unlockSignIn": "Разблокировать вход",
   "users.unlockConfirm": "Разблокировать вход для {name}?",
   "users.unlocked": "Вход разблокирован.",
   "users.twoFactorReset": "Выключить двухфакторный вход",

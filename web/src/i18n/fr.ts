@@ -2750,7 +2750,7 @@ export const fr: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Connexion verrouillée",
   "users.signInLockedUntil": "La connexion est verrouillée jusqu'à {time} après plusieurs tentatives échouées.",
-  "users.unlock": "Déverrouiller la connexion",
+  "users.unlockSignIn": "Déverrouiller la connexion",
   "users.unlockConfirm": "Déverrouiller la connexion de {name} ?",
   "users.unlocked": "Connexion déverrouillée.",
   "users.twoFactorReset": "Désactiver la connexion en deux étapes",

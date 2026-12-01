@@ -2767,7 +2767,7 @@ export const pl: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Logowanie zablokowane",
   "users.signInLockedUntil": "Logowanie jest zablokowane do {time} po wielu nieudanych próbach.",
-  "users.unlock": "Odblokuj logowanie",
+  "users.unlockSignIn": "Odblokuj logowanie",
   "users.unlockConfirm": "Odblokować logowanie dla {name}?",
   "users.unlocked": "Logowanie odblokowane.",
   "users.twoFactorReset": "Wyłącz logowanie dwuetapowe",

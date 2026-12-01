@@ -2750,7 +2750,7 @@ export const de: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Anmeldung gesperrt",
   "users.signInLockedUntil": "Die Anmeldung ist nach wiederholten Fehlversuchen bis {time} gesperrt.",
-  "users.unlock": "Anmeldung entsperren",
+  "users.unlockSignIn": "Anmeldung entsperren",
   "users.unlockConfirm": "Anmeldung für {name} entsperren?",
   "users.unlocked": "Anmeldung entsperrt.",
   "users.twoFactorReset": "Zwei-Faktor-Anmeldung ausschalten",

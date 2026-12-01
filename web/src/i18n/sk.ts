@@ -2764,7 +2764,7 @@ export const sk: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Prihlásenie zamknuté",
   "users.signInLockedUntil": "Prihlásenie je po opakovaných neúspešných pokusoch zamknuté do {time}.",
-  "users.unlock": "Odomknúť prihlásenie",
+  "users.unlockSignIn": "Odomknúť prihlásenie",
   "users.unlockConfirm": "Odomknúť prihlásenie pre {name}?",
   "users.unlocked": "Prihlásenie je odomknuté.",
   "users.twoFactorReset": "Vypnúť dvojfázové prihlásenie",

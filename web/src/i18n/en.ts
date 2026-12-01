@@ -2813,7 +2813,7 @@ export const en = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Sign-in locked",
   "users.signInLockedUntil": "Sign-in is locked until {time} after repeated failed attempts.",
-  "users.unlock": "Unlock sign-in",
+  "users.unlockSignIn": "Unlock sign-in",
   "users.unlockConfirm": "Unlock sign-in for {name}?",
   "users.unlocked": "Sign-in unlocked.",
   "users.twoFactorReset": "Turn off two-factor sign-in",

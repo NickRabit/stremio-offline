@@ -2750,7 +2750,7 @@ export const es: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Inicio de sesión bloqueado",
   "users.signInLockedUntil": "El inicio de sesión está bloqueado hasta {time} tras varios intentos fallidos.",
-  "users.unlock": "Desbloquear inicio de sesión",
+  "users.unlockSignIn": "Desbloquear inicio de sesión",
   "users.unlockConfirm": "¿Desbloquear el inicio de sesión de {name}?",
   "users.unlocked": "Inicio de sesión desbloqueado.",
   "users.twoFactorReset": "Desactivar el inicio de sesión en dos pasos",

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { SignInSecurity } from "./SignInSecurity";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
-import type { SignInItem, SignInPage, SignInSummary } from "./types";
+import type { BanRule, SignInItem, SignInPage, SignInRules, SignInSummary } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -46,6 +46,26 @@ const firstPage = (items: SignInItem[], next?: string): { available: true } & Si
   ...(next ? { next } : {}),
 });
 
+const rulesResponse = (overrides: Partial<SignInRules> = {}): { available: true } & SignInRules => ({
+  available: true,
+  bans: [],
+  exceptions: [],
+  currentAddress: "192.0.2.1",
+  canCreateBan: true,
+  ...overrides,
+});
+
+const ban = (overrides: Partial<BanRule> = {}): BanRule => ({
+  id: "ban-1",
+  kind: "manual",
+  range: "2001:db8::5/128",
+  startedAt: 1_700_000_000_000,
+  expiresAt: null,
+  actor: "ada",
+  reason: null,
+  ...overrides,
+});
+
 let fetchMock: ReturnType<typeof vi.fn>;
 let root: Root;
 let mounted: boolean;
@@ -58,6 +78,7 @@ beforeEach(() => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
     if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json(firstPage([item("one")])));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return Promise.resolve(json({}));
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -130,6 +151,7 @@ it.each(["summary", "page"] as const)("shows only the unavailable text when the 
     if (url.pathname === "/api/security/sign-ins/summary") {
       return Promise.resolve(json(route === "summary" ? { available: false } : summary));
     }
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return Promise.resolve(json(route === "page" ? { available: false } : firstPage([item("one")])));
   });
   await render();
@@ -141,6 +163,7 @@ it("pages by cursor and lets Newer return to the first page", async () => {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return Promise.resolve(json(url.searchParams.has("before")
       ? firstPage([item("old", { typedName: "Older" })])
       : firstPage([item("new", { typedName: "Newest" })], "c1")));
@@ -161,6 +184,7 @@ it("drops the cursor when the outcome filter changes and omits the outcome for a
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return Promise.resolve(json(firstPage([item("one")], url.searchParams.has("before") ? undefined : "c1")));
   });
   await render();
@@ -202,6 +226,7 @@ it("renders an attacker-controlled typed name as text", async () => {
   const typedName = "<img src=x onerror=alert(1)>";
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return Promise.resolve(json(url.pathname.endsWith("/summary")
       ? summary
       : firstPage([item("xss", { typedName })])));
@@ -218,6 +243,7 @@ it("does not render a list response after hours changes", async () => {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname.endsWith("/summary")) return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     const hours = Number(url.searchParams.get("hours"));
     return new Promise<Response>((resolve) => pending.set(hours, resolve));
   });
@@ -246,6 +272,7 @@ it("drops a response after unmount without warning or reporting an error", async
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return url.pathname.endsWith("/summary")
       ? Promise.resolve(json(summary))
       : new Promise<Response>((_resolve, reject) => { rejectPage = reject; });
@@ -280,6 +307,7 @@ it("does not render a summary response after hours changes", async () => {
   const pending = new Map<number, (response: Response) => void>();
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     if (!url.pathname.endsWith("/summary")) return Promise.resolve(json(firstPage([item("one")])));
     return new Promise<Response>((resolve) => pending.set(Number(url.searchParams.get("hours")), resolve));
   });
@@ -305,6 +333,7 @@ it("never sends the old cursor with a new period", async () => {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname.endsWith("/summary")) return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     return Promise.resolve(json(firstPage([item(url.searchParams.get("before") ?? "first")], "c1")));
   });
   await render(24);
@@ -328,6 +357,7 @@ it("retains keyboard focus and ignores repeated paging while loading", async () 
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname.endsWith("/summary")) return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
     if (!url.searchParams.has("before")) return Promise.resolve(json(firstPage([item("first")], "c1")));
     return new Promise<Response>((resolve) => { release = resolve; });
   });
@@ -346,4 +376,114 @@ it("retains keyboard focus and ignores repeated paging while loading", async () 
     await drain();
   });
   expect(document.activeElement).toBe(older);
+});
+
+const sourceRow = (source: string) =>
+  [...host.querySelectorAll<HTMLElement>(".stats-signins-sources li")]
+    .find((row) => row.textContent?.includes(source))!;
+
+const sourceAction = (source: string) =>
+  sourceRow(source).querySelectorAll<HTMLButtonElement>("button")[1]!;
+
+it("disables unresolved source and add-ban actions", async () => {
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json(firstPage([item("one")])));
+    if (url.pathname === "/api/security/rules") {
+      return Promise.resolve(json(rulesResponse({ currentAddress: null, canCreateBan: false })));
+    }
+    return Promise.resolve(json({}));
+  });
+  await render();
+
+  expect(host.textContent).toContain(en["stats.rules.unresolved"]);
+  for (const control of host.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
+    ".stats-rules-ban-form input, .stats-rules-ban-form select, .stats-rules-ban-form button",
+  )) {
+    expect(control.disabled).toBe(true);
+  }
+  expect(sourceAction("2001:db8::5").textContent).toBe(en["stats.rules.block"]);
+  expect(sourceAction("2001:db8::5").disabled).toBe(true);
+});
+
+it("fills the ban range from a source and focuses the reason field", async () => {
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+  try {
+    await render();
+    await click(sourceAction("2001:db8::5"));
+
+    const range = host.querySelector<HTMLInputElement>(".stats-rules-ban-form input")!;
+    const reason = host.querySelector<HTMLInputElement>(".stats-rules-ban-form input[maxlength='200']")!;
+    expect(range.value).toBe("2001:db8::5");
+    expect(document.activeElement).toBe(reason);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  } finally {
+    if (originalScroll) {
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: originalScroll });
+    } else {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  }
+});
+
+it("unblocks an exact host ban but not a containing CIDR ban", async () => {
+  const ipv6 = "2001:db8::5";
+  const ipv4 = "198.51.100.8";
+  const exact = ban({ id: "exact", range: `${ipv6}/128` });
+  const containing = ban({ id: "network", range: "198.51.100.0/24" });
+  const confirmMock = vi.fn()
+    .mockReturnValueOnce(false)
+    .mockReturnValue(true);
+  vi.stubGlobal("confirm", confirmMock);
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary") {
+      return Promise.resolve(json({
+        ...summary,
+        topSources: [
+          { source: ipv6, failures: 4, lastAt: 1_700_000_100_000 },
+          { source: ipv4, failures: 2, lastAt: 1_700_000_200_000 },
+        ],
+      }));
+    }
+    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json(firstPage([item("one")])));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse({ bans: [exact, containing] })));
+    if (url.pathname === "/api/security/bans/exact" && init?.method === "DELETE") {
+      return Promise.resolve(json({ removed: exact, overlapping: [] }));
+    }
+    return Promise.resolve(json({}));
+  });
+  await render();
+
+  expect(sourceRow(ipv6).querySelector(".stats-signins-badge")?.textContent).toBe(en["stats.rules.blocked"]);
+  expect(sourceAction(ipv6).textContent).toBe(en["stats.rules.unblock"]);
+  expect(sourceRow(ipv4).querySelector(".stats-signins-badge")).toBeNull();
+  expect(sourceAction(ipv4).textContent).toBe(en["stats.rules.block"]);
+
+  await click(sourceAction(ipv6));
+  expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
+
+  await click(sourceAction(ipv6));
+  const deletion = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "DELETE");
+  expect(String(deletion?.[0])).toBe("/api/security/bans/exact");
+  expect(confirmMock).toHaveBeenCalledWith(en["stats.rules.removeBanConfirm"].replace("{range}", `${ipv6}/128`));
+  expect(urls("/api/security/rules").length).toBeGreaterThan(1);
+});
+
+it("renders no rules or source actions when rules are unavailable", async () => {
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json(firstPage([item("one")])));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json({ available: false }));
+    return Promise.resolve(json({}));
+  });
+  await render();
+
+  expect(host.querySelector(".stats-rules-list")).toBeNull();
+  expect(host.querySelector(".stats-rules-ban-form")).toBeNull();
+  expect(sourceRow("2001:db8::5").querySelectorAll("button")).toHaveLength(1);
 });

@@ -2750,7 +2750,7 @@ export const ptBR: Catalog = {
   "users.twoFactorBadge": "2FA",
   "users.signInLocked": "Login bloqueado",
   "users.signInLockedUntil": "O login está bloqueado até {time} após várias tentativas malsucedidas.",
-  "users.unlock": "Desbloquear login",
+  "users.unlockSignIn": "Desbloquear login",
   "users.unlockConfirm": "Desbloquear o login de {name}?",
   "users.unlocked": "Login desbloqueado.",
   "users.twoFactorReset": "Desativar o login em duas etapas",

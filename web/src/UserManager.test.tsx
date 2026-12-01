@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { UserManager } from "./UserManager";
-import type { Addon, AdminRemoteLibrary, LibraryView, Session, UserAccount } from "./types";
+import type { Addon, AdminRemoteLibrary, LibraryView, Session, SignInLock, UserAccount } from "./types";
 import { setLocale } from "./i18n";
 
 const json = (body: unknown, status = 200) =>
@@ -55,9 +55,11 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], failRemote = false, restricted = false, onWrite, onError = vi.fn() }:
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], locks = [], failRemote = false, restricted = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
   { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
-    failRemote?: boolean; restricted?: boolean; onWrite?: (url: string, body: Record<string, unknown>) => unknown; onError?: (error: unknown) => void }) => {
+    locks?: SignInLock[]; failRemote?: boolean; restricted?: boolean;
+    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onNotify?: (message: string) => void;
+    onError?: (error: unknown) => void }) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if ((init?.method ?? "GET") !== "GET") {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -69,13 +71,14 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     if (url === "/api/media-servers") return json({ connections: remoteLibraries.map((row) => ({ id: row.connectionId, name: row.connectionId })), keyConfigured: true });
     if (url === "/api/libraries") return json(libraries);
     if (url === "/api/addons") return json(addons);
+    if (url === "/api/security/locks") return json({ available: true, locks });
     if (url === "/api/media-servers/libraries") {
       if (failRemote) return json({ error: "The media servers could not be read.", messageKey: "err.mediaServerUnavailable" }, 502);
       return json({ libraries: remoteLibraries });
     }
     return json({});
   });
-  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onError={onError} onNotify={vi.fn()}/>); });
+  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onError={onError} onNotify={onNotify}/>); });
   await flush();
 };
 
@@ -116,6 +119,42 @@ it("shows the accounts to an administrator and nothing at all to an ordinary use
 
   await mount({ session: ordinary, users: [account()] });
   expect(host.textContent, "an ordinary user is not told that accounts exist").toBe("");
+});
+
+it("badges a locked account, unlocks it after confirmation, and leaves an unlocked account bare", async () => {
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
+  const carol = account({ id: "usr_00000003", username: "carol", role: "user" });
+  const until = Date.parse("2027-01-02T03:04:00Z");
+  const confirmMock = vi.fn(() => true);
+  const onNotify = vi.fn();
+  const writes: string[] = [];
+  vi.stubGlobal("confirm", confirmMock);
+  await mount({
+    session: admin,
+    users: [bob, carol],
+    locks: [{ userId: bob.id, username: bob.username, until }],
+    onNotify,
+    onWrite: (url) => {
+      writes.push(url);
+      return new Response(null, { status: 204 });
+    },
+  });
+
+  const bobRow = [...host.querySelectorAll<HTMLElement>(".user-admin-row")]
+    .find((row) => row.textContent?.includes("bob"))!;
+  const carolRow = [...host.querySelectorAll<HTMLElement>(".user-admin-row")]
+    .find((row) => row.textContent?.includes("carol"))!;
+  const badge = bobRow.querySelector(".user-admin-state .library-badge.warn");
+  expect(badge?.textContent).toBe("Sign-in locked");
+  expect(badge?.getAttribute("title")).toContain("Sign-in is locked until");
+  expect(carolRow.textContent).not.toContain("Sign-in locked");
+  expect(carolRow.textContent).not.toContain("Unlock sign-in");
+
+  await clickText("Unlock sign-in");
+  await flush();
+  expect(confirmMock).toHaveBeenCalledWith("Unlock sign-in for bob?");
+  expect(writes).toEqual([`/api/security/locks/${bob.id}`]);
+  expect(onNotify).toHaveBeenCalledWith("Sign-in unlocked.");
 });
 
 it("the only enabled administrator cannot lose the role, be switched off or be deleted", async () => {
@@ -459,7 +498,9 @@ it("a restricted instance lists the accounts without reading the refused remote 
 
   expect(host.querySelectorAll(".user-admin-row")).toHaveLength(1);
   expect(onError).not.toHaveBeenCalled();
-  expect(fetchMock.mock.calls.map((call) => String(call[0]))).not.toContain("/api/media-servers/libraries");
+  const requests = fetchMock.mock.calls.map((call) => String(call[0]));
+  expect(requests).not.toContain("/api/media-servers/libraries");
+  expect(requests).not.toContain("/api/security/locks");
 });
 
 it("shows local and remote libraries in one Libraries pane, counted together", async () => {

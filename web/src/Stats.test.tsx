@@ -373,7 +373,7 @@ it("keeps the security period when the background traffic request fails", async 
   });
   await act(async () => { sectionButton("Sign-in security").click(); });
   const periods = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"))
-    .filter((url) => url.pathname.startsWith("/api/security/")).map((url) => url.searchParams.get("hours"));
+    .filter((url) => url.pathname.startsWith("/api/security/sign-ins")).map((url) => url.searchParams.get("hours"));
   expect(new Set(periods)).toEqual(new Set(["2160"]));
   expect(onError).not.toHaveBeenCalled();
 });

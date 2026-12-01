@@ -31,8 +31,10 @@ const addonRoleLabel = (role: Addon["role"]) =>
 /** The comparison the server makes between two names: NFKC, trimmed, case-folded. */
 const sameName = (left: string, right: string) =>
   left.normalize("NFKC").trim().toLowerCase() === right.normalize("NFKC").trim().toLowerCase();
+const shortTimeText = (at: string | number) =>
+  new Date(at).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
 const lastSeenText = (at?: string) =>
-  at ? t("users.lastSeen", { when: new Date(at).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" }) }) : t("users.never");
+  at ? t("users.lastSeen", { when: shortTimeText(at) }) : t("users.never");
 const enabledAdmins = (accounts: UserAccount[]) => accounts.filter((row) => row.role === "admin" && !row.disabled);
 const isLastAdmin = (account: UserAccount, accounts: UserAccount[]) =>
   account.role === "admin" && !account.disabled && enabledAdmins(accounts).length <= 1;
@@ -58,6 +60,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
   const [remoteLibraries, setRemoteLibraries] = useState<AdminRemoteLibrary[]>([]);
   const [addons, setAddons] = useState<Addon[]>([]);
+  const [signInLocks, setSignInLocks] = useState<Map<string, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -67,11 +70,12 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
 
   const load = async () => {
     setLoaded(false);
-    const [rows, nextLibraries, nextAddons, nextRemote, servers, requirement] = await Promise.allSettled([
+    const [rows, nextLibraries, nextAddons, nextRemote, servers, requirement, nextLocks] = await Promise.allSettled([
       api.users(), api.libraries(), api.addons(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
       restricted ? Promise.resolve({ connections: [], keyConfigured: true }) : api.mediaServers(),
       api.twoFactorRequirement(),
+      restricted ? Promise.resolve({ available: false } as const) : api.signInLocks(),
     ]);
     if (rows.status === "fulfilled") setAccounts(rows.value);
     if (nextLibraries.status === "fulfilled") setLibraries(nextLibraries.value);
@@ -84,7 +88,13 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       setTwoFactorRequired(requirement.value.required === true);
       setRequirementKnown(true);
     }
-    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement].find((result) => result.status === "rejected");
+    if (nextLocks.status === "fulfilled") {
+      setSignInLocks(nextLocks.value.available
+        ? new Map(nextLocks.value.locks.map((lock) => [lock.userId, lock.until]))
+        : new Map());
+    }
+    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement, nextLocks]
+      .find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
     setLoaded(true);
     return rows.status === "fulfilled" ? rows.value : [];
@@ -133,6 +143,17 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     finally { setBusy(false); }
   };
 
+  const unlock = async (account: UserAccount) => {
+    if (!confirm(t("users.unlockConfirm", { name: account.username }))) return;
+    setBusy(true);
+    try {
+      await api.unlockSignIn(account.id);
+      onNotify(t("users.unlocked"));
+      await load();
+    } catch (error) { onError(error); }
+    finally { setBusy(false); }
+  };
+
   return <div className="user-manager">
     <label className="user-switch">
       <span className="switch"><input type="checkbox" checked={twoFactorRequired} disabled={restricted || !requirementKnown || busy}
@@ -147,35 +168,41 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         <button className="primary" disabled={!loaded || busy} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setCreating(true); }}><Plus/> {t("users.addAccount")}</button>
         <button onClick={() => void load().catch(onError)} disabled={busy}><RefreshCw/> {t("common.refresh")}</button>
       </div>}
-    {accounts.map((account) => <article className="library-admin-row user-admin-row" key={account.id}>
-      <div className="library-admin-head user-admin-head">
-        <div className="library-admin-title user-admin-title">
-          <div className="user-admin-name">
-            <Avatar name={account.username} avatar={account.avatar} size={40}/>
-            <strong>{account.username}</strong>
+    {accounts.map((account) => {
+      const lockedUntil = signInLocks.get(account.id);
+      return <article className="library-admin-row user-admin-row" key={account.id}>
+        <div className="library-admin-head user-admin-head">
+          <div className="library-admin-title user-admin-title">
+            <div className="user-admin-name">
+              <Avatar name={account.username} avatar={account.avatar} size={40}/>
+              <strong>{account.username}</strong>
+            </div>
+            <small className="user-admin-state">
+              {roleLabel(account.role)}
+              {account.switcher && <i className="library-badge profile-marker" title={t("users.inSwitcherHint")}>{t("users.inSwitcherBadge")}</i>}
+              {account.child && <i className="library-badge profile-marker" title={t("users.childHint")}>{t("users.childBadge")}</i>}
+              {account.disabled && <i className="library-badge off">{t("users.disabled")}</i>}
+              {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
+              {account.twoFactor && <i className="library-badge">{t("users.twoFactorBadge")}</i>}
+              {lockedUntil !== undefined && <i className="library-badge warn"
+                title={t("users.signInLockedUntil", { time: shortTimeText(lockedUntil) })}>{t("users.signInLocked")}</i>}
+            </small>
           </div>
-          <small className="user-admin-state">
-            {roleLabel(account.role)}
-            {account.switcher && <i className="library-badge profile-marker" title={t("users.inSwitcherHint")}>{t("users.inSwitcherBadge")}</i>}
-            {account.child && <i className="library-badge profile-marker" title={t("users.childHint")}>{t("users.childBadge")}</i>}
-            {account.disabled && <i className="library-badge off">{t("users.disabled")}</i>}
-            {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
-            {account.twoFactor && <i className="library-badge">{t("users.twoFactorBadge")}</i>}
-          </small>
         </div>
-      </div>
-      <small className="library-admin-counts">{account.role === "admin"
-        ? t("users.seesEverything")
-        : t("users.counts", { libraries: account.libraries + (account.remoteLibraries ?? 0), addons: account.addons })}</small>
-      <small className="user-admin-seen">{lastSeenText(account.lastSeenAt)}</small>
-      {!restricted && <footer className="library-admin-footer">
-        {/* The lists are re-read as the dialog opens. They were loaded when Settings mounted,
-            and what an addon's switch says is an administrator's to change from another page
-            -- a badge that reports "off" for something switched on since is worse than no
-            badge at all. */}
-        <button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setEditingId(account.id); void load().catch(onError); }} disabled={busy}>{t("users.edit")}</button>
-      </footer>}
-    </article>)}
+        <small className="library-admin-counts">{account.role === "admin"
+          ? t("users.seesEverything")
+          : t("users.counts", { libraries: account.libraries + (account.remoteLibraries ?? 0), addons: account.addons })}</small>
+        <small className="user-admin-seen">{lastSeenText(account.lastSeenAt)}</small>
+        {!restricted && <footer className="library-admin-footer">
+          {lockedUntil !== undefined && <button onClick={() => void unlock(account)} disabled={busy}>{t("users.unlockSignIn")}</button>}
+          {/* The lists are re-read as the dialog opens. They were loaded when Settings mounted,
+              and what an addon's switch says is an administrator's to change from another page
+              -- a badge that reports "off" for something switched on since is worse than no
+              badge at all. */}
+          <button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setEditingId(account.id); void load().catch(onError); }} disabled={busy}>{t("users.edit")}</button>
+        </footer>}
+      </article>;
+    })}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
       session={session} restricted={restricted} onClose={() => { setCreating(false); setEditingId(null); }}
