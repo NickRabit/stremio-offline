@@ -234,3 +234,29 @@ it("adds and removes exceptions", async () => {
   expect(fetchMock).toHaveBeenCalledWith("/api/security/exceptions/existing", expect.objectContaining({ method: "DELETE" }));
   expect(onChanged).toHaveBeenCalledTimes(2);
 });
+
+it("sends one ban when the form is submitted twice before it re-renders", async () => {
+  let release!: (response: Response) => void;
+  fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { release = resolve; }));
+  await render(rules());
+  await setControl(labelControl<HTMLInputElement>("Address or range"), "203.0.113.9");
+  await setControl(labelControl<HTMLInputElement>("Reason"), "noise");
+  const form = host.querySelector<HTMLFormElement>(".stats-rules-ban-form")!;
+  await act(async () => {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+  });
+  expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/api/security/bans"))).toHaveLength(1);
+  await act(async () => { release(json(ban({ id: "created" }), 201)); await Promise.resolve(); });
+});
+
+it("keeps every remove button disabled while the list is being read again", async () => {
+  await act(async () => {
+    root.render(<SignInRules rules={rules({ bans: [ban()], exceptions: [exception()] })} draftRange="" onDraftRange={vi.fn()}
+      reasonRef={{ current: null }} notice={null} onNotice={vi.fn()} onChanged={vi.fn()} onError={vi.fn()} reloading/>);
+  });
+  const removes = [...host.querySelectorAll<HTMLButtonElement>(".stats-rules-remove")];
+  expect(removes.length).toBe(2);
+  expect(removes.every((node) => node.disabled)).toBe(true);
+});

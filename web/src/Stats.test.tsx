@@ -377,3 +377,9 @@ it("keeps the security period when the background traffic request fails", async 
   expect(new Set(periods)).toEqual(new Set(["2160"]));
   expect(onError).not.toHaveBeenCalled();
 });
+
+it("offers no sign-in security section on a restricted instance", async () => {
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} restricted/>); });
+  expect(hostElement.querySelector(".stats-sections")).toBeNull();
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/security/"))).toBe(false);
+});

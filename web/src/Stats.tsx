@@ -313,7 +313,9 @@ function ActivityHistory({ hours, onError }: { hours: number; onError: (error: u
   </section>;
 }
 
-export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
+/** `restricted` drops the sign-in security section: a restricted instance refuses its reads
+ *  and every rule change, so offering it would only produce errors. */
+export function StatsPanel({ onError, restricted = false }: { onError: (error: unknown) => void; restricted?: boolean }) {
   const { t } = useI18n();
   const [section, setSection] = useState<"traffic" | "signIns">("traffic");
   const [hours, setHours] = useState(720);
@@ -397,13 +399,13 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
           : summary ? t("stats.leadEmpty") : "\u00a0"}</p>
       </div>
       <div className="stats-head-controls">
-        <FilterTabs className="stats-sections" label={t("stats.section.group")} value={section} onChange={(value) => {
+        {!restricted && <FilterTabs className="stats-sections" label={t("stats.section.group")} value={section} onChange={(value) => {
           setSection(value);
           if (value === "signIns" && hours > 2160) setHours(2160);
         }} tabs={[
           { value: "traffic", label: t("stats.section.traffic") },
           { value: "signIns", label: t("stats.section.signIns") },
-        ]}/>
+        ]}/>}
         <FilterTabs className="stats-periods" label={t("stats.periodGroup")} value={String(hours)} onChange={(value) => setHours(Number(value))}
           tabs={periods.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
       </div>

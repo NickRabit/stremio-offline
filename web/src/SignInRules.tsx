@@ -1,4 +1,4 @@
-import { useId, useState, type Ref } from "react";
+import { useId, useRef, useState, type Ref } from "react";
 import { api } from "./api";
 import { localeTag, t, useI18n } from "./i18n";
 import type { BanDuration, SignInRules as SignInRulesValue } from "./types";
@@ -17,7 +17,7 @@ function InlineValue({ message, value }: { message: "stats.rules.reason"; value:
   return at < 0 ? text : <>{text.slice(0, at)}<bdi>{value}</bdi>{text.slice(at + marker.length)}</>;
 }
 
-export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice, onNotice, onChanged, onError }: {
+export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice, onNotice, onChanged, onError, reloading = false }: {
   rules: SignInRulesValue;
   draftRange: string;
   onDraftRange(value: string): void;
@@ -26,6 +26,8 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
   onNotice(notice: SignInRulesNotice | null): void;
   onChanged(): void;
   onError(error: unknown): void;
+  /** The list is being read again: what it shows may already be gone, so nothing is removable. */
+  reloading?: boolean;
 }) {
   useI18n();
   const banRangeId = useId();
@@ -38,10 +40,20 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
   const [savingBan, setSavingBan] = useState(false);
   const [savingException, setSavingException] = useState(false);
   const controlsDisabled = !rules.canCreateBan;
-  const busy = savingBan || savingException;
+  const busy = savingBan || savingException || reloading;
+  // A second click lands before the disabled state renders; this refuses it in the same tick.
+  const pending = useRef(false);
+  const once = async (run: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    try { await run(); } finally { pending.current = false; }
+  };
 
-  const submitBan = async (event: React.FormEvent<HTMLFormElement>) => {
+  const submitBan = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    return once(() => saveBan());
+  };
+  const saveBan = async () => {
     setSavingBan(true);
     try {
       await api.addSignInBan({ range: draftRange.trim(), duration, reason });
@@ -56,7 +68,7 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
     }
   };
 
-  const removeBan = async (id: string, range: string) => {
+  const removeBan = (id: string, range: string) => once(async () => {
     if (!confirm(t("stats.rules.removeBanConfirm", { range }))) return;
     setSavingBan(true);
     try {
@@ -70,10 +82,13 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
     } finally {
       setSavingBan(false);
     }
-  };
+  });
 
-  const submitException = async (event: React.FormEvent<HTMLFormElement>) => {
+  const submitException = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    return once(() => saveException());
+  };
+  const saveException = async () => {
     setSavingException(true);
     try {
       await api.addSignInException(exceptionRange.trim());
@@ -87,7 +102,7 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
     }
   };
 
-  const removeException = async (id: string, range: string) => {
+  const removeException = (id: string, range: string) => once(async () => {
     if (!confirm(t("stats.rules.removeExceptionConfirm", { range }))) return;
     setSavingException(true);
     try {
@@ -99,7 +114,7 @@ export function SignInRules({ rules, draftRange, onDraftRange, reasonRef, notice
     } finally {
       setSavingException(false);
     }
-  };
+  });
 
   return <>
     <h3>{t("stats.rules.bans")}</h3>

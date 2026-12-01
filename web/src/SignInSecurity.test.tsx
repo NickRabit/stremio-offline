@@ -487,3 +487,22 @@ it("renders no rules or source actions when rules are unavailable", async () => 
   expect(host.querySelector(".stats-rules-ban-form")).toBeNull();
   expect(sourceRow("2001:db8::5").querySelectorAll("button")).toHaveLength(1);
 });
+
+it("drops a rules answer that arrives after the section closed", async () => {
+  let release!: (response: Response) => void;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
+    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json(firstPage([item("one")])));
+    if (url.pathname === "/api/security/rules") return new Promise<Response>((resolve) => { release = resolve; });
+    return Promise.resolve(json({}));
+  });
+  const onError = vi.fn();
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await render(168, onError);
+  act(() => root.unmount());
+  mounted = false;
+  await act(async () => { release(json({ error: "late" }, 500)); await drain(); });
+  expect(onError).not.toHaveBeenCalled();
+  expect(errors).not.toHaveBeenCalled();
+});

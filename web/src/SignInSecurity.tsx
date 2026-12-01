@@ -188,9 +188,9 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
                     </button>
                     {exactBan && <span className="stats-signins-badge">{t("stats.rules.blocked")}</span>}
                     {rules?.available === true && (exactBan
-                      ? <button type="button" disabled={sourceBusy !== undefined}
+                      ? <button type="button" disabled={sourceBusy !== undefined || rulesLoading}
                           onClick={() => void unblockSource(item.source)}>{t("stats.rules.unblock")}</button>
-                      : <button type="button" disabled={!rules.canCreateBan || sourceBusy !== undefined}
+                      : <button type="button" disabled={!rules.canCreateBan || sourceBusy !== undefined || rulesLoading}
                           onClick={() => blockSource(item.source)}>{t("stats.rules.block")}</button>)}
                   </div>
                 </li>;
@@ -238,7 +238,7 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
       </div>
       {rules?.available === true && <SignInRules rules={rules} draftRange={draftRange}
         onDraftRange={setDraftRange} reasonRef={reasonRef} notice={ruleNotice} onNotice={setRuleNotice}
-        onChanged={refresh} onError={onError}/>}
+        onChanged={refresh} onError={onError} reloading={rulesLoading}/>}
     </section>
   </section>;
 }
