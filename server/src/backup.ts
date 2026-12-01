@@ -127,6 +127,7 @@ function parseSettings(value: unknown): Settings {
   const streamSort = String(source.streamSort ?? "");
   const tileSize = String(source.tileSize ?? source.libraryTileSize ?? source.catalogTileSize ?? "");
   const catalogTileShape = String(source.catalogTileShape ?? "");
+  const catalogOpen = String(source.catalogOpen ?? "");
   const libraryTileShape = String(source.libraryTileShape ?? "");
   const favoritesTileShape = String(source.favoritesTileShape ?? "");
   const resumeTileShape = String(source.resumeTileShape ?? "");
@@ -171,6 +172,7 @@ function parseSettings(value: unknown): Settings {
     ...(typeof downloadSpeedLimitMbps === "number" ? { downloadSpeedLimitMbps } : {}),
     tileSize: TILE_SIZES.has(tileSize) ? tileSize as Settings["tileSize"] : fallback.tileSize,
     catalogTileShape: TILE_SHAPES.has(catalogTileShape) ? catalogTileShape as Settings["catalogTileShape"] : fallback.catalogTileShape,
+    catalogOpen: catalogOpen === "detail" || catalogOpen === "panel" ? catalogOpen : fallback.catalogOpen,
     libraryTileShape: TILE_SHAPES.has(libraryTileShape) ? libraryTileShape as Settings["libraryTileShape"] : fallback.libraryTileShape,
     favoritesTileShape: TILE_SHAPES.has(favoritesTileShape) ? favoritesTileShape as Settings["favoritesTileShape"] : sharedLibraryShape ?? fallback.favoritesTileShape,
     resumeTileShape: TILE_SHAPES.has(resumeTileShape) ? resumeTileShape as Settings["resumeTileShape"] : sharedLibraryShape ?? fallback.resumeTileShape,

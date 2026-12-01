@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
+import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Maximize2, PanelRight, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
@@ -1877,6 +1877,38 @@ export function App() {
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) { fail(e); }
   };
+  // A child picks by the picture, not by the copy: their catalogue is always the wide grid that
+  // opens the full detail, with no switch to find. (A child without the catalogue never sees it.)
+  const catalogOpensDetail = child || settings.catalogOpen === "detail";
+  const toggleCatalogOpen = () => {
+    // An open title would keep the panel on screen and the switch would seem to do nothing.
+    if (!catalogOpensDetail && selected) closeMeta();
+    void persistSettings({ catalogOpen: catalogOpensDetail ? "panel" : "detail" }).catch(fail);
+  };
+  // The filter row spans both panels and splits where they do: the catalogue button ends with the
+  // results, the rest of the row stands over the sources. Its start depends on the tabs, whose
+  // width follows the language, so the split is measured rather than written down.
+  useLayoutEffect(() => {
+    if (view !== "catalog" || catalogOpensDetail) return;
+    const root = gridRef.current?.closest(".catalog-view") as HTMLElement | null;
+    const panel = root?.querySelector<HTMLElement>(".catalog-layout>.result-panel");
+    const bar = root?.querySelector<HTMLElement>(".filter-slot>.filterbar");
+    if (!root || !panel || !bar) return;
+    const measure = () => {
+      const trigger = bar.querySelector<HTMLElement>(":scope>.catalog-trigger");
+      if (!trigger || !trigger.offsetWidth) { root.style.removeProperty("--catalog-trigger-w"); return; }
+      const box = trigger.getBoundingClientRect();
+      // Rects come zoomed by the interface scale, CSS lengths do not.
+      const scale = box.width / trigger.offsetWidth || 1;
+      root.style.setProperty("--catalog-trigger-w", `${Math.max(0, (panel.getBoundingClientRect().right - box.left) / scale)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel); observer.observe(bar);
+    const tabs = bar.querySelector(":scope>.catalog-type-switch");
+    if (tabs) observer.observe(tabs);
+    return () => { observer.disconnect(); root.style.removeProperty("--catalog-trigger-w"); };
+  }, [view, catalogOpensDetail, catalogCompact, currentCatalog, submittedQuery, catalogueDetail === null]);
   const toggleShape = async (key: "catalogTileShape" | "libraryTileShape" | "favoritesTileShape" | "resumeTileShape" | "followingTileShape" | "homeTileShape" | "searchTileShape") => {
     try { await persistSettings({ [key]: settings[key] === "wide" ? "poster" : "wide" }); }
     catch (e) { fail(e); }
@@ -2702,6 +2734,14 @@ export function App() {
     void loadRemoteGroups(type, id, nameHint);
     await loadTitleSources(type, id, request);
   };
+  const openCatalogItem = (item: Meta) => {
+    const type = item.type || currentCatalog?.type || "movie";
+    if (catalogOpensDetail && (type === "movie" || type === "series")) {
+      openCatalogueDetail({ type, id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}) });
+      return;
+    }
+    void openMeta(item);
+  };
   const openMeta = async (item: Meta, resume?: ResumeTarget["episode"]) => {
     let request = beginSourcesRequest();
     dropTitleSourcesWork();
@@ -2723,7 +2763,11 @@ export function App() {
         earlySources = true;
       }
       const answered = await metadata;
-      detail = mergeMetaDetail(item, answered); setSelected(detail); setSelectedDownloadTitle(localizedDownloadTitle(item, answered, downloadTitleLanguage));
+      detail = mergeMetaDetail(item, answered);
+      // A title closed while its metadata was on the way (another title, or the switch to the
+      // full detail) must not come back with the late answer.
+      if (!isCurrentSourcesRequest(request)) return;
+      setSelected(detail); setSelectedDownloadTitle(localizedDownloadTitle(item, answered, downloadTitleLanguage));
     } catch { /* catalog item is still useful */ }
     finally { if (isCurrentSourcesRequest(request)) setMetaLoading(false); }
     // The sources fetch moves the same token, so an abandoned open must not start one.
@@ -4016,7 +4060,7 @@ export function App() {
         onShuffle={(row, shuffle) => home.refresh([row], { shuffle })} onVisible={home.reveal} onOpenCatalog={(row) => { const pick = parseHomeCatalogRowId(row); if (pick) resetCatalog(pick); }}
         onReveal={revealInLibrary} onForgotten={refreshPersonal} onError={fail}
         {...(buildInfo?.searchEverywhere ? { onOpenSearch: () => openSearch() } : {})}/>}
-      {view === "catalog" && <section className={`catalog-view ${catalogCompact ? "catalog-compact" : ""}`} {...chromeGestures(() => gridRef.current)} onFocusCapture={(event) => {
+      {view === "catalog" && <section className={`catalog-view ${catalogCompact ? "catalog-compact" : ""}${catalogOpensDetail && !selected ? " catalog-open-detail" : ""}`} {...chromeGestures(() => gridRef.current)} onFocusCapture={(event) => {
         const target = event.target as HTMLElement;
         // A picker trigger opens its dialog anyway; unfolding the bar under the tap would move the
         // button away before the click lands, and the first tap on a touch screen would be lost.
@@ -4110,7 +4154,11 @@ export function App() {
             {catalogCompact && submittedQuery && <button type="button" className="search-summary"
               onClick={(event) => expandCatalogToolbar(event.currentTarget)}>„{submittedQuery}“ · {scopeLabel}</button>}
           </div></div></div>
-          <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className="panel-head"><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small><span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span></div>
+          <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className="panel-head"><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small><span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>
+            {!child && !restricted && <span className="open-mode" role="group" aria-label={t("catalog.openMode")}>
+              <button type="button" aria-pressed={!catalogOpensDetail} title={t("catalog.openInPanel")} onClick={() => { if (catalogOpensDetail) toggleCatalogOpen(); }}><PanelRight/>{t("catalog.openModePanel")}</button>
+              <button type="button" aria-pressed={catalogOpensDetail} title={t("catalog.openInDetail")} onClick={() => { if (!catalogOpensDetail) toggleCatalogOpen(); }}><Maximize2/>{t("catalog.openModeDetail")}</button>
+            </span>}</div>
             {personNameSearch && !buildInfo?.searchEverywhere && <p className="person-name-search" role="note">{t("person.nameSearch")}</p>}
             <div className={`poster-grid${staleGrid ? " stale" : ""}`} aria-busy={staleGrid || undefined} ref={gridRef} onScroll={(event) => {
               compactOnScroll(event, catalogCompact, setCatalogCompact);
@@ -4126,7 +4174,7 @@ export function App() {
                 const vSeznamu = inWatchlist(item.type, item.id);
                 const mixedType = !submittedQuery && currentCatalog?.[browseMembers] ? catalogTypeTag(item.type) : null;
                 const metadata = [item.releaseInfo || item.year, mixedType, submittedQuery ? (item.sources ?? [item.addonName]).filter(Boolean).join(", ") : null].filter(Boolean).join(" · ") || item.type;
-                return <button key={klic} data-catalog-key={klic} className={`poster-card ${selected?.id === item.id ? "selected" : ""} ${menuFor === klic ? "menu-open" : ""}`} aria-haspopup="menu" aria-expanded={menuFor === klic} onClick={() => { if (submittedQuery) actOnSearch(submittedQuery); void openMeta(item); }}
+                return <button key={klic} data-catalog-key={klic} className={`poster-card ${selected?.id === item.id ? "selected" : ""} ${menuFor === klic ? "menu-open" : ""}`} aria-haspopup="menu" aria-expanded={menuFor === klic} onClick={() => { if (submittedQuery) actOnSearch(submittedQuery); openCatalogItem(item); }}
                   // The tile is the button, so its menu cannot be one; the keyboard opens it the way a desktop opens any context menu.
                   onKeyDown={(event) => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); setMenuFor(menuFor === klic ? null : klic); } }}>
                   <span className="poster-wrap">

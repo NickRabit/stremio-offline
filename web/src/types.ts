@@ -587,7 +587,7 @@ export interface Settings {
   /** The server process's IANA time zone; returned to administrators only. */
   serverTimeZone?: string;
   tileSize: TileSize;
-  catalogTileShape: TileShape; libraryTileShape: TileShape; favoritesTileShape: TileShape;
+  catalogTileShape: TileShape; catalogOpen?: "panel" | "detail"; libraryTileShape: TileShape; favoritesTileShape: TileShape;
   resumeTileShape: TileShape; followingTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
   startView: StartView;
   libraryShelf: LibraryShelf;
