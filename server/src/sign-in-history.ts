@@ -38,6 +38,11 @@ export interface SignInRecordInput {
   userAgent?: string;
 }
 
+export interface PreparedAttempt {
+  readonly id?: string;
+  readonly statements: Statement[];
+}
+
 export interface SignInItem {
   id: string;
   at: number;
@@ -171,84 +176,84 @@ export class SignInHistory {
     return this.database !== undefined;
   }
 
+  prepare(input: SignInRecordInput): PreparedAttempt {
+    const at = this.now();
+    const hour = Math.floor(at / HOUR_MS);
+    const count = (outcome: SignInOutcome | "unresolved"): Statement => ({
+      sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, ?, 1) ON CONFLICT(hour, outcome) DO UPDATE SET count = count + 1",
+      params: [hour, outcome],
+    });
+    // An unknown client is only counted, whatever the outcome. Refusals are counted too,
+    // never stored one by one: a client hammering a throttle must not write a row per
+    // request or push real failures out of the bounded history.
+    if (!input.address.resolved) {
+      return { statements: [count("unresolved")] };
+    }
+    if (REFUSAL_OUTCOMES.has(input.outcome)) {
+      return { statements: [count(input.outcome)] };
+    }
+
+    const id = this.newId();
+    const source = input.address.address;
+    const device = deviceDescription(input.userAgent);
+    const tracked = input.outcome === "success" && input.userId !== undefined;
+    const userId = input.userId ?? null;
+    const recentSince = at - SEEN_RETENTION_MS;
+    // Judged inside the same transaction as the upserts below, so two concurrent sign-ins
+    // see each other's observations instead of both comparing against the same old state.
+    const isNew = (kind: "address" | "device") =>
+      `CASE WHEN ? AND EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND last_seen >= ?)`
+      + ` AND NOT EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND value = ? AND last_seen >= ?) THEN 1 ELSE 0 END`;
+    const statements: Statement[] = [
+      {
+        sql: `INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, typed_name, user_id, device, new_address, new_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${isNew("address")}, ${isNew("device")})`,
+        params: [
+          id, at, input.outcome, source, sourceGroup(source), cleanTypedName(input.typedName), userId, device,
+          tracked ? 1 : 0, userId, recentSince, userId, source, recentSince,
+          tracked ? 1 : 0, userId, recentSince, userId, device, recentSince,
+        ],
+      },
+      count(input.outcome),
+    ];
+    if (tracked) {
+      for (const [kind, value] of [["address", source], ["device", device]] as const) {
+        statements.push(
+          {
+            sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = excluded.last_seen",
+            params: [userId, kind, value, at, at],
+          },
+          {
+            sql: "DELETE FROM sign_in_seen WHERE user_id = ? AND kind = ? AND (last_seen, value) NOT IN (SELECT last_seen, value FROM sign_in_seen WHERE user_id = ? AND kind = ? ORDER BY last_seen DESC, value DESC LIMIT ?)",
+            params: [userId, kind, userId, kind, SEEN_CAP],
+          },
+        );
+      }
+    }
+    return { id, statements };
+  }
+
+  commitWith(_prepared: PreparedAttempt): void {
+    this.writesSinceCap += 1;
+    if (this.writesSinceCap < this.capCheckEvery) return;
+    this.writesSinceCap = 0;
+    void this.enforceCap().catch((error: unknown) => this.warnMaintenance(error));
+  }
+
   async record(input: SignInRecordInput): Promise<string | undefined> {
     const database = this.database;
     if (!database) return undefined;
 
     let recordedId: string | undefined;
     try {
-      const at = this.now();
-      const hour = Math.floor(at / HOUR_MS);
-      const count = (outcome: SignInOutcome | "unresolved"): Statement => ({
-        sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, ?, 1) ON CONFLICT(hour, outcome) DO UPDATE SET count = count + 1",
-        params: [hour, outcome],
-      });
-      // An unknown client is only counted, whatever the outcome. Refusals are counted too,
-      // never stored one by one: a client hammering a throttle must not write a row per
-      // request or push real failures out of the bounded history.
-      if (!input.address.resolved) {
-        await database.batch([count("unresolved")]);
-        return undefined;
-      }
-      if (REFUSAL_OUTCOMES.has(input.outcome)) {
-        await database.batch([count(input.outcome)]);
-        return undefined;
-      }
-
-      const id = this.newId();
-      const source = input.address.address;
-      const device = deviceDescription(input.userAgent);
-      const tracked = input.outcome === "success" && input.userId !== undefined;
-      const userId = input.userId ?? null;
-      const recentSince = at - SEEN_RETENTION_MS;
-      // Judged inside the same transaction as the upserts below, so two concurrent sign-ins
-      // see each other's observations instead of both comparing against the same old state.
-      const isNew = (kind: "address" | "device") =>
-        `CASE WHEN ? AND EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND last_seen >= ?)`
-        + ` AND NOT EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND value = ? AND last_seen >= ?) THEN 1 ELSE 0 END`;
-      const statements: Statement[] = [
-        {
-          sql: `INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, typed_name, user_id, device, new_address, new_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${isNew("address")}, ${isNew("device")})`,
-          params: [
-            id, at, input.outcome, source, sourceGroup(source), cleanTypedName(input.typedName), userId, device,
-            tracked ? 1 : 0, userId, recentSince, userId, source, recentSince,
-            tracked ? 1 : 0, userId, recentSince, userId, device, recentSince,
-          ],
-        },
-        count(input.outcome),
-      ];
-      if (tracked) {
-        for (const [kind, value] of [["address", source], ["device", device]] as const) {
-          statements.push(
-            {
-              sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = excluded.last_seen",
-              params: [userId, kind, value, at, at],
-            },
-            {
-              sql: "DELETE FROM sign_in_seen WHERE user_id = ? AND kind = ? AND (last_seen, value) NOT IN (SELECT last_seen, value FROM sign_in_seen WHERE user_id = ? AND kind = ? ORDER BY last_seen DESC, value DESC LIMIT ?)",
-              params: [userId, kind, userId, kind, SEEN_CAP],
-            },
-          );
-        }
-      }
-      await database.batch(statements);
-      recordedId = id;
-      this.writesSinceCap += 1;
-      if (this.writesSinceCap >= this.capCheckEvery) {
-        this.writesSinceCap = 0;
-        // Awaited so the table never runs more than one check interval over the cap; only one
-        // write in `capCheckEvery` pays for it, and a trim deletes at most that many rows.
-        await this.enforceCap();
-      }
-      return id;
+      const prepared = this.prepare(input);
+      await database.batch(prepared.statements);
+      recordedId = prepared.id;
+      this.commitWith(prepared);
+      await this.capping;
+      return recordedId;
     } catch (error) {
-      const now = this.now();
-      if (this.lastWriteWarningAt === undefined || now - this.lastWriteWarningAt >= WARNING_INTERVAL_MS) {
-        this.lastWriteWarningAt = now;
-        log("WARN", recordedId ? "Sign-in history maintenance failed" : "Sign-in history write failed", {
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
+      if (recordedId) this.warnMaintenance(error);
+      else this.warnWrite(error);
       return recordedId;
     }
   }
@@ -338,6 +343,23 @@ export class SignInHistory {
   enforceCap(): Promise<void> {
     this.capping ??= this.trim().finally(() => { this.capping = undefined; });
     return this.capping;
+  }
+
+  private warnMaintenance(error: unknown): void {
+    this.warn("Sign-in history maintenance failed", error);
+  }
+
+  private warnWrite(error: unknown): void {
+    this.warn("Sign-in history write failed", error);
+  }
+
+  private warn(message: string, error: unknown): void {
+    const now = this.now();
+    if (this.lastWriteWarningAt !== undefined && now - this.lastWriteWarningAt < WARNING_INTERVAL_MS) return;
+    this.lastWriteWarningAt = now;
+    log("WARN", message, {
+      reason: error instanceof Error ? error.message : String(error),
+    });
   }
 
   private async trim(): Promise<void> {

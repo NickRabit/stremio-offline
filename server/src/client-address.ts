@@ -223,6 +223,10 @@ export function configureClientAddresses(config: ClientAddressConfig): void {
   installedConfig = config;
 }
 
+export function installedClientAddressConfig(): ClientAddressConfig {
+  return installedConfig;
+}
+
 /** Resolves once per request (WeakMap) with the installed config. */
 export function clientAddress(req: Request): ClientAddress {
   const cached = requestAddresses.get(req);

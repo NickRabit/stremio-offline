@@ -15,7 +15,7 @@ import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
-import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, parseClientAddressConfig } from "./client-address.js";
+import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
 import { createSourceResolver, type SourceResolverDeps } from "./source-resolver.js";
 import {
   createProviderPriorityProfileResolver,
@@ -64,6 +64,7 @@ import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
 import { createArtworkSweep, type SweepDeps, type SweepLibrary } from "./artwork-sweep.js";
 import { createMaintenance } from "./maintenance.js";
+import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
@@ -227,6 +228,10 @@ let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
 const signInHistory = new SignInHistory({ now: Date.now });
+const signInPolicy = new SignInPolicy({
+  now: Date.now,
+  trusted: () => installedClientAddressConfig().trusted,
+});
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
@@ -241,6 +246,7 @@ try {
     externalIds.attachDatabase(database);
     staleMeta.attachDatabase(database);
     signInHistory.attachDatabase(database);
+    signInPolicy.attachDatabase(database);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -1072,7 +1078,7 @@ setInterval(() => {
 }, 1000).unref();
 
 const routeContext: RouteContext = {
-  store, signInHistory, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
+  store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   requireAccess, stopContentAccess, security,
 };
@@ -1617,6 +1623,7 @@ const maintenance = createMaintenance({
     { name: "remote-images", run: () => remoteImages.maintain() },
     { name: "notifications", run: () => notifications.prune() },
     { name: "sign-in-history", run: () => signInHistory.prune() },
+    { name: "sign-in-policy", run: () => signInPolicy.prune() },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
     {

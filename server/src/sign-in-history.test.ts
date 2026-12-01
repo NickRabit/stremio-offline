@@ -99,6 +99,46 @@ test("each outcome writes its detail and hourly increment in one batch", async (
   assert.ok(rows.every((row) => row.count === 1));
 });
 
+test("prepare and commitWith write the same rows as record", async (t) => {
+  const preparedFixture = await fixture(t);
+  const recordedFixture = await fixture(t);
+  const input: SignInRecordInput = {
+    outcome: "success",
+    address: address("203.0.113.6"),
+    userId: "usr_00000001",
+    userAgent: CHROME_WINDOWS,
+  };
+  const prepared = preparedFixture.history.prepare(input);
+  assert.ok(prepared.id);
+  assert.equal(await preparedFixture.database.get("SELECT 1 FROM sign_in_attempts"), undefined);
+  await preparedFixture.database.batch(prepared.statements);
+  preparedFixture.history.commitWith(prepared);
+  assert.equal(await recordedFixture.history.record(input), prepared.id);
+
+  for (const table of ["sign_in_attempts", "sign_in_hourly", "sign_in_seen"]) {
+    assert.deepEqual(
+      await preparedFixture.database.all(`SELECT * FROM ${table} ORDER BY 1`),
+      await recordedFixture.database.all(`SELECT * FROM ${table} ORDER BY 1`),
+      table,
+    );
+  }
+});
+
+test("prepare leaves count-only attempts without an id", async (t) => {
+  const { database, history } = await fixture(t);
+  const prepared = history.prepare({
+    outcome: "password_failed",
+    address: { resolved: false, peer: "untrusted-proxy" },
+    typedName: "alice",
+  });
+  assert.equal(prepared.id, undefined);
+  assert.equal(prepared.statements.length, 1);
+  await database.batch(prepared.statements);
+  history.commitWith(prepared);
+  assert.deepEqual(await database.get("SELECT outcome, count FROM sign_in_hourly"), { outcome: "unresolved", count: 1 });
+  assert.equal(await database.get("SELECT 1 FROM sign_in_attempts"), undefined);
+});
+
 test("an unresolved source writes only the anonymous hourly total", async (t) => {
   const { database, history } = await fixture(t);
   const id = await history.record({
