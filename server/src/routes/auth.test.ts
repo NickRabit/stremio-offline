@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import express from "express";
 import {
   createSession, hashPassword, parseCookies, pruneRevoked, readSession, SESSION_COOKIE, sessionCookie,
@@ -14,7 +14,9 @@ import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "../clie
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger, readLog } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
-import type { SignInHistory, SignInRecordInput } from "../sign-in-history.js";
+import { SignInHistory, type SignInRecordInput } from "../sign-in-history.js";
+import { SignInPolicy, type Actor } from "../sign-in-policy.js";
+import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "../storage/app-database.js";
 import { Store, type UserPrefs } from "../store.js";
 import { totpAt, totpCounter } from "../totp.js";
 import { findUserById, type Role, type UserRecord } from "../users.js";
@@ -32,6 +34,9 @@ interface Harness {
   sweeps: string[];
   beforeNextUpdate(run: () => Promise<void>): void;
   audit?: AuditCapture;
+  database?: AppDatabase;
+  history?: SignInHistory;
+  policy?: SignInPolicy;
   close(): Promise<void>;
 }
 
@@ -39,14 +44,40 @@ interface AuditCapture {
   records: SignInRecordInput[];
 }
 
+interface RealDatabase {
+  now(): number;
+  wrap?(database: AppDatabase): AppDatabase;
+}
+
+interface MountOptions {
+  vary?: string;
+  audit?: AuditCapture;
+  database?: boolean | RealDatabase;
+}
+
 /** The routes take everything they need from the context, so the app here is a real
  *  express instance with the same state the server passes in -- only the store is
  *  redirected to a throwaway directory. A `state` replaces the file it loads. */
-const mount = async (state?: unknown, options: { vary?: string; audit?: AuditCapture } = {}): Promise<Harness> => {
+const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-auth-"));
   if (state) await writeFile(path.join(dir, "state.json"), JSON.stringify(state));
   const store = new Store(dir, dir);
   await store.load();
+  const rawDatabase = options.database ? await openAppDatabase({ dataDir: dir }) : undefined;
+  const database = rawDatabase && typeof options.database === "object" && options.database.wrap
+    ? options.database.wrap(rawDatabase)
+    : rawDatabase;
+  const signInNow = typeof options.database === "object" ? options.database.now : Date.now;
+  const history = database
+    ? new SignInHistory({ now: signInNow })
+    : undefined;
+  const policy = database
+    ? new SignInPolicy({ now: signInNow })
+    : undefined;
+  if (database && history && policy) {
+    history.attachDatabase(database);
+    policy.attachDatabase(database);
+  }
   let beforeUpdate: (() => Promise<void>) | undefined;
   const update = store.update.bind(store);
   store.update = async (mutator) => {
@@ -70,6 +101,8 @@ const mount = async (state?: unknown, options: { vary?: string; audit?: AuditCap
   };
   const ctx: RouteContext = {
     store,
+    ...(history ? { signInHistory: history } : {}),
+    ...(policy ? { signInPolicy: policy } : {}),
     ...(options.audit ? {
       signInHistory: {
         record: async (input: SignInRecordInput) => {
@@ -112,10 +145,14 @@ const mount = async (state?: unknown, options: { vary?: string; audit?: AuditCap
     stopped,
     stoppedUsers, sweeps, forgottenUsers,
     audit: options.audit,
+    database,
+    history,
+    policy,
     beforeNextUpdate: (run) => { beforeUpdate = run; },
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rawDatabase?.close();
       await rm(dir, { recursive: true, force: true });
     },
   };
@@ -1750,4 +1787,413 @@ test("a throttled sign-in on both routes logs the wait but no name or address", 
     assert.match(line, /"outcome":"throttled"/);
     assert.doesNotMatch(line, /owner|10\.93\.0\.1|"username"|"from"/);
   }
+});
+
+const realAuthHarness = async (
+  t: TestContext,
+  options: { state?: unknown; now?: { value: number }; wrap?(database: AppDatabase): AppDatabase } = {},
+): Promise<Harness> => {
+  const now = options.now ?? { value: Date.parse("2026-11-30T12:00:00.000Z") };
+  const harness = await mount(options.state, {
+    database: {
+      now: () => now.value,
+      ...(options.wrap ? { wrap: options.wrap } : {}),
+    },
+  });
+  t.after(harness.close);
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG));
+  await harness.policy!.exclusive(async () => undefined);
+  return harness;
+};
+
+const tableCount = async (database: AppDatabase, table: string, where = "", params: Parameters<AppDatabase["get"]>[1] = []) =>
+  (await database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} ${where}`, params))?.count ?? 0;
+
+const advancePastSignInThrottle = (t: { mock: { timers: { tick(milliseconds: number): void } } }) => {
+  t.mock.timers.tick(16 * 60_000);
+};
+
+test("twenty wrong passwords ban their source before a correct login", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, { password: "right-password" });
+  const source = "203.0.113.5";
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    advancePastSignInThrottle(t);
+    const response = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: `missing-${attempt}`, password: "wrong-password" },
+      ip: source,
+    });
+    assert.equal(response.status, 401, `attempt ${attempt + 1}`);
+  }
+
+  const banned = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: source,
+  });
+  assert.equal(banned.status, 429);
+  const body = await banned.json() as { messageKey: string; retryAfterSeconds: number; vars: { seconds: number } };
+  assert.equal(body.messageKey, "err.signInBanned");
+  assert.equal(body.retryAfterSeconds, 86_400);
+  assert.equal(body.vars.seconds, body.retryAfterSeconds);
+  assert.equal(banned.headers.get("retry-after"), String(body.retryAfterSeconds));
+  assert.equal(banned.headers.get("set-cookie"), null);
+
+  const elsewhere = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "203.0.113.6",
+  });
+  assert.equal(elsewhere.status, 200);
+});
+
+test("a permanent manual ban has no Retry-After", async (t) => {
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, { password: "right-password" });
+  await harness.policy!.addBan({
+    range: "203.0.113.7/32",
+    duration: "permanent",
+    reason: "manual",
+    actor: { id: "admin", address: { resolved: true, address: "198.51.100.1" } },
+  });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "203.0.113.7",
+  });
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), null);
+  assert.deepEqual(await response.json(), {
+    error: "Sign-in from this address is blocked.",
+    messageKey: "err.signInBannedPermanent",
+    permanent: true,
+  });
+});
+
+test("account and unknown-name locks answer exactly like a wrong password", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
+  const harness = await realAuthHarness(t);
+  const owner = await seedUser(harness.store, { password: "right-password" });
+  const ownerSources = ["198.51.100.10", "198.51.100.11", "198.51.100.12"];
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    advancePastSignInThrottle(t);
+    const response = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "wrong-password" },
+      ip: ownerSources[Math.floor(attempt / 10)]!,
+    });
+    assert.equal(response.status, 401);
+  }
+
+  const locked = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "198.51.100.13",
+  });
+  assert.equal(locked.status, 401);
+  assert.equal(await keyOf(locked.clone()), "err.badCredentials");
+  assert.equal(locked.headers.get("set-cookie"), null);
+  const lockedBody = await locked.json();
+  assert.deepEqual(lockedBody, { error: "Wrong username or password.", messageKey: "err.badCredentials" });
+
+  const before = await tableCount(harness.database!, "sign_in_lock_failures", "WHERE lock_key = ?", [`account:${owner.id}`]);
+  const again = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "198.51.100.14",
+  });
+  assert.equal(again.status, 401);
+  assert.deepEqual(await again.json(), lockedBody);
+  assert.equal(
+    await tableCount(harness.database!, "sign_in_lock_failures", "WHERE lock_key = ?", [`account:${owner.id}`]),
+    before,
+  );
+
+  const unknownSources = ["203.0.113.110", "203.0.113.111", "203.0.113.112"];
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    advancePastSignInThrottle(t);
+    const response = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "missing", password: "right-password" },
+      ip: unknownSources[Math.floor(attempt / 10)]!,
+    });
+    assert.equal(response.status, 401);
+  }
+  assert.equal(await tableCount(harness.database!, "sign_in_locks", "WHERE lock_key LIKE 'name:%'"), 1);
+  const unknown = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "missing", password: "right-password" },
+    ip: "203.0.113.113",
+  });
+  assert.equal(unknown.status, 401);
+  assert.deepEqual(await unknown.json(), lockedBody);
+});
+
+test("a locked account is slowed by the in-memory throttle exactly like a wrong password", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
+  const harness = await realAuthHarness(t);
+  const owner = await seedUser(harness.store, { password: "right-password" });
+  await seedUser(harness.store, { username: "other", password: "other-password" });
+  await harness.database!.run(
+    "INSERT INTO sign_in_locks (lock_key, started_at, until) VALUES (?, ?, ?)",
+    [`account:${owner.id}`, Date.now(), Date.now() + 15 * 60_000],
+  );
+  const statuses = async (username: string, password: string, ip: string) => {
+    const seen: number[] = [];
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      const response = await api(harness.base, "/api/auth/login", { method: "POST", body: { username, password }, ip });
+      seen.push(response.status);
+      await response.body?.cancel();
+    }
+    return seen;
+  };
+  const locked = await statuses("owner", "right-password", "198.51.100.40");
+  const wrong = await statuses("other", "wrong-password", "198.51.100.41");
+  assert.deepEqual(locked, wrong);
+  assert.ok(locked.includes(429), "the throttle answers at some point");
+});
+
+test("a wrong password writes one attempt and one source failure in one batch", async (t) => {
+  const batches: Statement[][] = [];
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => {
+            batches.push(statements);
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  await seedUser(harness.store, { password: "right-password" });
+  batches.length = 0;
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "wrong-password" },
+    ip: "203.0.113.8",
+  });
+  assert.equal(response.status, 401);
+  const failureBatches = batches.filter((statements) =>
+    statements.some((statement) => statement.sql.includes("INTO sign_in_attempts") && statement.params?.[2] === "password_failed"));
+  assert.equal(failureBatches.length, 1);
+  assert.equal(failureBatches[0]!.filter((statement) => statement.sql.includes("INTO sign_in_attempts")).length, 1);
+  assert.equal(failureBatches[0]!.filter((statement) => statement.sql.includes("INTO sign_in_source_failures")).length, 1);
+  assert.equal(await tableCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'password_failed' AND source = ?", ["203.0.113.8"]), 1);
+  assert.equal(await tableCount(harness.database!, "sign_in_source_failures", "WHERE source = ?", ["203.0.113.8"]), 1);
+});
+
+test("a ban refusal adds no policy counters and increments hourly throttled", async (t) => {
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, { password: "right-password" });
+  await harness.policy!.addBan({
+    range: "203.0.113.9/32",
+    duration: "hour",
+    reason: "manual",
+    actor: { id: "admin", address: { resolved: true, address: "198.51.100.2" } },
+  });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "203.0.113.9",
+  });
+  assert.equal(response.status, 429);
+  assert.equal(await tableCount(harness.database!, "sign_in_source_failures"), 0);
+  assert.equal(await tableCount(harness.database!, "sign_in_lock_failures"), 0);
+  assert.equal(await tableCount(harness.database!, "sign_in_hourly", "WHERE outcome = 'throttled'"), 1);
+});
+
+test("a failed strict success write answers 503 without a cookie", async (t) => {
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => {
+            if (statements.some((statement) =>
+              statement.sql.includes("INTO sign_in_attempts") && statement.params?.[2] === "success")) {
+              return Promise.reject(new StorageError("sql", "injected success failure"));
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  await seedUser(harness.store, { password: "right-password" });
+  const response = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password" },
+    ip: "203.0.113.10",
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), {
+    error: "Sign-in is temporarily unavailable. Try again later.",
+    messageKey: "err.signInUnavailable",
+  });
+  assert.equal(response.headers.get("set-cookie"), null);
+});
+
+test("concurrent successful logins wait for the twentieth failure's ban decision", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
+  let blockFailures = false;
+  let reachedResolve!: () => void;
+  const reached = new Promise<void>((resolve) => { reachedResolve = resolve; });
+  let releaseResolve!: () => void;
+  const released = new Promise<void>((resolve) => { releaseResolve = resolve; });
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return async (statements: Statement[]) => {
+            if (blockFailures && statements.some((statement) => statement.sql.includes("INTO sign_in_source_failures"))) {
+              blockFailures = false;
+              reachedResolve();
+              await released;
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  await seedUser(harness.store, { id: "usr_00000001", username: "owner", password: "right-password" });
+  await seedUser(harness.store, { id: "usr_00000002", username: "other", password: "other-password", secret: "other-secret" });
+  const source = "203.0.113.11";
+  for (let attempt = 0; attempt < 19; attempt += 1) {
+    advancePastSignInThrottle(t);
+    const response = await api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: `missing-${attempt}`, password: "wrong" },
+      ip: source,
+    });
+    assert.equal(response.status, 401);
+  }
+  advancePastSignInThrottle(t);
+  blockFailures = true;
+  const lastFailure = api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "missing-last", password: "wrong" },
+    ip: source,
+  });
+  await reached;
+  const correct = [
+    api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "owner", password: "right-password" },
+      ip: source,
+    }),
+    api(harness.base, "/api/auth/login", {
+      method: "POST",
+      body: { username: "other", password: "other-password" },
+      ip: source,
+    }),
+  ];
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  releaseResolve();
+  assert.equal((await lastFailure).status, 401);
+  const answers = await Promise.all(correct);
+  assert.deepEqual(answers.map((response) => response.status), [429, 429]);
+  assert.ok(answers.every((response) => response.headers.get("set-cookie") === null));
+});
+
+test("a wrong code records one factor failure and an expired challenge records none", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00.000Z") });
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t);
+  const owner = await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+  const source = "203.0.113.50";
+  const challenge = await startCodeSignIn(harness, "right-password", source);
+  const wrong = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code: wrongCodeFor(secret, -1) },
+    ip: source,
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(await keyOf(wrong), "err.badCode");
+  assert.equal(await tableCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'factor_failed'"), 1);
+  assert.equal(
+    await tableCount(harness.database!, "sign_in_lock_failures", "WHERE lock_key = ?", [`account:${owner.id}`]),
+    1,
+  );
+
+  const expiredChallenge = await startCodeSignIn(harness, "right-password", source);
+  const attempts = await tableCount(harness.database!, "sign_in_attempts");
+  const failures = await tableCount(harness.database!, "sign_in_lock_failures");
+  t.mock.timers.tick(6 * 60_000);
+  const expired = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge: expiredChallenge, code: nextCode(secret, -1) },
+    ip: source,
+  });
+  assert.equal(expired.status, 401);
+  assert.equal(await keyOf(expired), "err.challengeExpired");
+  assert.equal(await tableCount(harness.database!, "sign_in_attempts"), attempts);
+  assert.equal(await tableCount(harness.database!, "sign_in_lock_failures"), failures);
+});
+
+test("a locked account rejects the right code without consuming its challenge", async (t) => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t);
+  const owner = await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+  const challenge = await startCodeSignIn(harness, "right-password", "203.0.113.51");
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    await harness.policy!.recordFailure({
+      address: { resolved: true, address: `198.51.100.${20 + Math.floor(attempt / 10)}` },
+      key: { kind: "account", id: owner.id },
+    });
+  }
+  assert.equal(await harness.policy!.isLocked({ kind: "account", id: owner.id }), true);
+  const code = nextCode(secret, -1);
+  const locked = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code },
+    ip: "203.0.113.52",
+  });
+  assert.equal(locked.status, 401);
+  assert.equal(await keyOf(locked), "err.badCode");
+  assert.equal(locked.headers.get("set-cookie"), null);
+
+  await harness.policy!.unlock(owner.id, "admin");
+  const delivered = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code },
+    ip: "203.0.113.52",
+  });
+  assert.equal(delivered.status, 200);
+  assert.ok(delivered.headers.get("set-cookie"));
+});
+
+test("login/code refuses a banned source before reading a challenge", async (t) => {
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, { password: "right-password" });
+  await harness.policy!.addBan({
+    range: "203.0.113.53/32",
+    duration: "hour",
+    reason: "manual",
+    actor: { id: "admin", address: { resolved: true, address: "198.51.100.30" } },
+  });
+  const response = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge: "not-a-challenge", code: "000000" },
+    ip: "203.0.113.53",
+  });
+  assert.equal(response.status, 429);
+  assert.equal(await keyOf(response), "err.signInBanned");
+  assert.equal(response.headers.get("set-cookie"), null);
 });

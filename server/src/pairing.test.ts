@@ -201,6 +201,33 @@ test("the first approved poll issues one remembered session and replays it uncha
   }
 });
 
+test("approvedUser is read-only and reports only an approved or delivered live account", () => {
+  let now = BASE;
+  const registry = new PairingRegistry({ now: () => now });
+  const owner = user();
+  const phone = at(owner, "phone", now + 60_000);
+  const started = registry.start("TV");
+  assert.equal(registry.approvedUser("short"), undefined);
+  assert.equal(registry.approvedUser(started.pollToken), undefined);
+
+  const inspected = registry.inspect(started.code, phone, [owner]);
+  registry.approve(started.code, inspected.nonce, phone, [owner]);
+  assert.equal(registry.approvedUser(started.pollToken), owner.id);
+
+  const first = registry.poll(started.pollToken, [owner], language);
+  assert.equal(first.status, "approved");
+  if (first.status === "approved") assert.equal(first.firstDelivery, true);
+  assert.equal(registry.approvedUser(started.pollToken), owner.id);
+
+  now += PAIRING_INTERVAL_MS;
+  const replay = registry.poll(started.pollToken, [owner], language);
+  assert.equal(replay.status, "approved");
+  if (replay.status === "approved") assert.equal(replay.firstDelivery, false);
+
+  now += PAIRING_TTL_MS;
+  assert.equal(registry.approvedUser(started.pollToken), undefined);
+});
+
 test("invalidating the approver before first issuance cancels instead of signing", () => {
   for (const change of ["secret", "disabled", "deleted", "mustChange", "expired", "revoked"] as const) {
     let now = BASE;

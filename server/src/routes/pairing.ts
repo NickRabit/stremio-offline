@@ -6,7 +6,10 @@ import { log } from "../logger.js";
 import { PairingError, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { assertUnrestricted } from "../restricted.js";
-import type { RouteContext } from "./context.js";
+import { signInGuard } from "../sign-in-guard.js";
+import { SignInPolicyError } from "../sign-in-policy.js";
+import { sendSignInUnavailable, sendSourceBan } from "./auth.js";
+import { asyncRoute, type RouteContext } from "./context.js";
 
 /** A phone-reachable address the operator configured for this instance, or nothing. A loopback
  *  host is refused: a QR pointing at it opens the phone itself. */
@@ -38,6 +41,7 @@ export function registerPairingRoutes(
   registry = new PairingRegistry(),
   publicUrl = parsePublicUrl(process.env.PUBLIC_URL),
 ): void {
+  const guard = signInGuard(ctx);
   const privateResponse: express.RequestHandler = (req, res, next) => {
     res.setHeader("cache-control", "private, no-store");
     res.setHeader("pragma", "no-cache");
@@ -70,12 +74,23 @@ export function registerPairingRoutes(
     return { session, user };
   };
 
-  app.post("/api/auth/pair/start", privateResponse, startLimit, (req, res) => {
+  app.post("/api/auth/pair/start", privateResponse, startLimit, asyncRoute(async (req, res) => {
     assertUnrestricted();
+    const client = clientAddress(req);
+    try {
+      const verdict = await guard.sourceBan(client);
+      if (verdict.banned) {
+        await guard.refusal({ outcome: "throttled", address: client, userAgent: req.get("user-agent") });
+        return sendSourceBan(res, verdict);
+      }
+    } catch (error) {
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      throw error;
+    }
     if (ctx.needsSetup()) throw new AppError("No account has been created yet.", "err.noAccount", 409);
     const started = registry.start(req.body?.deviceLabel);
     res.status(201).json(publicUrl ? { ...started, publicUrl } : started);
-  });
+  }));
 
   /** Stores the revocation first and forgets the record only once that write landed. */
   const cancel = async (pollToken: unknown) => {
@@ -104,44 +119,80 @@ export function registerPairingRoutes(
   app.post("/api/auth/pair/poll", privateResponse, pollLimit, async (req, res, next) => {
     try {
       assertUnrestricted();
-      // A browser that asks for this signs in only while it is still signed out: a password
-      // sign-in in another tab must not be replaced by a phone approval that arrives later.
-      const session = req.body?.signedOut === true ? ctx.currentSession(req) : undefined;
-      if (session && !registry.issuedTo(req.body?.pollToken, session.sid)) {
-        await cancel(req.body?.pollToken);
-        throw new AppError("This browser is already signed in.", "err.pairAlreadySignedIn", 409);
-      }
-      const result = registry.poll(req.body?.pollToken, ctx.store.users(), (id) => ctx.store.prefs(id).uiLanguage);
-      if (result.status === "pending") return res.json({ status: "pending" });
-      res.setHeader("set-cookie", sessionCookie(
-        result.token,
-        true,
-        ctx.isSecure(req),
-        result.maxAgeSeconds,
-      ));
-      if (result.firstDelivery) {
-        const client = clientAddress(req);
-        const event = await (ctx.signInHistory?.record({
-          outcome: "success",
-          address: client,
-          userId: result.userId,
-          userAgent: req.get("user-agent"),
-        }) ?? Promise.resolve(undefined));
-        log("INFO", "Sign-in", auditLogContext(event, {
-          username: result.username,
+      const client = clientAddress(req);
+      const userAgent = req.get("user-agent");
+      type Decision =
+        | { kind: "banned"; verdict: Extract<Awaited<ReturnType<typeof guard.sourceBan>>, { banned: true }> }
+        | { kind: "pending" }
+        | { kind: "approved"; cookie: string; event?: string; result: Extract<ReturnType<typeof registry.poll>, { status: "approved" }> }
+        | { kind: "unavailable" };
+      const decision = await guard.run(async (gate): Promise<Decision> => {
+        const verdict = await gate.sourceBan(client);
+        if (verdict.banned) {
+          await guard.refusal({ outcome: "throttled", address: client, userAgent });
+          return { kind: "banned", verdict };
+        }
+        const approvedUser = registry.approvedUser(req.body?.pollToken);
+        // Held as pending while the account is locked, without touching the record, so the
+        // first poll after the lock still delivers once. Not recorded: a device polls every few
+        // seconds and a write per poll would be noise on the disk, not a sign-in attempt.
+        if (approvedUser && await gate.isLocked({ kind: "account", id: approvedUser })) {
+          return { kind: "pending" };
+        }
+        // A browser that asks for this signs in only while it is still signed out: a password
+        // sign-in in another tab must not be replaced by a phone approval that arrives later.
+        const session = req.body?.signedOut === true ? ctx.currentSession(req) : undefined;
+        if (session && !registry.issuedTo(req.body?.pollToken, session.sid)) {
+          await cancel(req.body?.pollToken);
+          throw new AppError("This browser is already signed in.", "err.pairAlreadySignedIn", 409);
+        }
+        const result = registry.poll(req.body?.pollToken, ctx.store.users(), (id) => ctx.store.prefs(id).uiLanguage);
+        if (result.status === "pending") return { kind: "pending" };
+        let event: string | undefined;
+        if (result.firstDelivery) {
+          try {
+            event = await gate.record({
+              outcome: "success",
+              address: client,
+              userId: result.userId,
+              userAgent,
+            });
+          } catch (error) {
+            if (error instanceof SignInPolicyError) {
+              await cancel(req.body?.pollToken);
+              return { kind: "unavailable" };
+            }
+            throw error;
+          }
+        }
+        return {
+          kind: "approved",
+          cookie: sessionCookie(result.token, true, ctx.isSecure(req)),
+          event,
+          result,
+        };
+      });
+      if (decision.kind === "banned") return sendSourceBan(res, decision.verdict);
+      if (decision.kind === "pending") return res.json({ status: "pending" });
+      if (decision.kind === "unavailable") return sendSignInUnavailable(res);
+      res.setHeader("set-cookie", decision.cookie);
+      if (decision.result.firstDelivery) {
+        log("INFO", "Sign-in", auditLogContext(decision.event, {
+          username: decision.result.username,
           from: clientAddressLabel(client),
         }));
       }
       return res.json({
         status: "approved",
-        username: result.username,
-        role: result.role,
-        language: result.language,
+        username: decision.result.username,
+        role: decision.result.role,
+        language: decision.result.language,
       });
     } catch (error) {
       if (error instanceof PairingError && error.retryAfterMs) {
         res.setHeader("retry-after", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
       }
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
       next(error);
     }
   });
@@ -160,10 +211,27 @@ export function registerPairingRoutes(
     res.json(registry.inspect(req.body?.code, session, ctx.store.users()));
   });
 
-  app.post("/api/auth/pair/approve", privateResponse, browserIntent, approvalLimit, (req, res) => {
-    const { session } = authority(req);
-    registry.approve(req.body?.code, req.body?.nonce, session, ctx.store.users());
-    res.status(204).end();
+  app.post("/api/auth/pair/approve", privateResponse, browserIntent, approvalLimit, async (req, res, next) => {
+    try {
+      const { session, user } = authority(req);
+      const locked = await guard.run(async (gate) => {
+        if (await gate.isLocked({ kind: "account", id: user.id })) {
+          await guard.refusal({
+            outcome: "throttled",
+            address: clientAddress(req),
+            userAgent: req.get("user-agent"),
+          });
+          return true;
+        }
+        registry.approve(req.body?.code, req.body?.nonce, session, ctx.store.users());
+        return false;
+      });
+      if (locked) throw new AppError("This account may not do that.", "err.notAllowed", 403);
+      res.status(204).end();
+    } catch (error) {
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      next(error);
+    }
   });
 
   app.post("/api/auth/pair/deny", privateResponse, browserIntent, approvalLimit, (req, res) => {

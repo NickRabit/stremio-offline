@@ -79,6 +79,7 @@ export interface PolicyView {
     address: ClientAddress;
     key: LockKey;
   }, extra?: (crossings: Crossing[]) => Statement[]): Promise<Crossing[]>;
+  commit(statements: Statement[]): Promise<void>;
 }
 
 interface BanRow {
@@ -467,6 +468,7 @@ export class SignInPolicy {
       sourceBan: (address) => this.sourceBanWith(database, address),
       isLocked: (key) => this.isLockedWith(database, key),
       recordFailure: (input, extra) => this.recordFailureWith(database, input, extra),
+      commit: async (statements) => { await database.batch(statements); },
     };
   }
 
@@ -475,6 +477,7 @@ export class SignInPolicy {
       sourceBan: async () => ({ banned: false }),
       isLocked: async () => false,
       recordFailure: async () => [],
+      commit: async () => undefined,
     };
   }
 

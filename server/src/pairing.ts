@@ -258,6 +258,18 @@ export class PairingRegistry {
     };
   }
 
+  approvedUser(pollToken: unknown): string | undefined {
+    if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) return undefined;
+    const record = this.byPoll.get(digest(pollToken));
+    if (
+      !record
+      || !sameDigest(record.pollDigest, digest(pollToken))
+      || this.now() >= record.expiresAt
+      || (record.state !== "approved" && record.state !== "delivered")
+    ) return undefined;
+    return record.approval?.userId;
+  }
+
   /** Ends a request its own browser gave up on. The record stops answering at once but is kept
    *  until `forget` -- after the caller has stored the revocation of a session it already issued
    *  -- so a failed write can be retried with the same token instead of finding nothing. */

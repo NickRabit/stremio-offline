@@ -12,7 +12,8 @@ import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import type { SecurityEvent } from "../notifications/security-events.js";
 import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
-import type { SignInRecordInput } from "../sign-in-history.js";
+import { signInGuard } from "../sign-in-guard.js";
+import { SignInPolicyError, type BanVerdict, type LockKey } from "../sign-in-policy.js";
 import type { State } from "../store.js";
 import {
   hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, secretTag, SignInChallenges, verifyTotp,
@@ -61,6 +62,30 @@ const sendTooManyAttempts = (res: express.Response, retryAfterMs: number) => {
   });
 };
 
+export const sendSourceBan = (res: express.Response, verdict: Extract<BanVerdict, { banned: true }>) => {
+  log("WARN", "Sign-in refused by a source ban", { permanent: verdict.permanent });
+  if (verdict.permanent) {
+    return res.status(429).json({
+      error: "Sign-in from this address is blocked.",
+      messageKey: "err.signInBannedPermanent",
+      permanent: true,
+    });
+  }
+  const seconds = verdict.retryAfterSeconds;
+  return res.status(429).setHeader("retry-after", String(seconds)).json({
+    error: `Sign-in from this address is blocked. Try again in ${seconds} s.`,
+    messageKey: "err.signInBanned",
+    vars: { seconds },
+    retryAfterSeconds: seconds,
+  });
+};
+
+export const sendSignInUnavailable = (res: express.Response) =>
+  res.status(503).json({
+    error: "Sign-in is temporarily unavailable. Try again later.",
+    messageKey: "err.signInUnavailable",
+  });
+
 const auditLogContext = (
   event: string | undefined,
   fallback: Record<string, unknown>,
@@ -105,6 +130,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     return `sign-in:${address}:${digest}`;
   };
   const signedInAccountKey = (userId: string) => `account:${userId}`;
+  const guard = signInGuard(ctx);
   const reserveAccount = (userId: string): LoginReservation => {
     const attempt = accountFailures.reserve([signedInAccountKey(userId)]);
     if (!attempt.admitted) throw tooManyAttempts(attempt.retryAfterMs);
@@ -152,9 +178,6 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   const failedTwoFactorCode = (user: UserRecord) => {
     log("WARN", "Failed two-factor code", { username: user.username });
   };
-  const recordSignIn = (input: SignInRecordInput): Promise<string | undefined> =>
-    ctx.signInHistory?.record(input) ?? Promise.resolve(undefined);
-
   registerDesktopRecoveryKeyRoutes(app, ctx, async (userId, verify) => {
     const attempt = reserveAccount(userId);
     try {
@@ -256,12 +279,27 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const clientKey = clientAddressKey(client);
     const accountKey = signInAccountKey(username, clientKey);
     const stored = findUser(ctx.store.users(), username);
+    const lockKey: LockKey = stored
+      ? { kind: "account", id: stored.id }
+      : { kind: "name", name: username };
     const attempt = logins.reserve([accountKey, sourceKey(clientKey)]);
     if (!attempt.admitted) {
-      await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      await guard.refusal({ outcome: "throttled", address: client, userAgent });
       // The name and address stay out of the log: a refusal stores no history row to point at.
       log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(attempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, attempt.retryAfterMs);
+    }
+    try {
+      const precheck = await guard.sourceBan(client);
+      if (precheck.banned) {
+        logins.release(attempt);
+        await guard.refusal({ outcome: "throttled", address: client, userAgent });
+        return sendSourceBan(res, precheck);
+      }
+    } catch (error) {
+      logins.release(attempt);
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      throw error;
     }
     // A disabled account is answered exactly like one that is not there at all: the
     // reason is not something a guess may learn.
@@ -278,64 +316,105 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // The name needs no second check: `findUser` matches it the way creation and rename keep
     // names unique, so any case of it is the same account.
     const signIn = passwordMatches ? account : undefined;
-    if (!signIn) {
-      const event = await recordSignIn({
-        outcome: "password_failed",
-        address: client,
-        typedName: username,
-        ...(account ? { userId: account.id } : {}),
-        userAgent,
+    type Decision =
+      | { kind: "banned"; verdict: Extract<BanVerdict, { banned: true }> }
+      | { kind: "wrong"; event?: string; locked: boolean }
+      | { kind: "challenge"; challenge: string; event?: string; user: UserRecord }
+      | { kind: "success"; cookie: string; event?: string; user: UserRecord };
+    let decision: Decision;
+    try {
+      decision = await guard.run(async (gate) => {
+        const verdict = await gate.sourceBan(client);
+        if (verdict.banned) {
+          await guard.refusal({ outcome: "throttled", address: client, userAgent });
+          return { kind: "banned", verdict };
+        }
+        if (await gate.isLocked(lockKey)) {
+          await guard.refusal({ outcome: "throttled", address: client, userAgent });
+          return { kind: "wrong", locked: true };
+        }
+        if (!signIn) {
+          const event = await gate.failure({
+            outcome: "password_failed",
+            address: client,
+            typedName: username,
+            ...(account ? { userId: account.id } : {}),
+            userAgent,
+          }, lockKey);
+          return { kind: "wrong", event, locked: false };
+        }
+        if (signIn.twoFactor) {
+          const event = await gate.record({
+            outcome: "factor_required",
+            address: client,
+            typedName: username,
+            userId: signIn.id,
+            userAgent,
+          });
+          return {
+            kind: "challenge",
+            challenge: challenges.issue(signIn.id, remember, signIn.secret),
+            event,
+            user: signIn,
+          };
+        }
+        await ctx.store.update((state) => withUser(state, signIn.id, (user) => ({
+          ...user,
+          lastSeenAt: new Date().toISOString(),
+        })));
+        const event = await gate.record({
+          outcome: "success",
+          address: client,
+          typedName: username,
+          userId: signIn.id,
+          userAgent,
+        });
+        const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
+        const token = createSession(signIn.secret, signIn.id, expiresAt, undefined, remember);
+        return {
+          kind: "success",
+          cookie: sessionCookie(token, remember, ctx.isSecure(req)),
+          event,
+          user: signIn,
+        };
       });
-      log("WARN", "Failed sign-in", auditLogContext(event, { username, from }));
+    } catch (error) {
+      logins.release(attempt);
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      throw error;
+    }
+    if (decision.kind === "banned") {
+      logins.release(attempt);
+      return sendSourceBan(res, decision.verdict);
+    }
+    if (decision.kind === "wrong") {
+      // A locked name is answered exactly like a wrong password, the in-memory throttle
+      // included: releasing the reservation here would leave a locked account the one name
+      // that is never slowed down, and tell it apart. The log names nobody for a refusal.
+      log("WARN", "Failed sign-in", decision.locked ? {} : auditLogContext(decision.event, { username, from }));
       return res.status(401).json({ error: "Wrong username or password.", messageKey: "err.badCredentials" });
     }
-    if (signIn.twoFactor) {
+    if (decision.kind === "challenge") {
       logins.release(attempt);
-      const challenge = challenges.issue(signIn.id, remember, signIn.secret);
-      const event = await recordSignIn({
-        outcome: "factor_required",
-        address: client,
-        typedName: username,
-        userId: signIn.id,
-        userAgent,
-      });
-      log("INFO", "Sign-in password accepted, code required", auditLogContext(event, { username: signIn.username }));
+      log("INFO", "Sign-in password accepted, code required", auditLogContext(decision.event, { username: decision.user.username }));
       return res.status(401).json({
         error: "Enter the code from your authenticator app.",
         messageKey: "err.secondFactorRequired",
-        challenge,
+        challenge: decision.challenge,
       });
     }
-    const lifetimeMs = remember ? sessionLifetimeMs(signIn) : 24 * 60 * 60 * 1000;
-    const expiresAt = Date.now() + lifetimeMs;
-    res.setHeader("set-cookie", sessionCookie(
-      createSession(signIn.secret, signIn.id, expiresAt, undefined, remember),
-      remember,
-      ctx.isSecure(req),
-      remember ? Math.floor(lifetimeMs / 1000) : undefined,
-    ));
-    // The column answers "who still uses this account" for an administrator, so it records
-    // the sign-in and not every request: writing the state file on each call would be a real
-    // cost for a value nobody reads that way.
-    await ctx.store.update((state) => withUser(state, signIn.id, (user) => ({ ...user, lastSeenAt: new Date().toISOString() })));
-    const event = await recordSignIn({
-      outcome: "success",
-      address: client,
-      typedName: username,
-      userId: signIn.id,
-      userAgent,
-    });
     // A success clears this name's history, while the source keeps other names' failures.
     logins.succeed(accountKey);
     logins.release(attempt);
-    profileAttempts.succeed(signIn.id);
-    log("INFO", "Sign-in", auditLogContext(event, { username: signIn.username }, { remember }));
+    profileAttempts.succeed(decision.user.id);
+    res.setHeader("set-cookie", decision.cookie);
+    log("INFO", "Sign-in", auditLogContext(decision.event, { username: decision.user.username }, { remember }));
     res.json({
-      username: signIn.username,
-      role: signIn.role,
-      mustChangePassword: Boolean(signIn.mustChangePassword),
+      username: decision.user.username,
+      role: decision.user.role,
+      mustChangePassword: Boolean(decision.user.mustChangePassword),
       twoFactor: false,
-      twoFactorSetupRequired: twoFactorSetupRequired(signIn, ctx.store.settings()),
+      twoFactorSetupRequired: twoFactorSetupRequired(decision.user, ctx.store.settings()),
     });
   }));
   app.post("/api/auth/login/code", asyncRoute(async (req, res) => {
@@ -346,114 +425,163 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const clientKey = clientAddressKey(client);
     const sourceAttempt = logins.reserve([sourceKey(clientKey)]);
     if (!sourceAttempt.admitted) {
-      await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      await guard.refusal({ outcome: "throttled", address: client, userAgent });
       // The name and address stay out of the log: a refusal stores no history row to point at.
       log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, sourceAttempt.retryAfterMs);
     }
+    try {
+      const precheck = await guard.sourceBan(client);
+      if (precheck.banned) {
+        logins.release(sourceAttempt);
+        await guard.refusal({ outcome: "throttled", address: client, userAgent });
+        return sendSourceBan(res, precheck);
+      }
+    } catch (error) {
+      logins.release(sourceAttempt);
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      throw error;
+    }
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
     if (!claims) {
       if (claims === null) logins.release(sourceAttempt);
-      await recordSignIn({ outcome: "challenge_expired", address: client, userAgent });
+      await guard.refusal({ outcome: "challenge_expired", address: client, userAgent });
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     const account = findUserById(ctx.store.users(), claims.userId);
     if (!account || account.disabled || !account.twoFactor || secretTag(account.secret) !== claims.secretTag) {
       logins.release(sourceAttempt);
-      await recordSignIn({ outcome: "challenge_expired", address: client, userAgent });
+      await guard.refusal({ outcome: "challenge_expired", address: client, userAgent });
       return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     const accountAttempt = logins.reserve([signInAccountKey(account.username, clientKey)]);
     if (!accountAttempt.admitted) {
       logins.release(sourceAttempt);
-      await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      await guard.refusal({ outcome: "throttled", address: client, userAgent });
       // The name and address stay out of the log: a refusal stores no history row to point at.
       log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(accountAttempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, accountAttempt.retryAfterMs);
     }
     const matched = matchFactor(account.twoFactor, body);
-    if (!matched) {
-      const spent = challenges.fail(claims.id);
-      const event = await recordSignIn({
-        outcome: "factor_failed",
-        address: client,
-        userId: account.id,
-        userAgent,
+    const lockKey: LockKey = { kind: "account", id: account.id };
+    type Decision =
+      | { kind: "banned"; verdict: Extract<BanVerdict, { banned: true }> }
+      | { kind: "wrong"; event?: string; spent?: boolean; locked?: boolean }
+      | { kind: "expired" }
+      | { kind: "success"; cookie: string; event?: string; user: UserRecord };
+    let decision: Decision;
+    try {
+      decision = await guard.run(async (gate) => {
+        const verdict = await gate.sourceBan(client);
+        if (verdict.banned) {
+          await guard.refusal({ outcome: "throttled", address: client, userAgent });
+          return { kind: "banned", verdict };
+        }
+        if (await gate.isLocked(lockKey)) {
+          await guard.refusal({ outcome: "throttled", address: client, userAgent });
+          return { kind: "wrong", locked: true };
+        }
+        if (!matched) {
+          const spent = challenges.fail(claims.id);
+          const event = await gate.failure({
+            outcome: "factor_failed",
+            address: client,
+            userId: account.id,
+            userAgent,
+          }, lockKey);
+          return { kind: "wrong", event, spent };
+        }
+        let signedIn!: UserRecord;
+        try {
+          await update(
+            matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
+            () => ctx.store.update((state) => {
+              if (!challenges.take(claims.id)) {
+                throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+              }
+              const live = findUserById(state.users ?? [], claims.userId);
+              if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
+                throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
+              }
+              const factor = spendFactor(live.twoFactor, matched, body, Date.now(), 401);
+              signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
+              withUser(state, live.id, () => signedIn);
+            }),
+          );
+        } catch (error) {
+          if (messageKeyOf(error) === "err.badCode") {
+            const event = await gate.failure({
+              outcome: "factor_failed",
+              address: client,
+              userId: account.id,
+              userAgent,
+            }, lockKey);
+            return { kind: "wrong", event };
+          }
+          if (messageKeyOf(error) === "err.challengeExpired") {
+            await guard.refusal({ outcome: "challenge_expired", address: client, userAgent });
+            return { kind: "expired" };
+          }
+          throw error;
+        }
+        const event = await gate.record({
+          outcome: "success",
+          address: client,
+          userId: signedIn.id,
+          userAgent,
+        });
+        const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
+        const token = createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember);
+        return {
+          kind: "success",
+          cookie: sessionCookie(token, claims.remember, ctx.isSecure(req)),
+          event,
+          user: signedIn,
+        };
       });
-      log("WARN", "Failed sign-in code", auditLogContext(event, { username: account.username, from }));
-      if (spent) {
-        log("WARN", "Sign-in challenge voided after repeated wrong codes", auditLogContext(event, { username: account.username }));
+    } catch (error) {
+      logins.release(sourceAttempt);
+      logins.release(accountAttempt);
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      throw error;
+    }
+    if (decision.kind === "banned") {
+      logins.release(sourceAttempt);
+      logins.release(accountAttempt);
+      return sendSourceBan(res, decision.verdict);
+    }
+    if (decision.kind === "wrong") {
+      // As on the password route: a lock keeps both reservations, like a wrong code.
+      log("WARN", "Failed sign-in code", decision.locked ? {} : auditLogContext(decision.event, { username: account.username, from }));
+      if (decision.spent) {
+        log("WARN", "Sign-in challenge voided after repeated wrong codes", auditLogContext(decision.event, { username: account.username }));
       }
       return res.status(401).json({ error: "The code is wrong.", messageKey: "err.badCode" });
     }
-
-    let signedIn!: UserRecord;
-    try {
-      await update(
-        matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
-        () => ctx.store.update((state) => {
-        if (!challenges.take(claims.id)) {
-          throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
-        }
-        const live = findUserById(state.users ?? [], claims.userId);
-        if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
-          throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
-        }
-        const factor = spendFactor(live.twoFactor, matched, body, Date.now(), 401);
-        signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
-        withUser(state, live.id, () => signedIn);
-      }));
-    } catch (error) {
-      if (messageKeyOf(error) === "err.badCode") {
-        const event = await recordSignIn({
-          outcome: "factor_failed",
-          address: client,
-          userId: account.id,
-          userAgent,
-        });
-        log("WARN", "Failed sign-in code", auditLogContext(event, { username: account.username, from }));
-      } else if (messageKeyOf(error) === "err.challengeExpired") {
-        logins.release(sourceAttempt);
-        logins.release(accountAttempt);
-        await recordSignIn({ outcome: "challenge_expired", address: client, userAgent });
-      } else {
-        logins.release(sourceAttempt);
-        logins.release(accountAttempt);
-      }
-      throw error;
+    if (decision.kind === "expired") {
+      logins.release(sourceAttempt);
+      logins.release(accountAttempt);
+      return res.status(401).json({ error: "The sign-in took too long. Enter your password again.", messageKey: "err.challengeExpired" });
     }
     logins.succeed(accountAttempt);
     logins.release(sourceAttempt);
-    profileAttempts.succeed(signedIn.id);
-    const lifetimeMs = claims.remember ? sessionLifetimeMs(signedIn) : 24 * 60 * 60 * 1000;
-    const expiresAt = Date.now() + lifetimeMs;
-    res.setHeader("set-cookie", sessionCookie(
-      createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember),
-      claims.remember,
-      ctx.isSecure(req),
-      claims.remember ? Math.floor(lifetimeMs / 1000) : undefined,
-    ));
-    const recoveryCodesLeft = matched.kind === "recovery" ? signedIn.twoFactor?.recovery.length : undefined;
-    const event = await recordSignIn({
-      outcome: "success",
-      address: client,
-      userId: signedIn.id,
-      userAgent,
-    });
+    profileAttempts.succeed(decision.user.id);
+    res.setHeader("set-cookie", decision.cookie);
+    const recoveryCodesLeft = matched?.kind === "recovery" ? decision.user.twoFactor?.recovery.length : undefined;
     log("INFO", "Sign-in", auditLogContext(
-      event,
-      { username: signedIn.username },
-      { remember: claims.remember, secondFactor: matched.kind === "recovery" ? "recovery" : "totp" },
+      decision.event,
+      { username: decision.user.username },
+      { remember: claims.remember, secondFactor: matched?.kind === "recovery" ? "recovery" : "totp" },
     ));
     if (recoveryCodesLeft !== undefined) {
-      log("WARN", "Recovery code used", auditLogContext(event, { username: signedIn.username }, { left: recoveryCodesLeft }));
+      log("WARN", "Recovery code used", auditLogContext(decision.event, { username: decision.user.username }, { left: recoveryCodesLeft }));
     }
     res.json({
-      username: signedIn.username,
-      role: signedIn.role,
-      mustChangePassword: Boolean(signedIn.mustChangePassword),
+      username: decision.user.username,
+      role: decision.user.role,
+      mustChangePassword: Boolean(decision.user.mustChangePassword),
       twoFactor: true,
-      twoFactorSetupRequired: twoFactorSetupRequired(signedIn, ctx.store.settings()),
+      twoFactorSetupRequired: twoFactorSetupRequired(decision.user, ctx.store.settings()),
       ...(recoveryCodesLeft === undefined ? {} : { recoveryCodesLeft }),
     });
   }));
