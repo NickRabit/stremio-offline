@@ -189,10 +189,11 @@ export class SignInChallenges {
     }
   }
 
-  fail(id: string): boolean {
+  /** An inactive challenge has no attempt to spend. Otherwise returns whether this failure exhausted it. */
+  fail(id: string): boolean | undefined {
     this.prune();
     const state = this.states.get(id);
-    if (!state) return false;
+    if (!state) return undefined;
     state.failures += 1;
     if (state.failures < this.maxFailures) return false;
     this.states.delete(id);

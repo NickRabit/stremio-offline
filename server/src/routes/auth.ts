@@ -6,7 +6,7 @@ import {
   rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
-import { clientAddress, clientAddressKey, clientAddressLabel } from "../client-address.js";
+import { clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -131,6 +131,17 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   };
   const signedInAccountKey = (userId: string) => `account:${userId}`;
   const guard = signInGuard(ctx);
+  const checkSourceBan = async (res: express.Response, address: ClientAddress, userAgent?: string) => {
+    try {
+      const verdict = await guard.sourceBan(address);
+      if (!verdict.banned) return;
+      await guard.refusal({ outcome: "throttled", address, userAgent });
+      return sendSourceBan(res, verdict);
+    } catch (error) {
+      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
+      throw error;
+    }
+  };
   const reserveAccount = (userId: string): LoginReservation => {
     const attempt = accountFailures.reserve([signedInAccountKey(userId)]);
     if (!attempt.admitted) throw tooManyAttempts(attempt.retryAfterMs);
@@ -276,6 +287,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const client = clientAddress(req);
     const from = clientAddressLabel(client);
     const userAgent = req.get("user-agent");
+    const refusal = await checkSourceBan(res, client, userAgent);
+    if (refusal) return refusal;
     const clientKey = clientAddressKey(client);
     const accountKey = signInAccountKey(username, clientKey);
     const stored = findUser(ctx.store.users(), username);
@@ -288,18 +301,6 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       // The name and address stay out of the log: a refusal stores no history row to point at.
       log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(attempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, attempt.retryAfterMs);
-    }
-    try {
-      const precheck = await guard.sourceBan(client);
-      if (precheck.banned) {
-        logins.release(attempt);
-        await guard.refusal({ outcome: "throttled", address: client, userAgent });
-        return sendSourceBan(res, precheck);
-      }
-    } catch (error) {
-      logins.release(attempt);
-      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
-      throw error;
     }
     // A disabled account is answered exactly like one that is not there at all: the
     // reason is not something a guess may learn.
@@ -422,6 +423,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const client = clientAddress(req);
     const from = clientAddressLabel(client);
     const userAgent = req.get("user-agent");
+    const refusal = await checkSourceBan(res, client, userAgent);
+    if (refusal) return refusal;
     const clientKey = clientAddressKey(client);
     const sourceAttempt = logins.reserve([sourceKey(clientKey)]);
     if (!sourceAttempt.admitted) {
@@ -429,18 +432,6 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       // The name and address stay out of the log: a refusal stores no history row to point at.
       log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, sourceAttempt.retryAfterMs);
-    }
-    try {
-      const precheck = await guard.sourceBan(client);
-      if (precheck.banned) {
-        logins.release(sourceAttempt);
-        await guard.refusal({ outcome: "throttled", address: client, userAgent });
-        return sendSourceBan(res, precheck);
-      }
-    } catch (error) {
-      logins.release(sourceAttempt);
-      if (error instanceof SignInPolicyError) return sendSignInUnavailable(res);
-      throw error;
     }
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
     if (!claims) {
@@ -477,14 +468,17 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           await guard.refusal({ outcome: "throttled", address: client, userAgent });
           return { kind: "banned", verdict };
         }
-        if (await gate.isLocked(lockKey)) {
-          await guard.refusal({ outcome: "throttled", address: client, userAgent });
-          // Spends the challenge like a wrong code, so a lock cannot be told apart by a
-          // challenge that never runs out; a lock lifted early leaves the remaining tries.
-          return { kind: "wrong", locked: true, spent: challenges.fail(claims.id) };
-        }
-        if (!matched) {
+        const locked = await gate.isLocked(lockKey);
+        if (locked || !matched) {
           const spent = challenges.fail(claims.id);
+          if (spent === undefined) {
+            await guard.refusal({ outcome: "challenge_expired", address: client, userAgent });
+            return { kind: "expired" };
+          }
+          if (locked) {
+            await guard.refusal({ outcome: "throttled", address: client, userAgent });
+            return { kind: "wrong", locked: true, spent };
+          }
           const event = await gate.failure({
             outcome: "factor_failed",
             address: client,

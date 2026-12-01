@@ -2266,3 +2266,68 @@ test("login/code refuses a banned source before reading a challenge", async (t) 
   assert.equal(await keyOf(response), "err.signInBanned");
   assert.equal(response.headers.get("set-cookie"), null);
 });
+
+test("a persistent ban takes precedence over an active sign-in throttle on both routes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00Z") });
+  const harness = await realAuthHarness(t);
+  const ip = "203.0.113.31";
+  const post = (path: string) => api(harness.base, path, {
+    method: "POST", ip, body: { username: "missing", password: "wrong" },
+  });
+  for (let i = 0; i < 6; i++) assert.equal((await post("/api/auth/login")).status, 401);
+  assert.equal(await keyOf(await post("/api/auth/login")), "err.tooManyAttempts");
+  const actor = { id: "admin", address: { resolved: true, address: "198.51.100.30" } } as const;
+  for (const duration of ["hour", "permanent"] as const) {
+    await harness.policy!.addBan({ range: ip, duration, reason: "manual", actor });
+    for (const path of ["/api/auth/login", "/api/auth/login/code"]) {
+      const response = await post(path);
+      assert.equal(response.status, 429);
+      assert.equal(await keyOf(response), duration === "hour" ? "err.signInBanned" : "err.signInBannedPermanent");
+      assert.equal(response.headers.get("retry-after"), duration === "hour" ? "3600" : null);
+    }
+  }
+  assert.equal(await tableCount(harness.database!, "sign_in_source_failures"), 6);
+  assert.equal((await harness.database!.get<{ n: number }>(
+    "SELECT SUM(count) AS n FROM sign_in_hourly WHERE outcome = 'throttled'",
+  ))?.n, 5);
+});
+
+for (const locked of [false, true]) {
+  test(`an expired challenge at the deciding lock check is counted only as expired (locked=${locked})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00Z") });
+    let advanceAtLockCheck = false;
+    const harness = await realAuthHarness(t, {
+      wrap: (database) => new Proxy(database, {
+        get(target, property) {
+          if (property === "get") return (sql: string, params?: Parameters<AppDatabase["get"]>[1]) => {
+            if (advanceAtLockCheck && sql.includes("FROM sign_in_locks")) {
+              advanceAtLockCheck = false;
+              t.mock.timers.tick(6 * 60_000);
+            }
+            return target.get(sql, params);
+          };
+          const value = Reflect.get(target, property, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    });
+    const owner = await seedUser(harness.store, { password: "right-password", twoFactor: factorRecord("JBSWY3DPEHPK3PXP", -1) });
+    const ip = "203.0.113.57";
+    const challenge = await startCodeSignIn(harness, "right-password", ip);
+    if (locked) await harness.database!.run(
+      "INSERT INTO sign_in_locks (lock_key, started_at, until) VALUES (?, ?, ?)",
+      [`account:${owner.id}`, Date.now(), Date.now() + 15 * 60_000],
+    );
+    advanceAtLockCheck = true;
+    const response = await api(harness.base, "/api/auth/login/code", {
+      method: "POST", ip, body: { challenge, code: "invalid" },
+    });
+    assert.equal(response.status, 401);
+    assert.equal(await keyOf(response), "err.challengeExpired");
+    assert.equal(await tableCount(harness.database!, "sign_in_lock_failures"), 0);
+    assert.equal(await tableCount(harness.database!, "sign_in_source_failures"), 0);
+    assert.deepEqual(await harness.database!.all(
+      "SELECT outcome, count FROM sign_in_hourly WHERE outcome <> 'factor_required'",
+    ), [{ outcome: "challenge_expired", count: 1 }]);
+  });
+}
