@@ -70,6 +70,7 @@ export type WatchedMarker = { name: string; poster?: string; addonKey?: string; 
 
 export type TileSize = "compact" | "small" | "medium" | "large";
 export type TileShape = "poster" | "wide";
+export type CatalogOpen = "panel" | "detail";
 export type StartView = "catalog" | "home" | "library";
 /** Which segment the library root's shelf shows. */
 export type LibraryShelf = "resume" | "episodes" | "favorites";
@@ -114,6 +115,8 @@ export interface UserPrefs {
   tileSize: TileSize;
   catalogTileShape: TileShape; libraryTileShape: TileShape; favoritesTileShape: TileShape;
   resumeTileShape: TileShape; followingTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
+  /** What selecting a film or series in the catalogue opens: the side panel with its sources, or the full detail. */
+  catalogOpen: CatalogOpen;
   /** The view the app opens on; the catalogue unless the person chose otherwise. */
   startView: StartView;
   /** The segment the library root's one shelf shows; Continue unless the person chose otherwise. */
@@ -209,7 +212,7 @@ export interface State { schemaVersion?: number;
    *  only: it never leaves the process except as a store write, and never names a token. */
   mediaSecretCleanup?: string[] }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
-const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
+const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
 
 /** A fresh install starts with the one library the download directory has always been,
  *  so it never runs the migration an upgrade needs. */
