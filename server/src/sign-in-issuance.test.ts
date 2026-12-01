@@ -160,3 +160,26 @@ test("an unavailable policy leaves pending markers untouched", async (t) => {
   });
   assert.deepEqual(store.pendingSignIns(), [pending]);
 });
+
+test("a marker older than the detail retention is dropped, not completed", async (t) => {
+  const { store, database, history, policy } = await fixture(t);
+  await store.update((state) => { state.pendingSignIns = [marker({ at: NOW - 31 * 24 * 3_600_000 })]; });
+  assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), { completed: 0, dropped: 1 });
+  assert.equal(await count(database, "sign_in_attempts"), 0);
+  assert.deepEqual(store.pendingSignIns(), []);
+});
+
+test("reconciling an older marker never moves a newer last-seen time back", async (t) => {
+  const { store, database, history, policy } = await fixture(t);
+  await history.record({
+    outcome: "success",
+    address: { resolved: true, address: SOURCE },
+    userId: "usr_00000001",
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
+  });
+  await store.update((state) => { state.pendingSignIns = [marker({ at: NOW - 5 * 24 * 3_600_000 })]; });
+  await reconcilePendingSignIns({ store, history, policy, now: () => NOW });
+  const rows = await database.all<{ last_seen: number }>("SELECT last_seen FROM sign_in_seen WHERE user_id = 'usr_00000001'");
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((row) => row.last_seen === NOW));
+});

@@ -52,6 +52,18 @@ test("pending sign-ins round-trip, stay capped, and never enter settings backups
     await reopened.load();
     assert.deepEqual(reopened.pendingSignIns(), store.pendingSignIns());
 
+    // A file written by anything else with more markers than the cap is trimmed on load too.
+    const statePath = path.join(directory, "state.json");
+    const onDisk = JSON.parse(await readFile(statePath, "utf8")) as { pendingSignIns: unknown[] };
+    onDisk.pendingSignIns = Array.from({ length: PENDING_SIGN_IN_CAP + 6 }, (_value, index) => ({
+      id: `disk-${index}`, userId: "usr_00000001", at: 1_800_000_000_000 + index, device: "Chrome · Windows",
+    }));
+    await writeFile(statePath, JSON.stringify(onDisk));
+    const trimmed = new Store(directory);
+    await trimmed.load();
+    assert.equal(trimmed.pendingSignIns().length, PENDING_SIGN_IN_CAP);
+    assert.equal(trimmed.pendingSignIns()[0]?.id, "disk-6");
+
     const backup = createSettingsBackup({ ...reopened.settings(), ...reopened.prefs(undefined) }, reopened.addons());
     assert.equal("pendingSignIns" in backup, false);
     assert.equal(JSON.stringify(backup).includes("pendingSignIns"), false);

@@ -5,6 +5,10 @@ import type { SignInPolicy } from "./sign-in-policy.js";
 import type { Store } from "./store.js";
 import { findUserById } from "./users.js";
 
+// A success row older than the detail retention would be pruned at once, and its completion
+// record may already be gone: such a marker is dropped instead of resurrecting an old sign-in.
+const MARKER_MAX_AGE_MS = 30 * 24 * 3_600_000;
+
 export async function reconcilePendingSignIns(deps: {
   store: Store;
   history: SignInHistory;
@@ -24,6 +28,10 @@ export async function reconcilePendingSignIns(deps: {
         continue;
       }
 
+      if (deps.now() - marker.at > MARKER_MAX_AGE_MS) {
+        dropped += 1;
+        continue;
+      }
       const account = findUserById(store.users(), marker.userId);
       const source: ClientAddress | undefined = marker.source === undefined
         ? undefined

@@ -220,7 +220,7 @@ export class SignInHistory {
       for (const [kind, value] of [["address", source], ["device", device]] as const) {
         statements.push(
           {
-            sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = excluded.last_seen",
+            sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)",
             params: [userId, kind, value, at, at],
           },
           {
