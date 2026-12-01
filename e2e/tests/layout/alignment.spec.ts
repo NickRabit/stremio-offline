@@ -31,6 +31,9 @@ const edges = (page: Page) => page.evaluate(() => {
     filters: right(".filterbar"),
     results: right(".result-panel"),
     detail: right(".detail-panel"),
+    detailLeft: document.querySelector(".detail-panel")?.getBoundingClientRect().left ?? null,
+    detailWidth: document.querySelector(".detail-panel")?.getBoundingClientRect().width ?? 0,
+    trigger: right(".filterbar>.catalog-trigger"),
     lastControl: controls.length ? Math.max(...controls.map((c) => c.getBoundingClientRect().right)) : null,
     filterHeight: bar ? bar.getBoundingClientRect().height : 0,
     tallestControl: controls.length ? Math.max(...controls.map((c) => c.getBoundingClientRect().height)) : 0,
@@ -97,9 +100,18 @@ test("the narrowest landscape tablet keeps the filters on one row with the menu 
   expect(lastControl!, "last filter control inside the results column").toBeLessThanOrEqual(results! + EDGE);
 });
 
-test("the filter row ends with the results panel", async ({ page }) => {
+// Beside the sources panel the row spans both panels and splits where they do: the catalogue
+// button ends with the results, the rest of the row ends with the sources. Elsewhere (a phone, a
+// portrait tablet, the landscape tablet's own layout) it keeps to the results column.
+test("the filter row splits where the panels do", async ({ page }) => {
   await openCatalog(page);
-  const { filters, results, lastControl } = await edges(page);
+  const { tablet, filters, results, detail, detailLeft, detailWidth, trigger, lastControl } = await edges(page);
+  if (!tablet && detailWidth > 0 && detailLeft! > results!) {
+    expect(Math.abs(trigger! - results!), "catalogue button against the results panel").toBeLessThanOrEqual(EDGE);
+    expect(Math.abs(filters! - detail!), "filter bar against the sources panel").toBeLessThanOrEqual(EDGE);
+    expect(Math.abs(lastControl! - detail!), "last filter control against the sources panel").toBeLessThanOrEqual(EDGE);
+    return;
+  }
   expect(Math.abs(filters! - results!), "filter bar against the results panel").toBeLessThanOrEqual(EDGE);
   expect(Math.abs(lastControl! - results!), "last filter control against the results panel").toBeLessThanOrEqual(EDGE);
 });
@@ -108,7 +120,7 @@ test("the filter row keeps to two lines without truncating a control", async ({ 
   await openCatalog(page);
   const { filtersAreOneLine, filterHeight, tallestControl, clipped } = await edges(page);
   test.skip(!filtersAreOneLine, "narrow viewports stack the filters with their labels above");
-  // Type and catalogue on one line, genre, sort and tile shape on the next.
+  // At most two lines: type and catalogue, then genre and sort.
   expect(filterHeight, "filter controls wrapped onto a third line").toBeLessThanOrEqual(tallestControl * 2 + 12);
   expect(clipped, "filter selects with their text cut off").toEqual([]);
 });
