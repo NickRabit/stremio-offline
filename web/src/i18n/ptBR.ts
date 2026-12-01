@@ -72,7 +72,7 @@ export const ptBR: Catalog = {
   "stats.signIns.topSources": "Origens com mais falhas",
   "stats.signIns.noFailures": "Nenhum login falhou neste período.",
   "stats.signIns.failures": { one: "{count} falha", other: "{count} falhas" },
-  "stats.signIns.lastAt": "último {time}",
+  "stats.signIns.lastAt": "última {time}",
   "stats.signIns.showSource": "Mostrar tentativas de {source}",
   "stats.signIns.attempts": "Tentativas",
   "stats.signIns.outcomeFilter": "Resultado",

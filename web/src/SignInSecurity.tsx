@@ -129,7 +129,6 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
               {summary.topSources.map((item) => <li key={item.source}>
                 <button type="button" className="stats-signins-source-button"
                   aria-pressed={item.source === source}
-                  aria-label={t("stats.signIns.showSource", { source: item.source })}
                   title={t("stats.signIns.showSource", { source: item.source })}
                   onClick={() => { setSource(item.source); resetPaging(); }}>
                   <span>{item.source}</span>
@@ -163,21 +162,21 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
         <button type="button" disabled={loading} onClick={refresh}>{t("stats.history.refresh")}</button>
       </div>
 
-      {loading ? <p>{t("common.loading")}</p> : page?.available && <>
-        {!page.items.length
-          ? <p className="stats-empty">{t("stats.signIns.empty")}</p>
-          : <ul className="stats-signins-list">{page.items.map((item) => <Attempt key={item.id} item={item}/>)}</ul>}
-        <div className="stats-signins-pages">
-          <button type="button" disabled={!previous.length} onClick={() => {
-            setBefore(previous.at(-1));
-            setPrevious((values) => values.slice(0, -1));
-          }}>{t("stats.history.previous")}</button>
-          <button type="button" disabled={!page.next} onClick={() => {
-            setPrevious((values) => [...values, before]);
-            setBefore(page.next);
-          }}>{t("stats.history.next")}</button>
-        </div>
-      </>}
+      {loading ? <p>{t("common.loading")}</p> : page?.available && (!page.items.length
+        ? <p className="stats-empty">{t("stats.signIns.empty")}</p>
+        : <ul className="stats-signins-list">{page.items.map((item) => <Attempt key={item.id} item={item}/>)}</ul>)}
+      {/* Kept mounted while a page loads, so a keyboard user's focus stays on the button. */}
+      <div className="stats-signins-pages">
+        <button type="button" disabled={loading || !previous.length} onClick={() => {
+          setBefore(previous.at(-1));
+          setPrevious((values) => values.slice(0, -1));
+        }}>{t("stats.history.previous")}</button>
+        <button type="button" disabled={loading || !page?.next} onClick={() => {
+          if (!page?.next) return;
+          setPrevious((values) => [...values, before]);
+          setBefore(page.next);
+        }}>{t("stats.history.next")}</button>
+      </div>
     </section>
   </section>;
 }

@@ -65,7 +65,7 @@ export const sk: Catalog = {
   "stats.signIns.outcome.password_failed": "Nesprávne heslo",
   "stats.signIns.outcome.factor_required": "Vyžiadaný kód",
   "stats.signIns.outcome.factor_failed": "Nesprávny kód",
-  "stats.signIns.outcome.success": "Prihlásenie",
+  "stats.signIns.outcome.success": "Prihlásené",
   "stats.signIns.outcome.throttled": "Obmedzené",
   "stats.signIns.outcome.challenge_expired": "Overenie vypršalo",
   "stats.signIns.outcome.unresolved": "Neznáma adresa",

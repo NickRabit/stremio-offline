@@ -241,21 +241,22 @@ it("does not render a list response after hours changes", async () => {
 });
 
 it("drops a response after unmount without warning or reporting an error", async () => {
-  let resolvePage: ((response: Response) => void) | undefined;
+  let rejectPage: ((error: Error) => void) | undefined;
   const onError = vi.fn();
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     return url.pathname.endsWith("/summary")
       ? Promise.resolve(json(summary))
-      : new Promise<Response>((resolve) => { resolvePage = resolve; });
+      : new Promise<Response>((_resolve, reject) => { rejectPage = reject; });
   });
   await render(168, onError);
 
   await act(async () => { root.unmount(); });
   mounted = false;
+  // A late failure is the observable case: without the guard it would reach onError.
   await act(async () => {
-    resolvePage!(json(firstPage([item("late")])));
+    rejectPage!(new Error("late failure"));
     await drain();
   });
 
@@ -273,4 +274,71 @@ it("reports a rejected request", async () => {
   await render(168, onError);
 
   expect(onError).toHaveBeenCalledWith(failure);
+});
+
+it("does not render a summary response after hours changes", async () => {
+  const pending = new Map<number, (response: Response) => void>();
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (!url.pathname.endsWith("/summary")) return Promise.resolve(json(firstPage([item("one")])));
+    return new Promise<Response>((resolve) => pending.set(Number(url.searchParams.get("hours")), resolve));
+  });
+  await render(24);
+  await act(async () => {
+    root.render(<SignInSecurity hours={168} onError={vi.fn()}/>);
+    await drain();
+  });
+  await act(async () => {
+    pending.get(168)!(json({ ...summary, topSources: [{ source: "198.51.100.2", failures: 1, lastAt: 1 }] }));
+    await drain();
+  });
+  await act(async () => {
+    pending.get(24)!(json({ ...summary, topSources: [{ source: "203.0.113.66", failures: 9, lastAt: 1 }] }));
+    await drain();
+  });
+  const sources = host.querySelector(".stats-signins-sources")?.textContent;
+  expect(sources).toContain("198.51.100.2");
+  expect(sources).not.toContain("203.0.113.66");
+});
+
+it("never sends the old cursor with a new period", async () => {
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/summary")) return Promise.resolve(json(summary));
+    return Promise.resolve(json(firstPage([item(url.searchParams.get("before") ?? "first")], "c1")));
+  });
+  await render(24);
+  await click(button("Older"));
+  expect(urls("/api/security/sign-ins").at(-1)?.searchParams.get("before")).toBe("c1");
+  const before = urls("/api/security/sign-ins").length;
+  await act(async () => {
+    root.render(<SignInSecurity hours={168} onError={vi.fn()}/>);
+    await drain();
+  });
+  const after = urls("/api/security/sign-ins").slice(before);
+  expect(after.length).toBeGreaterThan(0);
+  for (const url of after) {
+    expect(url.searchParams.get("hours")).toBe("168");
+    expect(url.searchParams.has("before")).toBe(false);
+  }
+});
+
+it("keeps the paging buttons mounted while the next page loads", async () => {
+  let release: ((response: Response) => void) | undefined;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/summary")) return Promise.resolve(json(summary));
+    if (!url.searchParams.has("before")) return Promise.resolve(json(firstPage([item("first")], "c1")));
+    return new Promise<Response>((resolve) => { release = resolve; });
+  });
+  await render();
+  const older = button("Older");
+  await click(older);
+  expect(older.isConnected).toBe(true);
+  expect(older.disabled).toBe(true);
+  await act(async () => {
+    release!(json(firstPage([item("second")])));
+    await drain();
+  });
+  expect(older.isConnected).toBe(true);
 });

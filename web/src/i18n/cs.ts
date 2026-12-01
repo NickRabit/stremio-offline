@@ -98,7 +98,7 @@ export const cs: Catalog = {
   "stats.signIns.outcome.password_failed": "Špatné heslo",
   "stats.signIns.outcome.factor_required": "Vyžádán kód",
   "stats.signIns.outcome.factor_failed": "Špatný kód",
-  "stats.signIns.outcome.success": "Přihlášení",
+  "stats.signIns.outcome.success": "Přihlášeno",
   "stats.signIns.outcome.throttled": "Omezeno",
   "stats.signIns.outcome.challenge_expired": "Ověření vypršelo",
   "stats.signIns.outcome.unresolved": "Neznámá adresa",
