@@ -29,6 +29,18 @@ const BOB = "usr_00000002";
 const CAROL = "usr_00000003";
 const LIBRARY = "lib_d10ad10a";
 
+const factorRecord = (secret: string, lastStep: number, recovery: string[] = []): NonNullable<UserRecord["twoFactor"]> => ({
+  enabledAt: "2026-01-01T00:00:00.000Z",
+  apps: [{
+    id: "tfa_00000001",
+    name: "",
+    secret,
+    addedAt: "2026-01-01T00:00:00.000Z",
+    lastStep,
+  }],
+  recovery,
+});
+
 /** A record shaped the way the store keeps one. The hash and the secret are fake: only the
  *  tests that sign in need a password that verifies. */
 const account = (over: Partial<UserRecord> & Pick<UserRecord, "id" | "username">): UserRecord => ({
@@ -302,7 +314,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   const recoveryHash = "a".repeat(64);
   const bobWithFactor = {
     ...bob,
-    twoFactor: { secret: factorSecret, enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [recoveryHash] },
+    twoFactor: factorRecord(factorSecret, 1, [recoveryHash]),
   };
   const harness = await mount({
     users: [admin, bobWithFactor],
@@ -507,12 +519,7 @@ test("the administrator requirement can be enabled only after the actor enrols",
   await harness.store.update((state) => {
     state.users = (state.users ?? []).map((user) => user.id === ADA ? {
       ...user,
-      twoFactor: {
-        secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-        enabledAt: "2026-01-01T00:00:00.000Z",
-        lastStep: 1,
-        recovery: ["a".repeat(64)],
-      },
+      twoFactor: factorRecord("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", 1, ["a".repeat(64)]),
     } : user);
   });
   const enabled = await api(harness.base, "/api/users/two-factor-requirement", {
@@ -632,12 +639,7 @@ test("PATCH /api/users/:id refuses unlock none for an administrator", async (t) 
 test("PATCH /api/users/:id refuses unlock none on an account with a factor", async (t) => {
   const factorUser = {
     ...bob,
-    twoFactor: {
-      secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: 1,
-      recovery: ["a".repeat(64)],
-    },
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", 1, ["a".repeat(64)]),
   };
   const harness = await mount({ users: [admin, factorUser, carol] });
   t.after(harness.close);
@@ -991,12 +993,7 @@ test("an administrator setting a password sweeps that account and leaves their o
 test("an administrator turns off another account's two-factor sign-in", async (t) => {
   const factorUser = {
     ...bob,
-    twoFactor: {
-      secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: 1,
-      recovery: ["a".repeat(64)],
-    },
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", 1, ["a".repeat(64)]),
   };
   const harness = await mount({ users: [admin, factorUser] });
   t.after(harness.close);
@@ -1018,12 +1015,7 @@ test("an administrator turns off another account's two-factor sign-in", async (t
 test("administrator two-factor removal refuses self, an account without it, and non-admins", async (t) => {
   const factorUser = {
     ...bob,
-    twoFactor: {
-      secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: 1,
-      recovery: ["a".repeat(64)],
-    },
+    twoFactor: factorRecord("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", 1, ["a".repeat(64)]),
   };
   const harness = await mount({ users: [admin, factorUser, carol] });
   t.after(harness.close);
@@ -1170,12 +1162,7 @@ test("recovery key creation checks a live factor and consumes a recovery code in
     users: [admin, {
       ...bob,
       passwordHash,
-      twoFactor: {
-        secret: factorSecret,
-        enabledAt: "2026-01-01T00:00:00.000Z",
-        lastStep: totpCounter(Date.now()) - 2,
-        recovery: [hashRecoveryCode(recoveryCode)],
-      },
+      twoFactor: factorRecord(factorSecret, totpCounter(Date.now()) - 2, [hashRecoveryCode(recoveryCode)]),
     }],
   });
   t.after(harness.close);

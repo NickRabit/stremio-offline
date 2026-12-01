@@ -162,6 +162,7 @@ import { createLibraryPathBusy, createLibraryPathsBusy, libraryWriting, type Lib
 import { NotificationStore } from "./notifications/store.js";
 import { createQueueNotifier } from "./notifications/queue-events.js";
 import { createFollowNotifier } from "./notifications/follow-events.js";
+import { SecurityNotifier } from "./notifications/security-events.js";
 import { NotificationSender } from "./notifications/sender.js";
 import { createNtfyTransport } from "./notifications/ntfy.js";
 
@@ -247,6 +248,16 @@ await notifications.load();
 const notificationTransports = {
   ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),
 };
+const notificationLanguage = (id: string) => store.prefs(id).uiLanguage;
+const security = new SecurityNotifier({
+  database,
+  notifications,
+  users: () => store.users(),
+  settings: () => store.settings(),
+  transports: notificationTransports,
+  language: notificationLanguage,
+});
+await security.recover();
 const notificationSender = new NotificationSender({
   database,
   store: notifications,
@@ -256,7 +267,7 @@ const notificationSender = new NotificationSender({
     addons: () => store.addons(),
     libraries: () => store.libraries(),
   },
-  language: (id) => store.prefs(id).uiLanguage,
+  language: notificationLanguage,
   transports: notificationTransports,
   now: Date.now,
   timeZone: serverTimeZone,
@@ -299,8 +310,17 @@ if (preAccountsAccount) {
 // administrator from the credentials it already carries rather than the setup screen.
 const adopted = await store.adoptEnvCredentials(envCredentials());
 reportProgress();
-if (adopted) log("WARN", "An administrator was created from the environment credentials, they can now be removed", { username: adopted.username });
-await applyEnvPasswordReset({ store, env: process.env, log, parentPort: utilityParentPort() });
+if (adopted) {
+  await security.raise({ change: "adminCreated", accountId: adopted.id });
+  log("WARN", "An administrator was created from the environment credentials, they can now be removed", { username: adopted.username });
+}
+await applyEnvPasswordReset({
+  store,
+  env: process.env,
+  log,
+  parentPort: utilityParentPort(),
+  security,
+});
 // A level chosen in the interface outlives the container it was chosen in.
 const savedLevel = parseLevel(store.settings().logLevel);
 if (savedLevel) setLevel(savedLevel);
@@ -1031,7 +1051,7 @@ setInterval(() => {
 const routeContext: RouteContext = {
   store, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
-  requireAccess, stopContentAccess,
+  requireAccess, stopContentAccess, security,
 };
 registerAuthRoutes(app, routeContext);
 registerProfilesRoutes(app, routeContext);
@@ -1039,7 +1059,7 @@ registerNotificationRoutes(app, {
   ...routeContext,
   notifications,
   transports: notificationTransports,
-  language: (id) => store.prefs(id).uiLanguage,
+  language: notificationLanguage,
 });
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
 registerPairingRoutes(app, routeContext);

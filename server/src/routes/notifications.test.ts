@@ -335,6 +335,27 @@ test("ordinary accounts cannot enable administrator-only settings", async (t) =>
   }
 });
 
+test("security alerts cannot be switched off", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin]);
+  t.after(harness.close);
+  const cookie = cookieFor(admin, "sid-security-prefs");
+  for (const kind of [
+    "security.admins",
+    "security.twoFactorWeakened",
+    "security.adminSignIn",
+    "security.passwordEnvReset",
+  ]) {
+    const response = await api(harness.base, "/api/notifications/settings", {
+      method: "PATCH",
+      cookie,
+      body: { events: { [kind]: false } },
+    });
+    assert.equal(response.status, 403, kind);
+    assert.equal(await keyOf(response), "err.notAllowed", kind);
+  }
+});
+
 test("PATCH refuses unknown kinds, non-booleans and malformed quiet hours", async (t) => {
   const user = account(USER, "user");
   const harness = await mount([user]);

@@ -28,6 +28,7 @@ import type { AppDatabase, Statement } from "./storage/app-database.js";
 import type { DownloadWindow } from "./api-types.js";
 import { AppError } from "./errors.js";
 import { desktopRecoveryKeyMatches } from "./desktop-recovery.js";
+import { normalizeTwoFactor } from "./two-factor.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -307,6 +308,14 @@ export class Store {
       // After `migrate`, which still reads the personal keys off the flat settings object.
       // The cast is that moment: on disk the settings are both halves in one object.
       const migration = migrateUsers(this.state as unknown as MigratableState);
+      if (this.state.users) {
+        this.state.users = this.state.users.map((user) => {
+          const twoFactor = normalizeTwoFactor(user.twoFactor);
+          if (twoFactor) return { ...user, twoFactor };
+          const { twoFactor: _removed, ...rest } = user;
+          return rest;
+        });
+      }
       if (migration.migrated || sourceProfilesChanged) {
         if (migration.migrated) {
           log("INFO", "The account was moved into the list of users", { userId: migration.userId });

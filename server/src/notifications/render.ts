@@ -1,5 +1,5 @@
 import { NOTIFY_STRINGS, type NotifyText } from "./strings.generated.js";
-import type { NotificationKind } from "./types.js";
+import { ALWAYS_ON_KINDS, type NotificationKind } from "./types.js";
 
 export interface RenderedMessage { title: string; body: string }
 
@@ -21,6 +21,14 @@ const NOTIFY_KEY: Partial<Record<NotificationKind, string>> = {
   [DOWNLOAD_FAILED]: "notify.downloadFailed",
   "follow.attention": "notify.followAttention",
 };
+
+const SECURITY_CHANGES = new Set([
+  "adminCreated", "adminPromoted", "adminDemoted", "adminDisabled", "adminEnabled", "adminDeleted",
+  "twoFactorSelfOff", "twoFactorAdminOff", "twoFactorRequirementOff",
+  "appAdded", "appRemoved", "recoveryCodes", "passwordChanged", "passwordReset", "recoverySignIn",
+  "destinationRemoved", "topicRegenerated", "channelChanged",
+  "envReset", "desktopRecovery",
+]);
 
 export function cleanTitle(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -81,6 +89,14 @@ export function renderMessage(
   language: string,
 ): RenderedMessage {
   const title = "Stremio Offline";
+  if (ALWAYS_ON_KINDS.has(kind)) {
+    const change = subjects[0]?.change;
+    const single = subjects.length === 1 && typeof change === "string" && SECURITY_CHANGES.has(change);
+    const summary = single
+      ? translate(`notify.security.${change}`, {}, language)
+      : translate("notify.security.many", { count: subjects.length }, language, subjects.length);
+    return { title, body: `${summary} ${translate("notify.security.advice", {}, language)}` };
+  }
   if (TITLED_KINDS.has(kind)) {
     const key = NOTIFY_KEY[kind]!;
     const count = subjects.length;

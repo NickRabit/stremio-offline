@@ -51,6 +51,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Sign-in security: overview, bans and alerts | Failed sign-ins in an administrator's section of Statistics, automatic and manual bans of an address or range with unbanning, a temporary lock of an account under attack, and alerts through notifications. Needs the real client address behind a reverse proxy or Cloudflare Tunnel first. Raised by the owner on 2026-11-29. See [Sign-in security](#sign-in-security). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
+| Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
 | Implemented | Reload after a server update | An open tab, the iPhone home-screen app and the desktop's remote window notice a new server version and reload once at the next safe change of screen, never during playback, with a dialog open or with unsaved text (0.7.172). |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
@@ -520,7 +521,8 @@ address in Settings -> Account -> Notifications and chooses its events, quiet
 hours and whether titles are shown. Events: a new episode of a followed series,
 a followed episode downloaded, any other download finished or failed, an
 automatic download that needs attention, the queue finished, the queue stopped
-or runs again (administrators). Events are written in the same SQLite batch as
+or runs again (administrators), and security changes on administrator
+accounts (0.7.178, always on: see [Security alerts](notifications-spec.md#security-alerts-for-administrators)). Events are written in the same SQLite batch as
 the change that caused them, folded per two minutes, checked again at delivery
 against what the account may see, and never sent to child accounts.
 Notifications need SQLite storage.

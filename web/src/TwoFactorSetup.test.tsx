@@ -60,11 +60,13 @@ describe("TwoFactorSetup", () => {
     expect(image?.getAttribute("src")).toMatch(/^data:image\/svg\+xml;utf8,/);
     expect(host.textContent).toContain("ABCD EFGH IJKL MNOP");
     expect(host.textContent).not.toContain("Use a recovery code");
+    expect(host.querySelector<HTMLInputElement>('input[maxlength="40"]')?.value).toBe("App 1");
 
     await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
     await act(async () => { button("Next")!.click(); await Promise.resolve(); });
     await flush();
 
+    expect(api.twoFactorEnable).toHaveBeenCalledWith("123456", "App 1");
     expect(host.querySelectorAll(".two-factor-codes li")).toHaveLength(10);
     expect(button("Done")!.disabled).toBe(true);
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });

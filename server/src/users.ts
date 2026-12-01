@@ -14,10 +14,18 @@ export interface UserPermissions {
   downloadToDevice: boolean;
 }
 
-export interface TwoFactorRecord {
+export interface TwoFactorApp {
+  id: string;
+  name: string;
   secret: string;
-  enabledAt: string;
+  addedAt: string;
   lastStep: number;
+  lastUsedAt?: string;
+}
+
+export interface TwoFactorRecord {
+  enabledAt: string;
+  apps: TwoFactorApp[];
   recovery: string[];
 }
 

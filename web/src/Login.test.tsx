@@ -13,7 +13,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   sessionStorage.clear();
-  vi.spyOn(api, "twoFactor").mockResolvedValue({ enabled: false, required: false });
+  vi.spyOn(api, "twoFactor").mockResolvedValue({ enabled: false, required: false, apps: [] });
   vi.spyOn(api, "desktopRecoveryKey").mockResolvedValue({ available: false, enabled: false });
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -226,7 +226,7 @@ describe("AccountSettings two-factor section", () => {
 
   it("hides Turn off when the server requires the factor and shows when it was turned on", async () => {
     const enabledAt = "2026-06-15T12:00:00.000Z";
-    vi.mocked(api.twoFactor).mockResolvedValue({ enabled: true, required: true, enabledAt, recoveryCodesLeft: 4 });
+    vi.mocked(api.twoFactor).mockResolvedValue({ enabled: true, required: true, enabledAt, recoveryCodesLeft: 4, apps: [] });
     await render({ username: "ada", role: "admin", twoFactor: true });
     await flush();
 

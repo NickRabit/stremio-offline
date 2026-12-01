@@ -1,11 +1,12 @@
 import type express from "express";
 import { pruneRevoked, rotatedSessionCookie, verifyPassword } from "../auth.js";
-import { AppError } from "../errors.js";
+import { AppError, messageKeyOf } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
+import type { SecurityEvent } from "../notifications/security-events.js";
 import { assertUnrestricted, restrictedMode } from "../restricted.js";
 import type { State } from "../store.js";
-import { matchRecoveryCode, verifyTotp } from "../totp.js";
+import { matchFactor, spendFactor, type FactorMatch } from "../two-factor.js";
 import { avatarField, effectiveUnlock, findUserById, switchTargets, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -17,6 +18,10 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
 };
 
 export function registerProfilesRoutes(app: express.Application, ctx: RouteContext): void {
+  const update = <T>(
+    event: SecurityEvent | undefined,
+    change: () => Promise<T>,
+  ): Promise<T> => event && ctx.security ? ctx.security.around(event, change) : change();
   app.get("/api/profiles", (req, res) => {
     res.setHeader("cache-control", "private, no-store");
     const caller = ctx.currentUser(req);
@@ -76,8 +81,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     const method = effectiveUnlock(target);
     let checkedPasswordHash: string | undefined;
     let checkedPinHash: string | undefined;
-    let checkedStep: number | undefined;
-    let checkedRecovery = false;
+    let factor: FactorMatch | undefined;
     const factorWasPresent = Boolean(target.twoFactor);
     let failure: AppError | undefined;
 
@@ -101,13 +105,8 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
               messageKey: "err.secondFactorRequired",
             });
           }
-          if (typeof code === "string") {
-            checkedStep = verifyTotp(target.twoFactor.secret, code, target.twoFactor.lastStep);
-          }
-          if (checkedStep === undefined && typeof recoveryCode === "string") {
-            checkedRecovery = matchRecoveryCode(target.twoFactor.recovery, recoveryCode) !== -1;
-          }
-          if (checkedStep === undefined && !checkedRecovery) {
+          factor = matchFactor(target.twoFactor, { code, recoveryCode });
+          if (!factor) {
             failure = new AppError("That code is not right.", "err.badCode", 401);
           }
         }
@@ -141,7 +140,9 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
     }
 
     let tokenSecret = "";
-    await ctx.store.update((state) => {
+    await update(
+      factor?.kind === "recovery" ? { change: "recoverySignIn", accountId: target.id } : undefined,
+      () => ctx.store.update((state) => {
       const liveCaller = findUserById(state.users ?? [], caller.id);
       const liveTarget = findUserById(state.users ?? [], target.id);
       // A sign-out or another switch of this same session landed while the secret was hashed:
@@ -158,33 +159,29 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         || (checkedPasswordHash !== undefined && !factorWasPresent && Boolean(liveTarget.twoFactor))) {
         throw profileUnavailable();
       }
-      if (checkedStep !== undefined && (!liveTarget.twoFactor || checkedStep <= liveTarget.twoFactor.lastStep)) {
-        throw profileUnavailable();
-      }
-      if (checkedRecovery && (!liveTarget.twoFactor
-        || matchRecoveryCode(liveTarget.twoFactor.recovery, recoveryCode as string) === -1)) {
-        throw profileUnavailable();
+      let spentTwoFactor = liveTarget.twoFactor;
+      if (factor) {
+        if (!liveTarget.twoFactor) throw profileUnavailable();
+        try {
+          spentTwoFactor = spendFactor(liveTarget.twoFactor, factor, { code, recoveryCode });
+        } catch (error) {
+          if (messageKeyOf(error) === "err.badCode") throw profileUnavailable();
+          throw error;
+        }
       }
       withUser(state, caller.id, (user) => ({
         ...user,
         revoked: { ...pruneRevoked(user.revoked), [info.sid]: info.expiresAt },
       }));
       withUser(state, target.id, (user) => {
-        let twoFactor = user.twoFactor;
-        if (checkedStep !== undefined && twoFactor) {
-          twoFactor = { ...twoFactor, lastStep: checkedStep };
-        } else if (checkedRecovery && twoFactor && typeof recoveryCode === "string") {
-          const recoveryIndex = matchRecoveryCode(twoFactor.recovery, recoveryCode);
-          twoFactor = { ...twoFactor, recovery: twoFactor.recovery.filter((_hash, index) => index !== recoveryIndex) };
-        }
         return {
           ...user,
           lastSeenAt: new Date().toISOString(),
-          ...(twoFactor ? { twoFactor } : {}),
+          ...(spentTwoFactor ? { twoFactor: spentTwoFactor } : {}),
         };
       });
       tokenSecret = liveTarget.secret;
-    });
+    }));
 
     res.setHeader("set-cookie", rotatedSessionCookie(tokenSecret, { ...info, userId: target.id }, ctx.isSecure(req)));
     profileAttempts.succeed(target.id);

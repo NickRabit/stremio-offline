@@ -25,6 +25,18 @@ const DAVE = "usr_00000004";
 const ERIN = "usr_00000005";
 const FACTOR_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 
+const factorRecord = (secret: string, lastStep: number, recovery: string[] = []): NonNullable<UserRecord["twoFactor"]> => ({
+  enabledAt: "2026-01-01T00:00:00.000Z",
+  apps: [{
+    id: "tfa_00000001",
+    name: "",
+    secret,
+    addedAt: "2026-01-01T00:00:00.000Z",
+    lastStep,
+  }],
+  recovery,
+});
+
 type AccountOptions = Partial<UserRecord> & Pick<UserRecord, "id" | "username"> & { password?: string };
 
 const account = async (over: AccountOptions): Promise<UserRecord> => {
@@ -538,12 +550,7 @@ test("a password switch into a two-factor account asks for a code and keeps the 
   const bob = await account({
     id: BOB,
     username: "bob",
-    twoFactor: {
-      secret: FACTOR_SECRET,
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: -1,
-      recovery: [],
-    },
+    twoFactor: factorRecord(FACTOR_SECRET, -1),
   });
   const harness = await mount([alice, bob]);
   t.after(harness.close);
@@ -581,12 +588,7 @@ test("a right TOTP code switches into a two-factor account once", async (t) => {
   const bob = await account({
     id: BOB,
     username: "bob",
-    twoFactor: {
-      secret: FACTOR_SECRET,
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: -1,
-      recovery: [],
-    },
+    twoFactor: factorRecord(FACTOR_SECRET, -1),
   });
   const harness = await mount([alice, bob]);
   t.after(harness.close);
@@ -602,7 +604,7 @@ test("a right TOTP code switches into a two-factor account once", async (t) => {
   });
   assert.equal(switched.status, 200);
   assert.equal((await switched.json() as { username: string }).username, "bob");
-  assert.equal(findUserById(harness.store.users(), BOB)?.twoFactor?.lastStep, step);
+  assert.equal(findUserById(harness.store.users(), BOB)?.twoFactor?.apps[0]?.lastStep, step);
 
   const replay = await api(harness.base, "/api/profiles/switch", {
     method: "POST",
@@ -619,12 +621,7 @@ test("a recovery code switches into a two-factor account once", async (t) => {
   const bob = await account({
     id: BOB,
     username: "bob",
-    twoFactor: {
-      secret: FACTOR_SECRET,
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: -1,
-      recovery: [hashRecoveryCode(recoveryCode)],
-    },
+    twoFactor: factorRecord(FACTOR_SECRET, -1, [hashRecoveryCode(recoveryCode)]),
   });
   const harness = await mount([alice, bob]);
   t.after(harness.close);
@@ -653,12 +650,7 @@ test("wrong profile codes stay counted until the existing throttle answers 429",
   const bob = await account({
     id: BOB,
     username: "bob",
-    twoFactor: {
-      secret: FACTOR_SECRET,
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: -1,
-      recovery: [],
-    },
+    twoFactor: factorRecord(FACTOR_SECRET, -1),
   });
   const harness = await mount([alice, bob]);
   t.after(harness.close);
@@ -687,12 +679,7 @@ test("PIN switching stays unchanged for a two-factor account", async (t) => {
     username: "bob",
     unlock: "pin",
     pinHash: await hashPassword("1234"),
-    twoFactor: {
-      secret: FACTOR_SECRET,
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: 7,
-      recovery: ["a".repeat(64)],
-    },
+    twoFactor: factorRecord(FACTOR_SECRET, 7, ["a".repeat(64)]),
   });
   const harness = await mount([alice, bob]);
   t.after(harness.close);
@@ -706,7 +693,7 @@ test("PIN switching stays unchanged for a two-factor account", async (t) => {
   });
   assert.equal(switched.status, 200);
   const saved = findUserById(harness.store.users(), BOB)?.twoFactor;
-  assert.equal(saved?.lastStep, 7);
+  assert.equal(saved?.apps[0]?.lastStep, 7);
   assert.deepEqual(saved?.recovery, ["a".repeat(64)]);
 });
 
@@ -716,12 +703,7 @@ test("a stored none profile with a factor is never opened without a password", a
     id: BOB,
     username: "bob",
     unlock: "none",
-    twoFactor: {
-      secret: FACTOR_SECRET,
-      enabledAt: "2026-01-01T00:00:00.000Z",
-      lastStep: -1,
-      recovery: [],
-    },
+    twoFactor: factorRecord(FACTOR_SECRET, -1),
   });
   const harness = await mount([alice, bob]);
   t.after(harness.close);

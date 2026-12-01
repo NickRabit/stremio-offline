@@ -5,6 +5,7 @@ import { ResourceError } from "../media-resources.js";
 import type { AccessNeed, StopContentOptions } from "../revocation.js";
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
+import type { SecurityNotifier } from "../notifications/security-events.js";
 
 /** What a route module needs from the server it is mounted on. Grows one field
  *  at a time as further areas move out of index.ts. */
@@ -28,6 +29,7 @@ export interface RouteContext {
   requireAccess(req: express.Request, need?: AccessNeed): void;
   /** One account's hold on one library or addon, or everybody's when no user is named. */
   stopContentAccess(opts: StopContentOptions): Promise<void>;
+  security?: SecurityNotifier;
 }
 
 export const asyncRoute = (fn: express.RequestHandler): express.RequestHandler =>

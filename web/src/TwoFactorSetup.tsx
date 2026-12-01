@@ -6,7 +6,7 @@ import { copyText } from "./clipboard";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
-import type { Session, TwoFactorSetup as SetupSecret } from "./types";
+import type { Session, TwoFactorApp, TwoFactorAppSetup, TwoFactorSetup as SetupSecret } from "./types";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
 
 const groupSecret = (secret: string) => (secret.match(/.{1,4}/g) ?? []).join(" ");
@@ -73,10 +73,27 @@ function TwoFactorDialog({ title, canClose, onDismiss, onSubmit, children, foot 
   </div>;
 }
 
+function TwoFactorQrStep({ secret, otpauthUri, onError }: {
+  secret: string; otpauthUri: string; onError: (message: string) => void;
+}) {
+  const qr = useMemo(() => renderSVG(otpauthUri, { ecc: "M", border: 1 }), [otpauthUri]);
+  const copyKey = async () => {
+    try { await copyText(groupSecret(secret)); }
+    catch (caught) { onError(describeError(caught)); }
+  };
+  return <>
+    {qr && <img className="two-factor-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)} alt=""/>}
+    <p className="identify-hint">{t("twoFactor.scan")}</p>
+    <p className="two-factor-key">{t("twoFactor.key")} <code>{groupSecret(secret)}</code></p>
+    <button type="button" onClick={() => void copyKey()}>{t("twoFactor.copyKey")}</button>
+  </>;
+}
+
 function useSetupFlow(onFinished: () => void) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [password, setPassword] = useState("");
   const [setup, setSetup] = useState<SetupSecret | null>(null);
+  const [name, setName] = useState(() => t("twoFactor.appDefaultName", { n: 1 }));
   const [factor, setFactor] = useState("");
   const [codes, setCodes] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
@@ -84,8 +101,6 @@ function useSetupFlow(onFinished: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
-
-  const qr = useMemo(() => setup ? renderSVG(setup.otpauthUri, { ecc: "M", border: 1 }) : "", [setup]);
 
   const start = async () => {
     if (pending.current) return;
@@ -108,7 +123,7 @@ function useSetupFlow(onFinished: () => void) {
     setBusy(true);
     setError("");
     try {
-      const answer = await api.twoFactorEnable(code);
+      const answer = await api.twoFactorEnable(code, name.trim());
       setCodes(answer.recoveryCodes);
       setSaved(false);
       setCopied(false);
@@ -130,15 +145,9 @@ function useSetupFlow(onFinished: () => void) {
     else if (saved) onFinished();
   };
 
-  const copyKey = async () => {
-    if (!setup) return;
-    try { await copyText(groupSecret(setup.secret)); }
-    catch (caught) { setError(describeError(caught)); }
-  };
-
   return {
-    step, password, setPassword, setup, qr, factor, setFactor, codes, saved, setSaved, copied, setCopied,
-    busy, error, setError, submit, copyKey,
+    step, password, setPassword, setup, name, setName, factor, setFactor, codes, saved, setSaved, copied, setCopied,
+    busy, error, setError, submit,
   };
 }
 
@@ -148,12 +157,11 @@ function SetupBody({ session, flow }: { session: Session; flow: SetupFlow }) {
   if (flow.step === 3) return <RecoveryCodes name={session.username} codes={flow.codes} saved={flow.saved} copied={flow.copied}
     onSaved={flow.setSaved} onCopied={() => flow.setCopied(true)} onError={flow.setError}/>;
   if (flow.step === 2 && flow.setup) {
-    const grouped = groupSecret(flow.setup.secret);
     return <>
-      {flow.qr && <img className="two-factor-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(flow.qr)} alt=""/>}
-      <p className="identify-hint">{t("twoFactor.scan")}</p>
-      <p className="two-factor-key">{t("twoFactor.key")} <code>{grouped}</code></p>
-      <button type="button" onClick={() => void flow.copyKey()}>{t("twoFactor.copyKey")}</button>
+      <TwoFactorQrStep secret={flow.setup.secret} otpauthUri={flow.setup.otpauthUri} onError={flow.setError}/>
+      <label><span>{t("twoFactor.appName")}</span>
+        <input value={flow.name} onChange={(event) => flow.setName(event.target.value)} maxLength={40} required/>
+      </label>
       <p className="identify-hint">{t("twoFactor.enterCode")}</p>
       <TwoFactorCodeField value={flow.factor} onChange={flow.setFactor} recovery={false} onRecoveryChange={() => undefined}
         recoveryToggle={false} autoFocus/>
@@ -190,6 +198,144 @@ export function TwoFactorSetup({ session, onClose, onFinished, onLockChange }: {
   const dismiss = () => { if (flow.step === 3) onFinished(); else onClose(); };
   return <TwoFactorDialog title={flow.step === 3 ? t("twoFactor.recoveryTitle") : t("twoFactor.setupTitle")}
     canClose={canClose} onDismiss={dismiss} onSubmit={flow.submit} foot={actions}>{body}</TwoFactorDialog>;
+}
+
+export function TwoFactorAddAppDialog({ session, nextNumber, onClose, onDone }: {
+  session: Session; nextNumber: number; onClose: () => void; onDone: () => void;
+}) {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [password, setPassword] = useState("");
+  const [factor, setFactor] = useState("");
+  const [recovery, setRecovery] = useState(false);
+  const [setup, setSetup] = useState<TwoFactorAppSetup | null>(null);
+  const [name, setName] = useState(() => t("twoFactor.appDefaultName", { n: nextNumber }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+
+  const start = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      setSetup(await api.twoFactorAppSetup({
+        currentPassword: password,
+        ...(recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") }),
+      }));
+      setFactor("");
+      setStep(2);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.messageKey === "err.badCode") setFactor("");
+      setError(describeError(caught));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const add = async () => {
+    if (pending.current || !setup) return;
+    const code = factor.replace(/\D/g, "");
+    const trimmed = name.trim();
+    if (code.length !== 6 || !trimmed) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await api.addTwoFactorApp({ setupId: setup.setupId, code, name: trimmed });
+      onDone();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.messageKey === "err.badCode") setFactor("");
+      if (caught instanceof ApiError && caught.messageKey === "err.twoFactorSetupExpired") {
+        setSetup(null);
+        setFactor("");
+        setStep(1);
+      }
+      setError(describeError(caught));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (step === 1) void start();
+    else void add();
+  };
+
+  return <TwoFactorDialog title={t("twoFactor.addAppTitle")} canClose={!busy} onDismiss={onClose} onSubmit={submit} foot={<>
+    {error && <p className="login-error">{error}</p>}
+    <button type="button" onClick={onClose} disabled={busy}>{t("common.cancel")}</button>
+    <button type="submit" className="primary" disabled={busy}>{t("twoFactor.next")}</button>
+  </>}>
+    {step === 1 || !setup
+      ? <>
+          <p className="identify-hint">{t("twoFactor.addAppHint")}</p>
+          <label><span>{t("auth.currentPassword")}</span>
+            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password" autoFocus required/>
+          </label>
+          <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>
+          {recovery && <p className="identify-hint">{t("twoFactor.appRecoverySpendHint")}</p>}
+        </>
+      : <>
+          <TwoFactorQrStep secret={setup.secret} otpauthUri={setup.otpauthUri} onError={setError}/>
+          <label><span>{t("twoFactor.appName")}</span>
+            <input value={name} onChange={(event) => setName(event.target.value)} maxLength={40} required/>
+          </label>
+          <p className="identify-hint">{t("twoFactor.enterCode")}</p>
+          <TwoFactorCodeField value={factor} onChange={setFactor} recovery={false} onRecoveryChange={() => undefined}
+            recoveryToggle={false} autoFocus/>
+        </>}
+  </TwoFactorDialog>;
+}
+
+export function TwoFactorRemoveAppDialog({ app, onClose, onDone }: {
+  app: TwoFactorApp; onClose: () => void; onDone: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [factor, setFactor] = useState("");
+  const [recovery, setRecovery] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await api.removeTwoFactorApp(app.id, {
+        currentPassword: password,
+        ...(recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") }),
+      });
+      onDone();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.messageKey === "err.badCode") setFactor("");
+      setError(describeError(caught));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  return <TwoFactorDialog title={t("twoFactor.removeAppTitle")} canClose={!busy} onDismiss={onClose}
+    onSubmit={(event) => void submit(event)} foot={<>
+      {error && <p className="login-error">{error}</p>}
+      <button type="button" onClick={onClose} disabled={busy}>{t("common.cancel")}</button>
+      <button type="submit" className="danger" disabled={busy}>{t("twoFactor.removeApp")}</button>
+    </>}>
+    <p className="identify-hint">{t("twoFactor.removeAppHint", { name: app.name || t("twoFactor.appUnnamed") })}</p>
+    <label><span>{t("auth.currentPassword")}</span>
+      <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+        autoComplete="current-password" autoFocus required/>
+    </label>
+    <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>
+  </TwoFactorDialog>;
 }
 
 export function TwoFactorDisableDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {

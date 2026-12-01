@@ -189,9 +189,14 @@ test("an operator reset leaves a required administrator on the setup gate", asyn
         createdAt: "2026-01-01T00:00:00.000Z",
       },
       twoFactor: {
-        secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
         enabledAt: "2026-01-01T00:00:00.000Z",
-        lastStep: 1,
+        apps: [{
+          id: "tfa_00000001",
+          name: "",
+          secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+          addedAt: "2026-01-01T00:00:00.000Z",
+          lastStep: 1,
+        }],
         recovery: ["a".repeat(64)],
       },
     };

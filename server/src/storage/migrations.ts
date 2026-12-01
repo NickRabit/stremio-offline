@@ -105,4 +105,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE notification_channels (kind TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 15,
+    statements: [
+      "CREATE TABLE security_intents (id TEXT PRIMARY KEY, change TEXT NOT NULL, account TEXT NOT NULL, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

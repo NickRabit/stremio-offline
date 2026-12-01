@@ -202,6 +202,10 @@ Administrator routes:
 
 ## Data model
 
+Several authenticator apps replaced the single `secret`/`lastStep` below with a
+list of apps; see [two-factor-apps-spec.md](two-factor-apps-spec.md). The shape
+below is still read from an older state file and normalized on load.
+
 ```ts
 // UserRecord
 twoFactor?: {

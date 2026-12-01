@@ -143,6 +143,29 @@ test("loads defaults and clamps administrator preferences after demotion", async
   assert.deepEqual(demoted.quiet, { from: "22:00", to: "07:00" });
 });
 
+test("administrator security preferences are always on whatever is stored", async (t) => {
+  const users: NotificationRecipient[] = [{ id: ADMIN, role: "admin" }];
+  const data = defaultPrefs(true);
+  for (const kind of [
+    "security.admins",
+    "security.twoFactorWeakened",
+    "security.adminSignIn",
+    "security.passwordEnvReset",
+  ] as const) {
+    data.events[kind] = false;
+  }
+  const { store } = await fixture(t, { users, prefs: [{ owner: ADMIN, data }] });
+  const prefs = store.prefsFor(ADMIN);
+  for (const kind of [
+    "security.admins",
+    "security.twoFactorWeakened",
+    "security.adminSignIn",
+    "security.passwordEnvReset",
+  ] as const) {
+    assert.equal(prefs.events[kind], true, kind);
+  }
+});
+
 test("saving default-on preferences creates releaseSince and later unchanged saves write nothing", async (t) => {
   const { store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
   const unchanged = defaultPrefs(true);
@@ -422,7 +445,7 @@ test("each active destination receives its own folded delivery", async (t) => {
   assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_delivery_events"))?.count, 2);
 });
 
-test("quiet hours delay ordinary events while urgent queue events bypass them", async (t) => {
+test("quiet hours delay ordinary events while urgent events bypass them", async (t) => {
   const now = Date.parse("2026-11-29T23:00:00.000Z");
   const { database, store } = await fixture(t, {
     users: [{ id: ADMIN, role: "admin" }],
@@ -435,11 +458,13 @@ test("quiet hours delay ordinary events while urgent queue events bypass them", 
 
   await database.batch(store.stage([event(ADMIN, "released:1")]));
   await database.batch(store.stage([event(ADMIN, "halt:1", "queue.halted")]));
+  await database.batch(store.stage([event(ADMIN, "security:1", "security.adminSignIn")]));
   assert.deepEqual(
     await database.all("SELECT kind, due_at FROM notification_deliveries ORDER BY kind"),
     [
       { kind: "episode.released", due_at: "2026-11-30T07:00:00.000Z" },
       { kind: "queue.halted", due_at: "2026-11-29T23:00:00.000Z" },
+      { kind: "security.adminSignIn", due_at: "2026-11-29T23:00:00.000Z" },
     ],
   );
 });

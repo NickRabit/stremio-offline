@@ -107,7 +107,17 @@ test("effective unlock defaults to password and repairs impossible stored combin
   assert.equal(effectiveUnlock({
     ...base,
     unlock: "none",
-    twoFactor: { secret: "secret", enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [] },
+    twoFactor: {
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      apps: [{
+        id: "tfa_00000001",
+        name: "",
+        secret: "secret",
+        addedAt: "2026-01-01T00:00:00.000Z",
+        lastStep: 1,
+      }],
+      recovery: [],
+    },
   }), "password");
 });
 
@@ -118,7 +128,17 @@ test("the setup requirement applies only to unenrolled administrators", () => {
   assert.equal(twoFactorSetupRequired({ role: "admin", child: true }, settings), false);
   assert.equal(twoFactorSetupRequired({
     role: "admin",
-    twoFactor: { secret: "secret", enabledAt: "2026-01-01T00:00:00.000Z", lastStep: 1, recovery: [] },
+    twoFactor: {
+      enabledAt: "2026-01-01T00:00:00.000Z",
+      apps: [{
+        id: "tfa_00000001",
+        name: "",
+        secret: "secret",
+        addedAt: "2026-01-01T00:00:00.000Z",
+        lastStep: 1,
+      }],
+      recovery: [],
+    },
   }, settings), false);
   assert.equal(twoFactorSetupRequired({ role: "admin" }, {}), false);
 });

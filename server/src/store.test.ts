@@ -641,9 +641,14 @@ test("the operator's password reset reports all three outcomes and removes a fac
         mustChangePassword: true,
         unlock: "none" as const,
         twoFactor: {
-          secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
           enabledAt: "2026-01-01T00:00:00.000Z",
-          lastStep: 1,
+          apps: [{
+            id: "tfa_00000001",
+            name: "",
+            secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+            addedAt: "2026-01-01T00:00:00.000Z",
+            lastStep: 1,
+          }],
           recovery: ["a".repeat(64)],
         },
       } : user);
@@ -709,9 +714,14 @@ test("a desktop recovery reuses the applied value without changing the ledger", 
         desktopRecoveryKey: { digest: desktopRecoveryDigest(recoveryKey), createdAt: user.createdAt },
         mustChangePassword: true,
         twoFactor: {
-          secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
           enabledAt: "2026-01-01T00:00:00.000Z",
-          lastStep: 1,
+          apps: [{
+            id: "tfa_00000001",
+            name: "",
+            secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+            addedAt: "2026-01-01T00:00:00.000Z",
+            lastStep: 1,
+          }],
           recovery: ["a".repeat(64)],
         },
       } : user);

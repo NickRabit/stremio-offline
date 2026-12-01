@@ -92,3 +92,50 @@ test("an unknown language falls back to English", () => {
   assert.equal(renderMessage("queue.halted", [], "titles", "xx").body,
     "The download queue stopped: a disk is full or not available");
 });
+
+test("security alerts are title-free at both detail levels", () => {
+  const subject = { change: "passwordChanged", accountId: "usr_private", actor: "Private Name", address: "secret@example" };
+  const english = [
+    renderMessage("security.adminSignIn", [subject], "titles", "en").body,
+    renderMessage("security.adminSignIn", [subject], "plain", "en").body,
+  ];
+  const czech = [
+    renderMessage("security.adminSignIn", [subject], "titles", "cs").body,
+    renderMessage("security.adminSignIn", [subject], "plain", "cs").body,
+  ];
+  assert.ok(english.every((body) => body.includes("The password of an administrator account was changed.")));
+  assert.ok(czech.every((body) => body.includes("Heslo účtu správce bylo změněno.")));
+  for (const body of [...english, ...czech]) {
+    assert.ok(!body.includes("Private Name"));
+    assert.ok(!body.includes("usr_private"));
+    assert.ok(!body.includes("secret@example"));
+  }
+});
+
+test("folded and unknown security changes use the plural count", () => {
+  const folded = [
+    { change: "appAdded", accountId: "usr_private", name: "Private Name" },
+    { change: "passwordChanged", actor: "Private Actor", address: "secret@example" },
+  ];
+  for (const language of ["en", "cs"]) {
+    for (const detail of ["titles", "plain"] as const) {
+      const body = renderMessage("security.adminSignIn", folded, detail, language).body;
+      assert.match(body, /2/, `${language} ${detail}`);
+      for (const privateValue of ["usr_private", "Private Name", "Private Actor", "secret@example"]) {
+        assert.ok(!body.includes(privateValue), `${language} ${detail}`);
+      }
+    }
+  }
+  assert.equal(
+    renderMessage("security.adminSignIn", folded, "titles", "en").body,
+    "2 security changes on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out everywhere and change the password.",
+  );
+  assert.equal(
+    renderMessage("security.admins", [{ change: "privateValue" }], "plain", "cs").body,
+    "1 bezpečnostní změna na účtech správců. Pokud jste to nebyli vy ani jiný správce, otevřete Stremio Offline, odhlaste se všude a změňte heslo.",
+  );
+  assert.equal(
+    renderMessage("security.admins", [{ change: "privateValue" }], "titles", "en").body,
+    "1 security change on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out everywhere and change the password.",
+  );
+});
