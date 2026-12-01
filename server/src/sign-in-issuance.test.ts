@@ -67,42 +67,19 @@ async function fixture(
 const count = async (database: AppDatabase, table: string): Promise<number> =>
   (await database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`))?.count ?? 0;
 
-test("reconcile completes a pending success once with the marker's id, time and device", async (t) => {
-  const { store, database, history, policy } = await fixture(t);
-  const pending = marker();
-  await store.update((state) => { state.pendingSignIns = [pending]; });
-
-  assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), {
-    completed: 1,
-    dropped: 0,
-  });
-  assert.deepEqual(
-    await database.get("SELECT id, at, outcome, source, user_id, device FROM sign_in_attempts"),
-    {
-      id: pending.id,
-      at: pending.at,
-      outcome: "success",
-      source: SOURCE,
-      user_id: pending.userId,
-      device: pending.device,
-    },
-  );
-  assert.deepEqual(
-    await database.get("SELECT id, completed_at FROM sign_in_issuances"),
-    { id: pending.id, completed_at: pending.at },
-  );
+test("an interrupted sign-in never becomes an audit success on restart", async (t) => {
+  const { store, database, policy } = await fixture(t);
+  await store.update((state) => { state.pendingSignIns = [marker()]; });
+  assert.deepEqual(await reconcilePendingSignIns({ store, policy }), { completed: 0, dropped: 1 });
   assert.deepEqual(store.pendingSignIns(), []);
-
-  assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), {
-    completed: 0,
-    dropped: 0,
-  });
-  assert.equal(await count(database, "sign_in_attempts"), 1);
-  assert.equal(await count(database, "sign_in_issuances"), 1);
+  assert.equal(await count(database, "sign_in_attempts"), 0);
+  assert.equal(await count(database, "sign_in_seen"), 0);
+  assert.equal(await count(database, "sign_in_issuances"), 0);
+  assert.deepEqual(await reconcilePendingSignIns({ store, policy }), { completed: 0, dropped: 0 });
 });
 
 test("an existing completion row removes the marker without writing history again", async (t) => {
-  const { store, database, history, policy } = await fixture(t);
+  const { store, database, policy } = await fixture(t);
   const pending = marker();
   await store.update((state) => { state.pendingSignIns = [pending]; });
   await database.run(
@@ -110,7 +87,7 @@ test("an existing completion row removes the marker without writing history agai
     [pending.id, pending.at],
   );
 
-  assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), {
+  assert.deepEqual(await reconcilePendingSignIns({ store, policy }), {
     completed: 1,
     dropped: 0,
   });
@@ -121,7 +98,7 @@ test("an existing completion row removes the marker without writing history agai
 
 for (const invalid of ["disabled", "locked", "banned"] as const) {
   test(`reconcile drops a marker for a ${invalid} account or source`, async (t) => {
-    const { store, database, history, policy } = await fixture(t, { disabled: invalid === "disabled" });
+    const { store, database, policy } = await fixture(t, { disabled: invalid === "disabled" });
     const pending = marker();
     await store.update((state) => { state.pendingSignIns = [pending]; });
     if (invalid === "locked") {
@@ -139,7 +116,7 @@ for (const invalid of ["disabled", "locked", "banned"] as const) {
       });
     }
 
-    assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), {
+    assert.deepEqual(await reconcilePendingSignIns({ store, policy }), {
       completed: 0,
       dropped: 1,
     });
@@ -150,11 +127,11 @@ for (const invalid of ["disabled", "locked", "banned"] as const) {
 }
 
 test("an unavailable policy leaves pending markers untouched", async (t) => {
-  const { store, history, policy } = await fixture(t, { policyAvailable: false });
+  const { store, policy } = await fixture(t, { policyAvailable: false });
   const pending = marker();
   await store.update((state) => { state.pendingSignIns = [pending]; });
 
-  assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), {
+  assert.deepEqual(await reconcilePendingSignIns({ store, policy }), {
     completed: 0,
     dropped: 0,
   });
@@ -162,9 +139,9 @@ test("an unavailable policy leaves pending markers untouched", async (t) => {
 });
 
 test("a marker older than the detail retention is dropped, not completed", async (t) => {
-  const { store, database, history, policy } = await fixture(t);
+  const { store, database, policy } = await fixture(t);
   await store.update((state) => { state.pendingSignIns = [marker({ at: NOW - 31 * 24 * 3_600_000 })]; });
-  assert.deepEqual(await reconcilePendingSignIns({ store, history, policy, now: () => NOW }), { completed: 0, dropped: 1 });
+  assert.deepEqual(await reconcilePendingSignIns({ store, policy }), { completed: 0, dropped: 1 });
   assert.equal(await count(database, "sign_in_attempts"), 0);
   assert.deepEqual(store.pendingSignIns(), []);
 });
@@ -173,12 +150,13 @@ test("reconciling an older marker never moves a newer last-seen time back", asyn
   const { store, database, history, policy } = await fixture(t);
   await history.record({
     outcome: "success",
-    address: { resolved: true, address: SOURCE },
+    address: { resolved: true, address: "203.0.113.89" },
     userId: "usr_00000001",
     userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
   });
   await store.update((state) => { state.pendingSignIns = [marker({ at: NOW - 5 * 24 * 3_600_000 })]; });
-  await reconcilePendingSignIns({ store, history, policy, now: () => NOW });
+  await reconcilePendingSignIns({ store, policy });
+  assert.equal(await count(database, "sign_in_attempts"), 1);
   const rows = await database.all<{ last_seen: number }>("SELECT last_seen FROM sign_in_seen WHERE user_id = 'usr_00000001'");
   assert.ok(rows.length > 0);
   assert.ok(rows.every((row) => row.last_seen === NOW));

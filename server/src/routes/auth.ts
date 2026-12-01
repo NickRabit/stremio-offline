@@ -13,9 +13,10 @@ import { profileAttempts } from "../profile-attempts.js";
 import type { SecurityEvent } from "../notifications/security-events.js";
 import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
 import { signInGuard } from "../sign-in-guard.js";
+import { settleSignIn } from "../sign-in-issuance.js";
 import { deviceDescription } from "../sign-in-history.js";
 import { SignInPolicyError, type BanVerdict, type LockKey } from "../sign-in-policy.js";
-import { appendPendingSignIn, type PendingSignIn, type State } from "../store.js";
+import { appendPendingSignIn, PENDING_SIGN_IN_CAP, type PendingSignIn, type State } from "../store.js";
 import {
   hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, secretTag, SignInChallenges, verifyTotp,
 } from "../totp.js";
@@ -489,10 +490,11 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           return { kind: "wrong", event, spent };
         }
         let signedIn!: UserRecord;
-        let pending!: PendingSignIn;
+        const durable = ctx.signInPolicy?.available && ctx.signInHistory?.available;
+        let pending: PendingSignIn | undefined;
         try {
           await update(
-            matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
+            !durable && matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
             () => ctx.store.update((state) => {
               if (!challenges.take(claims.id)) {
                 throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
@@ -503,8 +505,12 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
               }
               const at = Date.now();
               const factor = spendFactor(live.twoFactor, matched, body, at, 401);
-              signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
+              signedIn = { ...live, ...(!durable && { lastSeenAt: new Date(at).toISOString() }), twoFactor: factor };
               withUser(state, live.id, () => signedIn);
+              if (!durable) return;
+              if ((state.pendingSignIns?.length ?? 0) >= PENDING_SIGN_IN_CAP) {
+                throw new SignInPolicyError("Too many pending sign-ins.");
+              }
               const source = client.resolved ? canonicalAddress(client.address) : undefined;
               pending = {
                 id: randomUUID(),
@@ -512,6 +518,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
                 at,
                 ...(source === undefined ? {} : { source }),
                 device: deviceDescription(userAgent),
+                ...(matched.kind === "recovery" && typeof body.recoveryCode === "string" && { recovery: {
+                  hash: hashRecoveryCode(body.recoveryCode), secretTag: claims.secretTag,
+                } }),
               };
               appendPendingSignIn(state, pending);
             }),
@@ -532,18 +541,36 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           }
           throw error;
         }
-        const event = await gate.issue({
-          outcome: "success",
-          address: client,
-          userId: signedIn.id,
-          userAgent,
-        }, { id: pending.id, at: pending.at });
-        try {
-          await ctx.store.update((state) => {
-            state.pendingSignIns = (state.pendingSignIns ?? []).filter((marker) => marker.id !== pending.id);
-          });
-        } catch {
-          log("WARN", "A completed sign-in marker could not be cleared", {});
+        const record = { outcome: "success" as const, address: client, userId: signedIn.id, userAgent };
+        let event: string | undefined;
+        if (pending) {
+          const marker = pending;
+          try {
+            const extra = matched.kind === "recovery"
+              ? ctx.security?.stageEvent({ change: "recoverySignIn", accountId: signedIn.id })
+              : undefined;
+            event = await gate.issue(record, marker, extra);
+          } catch (error) {
+            // An ambiguous commit must leave the factor reserved until SQLite confirms its outcome.
+            if (!await gate.issuanceExists(marker.id)) {
+              if (marker.recovery) {
+                try {
+                  await ctx.store.update((state) => settleSignIn(state, marker, false));
+                } catch {
+                  log("WARN", "Recovery code rollback deferred until startup", {});
+                }
+              }
+              throw error;
+            }
+            event = client.resolved ? marker.id : undefined;
+          }
+          try {
+            await ctx.store.update((state) => settleSignIn(state, marker, true));
+          } catch {
+            log("WARN", "A completed sign-in marker could not be cleared", {});
+          }
+        } else {
+          event = await gate.record(record);
         }
         const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
         const token = createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember);
@@ -875,6 +902,10 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           ...current,
           twoFactor: { ...spent, recovery: recoveryCodes.map(hashRecoveryCode) },
         }));
+        // A newly generated set also invalidates codes reserved by unfinished sign-ins.
+        for (const marker of state.pendingSignIns ?? []) {
+          if (marker.userId === live.id) delete marker.recovery;
+        }
       }));
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);

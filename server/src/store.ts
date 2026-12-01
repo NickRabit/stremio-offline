@@ -180,6 +180,7 @@ export interface StoredSourceProfile {
 
 /** Code sign-ins whose factor was spent but whose success row may not be in SQLite yet. */
 export interface PendingSignIn {
+  recovery?: { hash: string; secretTag: string };
   /** Issuance id; also the history event id of the success row. */
   id: string;
   userId: string;

@@ -2,14 +2,15 @@ import type { ClientAddress } from "./client-address.js";
 import type { RouteContext } from "./routes/context.js";
 import type { SignInRecordInput } from "./sign-in-history.js";
 import { SignInPolicyError, type BanVerdict, type LockKey, type PolicyView } from "./sign-in-policy.js";
-import { StorageError } from "./storage/app-database.js";
+import { StorageError, type Statement } from "./storage/app-database.js";
 
 export interface SignInGate {
   sourceBan(address: ClientAddress): Promise<BanVerdict>;
   isLocked(key: LockKey): Promise<boolean>;
   failure(record: SignInRecordInput, key: LockKey): Promise<string | undefined>;
   record(record: SignInRecordInput): Promise<string | undefined>;
-  issue(record: SignInRecordInput, issuance: { id: string; at: number }): Promise<string | undefined>;
+  issuanceExists(id: string): Promise<boolean>;
+  issue(record: SignInRecordInput, issuance: { id: string; at: number }, extra?: Statement[]): Promise<string | undefined>;
 }
 
 export interface SignInGuard {
@@ -33,6 +34,7 @@ export function signInGuard(
       isLocked: async () => false,
       failure: async (record) => history?.record(record),
       record: async (record) => history?.record(record),
+      issuanceExists: async () => false,
       issue: async (record) => history?.record(record),
     };
     return {
@@ -68,10 +70,12 @@ export function signInGuard(
       history.commitWith(prepared);
       return prepared.id;
     },
-    issue: async (record, issuance) => {
+    issuanceExists: (id) => policyCall(() => view.issuanceExists(id)),
+    issue: async (record, issuance, extra = []) => {
       const prepared = history.prepare(record, issuance);
       await policyCall(() => view.commit([
         ...prepared.statements,
+        ...extra,
         {
           sql: "INSERT INTO sign_in_issuances (id, completed_at) VALUES (?, ?)",
           params: [issuance.id, issuance.at],

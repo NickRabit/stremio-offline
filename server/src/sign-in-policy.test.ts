@@ -486,17 +486,18 @@ test("prune removes aged state and keeps active permanent bans and cleanup recor
     },
     { sql: "INSERT INTO sign_in_policy_cleanups (id, scope, at) VALUES ('kept', 'all', ?)", params: [NOW - 100 * DAY] },
     { sql: "INSERT INTO sign_in_issuances (id, completed_at) VALUES ('old-issuance', ?)", params: [NOW - 91 * DAY] },
+    { sql: "INSERT INTO sign_in_issuances (id, completed_at) VALUES ('pending-issuance', ?)", params: [NOW - 91 * DAY] },
     { sql: "INSERT INTO sign_in_issuances (id, completed_at) VALUES ('new-issuance', ?)", params: [NOW] },
   ]);
   now.value = NOW;
-  await policy.prune();
+  await policy.prune(() => ["pending-issuance"]);
   assert.deepEqual(await database.all("SELECT source FROM sign_in_source_failures"), [{ source: "new-source" }]);
   assert.deepEqual(await database.all("SELECT lock_key FROM sign_in_lock_failures"), [{ lock_key: "new" }]);
   assert.deepEqual(await database.all("SELECT lock_key FROM sign_in_locks"), [{ lock_key: "active" }]);
   assert.deepEqual(await database.all("SELECT id FROM sign_in_bans"), [{ id: "permanent" }]);
   assert.deepEqual(await database.all("SELECT id FROM sign_in_policy_actions"), [{ id: "new-action" }]);
   assert.deepEqual(await database.all("SELECT id FROM sign_in_policy_cleanups"), [{ id: "kept" }]);
-  assert.deepEqual(await database.all("SELECT id FROM sign_in_issuances"), [{ id: "new-issuance" }]);
+  assert.deepEqual(await database.all("SELECT id FROM sign_in_issuances ORDER BY id"), [{ id: "new-issuance" }, { id: "pending-issuance" }]);
 });
 
 test("unresolved failures count towards a lock but never as a distinct source", async (t) => {

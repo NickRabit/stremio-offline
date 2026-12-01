@@ -14,11 +14,12 @@ import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "../clie
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger, readLog } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
+import { reconcilePendingSignIns } from "../sign-in-issuance.js";
 import { SignInHistory, type SignInRecordInput } from "../sign-in-history.js";
 import { SignInPolicy, type Actor } from "../sign-in-policy.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "../storage/app-database.js";
 import { Store, type UserPrefs } from "../store.js";
-import { totpAt, totpCounter } from "../totp.js";
+import { hashRecoveryCode, secretTag, totpAt, totpCounter } from "../totp.js";
 import { findUserById, type Role, type UserRecord } from "../users.js";
 import { privateAuthResponses, registerAuthRoutes } from "./auth.js";
 import type { RouteContext } from "./context.js";
@@ -50,6 +51,7 @@ interface RealDatabase {
 }
 
 interface MountOptions {
+  dataDir?: string;
   vary?: string;
   audit?: AuditCapture;
   database?: boolean | RealDatabase;
@@ -59,7 +61,7 @@ interface MountOptions {
  *  express instance with the same state the server passes in -- only the store is
  *  redirected to a throwaway directory. A `state` replaces the file it loads. */
 const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harness> => {
-  const dir = await mkdtemp(path.join(tmpdir(), "routes-auth-"));
+  const dir = options.dataDir ?? await mkdtemp(path.join(tmpdir(), "routes-auth-"));
   if (state) await writeFile(path.join(dir, "state.json"), JSON.stringify(state));
   const store = new Store(dir, dir);
   await store.load();
@@ -77,6 +79,7 @@ const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harne
   if (database && history && policy) {
     history.attachDatabase(database);
     policy.attachDatabase(database);
+    await reconcilePendingSignIns({ store, policy });
   }
   let beforeUpdate: (() => Promise<void>) | undefined;
   const update = store.update.bind(store);
@@ -153,7 +156,7 @@ const mount = async (state?: unknown, options: MountOptions = {}): Promise<Harne
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rawDatabase?.close();
-      await rm(dir, { recursive: true, force: true });
+      if (!options.dataDir) await rm(dir, { recursive: true, force: true });
     },
   };
 };
@@ -1565,10 +1568,17 @@ test("recovery codes require TOTP to regenerate and invalidate the old set", asy
   assert.equal(refused.status, 400);
   assert.equal(await keyOf(refused), "err.badCode");
   const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.apps[0]!.lastStep;
+  await harness.store.update((state) => {
+    state.pendingSignIns = [{
+      id: "interrupted", at: Date.now(), userId: owner.id, device: "Unknown",
+      recovery: { hash: hashRecoveryCode(enabled.recoveryCodes[0]!), secretTag: secretTag(harness.store.users()[0]!.secret) },
+    }];
+  });
   const regenerated = await api(harness.base, "/api/auth/two-factor/recovery-codes", {
     method: "POST", cookie: enabled.cookie, body: { code: nextCode(enabled.secret, step) },
   });
   assert.equal(regenerated.status, 200);
+  assert.equal(harness.store.pendingSignIns()[0]?.recovery, undefined);
   const recoveryCodes = (await regenerated.json() as { recoveryCodes: string[] }).recoveryCodes;
   assert.equal(recoveryCodes.length, 10);
   const challenge = await startCodeSignIn(harness, "current-secret", "10.60.0.1");
@@ -2427,4 +2437,83 @@ test("a marker-clearing state failure leaves the completed session valid and log
   await flushLog();
   const warning = await readLog({ level: "WARN", search: "A completed sign-in marker could not be cleared" });
   assert.match(warning, /A completed sign-in marker could not be cleared/);
+});
+
+for (const outcome of ["rejected", "unreadable receipt", "lost acknowledgement"] as const) {
+  test(`the last recovery code is spent exactly once across restart after ${outcome}`, async (t) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "recovery-retry-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const first = await mount(undefined, { dataDir: dir, database: {
+      now: Date.now,
+      wrap: (database) => new Proxy(database, {
+        get(target, property) {
+          if (property === "batch") return async (statements: Statement[]) => {
+            if (statements.some(({ sql }) => sql.includes("INSERT INTO sign_in_issuances"))) {
+              if (outcome === "lost acknowledgement") await target.batch(statements);
+              throw new StorageError("sql", "injected issuance failure");
+            }
+            return target.batch(statements);
+          };
+          if (property === "get" && outcome === "unreadable receipt") return (sql: string, params?: Parameters<AppDatabase["get"]>[1]) => {
+            if (sql.includes("FROM sign_in_issuances")) throw new StorageError("sql", "receipt unavailable");
+            return target.get(sql, params);
+          };
+          const value = Reflect.get(target, property, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    } });
+    const recoveryCode = "1234-5678-90AB";
+    const password = "right-password";
+    const signIn = async (harness: Harness) => {
+      const ip = "203.0.113.78";
+      const challenge = await startCodeSignIn(harness, password, ip);
+      return api(harness.base, "/api/auth/login/code", { method: "POST", ip, body: { challenge, recoveryCode } });
+    };
+    try {
+      await seedUser(first.store, { password, twoFactor: factorRecord("JBSWY3DPEHPK3PXP", -1, [hashRecoveryCode(recoveryCode)]) });
+      const response = await signIn(first);
+      assert.equal(response.status, outcome === "lost acknowledgement" ? 200 : 503);
+      assert.equal(response.headers.has("set-cookie"), outcome === "lost acknowledgement");
+      assert.equal(first.store.pendingSignIns().length, outcome === "unreadable receipt" ? 1 : 0);
+    } finally {
+      await first.close();
+    }
+
+    const restarted = await mount(undefined, { dataDir: dir, database: true });
+    t.after(restarted.close);
+    assert.deepEqual(restarted.store.pendingSignIns(), []);
+    if (outcome !== "lost acknowledgement") {
+      assert.equal(await tableCount(restarted.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 0);
+      const accepted = await signIn(restarted);
+      assert.equal(accepted.status, 200);
+      assert.ok(accepted.headers.get("set-cookie"));
+    }
+    assert.equal(await keyOf(await signIn(restarted)), "err.badCode");
+    assert.equal(await tableCount(restarted.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 1);
+  });
+}
+
+test("a JSON-only sign-in leaves no pending issuance for a later SQLite installation", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "json-signin-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const harness = await mount(undefined, { dataDir: dir });
+  try {
+    const secret = "JBSWY3DPEHPK3PXP";
+    await seedUser(harness.store, { twoFactor: factorRecord(secret, -1) });
+    const challenge = await startCodeSignIn(harness, "current-secret", "203.0.113.12");
+    harness.beforeNextUpdate(async () => {
+      harness.beforeNextUpdate(async () => { throw new Error("unexpected second state write"); });
+    });
+    const response = await api(harness.base, "/api/auth/login/code", {
+      method: "POST", ip: "203.0.113.12", body: { challenge, code: nextCode(secret, -1) },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(harness.store.pendingSignIns(), []);
+  } finally {
+    await harness.close();
+  }
+  const sqlite = await mount(undefined, { dataDir: dir, database: true });
+  t.after(sqlite.close);
+  assert.equal(await tableCount(sqlite.database!, "sign_in_attempts"), 0);
 });

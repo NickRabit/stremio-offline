@@ -444,7 +444,7 @@ export class SignInPolicy {
     });
   }
 
-  prune(): Promise<void> {
+  prune(pendingIssuances?: () => readonly string[]): Promise<void> {
     return this.exclusive(async () => {
       const database = this.database;
       if (!database) return;
@@ -460,7 +460,10 @@ export class SignInPolicy {
           params: [now - RETENTION_MS, now - RETENTION_MS],
         },
         { sql: "DELETE FROM sign_in_policy_actions WHERE at <= ?", params: [now - RETENTION_MS] },
-        { sql: "DELETE FROM sign_in_issuances WHERE completed_at <= ?", params: [now - RETENTION_MS] },
+        ...(pendingIssuances === undefined ? [] : [{
+          sql: "DELETE FROM sign_in_issuances WHERE completed_at <= ? AND id NOT IN (SELECT value FROM json_each(?))",
+          params: [now - RETENTION_MS, JSON.stringify(pendingIssuances())],
+        }]),
       ]);
     });
   }

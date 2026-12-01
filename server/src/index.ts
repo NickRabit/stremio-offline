@@ -265,7 +265,7 @@ const notifications = new NotificationStore({
 });
 await store.load();
 if (database) {
-  await reconcilePendingSignIns({ store, history: signInHistory, policy: signInPolicy, now: Date.now });
+  await reconcilePendingSignIns({ store, policy: signInPolicy });
 }
 await notifications.load();
 const notificationTransports = {
@@ -1627,7 +1627,7 @@ const maintenance = createMaintenance({
     { name: "remote-images", run: () => remoteImages.maintain() },
     { name: "notifications", run: () => notifications.prune() },
     { name: "sign-in-history", run: () => signInHistory.prune() },
-    { name: "sign-in-policy", run: () => signInPolicy.prune() },
+    { name: "sign-in-policy", run: () => signInPolicy.prune(() => store.pendingSignIns().map(({ id }) => id)) },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
     {
