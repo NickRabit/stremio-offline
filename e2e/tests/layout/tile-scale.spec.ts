@@ -13,13 +13,19 @@ const save = async (page: Page, patch: Record<string, string>) => {
   expect((await page.request.patch("/api/settings", { data: patch })).ok()).toBe(true);
 };
 
-const width = (page: Page, selector: string) =>
-  page.locator(selector).first().evaluate((element) => element.getBoundingClientRect().width);
+// A shelf swaps its placeholders for the loaded cards after it first shows, so the width counts once
+// a card has been laid out.
+const width = async (page: Page, selector: string) => {
+  const measure = () => page.locator(selector).first().evaluate((element) => element.getBoundingClientRect().width);
+  await expect.poll(measure).toBeGreaterThan(0);
+  return measure();
+};
 
 const tileWidths = async (page: Page) => {
   await page.goto("/");
   await page.evaluate(() => localStorage.removeItem("tile-layout"));
   await page.reload();
+  await goToView(page, "Domů");
   await expect(page.locator(".home-row .resume-strip .browse-item").first()).toBeVisible();
   const home = await width(page, ".home-row .resume-strip .browse-item");
   await goToView(page, "Katalog");
