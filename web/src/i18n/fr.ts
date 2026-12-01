@@ -1682,6 +1682,7 @@ export const fr: Catalog = {
   "err.signInRuleCoversException": "Cette règle chevauche une plage d'adresses autorisée.",
   "err.signInRuleConflictsBan": "Cette plage chevauche un blocage manuel actif.",
   "err.signInRuleLimit": "La limite de règles actives est atteinte.",
+  "err.signInRuleNotFound": "La règle ou le verrouillage n'existe plus.",
   "err.tooManyAttempts": "Trop de tentatives infructueuses. Réessayez dans {seconds} s.",
   "err.signInBanned": "La connexion depuis cette adresse est bloquée. Réessayez dans {seconds} s.",
   "err.signInBannedPermanent": "La connexion depuis cette adresse est bloquée.",

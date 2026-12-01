@@ -1682,6 +1682,7 @@ export const es: Catalog = {
   "err.signInRuleCoversException": "Esta regla se solapa con un rango de direcciones permitido.",
   "err.signInRuleConflictsBan": "Este rango se solapa con un bloqueo manual activo.",
   "err.signInRuleLimit": "Se ha alcanzado el límite de reglas activas.",
+  "err.signInRuleNotFound": "La regla o el bloqueo ya no existe.",
   "err.tooManyAttempts": "Demasiados intentos fallidos. Inténtalo de nuevo en {seconds} s.",
   "err.signInBanned": "El inicio de sesión desde esta dirección está bloqueado. Inténtalo de nuevo en {seconds} s.",
   "err.signInBannedPermanent": "El inicio de sesión desde esta dirección está bloqueado.",

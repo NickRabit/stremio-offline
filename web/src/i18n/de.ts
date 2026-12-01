@@ -1682,6 +1682,7 @@ export const de: Catalog = {
   "err.signInRuleCoversException": "Diese Regel überschneidet sich mit einem erlaubten Adressbereich.",
   "err.signInRuleConflictsBan": "Dieser Bereich überschneidet sich mit einer aktiven manuellen Sperre.",
   "err.signInRuleLimit": "Die Höchstzahl aktiver Regeln ist erreicht.",
+  "err.signInRuleNotFound": "Die Regel oder Sperre existiert nicht mehr.",
   "err.tooManyAttempts": "Zu viele gescheiterte Versuche. Versuchen Sie es in {seconds} Sekunden erneut.",
   "err.signInBanned": "Die Anmeldung von dieser Adresse ist gesperrt. Versuchen Sie es in {seconds} Sekunden erneut.",
   "err.signInBannedPermanent": "Die Anmeldung von dieser Adresse ist gesperrt.",

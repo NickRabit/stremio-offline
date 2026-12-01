@@ -1766,6 +1766,7 @@ export const cs: Catalog = {
   "err.signInRuleCoversException": "Toto pravidlo se překrývá s povoleným rozsahem adres.",
   "err.signInRuleConflictsBan": "Tento rozsah se překrývá s aktivní ruční blokací.",
   "err.signInRuleLimit": "Bylo dosaženo limitu aktivních pravidel.",
+  "err.signInRuleNotFound": "Pravidlo nebo zámek už neexistuje.",
   "err.profileUnavailable": "Tento profil není k dispozici.",
   "err.badPin": "Nesprávný PIN.",
   "err.pinLocked": "Příliš mnoho chybných PINů. Použijte heslo.",

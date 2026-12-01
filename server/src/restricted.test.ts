@@ -46,6 +46,8 @@ test("secret GETs match DENIED_GETS and ordinary GETs do not", () => {
   assert.equal(isDeniedGet("GET", "/settings/export"), true);
   assert.equal(isDeniedGet("GET", "/logs"), true);
   assert.equal(isDeniedGet("GET", "/diagnostics"), true);
+  assert.equal(isDeniedGet("GET", "/security/rules"), true);
+  assert.equal(isDeniedGet("GET", "/security/locks"), true);
   assert.equal(isDeniedGet("GET", "/addons"), false);
   assert.equal(isDeniedGet("GET", "/catalogs"), false);
   assert.equal(isDeniedGet("GET", "/downloads"), false);

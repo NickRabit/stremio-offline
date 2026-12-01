@@ -1770,6 +1770,7 @@ export const en = {
   "err.signInRuleCoversException": "This rule overlaps an allowed address range.",
   "err.signInRuleConflictsBan": "This range overlaps an active manual ban.",
   "err.signInRuleLimit": "The limit of active rules has been reached.",
+  "err.signInRuleNotFound": "The rule or lock no longer exists.",
   "err.profileUnavailable": "That profile is not available.",
   "err.badPin": "Wrong PIN.",
   "err.pinLocked": "Too many wrong PINs. Use the password.",

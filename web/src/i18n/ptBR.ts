@@ -1682,6 +1682,7 @@ export const ptBR: Catalog = {
   "err.signInRuleCoversException": "Esta regra se sobrepõe a um intervalo de endereços permitido.",
   "err.signInRuleConflictsBan": "Este intervalo se sobrepõe a um bloqueio manual ativo.",
   "err.signInRuleLimit": "O limite de regras ativas foi atingido.",
+  "err.signInRuleNotFound": "A regra ou o bloqueio não existe mais.",
   "err.tooManyAttempts": "Muitas tentativas fracassadas. Tente novamente em {seconds} segundos.",
   "err.signInBanned": "O login a partir deste endereço está bloqueado. Tente novamente em {seconds} segundos.",
   "err.signInBannedPermanent": "O login a partir deste endereço está bloqueado.",

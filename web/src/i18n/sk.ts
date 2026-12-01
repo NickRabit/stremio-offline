@@ -1684,6 +1684,7 @@ export const sk: Catalog = {
   "err.signInRuleCoversException": "Toto pravidlo sa prekrýva s povoleným rozsahom adries.",
   "err.signInRuleConflictsBan": "Tento rozsah sa prekrýva s aktívnym ručným blokovaním.",
   "err.signInRuleLimit": "Bol dosiahnutý limit aktívnych pravidiel.",
+  "err.signInRuleNotFound": "Pravidlo alebo zámok už neexistuje.",
   "err.tooManyAttempts": "Príliš veľa neúspešných pokusov. Skúste to znova o {seconds} s.",
   "err.signInBanned": "Prihlásenie z tejto adresy je zablokované. Skúste to znova o {seconds} s.",
   "err.signInBannedPermanent": "Prihlásenie z tejto adresy je zablokované.",

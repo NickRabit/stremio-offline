@@ -1684,6 +1684,7 @@ export const ru: Catalog = {
   "err.signInRuleCoversException": "Это правило пересекается с разрешённым диапазоном адресов.",
   "err.signInRuleConflictsBan": "Этот диапазон пересекается с активной ручной блокировкой.",
   "err.signInRuleLimit": "Достигнут лимит активных правил.",
+  "err.signInRuleNotFound": "Правило или блокировка больше не существует.",
   "err.tooManyAttempts": "Слишком много неудачных попыток. Повторите попытку через {seconds} сек.",
   "err.signInBanned": "Вход с этого адреса заблокирован. Повторите попытку через {seconds} сек.",
   "err.signInBannedPermanent": "Вход с этого адреса заблокирован.",

@@ -1684,6 +1684,7 @@ export const pl: Catalog = {
   "err.signInRuleCoversException": "Ta reguła nakłada się na dozwolony zakres adresów.",
   "err.signInRuleConflictsBan": "Ten zakres nakłada się na aktywną ręczną blokadę.",
   "err.signInRuleLimit": "Osiągnięto limit aktywnych reguł.",
+  "err.signInRuleNotFound": "Reguła lub blokada już nie istnieje.",
   "err.tooManyAttempts": "Zbyt wiele nieudanych prób. Spróbuj ponownie za {seconds} s.",
   "err.signInBanned": "Logowanie z tego adresu jest zablokowane. Spróbuj ponownie za {seconds} s.",
   "err.signInBannedPermanent": "Logowanie z tego adresu jest zablokowane.",

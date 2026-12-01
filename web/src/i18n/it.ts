@@ -1682,6 +1682,7 @@ export const it: Catalog = {
   "err.signInRuleCoversException": "Questa regola si sovrappone a un intervallo di indirizzi consentito.",
   "err.signInRuleConflictsBan": "Questo intervallo si sovrappone a un blocco manuale attivo.",
   "err.signInRuleLimit": "È stato raggiunto il limite di regole attive.",
+  "err.signInRuleNotFound": "La regola o il blocco non esiste più.",
   "err.tooManyAttempts": "Troppi tentativi falliti. Riprova tra {seconds} secondi.",
   "err.signInBanned": "L'accesso da questo indirizzo è bloccato. Riprova tra {seconds} secondi.",
   "err.signInBannedPermanent": "L'accesso da questo indirizzo è bloccato.",
