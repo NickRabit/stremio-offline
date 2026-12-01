@@ -28,6 +28,10 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   const [browse, setBrowse] = useState<BrowseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const browseRequest = useRef(0);
+  // Bumped whenever a load lands; a refresh started before that would otherwise drop an appended page.
+  const browseApplied = useRef(0);
+  const loaded = useRef(0);
+  loaded.current = browse?.items.length ?? 0;
   const browseLocation = useRef("");
   const browseSeed = useRef(String(Date.now()));
   browseLocation.current = JSON.stringify([path, query, sort, desc, unconfirmed]);
@@ -43,6 +47,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
         ? await api.favorites(options)
         : await api.browse({ ...options, path: target, query, unconfirmed });
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
+      browseApplied.current += 1;
       setBrowse((previous) => skip && previous ? { ...page, items: [...previous.items, ...page.items] } : page);
     } catch (error) { if (request === browseRequest.current && wanted === browseLocation.current) fail(error); }
     finally { if (request === browseRequest.current) setBusy(false); }
@@ -52,12 +57,14 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     const location = JSON.stringify([path, query, sort, desc, unconfirmed]);
     if (location !== browseLocation.current) return;
     const request = browseRequest.current;
+    const landed = browseApplied.current;
     try {
-      const options = { limit: Math.max(60, limit), sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
+      const options = { limit: Math.max(60, limit, loaded.current), sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
       const page = path === ":favorites"
         ? await api.favorites(options)
         : await api.browse({ ...options, path, query, unconfirmed });
-      if (location === browseLocation.current && request === browseRequest.current) setBrowse(page);
+      if (location === browseLocation.current && request === browseRequest.current
+        && landed === browseApplied.current) setBrowse(page);
     } catch { /* Artwork refresh is optional. */ }
   }, [path, query, sort, desc, unconfirmed]);
 
