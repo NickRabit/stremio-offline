@@ -1908,7 +1908,7 @@ export function App() {
     const tabs = bar.querySelector(":scope>.catalog-type-switch");
     if (tabs) observer.observe(tabs);
     return () => { observer.disconnect(); root.style.removeProperty("--catalog-trigger-w"); };
-  }, [view, catalogOpensDetail, catalogCompact, currentCatalog, submittedQuery]);
+  }, [view, catalogOpensDetail, catalogCompact, currentCatalog, submittedQuery, catalogueDetail === null]);
   const toggleShape = async (key: "catalogTileShape" | "libraryTileShape" | "favoritesTileShape" | "resumeTileShape" | "followingTileShape" | "homeTileShape" | "searchTileShape") => {
     try { await persistSettings({ [key]: settings[key] === "wide" ? "poster" : "wide" }); }
     catch (e) { fail(e); }
@@ -2763,7 +2763,11 @@ export function App() {
         earlySources = true;
       }
       const answered = await metadata;
-      detail = mergeMetaDetail(item, answered); setSelected(detail); setSelectedDownloadTitle(localizedDownloadTitle(item, answered, downloadTitleLanguage));
+      detail = mergeMetaDetail(item, answered);
+      // A title closed while its metadata was on the way (another title, or the switch to the
+      // full detail) must not come back with the late answer.
+      if (!isCurrentSourcesRequest(request)) return;
+      setSelected(detail); setSelectedDownloadTitle(localizedDownloadTitle(item, answered, downloadTitleLanguage));
     } catch { /* catalog item is still useful */ }
     finally { if (isCurrentSourcesRequest(request)) setMetaLoading(false); }
     // The sources fetch moves the same token, so an abandoned open must not start one.
@@ -4151,6 +4155,10 @@ export function App() {
               onClick={(event) => expandCatalogToolbar(event.currentTarget)}>„{submittedQuery}“ · {scopeLabel}</button>}
           </div></div></div>
           <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className="panel-head"><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small><span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>
+            {!child && <span className="open-mode tile-shape-switch" role="group" aria-label={t("settings.catalogShape")}>
+              <button type="button" aria-pressed={settings.catalogTileShape !== "wide"} aria-label={t("catalog.shapePoster")} title={t("catalog.shapePoster")} onClick={() => { if (settings.catalogTileShape === "wide") void toggleShape("catalogTileShape"); }}><RectangleVertical/></button>
+              <button type="button" aria-pressed={settings.catalogTileShape === "wide"} aria-label={t("catalog.shapeWide")} title={t("catalog.shapeWide")} onClick={() => { if (settings.catalogTileShape !== "wide") void toggleShape("catalogTileShape"); }}><RectangleHorizontal/></button>
+            </span>}
             {!child && !restricted && <span className="open-mode" role="group" aria-label={t("catalog.openMode")}>
               <button type="button" aria-pressed={!catalogOpensDetail} title={t("catalog.openInPanel")} onClick={() => { if (catalogOpensDetail) toggleCatalogOpen(); }}><PanelRight/>{t("catalog.openModePanel")}</button>
               <button type="button" aria-pressed={catalogOpensDetail} title={t("catalog.openInDetail")} onClick={() => { if (!catalogOpensDetail) toggleCatalogOpen(); }}><Maximize2/>{t("catalog.openModeDetail")}</button>

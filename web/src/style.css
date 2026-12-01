@@ -3089,3 +3089,31 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 .tile-size-small .catalog-open-detail{--catalog-tile-poster:clamp(96px,6cqw,160px);--catalog-tile-wide:clamp(170px,12cqw,320px)}
 .tile-size-medium .catalog-open-detail{--catalog-tile-poster:clamp(112px,7.2cqw,195px);--catalog-tile-wide:clamp(200px,15.4cqw,420px)}
 .tile-size-large .catalog-open-detail{--catalog-tile-poster:clamp(150px,11cqw,300px);--catalog-tile-wide:clamp(280px,22.5cqw,560px)}
+/* Desktop, scrolled into the results: the heading and the search bar fold away as they do on a
+   phone, and the filter row stays, with the button that brings search back. */
+@media(min-width:981px){
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog>.catalog-view>.heading{flex-shrink:0;max-height:120px;overflow:hidden;transition:max-height .34s cubic-bezier(.22,.7,.26,1),opacity .2s ease,margin .34s cubic-bezier(.22,.7,.26,1)}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog>.catalog-view.catalog-compact>.heading{max-height:0;margin:0;opacity:0}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog .catalog-view .fold{display:grid;grid-template-rows:1fr;grid-column:1/-1;min-width:0;min-height:0;transition:grid-template-rows .34s cubic-bezier(.22,.7,.26,1),opacity .2s ease,margin .34s cubic-bezier(.22,.7,.26,1)}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog .catalog-view .fold>*{min-height:0;overflow:hidden}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog .catalog-view .fold.suggesting>*{overflow:visible}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog .catalog-view .fold.closed{grid-template-rows:0fr;opacity:0;pointer-events:none}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog .catalog-view .fold.closed>*{margin-bottom:0;padding-top:0;padding-bottom:0;border-top-width:0;border-bottom-width:0}
+  :root:not([data-viewport~="catalog-tablet"]) main.view-catalog .catalog-view.catalog-compact .filterbar>.header-expand{display:inline-flex;flex:0 0 35px;width:35px;height:35px;min-height:35px;padding:0;justify-content:center}
+}
+/* The landscape tablet with its menu open keeps two equal columns; the full width has one. */
+:root[data-viewport~="catalog-tablet"] .app-shell:not(.sidebar-collapsed) main.view-catalog>.catalog-view.catalog-open-detail:has(>.catalog-layout){--catalog-cols:minmax(0,1fr)}
+/* Wide tiles take their minimum from the same corrected sizes. */
+.catalog-shape-wide .catalog-open-detail{--catalog-tile-min:var(--catalog-tile-wide)}
+/* How the results look sits over the results: tile shape, then what a title opens. The filter
+   row keeps what is browsed. A phone has no room in that header and keeps the shape in its bar. */
+.panel-head>.tile-shape-switch{display:none}
+.tile-shape-switch>button{padding:0 7px}
+.tile-shape-switch>button svg{width:14px;height:14px}
+@media(min-width:701px) and (min-height:501px){
+  .panel-head>.tile-shape-switch{display:inline-flex}
+  .catalog-view .filterbar>.shape-toggle{display:none}
+  @container (max-width:819px){
+    .catalog-view:not(.catalog-compact) .filterbar:has(>.catalog-trigger){grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"type catalog" "genre sort"}
+  }
+}
