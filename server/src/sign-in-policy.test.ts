@@ -495,3 +495,47 @@ test("prune removes aged state and keeps active permanent bans and cleanup recor
   assert.deepEqual(await database.all("SELECT id FROM sign_in_policy_actions"), [{ id: "new-action" }]);
   assert.deepEqual(await database.all("SELECT id FROM sign_in_policy_cleanups"), [{ id: "kept" }]);
 });
+
+test("unresolved failures count towards a lock but never as a distinct source", async (t) => {
+  const { policy } = await fixture(t);
+  const unresolved: ClientAddress = { resolved: false, peer: "203.0.113.250" };
+  for (let index = 0; index < 10; index += 1) await fail(policy, "203.0.113.30", "mixed");
+  for (let index = 0; index < 10; index += 1) await fail(policy, "203.0.113.31", "mixed");
+  for (let index = 0; index < 10; index += 1) {
+    await policy.recordFailure({ address: unresolved, key: { kind: "account", id: "mixed" } });
+  }
+  // Thirty failures, two known sources: no lock.
+  assert.equal(await policy.isLocked({ kind: "account", id: "mixed" }), false);
+  // A third real source crosses it; the unresolved failures still count towards the total.
+  const crossings = await fail(policy, "203.0.113.32", "mixed");
+  assert.equal(crossings[0]?.kind, "lock");
+});
+
+test("the cap counts rows, so gaps in ids never drop a failure under the cap", async (t) => {
+  const { database, policy } = await fixture(t, { failureCap: 5 });
+  for (const id of [1, 4, 5, 6]) {
+    await database.run(
+      "INSERT INTO sign_in_lock_failures (id, lock_key, lock_source, at) VALUES (?, 'account:gaps', '203.0.113.70', ?)",
+      [id, NOW],
+    );
+  }
+  await fail(policy, "203.0.113.70", "gaps");
+  assert.equal(await count(database, "SELECT COUNT(*) AS count FROM sign_in_lock_failures WHERE lock_key = 'account:gaps'"), 5);
+});
+
+test("stored and automatic bans never apply to an address trusted as a proxy now", async (t) => {
+  const trusted: string[] = [];
+  const { database, policy } = await fixture(t, { trusted });
+  await database.run(
+    "INSERT INTO sign_in_bans (id, kind, family, network, prefix, started_at, expires_at) VALUES ('old', 'manual', 4, '203.0.113.0', 24, ?, NULL)",
+    [NOW],
+  );
+  assert.deepEqual(await policy.sourceBan(address("203.0.113.80")), { banned: true, permanent: true });
+  // The operator trusts the proxy after the rule was stored.
+  trusted.push("203.0.113.80/32");
+  assert.deepEqual(await policy.sourceBan(address("203.0.113.80")), { banned: false });
+  assert.deepEqual(await policy.sourceBan(address("203.0.113.81")), { banned: true, permanent: true });
+  for (let index = 0; index < 20; index += 1) await fail(policy, "203.0.113.80", "proxy");
+  assert.equal(await count(database, "SELECT COUNT(*) AS count FROM sign_in_source_failures WHERE source = '203.0.113.80'"), 0);
+  assert.equal(await count(database, "SELECT COUNT(*) AS count FROM sign_in_bans WHERE kind = 'auto'"), 0);
+});

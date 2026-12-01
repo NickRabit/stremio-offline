@@ -142,11 +142,11 @@ const keyText = (key: LockKey): string => {
   return `name:${digest}`;
 };
 
-// Rows are inserted in time order, so the row id orders them too. Keeping only the ids within
-// `cap` of the newest bounds the table with one lookup of MAX(id), no scan; gaps left by deletes
-// only make it keep fewer rows, never more.
+// Rows are inserted in time order, so the row id orders them too. The cut-off is the id of the
+// (cap+1)-th newest row, found by walking the primary key from the end: it counts rows, not ids,
+// so gaps left by ban, lock and unlock deletes never drop a row while the table is under the cap.
 const capStatement = (table: string, cap: number): Statement => ({
-  sql: `DELETE FROM ${table} WHERE id <= (SELECT MAX(id) FROM ${table}) - ?`,
+  sql: `DELETE FROM ${table} WHERE id <= (SELECT id FROM ${table} ORDER BY id DESC LIMIT 1 OFFSET ?)`,
   params: [cap],
 });
 
@@ -482,11 +482,12 @@ export class SignInPolicy {
     if (!address.resolved) return { banned: false };
     const canonical = canonicalAddress(address.address);
     if (!canonical) return { banned: false };
+    // Checked against the trusted ranges in force now, not the ones when a rule was stored: an
+    // operator who later trusts a proxy must not find it banned by an older rule.
+    if (this.isTrusted(canonical)) return { banned: false };
     const now = this.now();
     const allowances = await this.allowRows(database);
     if (allowances.some((entry) => rangeContains(rangeOf(entry), canonical))) return { banned: false };
-    // Automatic bans are host bans and can be many, so they are looked up by address; manual
-    // rules are few (capped) and are matched as ranges.
     // Two queries so each one is answered from the (kind, network) index; an OR here made SQLite
     // walk every expired automatic ban kept for the escalation window.
     const columns = "id, kind, family, network, prefix, started_at, expires_at, actor, reason";
@@ -528,7 +529,7 @@ export class SignInPolicy {
       sourceAllowed = allowances.some((entry) => rangeContains(rangeOf(entry), source));
       sourceBanned = (await this.sourceBanWith(database, { resolved: true, address: source })).banned;
     }
-    const storeSource = Boolean(source) && !sourceAllowed && !sourceBanned && !isPrivateAddress(source!);
+    const storeSource = Boolean(source) && !sourceAllowed && !sourceBanned && !isPrivateAddress(source!) && !this.isTrusted(source!);
     const sourceText = source ?? "";
     const sourceCount = storeSource
       ? await database.get<CountRow>(
@@ -546,7 +547,9 @@ export class SignInPolicy {
       ? this.sourceCrossing(previouslyBanned, sourceText, now)
       : undefined;
 
-    const lockSourceText = input.address.resolved && source ? lockSource(source) : "unresolved";
+    // An unresolved client still counts towards the thirty failures but is no source at all:
+    // NULL is left out of COUNT(DISTINCT), so it can never be the third distinct source.
+    const lockSourceText = source ? lockSource(source) : null;
     const lockCount = !locked
       ? await database.get<LockCountRow>(
         `SELECT COUNT(*) AS count, COUNT(DISTINCT lock_source) AS distinctSources,
@@ -555,7 +558,8 @@ export class SignInPolicy {
         [lockSourceText, lockKey, since],
       )
       : undefined;
-    const newDistinct = (lockCount?.distinctSources ?? 0) + (lockCount?.currentSource === 1 ? 0 : 1);
+    const addsSource = lockSourceText !== null && lockCount?.currentSource !== 1;
+    const newDistinct = (lockCount?.distinctSources ?? 0) + (addsSource ? 1 : 0);
     const lockUntil = now + LOCK_MS;
     const lockCrossing = !locked
       && (lockCount?.count ?? 0) + 1 >= LOCK_LIMIT
@@ -636,6 +640,10 @@ export class SignInPolicy {
     if (!actor.address.resolved || !canonicalAddress(actor.address.address)) {
       throw ruleError("err.signInRuleUnresolvedAddress", "The administrator's address is unresolved.", 409);
     }
+  }
+
+  private isTrusted(address: string): boolean {
+    return this.overlapsTrusted(hostRange(address));
   }
 
   private overlapsTrusted(range: AddressRange): boolean {
