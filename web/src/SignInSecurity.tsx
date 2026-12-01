@@ -167,12 +167,13 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
         : <ul className="stats-signins-list">{page.items.map((item) => <Attempt key={item.id} item={item}/>)}</ul>)}
       {/* Kept mounted while a page loads, so a keyboard user's focus stays on the button. */}
       <div className="stats-signins-pages">
-        <button type="button" disabled={loading || !previous.length} onClick={() => {
+        <button type="button" aria-disabled={loading || !previous.length} onClick={() => {
+          if (loading || !previous.length) return;
           setBefore(previous.at(-1));
           setPrevious((values) => values.slice(0, -1));
         }}>{t("stats.history.previous")}</button>
-        <button type="button" disabled={loading || !page?.next} onClick={() => {
-          if (!page?.next) return;
+        <button type="button" aria-disabled={loading || !page?.next} onClick={() => {
+          if (loading || !page?.next) return;
           setPrevious((values) => [...values, before]);
           setBefore(page.next);
         }}>{t("stats.history.next")}</button>

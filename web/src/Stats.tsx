@@ -352,14 +352,14 @@ export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
     api.stats(hours)
       .then((data) => { if (alive) setDisplayed({ hours, data }); })
       .catch((error) => {
-        if (!alive) return;
+        if (!alive || section !== "traffic") return;
         onError(error);
         const shown = displayedRef.current;
         if (shown) setHours(shown.hours);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [hours]);
+  }, [hours, section]);
 
   const summary = displayed?.data ?? null;
   const stale = Boolean(displayed && loading && displayed.hours !== hours);

@@ -360,3 +360,20 @@ it("keeps sign-in security off the default section and bounds its period after s
   expect(hostElement.querySelector(".stats-live")).toBeNull();
   expect(hostElement.querySelector(".stats-signins")).toBeTruthy();
 });
+
+it("keeps the security period when the background traffic request fails", async () => {
+  const onError = vi.fn();
+  await act(async () => { root.render(<StatsPanel onError={onError}/>); });
+  await act(async () => { periodButton("year").click(); });
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/stats") return Promise.resolve(json({ error: "fail" }, 500));
+    if (url.pathname.startsWith("/api/security/")) return Promise.resolve(json({ available: false }));
+    return reply(input, data);
+  });
+  await act(async () => { sectionButton("Sign-in security").click(); });
+  const periods = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"))
+    .filter((url) => url.pathname.startsWith("/api/security/")).map((url) => url.searchParams.get("hours"));
+  expect(new Set(periods)).toEqual(new Set(["2160"]));
+  expect(onError).not.toHaveBeenCalled();
+});

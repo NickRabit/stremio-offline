@@ -150,7 +150,7 @@ it("pages by cursor and lets Newer return to the first page", async () => {
   await click(button("Older"));
   expect(urls("/api/security/sign-ins").at(-1)?.searchParams.get("before")).toBe("c1");
   expect(host.querySelector(".stats-signins-list")?.textContent).toContain("Older");
-  expect(button("Older").disabled).toBe(true);
+  expect(button("Older").getAttribute("aria-disabled")).toBe("true");
 
   await click(button("Newer"));
   expect(urls("/api/security/sign-ins").at(-1)?.searchParams.has("before")).toBe(false);
@@ -323,7 +323,7 @@ it("never sends the old cursor with a new period", async () => {
   }
 });
 
-it("keeps the paging buttons mounted while the next page loads", async () => {
+it("retains keyboard focus and ignores repeated paging while loading", async () => {
   let release: ((response: Response) => void) | undefined;
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
@@ -333,12 +333,17 @@ it("keeps the paging buttons mounted while the next page loads", async () => {
   });
   await render();
   const older = button("Older");
+  older.focus();
   await click(older);
-  expect(older.isConnected).toBe(true);
-  expect(older.disabled).toBe(true);
+  expect(document.activeElement).toBe(older);
+  expect(older.disabled).toBe(false);
+  expect(older.getAttribute("aria-disabled")).toBe("true");
+  const requests = fetchMock.mock.calls.length;
+  await click(older);
+  expect(fetchMock.mock.calls).toHaveLength(requests);
   await act(async () => {
     release!(json(firstPage([item("second")])));
     await drain();
   });
-  expect(older.isConnected).toBe(true);
+  expect(document.activeElement).toBe(older);
 });
