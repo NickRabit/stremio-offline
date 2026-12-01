@@ -138,12 +138,18 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
     if (!bans.length || !confirm(t("stats.rules.removeBanConfirm", { range }))) return;
     setSourceBusy(source);
     try {
-      const answers = await Promise.all(bans.map((ban) => api.removeSignInBan(ban.id)));
-      const overlapping = [...new Set(answers.flatMap((answer) => answer.overlapping.map((ban) => ban.range)))];
+      // Every removal is awaited, failed or not: one that landed must still reload the list.
+      const results = await Promise.allSettled(bans.map((ban) => api.removeSignInBan(ban.id)));
+      // The other exact bans of this host were removed in the same breath, so an answer that
+      // still lists one of them is not a rule that keeps the address blocked.
+      const removing = new Set(bans.map((ban) => ban.id));
+      const overlapping = [...new Set(results.flatMap((result) => result.status === "fulfilled"
+        ? result.value.overlapping.filter((ban) => !removing.has(ban.id)).map((ban) => ban.range)
+        : []))];
       setRuleNotice(overlapping.length ? { range, ranges: overlapping.join(", ") } : null);
       refresh();
-    } catch (error) {
-      onError(error);
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed?.status === "rejected") onError(failed.reason);
     } finally {
       setSourceBusy(undefined);
     }

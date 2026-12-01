@@ -55,9 +55,9 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], locks = [], failRemote = false, restricted = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], locks = [], failLocks = false, failRemote = false, restricted = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
   { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
-    locks?: SignInLock[]; failRemote?: boolean; restricted?: boolean;
+    locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean;
     onWrite?: (url: string, body: Record<string, unknown>) => unknown; onNotify?: (message: string) => void;
     onError?: (error: unknown) => void }) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -71,7 +71,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     if (url === "/api/media-servers") return json({ connections: remoteLibraries.map((row) => ({ id: row.connectionId, name: row.connectionId })), keyConfigured: true });
     if (url === "/api/libraries") return json(libraries);
     if (url === "/api/addons") return json(addons);
-    if (url === "/api/security/locks") return json({ available: true, locks });
+    if (url === "/api/security/locks") return failLocks ? json({ error: "down", messageKey: "err.signInUnavailable" }, 503) : json({ available: true, locks });
     if (url === "/api/media-servers/libraries") {
       if (failRemote) return json({ error: "The media servers could not be read.", messageKey: "err.mediaServerUnavailable" }, 502);
       return json({ libraries: remoteLibraries });
@@ -752,4 +752,12 @@ it("returns focus after a click that does not natively focus the opening button"
   await clickText("Edit");
   await clickLabel("Close");
   expect(document.activeElement).toBe(trigger);
+});
+
+it("still lets an administrator add accounts when the sign-in locks cannot be read", async () => {
+  const onError = vi.fn();
+  await mount({ session: admin, users: [account({ id: "usr_00000002", username: "bob", role: "user" })], failLocks: true, onError });
+  const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === "Add account");
+  expect(add?.disabled).toBe(false);
+  expect(onError).toHaveBeenCalledTimes(1);
 });

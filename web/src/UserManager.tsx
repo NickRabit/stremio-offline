@@ -93,10 +93,13 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         ? new Map(nextLocks.value.locks.map((lock) => [lock.userId, lock.until]))
         : new Map());
     }
-    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement, nextLocks]
+    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement]
       .find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
     setLoaded(true);
+    // The locks only add a badge and an action: a failed read is reported, but it must not hold
+    // back creating or editing accounts, which `loaded` gates on the grant lists alone.
+    if (nextLocks.status === "rejected") onError(nextLocks.reason);
     return rows.status === "fulfilled" ? rows.value : [];
 
   };

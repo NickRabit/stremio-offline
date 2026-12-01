@@ -506,3 +506,37 @@ it("drops a rules answer that arrives after the section closed", async () => {
   expect(onError).not.toHaveBeenCalled();
   expect(errors).not.toHaveBeenCalled();
 });
+
+it("unblocking every exact ban of a host neither reports them as still blocking nor skips the reload on a partial failure", async () => {
+  const source = "2001:db8::5";
+  const auto = ban({ id: "auto", kind: "auto", range: `${source}/128` });
+  const manual = ban({ id: "manual", range: `${source}/128` });
+  const network = ban({ id: "network", range: "2001:db8::/64" });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  const onError = vi.fn();
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary") {
+      return Promise.resolve(json({ ...summary, topSources: [{ source, failures: 4, lastAt: 1_700_000_100_000 }] }));
+    }
+    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json(firstPage([item("one")])));
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse({ bans: [auto, manual, network] })));
+    // Each answer lists the other exact ban, which is being removed at the same moment.
+    if (url.pathname === "/api/security/bans/auto" && init?.method === "DELETE") {
+      return Promise.resolve(json({ removed: auto, overlapping: [manual, network] }));
+    }
+    if (url.pathname === "/api/security/bans/manual" && init?.method === "DELETE") {
+      return Promise.resolve(json({ error: "gone", messageKey: "err.signInRuleNotFound" }, 404));
+    }
+    return Promise.resolve(json({}));
+  });
+  await render(168, onError);
+  const before = urls("/api/security/rules").length;
+  const unblock = [...host.querySelectorAll<HTMLButtonElement>(".stats-signins-sources button")]
+    .find((node) => node.textContent === en["stats.rules.unblock"])!;
+  await click(unblock);
+  expect(urls("/api/security/rules").length).toBeGreaterThan(before);
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(host.querySelector(".stats-rules-notice")?.textContent).toBe(en["stats.rules.stillBlocked"]
+    .replace("{range}", `${source}/128`).replace("{ranges}", "2001:db8::/64"));
+});
