@@ -110,25 +110,6 @@ test("a fresh database has the schema and an owner-only file", async (t) => {
   }
 });
 
-for (const withGroup of [false, true]) {
-  test(`version 15 history survives upgrade (source_group present: ${withGroup})`, async (t) => {
-    const { open } = fixture(t);
-    const old = await open({ migrations: MIGRATIONS.filter(({ version }) => version <= 15) });
-    if (withGroup) {
-      await old.run("ALTER TABLE sign_in_attempts ADD COLUMN source_group TEXT NOT NULL DEFAULT ''");
-      await old.run("CREATE INDEX sign_in_attempts_group_at ON sign_in_attempts(source_group, at)");
-    }
-    await old.run(`INSERT INTO sign_in_attempts (id, at, outcome, source, typed_name, user_id, device, new_address, new_device)
-      VALUES ('event', 42, 'success', '2001:db8::1', 'Alice', 'user', 'Firefox', 1, 0)`);
-    await old.close();
-    const upgraded = await open();
-    assert.deepEqual(await upgraded.get("SELECT * FROM sign_in_attempts"), {
-      id: "event", at: 42, outcome: "success", source: "2001:db8::1", source_group: "2001:db8:0::/48",
-      typed_name: "Alice", user_id: "user", device: "Firefox", new_address: 1, new_device: 0,
-    });
-  });
-}
-
 test("reopening applies only migrations newer than the stored schema version", async (t) => {
   const { open } = fixture(t);
   const migration: Migration = {

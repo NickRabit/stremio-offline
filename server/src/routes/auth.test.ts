@@ -926,7 +926,7 @@ test("public sign-in routes record every outcome with the enabled account match"
   const requiredBody = await required.clone().json() as { messageKey?: string; challenge: string };
   assert.equal(requiredBody.messageKey, "err.secondFactorRequired");
   const challenge = requiredBody.challenge;
-  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.lastStep;
+  const step = findUserById(harness.store.users(), owner.id)!.twoFactor!.apps[0]!.lastStep;
   const failed = await api(harness.base, "/api/auth/login/code", {
     method: "POST", body: { challenge, code: wrongCodeFor(enabled.secret, step) }, ip: "10.90.0.4",
   });

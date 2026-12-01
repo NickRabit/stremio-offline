@@ -1,6 +1,5 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
-import { sourceGroup } from "../sign-in-source-group.js";
 import type { Migration } from "./migrations.js";
 import { parseSqliteVersion, walSafe } from "./sqlite-runtime.js";
 
@@ -125,7 +124,6 @@ function initialize(): { sqliteVersion: string; journalMode: "wal" | "delete"; s
   const parsed = parseSqliteVersion(sqliteVersion);
   const requestedJournal = parsed && walSafe(parsed) ? "WAL" : "DELETE";
   database.exec(`PRAGMA journal_mode = ${requestedJournal}`);
-  database.function("sign_in_source_group", { deterministic: true }, (source) => sourceGroup(String(source)));
   version = applyMigrations(data.migrations, version);
   const journalRow = database.prepare("PRAGMA journal_mode").get();
   const journalMode = String(journalRow?.journal_mode ?? "").toLowerCase() === "wal" ? "wal" : "delete";
