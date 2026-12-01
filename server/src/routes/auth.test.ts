@@ -1712,3 +1712,42 @@ test("turning the factor on keeps a remembered sign-in's expiry", async (t) => {
   const maxAge = Number(/Max-Age=(\d+)/i.exec(header)?.[1]);
   assert.ok(maxAge > 9 * 24 * 60 * 60 && maxAge <= 10 * 24 * 60 * 60, `Max-Age ${maxAge}`);
 });
+
+test("a throttled sign-in on both routes logs the wait but no name or address", async (t) => {
+  // Frozen before mount: LoginThrottle keeps a reference to Date.now from its construction, and
+  // the one-second lock must not run out between the sixth failure and the two refused requests.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T12:00:00Z") });
+  const audit: AuditCapture = { records: [] };
+  const harness = await mount(undefined, { audit });
+  t.after(harness.close);
+  await initLogger(harness.dir);
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG));
+  await seedUser(harness.store, { password: "current-secret" });
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const response = await api(harness.base, "/api/auth/login", {
+      method: "POST", body: { username: "owner", password: "wrong" }, ip: "10.93.0.1",
+    });
+    assert.equal(response.status, 401);
+  }
+  const password = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.93.0.1",
+  });
+  const code = await api(harness.base, "/api/auth/login/code", {
+    method: "POST", body: { challenge: "anything", code: "000000" }, ip: "10.93.0.1",
+  });
+  for (const response of [password, code]) {
+    assert.equal(response.status, 429);
+    assert.equal(await keyOf(response), "err.tooManyAttempts");
+    assert.equal(response.headers.get("retry-after"), "1");
+  }
+  await flushLog();
+  const lines = (await readLog({ level: "WARN", search: "Sign-in refused after repeated failures" }))
+    .split("\n").filter((line) => line.includes("Sign-in refused"));
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.match(line, /"waitSeconds":\d+/);
+    assert.match(line, /"outcome":"throttled"/);
+    assert.doesNotMatch(line, /owner|10\.93\.0\.1|"username"|"from"/);
+  }
+});

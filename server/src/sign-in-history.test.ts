@@ -13,6 +13,7 @@ import {
   type SignInOutcome,
   type SignInRecordInput,
 } from "./sign-in-history.js";
+import { sourceGroup } from "./sign-in-source-group.js";
 import { openAppDatabase, type AppDatabase } from "./storage/app-database.js";
 
 const NOW = Date.parse("2026-11-30T12:34:56.000Z");
@@ -31,7 +32,7 @@ interface Fixture {
   batchCalls(): number;
 }
 
-async function fixture(t: TestContext): Promise<Fixture> {
+async function fixture(t: TestContext, options: { attemptCap?: number; capCheckEvery?: number } = {}): Promise<Fixture> {
   const dir = mkdtempSync(path.join(tmpdir(), "sign-in-history-"));
   const raw = await openAppDatabase({ dataDir: dir });
   let batches = 0;
@@ -52,6 +53,7 @@ async function fixture(t: TestContext): Promise<Fixture> {
   const history = new SignInHistory({
     now: () => now.value,
     newId: () => `evt_${String(++sequence).padStart(6, "0")}`,
+    ...options,
   });
   history.attachDatabase(database);
   t.after(async () => {
@@ -182,11 +184,11 @@ test("retention removes old attempts, hourly rows and seen values", async (t) =>
   const oldHourly = now.value - 91 * DAY;
   await database.batch([
     {
-      sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, device) VALUES ('old', ?, 'success', '203.0.113.20', 'Unknown')",
+      sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, device) VALUES ('old', ?, 'success', '203.0.113.20', '203.0.113.20', 'Unknown')",
       params: [old],
     },
     {
-      sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, device) VALUES ('new', ?, 'success', '203.0.113.21', 'Unknown')",
+      sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, device) VALUES ('new', ?, 'success', '203.0.113.21', '203.0.113.21', 'Unknown')",
       params: [now.value],
     },
     { sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, 'success', 1)", params: [Math.floor(oldHourly / HOUR)] },
@@ -214,8 +216,8 @@ test("retention keeps at most 50,000 attempts and removes the oldest", async (t)
        UNION ALL
        SELECT value + 1 FROM sequence WHERE value < 50001
      )
-     INSERT INTO sign_in_attempts (id, at, outcome, source, device)
-     SELECT printf('bulk_%05d', value), ?, 'password_failed', '203.0.113.30', 'Unknown'
+     INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, device)
+     SELECT printf('bulk_%05d', value), ?, 'password_failed', '203.0.113.30', '203.0.113.30', 'Unknown'
      FROM sequence`,
     [now.value],
   );
@@ -314,4 +316,107 @@ test("refusals only increment the hourly total and store no detail row", async (
   assert.equal(summary.totals.throttled, 2);
   assert.equal(summary.totals.challenge_expired, 1);
   assert.equal(summary.totals.unresolved, 0);
+});
+
+test("concurrent first successes judge new addresses against each other atomically", async (t) => {
+  const { database, history } = await fixture(t);
+  const ids = await Promise.all(["203.0.113.50", "203.0.113.51"].map((source) => history.record({
+    outcome: "success", address: address(source), userId: "usr_00000009", userAgent: CHROME_WINDOWS,
+  })));
+  assert.ok(ids.every(Boolean));
+  const rows = await database.all<{ new_address: number; new_device: number }>(
+    "SELECT new_address, new_device FROM sign_in_attempts WHERE user_id = 'usr_00000009'",
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(rows.filter((row) => row.new_address === 1).length, 1, "exactly one of the two is the new address");
+  assert.ok(rows.every((row) => row.new_device === 0), "the shared device is never new");
+  const hourly = await database.get<{ count: number }>("SELECT count FROM sign_in_hourly WHERE outcome = 'success'");
+  assert.equal(hourly?.count, 2);
+});
+
+test("an unresolved address is counted only as unresolved, refusals included", async (t) => {
+  const { database, history, now } = await fixture(t);
+  for (const outcome of ["throttled", "challenge_expired"] as const) {
+    assert.equal(await history.record({ outcome, address: address("203.0.113.60"), userAgent: CHROME_WINDOWS }), undefined);
+    assert.equal(await history.record({ outcome, address: { resolved: false, peer: "127.0.0.1" }, userAgent: CHROME_WINDOWS }), undefined);
+  }
+  const summary = await history.summary({ from: now.value - 3_600_000, to: now.value });
+  assert.equal(summary.totals.unresolved, 2);
+  assert.equal(summary.totals.throttled, 1);
+  assert.equal(summary.totals.challenge_expired, 1);
+  assert.equal((await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts"))?.count, 0);
+});
+
+const CHROME_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0.7339.122 Mobile/15E148 Safari/604.1";
+const FIREFOX_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/145.0 Mobile/15E148 Safari/605.1.15";
+const SAFARI_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
+test("Chrome and Firefox on iOS are told apart from Safari", () => {
+  assert.equal(deviceDescription(CHROME_IPHONE), "Chrome · iOS");
+  assert.equal(deviceDescription(FIREFOX_IPHONE), "Firefox · iOS");
+  assert.equal(deviceDescription(SAFARI_IPHONE), "Safari · iOS");
+});
+
+test("switching from Chrome to Firefox on an iPhone at the same address is a new device", async (t) => {
+  const { history, now } = await fixture(t);
+  await history.record({ outcome: "success", address: address("203.0.113.70"), userId: "usr_00000010", userAgent: CHROME_IPHONE });
+  now.value += 1;
+  await history.record({ outcome: "success", address: address("203.0.113.70"), userId: "usr_00000010", userAgent: FIREFOX_IPHONE });
+  const page = await history.page({ hours: 24, outcome: "success" });
+  const [second, first] = page.items;
+  assert.equal(first?.device, "Chrome · iOS");
+  assert.equal(second?.device, "Firefox · iOS");
+  assert.equal(second?.newDevice, true);
+  assert.equal(second?.newAddress, false);
+});
+
+test("typed names lose invisible formatting characters", async (t) => {
+  const { history } = await fixture(t);
+  await history.record({
+    outcome: "password_failed", address: address("203.0.113.80"),
+    typedName: "‮evil​na me﻿", userAgent: CHROME_WINDOWS,
+  });
+  const [item] = (await history.page({ hours: 24 })).items;
+  assert.equal(item?.typedName, "evilname");
+});
+
+test("source groups are one IPv4 address or one IPv6 /48", () => {
+  assert.equal(sourceGroup("203.0.113.9"), "203.0.113.9");
+  assert.equal(sourceGroup("2001:db8:7:ff00::1"), "2001:db8:7::/48");
+  assert.equal(sourceGroup("2001:db8::1"), "2001:db8:0::/48");
+  assert.equal(sourceGroup("::1"), "0:0:0::/48");
+  assert.equal(sourceGroup("2001:db8:7:1:2:3:4:5"), "2001:db8:7::/48");
+});
+
+test("a flood across one IPv6 /48 is trimmed at write time without erasing other sources", async (t) => {
+  const { history, database } = await fixture(t, { attemptCap: 100, capCheckEvery: 10 });
+  await history.record({ outcome: "password_failed", address: address("198.51.100.5"), typedName: "genuine-admin-typo", userAgent: CHROME_WINDOWS });
+  for (let index = 0; index < 400; index += 1) {
+    await history.record({
+      outcome: "password_failed",
+      address: address(`2001:db8:7:${(index % 256).toString(16)}00::${(index + 1).toString(16)}`),
+      typedName: "flood",
+      userAgent: CHROME_WINDOWS,
+    });
+  }
+  const total = await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts");
+  assert.ok((total?.count ?? 0) <= 100 + 10, `rows: ${total?.count}`);
+  assert.ok(await database.get("SELECT id FROM sign_in_attempts WHERE typed_name = 'genuine-admin-typo'"), "the genuine failure survives");
+});
+
+test("the write-time cap bounds the table between maintenance passes", async (t) => {
+  const { history, database } = await fixture(t, { attemptCap: 50, capCheckEvery: 10 });
+  for (let index = 0; index < 300; index += 1) {
+    await history.record({ outcome: "password_failed", address: address(`2001:db8:9::${(index + 1).toString(16)}`), userAgent: CHROME_WINDOWS });
+    const total = await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts");
+    assert.ok((total?.count ?? 0) <= 50 + 10, `rows after ${index + 1} writes: ${total?.count}`);
+  }
+});
+
+test("a failed cap check preserves the committed audit reference", async (t) => {
+  const { database, history } = await fixture(t, { capCheckEvery: 1 });
+  t.mock.method(history, "enforceCap", async () => { throw new Error("cap check failed"); });
+  const id = await history.record(success("203.0.113.8"));
+  assert.ok(id);
+  assert.deepEqual(await database.get("SELECT id FROM sign_in_attempts"), { id });
 });

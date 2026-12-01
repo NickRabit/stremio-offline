@@ -179,6 +179,28 @@ test("every query parameter is validated and invalid input is a 400", async (t) 
   assert.equal(canonical.status, 200);
 });
 
+test("paging accepts the issued cursor and rejects a corrupted copy", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const input = {
+    outcome: "success", address: { resolved: true, address: "203.0.113.8" }, userId: ADMIN,
+  } as const;
+  const ids = await Promise.all([harness.history.record(input), harness.history.record(input)]);
+  const endpoint = "/api/security/sign-ins?hours=1&limit=1";
+  const first = await get(harness, endpoint);
+  assert.equal(first.status, 200);
+  const page = await first.json() as { items: { id: string }[]; next: string };
+  assert.ok(page.next);
+  const second = await get(harness, endpoint + "&before=" + page.next);
+  assert.equal(second.status, 200);
+  const last = await second.json() as { items: { id: string }[]; next?: string };
+  assert.deepEqual([...page.items, ...last.items].map(({ id }) => id).sort(), ids.sort());
+  assert.equal(last.next, undefined);
+  const invalid = await get(harness, endpoint + "&before=" + page.next + "!");
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json() as { messageKey: string }).messageKey, "err.invalidRequest");
+});
+
 test("JSON-only installs advertise that persistent history is unavailable", async (t) => {
   const harness = await mount(false);
   t.after(harness.close);

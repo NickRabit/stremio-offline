@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ClientAddress } from "./client-address.js";
+import { sourceGroup } from "./sign-in-source-group.js";
 import { log } from "./logger.js";
 import { StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
 
@@ -10,8 +11,11 @@ const HOURLY_RETENTION_MS = 90 * DAY_MS;
 const SEEN_RETENTION_MS = 30 * DAY_MS;
 const SEEN_CAP = 256;
 const ATTEMPT_CAP = 50_000;
+const CAP_CHECK_EVERY = 256;
 const WARNING_INTERVAL_MS = 60_000;
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g;
+// Control and invisible formatting characters, such as a right-to-left override that would
+// visually spoof the name in the administrator list.
+const CONTROL_CHARACTERS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 export const SIGN_IN_OUTCOMES = [
   "password_failed",
@@ -82,10 +86,6 @@ interface AttemptRow {
   new_device: number;
 }
 
-interface SeenRow {
-  value: string;
-}
-
 const platformOf = (userAgent: string): string => {
   if (/iPhone|iPad|iPod/i.test(userAgent)) return "iOS";
   if (/Android/i.test(userAgent)) return "Android";
@@ -105,8 +105,9 @@ export function deviceDescription(userAgent: string | undefined): string {
   const platform = platformOf(value);
   if (platform === "Unknown") return "Unknown";
   if (/\b(?:Edg|EdgA|EdgiOS)\//i.test(value)) return `Edge · ${platform}`;
-  if (/Firefox\//i.test(value)) return `Firefox · ${platform}`;
-  if (/Chrome\//i.test(value)) return `Chrome · ${platform}`;
+  // iOS builds name themselves CriOS and FxiOS and also carry Safari/, so they must win first.
+  if (/\b(?:Firefox|FxiOS)\//i.test(value)) return `Firefox · ${platform}`;
+  if (/\b(?:Chrome|CriOS)\//i.test(value)) return `Chrome · ${platform}`;
   if (/Safari\//i.test(value)) return `Safari · ${platform}`;
   return "Unknown";
 }
@@ -126,7 +127,8 @@ export function decodeSignInCursor(value: string): SignInCursor | undefined {
       || !parsed[1]
       || parsed[1].length > 128
     ) return undefined;
-    return { at: parsed[0] as number, id: parsed[1] };
+    const cursor = { at: parsed[0] as number, id: parsed[1] };
+    return encodeSignInCursor(cursor) === value ? cursor : undefined;
   } catch {
     return undefined;
   }
@@ -143,10 +145,16 @@ export class SignInHistory {
   private readonly now: () => number;
   private readonly newId: () => string;
   private lastWriteWarningAt: number | undefined;
+  private readonly attemptCap: number;
+  private readonly capCheckEvery: number;
+  private writesSinceCap = 0;
+  private capping: Promise<void> | undefined;
 
-  constructor(deps: { now(): number; newId?(): string }) {
+  constructor(deps: { now(): number; newId?(): string; attemptCap?: number; capCheckEvery?: number }) {
     this.now = deps.now;
     this.newId = deps.newId ?? randomUUID;
+    this.attemptCap = deps.attemptCap ?? ATTEMPT_CAP;
+    this.capCheckEvery = deps.capCheckEvery ?? CAP_CHECK_EVERY;
   }
 
   attachDatabase(database: AppDatabase): void {
@@ -167,91 +175,81 @@ export class SignInHistory {
     const database = this.database;
     if (!database) return undefined;
 
+    let recordedId: string | undefined;
     try {
       const at = this.now();
       const hour = Math.floor(at / HOUR_MS);
-      const id = this.newId();
-      let newAddress = false;
-      let newDevice = false;
-      // Refusals are counted, never stored one by one: a client hammering a throttle must not
-      // write a row per request or push real failures out of the bounded history.
-      const aggregateOnly = REFUSAL_OUTCOMES.has(input.outcome);
-      const source = input.address.resolved && !aggregateOnly ? input.address.address : undefined;
-      const device = deviceDescription(input.userAgent);
-      const seenStatements: Statement[] = [];
+      const count = (outcome: SignInOutcome | "unresolved"): Statement => ({
+        sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, ?, 1) ON CONFLICT(hour, outcome) DO UPDATE SET count = count + 1",
+        params: [hour, outcome],
+      });
+      // An unknown client is only counted, whatever the outcome. Refusals are counted too,
+      // never stored one by one: a client hammering a throttle must not write a row per
+      // request or push real failures out of the bounded history.
+      if (!input.address.resolved) {
+        await database.batch([count("unresolved")]);
+        return undefined;
+      }
+      if (REFUSAL_OUTCOMES.has(input.outcome)) {
+        await database.batch([count(input.outcome)]);
+        return undefined;
+      }
 
-      if (source) {
-        if (input.outcome === "success" && input.userId) {
-          const recentSince = at - SEEN_RETENTION_MS;
-          const [addresses, devices] = await Promise.all([
-            database.all<SeenRow>(
-              "SELECT value FROM sign_in_seen WHERE user_id = ? AND kind = 'address' AND last_seen >= ?",
-              [input.userId, recentSince],
-            ),
-            database.all<SeenRow>(
-              "SELECT value FROM sign_in_seen WHERE user_id = ? AND kind = 'device' AND last_seen >= ?",
-              [input.userId, recentSince],
-            ),
-          ]);
-          newAddress = addresses.length > 0 && !addresses.some((row) => row.value === source);
-          newDevice = devices.length > 0 && !devices.some((row) => row.value === device);
-          seenStatements.push(
+      const id = this.newId();
+      const source = input.address.address;
+      const device = deviceDescription(input.userAgent);
+      const tracked = input.outcome === "success" && input.userId !== undefined;
+      const userId = input.userId ?? null;
+      const recentSince = at - SEEN_RETENTION_MS;
+      // Judged inside the same transaction as the upserts below, so two concurrent sign-ins
+      // see each other's observations instead of both comparing against the same old state.
+      const isNew = (kind: "address" | "device") =>
+        `CASE WHEN ? AND EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND last_seen >= ?)`
+        + ` AND NOT EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND value = ? AND last_seen >= ?) THEN 1 ELSE 0 END`;
+      const statements: Statement[] = [
+        {
+          sql: `INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, typed_name, user_id, device, new_address, new_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${isNew("address")}, ${isNew("device")})`,
+          params: [
+            id, at, input.outcome, source, sourceGroup(source), cleanTypedName(input.typedName), userId, device,
+            tracked ? 1 : 0, userId, recentSince, userId, source, recentSince,
+            tracked ? 1 : 0, userId, recentSince, userId, device, recentSince,
+          ],
+        },
+        count(input.outcome),
+      ];
+      if (tracked) {
+        for (const [kind, value] of [["address", source], ["device", device]] as const) {
+          statements.push(
             {
-              sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, 'address', ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = excluded.last_seen",
-              params: [input.userId, source, at, at],
-            },
-            {
-              sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, 'device', ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = excluded.last_seen",
-              params: [input.userId, device, at, at],
+              sql: "INSERT INTO sign_in_seen (user_id, kind, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, kind, value) DO UPDATE SET last_seen = excluded.last_seen",
+              params: [userId, kind, value, at, at],
             },
             {
               sql: "DELETE FROM sign_in_seen WHERE user_id = ? AND kind = ? AND (last_seen, value) NOT IN (SELECT last_seen, value FROM sign_in_seen WHERE user_id = ? AND kind = ? ORDER BY last_seen DESC, value DESC LIMIT ?)",
-              params: [input.userId, "address", input.userId, "address", SEEN_CAP],
-            },
-            {
-              sql: "DELETE FROM sign_in_seen WHERE user_id = ? AND kind = ? AND (last_seen, value) NOT IN (SELECT last_seen, value FROM sign_in_seen WHERE user_id = ? AND kind = ? ORDER BY last_seen DESC, value DESC LIMIT ?)",
-              params: [input.userId, "device", input.userId, "device", SEEN_CAP],
+              params: [userId, kind, userId, kind, SEEN_CAP],
             },
           );
         }
       }
-
-      const statements: Statement[] = source ? [
-        {
-          sql: "INSERT INTO sign_in_attempts (id, at, outcome, source, typed_name, user_id, device, new_address, new_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          params: [
-            id,
-            at,
-            input.outcome,
-            source,
-            cleanTypedName(input.typedName),
-            input.userId ?? null,
-            device,
-            newAddress ? 1 : 0,
-            newDevice ? 1 : 0,
-          ],
-        },
-        {
-          sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, ?, 1) ON CONFLICT(hour, outcome) DO UPDATE SET count = count + 1",
-          params: [hour, input.outcome],
-        },
-        ...seenStatements,
-      ] : [{
-        sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, ?, 1) ON CONFLICT(hour, outcome) DO UPDATE SET count = count + 1",
-        params: [hour, aggregateOnly ? input.outcome : "unresolved"],
-      }];
-
       await database.batch(statements);
-      return source ? id : undefined;
+      recordedId = id;
+      this.writesSinceCap += 1;
+      if (this.writesSinceCap >= this.capCheckEvery) {
+        this.writesSinceCap = 0;
+        // Awaited so the table never runs more than one check interval over the cap; only one
+        // write in `capCheckEvery` pays for it, and a trim deletes at most that many rows.
+        await this.enforceCap();
+      }
+      return id;
     } catch (error) {
       const now = this.now();
       if (this.lastWriteWarningAt === undefined || now - this.lastWriteWarningAt >= WARNING_INTERVAL_MS) {
         this.lastWriteWarningAt = now;
-        log("WARN", "Sign-in history write failed", {
+        log("WARN", recordedId ? "Sign-in history maintenance failed" : "Sign-in history write failed", {
           reason: error instanceof Error ? error.message : String(error),
         });
       }
-      return undefined;
+      return recordedId;
     }
   }
 
@@ -334,19 +332,39 @@ export class SignInHistory {
     return { totals, topSources };
   }
 
+  /** Brings the detail rows back under the cap by trimming the noisiest source group first, so
+   *  a flood erases its own rows rather than everybody else's. Runs every `capCheckEvery`
+   *  writes as well as in maintenance; deletes nothing while under the cap. */
+  enforceCap(): Promise<void> {
+    this.capping ??= this.trim().finally(() => { this.capping = undefined; });
+    return this.capping;
+  }
+
+  private async trim(): Promise<void> {
+    const database = this.database;
+    if (!database) return;
+    const total = await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts");
+    let excess = (total?.count ?? 0) - this.attemptCap;
+    while (excess > 0) {
+      const noisiest = await database.get<{ source_group: string; count: number }>(
+        "SELECT source_group, COUNT(*) AS count FROM sign_in_attempts GROUP BY source_group ORDER BY count DESC, MAX(at) DESC LIMIT 1",
+      );
+      if (!noisiest) return;
+      const take = Math.min(excess, noisiest.count);
+      await database.run(
+        "DELETE FROM sign_in_attempts WHERE id IN (SELECT id FROM sign_in_attempts WHERE source_group = ? ORDER BY at ASC, id ASC LIMIT ?)",
+        [noisiest.source_group, take],
+      );
+      excess -= take;
+    }
+  }
+
   async prune(): Promise<void> {
     const database = this.database;
     if (!database) return;
     const now = this.now();
     await database.run("DELETE FROM sign_in_attempts WHERE at < ?", [now - ATTEMPT_RETENTION_MS]);
-    const remaining = await database.get<{ count: number }>("SELECT COUNT(*) AS count FROM sign_in_attempts");
-    const excess = Math.max(0, (remaining?.count ?? 0) - ATTEMPT_CAP);
-    if (excess > 0) {
-      await database.run(
-        "DELETE FROM sign_in_attempts WHERE id IN (SELECT id FROM sign_in_attempts ORDER BY at ASC, id ASC LIMIT ?)",
-        [excess],
-      );
-    }
+    await this.enforceCap();
     await database.run("DELETE FROM sign_in_hourly WHERE hour < ?", [Math.floor((now - HOURLY_RETENTION_MS) / HOUR_MS)]);
     await database.run("DELETE FROM sign_in_seen WHERE last_seen < ?", [now - SEEN_RETENTION_MS]);
   }

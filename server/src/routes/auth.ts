@@ -258,12 +258,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const stored = findUser(ctx.store.users(), username);
     const attempt = logins.reserve([accountKey, sourceKey(clientKey)]);
     if (!attempt.admitted) {
-      const event = await recordSignIn({ outcome: "throttled", address: client, typedName: username, userAgent });
-      log("WARN", "Sign-in refused after repeated failures", auditLogContext(
-        event,
-        { username, from },
-        { waitSeconds: Math.ceil(attempt.retryAfterMs / 1000) },
-      ));
+      await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      // The name and address stay out of the log: a refusal stores no history row to point at.
+      log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(attempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, attempt.retryAfterMs);
     }
     // A disabled account is answered exactly like one that is not there at all: the
@@ -349,12 +346,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const clientKey = clientAddressKey(client);
     const sourceAttempt = logins.reserve([sourceKey(clientKey)]);
     if (!sourceAttempt.admitted) {
-      const event = await recordSignIn({ outcome: "throttled", address: client, userAgent });
-      log("WARN", "Sign-in refused after repeated failures", auditLogContext(
-        event,
-        { from },
-        { waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000) },
-      ));
+      await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      // The name and address stay out of the log: a refusal stores no history row to point at.
+      log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(sourceAttempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, sourceAttempt.retryAfterMs);
     }
     const claims = challenges.read(typeof req.body?.challenge === "string" ? req.body.challenge : "");
@@ -372,12 +366,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const accountAttempt = logins.reserve([signInAccountKey(account.username, clientKey)]);
     if (!accountAttempt.admitted) {
       logins.release(sourceAttempt);
-      const event = await recordSignIn({ outcome: "throttled", address: client, userAgent });
-      log("WARN", "Sign-in refused after repeated failures", auditLogContext(
-        event,
-        { username: account.username, from },
-        { waitSeconds: Math.ceil(accountAttempt.retryAfterMs / 1000) },
-      ));
+      await recordSignIn({ outcome: "throttled", address: client, userAgent });
+      // The name and address stay out of the log: a refusal stores no history row to point at.
+      log("WARN", "Sign-in refused after repeated failures", { outcome: "throttled", waitSeconds: Math.ceil(accountAttempt.retryAfterMs / 1000) });
       return sendTooManyAttempts(res, accountAttempt.retryAfterMs);
     }
     const matched = matchFactor(account.twoFactor, body);
