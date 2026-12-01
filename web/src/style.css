@@ -3077,3 +3077,9 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
   }
 }
 .catalog-view.catalog-compact .catalog-head>.filter-slot{grid-column:1}
+/* Landscape tablet: the scope keeps its words. As a bare magnifier beside the Search button it
+   read as a second Search, and the scope you were searching in was nowhere to be seen. */
+:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger{flex:0 1 168px;width:auto;min-width:96px;padding:0 9px;gap:7px;justify-content:flex-start;font-size:11px;text-align:left}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-trigger-copy{position:static;width:auto;height:auto;min-width:0;overflow:hidden;clip:auto;clip-path:none}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-chevron{display:inline-flex;flex:0 0 auto;margin-left:auto}
+:root[data-viewport~="catalog-tablet"] main.view-catalog .searchbar>.scope-trigger .scope-shared-mark{display:none}
