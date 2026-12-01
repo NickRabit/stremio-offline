@@ -4155,10 +4155,6 @@ export function App() {
               onClick={(event) => expandCatalogToolbar(event.currentTarget)}>„{submittedQuery}“ · {scopeLabel}</button>}
           </div></div></div>
           <div className="catalog-layout"><section className={`panel result-panel${staleGrid ? " refreshing" : ""}`}><div className="panel-head"><h3>{submittedQuery ? t("catalog.searchHeading", { query: submittedQuery }) : t("catalog.results")}</h3><small className="search-status" role="status">{liveState === "pending" || (busy && submittedQuery) ? t("catalog.searchUpdating") : liveState === "tooShort" ? t("catalog.searchMinChars") : ""}</small><span>{t(hasMore ? "catalog.itemCountMore" : "catalog.itemCount", { count: visibleItems.length })}</span>
-            {!child && <span className="open-mode tile-shape-switch" role="group" aria-label={t("settings.catalogShape")}>
-              <button type="button" aria-pressed={settings.catalogTileShape !== "wide"} aria-label={t("catalog.shapePoster")} title={t("catalog.shapePoster")} onClick={() => { if (settings.catalogTileShape === "wide") void toggleShape("catalogTileShape"); }}><RectangleVertical/></button>
-              <button type="button" aria-pressed={settings.catalogTileShape === "wide"} aria-label={t("catalog.shapeWide")} title={t("catalog.shapeWide")} onClick={() => { if (settings.catalogTileShape !== "wide") void toggleShape("catalogTileShape"); }}><RectangleHorizontal/></button>
-            </span>}
             {!child && !restricted && <span className="open-mode" role="group" aria-label={t("catalog.openMode")}>
               <button type="button" aria-pressed={!catalogOpensDetail} title={t("catalog.openInPanel")} onClick={() => { if (catalogOpensDetail) toggleCatalogOpen(); }}><PanelRight/>{t("catalog.openModePanel")}</button>
               <button type="button" aria-pressed={catalogOpensDetail} title={t("catalog.openInDetail")} onClick={() => { if (!catalogOpensDetail) toggleCatalogOpen(); }}><Maximize2/>{t("catalog.openModeDetail")}</button>
