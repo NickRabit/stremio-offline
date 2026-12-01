@@ -307,6 +307,52 @@ test("an added app signs in, replays are refused, removal is isolated and the la
   assert.equal(await keyOf(last), "err.twoFactorLastApp");
 });
 
+test("removing the app that approved an add cancels that add", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store);
+  const enabled = await enableTwoFactor(harness, cookieFor(owner, "sid-add-cancel"), { name: "Phone" });
+
+  const tabletSetup = await api(harness.base, "/api/auth/two-factor/apps/setup", {
+    method: "POST",
+    cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", recoveryCode: enabled.recoveryCodes[0] },
+  });
+  assert.equal(tabletSetup.status, 200);
+  const tablet = await tabletSetup.json() as { setupId: string; secret: string };
+  assert.equal((await api(harness.base, "/api/auth/two-factor/apps", {
+    method: "POST",
+    cookie: enabled.cookie,
+    body: { setupId: tablet.setupId, code: codeAt(tablet.secret, -1), name: "Tablet" },
+  })).status, 200);
+
+  // The phone approves a third app, then is reported lost and removed with the tablet.
+  const lostSetup = await api(harness.base, "/api/auth/two-factor/apps/setup", {
+    method: "POST",
+    cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", code: codeAt(enabled.secret, 1) },
+  });
+  assert.equal(lostSetup.status, 200);
+  const lost = await lostSetup.json() as { setupId: string; secret: string };
+  const phone = findUserById(harness.store.users(), owner.id)!.twoFactor!.apps[0]!;
+  const removed = await api(harness.base, `/api/auth/two-factor/apps/${phone.id}`, {
+    method: "DELETE",
+    cookie: enabled.cookie,
+    body: { currentPassword: "current-secret", code: codeAt(tablet.secret, 1) },
+  });
+  assert.equal(removed.status, 200);
+  const before = findUserById(harness.store.users(), owner.id)!.twoFactor!.apps.map((app) => app.id);
+
+  const late = await api(harness.base, "/api/auth/two-factor/apps", {
+    method: "POST",
+    cookie: enabled.cookie,
+    body: { setupId: lost.setupId, code: codeAt(lost.secret, 0), name: "Intruder" },
+  });
+  assert.equal(late.status, 410);
+  assert.equal(await keyOf(late), "err.twoFactorSetupExpired");
+  assert.deepEqual(findUserById(harness.store.users(), owner.id)!.twoFactor!.apps.map((app) => app.id), before);
+});
+
 test("duplicate stored IDs are repaired on reload and removal preserves the other app", async (t) => {
   const harness = await mount();
   t.after(harness.close);

@@ -86,6 +86,61 @@ const COMPLETE_WHEN_CHANGED = new Set<SecurityChange>([
 ]);
 const FAREWELL_TIMEOUT_MS = 5_000;
 
+/** What one change is expected to alter, hashed. Recovery compares only this, so another change
+ *  that landed on the same account meanwhile cannot make an unfinished one look finished. */
+export function securityFingerprint(
+  change: SecurityChange,
+  user: UserRecord | undefined,
+  requireAdminTwoFactor: boolean,
+): string {
+  const twoFactor = user?.twoFactor;
+  let aspect: unknown;
+  switch (change) {
+    case "adminCreated":
+      aspect = [Boolean(user), user?.role ?? null];
+      break;
+    case "adminPromoted":
+    case "adminDemoted":
+      aspect = user?.role ?? null;
+      break;
+    case "adminDisabled":
+    case "adminEnabled":
+      aspect = Boolean(user?.disabled);
+      break;
+    case "adminDeleted":
+      aspect = Boolean(user);
+      break;
+    case "twoFactorSelfOff":
+    case "twoFactorAdminOff":
+      aspect = Boolean(twoFactor);
+      break;
+    case "twoFactorRequirementOff":
+      aspect = requireAdminTwoFactor;
+      break;
+    case "appAdded":
+    case "appRemoved":
+      aspect = twoFactor ? twoFactor.apps.map((app) => app.id).sort() : null;
+      break;
+    case "recoveryCodes":
+    case "recoverySignIn":
+      aspect = twoFactor ? createHash("sha256").update(twoFactor.recovery.join(",")).digest("hex") : null;
+      break;
+    case "passwordChanged":
+    case "passwordReset":
+    case "envReset":
+    case "desktopRecovery":
+      aspect = user?.passwordHash ?? null;
+      break;
+    case "destinationRemoved":
+    case "topicRegenerated":
+    case "channelChanged":
+      // Written in one batch with the change itself; never held as an intent.
+      aspect = null;
+      break;
+  }
+  return createHash("sha256").update(JSON.stringify([change, aspect])).digest("hex");
+}
+
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class SecurityNotifier {
@@ -120,7 +175,7 @@ export class SecurityNotifier {
     if (!judgedAfter && !this.isAdmin(before)) return await change();
 
     const id = this.newId();
-    const fingerprint = this.fingerprint(before);
+    const fingerprint = this.fingerprint(event.change, before);
     await database.run(
       "INSERT INTO security_intents (id, change, account, fingerprint, created_at) VALUES (?, ?, ?, ?, ?)",
       [id, event.change, event.accountId, fingerprint, new Date(this.now()).toISOString()],
@@ -148,7 +203,7 @@ export class SecurityNotifier {
         await database.run("DELETE FROM security_intents WHERE id = ?", [id]);
       } else if (
         (event.change === "envReset" || event.change === "desktopRecovery")
-        && this.fingerprint(after) === fingerprint
+        && this.fingerprint(event.change, after) === fingerprint
       ) {
         await database.run("DELETE FROM security_intents WHERE id = ?", [id]);
       } else {
@@ -177,6 +232,16 @@ export class SecurityNotifier {
         reason: messageOf(error),
       });
     }
+  }
+
+  /** The statements that queue one event, for a caller that writes them in the same batch as
+   *  the change itself, so a crash cannot keep the change and lose the alert. Empty when the
+   *  account is not an administrator. `skipDestinations` leaves out destinations the same batch
+   *  deletes. */
+  stageEvent(event: SecurityEvent, skipDestinations: ReadonlySet<string> = new Set()): Statement[] {
+    if (!this.database || !this.notifications.available) return [];
+    if (!this.isAdmin(this.user(event.accountId))) return [];
+    return this.statements(event, this.newId(), skipDestinations);
   }
 
   async farewell(change: SecurityChange, destinations: readonly DestinationRow[]): Promise<void> {
@@ -250,7 +315,7 @@ export class SecurityNotifier {
         }
         const change = intent.change as SecurityChange;
         const account = this.user(intent.account);
-        if (this.fingerprint(account) === intent.fingerprint) {
+        if (this.fingerprint(change, account) === intent.fingerprint) {
           await database.run("DELETE FROM security_intents WHERE id = ?", [intent.id]);
           continue;
         }
@@ -277,24 +342,23 @@ export class SecurityNotifier {
     return user?.role === "admin";
   }
 
-  private fingerprint(user: UserRecord | undefined): string {
-    const present = Boolean(user);
-    const appIds = user?.twoFactor ? user.twoFactor.apps.map((app) => app.id).sort() : null;
-    const recoveryDigest = user?.twoFactor
-      ? createHash("sha256").update(user.twoFactor.recovery.join(",")).digest("hex")
-      : null;
-    return createHash("sha256").update(JSON.stringify([
-      present,
-      user?.role ?? null,
-      Boolean(user?.disabled),
-      user?.passwordHash ?? null,
-      appIds,
-      recoveryDigest,
-      this.settings().requireAdminTwoFactor === true,
-    ])).digest("hex");
+  private fingerprint(change: SecurityChange, user: UserRecord | undefined): string {
+    return securityFingerprint(change, user, this.settings().requireAdminTwoFactor === true);
   }
 
   private async complete(event: SecurityEvent, id: string, deleteIntent: boolean): Promise<void> {
+    const statements = this.statements(event, id);
+    if (deleteIntent) {
+      statements.push({ sql: "DELETE FROM security_intents WHERE id = ?", params: [id] });
+    }
+    if (statements.length) await this.database!.batch(statements);
+  }
+
+  private statements(
+    event: SecurityEvent,
+    id: string,
+    skipDestinations: ReadonlySet<string> = new Set(),
+  ): Statement[] {
     const kind = SECURITY_KIND_OF[event.change];
     const recipients = recipientsFor(
       kind,
@@ -304,15 +368,11 @@ export class SecurityNotifier {
     );
     const dedupeKey = `security:${id}`;
     const subject = { change: event.change, eventId: id };
-    const statements: Statement[] = this.notifications.stage(recipients.map((recipient) => ({
+    return this.notifications.stage(recipients.map((recipient) => ({
       kind,
       recipient,
       dedupeKey,
       subject,
-    })));
-    if (deleteIntent) {
-      statements.push({ sql: "DELETE FROM security_intents WHERE id = ?", params: [id] });
-    }
-    if (statements.length) await this.database!.batch(statements);
+    })), { skipDestinations });
   }
 }

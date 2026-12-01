@@ -215,8 +215,16 @@ export class NotificationStore {
   /** A token belongs to the server it was entered for: moving to another origin drops it in the
    *  same write, unless the same patch brings a new one. A new path on the same origin keeps it.
    *  `expectedOrigin` is the origin the caller saw; a server changed since then refuses the write.
-   *  Changes run one after another, each reading what the previous one stored. */
-  saveNtfyChannel(patch: Partial<NtfyChannel>, options: { expectedOrigin?: string } = {}): Promise<NtfyChannelView> {
+   *  Changes run one after another, each reading what the previous one stored. `stage` gives
+   *  statements written in the same batch, only when the channel really changes; it sees the
+   *  stored channel before and after. */
+  saveNtfyChannel(
+    patch: Partial<NtfyChannel>,
+    options: {
+      expectedOrigin?: string;
+      stage?: (before: NtfyChannel, after: NtfyChannel) => Statement[];
+    } = {},
+  ): Promise<NtfyChannelView> {
     const run = this.ntfyChain.then(async () => {
       const current = this.ntfy;
       if (options.expectedOrigin !== undefined && serverOrigin(current.server) !== options.expectedOrigin) {
@@ -231,10 +239,13 @@ export class NotificationStore {
         next.token = "";
       }
       if (JSON.stringify(next) !== JSON.stringify(current) && this.database) {
-        await this.database.run(
-          "INSERT INTO notification_channels (kind, data, updated_at) VALUES ('ntfy', ?, ?) ON CONFLICT(kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-          [JSON.stringify(next), new Date(this.now()).toISOString()],
-        );
+        const write: Statement = {
+          sql: "INSERT INTO notification_channels (kind, data, updated_at) VALUES ('ntfy', ?, ?) ON CONFLICT(kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+          params: [JSON.stringify(next), new Date(this.now()).toISOString()],
+        };
+        const alongside = options.stage?.({ ...current }, { ...next }) ?? [];
+        if (alongside.length) await this.database.batch([write, ...alongside]);
+        else await this.database.run(write.sql, write.params);
         this.ntfy = next;
       }
       return {
@@ -312,7 +323,8 @@ export class NotificationStore {
     return destination ? copyDestination(destination) : undefined;
   }
 
-  async createOrRegenerateNtfy(owner: string): Promise<DestinationView> {
+  /** `stage` gives statements written in the same batch when an existing topic is replaced. */
+  async createOrRegenerateNtfy(owner: string, stage?: () => Statement[]): Promise<DestinationView> {
     if (!this.database) throw new Error("Notification storage is unavailable.");
     const existing = (this.destinations.get(owner) ?? []).find((destination) => destination.kind === "ntfy");
     const activeBefore = (this.destinations.get(owner) ?? [])
@@ -331,6 +343,7 @@ export class NotificationStore {
           sql: "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE destination = ? AND state = 'waiting'",
           params: [updatedAt, existing.id],
         },
+        ...(stage?.() ?? []),
       ]);
       view = { ...existing, topic, disabledReason: null };
       const destinations = this.destinations.get(owner)!;
@@ -377,9 +390,15 @@ export class NotificationStore {
     return copyDestination(view);
   }
 
-  async removeDestination(owner: string, id: string): Promise<void> {
+  /** `stage` gives statements written in the same batch as the deletion; it is passed the
+   *  destination being deleted so it can leave that one out. */
+  async removeDestination(
+    owner: string,
+    id: string,
+    stage?: (deleted: ReadonlySet<string>) => Statement[],
+  ): Promise<void> {
     if (!this.ownedDestination(owner, id)) return;
-    await this.deleteDestination(id);
+    await this.deleteDestination(id, stage?.(new Set([id])) ?? []);
   }
 
   async destinationRow(id: string): Promise<DestinationRow | undefined> {
@@ -408,9 +427,16 @@ export class NotificationStore {
     }
   }
 
-  async deleteDestination(id: string): Promise<void> {
+  async deleteDestination(id: string, alongside: Statement[] = []): Promise<void> {
     if (!this.database) return;
-    await this.database.run("DELETE FROM notification_destinations WHERE id = ?", [id]);
+    if (alongside.length) {
+      await this.database.batch([
+        { sql: "DELETE FROM notification_destinations WHERE id = ?", params: [id] },
+        ...alongside,
+      ]);
+    } else {
+      await this.database.run("DELETE FROM notification_destinations WHERE id = ?", [id]);
+    }
     for (const [owner, destinations] of this.destinations) {
       const remaining = destinations.filter((destination) => destination.id !== id);
       if (remaining.length) this.destinations.set(owner, remaining);
@@ -418,7 +444,10 @@ export class NotificationStore {
     }
   }
 
-  stage(events: readonly NotificationEventInput[]): Statement[] {
+  stage(
+    events: readonly NotificationEventInput[],
+    options: { skipDestinations?: ReadonlySet<string> } = {},
+  ): Statement[] {
     if (!this.database) return [];
     const users = this.users();
     const statements: Statement[] = [];
@@ -429,7 +458,8 @@ export class NotificationStore {
       if (ADMIN_KINDS.has(event.kind) && !admin) continue;
       const prefs = this.prefsFor(recipient.id);
       if (!prefs.events[event.kind]) continue;
-      const active = (this.destinations.get(recipient.id) ?? []).filter((destination) => destination.disabledReason === null);
+      const active = (this.destinations.get(recipient.id) ?? []).filter((destination) =>
+        destination.disabledReason === null && !options.skipDestinations?.has(destination.id));
       if (!active.length) continue;
 
       const now = this.now();

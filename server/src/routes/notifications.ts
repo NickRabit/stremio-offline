@@ -183,8 +183,10 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       : undefined;
     const old = existing && deps.security ? await deps.notifications.destinationRow(existing.id) : undefined;
     if (old && deps.security) await deps.security.farewell("topicRegenerated", [old]);
-    await deps.notifications.createOrRegenerateNtfy(user.id);
-    if (existing) await deps.security?.raise({ change: "topicRegenerated", accountId: user.id });
+    await deps.notifications.createOrRegenerateNtfy(
+      user.id,
+      () => deps.security?.stageEvent({ change: "topicRegenerated", accountId: user.id }) ?? [],
+    );
     res.json(response(user.id, user.role === "admin"));
   }));
 
@@ -211,8 +213,11 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       ? await deps.notifications.destinationRow(id)
       : undefined;
     if (row && deps.security) await deps.security.farewell("destinationRemoved", [row]);
-    await deps.notifications.removeDestination(user.id, id);
-    if (user.role === "admin") await deps.security?.raise({ change: "destinationRemoved", accountId: user.id });
+    await deps.notifications.removeDestination(
+      user.id,
+      id,
+      (deleted) => deps.security?.stageEvent({ change: "destinationRemoved", accountId: user.id }, deleted) ?? [],
+    );
     res.json(response(user.id, user.role === "admin"));
   }));
 
@@ -326,8 +331,9 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     }
     await deps.notifications.saveNtfyChannel(patch, {
       ...(typeof input.expectedOrigin === "string" ? { expectedOrigin: input.expectedOrigin } : {}),
+      // Queued in the same write as the new channel: a crash cannot keep one without the other.
+      stage: () => changed ? deps.security?.stageEvent({ change: "channelChanged", accountId: user.id }) ?? [] : [],
     });
-    if (changed) await deps.security?.raise({ change: "channelChanged", accountId: user.id });
     res.json(adminResponse());
   }));
 

@@ -459,11 +459,14 @@ notice, which come with that specification.
   administrator who is demoted, disabled or deleted is no longer reached by
   the alert, so that account's own destinations get the same direct message.
 - **No loss, no duplicates**: accounts are written to `state.json` and
-  notifications to SQLite, so a change first writes an intent row
-  (`security_intents`, with a hash of the account's security fields), and the
+  notifications to SQLite, so an account change first writes an intent row
+  (`security_intents`, with a hash of only the field that change alters: the
+  password for a password change, the app list for an added app), and the
   event is staged in the same SQLite batch that deletes the intent. At start-up
-  an intent whose account changed is completed and one whose account did not
-  is dropped.
+  an intent whose field changed is completed and one whose field did not is
+  dropped, so another change on the same account cannot complete it. Changes to
+  the ntfy channel, a topic or a destination live in SQLite already and are
+  written in the same batch as their event, with no intent.
 - **Text**: one generic sentence per change plus what to do if it was not you,
   at either detail level. No account name, actor or address.
 - **Limits**: without an ntfy destination an administrator hears nothing until

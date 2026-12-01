@@ -522,25 +522,29 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     let updatedUser!: UserRecord;
     try {
-      await update(
-        { change: "appRemoved", accountId: user.id },
-        () => ctx.store.update((state) => {
-        const live = liveTwoFactorAppsUser(state, user);
-        const targets = live.twoFactor!.apps.filter((app) => app.id === id);
-        if (targets.length === 0) {
-          throw new AppError("That authenticator app no longer exists.", "err.twoFactorAppMissing", 404);
-        }
-        if (targets.length > 1) {
-          throw new AppError("The authenticator app identifier is ambiguous.", "err.invalidRequest", 409);
-        }
-        if (live.twoFactor!.apps.length === 1) {
-          throw new AppError("The last authenticator app cannot be removed. Turn off two-factor sign-in instead.", "err.twoFactorLastApp", 409);
-        }
-        const spent = spendFactor(live.twoFactor!, matched, body);
-        const twoFactor = { ...spent, apps: spent.apps.filter((app) => app.id !== id) };
-        updatedUser = { ...live, twoFactor };
-        withUser(state, live.id, () => updatedUser);
-      }));
+      // Serialized with the add flow: an add the removed app approved must not finish later.
+      await serializePendingAdd(user.id, async () => {
+        await update(
+          { change: "appRemoved", accountId: user.id },
+          () => ctx.store.update((state) => {
+          const live = liveTwoFactorAppsUser(state, user);
+          const targets = live.twoFactor!.apps.filter((app) => app.id === id);
+          if (targets.length === 0) {
+            throw new AppError("That authenticator app no longer exists.", "err.twoFactorAppMissing", 404);
+          }
+          if (targets.length > 1) {
+            throw new AppError("The authenticator app identifier is ambiguous.", "err.invalidRequest", 409);
+          }
+          if (live.twoFactor!.apps.length === 1) {
+            throw new AppError("The last authenticator app cannot be removed. Turn off two-factor sign-in instead.", "err.twoFactorLastApp", 409);
+          }
+          const spent = spendFactor(live.twoFactor!, matched, body);
+          const twoFactor = { ...spent, apps: spent.apps.filter((app) => app.id !== id) };
+          updatedUser = { ...live, twoFactor };
+          withUser(state, live.id, () => updatedUser);
+        }));
+        pendingAdds.delete(user.id);
+      });
     } catch (error) {
       releaseUnlessWrongCode(attempt, error);
       throw error;

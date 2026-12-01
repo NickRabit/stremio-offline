@@ -26,7 +26,7 @@ import { registerProfilesRoutes } from "../routes/profiles.js";
 import { registerUsersRoutes } from "../routes/users.js";
 import type { OutgoingMessage, NotificationTransport, TransportResult } from "./sender.js";
 import { NotificationStore, type DestinationRow, type NtfyChannel } from "./store.js";
-import { SecurityNotifier, type SecurityChange } from "./security-events.js";
+import { SecurityNotifier, securityFingerprint, type SecurityChange } from "./security-events.js";
 import { defaultPrefs } from "./types.js";
 
 const A = "usr_00000001";
@@ -173,19 +173,6 @@ const intentRows = (database: AppDatabase) => database.all<{
   fingerprint: string;
 }>(`SELECT id, change, account, fingerprint FROM security_intents ORDER BY id`);
 
-const fingerprintOf = (candidate: UserRecord | undefined, required = false): string =>
-  createHash("sha256").update(JSON.stringify([
-    Boolean(candidate),
-    candidate?.role ?? null,
-    Boolean(candidate?.disabled),
-    candidate?.passwordHash ?? null,
-    candidate?.twoFactor ? candidate.twoFactor.apps.map((app) => app.id).sort() : null,
-    candidate?.twoFactor
-      ? createHash("sha256").update(candidate.twoFactor.recovery.join(",")).digest("hex")
-      : null,
-    required,
-  ])).digest("hex");
-
 const recoveryHashes = (seed: string) =>
   Array.from({ length: 10 }, (_, index) =>
     createHash("sha256").update(`${seed}-${index}`).digest("hex"));
@@ -239,7 +226,7 @@ test("regenerated recovery codes are recovered even when the count stays ten", a
       user(B, "bea", "admin"),
     ],
   });
-  const before = fingerprintOf(fixture.users[0]);
+  const before = securityFingerprint("recoveryCodes", fixture.users[0], false);
   const originalBatch = fixture.database.batch.bind(fixture.database);
   let fail = true;
   fixture.database.batch = async (statements) => {
@@ -257,7 +244,7 @@ test("regenerated recovery codes are recovered even when the count stays ten", a
     };
   });
   assert.equal(fixture.users[0]!.twoFactor!.recovery.length, 10);
-  assert.notEqual(fingerprintOf(fixture.users[0]), before);
+  assert.notEqual(securityFingerprint("recoveryCodes", fixture.users[0], false), before);
   assert.equal((await intentRows(fixture.database)).length, 1);
 
   const restarted = new SecurityNotifier({
@@ -292,8 +279,35 @@ test("an unchanged intent is dropped at recovery", async (t) => {
   const fixture = await coreFixture(t);
   await fixture.database.run(
     "INSERT INTO security_intents (id, change, account, fingerprint, created_at) VALUES (?, ?, ?, ?, ?)",
-    ["unchanged", "passwordChanged", A, fingerprintOf(fixture.users[0]), new Date(NOW).toISOString()],
+    ["unchanged", "passwordChanged", A, securityFingerprint("passwordChanged", fixture.users[0], false), new Date(NOW).toISOString()],
   );
+  await fixture.security.recover();
+  assert.deepEqual(await intentRows(fixture.database), []);
+  assert.deepEqual(await eventRows(fixture.database), []);
+});
+
+test("recovery ignores another change that landed on the same account", async (t) => {
+  const fixture = await coreFixture(t, {
+    users: [
+      user(A, "ada", "admin", {
+        twoFactor: twoFactor([
+          { id: "tfa_00000001", secret: newTotpSecret() },
+          { id: "tfa_00000002", secret: newTotpSecret() },
+        ]),
+      }),
+      user(B, "bea", "admin"),
+    ],
+  });
+  // The password change is announced, an app removal lands, and the server stops before the
+  // password is written.
+  await fixture.database.run(
+    "INSERT INTO security_intents (id, change, account, fingerprint, created_at) VALUES (?, ?, ?, ?, ?)",
+    ["password", "passwordChanged", A, securityFingerprint("passwordChanged", fixture.users[0], false), new Date(NOW).toISOString()],
+  );
+  fixture.users[0] = {
+    ...fixture.users[0]!,
+    twoFactor: { ...fixture.users[0]!.twoFactor!, apps: fixture.users[0]!.twoFactor!.apps.slice(1) },
+  };
   await fixture.security.recover();
   assert.deepEqual(await intentRows(fixture.database), []);
   assert.deepEqual(await eventRows(fixture.database), []);
@@ -1272,6 +1286,67 @@ test("changing the ntfy origin sends a farewell on the old channel and raises th
   assert.deepEqual(harness.sent.map((entry) => entry.destination.owner).sort(), [A, B]);
   assert.ok(harness.sent.every((entry) => entry.channel?.server === "https://ntfy.example"));
   assert.deepEqual((await eventRows(harness.database)).map((row) => row.owner), [A, B]);
+});
+
+test("channel, topic and destination changes are written in one batch with their alert", async (t) => {
+  const runs: Array<{ name: string; table: string; call: (harness: RouteHarness) => Promise<Response> }> = [
+    {
+      name: "channel",
+      table: "notification_channels",
+      call: (harness) => api(harness.base, "/api/notifications/admin", {
+        method: "PATCH",
+        cookie: harness.cookie(A),
+        body: { ntfy: { server: "https://other.example" } },
+      }),
+    },
+    {
+      name: "topic",
+      table: "UPDATE notification_destinations SET topic",
+      call: (harness) => api(harness.base, "/api/notifications/ntfy", {
+        method: "POST",
+        cookie: harness.cookie(A),
+        body: {},
+      }),
+    },
+    {
+      name: "destination",
+      table: "DELETE FROM notification_destinations",
+      call: (harness) => api(harness.base, "/api/notifications/destinations/dest-a", {
+        method: "DELETE",
+        cookie: harness.cookie(A),
+        body: {},
+      }),
+    },
+  ];
+  for (const run of runs) {
+    const harness = await routeFixture(t, {
+      users: [account(A, "ada", "admin"), account(B, "bea", "admin")],
+    });
+    const batches: string[][] = [];
+    const originalBatch = harness.database.batch.bind(harness.database);
+    harness.database.batch = async (statements) => {
+      batches.push(statements.map((statement) => statement.sql));
+      return originalBatch(statements);
+    };
+    assert.equal((await run.call(harness)).status, 200, run.name);
+    const changing = batches.filter((sqls) => sqls.some((sql) => sql.includes(run.table)));
+    assert.equal(changing.length, 1, run.name);
+    assert.ok(changing[0]!.some((sql) => sql.startsWith("INSERT INTO notification_events")), `${run.name}: alert in the same batch`);
+    assert.deepEqual((await eventRows(harness.database)).map((row) => row.owner),
+      run.name === "destination" ? [B] : [A, B], run.name);
+
+    // A write that fails keeps neither the change nor the alert.
+    const again = await routeFixture(t, {
+      users: [account(A, "ada", "admin"), account(B, "bea", "admin")],
+    });
+    const failing = again.database.batch.bind(again.database);
+    again.database.batch = async (statements) => {
+      if (statements.some((statement) => statement.sql.includes(run.table))) throw new Error("disk full");
+      return failing(statements);
+    };
+    assert.notEqual((await run.call(again)).status, 200, run.name);
+    assert.deepEqual(await eventRows(again.database), [], `${run.name}: no alert without the change`);
+  }
 });
 
 test("creating the first administrator ntfy destination raises no change", async (t) => {
