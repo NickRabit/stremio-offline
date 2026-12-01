@@ -4,7 +4,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { defaultInstanceSettings, defaultPrefs, publicSettings, Store, type StoredSourceProfile } from "./store.js";
+import { createSettingsBackup } from "./backup.js";
+import {
+  appendPendingSignIn,
+  defaultInstanceSettings,
+  defaultPrefs,
+  PENDING_SIGN_IN_CAP,
+  publicSettings,
+  Store,
+  type StoredSourceProfile,
+} from "./store.js";
 import { automaticMetadataEnabled } from "./libraries.js";
 import type { AddonRecord } from "./types.js";
 import { PERSONAL_SETTINGS } from "./users.js";
@@ -18,6 +27,37 @@ const legacyAddon = () => ({
 
 const addon = (downloadSettings: AddonRecord["downloadSettings"]): AddonRecord => ({
   ...legacyAddon(), globalSearch: true, downloadSettings,
+});
+
+test("pending sign-ins round-trip, stay capped, and never enter settings backups", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-pending-sign-ins-"));
+  try {
+    const store = new Store(directory);
+    await store.load();
+    await store.update((state) => {
+      for (let index = 1; index <= PENDING_SIGN_IN_CAP + 1; index += 1) {
+        appendPendingSignIn(state, {
+          id: `marker-${index}`,
+          userId: "usr_00000001",
+          at: 1_800_000_000_000 + index,
+          ...(index % 2 === 0 ? { source: "203.0.113.8" } : {}),
+          device: "Chrome · Windows",
+        });
+      }
+    });
+    assert.equal(store.pendingSignIns().length, PENDING_SIGN_IN_CAP);
+    assert.equal(store.pendingSignIns()[0]?.id, "marker-2");
+
+    const reopened = new Store(directory);
+    await reopened.load();
+    assert.deepEqual(reopened.pendingSignIns(), store.pendingSignIns());
+
+    const backup = createSettingsBackup({ ...reopened.settings(), ...reopened.prefs(undefined) }, reopened.addons());
+    assert.equal("pendingSignIns" in backup, false);
+    assert.equal(JSON.stringify(backup).includes("pendingSignIns"), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("an old addon state migrates to the default save rules", async () => {

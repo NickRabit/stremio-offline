@@ -124,6 +124,25 @@ test("prepare and commitWith write the same rows as record", async (t) => {
   }
 });
 
+test("prepare uses a fixed event id and time when an issuance supplies them", async (t) => {
+  const { database, history } = await fixture(t);
+  const at = NOW - 5 * DAY;
+  const prepared = history.prepare({
+    outcome: "success",
+    address: address("203.0.113.7"),
+    userId: "usr_00000001",
+    device: "Recorded device",
+  }, { id: "issuance-fixed", at });
+
+  assert.equal(prepared.id, "issuance-fixed");
+  await database.batch(prepared.statements);
+  history.commitWith(prepared);
+  assert.deepEqual(
+    await database.get("SELECT id, at, device FROM sign_in_attempts"),
+    { id: "issuance-fixed", at, device: "Recorded device" },
+  );
+});
+
 test("prepare leaves count-only attempts without an id", async (t) => {
   const { database, history } = await fixture(t);
   const prepared = history.prepare({

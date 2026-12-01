@@ -36,6 +36,7 @@ export interface SignInRecordInput {
   typedName?: string;
   userId?: string;
   userAgent?: string;
+  device?: string;
 }
 
 export interface PreparedAttempt {
@@ -176,8 +177,8 @@ export class SignInHistory {
     return this.database !== undefined;
   }
 
-  prepare(input: SignInRecordInput): PreparedAttempt {
-    const at = this.now();
+  prepare(input: SignInRecordInput, options: { id?: string; at?: number } = {}): PreparedAttempt {
+    const at = options.at ?? this.now();
     const hour = Math.floor(at / HOUR_MS);
     const count = (outcome: SignInOutcome | "unresolved"): Statement => ({
       sql: "INSERT INTO sign_in_hourly (hour, outcome, count) VALUES (?, ?, 1) ON CONFLICT(hour, outcome) DO UPDATE SET count = count + 1",
@@ -193,9 +194,9 @@ export class SignInHistory {
       return { statements: [count(input.outcome)] };
     }
 
-    const id = this.newId();
+    const id = options.id ?? this.newId();
     const source = input.address.address;
-    const device = deviceDescription(input.userAgent);
+    const device = input.device ?? deviceDescription(input.userAgent);
     const tracked = input.outcome === "success" && input.userId !== undefined;
     const userId = input.userId ?? null;
     const recentSince = at - SEEN_RETENTION_MS;

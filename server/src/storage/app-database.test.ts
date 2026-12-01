@@ -105,6 +105,10 @@ test("a fresh database has the schema and an owner-only file", async (t) => {
     await database.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sign_in_attempts'"),
     { name: "sign_in_attempts" },
   );
+  assert.deepEqual(
+    await database.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sign_in_issuances'"),
+    { name: "sign_in_issuances" },
+  );
   if (process.platform !== "win32") {
     assert.equal(statSync(database.info.file).mode & 0o777, 0o600);
   }

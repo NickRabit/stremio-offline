@@ -1,20 +1,21 @@
 import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 import type express from "express";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, revocationExpiry,
   rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
-import { clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
+import { canonicalAddress, clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
 import { isUiLanguage } from "../language.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
 import type { SecurityEvent } from "../notifications/security-events.js";
 import { logoutDenied, RestrictedError, restrictedMode } from "../restricted.js";
 import { signInGuard } from "../sign-in-guard.js";
+import { deviceDescription } from "../sign-in-history.js";
 import { SignInPolicyError, type BanVerdict, type LockKey } from "../sign-in-policy.js";
-import type { State } from "../store.js";
+import { appendPendingSignIn, type PendingSignIn, type State } from "../store.js";
 import {
   hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, secretTag, SignInChallenges, verifyTotp,
 } from "../totp.js";
@@ -488,6 +489,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           return { kind: "wrong", event, spent };
         }
         let signedIn!: UserRecord;
+        let pending!: PendingSignIn;
         try {
           await update(
             matched.kind === "recovery" ? { change: "recoverySignIn", accountId: account.id } : undefined,
@@ -499,9 +501,19 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
               if (!live || live.disabled || !live.twoFactor || secretTag(live.secret) !== claims.secretTag) {
                 throw new AppError("The sign-in took too long. Enter your password again.", "err.challengeExpired", 401);
               }
-              const factor = spendFactor(live.twoFactor, matched, body, Date.now(), 401);
+              const at = Date.now();
+              const factor = spendFactor(live.twoFactor, matched, body, at, 401);
               signedIn = { ...live, lastSeenAt: new Date().toISOString(), twoFactor: factor };
               withUser(state, live.id, () => signedIn);
+              const source = client.resolved ? canonicalAddress(client.address) : undefined;
+              pending = {
+                id: randomUUID(),
+                userId: live.id,
+                at,
+                ...(source === undefined ? {} : { source }),
+                device: deviceDescription(userAgent),
+              };
+              appendPendingSignIn(state, pending);
             }),
           );
         } catch (error) {
@@ -520,12 +532,19 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           }
           throw error;
         }
-        const event = await gate.record({
+        const event = await gate.issue({
           outcome: "success",
           address: client,
           userId: signedIn.id,
           userAgent,
-        });
+        }, { id: pending.id, at: pending.at });
+        try {
+          await ctx.store.update((state) => {
+            state.pendingSignIns = (state.pendingSignIns ?? []).filter((marker) => marker.id !== pending.id);
+          });
+        } catch {
+          log("WARN", "A completed sign-in marker could not be cleared", {});
+        }
         const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
         const token = createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember);
         return {

@@ -139,6 +139,7 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE sign_in_policy_actions (id TEXT PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT) STRICT",
       "CREATE INDEX sign_in_policy_actions_at ON sign_in_policy_actions(at)",
       "CREATE TABLE sign_in_policy_cleanups (id TEXT PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL) STRICT, WITHOUT ROWID",
+      "CREATE TABLE sign_in_issuances (id TEXT PRIMARY KEY, completed_at INTEGER NOT NULL) STRICT, WITHOUT ROWID",
       "INSERT INTO sign_in_allow (id, family, network, prefix, created_at, actor) VALUES ('seed-v4-loopback', 4, '127.0.0.0', 8, 0, NULL)",
       "INSERT INTO sign_in_allow (id, family, network, prefix, created_at, actor) VALUES ('seed-v4-10', 4, '10.0.0.0', 8, 0, NULL)",
       "INSERT INTO sign_in_allow (id, family, network, prefix, created_at, actor) VALUES ('seed-v4-172', 4, '172.16.0.0', 12, 0, NULL)",

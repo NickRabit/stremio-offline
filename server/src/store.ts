@@ -178,6 +178,21 @@ export interface StoredSourceProfile {
   updatedAt: string;
 }
 
+/** Code sign-ins whose factor was spent but whose success row may not be in SQLite yet. */
+export interface PendingSignIn {
+  /** Issuance id; also the history event id of the success row. */
+  id: string;
+  userId: string;
+  /** Epoch milliseconds of the spend. */
+  at: number;
+  /** Canonical client address when resolved, otherwise absent. */
+  source?: string;
+  /** A device description, never the raw user agent. */
+  device: string;
+}
+
+export const PENDING_SIGN_IN_CAP = 64;
+
 export interface State { schemaVersion?: number;
   /** The configured libraries, in display order. A migrated install has exactly one. */
   libraries?: LibraryRecord[];
@@ -210,7 +225,9 @@ export interface State { schemaVersion?: number;
   deletedSourceProfileIds?: string[];
   /** Secret-vault references whose ciphertext file is waiting to be deleted. Internal
    *  only: it never leaves the process except as a store write, and never names a token. */
-  mediaSecretCleanup?: string[] }
+  mediaSecretCleanup?: string[];
+  /** Code sign-ins whose factor was spent but whose success row may not be in SQLite yet. */
+  pendingSignIns?: PendingSignIn[] }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
 const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
 
@@ -240,6 +257,10 @@ export const defaultPrefs = (): UserPrefs => structuredClone(basePrefs);
 
 /** The flat default the settings backup falls back to, both halves in one object. */
 export const defaultSettings = (): Settings => ({ ...defaultInstanceSettings(), ...defaultPrefs() });
+
+export const appendPendingSignIn = (state: State, pending: PendingSignIn): void => {
+  state.pendingSignIns = [...(state.pendingSignIns ?? []), pending].slice(-PENDING_SIGN_IN_CAP);
+};
 
 /** The pieces a test replaces: the writer is here so one particular save can be made to fail
  *  while the writes around it still land. */
@@ -305,6 +326,9 @@ export class Store {
       // stray personal key back on the instance on every boot.
       const storedSettings = loaded.users ? loaded.settings : migrate(loaded.settings);
       this.state = { ...fresh, ...loaded, settings: { ...fresh.settings, ...storedSettings } };
+      this.state.pendingSignIns = Array.isArray(this.state.pendingSignIns)
+        ? this.state.pendingSignIns.slice(-PENDING_SIGN_IN_CAP)
+        : undefined;
       if (!this.state.libraries?.length) this.state.libraries = fresh.libraries;
       this.state.addons = this.state.addons.map((addon) => ({ ...addon, globalSearch: addon.globalSearch !== false, downloadSettings: normalizeDownloadSettings(addon.downloadSettings) }));
       sourceProfilesChanged = this.normalizeSourceProfiles();
@@ -471,6 +495,7 @@ export class Store {
   /** True once a state that owned `mediaConnections` or `mediaSecretCleanup` was read or
    *  written. The in-memory default that has neither is not proof that the vault is orphaned. */
   hasMediaServerState(): boolean { return this.mediaState; }
+  pendingSignIns() { return this.state.pendingSignIns ?? []; }
   grants() { return this.state.grants ?? []; }
   departed() { return this.state.departed ?? []; }
   private personalRows(): Map<string, string> {

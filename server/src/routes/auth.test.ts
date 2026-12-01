@@ -2331,3 +2331,100 @@ for (const locked of [false, true]) {
     ), [{ outcome: "challenge_expired", count: 1 }]);
   });
 }
+
+test("a successful code sign-in completes one issuance and clears its marker", async (t) => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+  const challenge = await startCodeSignIn(harness, "right-password", "203.0.113.70");
+  const response = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code: nextCode(secret, -1) },
+    ip: "203.0.113.70",
+  });
+
+  assert.equal(response.status, 200);
+  assert.ok(response.headers.get("set-cookie"));
+  assert.deepEqual(harness.store.pendingSignIns(), []);
+  assert.equal(await tableCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 1);
+  const success = await harness.database!.get<{ id: string; at: number }>(
+    "SELECT id, at FROM sign_in_attempts WHERE outcome = 'success'",
+  );
+  assert.deepEqual(
+    await harness.database!.get("SELECT id, completed_at FROM sign_in_issuances"),
+    { id: success?.id, completed_at: success?.at },
+  );
+});
+
+test("a failed issuance batch keeps a durable marker and spends the factor", async (t) => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => statements.some((statement) =>
+            statement.sql.includes("INTO sign_in_issuances"))
+            ? Promise.reject(new StorageError("sql", "injected issuance failure"))
+            : target.batch(statements);
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  const owner = await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+  const challenge = await startCodeSignIn(harness, "right-password", "203.0.113.71");
+  const response = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code: nextCode(secret, -1) },
+    ip: "203.0.113.71",
+  });
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal(await tableCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 0);
+  assert.equal(await tableCount(harness.database!, "sign_in_issuances"), 0);
+
+  const reopened = new Store(harness.dir, harness.dir);
+  await reopened.load();
+  const [marker] = reopened.pendingSignIns();
+  assert.ok(marker);
+  assert.equal(marker.userId, owner.id);
+  assert.equal(marker.source, "203.0.113.71");
+  assert.ok(findUserById(reopened.users(), owner.id)?.twoFactor?.apps[0]?.lastStep !== -1);
+});
+
+test("a marker-clearing state failure leaves the completed session valid and logs a warning", async (t) => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t);
+  await initLogger(harness.dir);
+  await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+  const challenge = await startCodeSignIn(harness, "right-password", "203.0.113.72");
+  harness.beforeNextUpdate(async () => {
+    harness.beforeNextUpdate(async () => {
+      throw new Error("injected marker clear failure");
+    });
+  });
+  const response = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge, code: nextCode(secret, -1) },
+    ip: "203.0.113.72",
+  });
+
+  assert.equal(response.status, 200);
+  assert.ok(response.headers.get("set-cookie"));
+  assert.equal(harness.store.pendingSignIns().length, 1);
+  assert.equal(await tableCount(harness.database!, "sign_in_issuances"), 1);
+  await flushLog();
+  const warning = await readLog({ level: "WARN", search: "A completed sign-in marker could not be cleared" });
+  assert.match(warning, /A completed sign-in marker could not be cleared/);
+});

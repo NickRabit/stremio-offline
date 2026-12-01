@@ -79,6 +79,7 @@ export interface PolicyView {
     address: ClientAddress;
     key: LockKey;
   }, extra?: (crossings: Crossing[]) => Statement[]): Promise<Crossing[]>;
+  issuanceExists(id: string): Promise<boolean>;
   commit(statements: Statement[]): Promise<void>;
 }
 
@@ -459,6 +460,7 @@ export class SignInPolicy {
           params: [now - RETENTION_MS, now - RETENTION_MS],
         },
         { sql: "DELETE FROM sign_in_policy_actions WHERE at <= ?", params: [now - RETENTION_MS] },
+        { sql: "DELETE FROM sign_in_issuances WHERE completed_at <= ?", params: [now - RETENTION_MS] },
       ]);
     });
   }
@@ -468,6 +470,10 @@ export class SignInPolicy {
       sourceBan: (address) => this.sourceBanWith(database, address),
       isLocked: (key) => this.isLockedWith(database, key),
       recordFailure: (input, extra) => this.recordFailureWith(database, input, extra),
+      issuanceExists: async (id) => (await database.get(
+        "SELECT 1 AS found FROM sign_in_issuances WHERE id = ?",
+        [id],
+      )) !== undefined,
       commit: async (statements) => { await database.batch(statements); },
     };
   }
@@ -477,6 +483,7 @@ export class SignInPolicy {
       sourceBan: async () => ({ banned: false }),
       isLocked: async () => false,
       recordFailure: async () => [],
+      issuanceExists: async () => false,
       commit: async () => undefined,
     };
   }

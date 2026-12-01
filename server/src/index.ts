@@ -142,6 +142,7 @@ import { SourceAdmissionRejected } from "./source-admission.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { remoteDownloadAccessible } from "./media-server-download.js";
 import { SignInHistory } from "./sign-in-history.js";
+import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
 import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media-server-playback.js";
@@ -263,6 +264,9 @@ const notifications = new NotificationStore({
   timeZone: serverTimeZone,
 });
 await store.load();
+if (database) {
+  await reconcilePendingSignIns({ store, history: signInHistory, policy: signInPolicy, now: Date.now });
+}
 await notifications.load();
 const notificationTransports = {
   ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),

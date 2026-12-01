@@ -9,6 +9,7 @@ export interface SignInGate {
   isLocked(key: LockKey): Promise<boolean>;
   failure(record: SignInRecordInput, key: LockKey): Promise<string | undefined>;
   record(record: SignInRecordInput): Promise<string | undefined>;
+  issue(record: SignInRecordInput, issuance: { id: string; at: number }): Promise<string | undefined>;
 }
 
 export interface SignInGuard {
@@ -32,6 +33,7 @@ export function signInGuard(
       isLocked: async () => false,
       failure: async (record) => history?.record(record),
       record: async (record) => history?.record(record),
+      issue: async (record) => history?.record(record),
     };
     return {
       sourceBan: gate.sourceBan,
@@ -63,6 +65,18 @@ export function signInGuard(
     record: async (record) => {
       const prepared = history.prepare(record);
       await policyCall(() => view.commit(prepared.statements));
+      history.commitWith(prepared);
+      return prepared.id;
+    },
+    issue: async (record, issuance) => {
+      const prepared = history.prepare(record, issuance);
+      await policyCall(() => view.commit([
+        ...prepared.statements,
+        {
+          sql: "INSERT INTO sign_in_issuances (id, completed_at) VALUES (?, ?)",
+          params: [issuance.id, issuance.at],
+        },
+      ]));
       history.commitWith(prepared);
       return prepared.id;
     },
