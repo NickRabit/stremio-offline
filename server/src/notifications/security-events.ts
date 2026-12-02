@@ -249,8 +249,15 @@ export class SecurityNotifier {
     return this.statements(event, this.newId(), skipDestinations);
   }
 
-  stageSignIn(kind: SignInAlertKind, eventId: string): Statement[] {
+  async stageSignIn(kind: SignInAlertKind, eventId: string): Promise<Statement[]> {
     if (!this.database || !this.notifications.available) return [];
+    // The policy lock spans this read and the batch that inserts the transition and its alerts.
+    const table = {
+      "security.signInBan": "sign_in_bans",
+      "security.signInBurst": "sign_in_bursts",
+      "security.newAdminAddress": "sign_in_attempts",
+    }[kind];
+    if (await this.database.get(`SELECT 1 FROM ${table} WHERE id = ?`, [eventId])) return [];
     const recipients = recipientsFor(
       kind,
       undefined,

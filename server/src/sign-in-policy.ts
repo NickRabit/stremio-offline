@@ -81,7 +81,7 @@ export interface PolicyView {
   recordFailure(input: {
     address: ClientAddress;
     key: LockKey;
-  }, extra?: (crossings: Crossing[]) => Statement[]): Promise<Crossing[]>;
+  }, extra?: (crossings: Crossing[]) => Statement[] | Promise<Statement[]>): Promise<Crossing[]>;
   issuanceExists(id: string): Promise<boolean>;
   isNewAddress(userId: string, address: string, since: number): Promise<boolean>;
   commit(statements: Statement[]): Promise<void>;
@@ -224,7 +224,7 @@ export class SignInPolicy {
   recordFailure(input: {
     address: ClientAddress;
     key: LockKey;
-  }, extra?: (crossings: Crossing[]) => Statement[]): Promise<Crossing[]> {
+  }, extra?: (crossings: Crossing[]) => Statement[] | Promise<Statement[]>): Promise<Crossing[]> {
     return this.exclusive((view) => view.recordFailure(input, extra));
   }
 
@@ -434,6 +434,7 @@ export class SignInPolicy {
           },
           { sql: "DELETE FROM sign_in_locks" },
           { sql: "DELETE FROM sign_in_source_failures" },
+          { sql: "DELETE FROM sign_in_burst_failures" },
           { sql: "DELETE FROM sign_in_lock_failures" },
         );
       } else {
@@ -454,6 +455,7 @@ export class SignInPolicy {
       if (!database) return;
       const now = this.now();
       await database.batch([
+        pruneFailures("sign_in_burst_failures", now - BURST_WINDOW_MS),
         pruneFailures("sign_in_source_failures", now - HOUR_MS),
         pruneFailures("sign_in_lock_failures", now - HOUR_MS),
         { sql: "DELETE FROM sign_in_locks WHERE until <= ?", params: [now] },
@@ -540,7 +542,7 @@ export class SignInPolicy {
   private async recordFailureWith(
     database: AppDatabase,
     input: { address: ClientAddress; key: LockKey },
-    extra?: (crossings: Crossing[]) => Statement[],
+    extra?: (crossings: Crossing[]) => Statement[] | Promise<Statement[]>,
   ): Promise<Crossing[]> {
     const now = this.now();
     const since = now - ROLLING_MS;
@@ -563,20 +565,20 @@ export class SignInPolicy {
         [sourceText, since],
       )
       : undefined;
-    const burstCount = storeSource
+    const burstCount = source
       ? await database.get<CountRow>(
-        "SELECT COUNT(*) AS count FROM sign_in_source_failures WHERE source = ? AND at > ?",
+        "SELECT COUNT(*) AS count FROM sign_in_burst_failures WHERE source = ? AND at > ?",
         [sourceText, now - BURST_WINDOW_MS],
       )
       : undefined;
-    const burstBlocked = storeSource
+    const atBurstThreshold = source !== undefined && (burstCount?.count ?? 0) + 1 === 10;
+    const burstBlocked = atBurstThreshold
       ? (await database.get(
         "SELECT 1 AS found FROM sign_in_bursts WHERE source = ? AND at > ? LIMIT 1",
         [sourceText, now - BURST_COOLDOWN_MS],
       )) !== undefined
       : false;
-    const burstCrossing: Crossing | undefined = storeSource
-      && (burstCount?.count ?? 0) + 1 === 10
+    const burstCrossing: Crossing | undefined = atBurstThreshold
       && !burstBlocked
       ? { kind: "burst", eventId: this.newId(), source: sourceText }
       : undefined;
@@ -613,14 +615,17 @@ export class SignInPolicy {
     if (lockCrossing) crossings.push({ kind: "lock", lockKey, until: lockUntil });
 
     const statements: Statement[] = [];
-    if (storeSource) {
-      statements.push({ sql: "INSERT INTO sign_in_source_failures (source, at) VALUES (?, ?)", params: [sourceText, now] });
+    if (source) {
+      statements.push({ sql: "INSERT INTO sign_in_burst_failures (source, at) VALUES (?, ?)", params: [source, now] });
       if (burstCrossing?.kind === "burst") {
         statements.push({
           sql: "INSERT INTO sign_in_bursts (id, source, at) VALUES (?, ?, ?)",
           params: [burstCrossing.eventId, sourceText, now],
         });
       }
+    }
+    if (storeSource) {
+      statements.push({ sql: "INSERT INTO sign_in_source_failures (source, at) VALUES (?, ?)", params: [sourceText, now] });
       if (sourceCrossing?.kind === "ban") {
         statements.push(
           {
@@ -654,11 +659,13 @@ export class SignInPolicy {
       }
     }
     statements.push(
+      pruneFailures("sign_in_burst_failures", now - BURST_WINDOW_MS),
+      capStatement("sign_in_burst_failures", this.failureCap),
       pruneFailures("sign_in_source_failures", since),
       capStatement("sign_in_source_failures", this.failureCap),
       pruneFailures("sign_in_lock_failures", since),
       capStatement("sign_in_lock_failures", this.failureCap),
-      ...(extra?.(crossings) ?? []),
+      ...(await extra?.(crossings) ?? []),
     );
     await database.batch(statements);
     return crossings;

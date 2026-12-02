@@ -1,5 +1,4 @@
 import { canonicalAddress, type ClientAddress } from "./client-address.js";
-import type { SignInAlertKind } from "./notifications/security-events.js";
 import type { RouteContext } from "./routes/context.js";
 import type { PreparedAttempt, SignInRecordInput } from "./sign-in-history.js";
 import {
@@ -33,17 +32,18 @@ export function signInGuard(
 ): SignInGuard {
   const history = ctx.signInHistory;
   const policy = ctx.signInPolicy;
-  const signInAlerts = (crossings: readonly Crossing[]): Statement[] =>
-    crossings.flatMap((crossing): Statement[] => {
-      const kind: SignInAlertKind | undefined = crossing.kind === "ban"
-        ? "security.signInBan"
-        : crossing.kind === "burst"
-          ? "security.signInBurst"
-          : undefined;
-      if (!kind) return [];
-      const eventId = crossing.kind === "ban" ? crossing.banId : crossing.kind === "burst" ? crossing.eventId : "";
-      return ctx.security?.stageSignIn(kind, eventId) ?? [];
-    });
+  const signInAlerts = async (crossings: readonly Crossing[]): Promise<Statement[]> => {
+    const statements: Statement[] = [];
+    if (!ctx.security) return statements;
+    for (const crossing of crossings) {
+      if (crossing.kind === "ban") {
+        statements.push(...await ctx.security.stageSignIn("security.signInBan", crossing.banId));
+      } else if (crossing.kind === "burst") {
+        statements.push(...await ctx.security.stageSignIn("security.signInBurst", crossing.eventId));
+      }
+    }
+    return statements;
+  };
   const newAddressAlerts = async (
     view: PolicyView,
     record: SignInRecordInput,
@@ -95,9 +95,9 @@ export function signInGuard(
     failure: async (record, key) => {
       const prepared = history.prepare(record);
       await policyCall(() =>
-        view.recordFailure({ address: record.address, key }, (crossings) => [
+        view.recordFailure({ address: record.address, key }, async (crossings) => [
           ...prepared.statements,
-          ...signInAlerts(crossings),
+          ...await signInAlerts(crossings),
         ]));
       history.commitWith(prepared);
       return prepared.id;

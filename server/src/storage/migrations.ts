@@ -150,4 +150,13 @@ export const MIGRATIONS: readonly Migration[] = [
       "INSERT INTO sign_in_allow (id, family, network, prefix, created_at, actor) VALUES ('seed-v6-ula', 6, 'fc00::', 7, 0, NULL)",
     ],
   },
+  {
+    version: 18,
+    statements: [
+      "CREATE TABLE sign_in_burst_failures (id INTEGER PRIMARY KEY, source TEXT NOT NULL, at INTEGER NOT NULL) STRICT",
+      "CREATE INDEX sign_in_burst_failures_source_at ON sign_in_burst_failures(source, at)",
+      "CREATE INDEX sign_in_burst_failures_at ON sign_in_burst_failures(at)",
+      "INSERT INTO sign_in_burst_failures (id, source, at) SELECT id, source, at FROM sign_in_source_failures",
+    ],
+  },
 ];

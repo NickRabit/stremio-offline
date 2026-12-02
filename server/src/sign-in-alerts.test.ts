@@ -147,6 +147,22 @@ const failTimes = async (value: Fixture, source: string, count: number, account 
   for (let index = 0; index < count; index += 1) await value.fail(source, account);
 };
 
+const senderFor = (value: Fixture, transport: NotificationTransport) => new NotificationSender({
+  database: value.database,
+  store: value.notifications,
+  access: {
+    users: () => value.users,
+    prefsFor: (owner) => value.notifications.prefsFor(owner),
+    addons: () => [],
+    libraries: () => [],
+  },
+  language: () => "en",
+  transports: { ntfy: transport },
+  now: () => value.now.value,
+  timeZone: () => "UTC",
+  restricted: () => false,
+});
+
 const suppressBurst = (value: Fixture, source: string) => value.database.run(
   "INSERT INTO sign_in_bursts (id, source, at) VALUES (?, ?, ?)",
   [`suppressed-${source}`, source, value.now.value],
@@ -168,6 +184,13 @@ test("automatic bans stay committed without recipients and alert every eligible 
       "SELECT COUNT(*) AS count FROM sign_in_bans WHERE kind = 'auto'",
     ))?.count, 1);
     assert.deepEqual(await eventRows(value), []);
+    const ban = (await value.policy.listBans())[0]!;
+    await value.addDestination(ADMIN);
+    await value.policy.exclusive(async (view) => {
+      await view.commit(await value.security!.stageSignIn("security.signInBan", ban.id));
+    });
+    assert.deepEqual(await eventRows(value), []);
+    assert.deepEqual(await value.database.all("SELECT id FROM notification_deliveries"), []);
   });
 
   await t.test("two administrators", async (subtest) => {
@@ -211,7 +234,25 @@ test("a destination added later does not receive an already committed ban", asyn
   assert.ok(firstBan);
   assert.deepEqual((await eventRows(value, "security.signInBan")).map((row) => row.owner), [ADMIN]);
 
+  const sent: string[] = [];
+  const sender = senderFor(value, { async send(destination) { sent.push(destination.id); return { ok: true }; } });
+  value.now.value = Date.parse((await value.database.get<{ due_at: string }>(
+    "SELECT due_at FROM notification_deliveries",
+  ))!.due_at);
+  await sender.runOnce();
+  assert.deepEqual(sent, [`dest-${ADMIN}`]);
+  const deliveries = () => value.database.all("SELECT id, destination FROM notification_deliveries ORDER BY id");
+  const originalDeliveries = await deliveries();
+  assert.equal(originalDeliveries.length, 1);
   await value.addDestination(ADMIN_TWO);
+  await value.policy.exclusive(async (view) => {
+    const replay = await value.security!.stageSignIn("security.signInBan", firstBan.id);
+    await view.commit(replay);
+  });
+  assert.deepEqual(await deliveries(), originalDeliveries);
+  value.now.value += HOUR;
+  await sender.runOnce();
+  assert.deepEqual(sent, [`dest-${ADMIN}`]);
   assert.deepEqual((await eventRows(value, "security.signInBan")).map((row) => row.owner), [ADMIN]);
 
   await value.policy.removeBan(firstBan.id, ADMIN);
@@ -227,6 +268,25 @@ test("a destination added later does not receive an already committed ban", asyn
       .map((row) => row.owner),
     [ADMIN, ADMIN_TWO],
   );
+});
+
+test("allow-listed failures alert on a burst and never trigger a source ban", async (t) => {
+  const value = await fixture(t, { destinations: [ADMIN] });
+  const source = "203.0.113.31";
+  const exception = await value.policy.addException({
+    range: source,
+    actor: { id: ADMIN, address: address("198.51.100.1") },
+  });
+  await failTimes(value, source, 9);
+  assert.deepEqual(await eventRows(value), []);
+  await value.fail(source);
+  assert.equal((await eventRows(value, "security.signInBurst")).length, 1);
+  await failTimes(value, source, 10);
+  assert.deepEqual(await value.policy.listBans(), []);
+  assert.equal((await eventRows(value)).length, 1);
+  await value.policy.removeException(exception.id, ADMIN);
+  await value.fail(source);
+  assert.deepEqual(await value.policy.listBans(), []);
 });
 
 test("ten failures create one burst per source and hour without banning", async (t) => {
@@ -300,21 +360,7 @@ test("quiet hours fold two ban alerts into one generic delivery", async (t) => {
       return { ok: true };
     },
   };
-  const sender = new NotificationSender({
-    database: value.database,
-    store: value.notifications,
-    access: {
-      users: () => value.users,
-      prefsFor: (owner) => value.notifications.prefsFor(owner),
-      addons: () => [],
-      libraries: () => [],
-    },
-    language: () => "en",
-    transports: { ntfy: transport },
-    now: () => value.now.value,
-    timeZone: () => "UTC",
-    restricted: () => false,
-  });
+  const sender = senderFor(value, transport);
   await sender.runOnce();
   assert.equal(sent.length, 1);
   assert.ok(sent[0]!.includes("2 sign-in sources were banned."));
