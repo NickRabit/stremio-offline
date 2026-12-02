@@ -2442,7 +2442,11 @@ test("a marker-clearing state failure leaves the completed session valid and log
 for (const outcome of ["rejected", "unreadable receipt", "lost acknowledgement"] as const) {
   test(`the last recovery code is spent exactly once across restart after ${outcome}`, async (t) => {
     const dir = await mkdtemp(path.join(tmpdir(), "recovery-retry-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
+    let restarted: Harness | undefined;
+    t.after(async () => {
+      await restarted?.close();
+      await rm(dir, { recursive: true, force: true });
+    });
     const first = await mount(undefined, { dataDir: dir, database: {
       now: Date.now,
       wrap: (database) => new Proxy(database, {
@@ -2480,8 +2484,7 @@ for (const outcome of ["rejected", "unreadable receipt", "lost acknowledgement"]
       await first.close();
     }
 
-    const restarted = await mount(undefined, { dataDir: dir, database: true });
-    t.after(restarted.close);
+    restarted = await mount(undefined, { dataDir: dir, database: true });
     assert.deepEqual(restarted.store.pendingSignIns(), []);
     if (outcome !== "lost acknowledgement") {
       assert.equal(await tableCount(restarted.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 0);
@@ -2496,7 +2499,11 @@ for (const outcome of ["rejected", "unreadable receipt", "lost acknowledgement"]
 
 test("a JSON-only sign-in leaves no pending issuance for a later SQLite installation", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "json-signin-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let sqlite: Harness | undefined;
+  t.after(async () => {
+    await sqlite?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
   const harness = await mount(undefined, { dataDir: dir });
   try {
     const secret = "JBSWY3DPEHPK3PXP";
@@ -2513,7 +2520,6 @@ test("a JSON-only sign-in leaves no pending issuance for a later SQLite installa
   } finally {
     await harness.close();
   }
-  const sqlite = await mount(undefined, { dataDir: dir, database: true });
-  t.after(sqlite.close);
+  sqlite = await mount(undefined, { dataDir: dir, database: true });
   assert.equal(await tableCount(sqlite.database!, "sign_in_attempts"), 0);
 });
