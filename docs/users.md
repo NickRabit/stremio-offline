@@ -138,6 +138,14 @@ Behind a reverse proxy or Cloudflare Tunnel it needs `TRUST_PROXY`
 it every request comes from the proxy, which is a private address and is never
 banned. The JSON-only storage fallback keeps no history and no bans.
 
+Docker Desktop on macOS and Windows replaces the source address of every
+incoming connection with its own network gateway (for example `172.16.5.1`), so
+the server sees one private address for every client and the real one (say
+`192.168.2.10`) never reaches it. Sign-in history then shows that gateway, no
+address is ever banned automatically, and the account lock counts it as a
+single source. Docker on Linux, including Synology and Unraid, keeps the real
+client address with the default bridge network.
+
 - **History.** Administrators see **Statistics → Sign-in security**: totals per
   outcome, the sources with the most failures, and a paged list of attempts with
   the time, outcome, address, the name as typed, the matching account and a
