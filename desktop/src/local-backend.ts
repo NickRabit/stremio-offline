@@ -179,7 +179,9 @@ export function readActivityMessage(message: unknown): { streaming: boolean; dow
 }
 
 export interface AccountRecoveryResult {
-  outcome: "recovered" | "unknown-account" | "recovery-failed";
+  /** `restart-required`: the password is changed and the key spent, but the sign-in policy
+   *  cleanup did not finish; the next start completes it. */
+  outcome: "recovered" | "restart-required" | "unknown-account" | "recovery-failed";
   username: string | null;
 }
 
@@ -211,7 +213,8 @@ export function readAccountRecoveryMessage(message: unknown): AccountRecoveryRes
   if (typeof message !== "object" || message === null) return null;
   const record = message as Record<string, unknown>;
   if (record.type !== "account-recovery") return null;
-  if (record.outcome !== "recovered" && record.outcome !== "unknown-account" && record.outcome !== "recovery-failed") return null;
+  if (record.outcome !== "recovered" && record.outcome !== "restart-required"
+    && record.outcome !== "unknown-account" && record.outcome !== "recovery-failed") return null;
   const username = record.username;
   if (username !== undefined && (typeof username !== "string" || username.length === 0 || username.length > 200)) return null;
   return { outcome: record.outcome, username: username ?? null };

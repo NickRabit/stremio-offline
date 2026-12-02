@@ -2790,6 +2790,7 @@ export const pl: Catalog = {
   "desktop.recoverUnknown": "Na tym serwerze nie ma konta o tej nazwie.",
   "desktop.recoverKeyInvalid": "Ten klucz odzyskiwania nie pasuje do tego konta.",
   "desktop.recoverFailed": "Nie udało się odzyskać konta. Przyczyna jest w dzienniku serwera.",
+  "desktop.recoverRestartRequired": "Hasło zostało zmienione, a klucz odzyskiwania wykorzystany. Uruchom ponownie aplikację, aby dokończyć odzyskiwanie, a potem zaloguj się nowym hasłem.",
   "err.desktopRecoveryUnavailable": "Klucze odzyskiwania pulpitu nie są dostępne na tym serwerze.",
   "err.desktopRecoveryInvalidKey": "Ten klucz odzyskiwania jest nieprawidłowy.",
   "tv.codeOrRecoveryHint": "Wpisz sześciocyfrowy kod z aplikacji uwierzytelniającej lub kod odzyskiwania.",

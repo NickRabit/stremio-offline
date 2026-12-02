@@ -2773,6 +2773,7 @@ export const es: Catalog = {
   "desktop.recoverUnknown": "No hay ninguna cuenta con ese nombre en este servidor.",
   "desktop.recoverKeyInvalid": "Esa clave de recuperación no corresponde a esta cuenta.",
   "desktop.recoverFailed": "No se pudo recuperar la cuenta. El registro del servidor indica el motivo.",
+  "desktop.recoverRestartRequired": "Se cambió la contraseña y se usó la clave de recuperación. Reinicia la aplicación para terminar la recuperación y luego inicia sesión con la nueva contraseña.",
   "err.desktopRecoveryUnavailable": "Las claves de recuperación del escritorio no están disponibles en este servidor.",
   "err.desktopRecoveryInvalidKey": "Esa clave de recuperación no es válida.",
   "tv.codeOrRecoveryHint": "Introduce el código de seis dígitos de tu app de autenticación o un código de recuperación.",

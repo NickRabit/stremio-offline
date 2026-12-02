@@ -2773,6 +2773,7 @@ export const ptBR: Catalog = {
   "desktop.recoverUnknown": "Não há nenhuma conta com esse nome neste servidor.",
   "desktop.recoverKeyInvalid": "Essa chave de recuperação não corresponde a esta conta.",
   "desktop.recoverFailed": "Não foi possível recuperar a conta. O log do servidor mostra o motivo.",
+  "desktop.recoverRestartRequired": "A senha foi alterada e a chave de recuperação foi usada. Reinicie o aplicativo para concluir a recuperação e depois entre com a nova senha.",
   "err.desktopRecoveryUnavailable": "As chaves de recuperação do desktop não estão disponíveis neste servidor.",
   "err.desktopRecoveryInvalidKey": "Essa chave de recuperação é inválida.",
   "tv.codeOrRecoveryHint": "Digite o código de seis dígitos do seu app autenticador ou um código de recuperação.",

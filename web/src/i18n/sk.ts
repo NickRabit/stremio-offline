@@ -2787,6 +2787,7 @@ export const sk: Catalog = {
   "desktop.recoverUnknown": "Účet s týmto menom na tomto serveri nie je.",
   "desktop.recoverKeyInvalid": "Tento záchranný kľúč k účtu nepatrí.",
   "desktop.recoverFailed": "Účet sa nepodarilo obnoviť. Dôvod je v logu servera.",
+  "desktop.recoverRestartRequired": "Heslo bolo zmenené a obnovovací kľúč bol použitý. Reštartujte aplikáciu, aby dokončila obnovu. Potom sa prihláste novým heslom.",
   "err.desktopRecoveryUnavailable": "Záchranné kľúče pre počítač nie sú na tomto serveri dostupné.",
   "err.desktopRecoveryInvalidKey": "Tento záchranný kľúč nie je platný.",
   "tv.codeOrRecoveryHint": "Zadajte šesťmiestny kód z overovacej aplikácie alebo záchranný kód.",

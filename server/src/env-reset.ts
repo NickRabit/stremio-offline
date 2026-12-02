@@ -21,6 +21,8 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort, secur
   listenForDesktopRecoveryChecks(parentPort, store, env);
   const force = env.DESKTOP_ACCOUNT_RECOVERY === "1" && env.DESKTOP_LOCAL_BACKEND === "1";
   let cleanupFailed = false;
+  // Set once this request's own reset is in state.json: the password is changed and the key spent.
+  let resetUser: string | undefined;
   const applyCleanups = async () => {
     try {
       await applyPendingPolicyCleanups({ store: store as Store, policy: policy!, log });
@@ -45,6 +47,7 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort, secur
     const result = security && target
       ? await security.around({ change: force ? "desktopRecovery" : "envReset", accountId: target.id }, reset)
       : await reset();
+    if (result.outcome === "reset") resetUser = result.user.username;
     if (result.outcome === "reset" && result.cleanup) {
       await applyCleanups();
     }
@@ -78,7 +81,11 @@ export async function applyEnvPasswordReset({ store, env, log, parentPort, secur
     }
     if (!force) throw error;
     log("ERROR", "Account recovery failed", { username: env.ADMIN_USERNAME, error });
-    parentPort?.postMessage({ type: "account-recovery", outcome: "recovery-failed" });
+    // After this request saved the new password, "failed" would send the user back to a key that
+    // no longer works: the password is changed and only the cleanup is left for the next start.
+    parentPort?.postMessage(resetUser !== undefined && cleanupFailed
+      ? { type: "account-recovery", outcome: "restart-required", username: resetUser }
+      : { type: "account-recovery", outcome: "recovery-failed" });
     if (cleanupFailed) throw error;
   }
 }

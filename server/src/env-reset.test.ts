@@ -498,7 +498,7 @@ test("an interrupted cleanup resumes on boot, and an already-recorded cleanup do
   assert.deepEqual(store.pendingPolicyCleanups(), []);
 });
 
-test("a policy cleanup failure keeps the marker and fails forced recovery", async (t) => {
+test("a cleanup failure after the new password is saved asks for a restart, not a failed recovery", async (t) => {
   const recoveryKey = newDesktopRecoveryKey();
   const admin = recoveryUser("usr_00000001", "owner", "admin", recoveryKey);
   const { directory, store, policy } = await recoveryFixture(t, [admin]);
@@ -520,7 +520,8 @@ test("a policy cleanup failure keeps the marker and fails forced recovery", asyn
   };
   assert.equal(saved.pendingPolicyCleanups?.length, 1);
   assert.equal(saved.pendingPolicyCleanups?.[0]?.scope.kind, "all");
-  assert.deepEqual(parent.messages, [{ type: "account-recovery", outcome: "recovery-failed" }]);
+  // The key is spent and the password changed, so "failed" would send the user back to a dead key.
+  assert.deepEqual(parent.messages, [{ type: "account-recovery", outcome: "restart-required", username: admin.username }]);
 });
 
 test("JSON-only recovery writes no policy cleanup marker", async () => {

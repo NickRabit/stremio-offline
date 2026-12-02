@@ -1613,7 +1613,7 @@ const registerHandlers = () => {
   });
 
   ipcMain.handle("shell:recoverAccount", async (event, input: unknown): Promise<{
-    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "weak-password" | "unavailable";
+    outcome: "recovered" | "restart-required" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "weak-password" | "unavailable";
     username?: string | null;
     reason?: string;
   }> => {
@@ -1625,7 +1625,7 @@ const registerHandlers = () => {
       const username = typeof record.username === "string" ? record.username.trim() : "";
       const password = record.password;
       const recoveryKey = typeof record.recoveryKey === "string" ? record.recoveryKey.trim() : "";
-      const answer = (outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "unavailable", result?: AccountRecoveryResult) => {
+      const answer = (outcome: "recovered" | "restart-required" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "unavailable", result?: AccountRecoveryResult) => {
         console.warn(`local backend: account recovery ${outcome}`);
         return result ? { outcome, username: result.username } : { outcome };
       };
@@ -1655,7 +1655,10 @@ const registerHandlers = () => {
       });
       let resolveRecovery!: (result: AccountRecoveryResult) => void;
       const recovery = new Promise<AccountRecoveryResult>((resolve) => { resolveRecovery = resolve; });
-      pendingRecovery = resolveRecovery;
+      // Kept as well as resolved: a backend that saved the new password and then stopped on the
+      // policy cleanup also fails to start, and its answer must outrank the start failure.
+      let received: AccountRecoveryResult | null = null;
+      pendingRecovery = (result) => { received = result; resolveRecovery(result); };
       const wasRunning = localConnection !== null;
       const wasShowingLocal = shell !== null && shellState.screen.kind === "connected"
         && shellState.connection?.target.kind === "local";
@@ -1669,6 +1672,8 @@ const registerHandlers = () => {
       backend.clearOneShotEnv();
       if (!restarted.ok) {
         pendingRecovery = null;
+        const kept = received as AccountRecoveryResult | null;
+        if (kept?.outcome === "restart-required") return answer("restart-required", kept);
         return answer("recovery-failed", { outcome: "recovery-failed", username: null });
       }
 

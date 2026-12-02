@@ -2836,6 +2836,7 @@ export const en = {
   "desktop.recoverUnknown": "There is no account with that name on this server.",
   "desktop.recoverKeyInvalid": "That recovery key does not match this account.",
   "desktop.recoverFailed": "The account could not be recovered. The server log says why.",
+  "desktop.recoverRestartRequired": "The password was changed and the recovery key was used. Restart the app to finish the recovery, then sign in with the new password.",
   "err.desktopRecoveryUnavailable": "Desktop recovery keys are not available on this server.",
   "err.desktopRecoveryInvalidKey": "That recovery key is invalid.",
   "tv.codeOrRecoveryHint": "Enter the six-digit code from your authenticator app, or a recovery code.",

@@ -2843,6 +2843,7 @@ export const cs: Catalog = {
   "desktop.recoverUnknown": "Účet s tímto jménem na tomto serveru není.",
   "desktop.recoverKeyInvalid": "Tento záchranný klíč k účtu nepatří.",
   "desktop.recoverFailed": "Účet se nepodařilo obnovit. Důvod je v logu serveru.",
+  "desktop.recoverRestartRequired": "Heslo bylo změněno a obnovovací klíč byl použit. Restartujte aplikaci, aby dokončila obnovu. Potom se přihlaste novým heslem.",
   "err.desktopRecoveryUnavailable": "Záchranné klíče pro počítač nejsou na tomto serveru dostupné.",
   "err.desktopRecoveryInvalidKey": "Tento záchranný klíč není platný.",
   "tv.codeOrRecoveryHint": "Zadejte šestimístný kód z ověřovací aplikace, nebo záchranný kód.",

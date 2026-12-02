@@ -2773,6 +2773,7 @@ export const de: Catalog = {
   "desktop.recoverUnknown": "Auf diesem Server gibt es kein Konto mit diesem Namen.",
   "desktop.recoverKeyInvalid": "Dieser Wiederherstellungsschlüssel gehört nicht zu diesem Konto.",
   "desktop.recoverFailed": "Das Konto konnte nicht wiederhergestellt werden. Der Grund steht im Serverprotokoll.",
+  "desktop.recoverRestartRequired": "Das Passwort wurde geändert und der Wiederherstellungsschlüssel verwendet. Starten Sie die App neu, um die Wiederherstellung abzuschließen, und melden Sie sich dann mit dem neuen Passwort an.",
   "err.desktopRecoveryUnavailable": "Desktop-Wiederherstellungsschlüssel sind auf diesem Server nicht verfügbar.",
   "err.desktopRecoveryInvalidKey": "Dieser Wiederherstellungsschlüssel ist ungültig.",
   "tv.codeOrRecoveryHint": "Gib den sechsstelligen Code aus deiner Authenticator-App oder einen Wiederherstellungscode ein.",

@@ -2773,6 +2773,7 @@ export const fr: Catalog = {
   "desktop.recoverUnknown": "Aucun compte ne porte ce nom sur ce serveur.",
   "desktop.recoverKeyInvalid": "Cette clé de récupération ne correspond pas à ce compte.",
   "desktop.recoverFailed": "Le compte n’a pas pu être récupéré. Le journal du serveur indique pourquoi.",
+  "desktop.recoverRestartRequired": "Le mot de passe a été modifié et la clé de récupération utilisée. Redémarrez l'application pour terminer la récupération, puis connectez-vous avec le nouveau mot de passe.",
   "err.desktopRecoveryUnavailable": "Les clés de récupération du bureau ne sont pas disponibles sur ce serveur.",
   "err.desktopRecoveryInvalidKey": "Cette clé de récupération est invalide.",
   "tv.codeOrRecoveryHint": "Saisissez le code à six chiffres de votre application d’authentification ou un code de secours.",
