@@ -71,7 +71,8 @@ jobs:
   # browser image is Linux-only by design, so this job leaves them out.
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    # The full server suite can pass 20 minutes when the runner's network-backed temp disk is slow.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
