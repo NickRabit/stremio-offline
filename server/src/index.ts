@@ -343,6 +343,7 @@ await applyEnvPasswordReset({
   log,
   parentPort: utilityParentPort(),
   security,
+  policy: database ? signInPolicy : undefined,
 });
 // A level chosen in the interface outlives the container it was chosen in.
 const savedLevel = parseLevel(store.settings().logLevel);

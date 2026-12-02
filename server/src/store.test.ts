@@ -72,6 +72,50 @@ test("pending sign-ins round-trip, stay capped, and never enter settings backups
   }
 });
 
+test("recovery policy cleanup markers commit with the credential, round-trip, and stay out of backups", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-policy-cleanup-"));
+  try {
+    const writes: string[] = [];
+    const store = new Store(directory, directory, {
+      writeState: async (file, data) => {
+        writes.push(data);
+        await writeFile(file, data, { mode: 0o600 });
+      },
+    });
+    await writeFile(path.join(directory, "state.json"), JSON.stringify({
+      ...beforeAccounts(),
+      settings: { concurrentDownloads: 1 },
+    }));
+    await store.load();
+    const userBefore = store.users()[0]!;
+    const writesBeforeReset = writes.length;
+
+    const reset = await store.resetPasswordFromEnv(userBefore.username, "operator-long-password", {
+      policyCleanup: true,
+    });
+
+    assert.equal(reset.outcome, "reset");
+    if (reset.outcome !== "reset") return;
+    assert.ok(reset.cleanup);
+    assert.equal(writes.length, writesBeforeReset + 1);
+    const committed = JSON.parse(writes.at(-1)!) as {
+      users: Array<{ passwordHash: string }>;
+      pendingPolicyCleanups: unknown[];
+    };
+    assert.notEqual(committed.users[0]?.passwordHash, userBefore.passwordHash);
+    assert.deepEqual(committed.pendingPolicyCleanups, [reset.cleanup]);
+
+    const reopened = new Store(directory);
+    await reopened.load();
+    assert.deepEqual(reopened.pendingPolicyCleanups(), [reset.cleanup]);
+    const backup = createSettingsBackup({ ...reopened.settings(), ...reopened.prefs(undefined) }, reopened.addons());
+    assert.equal("pendingPolicyCleanups" in backup, false);
+    assert.equal(JSON.stringify(backup).includes("pendingPolicyCleanups"), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("an old addon state migrates to the default save rules", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-"));
   try {

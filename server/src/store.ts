@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AddonRecord } from "./types.js";
@@ -35,7 +35,7 @@ import { normalizeTwoFactor } from "./two-factor.js";
 export const SCHEMA_VERSION = 3;
 
 export type EnvResetOutcome =
-  | { outcome: "reset"; user: UserRecord; hadTwoFactor: boolean }
+  | { outcome: "reset"; user: UserRecord; hadTwoFactor: boolean; cleanup?: PendingPolicyCleanup }
   | { outcome: "unknown-account" }
   | { outcome: "already-applied"; user: UserRecord };
 
@@ -194,6 +194,13 @@ export interface PendingSignIn {
 
 export const PENDING_SIGN_IN_CAP = 64;
 
+/** Policy cleanups a recovery committed in state.json but SQLite may not have applied yet. */
+export interface PendingPolicyCleanup {
+  id: string;
+  scope: { kind: "all" } | { kind: "account"; id: string };
+  at: string;
+}
+
 export interface State { schemaVersion?: number;
   /** The configured libraries, in display order. A migrated install has exactly one. */
   libraries?: LibraryRecord[];
@@ -228,7 +235,9 @@ export interface State { schemaVersion?: number;
    *  only: it never leaves the process except as a store write, and never names a token. */
   mediaSecretCleanup?: string[];
   /** Code sign-ins whose factor was spent but whose success row may not be in SQLite yet. */
-  pendingSignIns?: PendingSignIn[] }
+  pendingSignIns?: PendingSignIn[];
+  /** Policy cleanups a recovery committed in state.json but SQLite may not have applied yet. */
+  pendingPolicyCleanups?: PendingPolicyCleanup[] }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
 const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
 
@@ -330,6 +339,9 @@ export class Store {
       this.state.pendingSignIns = Array.isArray(this.state.pendingSignIns)
         ? this.state.pendingSignIns.slice(-PENDING_SIGN_IN_CAP)
         : undefined;
+      this.state.pendingPolicyCleanups = Array.isArray(this.state.pendingPolicyCleanups)
+        ? this.state.pendingPolicyCleanups
+        : undefined;
       if (!this.state.libraries?.length) this.state.libraries = fresh.libraries;
       this.state.addons = this.state.addons.map((addon) => ({ ...addon, globalSearch: addon.globalSearch !== false, downloadSettings: normalizeDownloadSettings(addon.downloadSettings) }));
       sourceProfilesChanged = this.normalizeSourceProfiles();
@@ -410,7 +422,7 @@ export class Store {
   async resetPasswordFromEnv(
     username: string | undefined,
     password: string,
-    options?: { force?: boolean; recoveryKey?: string },
+    options?: { force?: boolean; recoveryKey?: string; policyCleanup?: boolean },
   ): Promise<EnvResetOutcome> {
     const target = findUser(this.users(), username ?? "");
     if (!target) return { outcome: "unknown-account" };
@@ -430,7 +442,17 @@ export class Store {
           throw new AppError("The recovery key is invalid.", "err.desktopRecoveryInvalidKey", 400);
         }
       }
-      outcome = { outcome: "reset", user: live, hadTwoFactor: Boolean(live.twoFactor) };
+      const cleanup = options?.policyCleanup
+        ? {
+          id: randomUUID(),
+          scope: !options.force || live.role === "admin"
+            ? { kind: "all" as const }
+            : { kind: "account" as const, id: live.id },
+          at: new Date().toISOString(),
+        }
+        : undefined;
+      if (cleanup) state.pendingPolicyCleanups = [...(state.pendingPolicyCleanups ?? []), cleanup];
+      outcome = { outcome: "reset", user: live, hadTwoFactor: Boolean(live.twoFactor), ...(cleanup ? { cleanup } : {}) };
       state.users = (state.users ?? []).map((user) => {
         if (user.id !== target.id) return user;
         checkNewPassword(password, user.role);
@@ -497,6 +519,7 @@ export class Store {
    *  written. The in-memory default that has neither is not proof that the vault is orphaned. */
   hasMediaServerState(): boolean { return this.mediaState; }
   pendingSignIns() { return this.state.pendingSignIns ?? []; }
+  pendingPolicyCleanups() { return this.state.pendingPolicyCleanups ?? []; }
   grants() { return this.state.grants ?? []; }
   departed() { return this.state.departed ?? []; }
   private personalRows(): Map<string, string> {
