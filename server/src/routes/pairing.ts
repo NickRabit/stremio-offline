@@ -167,7 +167,7 @@ export function registerPairingRoutes(
         }
         return {
           kind: "approved",
-          cookie: sessionCookie(result.token, true, ctx.isSecure(req)),
+          cookie: sessionCookie(result.token, true, ctx.isSecure(req), result.maxAgeSeconds),
           event,
           result,
         };

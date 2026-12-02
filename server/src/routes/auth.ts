@@ -372,11 +372,12 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           userId: signIn.id,
           userAgent,
         });
-        const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
+        const lifetimeMs = remember ? sessionLifetimeMs(signIn) : 24 * 60 * 60 * 1000;
+        const expiresAt = Date.now() + lifetimeMs;
         const token = createSession(signIn.secret, signIn.id, expiresAt, undefined, remember);
         return {
           kind: "success",
-          cookie: sessionCookie(token, remember, ctx.isSecure(req)),
+          cookie: sessionCookie(token, remember, ctx.isSecure(req), remember ? Math.floor(lifetimeMs / 1000) : undefined),
           event,
           user: signIn,
         };
@@ -572,11 +573,12 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         } else {
           event = await gate.record(record);
         }
-        const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
+        const lifetimeMs = claims.remember ? sessionLifetimeMs(signedIn) : 24 * 60 * 60 * 1000;
+        const expiresAt = Date.now() + lifetimeMs;
         const token = createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember);
         return {
           kind: "success",
-          cookie: sessionCookie(token, claims.remember, ctx.isSecure(req)),
+          cookie: sessionCookie(token, claims.remember, ctx.isSecure(req), claims.remember ? Math.floor(lifetimeMs / 1000) : undefined),
           event,
           user: signedIn,
         };
