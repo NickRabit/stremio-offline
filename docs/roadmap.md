@@ -742,11 +742,10 @@ Raised by the owner on 2026-11-29, beside two-factor sign-in. What exists today
   profile switch` and `PIN locked`. The only place to read them in the app is
   the log in **Settings → Diagnostics**. Statistics count traffic and activity
   only, and **Settings → Users** shows only when an account last signed in.
-- Per address, five failures pass; after that each attempt waits 1, 2, 4 s and
-  so on up to 60 s. A success clears the count and fifteen quiet minutes forget
-  it. The count lives in memory, so a restart resets it. There is no longer ban
-  and no limit per account, and the television's pairing has only the general
-  request limit.
+- Password and second-factor sign-in share an in-memory source limit and a
+  limit per name at that source. Signed-in credential checks have a separate
+  account limit. Pairing has start, poll and approval limits. Persistent bans
+  and a cross-source sign-in lock are proposed below.
 - An unknown name, a wrong password and a disabled account get the same answer
   in the same time, so guessing does not reveal which accounts exist. That must
   stay.
@@ -776,15 +775,22 @@ What to build, in this order:
 4. **Manual ban and unban.** *Ban* beside any address in the overview, an
    address or a range (CIDR, such as `203.0.113.0/24`) added by hand, for good
    or for 1 hour, 24 hours or 7 days, with a note of who banned it and why; a
-   list of bans with *Unban*. An allow-list of addresses that are never banned,
+   list of bans with *Unban*. Where bans overlap, a permanent one wins, otherwise
+   the latest expiry. An allow-list of addresses that are never banned,
    the home network by default. Safeguards: an administrator cannot ban the
    address they are connected from; private addresses are slowed, never banned
    automatically; and the
    [`ADMIN_PASSWORD_RESET`](configuration.md#account-fallback) boot and the
-   desktop's **Recover an account** clear the bans and account locks, so nobody
-   is locked out for good.
+   desktop's **Recover an account** restore access within the scope of the
+   authenticated recovery. The operator reset and desktop recovery of an
+   administrator clear every ban and lock; desktop recovery of an ordinary
+   account clears only that account's lock.
 5. **Alerts.** Through [Notifications](#notifications): an automatic ban, a
-   burst of failures, or an administrator signing in from a new address.
+   burst of failures, or an administrator signing in from a new address. Each
+   ban is its own event; bans waiting for delivery, for example during quiet
+   hours, arrive as one message with their count.
+
+The [implementation specification](sign-in-security-spec.md) defines the proposed defaults, recovery rules, ntfy integration and acceptance tests.
 
 ### Considered and declined
 
