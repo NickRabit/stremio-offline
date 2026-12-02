@@ -3110,3 +3110,50 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 :root[data-viewport~="catalog-tablet"] .app-shell:not(.sidebar-collapsed) main.view-catalog>.catalog-view.catalog-open-detail:has(>.catalog-layout){--catalog-cols:minmax(0,1fr)}
 /* Wide tiles take their minimum from the same corrected sizes. */
 .catalog-shape-wide .catalog-open-detail{--catalog-tile-min:var(--catalog-tile-wide)}
+
+/* Catalogue search between phone and desktop (701-980 px, a portrait tablet or a narrow window):
+   the field takes the first row and the scope, Search and Cancel share the second. Without this
+   the scope sat under the field, Search stood alone at the right and Cancel took a row of its own. */
+@media(min-width:701px) and (max-width:980px) and (min-height:501px){
+  main.view-catalog .searchbar.searchbar{grid-template-columns:minmax(0,1fr) auto auto}
+  main.view-catalog .searchbar.searchbar>.search-input{grid-column:1/-1;grid-row:1}
+  main.view-catalog .searchbar.searchbar>button.scope-trigger{grid-column:1;grid-row:2;width:100%;max-width:none;min-width:0}
+  main.view-catalog .searchbar.searchbar>button.primary{grid-column:2;grid-row:2;width:auto}
+  main.view-catalog .searchbar.searchbar>button.search-cancel{grid-column:3;grid-row:2;width:auto;min-height:0}
+  main.view-catalog .searchbar.searchbar:not(:has(>.search-cancel))>button.primary{grid-column:2/-1}
+  /* Search results: tabs and the view options on one row, the searched scope in full below them. */
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter){grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"tabs . sort shape" "badge badge badge badge"}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>.scope-badge{white-space:normal}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>label select{width:auto;max-width:240px}
+}
+/* Search results on a phone: tabs, sorting and the tile shape on one row, the searched scope on
+   one line below instead of a two-line badge squeezed beside the tabs. */
+@media(max-width:700px){
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter){grid-template-columns:auto minmax(0,1fr) 44px 44px;grid-template-areas:none;column-gap:8px}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>.results-filter{grid-area:auto;grid-column:1;grid-row:1}
+  /* Sorting is the icon the landscape tablet shows: its label would not fit beside the tabs. It
+     takes the tile toggle's height, which is lower on a phone held sideways. */
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>label{grid-area:auto;grid-column:3;grid-row:1;display:flex;align-self:stretch;width:44px;min-width:0}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>label>span{display:none}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>label select{width:44px;min-width:0;height:auto;min-height:0;align-self:stretch;padding:0!important;color:transparent;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23929eae' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h11M3 12h7M3 18h4M17 6v14m0 0-3-3m3 3 3-3'/%3E%3C/svg%3E")!important;background-position:center!important;background-size:18px!important}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>label select:focus{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff795c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h11M3 12h7M3 18h4M17 6v14m0 0-3-3m3 3 3-3'/%3E%3C/svg%3E")!important}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>label select option{color:var(--text)}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>:is(.shape-toggle,.header-expand){grid-area:auto;grid-column:4;grid-row:1;align-self:stretch;height:auto;min-height:0}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>.scope-badge{grid-area:auto;grid-column:1/-1;grid-row:2;justify-self:start;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>.filter-note{grid-area:auto;grid-column:1/-1}
+}
+@media(max-width:700px) and (orientation:portrait){
+  main.view-catalog .catalog-view:not(.catalog-compact) .filterbar:has(>.results-filter)>:is(label,.shape-toggle){min-height:44px}
+}
+/* The results heading keeps the whole query: when the title, the count and the open-mode switch
+   do not fit one row, the title takes its own and the rest moves under it. */
+.result-panel .panel-head{flex-wrap:wrap;row-gap:8px}
+.result-panel .panel-head>h3{flex:1 1 auto;max-width:100%}
+.result-panel .panel-head>span:not(.open-mode){white-space:nowrap}
+/* A search heading carries the query, so on a phone it gets a row of its own and the count and
+   the switch share the next one from its two ends; a plain "Results" keeps them beside it. */
+@media(max-width:700px){
+  .result-panel .panel-head.search-head>h3{flex-basis:100%}
+  .result-panel .panel-head.search-head>.search-status{margin-left:0}
+  .result-panel .panel-head.search-head>.open-mode{margin-left:auto}
+}
