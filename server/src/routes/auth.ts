@@ -2,8 +2,8 @@ import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 import type express from "express";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked,
-  REMEMBER_DAYS, rotatedSessionCookie, sessionCookie, verifyPassword, type LoginReservation,
+  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, revocationExpiry,
+  rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { isUiLanguage } from "../language.js";
@@ -230,7 +230,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       claimLegacyData(state as unknown as MigratableState, id);
       state.schemaVersion = 3;
     }));
-    res.setHeader("set-cookie", sessionCookie(createSession(secret, id, Date.now() + REMEMBER_DAYS * 24 * 60 * 60 * 1000), true, ctx.isSecure(req)));
+    const lifetimeMs = sessionLifetimeMs({ sessionDays: undefined });
+    const expiresAt = Date.now() + lifetimeMs;
+    res.setHeader("set-cookie", sessionCookie(createSession(secret, id, expiresAt), true, ctx.isSecure(req), Math.floor(lifetimeMs / 1000)));
     log("INFO", "Account created on first run", { username, language: chosen });
     res.status(201).json({ username, role: "admin", language: chosen });
   }));
@@ -277,8 +279,14 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         challenge,
       });
     }
-    const expiresAt = Date.now() + (remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
-    res.setHeader("set-cookie", sessionCookie(createSession(signIn.secret, signIn.id, expiresAt, undefined, remember), remember, ctx.isSecure(req)));
+    const lifetimeMs = remember ? sessionLifetimeMs(signIn) : 24 * 60 * 60 * 1000;
+    const expiresAt = Date.now() + lifetimeMs;
+    res.setHeader("set-cookie", sessionCookie(
+      createSession(signIn.secret, signIn.id, expiresAt, undefined, remember),
+      remember,
+      ctx.isSecure(req),
+      remember ? Math.floor(lifetimeMs / 1000) : undefined,
+    ));
     // The column answers "who still uses this account" for an administrator, so it records
     // the sign-in and not every request: writing the state file on each call would be a real
     // cost for a value nobody reads that way.
@@ -360,8 +368,14 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     logins.succeed(accountAttempt);
     logins.release(sourceAttempt);
     profileAttempts.succeed(signedIn.id);
-    const expiresAt = Date.now() + (claims.remember ? REMEMBER_DAYS : 1) * 24 * 60 * 60 * 1000;
-    res.setHeader("set-cookie", sessionCookie(createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember), claims.remember, ctx.isSecure(req)));
+    const lifetimeMs = claims.remember ? sessionLifetimeMs(signedIn) : 24 * 60 * 60 * 1000;
+    const expiresAt = Date.now() + lifetimeMs;
+    res.setHeader("set-cookie", sessionCookie(
+      createSession(signedIn.secret, signedIn.id, expiresAt, undefined, claims.remember),
+      claims.remember,
+      ctx.isSecure(req),
+      claims.remember ? Math.floor(lifetimeMs / 1000) : undefined,
+    ));
     const recoveryCodesLeft = matched.kind === "recovery" ? signedIn.twoFactor?.recovery.length : undefined;
     log("INFO", "Sign-in", { username: signedIn.username, remember: claims.remember, secondFactor: matched.kind === "recovery" ? "recovery" : "totp" });
     if (recoveryCodesLeft !== undefined) {
@@ -725,7 +739,10 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       log("INFO", "Signed out on all devices", { username: findUserById(ctx.store.users(), info.userId)?.username });
     } else {
       await ctx.store.update((state) => withUser(state, info.userId, (user) =>
-        ({ ...user, revoked: { ...pruneRevoked(user.revoked), [info.sid]: info.expiresAt } })));
+        ({ ...user, revoked: {
+          ...pruneRevoked(user.revoked),
+          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
+        } })));
       await ctx.stopOwnedPlayback(info.sid);
       log("INFO", "Sign-out", { username: findUserById(ctx.store.users(), info.userId)?.username });
     }

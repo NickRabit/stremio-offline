@@ -333,8 +333,15 @@ export class MediaResources {
     this.creationWindows.set(sid, window);
   }
 
-  private expiryOf(owner: ResourceOwner, scope: ResourceScope, parent?: string) {
-    return Math.min(owner.expiresAt, scope === "media" || parent ? owner.expiresAt : this.now() + 30 * 60_000);
+  private expiryOf(owner: ResourceOwner, scope: ResourceScope, parent?: string, stream?: StreamItem) {
+    const referenceExpiry = stream && isRemoteMediaStream(stream)
+      ? openRemoteContent(stream.url)?.owner.expiresAt
+      : undefined;
+    return Math.min(
+      owner.expiresAt,
+      referenceExpiry ?? owner.expiresAt,
+      scope === "media" || parent ? owner.expiresAt : this.now() + 30 * 60_000,
+    );
   }
 
   add(stream: StreamItem, owner: ResourceOwner, scope: ResourceScope, parent?: string, unique = false, bill = true): string {
@@ -349,14 +356,14 @@ export class MediaResources {
     if (existing) {
       // Listing the same row again is the viewer still wanting it, so it lives as long as a new one.
       const record = this.entries.get(existing);
-      if (record && record.scope !== "media" && !record.parent) record.expiresAt = this.expiryOf(owner, scope, parent);
+      if (record && record.scope !== "media" && !record.parent) record.expiresAt = this.expiryOf(owner, scope, parent, stream);
       return existing;
     }
     if (scope === "source" && bill) this.charge(owner.sid);
     const bytes = Buffer.byteLength(serialized) + 512;
     this.reserve(bytes);
     const id = randomBytes(32).toString("base64url");
-    const expiresAt = this.expiryOf(owner, scope, parent);
+    const expiresAt = this.expiryOf(owner, scope, parent, stream);
     this.entries.set(id, { id, owner: { ...owner }, scope, stream: normalized, expiresAt, parent, bytes, key });
     this.dedup.set(key, id);
     this.bytes += bytes;
@@ -384,7 +391,7 @@ export class MediaResources {
   keep(id: string, sid: string) {
     const record = this.entries.get(id);
     if (!record || record.owner.sid !== sid || record.scope !== "source" || record.expiresAt <= this.now()) return;
-    record.expiresAt = this.expiryOf(record.owner, record.scope, record.parent);
+    record.expiresAt = this.expiryOf(record.owner, record.scope, record.parent, record.stream);
   }
 
   remove(id: string, expired = false) {
@@ -512,7 +519,7 @@ export class MediaResources {
   private assertRemoteOwner(stream: StreamItem, owner: ResourceOwner, scope: ResourceScope): void {
     if (!isRemoteMediaStream(stream)) return;
     const ref = openRemoteContent(stream.url);
-    if (!ref || ref.owner.userId !== owner.userId || ref.owner.sid !== owner.sid || !(owner.expiresAt <= ref.owner.expiresAt)) {
+    if (!ref || ref.owner.userId !== owner.userId || ref.owner.sid !== owner.sid || ref.owner.expiresAt <= this.now()) {
       throw new ResourceError(404, "RESOURCE_NOT_FOUND");
     }
     if (scope === "subtitle" ? ref.subtitleIndex === undefined : ref.subtitleIndex !== undefined) {

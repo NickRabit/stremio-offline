@@ -27,7 +27,7 @@ const user = (over: Partial<UserRecord> = {}): UserRecord => ({
 });
 
 const at = (sessionUser: UserRecord, sid: string, expiresAt: number): SessionInfo =>
-  ({ userId: sessionUser.id, sid, expiresAt, remember: true });
+  ({ userId: sessionUser.id, sid, expiresAt, maxExpiresAt: expiresAt, remember: true });
 
 const language = () => "en";
 
@@ -177,7 +177,7 @@ test("deny is terminal and bound to the same inspection", () => {
 test("the first approved poll issues one remembered session and replays it unchanged", () => {
   let now = BASE;
   const registry = new PairingRegistry({ now: () => now });
-  const owner = user();
+  const owner = user({ sessionDays: 7 });
   const phone = at(owner, "phone", now + 60_000);
   const started = registry.start("TV");
   const inspected = registry.inspect(started.code, phone, [owner]);
@@ -190,7 +190,7 @@ test("the first approved poll issues one remembered session and replays it uncha
   assert.notEqual(parsed.sid, phone.sid);
   assert.equal(parsed.userId, owner.id);
   assert.equal(first.language, "cs");
-  assert.equal(first.expiresAt, now + 30 * 24 * 60 * 60 * 1000);
+  assert.equal(first.expiresAt, now + 7 * 24 * 60 * 60 * 1000);
 
   now += PAIRING_INTERVAL_MS;
   const replay = registry.poll(started.pollToken, [owner], language);

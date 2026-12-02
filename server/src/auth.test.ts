@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession, secretEquals, sessionCookie, sessionUserId, verifyPassword } from "./auth.js";
+import {
+  createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession,
+  renewedExpiry, revocationExpiry, rotatedSessionCookie, secretEquals, sessionCookie, sessionLifetimeMs,
+  SESSION_COOKIE, sessionUserId, verifyPassword,
+} from "./auth.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 test("a password hash holds no password and the same password hashes differently every time", async () => {
   const first = await hashPassword("tajneheslo");
@@ -52,6 +58,57 @@ test("a token signed with another user's secret does not pass", () => {
 test("an expired token does not pass", () => {
   const token = createSession("tajemstvi", "usr_a1b2c3d4", Date.now() - 1000);
   assert.equal(readSession("tajemstvi", token), undefined);
+});
+
+test("session lifetimes resolve the default and no-limit choices", () => {
+  assert.equal(sessionLifetimeMs({}), 30 * DAY_MS);
+  assert.equal(sessionLifetimeMs({ sessionDays: 0 }), 400 * DAY_MS);
+  assert.equal(sessionLifetimeMs({ sessionDays: 7 }), 7 * DAY_MS);
+});
+
+test("a reissued token can retain the furthest expiry issued for its session", () => {
+  const now = Date.now();
+  const maxExpiresAt = now + 30 * DAY_MS;
+  const token = createSession("secret", "usr_a1b2c3d4", now + DAY_MS, "sid-renew", true, maxExpiresAt);
+  const info = readSession("secret", token);
+  assert.equal(info?.expiresAt, now + DAY_MS);
+  assert.equal(info?.maxExpiresAt, maxExpiresAt);
+
+  const fresh = readSession("secret", createSession("secret", "usr_a1b2c3d4", maxExpiresAt));
+  assert.equal(fresh?.maxExpiresAt, maxExpiresAt);
+
+  const rotated = rotatedSessionCookie("next-secret", {
+    userId: "usr_a1b2c3d4",
+    sid: "sid-renew",
+    expiresAt: now + DAY_MS,
+    maxExpiresAt,
+    remember: true,
+  }, false);
+  assert.equal(readSession("next-secret", parseCookies(rotated)[SESSION_COOKIE])?.maxExpiresAt, maxExpiresAt);
+});
+
+test("renewal follows the daily threshold or shortens a lowered lifetime", () => {
+  const now = 1_000_000;
+  const session = (remaining: number, remember = true) => ({
+    userId: "usr_a1b2c3d4",
+    sid: "sid-renew",
+    expiresAt: now + remaining,
+    maxExpiresAt: now + remaining,
+    remember,
+  });
+
+  const month = 30 * DAY_MS;
+  assert.equal(renewedExpiry(session(29.5 * DAY_MS, false), month, now), undefined);
+  assert.equal(renewedExpiry(session(29.5 * DAY_MS), month, now), undefined);
+  assert.equal(renewedExpiry(session(28.9 * DAY_MS), month, now), now + month);
+  assert.equal(renewedExpiry(session(13 * 60 * 60_000), DAY_MS, now), undefined);
+  assert.equal(renewedExpiry(session(11 * 60 * 60_000), DAY_MS, now), now + DAY_MS);
+  assert.equal(renewedExpiry(session(month + 61_000), month, now), now + month);
+});
+
+test("revocation outlives every expiry issued for the session", () => {
+  const now = 1_000_000;
+  assert.equal(revocationExpiry({ expiresAt: now + DAY_MS, maxExpiresAt: now + 30 * DAY_MS }, 7 * DAY_MS, now), now + 30 * DAY_MS);
 });
 
 test("a forged token payload does not pass", () => {

@@ -1,6 +1,6 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
-import { hashPassword } from "../auth.js";
+import { DEFAULT_SESSION_DAYS, hashPassword, isSessionDays } from "../auth.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -190,6 +190,17 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const switcher = req.body?.switcher === undefined ? undefined : flagOf(req.body.switcher, "switcher");
     const child = req.body?.child === undefined ? undefined : flagOf(req.body.child, "child");
     const catalogue = req.body?.catalogue === undefined ? undefined : flagOf(req.body.catalogue, "catalogue");
+    const sessionDays = req.body?.sessionDays === undefined
+      ? undefined
+      : isSessionDays(req.body.sessionDays)
+        ? req.body.sessionDays
+        : (() => {
+          throw new AppError(
+            "The sign-in lifetime is 1, 7, 30, 90 or 365 days, or 0 for no limit.",
+            "err.invalidRequest",
+            400,
+          );
+        })();
     const unlockValue = req.body?.unlock;
     if (unlockValue !== undefined && unlockValue !== "none" && unlockValue !== "pin" && unlockValue !== "password") {
       throw new AppError("The unlock method is none, pin or password.", "err.invalidRequest", 400);
@@ -268,6 +279,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           permissions,
         };
         if (nextChild || cutOff) delete next.desktopRecoveryKey;
+        if (sessionDays === DEFAULT_SESSION_DAYS) delete next.sessionDays;
+        else if (sessionDays !== undefined) next.sessionDays = sessionDays;
         profileChanged = Boolean(next.switcher) !== Boolean(user.switcher)
           || (next.unlock ?? "password") !== (user.unlock ?? "password");
         changed = next.role !== user.role
@@ -295,6 +308,11 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     }
     if (after.permissions.downloadToLibrary !== before.permissions.downloadToLibrary || after.permissions.downloadToDevice !== before.permissions.downloadToDevice) {
       audit("Account permissions changed", actor, after, { permissions: after.permissions });
+    }
+    const sessionDaysBefore = before.sessionDays ?? DEFAULT_SESSION_DAYS;
+    const sessionDaysAfter = after.sessionDays ?? DEFAULT_SESSION_DAYS;
+    if (sessionDaysAfter !== sessionDaysBefore) {
+      audit("Account sign-in lifetime changed", actor, after, { from: sessionDaysBefore, to: sessionDaysAfter });
     }
     if (profileChanged) {
       audit("Profile switcher changed", actor, after, {

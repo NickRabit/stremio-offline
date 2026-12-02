@@ -159,7 +159,12 @@ async function mount(sidecars: PlayerSidecars, t: TestContext) {
   };
   const deps = {
     airplayRequest: () => undefined,
-    currentSession: () => ({ userId: owner.userId, sid: owner.sid, expiresAt: owner.expiresAt }) as SessionInfo,
+    currentSession: () => ({
+      userId: owner.userId,
+      sid: owner.sid,
+      expiresAt: owner.expiresAt,
+      maxExpiresAt: owner.expiresAt,
+    }) as SessionInfo,
     ownerOf: () => owner,
     mediaSources: { assertCurrent: () => undefined } as unknown as MediaServerSources,
     playback,

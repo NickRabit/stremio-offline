@@ -1,5 +1,5 @@
 import type express from "express";
-import { pruneRevoked, sessionCookie } from "../auth.js";
+import { pruneRevoked, revocationExpiry, sessionCookie, sessionLifetimeMs } from "../auth.js";
 import { AppError } from "../errors.js";
 import { PairingError, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
@@ -77,7 +77,17 @@ export function registerPairingRoutes(
     if (issued) {
       await ctx.store.update((state) => {
         state.users = (state.users ?? []).map((user) => user.id === issued.userId
-          ? { ...user, revoked: { ...pruneRevoked(user.revoked), [issued.sid]: issued.expiresAt } }
+          ? {
+            ...user,
+            revoked: {
+              ...pruneRevoked(user.revoked),
+              [issued.sid]: revocationExpiry(
+                { expiresAt: issued.expiresAt, maxExpiresAt: issued.expiresAt },
+                sessionLifetimeMs(user),
+                Date.now(),
+              ),
+            },
+          }
           : user);
       });
     }
@@ -96,7 +106,12 @@ export function registerPairingRoutes(
       }
       const result = registry.poll(req.body?.pollToken, ctx.store.users(), (id) => ctx.store.prefs(id).uiLanguage);
       if (result.status === "pending") return res.json({ status: "pending" });
-      res.setHeader("set-cookie", sessionCookie(result.token, true, ctx.isSecure(req)));
+      res.setHeader("set-cookie", sessionCookie(
+        result.token,
+        true,
+        ctx.isSecure(req),
+        result.maxAgeSeconds,
+      ));
       return res.json({
         status: "approved",
         username: result.username,

@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
-import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, type SessionInfo } from "../auth.js";
+import {
+  createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionLifetimeMs,
+  sessionUserId, type SessionInfo,
+} from "../auth.js";
 import { messageKeyOf } from "../errors.js";
 import { flushLog, initLogger } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -307,7 +310,8 @@ test("a none profile switches in one write, revokes and stops the old session, a
   assert.equal(harness.writes, 1);
   assert.deepEqual(harness.stopped, ["sid-old"]);
   assert.deepEqual(harness.forgotten, [ALICE]);
-  assert.equal(findUserById(harness.store.users(), ALICE)?.revoked?.["sid-old"], expiresAt);
+  const revokedUntil = findUserById(harness.store.users(), ALICE)?.revoked?.["sid-old"];
+  assert.ok(revokedUntil && revokedUntil >= before + sessionLifetimeMs(alice));
   assert.ok(findUserById(harness.store.users(), BOB)?.lastSeenAt);
 
   const issued = parseCookies(response.headers.get("set-cookie") ?? "")[SESSION_COOKIE];

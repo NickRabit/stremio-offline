@@ -1,5 +1,5 @@
 import type express from "express";
-import { pruneRevoked, rotatedSessionCookie, verifyPassword } from "../auth.js";
+import { pruneRevoked, revocationExpiry, rotatedSessionCookie, sessionLifetimeMs, verifyPassword } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -171,7 +171,10 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
       }
       withUser(state, caller.id, (user) => ({
         ...user,
-        revoked: { ...pruneRevoked(user.revoked), [info.sid]: info.expiresAt },
+        revoked: {
+          ...pruneRevoked(user.revoked),
+          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
+        },
       }));
       withUser(state, target.id, (user) => {
         return {

@@ -1517,6 +1517,9 @@ img.broken{visibility:hidden}
 /* Content sits at the top of the pane. Letting the rows share the height instead spreads a
    short pane into a ladder of gaps, which is what a stretched grid does by default. */
 .user-edit-section{display:grid;align-content:start;gap:12px;min-width:0;padding:15px 0}
+/* The pane has the body's height, so a taller account pane squeezed its auto rows and a switch
+   hint ran into the field below it. Rows keep their content height; the body scrolls. */
+.user-edit-section{grid-auto-rows:max-content}
 /* The body holds exactly one pane, and that pane gets the height rather than a share of it. */
 .user-edit-body{display:grid;gap:0;padding-top:0;align-content:stretch;grid-template-rows:minmax(0,1fr)}
 /* The pane is the scroller now. A list that filled a fixed box inside a page that also

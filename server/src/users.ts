@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { publicAvatar, type PublicAvatar, type StoredAvatar } from "./avatars.js";
-import { verifyPassword } from "./auth.js";
+import { DEFAULT_SESSION_DAYS, verifyPassword } from "./auth.js";
 import { AppError } from "./errors.js";
 
 export type Role = "admin" | "user";
@@ -67,6 +67,8 @@ export interface UserRecord {
   twoFactor?: TwoFactorRecord;
   /** A single-use password-recovery key. Only its digest is stored. */
   desktopRecoveryKey?: DesktopRecoveryKeyRecord;
+  /** Absent means the default 30 days; 0 means no user-chosen limit. */
+  sessionDays?: number;
 }
 
 /** The choices the follow wizard remembers for one account, so its next run opens where
@@ -136,6 +138,7 @@ export interface PublicUser {
   unlock: UnlockMethod;
   hasPin: boolean;
   twoFactor: boolean;
+  sessionDays: number;
   avatar?: PublicAvatar;
 }
 
@@ -188,6 +191,7 @@ export function publicUser(record: UserRecord): PublicUser {
     unlock: effectiveUnlock(record),
     hasPin: Boolean(record.pinHash),
     twoFactor: Boolean(record.twoFactor),
+    sessionDays: record.sessionDays ?? DEFAULT_SESSION_DAYS,
     ...avatarField(record),
   };
 }

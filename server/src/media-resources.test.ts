@@ -356,10 +356,14 @@ test("an unbound remote source cannot become an internal probe address", () => {
 });
 
 test("a sealed source is only recorded for the session it was sealed for", () => {
-  const registry = new MediaResources(() => 0);
+  const now = 1_000;
+  const referenceExpiry = 10_000;
+  const registry = new MediaResources(() => now);
+  const renewedOwner = { ...owner, expiresAt: referenceExpiry + 10 * 24 * 60 * 60 * 1000 };
   assert.throws(() => registry.publicStream({ url: sealedFor({ sid: "other" }) }, owner), { status: 404 });
   assert.throws(() => registry.publicStream({ url: sealedFor({ userId: "user-b" }) }, owner), { status: 404 });
-  assert.throws(() => registry.publicStream({ url: sealedFor({ expiresAt: owner.expiresAt - 1 }) }, owner), { status: 404 });
+  const id = registry.add({ url: sealedFor({ expiresAt: referenceExpiry }) }, renewedOwner, "source");
+  assert.equal(registry.get(id, owner.sid, "source").expiresAt, referenceExpiry);
 });
 
 const INFO_HASH = "59e11cef8c2152ac73681092844ebd3db19025bc";

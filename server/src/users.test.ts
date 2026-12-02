@@ -54,7 +54,7 @@ test("a name finds its record whichever spelling was typed", () => {
 
 test("the public shape of an account carries neither the hash, the secret nor the ledger", () => {
   const view = publicUser(user({ revoked: { "sid-1": 4102444800000 }, disabled: true, mustChangePassword: true, lastSeenAt: "2026-02-01T00:00:00.000Z" }));
-  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "lastSeenAt", "mustChangePassword", "permissions", "role", "switcher", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "lastSeenAt", "mustChangePassword", "permissions", "role", "sessionDays", "switcher", "twoFactor", "unlock", "username"]);
   assert.equal("passwordHash" in view, false);
   assert.equal("secret" in view, false);
   assert.equal("revoked" in view, false);
@@ -74,6 +74,7 @@ test("the public shape of an account carries neither the hash, the secret nor th
     unlock: "password",
     hasPin: false,
     twoFactor: false,
+    sessionDays: 30,
   });
 });
 
@@ -87,7 +88,8 @@ test("the public shape states the flags a fresh account does not carry", () => {
   assert.equal(view.unlock, "password");
   assert.equal(view.hasPin, false);
   assert.equal("lastSeenAt" in view, false, "an account that was never seen has no such row");
-  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "mustChangePassword", "permissions", "role", "switcher", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "mustChangePassword", "permissions", "role", "sessionDays", "switcher", "twoFactor", "unlock", "username"]);
+  assert.equal(view.sessionDays, 30);
   assert.notEqual(view.permissions, admin().permissions, "the rights are copied, not handed out live");
 });
 
