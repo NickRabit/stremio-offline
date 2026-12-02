@@ -193,6 +193,48 @@ class SignInViewModelTest {
   }
 
   @Test
+  fun `the ban line goes on the next pending answer and on a later busy answer`() = runTest(dispatcher) {
+    for (after in listOf(
+      PairingPollOutcome.Pending,
+      PairingPollOutcome.Failed(PairingErrorInfo(PairingFailure.Busy, seconds = 6)),
+    )) {
+      val store = MemoryStore(context)
+      var now = 1_000L
+      val transport = FakeTransport(
+        polls = ArrayDeque(listOf(
+          PairingPollOutcome.Failed(PairingErrorInfo(PairingFailure.SourceBanned, seconds = 12)),
+          after,
+        )),
+        clock = { now },
+      )
+      val gate = CompletableDeferred<Unit>()
+      val waits = mutableListOf<Long>()
+      val viewModel = SignInViewModel(
+        store,
+        { _, _, _, _, _, _, _ -> },
+        PairingTransportFactory { transport },
+        now = { now },
+        wait = {
+          waits += it
+          now += it
+          if (waits.size == 3) gate.await()
+        },
+        deviceLabel = "Test TV",
+      )
+
+      viewModel.reset(address.display, null)
+      viewModel.startPairing()
+      runCurrent()
+
+      val waiting = viewModel.state.pairing as PairingState.Waiting
+      assertEquals(null, waiting.banSeconds)
+      gate.complete(Unit)
+      viewModel.cancelPairing()
+      advanceUntilIdle()
+    }
+  }
+
+  @Test
   fun `a shorter source ban keeps polling and is cleared by approval`() = runTest(dispatcher) {
     val store = MemoryStore(context)
     var now = 1_000L

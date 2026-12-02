@@ -148,14 +148,18 @@ export function PhoneSignIn({ onSession, onCancel }: {
         setPhase("denied");
         return;
       }
-      if (value instanceof ApiError && value.messageKey === "err.signInBannedPermanent") {
+      const banSeconds = value instanceof ApiError ? Number(value.vars?.seconds) : NaN;
+      // A timed ban that names no usable wait cannot be resumed on time, so it ends like a
+      // permanent one rather than polling into it at the base interval.
+      const timedBan = value instanceof ApiError && value.messageKey === "err.signInBanned";
+      if (value instanceof ApiError && (value.messageKey === "err.signInBannedPermanent"
+        || (timedBan && !(Number.isFinite(banSeconds) && banSeconds > 0)))) {
         stop();
         setPhase("failed");
         setError(describeError(value));
         return;
       }
-      const banSeconds = value instanceof ApiError ? Number(value.vars?.seconds) : NaN;
-      if (value instanceof ApiError && value.messageKey === "err.signInBanned" && Number.isFinite(banSeconds) && banSeconds > 0) {
+      if (timedBan) {
         if (!started || Date.now() + banSeconds * 1000 >= started.deadline) {
           stop();
           setPhase("failed");
@@ -175,7 +179,9 @@ export function PhoneSignIn({ onSession, onCancel }: {
         setError(describeError(value));
         return;
       }
-      // A busy or unreachable server is worth asking again until the code runs out.
+      // A busy or unreachable server is worth asking again until the code runs out; the ban it
+      // may have answered before no longer stands, so its line goes.
+      setBan("");
       schedule(current, Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
       return;
     } finally {

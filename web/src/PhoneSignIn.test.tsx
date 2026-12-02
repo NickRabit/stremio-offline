@@ -289,6 +289,47 @@ describe("PhoneSignIn", () => {
     expect(onSession).toHaveBeenCalledWith(me);
   });
 
+  it("stops when a timed source ban ends exactly as the code does", async () => {
+    answer("/api/auth/pair/start", () => json({ ...started, expiresIn: 30 }, 201));
+    // The first poll lands at 5 s, so 25 s is exactly the time the code has left.
+    answer("/api/auth/pair/poll", () => json({
+      error: "banned", messageKey: "err.signInBanned", vars: { seconds: 25 },
+    }, 429));
+    await mount();
+    await advance(5_000);
+    expect(button("Get a new code")).toBeDefined();
+    await advance(30_000);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+  });
+
+  it("drops the ban line on the next pending answer and on a later throttle", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll",
+      () => json({ error: "banned", messageKey: "err.signInBanned", vars: { seconds: 12 } }, 429),
+      () => json({ status: "pending" }),
+      () => json({ error: "banned", messageKey: "err.signInBanned", vars: { seconds: 12 } }, 429),
+      () => json({ error: "busy", messageKey: "err.tooManyRequests", vars: { seconds: 6 } }, 429));
+    await mount();
+    await advance(5_000);
+    expect(host.textContent).toContain("Try again in 12 s.");
+    await advance(12_000);
+    expect(host.textContent).not.toContain("Try again in 12 s.");
+    await advance(5_000);
+    expect(host.textContent).toContain("Try again in 12 s.");
+    await advance(12_000);
+    expect(host.textContent).not.toContain("Try again in 12 s.");
+  });
+
+  it("ends a timed ban that names no wait like a permanent one", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll", () => json({ error: "banned", messageKey: "err.signInBanned" }, 429));
+    await mount();
+    await advance(5_000);
+    expect(button("Get a new code")).toBeDefined();
+    await advance(30_000);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+  });
+
   it("shows a source ban from pairing start", async () => {
     answer("/api/auth/pair/start", () => json({
       error: "banned", messageKey: "err.signInBanned", vars: { seconds: 25 },

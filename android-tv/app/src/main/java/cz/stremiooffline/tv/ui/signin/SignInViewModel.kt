@@ -465,11 +465,13 @@ class SignInViewModel(
           PairingFailure.Busy -> {
             waitMs = maxOf(baseInterval, (answer.error.seconds ?: 5).coerceAtLeast(1) * 1_000L)
             refreshPairingExpiry(expiresAt, currentGeneration)
+            clearPairingBan(currentGeneration)
           }
           PairingFailure.Unreachable -> {
             transportFailures += 1
             waitMs = min(30_000L, baseInterval * (1L shl min(transportFailures, 3)))
             refreshPairingExpiry(expiresAt, currentGeneration)
+            clearPairingBan(currentGeneration)
           }
           else -> return pairingFailed(answer.error, currentGeneration)
         }
