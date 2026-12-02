@@ -81,6 +81,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
   const [phase, setPhase] = useState<Phase>("starting");
   const [remaining, setRemaining] = useState(0);
   const [error, setError] = useState("");
+  const [ban, setBan] = useState("");
   const [leaving, setLeaving] = useState(false);
 
   const link = useMemo(() => started ? phoneApprovalUrl(started.code, new URL(location.href), started.publicUrl) : null, [started]);
@@ -147,6 +148,30 @@ export function PhoneSignIn({ onSession, onCancel }: {
         setPhase("denied");
         return;
       }
+      const banSeconds = value instanceof ApiError ? Number(value.vars?.seconds) : NaN;
+      // A timed ban that names no usable wait cannot be resumed on time, so it ends like a
+      // permanent one rather than polling into it at the base interval.
+      const timedBan = value instanceof ApiError && value.messageKey === "err.signInBanned";
+      if (value instanceof ApiError && (value.messageKey === "err.signInBannedPermanent"
+        || (timedBan && !(Number.isFinite(banSeconds) && banSeconds > 0)))) {
+        stop();
+        setPhase("failed");
+        setError(describeError(value));
+        return;
+      }
+      if (timedBan) {
+        if (!started || Date.now() + banSeconds * 1000 >= started.deadline) {
+          stop();
+          setPhase("failed");
+          setError(describeError(value));
+          return;
+        }
+        setPhase("waiting");
+        setError("");
+        setBan(describeError(value));
+        schedule(current, banSeconds);
+        return;
+      }
       const seconds = value instanceof ApiError && value.status === 429 ? Number(value.vars?.seconds) : NaN;
       if (value instanceof ApiError && value.status !== 429 && value.status !== 408 && value.status < 500) {
         stop();
@@ -154,13 +179,16 @@ export function PhoneSignIn({ onSession, onCancel }: {
         setError(describeError(value));
         return;
       }
-      // A busy or unreachable server is worth asking again until the code runs out.
+      // A busy or unreachable server is worth asking again until the code runs out; the ban it
+      // may have answered before no longer stands, so its line goes.
+      setBan("");
       schedule(current, Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
       return;
     } finally {
       if (inFlight.current === request) inFlight.current = null;
     }
     if (current !== generation.current) return;
+    setBan("");
     if (result.answer.status === "pending") schedule(current);
     else await enter(current, result.me, result.answer.username);
   };
@@ -175,6 +203,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
     const current = generation.current;
     setPhase("starting");
     setError("");
+    setBan("");
     setStarted(null);
     try {
       const next = await api.startPairing(browserDeviceLabel());
@@ -256,6 +285,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
         <dt>{t("pair.validFor")}</dt><dd>{clock(remaining)}</dd>
       </dl>
       <p className="login-lead" role="status">{t("phone.waiting")}</p>
+      {ban && <p className="login-lead" role="status">{ban}</p>}
     </>}
     {phase === "signingIn" && <p className="login-lead" role="status">{t("phone.signingIn")}</p>}
     {phase === "expired" && <p className="login-error" role="alert">{t("phone.expired")}</p>}

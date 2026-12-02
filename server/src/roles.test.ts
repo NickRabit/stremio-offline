@@ -690,6 +690,11 @@ const ADMIN_ONLY = new Set([
   "PUT /users/:id/avatar/image",
   "GET /logs", "DELETE /logs", "GET /client-logs", "GET /client-logs/:id", "DELETE /client-logs/:id",
   "GET /diagnostics", "GET /stats", "GET /stats/activity", "GET /stats/streams",
+  "GET /security/sign-ins", "GET /security/sign-ins/summary",
+  "GET /security/rules", "GET /security/locks",
+  "POST /security/bans", "DELETE /security/bans/:id",
+  "POST /security/exceptions", "DELETE /security/exceptions/:id",
+  "DELETE /security/locks/:userId",
   "GET /settings/export", "POST /settings/import",
   "GET /notifications/admin", "PATCH /notifications/admin",
   // Libraries and their curation.

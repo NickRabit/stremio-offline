@@ -48,6 +48,7 @@ sealed interface PairingState {
     val interval: Int,
     /** The server's own page with the code filled in, for the phone to open from a QR code. */
     val link: String = "",
+    val banSeconds: Int? = null,
   ) : PairingState
   data class Failed(val error: PairingErrorInfo) : PairingState
 }
@@ -82,6 +83,9 @@ fun ApiFailure.messageRes(): Int = when (this) {
   ApiFailure.TwoFactorSetup -> R.string.tv_err_two_factor_setup
   ApiFailure.BadCode -> R.string.err_bad_code
   ApiFailure.ChallengeExpired -> R.string.err_challenge_expired
+  ApiFailure.SourceBanned -> R.string.err_sign_in_banned
+  ApiFailure.SourceBannedPermanent -> R.string.err_sign_in_banned_permanent
+  ApiFailure.SignInUnavailable -> R.string.err_sign_in_unavailable
 }
 
 /** The web interface opens the pairing confirmation for `?pair=`; the prefix of a reverse proxy is kept. */
@@ -95,6 +99,8 @@ fun PairingFailure.messageRes(): Int = when (this) {
   PairingFailure.NeedsSetup -> R.string.tv_err_needs_setup
   PairingFailure.MustChangePassword -> R.string.tv_err_must_change_password
   PairingFailure.Busy -> R.string.err_pair_busy
+  PairingFailure.SourceBanned -> R.string.err_sign_in_banned
+  PairingFailure.SourceBannedPermanent -> R.string.err_sign_in_banned_permanent
   PairingFailure.Unreachable -> R.string.tv_err_unreachable
   PairingFailure.Incompatible -> R.string.tv_err_incompatible
   PairingFailure.Generic -> R.string.tv_err_generic
@@ -412,6 +418,7 @@ class SignInViewModel(
           waitMs = baseInterval
           transportFailures = 0
           refreshPairingExpiry(expiresAt, currentGeneration)
+          clearPairingBan(currentGeneration)
         }
         is PairingPollOutcome.Approved -> {
           val me = try {
@@ -438,14 +445,33 @@ class SignInViewModel(
           return
         }
         is PairingPollOutcome.Failed -> when (answer.error.failure) {
+          PairingFailure.SourceBannedPermanent ->
+            return pairingFailed(answer.error, currentGeneration)
+          PairingFailure.SourceBanned -> {
+            val seconds = answer.error.seconds
+            if (seconds == null) {
+              return pairingFailed(
+                answer.error.copy(failure = PairingFailure.SourceBannedPermanent),
+                currentGeneration,
+              )
+            }
+            if (now() + seconds * 1_000L >= expiresAt) {
+              return pairingFailed(answer.error, currentGeneration)
+            }
+            waitMs = maxOf(baseInterval, seconds * 1_000L)
+            refreshPairingExpiry(expiresAt, currentGeneration)
+            showPairingBan(seconds, currentGeneration)
+          }
           PairingFailure.Busy -> {
             waitMs = maxOf(baseInterval, (answer.error.seconds ?: 5).coerceAtLeast(1) * 1_000L)
             refreshPairingExpiry(expiresAt, currentGeneration)
+            clearPairingBan(currentGeneration)
           }
           PairingFailure.Unreachable -> {
             transportFailures += 1
             waitMs = min(30_000L, baseInterval * (1L shl min(transportFailures, 3)))
             refreshPairingExpiry(expiresAt, currentGeneration)
+            clearPairingBan(currentGeneration)
           }
           else -> return pairingFailed(answer.error, currentGeneration)
         }
@@ -463,6 +489,18 @@ class SignInViewModel(
     val current = state.pairing as? PairingState.Waiting ?: return
     val seconds = ((expiresAt - now()).coerceAtLeast(0) + 999) / 1_000
     state = state.copy(pairing = current.copy(expiresIn = seconds.toInt()))
+  }
+
+  private fun showPairingBan(seconds: Int, currentGeneration: Long) {
+    if (!isCurrent(currentGeneration)) return
+    val current = state.pairing as? PairingState.Waiting ?: return
+    state = state.copy(pairing = current.copy(banSeconds = seconds))
+  }
+
+  private fun clearPairingBan(currentGeneration: Long) {
+    if (!isCurrent(currentGeneration)) return
+    val current = state.pairing as? PairingState.Waiting ?: return
+    if (current.banSeconds != null) state = state.copy(pairing = current.copy(banSeconds = null))
   }
 
   private fun fail(failure: ApiFailure, seconds: Int? = null) {

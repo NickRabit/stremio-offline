@@ -30,7 +30,8 @@ import okhttp3.Response
 /** Every way a call can fail, before it is turned into a catalogued message. */
 enum class ApiFailure {
   Unreachable, Incompatible, BadCredentials, TooMany, NeedsSetup, MustChangePassword, SessionExpired,
-  NotFound, Forbidden, Generic, SecondFactor, TwoFactorSetup, BadCode, ChallengeExpired
+  NotFound, Forbidden, Generic, SecondFactor, TwoFactorSetup, BadCode, ChallengeExpired,
+  SourceBanned, SourceBannedPermanent, SignInUnavailable,
 }
 
 /** A playback call waits for FFmpeg, not for a plain API answer. */
@@ -219,8 +220,18 @@ class ApiClient(
           }
           else -> {
             AppLog.apiFailure("POST", "/api/auth/login", response.code, System.currentTimeMillis() - started)
-            if (response.code == 429) throw ApiError(ApiFailure.TooMany, body.decodeOrNull<ErrorBody>()?.vars?.seconds)
-            throw ApiError(ApiFailure.Generic)
+            val error = body.decodeOrNull<ErrorBody>()
+            val seconds = response.header("Retry-After")?.toIntOrNull() ?: error?.vars?.seconds
+            throw when {
+              response.code == 429 && error?.messageKey == "err.signInBanned" ->
+                ApiError(ApiFailure.SourceBanned, seconds)
+              response.code == 429 && error?.messageKey == "err.signInBannedPermanent" ->
+                ApiError(ApiFailure.SourceBannedPermanent)
+              response.code == 429 -> ApiError(ApiFailure.TooMany, error?.vars?.seconds)
+              response.code == 503 && error?.messageKey == "err.signInUnavailable" ->
+                ApiError(ApiFailure.SignInUnavailable)
+              else -> ApiError(ApiFailure.Generic)
+            }
           }
         }
       }
@@ -254,8 +265,18 @@ class ApiClient(
           }
           else -> {
             AppLog.apiFailure("POST", "/api/auth/login/code", response.code, System.currentTimeMillis() - started)
-            if (response.code == 429) throw ApiError(ApiFailure.TooMany, body.decodeOrNull<ErrorBody>()?.vars?.seconds)
-            throw ApiError(ApiFailure.Generic)
+            val error = body.decodeOrNull<ErrorBody>()
+            val seconds = response.header("Retry-After")?.toIntOrNull() ?: error?.vars?.seconds
+            throw when {
+              response.code == 429 && error?.messageKey == "err.signInBanned" ->
+                ApiError(ApiFailure.SourceBanned, seconds)
+              response.code == 429 && error?.messageKey == "err.signInBannedPermanent" ->
+                ApiError(ApiFailure.SourceBannedPermanent)
+              response.code == 429 -> ApiError(ApiFailure.TooMany, error?.vars?.seconds)
+              response.code == 503 && error?.messageKey == "err.signInUnavailable" ->
+                ApiError(ApiFailure.SignInUnavailable)
+              else -> ApiError(ApiFailure.Generic)
+            }
           }
         }
       }
@@ -1099,6 +1120,8 @@ class ApiClient(
     val error = body.decodeOrNull<ErrorBody>()
     val seconds = response.header("Retry-After")?.toIntOrNull() ?: error?.vars?.seconds
     val failure = when {
+      error?.messageKey == "err.signInBannedPermanent" -> PairingFailure.SourceBannedPermanent
+      error?.messageKey == "err.signInBanned" -> PairingFailure.SourceBanned
       response.code == 429 -> PairingFailure.Busy
       response.code == 410 -> PairingFailure.Expired
       response.code == 404 || response.code == 405 -> PairingFailure.Unsupported

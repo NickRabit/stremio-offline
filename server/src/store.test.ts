@@ -4,7 +4,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { defaultInstanceSettings, defaultPrefs, publicSettings, Store, type StoredSourceProfile } from "./store.js";
+import { createSettingsBackup } from "./backup.js";
+import {
+  appendPendingSignIn,
+  defaultInstanceSettings,
+  defaultPrefs,
+  PENDING_SIGN_IN_CAP,
+  publicSettings,
+  Store,
+  type StoredSourceProfile,
+} from "./store.js";
 import { automaticMetadataEnabled } from "./libraries.js";
 import type { AddonRecord } from "./types.js";
 import { PERSONAL_SETTINGS } from "./users.js";
@@ -18,6 +27,93 @@ const legacyAddon = () => ({
 
 const addon = (downloadSettings: AddonRecord["downloadSettings"]): AddonRecord => ({
   ...legacyAddon(), globalSearch: true, downloadSettings,
+});
+
+test("pending sign-ins round-trip, stay capped, and never enter settings backups", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-pending-sign-ins-"));
+  try {
+    const store = new Store(directory);
+    await store.load();
+    await store.update((state) => {
+      for (let index = 1; index <= PENDING_SIGN_IN_CAP + 1; index += 1) {
+        appendPendingSignIn(state, {
+          id: `marker-${index}`,
+          userId: "usr_00000001",
+          at: 1_800_000_000_000 + index,
+          ...(index % 2 === 0 ? { source: "203.0.113.8" } : {}),
+          device: "Chrome · Windows",
+        });
+      }
+    });
+    assert.equal(store.pendingSignIns().length, PENDING_SIGN_IN_CAP);
+    assert.equal(store.pendingSignIns()[0]?.id, "marker-2");
+
+    const reopened = new Store(directory);
+    await reopened.load();
+    assert.deepEqual(reopened.pendingSignIns(), store.pendingSignIns());
+
+    // A file written by anything else with more markers than the cap is trimmed on load too.
+    const statePath = path.join(directory, "state.json");
+    const onDisk = JSON.parse(await readFile(statePath, "utf8")) as { pendingSignIns: unknown[] };
+    onDisk.pendingSignIns = Array.from({ length: PENDING_SIGN_IN_CAP + 6 }, (_value, index) => ({
+      id: `disk-${index}`, userId: "usr_00000001", at: 1_800_000_000_000 + index, device: "Chrome · Windows",
+    }));
+    await writeFile(statePath, JSON.stringify(onDisk));
+    const trimmed = new Store(directory);
+    await trimmed.load();
+    assert.equal(trimmed.pendingSignIns().length, PENDING_SIGN_IN_CAP);
+    assert.equal(trimmed.pendingSignIns()[0]?.id, "disk-6");
+
+    const backup = createSettingsBackup({ ...reopened.settings(), ...reopened.prefs(undefined) }, reopened.addons());
+    assert.equal("pendingSignIns" in backup, false);
+    assert.equal(JSON.stringify(backup).includes("pendingSignIns"), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("recovery policy cleanup markers commit with the credential, round-trip, and stay out of backups", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-policy-cleanup-"));
+  try {
+    const writes: string[] = [];
+    const store = new Store(directory, directory, {
+      writeState: async (file, data) => {
+        writes.push(data);
+        await writeFile(file, data, { mode: 0o600 });
+      },
+    });
+    await writeFile(path.join(directory, "state.json"), JSON.stringify({
+      ...beforeAccounts(),
+      settings: { concurrentDownloads: 1 },
+    }));
+    await store.load();
+    const userBefore = store.users()[0]!;
+    const writesBeforeReset = writes.length;
+
+    const reset = await store.resetPasswordFromEnv(userBefore.username, "operator-long-password", {
+      policyCleanup: true,
+    });
+
+    assert.equal(reset.outcome, "reset");
+    if (reset.outcome !== "reset") return;
+    assert.ok(reset.cleanup);
+    assert.equal(writes.length, writesBeforeReset + 1);
+    const committed = JSON.parse(writes.at(-1)!) as {
+      users: Array<{ passwordHash: string }>;
+      pendingPolicyCleanups: unknown[];
+    };
+    assert.notEqual(committed.users[0]?.passwordHash, userBefore.passwordHash);
+    assert.deepEqual(committed.pendingPolicyCleanups, [reset.cleanup]);
+
+    const reopened = new Store(directory);
+    await reopened.load();
+    assert.deepEqual(reopened.pendingPolicyCleanups(), [reset.cleanup]);
+    const backup = createSettingsBackup({ ...reopened.settings(), ...reopened.prefs(undefined) }, reopened.addons());
+    assert.equal("pendingPolicyCleanups" in backup, false);
+    assert.equal(JSON.stringify(backup).includes("pendingPolicyCleanups"), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("an old addon state migrates to the default save rules", async () => {

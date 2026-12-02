@@ -881,13 +881,15 @@ test("an activity report is the two flags, and only a boolean streaming flag is 
   for (const message of rejected) assert.equal(readActivityMessage(message), null, JSON.stringify(message));
 });
 
-test("an account recovery report carries one of the three outcomes and an optional valid username", () => {
+test("an account recovery report carries one of the four outcomes and an optional valid username", () => {
   assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "recovered", username: "owner" }),
     { outcome: "recovered", username: "owner" });
   assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "unknown-account" }),
     { outcome: "unknown-account", username: null });
   assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "recovery-failed" }),
     { outcome: "recovery-failed", username: null });
+  assert.deepEqual(readAccountRecoveryMessage({ type: "account-recovery", outcome: "restart-required", username: "owner" }),
+    { outcome: "restart-required", username: "owner" });
   const rejected: unknown[] = [
     null,
     "account-recovery",

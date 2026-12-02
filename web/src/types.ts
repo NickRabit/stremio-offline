@@ -620,7 +620,8 @@ export interface SettingsBackup {
   addons: Array<{ manifestUrl: string; role: Addon["role"]; enabled: boolean; globalSearch: boolean; showOnHome?: boolean; homeCatalogs?: string[]; addedAt: string; downloadSettings: AddonDownloadSettings }>;
 }
 export type NotificationKind = "episode.released" | "episode.downloaded" | "download.completed" | "download.failed" | "follow.attention" | "queue.finished" | "queue.halted" | "queue.resumed"
-  | "security.admins" | "security.twoFactorWeakened" | "security.adminSignIn" | "security.passwordEnvReset";
+  | "security.admins" | "security.twoFactorWeakened" | "security.adminSignIn" | "security.passwordEnvReset"
+  | "security.signInBan" | "security.signInBurst" | "security.newAdminAddress";
 export interface NotificationPrefs { events: Record<NotificationKind, boolean>; allAccounts: boolean; quiet: { from: string; to: string } | null }
 export interface NotificationDestination { id: string; kind: string; detail: "titles" | "plain"; disabledReason: string | null; createdAt: string; topic: string | null; subscribeUrl?: string }
 export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean }; admin: boolean }
@@ -1063,3 +1064,60 @@ export interface StatsActivity {
 export interface StatsActivityPage {
   items: StatsActivity[]; total: number; next?: number; users: Array<{ id: string; username: string }>;
 }
+export type SignInOutcome =
+  | "password_failed"
+  | "factor_required"
+  | "factor_failed"
+  | "success"
+  | "throttled"
+  | "challenge_expired";
+export interface SignInItem {
+  id: string;
+  at: number;
+  outcome: SignInOutcome;
+  source: string;
+  typedName: string | null;
+  account: { id: string; username: string } | null;
+  device: string;
+  newAddress: boolean;
+  newDevice: boolean;
+}
+export interface SignInSummary {
+  from: number;
+  to: number;
+  totals: Record<SignInOutcome | "unresolved", number>;
+  topSources: Array<{ source: string; failures: number; lastAt: number }>;
+}
+export interface SignInPage {
+  items: SignInItem[];
+  next?: string;
+}
+export type BanDuration = "hour" | "day" | "week" | "permanent";
+export interface BanRule {
+  id: string;
+  kind: "auto" | "manual";
+  range: string;
+  startedAt: number;
+  expiresAt: number | null;
+  actor: string | null;
+  reason: string | null;
+}
+export interface AllowEntry {
+  id: string;
+  range: string;
+  createdAt: number;
+  actor: string | null;
+  seeded: boolean;
+}
+export interface SignInRules {
+  bans: BanRule[];
+  exceptions: AllowEntry[];
+  currentAddress: string | null;
+  canCreateBan: boolean;
+}
+export interface SignInLock {
+  userId: string;
+  username: string;
+  until: number;
+}
+export type Unavailable = { available: false };

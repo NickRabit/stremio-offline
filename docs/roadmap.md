@@ -48,7 +48,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Proposed | Sign-in security: overview, bans and alerts | Failed sign-ins in an administrator's section of Statistics, automatic and manual bans of an address or range with unbanning, a temporary lock of an account under attack, and alerts through notifications. Needs the real client address behind a reverse proxy or Cloudflare Tunnel first. Raised by the owner on 2026-11-29. See [Sign-in security](#sign-in-security). |
+| Implemented | Sign-in security: overview, bans and alerts | The real client address behind a trusted proxy, **Statistics → Sign-in security** with the history of attempts, automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. See [Accounts → Sign-in security](users.md#sign-in-security). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
@@ -727,6 +727,9 @@ authenticator app (TOTP, RFC 6238):
 The specification is in [two-factor-spec.md](two-factor-spec.md).
 
 ### Sign-in security
+
+Implemented; see [Accounts → Sign-in security](users.md#sign-in-security). The
+notes below are the original proposal.
 
 Raised by the owner on 2026-11-29, beside two-factor sign-in. What exists today
 (`LoginThrottle` in `server/src/auth.ts`, the login route in

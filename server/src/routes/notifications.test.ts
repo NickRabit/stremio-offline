@@ -324,6 +324,9 @@ test("ordinary accounts cannot enable administrator-only settings", async (t) =>
     { allAccounts: true },
     { events: { "queue.halted": true } },
     { events: { "queue.resumed": true } },
+    { events: { "security.signInBan": true } },
+    { events: { "security.signInBurst": true } },
+    { events: { "security.newAdminAddress": true } },
   ]) {
     const response = await api(harness.base, "/api/notifications/settings", {
       method: "PATCH",
@@ -332,6 +335,31 @@ test("ordinary accounts cannot enable administrator-only settings", async (t) =>
     });
     assert.equal(response.status, 403, JSON.stringify(body));
     assert.equal(await keyOf(response), "err.notAllowed");
+  }
+});
+
+test("administrators switch each sign-in alert independently", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin]);
+  t.after(harness.close);
+  const cookie = cookieFor(admin, "sid-sign-in-alerts");
+  const kinds = [
+    "security.signInBan",
+    "security.signInBurst",
+    "security.newAdminAddress",
+  ] as const;
+  for (const kind of kinds) {
+    const response = await api(harness.base, "/api/notifications/settings", {
+      method: "PATCH",
+      cookie,
+      body: { events: { [kind]: false } },
+    });
+    assert.equal(response.status, 200, kind);
+    const body = await response.json() as { prefs: ReturnType<typeof defaultPrefs> };
+    assert.equal(body.prefs.events[kind], false, kind);
+    for (const other of kinds) {
+      if (other !== kind) assert.equal(body.prefs.events[other], harness.notifications.prefsFor(ADMIN).events[other], other);
+    }
   }
 });
 

@@ -4,8 +4,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import express from "express";
+import { configureClientAddresses } from "../client-address.js";
 import {
   createSession,
   parseCookies,
@@ -14,10 +15,14 @@ import {
   type SessionInfo,
 } from "../auth.js";
 import { messageKeyOf } from "../errors.js";
+import { flushLog, initLogger, readLog } from "../logger.js";
 import { PAIRING_INTERVAL_MS, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
 import { passwordChangeMiddleware, roleMiddleware } from "../roles.js";
 import { restrictedMiddleware } from "../restricted.js";
+import { SignInHistory, type SignInRecordInput } from "../sign-in-history.js";
+import { SignInPolicy } from "../sign-in-policy.js";
+import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "../storage/app-database.js";
 import { defaultInstanceSettings, Store } from "../store.js";
 import { emptyUserData, findUserById, type UserRecord } from "../users.js";
 import type { RouteContext } from "./context.js";
@@ -27,12 +32,17 @@ const OPEN = new Set(["/status", "/auth/login", "/auth/me", "/auth/setup", "/aut
 
 interface Harness {
   base: string;
+  dir: string;
   store: Store;
   user: UserRecord;
   cookie: string;
   registry: PairingRegistry;
   now: { value: number };
   accessChecks: { count: number };
+  audit?: { records: SignInRecordInput[] };
+  database?: AppDatabase;
+  history?: SignInHistory;
+  policy?: SignInPolicy;
   close(): Promise<void>;
 }
 
@@ -55,6 +65,8 @@ const mount = async (options: {
   mustChange?: boolean;
   gates?: boolean;
   publicUrl?: string;
+  audit?: { records: SignInRecordInput[] };
+  database?: boolean | { now(): number; wrap?(database: AppDatabase): AppDatabase };
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-pairing-"));
   const user = options.user ?? account(options.mustChange ? { mustChangePassword: true } : {});
@@ -71,6 +83,17 @@ const mount = async (options: {
   const store = new Store(dir, dir);
   await store.load();
   const now = { value: Date.now() };
+  const rawDatabase = options.database ? await openAppDatabase({ dataDir: dir }) : undefined;
+  const database = rawDatabase && typeof options.database === "object" && options.database.wrap
+    ? options.database.wrap(rawDatabase)
+    : rawDatabase;
+  const signInNow = typeof options.database === "object" ? options.database.now : () => now.value;
+  const history = database ? new SignInHistory({ now: signInNow }) : undefined;
+  const policy = database ? new SignInPolicy({ now: signInNow }) : undefined;
+  if (database && history && policy) {
+    history.attachDatabase(database);
+    policy.attachDatabase(database);
+  }
   const registry = new PairingRegistry({ now: () => now.value });
   const accessChecks = { count: 0 };
   const currentSession = (req: express.Request): SessionInfo | undefined => {
@@ -84,6 +107,16 @@ const mount = async (options: {
   };
   const ctx: RouteContext = {
     store,
+    ...(history ? { signInHistory: history } : {}),
+    ...(policy ? { signInPolicy: policy } : {}),
+    ...(options.audit ? {
+      signInHistory: {
+        record: async (input: SignInRecordInput) => {
+          options.audit!.records.push(input);
+          return `pair-event-${options.audit!.records.length}`;
+        },
+      } as unknown as SignInHistory,
+    } : {}),
     needsSetup: () => !store.users().length,
     currentSession,
     currentUser: (req) => {
@@ -97,7 +130,8 @@ const mount = async (options: {
     stopContentAccess: async () => undefined,
   };
   const app = express();
-  app.set("trust proxy", true);
+  // Requests name their source through `x-forwarded-for`, as behind a trusted proxy.
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
   app.use(express.json());
   app.use("/api/auth/pair", (_req, res, next) => {
     res.setHeader("cache-control", "private, no-store");
@@ -147,16 +181,22 @@ const mount = async (options: {
     : createSession(user.secret, user.id, now.value + 60_000, "phone-sid");
   return {
     base: `http://127.0.0.1:${port}`,
+    dir,
     store,
     user,
     cookie: `${SESSION_COOKIE}=${cookieToken}`,
     registry,
     now,
     accessChecks,
+    audit: options.audit,
+    database,
+    history,
+    policy,
     close: async () => {
       delete process.env.RESTRICTED_MODE;
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rawDatabase?.close();
       await rm(dir, { recursive: true, force: true });
     },
   };
@@ -182,8 +222,11 @@ const api = (harness: Harness, pathname: string, options: RequestOptions = {}) =
 
 const keyOf = async (response: Response) => ((await response.json()) as { messageKey?: string }).messageKey;
 
-const start = async (harness: Harness) => {
-  const response = await api(harness, "/api/auth/pair/start", { body: { deviceLabel: "Living room TV" } });
+const start = async (harness: Harness, headers?: Record<string, string>) => {
+  const response = await api(harness, "/api/auth/pair/start", {
+    body: { deviceLabel: "Living room TV" },
+    ...(headers ? { headers } : {}),
+  });
   assert.equal(response.status, 201);
   return await response.json() as { code: string; pollToken: string; expiresIn: number; interval: number };
 };
@@ -274,6 +317,35 @@ test("the ordinary-user flow inspects, explicitly approves, then delivers and re
   assert.equal(/Max-Age=(\d+)/.exec(replayCookie)?.[1], String(maxAge), "a replay answers the very same cookie");
   assert.match(replayCookie, /;\s*Secure(?:;|$)/);
   assert.ok(harness.accessChecks.count >= 2, "approval checks requireAccess in the route context");
+});
+
+test("pairing records one success at the polling address and logs only its event reference", async (t) => {
+  const audit = { records: [] as SignInRecordInput[] };
+  const harness = await mount({ audit });
+  t.after(harness.close);
+  await initLogger(harness.dir);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "198.51.100.25" },
+  });
+  assert.equal(delivered.status, 200);
+  assert.equal(audit.records.length, 1);
+  assert.equal(audit.records[0]?.outcome, "success");
+  assert.deepEqual(audit.records[0]?.address, { resolved: true, address: "198.51.100.25" });
+  assert.equal(audit.records[0]?.userId, harness.user.id);
+
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const replay = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
+  assert.equal(replay.status, 200);
+  assert.equal(audit.records.length, 1, "a redelivered session is not a second sign-in");
+
+  await flushLog();
+  const signIn = await readLog({ level: "INFO", search: "Sign-in" });
+  assert.match(signIn, /"event":"pair-event-1"/);
+  assert.doesNotMatch(signIn, /"username"|"from"/);
 });
 
 test("per-record polling gets retry-after and never extends the original deadline", async (t) => {
@@ -565,4 +637,166 @@ test("a revocation that fails to store can be retried with the same token", asyn
   harness.store.update = update;
   assert.equal((await api(harness, "/api/auth/pair/cancel", { body: { pollToken: started.pollToken } })).status, 204);
   assert.ok(findUserById(harness.store.users(), harness.user.id)?.revoked?.[sid]);
+});
+
+const realPairingHarness = async (
+  t: TestContext,
+  options: { wrap?(database: AppDatabase): AppDatabase } = {},
+): Promise<Harness> => {
+  const now = { value: Date.parse("2026-11-30T12:00:00.000Z") };
+  const harness = await mount({
+    database: {
+      now: () => now.value,
+      ...(options.wrap ? { wrap: options.wrap } : {}),
+    },
+  });
+  harness.now.value = now.value;
+  t.after(harness.close);
+  await harness.policy!.exclusive(async () => undefined);
+  return harness;
+};
+
+const pairCount = async (database: AppDatabase, table: string, where = "", params: Parameters<AppDatabase["get"]>[1] = []) =>
+  (await database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} ${where}`, params))?.count ?? 0;
+
+const lockPairingAccount = async (harness: Harness) => {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    await harness.policy!.recordFailure({
+      address: { resolved: true, address: `198.51.100.${50 + Math.floor(attempt / 10)}` },
+      key: { kind: "account", id: harness.user.id },
+    });
+  }
+};
+
+test("pair start refuses a banned source and issues nothing", async (t) => {
+  const harness = await realPairingHarness(t);
+  await harness.policy!.addBan({
+    range: "203.0.113.80/32",
+    duration: "hour",
+    reason: "manual",
+    actor: { id: "admin", address: { resolved: true, address: "198.51.100.40" } },
+  });
+  const banned = await api(harness, "/api/auth/pair/start", {
+    body: { deviceLabel: "TV" },
+    headers: { "x-forwarded-for": "203.0.113.80" },
+  });
+  assert.equal(banned.status, 429);
+  const body = await banned.json() as { code?: string; messageKey?: string };
+  assert.equal(body.messageKey, "err.signInBanned");
+  assert.equal(banned.headers.get("set-cookie"), null);
+  assert.equal(body.code, undefined);
+
+  const clean = await api(harness, "/api/auth/pair/start", {
+    body: { deviceLabel: "TV" },
+    headers: { "x-forwarded-for": "203.0.113.81" },
+  });
+  assert.equal(clean.status, 201);
+  assert.ok((await clean.json() as { code?: string }).code);
+});
+
+test("poll bans its own source, keeps locked deliveries pending, then records one success", async (t) => {
+  const harness = await realPairingHarness(t);
+  const started = await start(harness, { "x-forwarded-for": "203.0.113.82" });
+  await approveAs(harness, started.code);
+  await harness.policy!.addBan({
+    range: "203.0.113.84/32",
+    duration: "hour",
+    reason: "manual",
+    actor: { id: "admin", address: { resolved: true, address: "198.51.100.41" } },
+  });
+  const banned = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "203.0.113.84" },
+  });
+  assert.equal(banned.status, 429);
+  assert.equal(await keyOf(banned), "err.signInBanned");
+  assert.equal(banned.headers.get("set-cookie"), null);
+
+  await lockPairingAccount(harness);
+  const locked = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "203.0.113.83" },
+  });
+  assert.equal(locked.status, 200);
+  assert.deepEqual(await locked.json(), { status: "pending" });
+  assert.equal(locked.headers.get("set-cookie"), null);
+  assert.equal(await pairCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 0);
+
+  await harness.policy!.unlock(harness.user.id, "admin");
+  const delivered = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "203.0.113.83" },
+  });
+  assert.equal(delivered.status, 200);
+  assert.ok(delivered.headers.get("set-cookie"));
+  assert.equal(await pairCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 1);
+
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const replay = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "203.0.113.83" },
+  });
+  assert.equal(replay.status, 200);
+  assert.ok(replay.headers.get("set-cookie"));
+  assert.equal(await pairCount(harness.database!, "sign_in_attempts", "WHERE outcome = 'success'"), 1);
+});
+
+test("approve refuses a locked approver without changing the pending request", async (t) => {
+  const harness = await realPairingHarness(t);
+  const started = await start(harness, { "x-forwarded-for": "203.0.113.85" });
+  const preview = await inspect(harness, started.code);
+  const { nonce } = await preview.json() as { nonce: string };
+  await lockPairingAccount(harness);
+  const locked = await api(harness, "/api/auth/pair/approve", {
+    cookie: harness.cookie,
+    headers: { "x-pairing-intent": "approve", "x-forwarded-for": "203.0.113.86" },
+    body: { code: started.code, nonce },
+  });
+  assert.equal(locked.status, 403);
+  assert.equal(await keyOf(locked), "err.notAllowed");
+
+  await harness.policy!.unlock(harness.user.id, "admin");
+  const approved = await api(harness, "/api/auth/pair/approve", {
+    cookie: harness.cookie,
+    headers: { "x-pairing-intent": "approve", "x-forwarded-for": "203.0.113.86" },
+    body: { code: started.code, nonce },
+  });
+  assert.equal(approved.status, 204);
+});
+
+test("a failed first-delivery success write revokes the issued session", async (t) => {
+  const harness = await realPairingHarness(t, {
+    wrap: (database) => new Proxy(database, {
+      get(target, property) {
+        if (property === "batch") {
+          return (statements: Statement[]) => {
+            if (statements.some((statement) =>
+              statement.sql.includes("INTO sign_in_attempts") && statement.params?.[2] === "success")) {
+              return Promise.reject(new StorageError("sql", "injected success failure"));
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  const started = await start(harness, { "x-forwarded-for": "203.0.113.87" });
+  await approveAs(harness, started.code);
+  const failed = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "203.0.113.88" },
+  });
+  assert.equal(failed.status, 503);
+  assert.equal(await keyOf(failed), "err.signInUnavailable");
+  assert.equal(failed.headers.get("set-cookie"), null);
+  assert.equal(Object.keys(findUserById(harness.store.users(), harness.user.id)?.revoked ?? {}).length, 1);
+
+  const next = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "203.0.113.88" },
+  });
+  assert.equal(next.status, 410);
+  assert.equal(next.headers.get("set-cookie"), null);
 });

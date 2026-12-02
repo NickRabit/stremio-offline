@@ -284,6 +284,12 @@ function RecoverSection({ bridge }: { bridge: ShellBridge }) {
         setRecoveryKey("");
         setPassword("");
         setRepeat("");
+      } else if (result.outcome === "restart-required") {
+        // The key is spent and the password changed: clear them so nobody tries the key again.
+        setNotice({ ok: false, text: t("desktop.recoverRestartRequired") });
+        setRecoveryKey("");
+        setPassword("");
+        setRepeat("");
       } else if (result.outcome === "unknown-account") {
         setNotice({ ok: false, text: t("desktop.recoverUnknown") });
       } else if (result.outcome === "invalid-key") {

@@ -59,6 +59,11 @@ export interface SecurityEvent {
   accountId: string;
 }
 
+export type SignInAlertKind =
+  | "security.signInBan"
+  | "security.signInBurst"
+  | "security.newAdminAddress";
+
 export interface SecurityNotifierDeps {
   database: AppDatabase | undefined;
   notifications: NotificationStore;
@@ -242,6 +247,29 @@ export class SecurityNotifier {
     if (!this.database || !this.notifications.available) return [];
     if (!this.isAdmin(this.user(event.accountId))) return [];
     return this.statements(event, this.newId(), skipDestinations);
+  }
+
+  async stageSignIn(kind: SignInAlertKind, eventId: string): Promise<Statement[]> {
+    if (!this.database || !this.notifications.available) return [];
+    // The policy lock spans this read and the batch that inserts the transition and its alerts.
+    const table = {
+      "security.signInBan": "sign_in_bans",
+      "security.signInBurst": "sign_in_bursts",
+      "security.newAdminAddress": "sign_in_attempts",
+    }[kind];
+    if (await this.database.get(`SELECT 1 FROM ${table} WHERE id = ?`, [eventId])) return [];
+    const recipients = recipientsFor(
+      kind,
+      undefined,
+      this.users(),
+      (userId) => this.notifications.prefsFor(userId),
+    );
+    return this.notifications.stage(recipients.map((recipient) => ({
+      kind,
+      recipient,
+      dedupeKey: `${kind}:${eventId}`,
+      subject: { eventId },
+    })));
   }
 
   async farewell(change: SecurityChange, destinations: readonly DestinationRow[]): Promise<void> {

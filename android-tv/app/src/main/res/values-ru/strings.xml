@@ -575,6 +575,9 @@
   <string name="err_profile_unavailable">Этот профиль недоступен.</string>
   <string name="err_bad_credentials">Неверное имя пользователя или пароль.</string>
   <string name="err_too_many_attempts">Слишком много неудачных попыток. Повторите попытку через %1$s сек.</string>
+  <string name="err_sign_in_banned">Вход с этого адреса заблокирован. Повторите попытку через %1$s сек.</string>
+  <string name="err_sign_in_banned_permanent">Вход с этого адреса заблокирован.</string>
+  <string name="err_sign_in_unavailable">Вход временно недоступен. Повторите попытку позже.</string>
   <string name="avatar_title">Изображение профиля</string>
   <string name="avatar_change">Сменить изображение</string>
   <string name="avatar_pick">Выберите изображение</string>

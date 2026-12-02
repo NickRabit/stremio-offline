@@ -158,6 +158,22 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
             <span>{t("notifySettings.event.queueHalted")}</span>
           </label>}
           {view.admin && <>
+            {([
+              { kind: "security.signInBan", key: "signInBan" },
+              { kind: "security.signInBurst", key: "signInBurst" },
+              { kind: "security.newAdminAddress", key: "newAdminAddress" },
+            ] as const).map((option) => <label className="rules-check" key={option.kind}>
+              <input
+                type="checkbox"
+                aria-label={t(`notifySettings.event.${option.key}`)}
+                checked={view.prefs.events[option.kind]}
+                disabled={busy}
+                onChange={(event) => setEvent(option.kind, event.target.checked)}
+              />
+              <span>{t(`notifySettings.event.${option.key}`)}</span>
+            </label>)}
+          </>}
+          {view.admin && <>
             <label className="rules-check">
               <input type="checkbox" aria-label={t("notifySettings.event.security")} checked disabled/>
               <span>{t("notifySettings.event.security")}</span>

@@ -22,6 +22,12 @@ const NOTIFY_KEY: Partial<Record<NotificationKind, string>> = {
   "follow.attention": "notify.followAttention",
 };
 
+const SIGN_IN_ALERT_KEYS = new Map<NotificationKind, string>([
+  ["security.signInBan", "notify.signInBan"],
+  ["security.signInBurst", "notify.signInBurst"],
+  ["security.newAdminAddress", "notify.newAdminAddress"],
+]);
+
 const SECURITY_CHANGES = new Set([
   "adminCreated", "adminPromoted", "adminDemoted", "adminDisabled", "adminEnabled", "adminDeleted",
   "twoFactorSelfOff", "twoFactorAdminOff", "twoFactorRequirementOff",
@@ -89,6 +95,11 @@ export function renderMessage(
   language: string,
 ): RenderedMessage {
   const title = "Stremio Offline";
+  const signInKey = SIGN_IN_ALERT_KEYS.get(kind);
+  if (signInKey) {
+    const count = subjects.length;
+    return { title, body: translate(signInKey, { count }, language, count) };
+  }
   if (ALWAYS_ON_KINDS.has(kind)) {
     const change = subjects[0]?.change;
     const single = subjects.length === 1 && typeof change === "string" && SECURITY_CHANGES.has(change);

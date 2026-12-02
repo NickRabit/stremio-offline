@@ -575,6 +575,9 @@
   <string name="err_profile_unavailable">Tento profil není k dispozici.</string>
   <string name="err_bad_credentials">Nesprávné jméno nebo heslo.</string>
   <string name="err_too_many_attempts">Příliš mnoho neúspěšných pokusů. Zkuste to za %1$s s.</string>
+  <string name="err_sign_in_banned">Přihlášení z této adresy je zablokované. Zkuste to za %1$s s.</string>
+  <string name="err_sign_in_banned_permanent">Přihlášení z této adresy je zablokované.</string>
+  <string name="err_sign_in_unavailable">Přihlášení je dočasně nedostupné. Zkuste to později.</string>
   <string name="avatar_title">Profilový obrázek</string>
   <string name="avatar_change">Změnit obrázek</string>
   <string name="avatar_pick">Vyberte obrázek</string>

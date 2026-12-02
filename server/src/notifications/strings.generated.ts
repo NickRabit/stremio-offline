@@ -18,6 +18,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} followed title needs your attention: {list}","other":"{count} followed titles need your attention: {list}"},
       "notify.followAttention.one": "{title} needs your attention",
       "notify.followAttention.plain": {"one":"A followed title needs your attention","other":"{count} followed titles need your attention"},
+      "notify.newAdminAddress": {"one":"{count} administrator sign-in from a new address. Open Statistics for details.","other":"{count} administrator sign-ins from new addresses. Open Statistics for details."},
       "notify.queueFinished": "The download queue finished: {completed} downloaded, {failed} failed",
       "notify.queueHalted": "The download queue stopped: a disk is full or not available",
       "notify.queueResumed": "The download queue is running again",
@@ -43,6 +44,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Another administrator turned off two-factor sign-in for an administrator account.",
       "notify.security.twoFactorRequirementOff": "Two-factor sign-in is no longer required for administrators.",
       "notify.security.twoFactorSelfOff": "An administrator turned off two-factor sign-in on their own account.",
+      "notify.signInBan": {"one":"{count} sign-in source was banned. Open Statistics for details.","other":"{count} sign-in sources were banned. Open Statistics for details."},
+      "notify.signInBurst": {"one":"Repeated sign-in failures from {count} source. Open Statistics for details.","other":"Repeated sign-in failures from {count} sources. Open Statistics for details."},
       "notify.test": "This is a test notification from Stremio Offline."
   },
   "cs": {
@@ -62,6 +65,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} sledovaný titul potřebuje vaši pozornost: {list}","few":"{count} sledované tituly potřebují vaši pozornost: {list}","other":"{count} sledovaných titulů potřebuje vaši pozornost: {list}"},
       "notify.followAttention.one": "Sledovaný titul {title} potřebuje vaši pozornost",
       "notify.followAttention.plain": {"one":"Sledovaný titul potřebuje vaši pozornost","few":"{count} sledované tituly potřebují vaši pozornost","other":"{count} sledovaných titulů potřebuje vaši pozornost"},
+      "notify.newAdminAddress": {"one":"{count} přihlášení správce z nové adresy. Podrobnosti najdete ve Statistikách.","few":"{count} přihlášení správců z nových adres. Podrobnosti najdete ve Statistikách.","other":"{count} přihlášení správců z nových adres. Podrobnosti najdete ve Statistikách."},
       "notify.queueFinished": "Fronta stahování doběhla: staženo {completed}, nezdařilo se {failed}",
       "notify.queueHalted": "Fronta stahování se zastavila: disk je plný nebo nedostupný",
       "notify.queueResumed": "Fronta stahování znovu běží",
@@ -87,6 +91,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Jiný správce vypnul dvoufázové přihlášení na účtu správce.",
       "notify.security.twoFactorRequirementOff": "Dvoufázové přihlášení už není pro správce povinné.",
       "notify.security.twoFactorSelfOff": "Správce si na svém účtu vypnul dvoufázové přihlášení.",
+      "notify.signInBan": {"one":"{count} zdroj přihlášení byl zablokován. Podrobnosti najdete ve Statistikách.","few":"{count} zdroje přihlášení byly zablokovány. Podrobnosti najdete ve Statistikách.","other":"{count} zdrojů přihlášení bylo zablokováno. Podrobnosti najdete ve Statistikách."},
+      "notify.signInBurst": {"one":"Opakované neúspěšné přihlášení z {count} zdroje. Podrobnosti najdete ve Statistikách.","few":"Opakované neúspěšné přihlášení z {count} zdrojů. Podrobnosti najdete ve Statistikách.","other":"Opakované neúspěšné přihlášení z {count} zdrojů. Podrobnosti najdete ve Statistikách."},
       "notify.test": "Toto je zkušební notifikace ze Stremio Offline."
   },
   "sk": {
@@ -106,6 +112,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} sledovaný titul potrebuje vašu pozornosť: {list}","few":"{count} sledované tituly potrebujú vašu pozornosť: {list}","other":"{count} sledovaných titulov potrebuje vašu pozornosť: {list}"},
       "notify.followAttention.one": "Sledovaný titul {title} potrebuje vašu pozornosť",
       "notify.followAttention.plain": {"one":"Sledovaný titul potrebuje vašu pozornosť","few":"{count} sledované tituly potrebujú vašu pozornosť","other":"{count} sledovaných titulov potrebuje vašu pozornosť"},
+      "notify.newAdminAddress": {"one":"{count} prihlásenie správcu z novej adresy. Podrobnosti nájdete v Štatistikách.","few":"{count} prihlásenia správcov z nových adries. Podrobnosti nájdete v Štatistikách.","other":"{count} prihlásení správcov z nových adries. Podrobnosti nájdete v Štatistikách."},
       "notify.queueFinished": "Fronta sťahovania dobehla: stiahnuté {completed}, nepodarilo sa {failed}",
       "notify.queueHalted": "Fronta sťahovania sa zastavila: disk je plný alebo nedostupný",
       "notify.queueResumed": "Fronta sťahovania opäť beží",
@@ -131,6 +138,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Iný správca vypol dvojfázové prihlásenie na účte správcu.",
       "notify.security.twoFactorRequirementOff": "Dvojfázové prihlásenie už nie je pre správcov povinné.",
       "notify.security.twoFactorSelfOff": "Správca si na svojom účte vypol dvojfázové prihlásenie.",
+      "notify.signInBan": {"one":"{count} zdroj prihlásenia bol zablokovaný. Podrobnosti nájdete v Štatistikách.","few":"{count} zdroje prihlásenia boli zablokované. Podrobnosti nájdete v Štatistikách.","other":"{count} zdrojov prihlásenia bolo zablokovaných. Podrobnosti nájdete v Štatistikách."},
+      "notify.signInBurst": {"one":"Opakované neúspešné prihlásenie z {count} zdroja. Podrobnosti nájdete v Štatistikách.","few":"Opakované neúspešné prihlásenie z {count} zdrojov. Podrobnosti nájdete v Štatistikách.","other":"Opakované neúspešné prihlásenie z {count} zdrojov. Podrobnosti nájdete v Štatistikách."},
       "notify.test": "Toto je skúšobná notifikácia zo Stremio Offline."
   },
   "de": {
@@ -150,6 +159,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} gefolgter Titel braucht Ihre Aufmerksamkeit: {list}","other":"{count} gefolgte Titel brauchen Ihre Aufmerksamkeit: {list}"},
       "notify.followAttention.one": "{title} braucht Ihre Aufmerksamkeit",
       "notify.followAttention.plain": {"one":"Ein gefolgter Titel braucht Ihre Aufmerksamkeit","other":"{count} gefolgte Titel brauchen Ihre Aufmerksamkeit"},
+      "notify.newAdminAddress": {"one":"{count} Administrator-Anmeldung von einer neuen Adresse. Details finden Sie in der Statistik.","other":"{count} Administrator-Anmeldungen von neuen Adressen. Details finden Sie in der Statistik."},
       "notify.queueFinished": "Die Download-Warteschlange ist fertig: {completed} heruntergeladen, {failed} fehlgeschlagen",
       "notify.queueHalted": "Die Download-Warteschlange wurde angehalten: Ein Datenträger ist voll oder nicht verfügbar",
       "notify.queueResumed": "Die Download-Warteschlange läuft wieder",
@@ -175,6 +185,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Ein anderer Administrator hat die Zwei-Faktor-Anmeldung für ein Administratorkonto ausgeschaltet.",
       "notify.security.twoFactorRequirementOff": "Die Zwei-Faktor-Anmeldung ist für Administratoren nicht mehr Pflicht.",
       "notify.security.twoFactorSelfOff": "Ein Administrator hat die Zwei-Faktor-Anmeldung für sein eigenes Konto ausgeschaltet.",
+      "notify.signInBan": {"one":"{count} Anmeldequelle wurde gesperrt. Details finden Sie in der Statistik.","other":"{count} Anmeldequellen wurden gesperrt. Details finden Sie in der Statistik."},
+      "notify.signInBurst": {"one":"Wiederholte fehlgeschlagene Anmeldungen von {count} Quelle. Details finden Sie in der Statistik.","other":"Wiederholte fehlgeschlagene Anmeldungen von {count} Quellen. Details finden Sie in der Statistik."},
       "notify.test": "Dies ist eine Testbenachrichtigung von Stremio Offline."
   },
   "es": {
@@ -194,6 +206,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} título seguido requiere tu atención: {list}","other":"{count} títulos seguidos requieren tu atención: {list}"},
       "notify.followAttention.one": "{title} requiere tu atención",
       "notify.followAttention.plain": {"one":"Un título seguido requiere tu atención","other":"{count} títulos seguidos requieren tu atención"},
+      "notify.newAdminAddress": {"one":"{count} inicio de sesión de administrador desde una dirección nueva. Consulta las estadísticas para ver los detalles.","other":"{count} inicios de sesión de administrador desde direcciones nuevas. Consulta las estadísticas para ver los detalles."},
       "notify.queueFinished": "La cola de descargas ha terminado: {completed} descargadas, {failed} fallidas",
       "notify.queueHalted": "La cola de descargas se ha detenido: un disco está lleno o no está disponible",
       "notify.queueResumed": "La cola de descargas vuelve a funcionar",
@@ -219,6 +232,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Otro administrador ha desactivado el inicio de sesión en dos pasos de una cuenta de administrador.",
       "notify.security.twoFactorRequirementOff": "El inicio de sesión en dos pasos ya no es obligatorio para los administradores.",
       "notify.security.twoFactorSelfOff": "Un administrador ha desactivado el inicio de sesión en dos pasos en su propia cuenta.",
+      "notify.signInBan": {"one":"Se bloqueó {count} origen de inicio de sesión. Consulta las estadísticas para ver los detalles.","other":"Se bloquearon {count} orígenes de inicio de sesión. Consulta las estadísticas para ver los detalles."},
+      "notify.signInBurst": {"one":"Inicios de sesión fallidos repetidos desde {count} origen. Consulta las estadísticas para ver los detalles.","other":"Inicios de sesión fallidos repetidos desde {count} orígenes. Consulta las estadísticas para ver los detalles."},
       "notify.test": "Esta es una notificación de prueba de Stremio Offline."
   },
   "fr": {
@@ -238,6 +253,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} titre suivi demande votre attention : {list}","other":"{count} titres suivis demandent votre attention : {list}"},
       "notify.followAttention.one": "{title} demande votre attention",
       "notify.followAttention.plain": {"one":"{count} titre suivi demande votre attention","other":"{count} titres suivis demandent votre attention"},
+      "notify.newAdminAddress": {"one":"{count} connexion d'administrateur depuis une nouvelle adresse. Consultez les statistiques pour plus de détails.","other":"{count} connexions d'administrateur depuis de nouvelles adresses. Consultez les statistiques pour plus de détails."},
       "notify.queueFinished": "La file de téléchargement est terminée : {completed} téléchargés, {failed} en échec",
       "notify.queueHalted": "La file de téléchargement s'est arrêtée : un disque est plein ou indisponible",
       "notify.queueResumed": "La file de téléchargement a repris",
@@ -263,6 +279,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Un autre administrateur a désactivé la connexion en deux étapes d'un compte administrateur.",
       "notify.security.twoFactorRequirementOff": "La connexion en deux étapes n'est plus obligatoire pour les administrateurs.",
       "notify.security.twoFactorSelfOff": "Un administrateur a désactivé la connexion en deux étapes sur son propre compte.",
+      "notify.signInBan": {"one":"{count} source de connexion a été bloquée. Consultez les statistiques pour plus de détails.","other":"{count} sources de connexion ont été bloquées. Consultez les statistiques pour plus de détails."},
+      "notify.signInBurst": {"one":"Échecs de connexion répétés depuis {count} source. Consultez les statistiques pour plus de détails.","other":"Échecs de connexion répétés depuis {count} sources. Consultez les statistiques pour plus de détails."},
       "notify.test": "Ceci est une notification de test de Stremio Offline."
   },
   "it": {
@@ -282,6 +300,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} titolo seguito richiede la tua attenzione: {list}","other":"{count} titoli seguiti richiedono la tua attenzione: {list}"},
       "notify.followAttention.one": "{title} richiede la tua attenzione",
       "notify.followAttention.plain": {"one":"Un titolo seguito richiede la tua attenzione","other":"{count} titoli seguiti richiedono la tua attenzione"},
+      "notify.newAdminAddress": {"one":"{count} accesso di un amministratore da un nuovo indirizzo. Apri le statistiche per i dettagli.","other":"{count} accessi di amministratori da nuovi indirizzi. Apri le statistiche per i dettagli."},
       "notify.queueFinished": "La coda dei download è terminata: {completed} scaricati, {failed} non riusciti",
       "notify.queueHalted": "La coda dei download si è fermata: un disco è pieno o non disponibile",
       "notify.queueResumed": "La coda dei download è ripartita",
@@ -307,6 +326,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Un altro amministratore ha disattivato l'accesso in due passaggi di un account amministratore.",
       "notify.security.twoFactorRequirementOff": "L'accesso in due passaggi non è più obbligatorio per gli amministratori.",
       "notify.security.twoFactorSelfOff": "Un amministratore ha disattivato l'accesso in due passaggi sul proprio account.",
+      "notify.signInBan": {"one":"{count} origine di accesso è stata bloccata. Apri le statistiche per i dettagli.","other":"{count} origini di accesso sono state bloccate. Apri le statistiche per i dettagli."},
+      "notify.signInBurst": {"one":"Accessi non riusciti ripetuti da {count} origine. Apri le statistiche per i dettagli.","other":"Accessi non riusciti ripetuti da {count} origini. Apri le statistiche per i dettagli."},
       "notify.test": "Questa è una notifica di prova da Stremio Offline."
   },
   "pl": {
@@ -326,6 +347,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} obserwowany tytuł wymaga uwagi: {list}","few":"{count} obserwowane tytuły wymagają uwagi: {list}","many":"{count} obserwowanych tytułów wymaga uwagi: {list}","other":"{count} obserwowanego tytułu wymaga uwagi: {list}"},
       "notify.followAttention.one": "Obserwowany tytuł {title} wymaga uwagi",
       "notify.followAttention.plain": {"one":"Obserwowany tytuł wymaga uwagi","few":"{count} obserwowane tytuły wymagają uwagi","many":"{count} obserwowanych tytułów wymaga uwagi","other":"{count} obserwowanego tytułu wymaga uwagi"},
+      "notify.newAdminAddress": {"one":"{count} logowanie administratora z nowego adresu. Szczegóły znajdziesz w Statystykach.","few":"{count} logowania administratorów z nowych adresów. Szczegóły znajdziesz w Statystykach.","many":"{count} logowań administratorów z nowych adresów. Szczegóły znajdziesz w Statystykach.","other":"{count} logowania administratorów z nowych adresów. Szczegóły znajdziesz w Statystykach."},
       "notify.queueFinished": "Kolejka pobierania zakończona: pobrano {completed}, nieudane {failed}",
       "notify.queueHalted": "Kolejka pobierania zatrzymała się: dysk jest pełny lub niedostępny",
       "notify.queueResumed": "Kolejka pobierania znów działa",
@@ -351,6 +373,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Inny administrator wyłączył logowanie dwuetapowe na koncie administratora.",
       "notify.security.twoFactorRequirementOff": "Logowanie dwuetapowe nie jest już wymagane dla administratorów.",
       "notify.security.twoFactorSelfOff": "Administrator wyłączył logowanie dwuetapowe na własnym koncie.",
+      "notify.signInBan": {"one":"Zablokowano {count} źródło logowania. Szczegóły znajdziesz w Statystykach.","few":"Zablokowano {count} źródła logowania. Szczegóły znajdziesz w Statystykach.","many":"Zablokowano {count} źródeł logowania. Szczegóły znajdziesz w Statystykach.","other":"Zablokowano {count} źródła logowania. Szczegóły znajdziesz w Statystykach."},
+      "notify.signInBurst": {"one":"Powtarzające się nieudane logowania z {count} źródła. Szczegóły znajdziesz w Statystykach.","few":"Powtarzające się nieudane logowania z {count} źródeł. Szczegóły znajdziesz w Statystykach.","many":"Powtarzające się nieudane logowania z {count} źródeł. Szczegóły znajdziesz w Statystykach.","other":"Powtarzające się nieudane logowania z {count} źródła. Szczegóły znajdziesz w Statystykach."},
       "notify.test": "To jest powiadomienie testowe ze Stremio Offline."
   },
   "pt-BR": {
@@ -370,6 +394,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"{count} título acompanhado precisa da sua atenção: {list}","other":"{count} títulos acompanhados precisam da sua atenção: {list}"},
       "notify.followAttention.one": "{title} precisa da sua atenção",
       "notify.followAttention.plain": {"one":"{count} título acompanhado precisa da sua atenção","other":"{count} títulos acompanhados precisam da sua atenção"},
+      "notify.newAdminAddress": {"one":"{count} login de administrador a partir de um novo endereço. Abra as Estatísticas para ver os detalhes.","other":"{count} logins de administrador a partir de novos endereços. Abra as Estatísticas para ver os detalhes."},
       "notify.queueFinished": "A fila de downloads terminou: {completed} baixados, {failed} com falha",
       "notify.queueHalted": "A fila de downloads parou: um disco está cheio ou indisponível",
       "notify.queueResumed": "A fila de downloads voltou a funcionar",
@@ -395,6 +420,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Outro administrador desativou o login em duas etapas de uma conta de administrador.",
       "notify.security.twoFactorRequirementOff": "O login em duas etapas não é mais obrigatório para administradores.",
       "notify.security.twoFactorSelfOff": "Um administrador desativou o login em duas etapas na própria conta.",
+      "notify.signInBan": {"one":"{count} origem de login foi bloqueada. Abra as Estatísticas para ver os detalhes.","other":"{count} origens de login foram bloqueadas. Abra as Estatísticas para ver os detalhes."},
+      "notify.signInBurst": {"one":"Falhas de login repetidas a partir de {count} origem. Abra as Estatísticas para ver os detalhes.","other":"Falhas de login repetidas a partir de {count} origens. Abra as Estatísticas para ver os detalhes."},
       "notify.test": "Esta é uma notificação de teste do Stremio Offline."
   },
   "ru": {
@@ -414,6 +441,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.followAttention.many": {"one":"Требуется ваше внимание ({count}): {list}","other":"Требуется ваше внимание ({count}): {list}"},
       "notify.followAttention.one": "{title}: требуется ваше внимание",
       "notify.followAttention.plain": {"one":"Отслеживаемое требует вашего внимания ({count})","other":"Отслеживаемое требует вашего внимания ({count})"},
+      "notify.newAdminAddress": {"one":"{count} вход администратора с нового адреса. Подробности — в статистике.","few":"{count} входа администраторов с новых адресов. Подробности — в статистике.","many":"{count} входов администраторов с новых адресов. Подробности — в статистике.","other":"{count} входа администраторов с новых адресов. Подробности — в статистике."},
       "notify.queueFinished": "Очередь загрузок завершена: скачано {completed}, с ошибкой {failed}",
       "notify.queueHalted": "Очередь загрузок остановлена: диск заполнен или недоступен",
       "notify.queueResumed": "Очередь загрузок снова работает",
@@ -439,6 +467,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorAdminOff": "Другой администратор отключил двухэтапный вход в учётной записи администратора.",
       "notify.security.twoFactorRequirementOff": "Двухэтапный вход больше не обязателен для администраторов.",
       "notify.security.twoFactorSelfOff": "Администратор отключил двухэтапный вход в своей учётной записи.",
+      "notify.signInBan": {"one":"Заблокирован {count} источник входа. Подробности — в статистике.","few":"Заблокировано {count} источника входа. Подробности — в статистике.","many":"Заблокировано {count} источников входа. Подробности — в статистике.","other":"Заблокировано {count} источника входа. Подробности — в статистике."},
+      "notify.signInBurst": {"one":"Повторные неудачные попытки входа с {count} источника. Подробности — в статистике.","few":"Повторные неудачные попытки входа с {count} источников. Подробности — в статистике.","many":"Повторные неудачные попытки входа с {count} источников. Подробности — в статистике.","other":"Повторные неудачные попытки входа с {count} источника. Подробности — в статистике."},
       "notify.test": "Это тестовое уведомление от Stremio Offline."
   }
 };

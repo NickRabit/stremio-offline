@@ -33,6 +33,9 @@ const defaultEvents = (): Record<NotificationKind, boolean> => ({
   "security.twoFactorWeakened": false,
   "security.adminSignIn": false,
   "security.passwordEnvReset": false,
+  "security.signInBan": false,
+  "security.signInBurst": false,
+  "security.newAdminAddress": false,
 });
 
 const accountView = (over: Partial<NotificationSettingsView> = {}): NotificationSettingsView => ({
@@ -258,6 +261,31 @@ describe("NotificationSettings", () => {
     });
   });
 
+  it("saves each administrator sign-in alert independently", async () => {
+    const events = defaultEvents();
+    events["security.signInBan"] = true;
+    events["security.signInBurst"] = true;
+    events["security.newAdminAddress"] = true;
+    await renderAccount(accountView({
+      admin: true,
+      prefs: { events, allAccounts: false, quiet: null },
+    }));
+    const kinds = [
+      ["security.signInBan", "signInBan"],
+      ["security.signInBurst", "signInBurst"],
+      ["security.newAdminAddress", "newAdminAddress"],
+    ] as const;
+    for (const [kind, key] of kinds) {
+      const checkbox = byAria<HTMLInputElement>(en[`notifySettings.event.${key}`]);
+      expect(checkbox.checked).toBe(true);
+      await act(async () => {
+        checkbox.click();
+        await flush();
+      });
+      expect(JSON.parse(writes().at(-1)!.body!)).toEqual({ events: { [kind]: false } });
+    }
+  });
+
   it("shows administrator security alerts as always on, with nothing to save", async () => {
     await renderAccount(accountView({ admin: true }));
     const checkbox = byAria<HTMLInputElement>(en["notifySettings.event.security"]);
@@ -276,6 +304,9 @@ describe("NotificationSettings", () => {
     await renderAccount();
     expect(byAria(en["notifySettings.event.security"])).toBeNull();
     expect(byAria(en["notifySettings.event.queueHalted"])).toBeNull();
+    expect(byAria(en["notifySettings.event.signInBan"])).toBeNull();
+    expect(byAria(en["notifySettings.event.signInBurst"])).toBeNull();
+    expect(byAria(en["notifySettings.event.newAdminAddress"])).toBeNull();
     expect(byAria(en["notifySettings.allAccounts"])).toBeNull();
   });
 

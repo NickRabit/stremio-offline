@@ -324,6 +324,13 @@ marks the cookie `Secure` itself. Use a trusted network for plain HTTP: it also 
   and the count is forgotten after fifteen minutes. The cap stays low on
   purpose: behind a reverse proxy every request arrives from the same address,
   so a long lock would keep the household out as effectively as an attacker.
+- On SQLite storage, longer protection comes on top (behind a reverse proxy it
+  needs `TRUST_PROXY` to see the real address):
+  20 failures from one address in an hour ban it for a day, 30 failures for one
+  account from several addresses lock it for 15 minutes, and administrators see
+  every attempt, block addresses or ranges and lift locks in **Statistics →
+  Sign-in security** and **Settings → Users**, with alerts through ntfy. See
+  [Accounts → Sign-in security](docs/users.md#sign-in-security).
 - Stream addresses are logged as scheme and host only. Tokens and passwords are
   never logged.
 

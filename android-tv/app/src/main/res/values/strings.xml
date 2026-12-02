@@ -551,6 +551,9 @@
   <string name="err_profile_unavailable">That profile is not available.</string>
   <string name="err_bad_credentials">Wrong username or password.</string>
   <string name="err_too_many_attempts">Too many failed attempts. Try again in %1$s s.</string>
+  <string name="err_sign_in_banned">Sign-in from this address is blocked. Try again in %1$s s.</string>
+  <string name="err_sign_in_banned_permanent">Sign-in from this address is blocked.</string>
+  <string name="err_sign_in_unavailable">Sign-in is temporarily unavailable. Try again later.</string>
   <string name="avatar_title">Profile picture</string>
   <string name="avatar_change">Change picture</string>
   <string name="avatar_pick">Pick a picture</string>

@@ -242,4 +242,102 @@ describe("PhoneSignIn", () => {
     await advance(1);
     expect(paths()).toHaveLength(3);
   });
+
+  it("stops on a permanent source ban", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll", () => json({ error: "banned", messageKey: "err.signInBannedPermanent" }, 429));
+    await mount();
+
+    await advance(5_000);
+    expect(host.textContent).toContain("Sign-in from this address is blocked.");
+    expect(button("Get a new code")).toBeDefined();
+    await advance(30_000);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+  });
+
+  it("stops when a timed source ban outlives the pairing code", async () => {
+    answer("/api/auth/pair/start", () => json({ ...started, expiresIn: 30 }, 201));
+    answer("/api/auth/pair/poll", () => json({
+      error: "banned", messageKey: "err.signInBanned", vars: { seconds: 30 },
+    }, 429));
+    await mount();
+
+    await advance(5_000);
+    expect(host.textContent).toContain("Sign-in from this address is blocked. Try again in 30 s.");
+    expect(button("Get a new code")).toBeDefined();
+    await advance(30_000);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+  });
+
+  it("keeps the code and resumes exactly when a shorter source ban ends", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll",
+      () => json({ error: "banned", messageKey: "err.signInBanned", vars: { seconds: 12 } }, 429),
+      () => json({ status: "approved", username: "owner", role: "user", language: "en" }));
+    answer("/api/auth/me", () => json(me));
+    const { onSession } = await mount();
+
+    await advance(5_000);
+    expect(host.textContent).toContain("Sign-in from this address is blocked. Try again in 12 s.");
+    expect(host.querySelector(".pair-device-code")?.textContent).toBe("ABCD 2345");
+
+    await advance(11_999);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+    await advance(1);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll", "/api/auth/pair/poll", "/api/auth/me"]);
+    expect(host.textContent).not.toContain("Try again in 12 s.");
+    expect(onSession).toHaveBeenCalledWith(me);
+  });
+
+  it("stops when a timed source ban ends exactly as the code does", async () => {
+    answer("/api/auth/pair/start", () => json({ ...started, expiresIn: 30 }, 201));
+    // The first poll lands at 5 s, so 25 s is exactly the time the code has left.
+    answer("/api/auth/pair/poll", () => json({
+      error: "banned", messageKey: "err.signInBanned", vars: { seconds: 25 },
+    }, 429));
+    await mount();
+    await advance(5_000);
+    expect(button("Get a new code")).toBeDefined();
+    await advance(30_000);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+  });
+
+  it("drops the ban line on the next pending answer and on a later throttle", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll",
+      () => json({ error: "banned", messageKey: "err.signInBanned", vars: { seconds: 12 } }, 429),
+      () => json({ status: "pending" }),
+      () => json({ error: "banned", messageKey: "err.signInBanned", vars: { seconds: 12 } }, 429),
+      () => json({ error: "busy", messageKey: "err.tooManyRequests", vars: { seconds: 6 } }, 429));
+    await mount();
+    await advance(5_000);
+    expect(host.textContent).toContain("Try again in 12 s.");
+    await advance(12_000);
+    expect(host.textContent).not.toContain("Try again in 12 s.");
+    await advance(5_000);
+    expect(host.textContent).toContain("Try again in 12 s.");
+    await advance(12_000);
+    expect(host.textContent).not.toContain("Try again in 12 s.");
+  });
+
+  it("ends a timed ban that names no wait like a permanent one", async () => {
+    answer("/api/auth/pair/start", () => json(started, 201));
+    answer("/api/auth/pair/poll", () => json({ error: "banned", messageKey: "err.signInBanned" }, 429));
+    await mount();
+    await advance(5_000);
+    expect(button("Get a new code")).toBeDefined();
+    await advance(30_000);
+    expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
+  });
+
+  it("shows a source ban from pairing start", async () => {
+    answer("/api/auth/pair/start", () => json({
+      error: "banned", messageKey: "err.signInBanned", vars: { seconds: 25 },
+    }, 429));
+    await mount();
+
+    expect(host.textContent).toContain("Sign-in from this address is blocked. Try again in 25 s.");
+    expect(host.querySelector(".pair-device-code")).toBeNull();
+    expect(button("Get a new code")).toBeDefined();
+  });
 });

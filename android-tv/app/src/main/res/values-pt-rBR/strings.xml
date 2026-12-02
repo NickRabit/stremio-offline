@@ -551,6 +551,9 @@
   <string name="err_profile_unavailable">Esse perfil não está disponível.</string>
   <string name="err_bad_credentials">Nome de usuário ou senha incorretos.</string>
   <string name="err_too_many_attempts">Muitas tentativas fracassadas. Tente novamente em %1$s segundos.</string>
+  <string name="err_sign_in_banned">O login a partir deste endereço está bloqueado. Tente novamente em %1$s segundos.</string>
+  <string name="err_sign_in_banned_permanent">O login a partir deste endereço está bloqueado.</string>
+  <string name="err_sign_in_unavailable">O login está temporariamente indisponível. Tente novamente mais tarde.</string>
   <string name="avatar_title">Imagem do perfil</string>
   <string name="avatar_change">Alterar imagem</string>
   <string name="avatar_pick">Escolha uma imagem</string>

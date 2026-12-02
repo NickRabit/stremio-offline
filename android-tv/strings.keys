@@ -522,6 +522,9 @@ err.pinLocked
 err.profileUnavailable
 err.badCredentials
 err.tooManyAttempts
+err.signInBanned
+err.signInBannedPermanent
+err.signInUnavailable
 avatar.title
 avatar.change
 avatar.pick

@@ -163,7 +163,7 @@ export interface ShellBridge {
    *  showed it). The page asks for confirmation first when `local.busy`. */
   restartLocal(): Promise<{ ok: boolean }>;
   recoverAccount(input: { username: string; password: string; recoveryKey: string }): Promise<{
-    outcome: "recovered" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "weak-password" | "unavailable";
+    outcome: "recovered" | "restart-required" | "unknown-account" | "recovery-failed" | "invalid" | "invalid-key" | "weak-password" | "unavailable";
     username?: string | null;
     /** For "weak-password": the catalogue key of the password rule it broke. */
     reason?: string;

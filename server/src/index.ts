@@ -15,6 +15,7 @@ import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
+import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
 import { createSourceResolver, type SourceResolverDeps } from "./source-resolver.js";
 import {
   createProviderPriorityProfileResolver,
@@ -63,6 +64,7 @@ import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
 import { createArtworkSweep, type SweepDeps, type SweepLibrary } from "./artwork-sweep.js";
 import { createMaintenance } from "./maintenance.js";
+import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
@@ -124,6 +126,7 @@ import { registerLibrariesRoutes } from "./routes/libraries.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
+import { registerSecurityRoutes } from "./routes/security.js";
 import { registerHomeRoutes } from "./routes/home.js";
 import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
@@ -138,6 +141,8 @@ import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission
 import { SourceAdmissionRejected } from "./source-admission.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { remoteDownloadAccessible } from "./media-server-download.js";
+import { SignInHistory } from "./sign-in-history.js";
+import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
 import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media-server-playback.js";
@@ -169,6 +174,13 @@ import { createNtfyTransport } from "./notifications/ntfy.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
+// A malformed proxy list must stop the server before it touches any state.
+try {
+  configureClientAddresses(parseClientAddressConfig(process.env));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
 // Before anything reads the state: a v1 file gains its library and qualified keys.
 const libraryMigration = await migrateStateFile(DATA_DIR, DOWNLOAD_DIR);
 reportProgress();
@@ -216,6 +228,11 @@ const mediaServerPersonal = new MediaServerPersonal(store, mediaServers, async (
 let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
+const signInHistory = new SignInHistory({ now: Date.now });
+const signInPolicy = new SignInPolicy({
+  now: Date.now,
+  trusted: () => installedClientAddressConfig().trusted,
+});
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
@@ -229,6 +246,8 @@ try {
     fingerprints.attachDatabase(database);
     externalIds.attachDatabase(database);
     staleMeta.attachDatabase(database);
+    signInHistory.attachDatabase(database);
+    signInPolicy.attachDatabase(database);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -245,6 +264,9 @@ const notifications = new NotificationStore({
   timeZone: serverTimeZone,
 });
 await store.load();
+if (database) {
+  await reconcilePendingSignIns({ store, policy: signInPolicy });
+}
 await notifications.load();
 const notificationTransports = {
   ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),
@@ -321,6 +343,7 @@ await applyEnvPasswordReset({
   log,
   parentPort: utilityParentPort(),
   security,
+  policy: database ? signInPolicy : undefined,
 });
 // A level chosen in the interface outlives the container it was chosen in.
 const savedLevel = parseLevel(store.settings().logLevel);
@@ -985,6 +1008,7 @@ app.use("/api", (req, res, next) => {
   if (OPEN_PATHS.has(req.path)) return next();
   if (internalMediaRequest(req) || airplayRequest(req)) return next();
   if (!currentUser(req)) {
+    const client = clientAddress(req);
     // This one never reaches the error handler, so without a line here a run of refused
     // requests -- an expired session, or somebody trying the API from outside -- leaves no
     // trace above DEBUG. Only whether a session cookie came along is recorded, never its value.
@@ -992,9 +1016,9 @@ app.use("/api", (req, res, next) => {
     // The session state is part of the key: a browser whose sign-in ran out says something
     // a stream of requests carrying no cookie at all does not, and it must not be swallowed
     // by whichever of the two knocked first.
-    const repeat = unauthorized.record(`${req.ip ?? "unknown"} ${req.path} ${session}`);
+    const repeat = unauthorized.record(`${clientAddressKey(client)} ${req.path} ${session}`);
     if (repeat) log("WARN", "Request without a valid session", {
-      req: req.id, method: req.method, path: req.path, from: req.ip ?? "unknown", session,
+      req: req.id, method: req.method, path: req.path, from: clientAddressLabel(client), session,
       ...(repeat.suppressed ? { alsoRefused: repeat.suppressed } : {}),
     });
     return res.status(401).json({ error: "Not signed in.", messageKey: "err.notSignedIn" });
@@ -1059,7 +1083,7 @@ setInterval(() => {
 }, 1000).unref();
 
 const routeContext: RouteContext = {
-  store, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
+  store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   requireAccess, stopContentAccess, security,
 };
@@ -1071,6 +1095,7 @@ registerNotificationRoutes(app, {
   transports: notificationTransports,
   language: notificationLanguage,
 });
+registerSecurityRoutes(app, routeContext);
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
 registerPairingRoutes(app, routeContext);
 registerUsersRoutes(app, { ...routeContext, deleteUserAccess, permissionsChanged });
@@ -1602,6 +1627,8 @@ const maintenance = createMaintenance({
     { name: "artworks", run: () => artworks.maintain() },
     { name: "remote-images", run: () => remoteImages.maintain() },
     { name: "notifications", run: () => notifications.prune() },
+    { name: "sign-in-history", run: () => signInHistory.prune() },
+    { name: "sign-in-policy", run: () => signInPolicy.prune(() => store.pendingSignIns().map(({ id }) => id)) },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.
     {

@@ -31,6 +31,8 @@ enum class PairingFailure {
   NeedsSetup,
   MustChangePassword,
   Busy,
+  SourceBanned,
+  SourceBannedPermanent,
   Unreachable,
   Incompatible,
   Generic,

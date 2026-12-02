@@ -6,11 +6,15 @@ import type { AccessNeed, StopContentOptions } from "../revocation.js";
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
 import type { SecurityNotifier } from "../notifications/security-events.js";
+import type { SignInHistory } from "../sign-in-history.js";
+import type { SignInPolicy } from "../sign-in-policy.js";
 
 /** What a route module needs from the server it is mounted on. Grows one field
  *  at a time as further areas move out of index.ts. */
 export interface RouteContext {
   store: Store;
+  signInHistory?: SignInHistory;
+  signInPolicy?: SignInPolicy;
   /** No stored account and no fallback credentials: only setup can proceed. */
   needsSetup(): boolean;
   currentSession(req: express.Request): SessionInfo | undefined;

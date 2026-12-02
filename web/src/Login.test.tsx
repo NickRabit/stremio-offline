@@ -184,6 +184,32 @@ describe("LoginScreen two-factor step", () => {
     expect(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')?.value).toBe("");
     expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
   });
+
+  const signInFailures = [
+    ["timed ban", () => new ApiError("banned", 429, undefined, "err.signInBanned", { seconds: 42 }),
+      "Sign-in from this address is blocked. Try again in 42 s."],
+    ["permanent ban", () => new ApiError("banned", 429, undefined, "err.signInBannedPermanent"),
+      "Sign-in from this address is blocked."],
+    ["unavailable sign-in", () => new ApiError("unavailable", 503, undefined, "err.signInUnavailable"),
+      "Sign-in is temporarily unavailable. Try again later."],
+  ] as const;
+
+  it.each(signInFailures)("shows a %s on the password form", async (_name, failure, expected) => {
+    vi.spyOn(api, "login").mockRejectedValue(failure());
+    await signIn();
+
+    expect(host.querySelector(".login-error")?.textContent).toBe(expected);
+  });
+
+  it.each(signInFailures)("shows a %s on the code form", async (_name, failure, expected) => {
+    vi.spyOn(api, "login").mockRejectedValue(challenge());
+    vi.spyOn(api, "loginCode").mockRejectedValue(failure());
+    await signIn();
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
+    await flush();
+
+    expect(host.querySelector(".login-error")?.textContent).toBe(expected);
+  });
 });
 
 describe("PasswordChangeRequired two-factor code", () => {

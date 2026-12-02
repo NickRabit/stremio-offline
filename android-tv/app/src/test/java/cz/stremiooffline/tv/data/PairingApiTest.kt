@@ -84,6 +84,56 @@ class PairingApiTest {
   }
 
   @Test
+  fun `source bans and the pairing throttle have different outcomes`() = runTest {
+    server.enqueue(
+      MockResponse().setResponseCode(429).setHeader("Retry-After", "17")
+        .setBody("""{"messageKey":"err.signInBanned","vars":{"seconds":9}}"""),
+    )
+    val timed = client().pollPairing("p".repeat(43)) as PairingPollOutcome.Failed
+    assertEquals(PairingFailure.SourceBanned, timed.error.failure)
+    assertEquals(17, timed.error.seconds)
+
+    server.enqueue(MockResponse().setResponseCode(429).setBody("""{"messageKey":"err.signInBannedPermanent"}"""))
+    val permanent = client().pollPairing("p".repeat(43)) as PairingPollOutcome.Failed
+    assertEquals(PairingFailure.SourceBannedPermanent, permanent.error.failure)
+
+    server.enqueue(MockResponse().setResponseCode(429).setBody("""{"messageKey":"err.tooManyRequests"}"""))
+    val busy = client().pollPairing("p".repeat(43)) as PairingPollOutcome.Failed
+    assertEquals(PairingFailure.Busy, busy.error.failure)
+  }
+
+  @Test
+  fun `login and code responses classify source bans and unavailable sign-in`() = runTest {
+    server.enqueue(
+      MockResponse().setResponseCode(429).setHeader("Retry-After", "21")
+        .setBody("""{"messageKey":"err.signInBanned","vars":{"seconds":15}}"""),
+    )
+    val loginTimed = loginError { client().login("owner", "secret") }
+    assertEquals(ApiFailure.SourceBanned, loginTimed.failure)
+    assertEquals(21, loginTimed.seconds)
+
+    server.enqueue(MockResponse().setResponseCode(429).setBody("""{"messageKey":"err.signInBannedPermanent"}"""))
+    val loginPermanent = loginError { client().login("owner", "secret") }
+    assertEquals(ApiFailure.SourceBannedPermanent, loginPermanent.failure)
+
+    server.enqueue(MockResponse().setResponseCode(503).setBody("""{"messageKey":"err.signInUnavailable"}"""))
+    val unavailable = loginError { client().login("owner", "secret") }
+    assertEquals(ApiFailure.SignInUnavailable, unavailable.failure)
+
+    server.enqueue(
+      MockResponse().setResponseCode(429).setHeader("Retry-After", "13")
+        .setBody("""{"messageKey":"err.signInBanned","vars":{"seconds":8}}"""),
+    )
+    val codeTimed = loginError { client().loginCode("challenge", "123456") }
+    assertEquals(ApiFailure.SourceBanned, codeTimed.failure)
+    assertEquals(13, codeTimed.seconds)
+
+    server.enqueue(MockResponse().setResponseCode(429).setBody("""{"messageKey":"err.signInBannedPermanent"}"""))
+    val codePermanent = loginError { client().loginCode("challenge", "123456") }
+    assertEquals(ApiFailure.SourceBannedPermanent, codePermanent.failure)
+  }
+
+  @Test
   fun `restricted and setup answers are actionable`() = runTest {
     server.enqueue(MockResponse().setResponseCode(403).setBody("""{"messageKey":"err.restricted"}"""))
     val restricted = client().startPairing("TV") as PairingStartOutcome.Failed
@@ -98,5 +148,12 @@ class PairingApiTest {
     if (!started) { server.start(); started = true }
     val address = ServerAddress.parse(server.url("/").toString())!!
     return ApiClient(address, CookieStore(address.origin, MemorySessionPersistence()))
+  }
+
+  private suspend fun loginError(block: suspend () -> Unit): ApiError = try {
+    block()
+    throw AssertionError("expected an API error")
+  } catch (error: ApiError) {
+    error
   }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.PairingFailure
 import cz.stremiooffline.tv.ui.components.BrandMark
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
@@ -78,7 +79,9 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
 
   val usernameFocus = remember { FocusRequester() }
   val codeFocus = remember { FocusRequester() }
-  val ready = state.check is ServerCheck.Found
+  // A sign-in checks the server again before it sends the password; that brief check must not make
+  // the buttons unfocusable, or focus falls back to the address field and OK starts editing it.
+  val ready = state.check is ServerCheck.Found || (state.busy && state.check is ServerCheck.Checking)
   // Where focus goes once the server answers; the fields below the address stay closed until then.
   val pendingFocus = remember { mutableStateOf<FocusRequester?>(null) }
 
@@ -105,6 +108,12 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
     if (pairingShown) pairingCancelFocus.requestFocus()
     else if (wasPairing.value) phoneFocus.requestFocus()
     wasPairing.value = pairingShown
+  }
+  // Retry disappears the moment a failed pairing starts again; focus stays in the panel on Cancel
+  // instead of falling back to the address field.
+  val pairingFailed = state.pairing is PairingState.Failed
+  LaunchedEffect(pairingFailed) {
+    if (!pairingFailed && pairingShown) runCatching { pairingCancelFocus.requestFocus() }
   }
   LaunchedEffect(state.challenge) {
     if (state.challenge != null && state.pairing is PairingState.Idle) runCatching { codeFocus.requestFocus() }
@@ -210,7 +219,9 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
         val error = state.error
         if (error != null) {
           Text(
-            if (error == ApiFailure.TooMany) stringResource(R.string.tv_err_too_many, (state.errorSeconds ?: 0).toString())
+            if (error == ApiFailure.TooMany || error == ApiFailure.SourceBanned) {
+              stringResource(error.messageRes(), (state.errorSeconds ?: 0).toString())
+            }
             else stringResource(error.messageRes()),
             color = Tokens.Red,
             fontSize = 10.sp,
@@ -330,11 +341,25 @@ private fun PairingPanel(
           maxLines = 1,
         )
         Text(stringResource(R.string.pair_expires, state.expiresIn.toString()), color = Tokens.Muted, fontSize = 9.5.sp)
+        state.banSeconds?.let {
+          Text(
+            stringResource(R.string.err_sign_in_banned, it.toString()),
+            color = Tokens.Red,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+          )
+        }
       }
       if (state.link.isNotBlank()) QrCode(state.link, Modifier.size(112.dp).testTag(TagPairQr))
     }
     is PairingState.Failed -> Text(
-      stringResource(state.error.failure.messageRes()),
+      if (state.error.failure == PairingFailure.SourceBanned && state.error.seconds != null) {
+        stringResource(state.error.failure.messageRes(), state.error.seconds.toString())
+      } else if (state.error.failure == PairingFailure.SourceBanned) {
+        stringResource(R.string.err_sign_in_banned_permanent)
+      } else {
+        stringResource(state.error.failure.messageRes())
+      },
       color = Tokens.Red,
       fontSize = 10.sp,
       lineHeight = 14.sp,

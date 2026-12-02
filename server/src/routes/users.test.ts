@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
+import { configureClientAddresses } from "../client-address.js";
 import { AirPlayAccess } from "../airplay-access.js";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
 import { DownloadQueue, type DownloadJob } from "../downloads.js";
@@ -240,7 +241,8 @@ const mount = async (options: {
   };
 
   const app = express();
-  app.set("trust proxy", true);
+  // Requests name their source through `x-forwarded-for`, as behind a trusted proxy.
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
   app.use(express.json());
   // The real order: the role gate first, so the accounts API is administrator-only here too.
   app.use("/api", roleMiddleware({

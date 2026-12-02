@@ -49,8 +49,13 @@ let hostElement: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
-  fetchMock = vi.fn((input: RequestInfo | URL) =>
-    Promise.resolve(json(String(input).includes("/api/stats/activity") ? { items: [], users: [], total: 0 } : String(input).includes("/api/stats/streams") ? [] : data)));
+  fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary" || url.pathname === "/api/security/sign-ins") {
+      return Promise.resolve(json({ available: false }));
+    }
+    return Promise.resolve(json(url.pathname.includes("/api/stats/activity") ? { items: [], users: [], total: 0 } : url.pathname.endsWith("/api/stats/streams") ? [] : data));
+  });
   vi.stubGlobal("fetch", fetchMock);
   hostElement = document.createElement("div");
   document.body.appendChild(hostElement);
@@ -218,6 +223,8 @@ it("labels a day bar with the server's day, whatever the viewer's time zone", as
 const lead = () => hostElement.querySelector(".stats-head p")!;
 const periodButton = (label: string) =>
   [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-periods button")].find((button) => button.textContent === label)!;
+const sectionButton = (label: string) =>
+  [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-sections button")].find((button) => button.textContent === label)!;
 const statsRequests = () => fetchMock.mock.calls.filter(([input]) => {
   const url = String(input);
   return url.includes("/api/stats") && !url.includes("/api/stats/activity") && !url.includes("/api/stats/streams");
@@ -326,4 +333,53 @@ it("shows the new period once its summary arrives", async () => {
   expect(lead().textContent).toContain(new Date(week.since!).toLocaleDateString(localeTag()));
   expect(hostElement.textContent).toContain("7.0 GB");
   expect(hostElement.textContent).not.toContain("30.0 GB");
+});
+
+it("keeps sign-in security off the default section and bounds its period after switching", async () => {
+  await render();
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/security/"))).toBe(false);
+  expect(periodButton("year")).toBeTruthy();
+
+  await act(async () => {
+    periodButton("year").click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    sectionButton("Sign-in security").click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const security = fetchMock.mock.calls
+    .map(([input]) => new URL(String(input), "http://localhost"))
+    .filter((url) => url.pathname.startsWith("/api/security/sign-ins"));
+  expect(security.length).toBeGreaterThan(0);
+  expect(security.every((url) => url.searchParams.get("hours") === "2160")).toBe(true);
+  expect([...hostElement.querySelectorAll(".stats-periods button")].some((button) => button.textContent === "year")).toBe(false);
+  expect(hostElement.querySelector(".stats-live")).toBeNull();
+  expect(hostElement.querySelector(".stats-signins")).toBeTruthy();
+});
+
+it("keeps the security period when the background traffic request fails", async () => {
+  const onError = vi.fn();
+  await act(async () => { root.render(<StatsPanel onError={onError}/>); });
+  await act(async () => { periodButton("year").click(); });
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/stats") return Promise.resolve(json({ error: "fail" }, 500));
+    if (url.pathname.startsWith("/api/security/")) return Promise.resolve(json({ available: false }));
+    return reply(input, data);
+  });
+  await act(async () => { sectionButton("Sign-in security").click(); });
+  const periods = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"))
+    .filter((url) => url.pathname.startsWith("/api/security/sign-ins")).map((url) => url.searchParams.get("hours"));
+  expect(new Set(periods)).toEqual(new Set(["2160"]));
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("offers no sign-in security section on a restricted instance", async () => {
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} restricted/>); });
+  expect(hostElement.querySelector(".stats-sections")).toBeNull();
+  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/security/"))).toBe(false);
 });

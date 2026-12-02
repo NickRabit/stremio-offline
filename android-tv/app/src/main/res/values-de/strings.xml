@@ -551,6 +551,9 @@
   <string name="err_profile_unavailable">Dieses Profil ist nicht verfügbar.</string>
   <string name="err_bad_credentials">Falscher Benutzername oder Passwort.</string>
   <string name="err_too_many_attempts">Zu viele gescheiterte Versuche. Versuchen Sie es in %1$s Sekunden erneut.</string>
+  <string name="err_sign_in_banned">Die Anmeldung von dieser Adresse ist gesperrt. Versuchen Sie es in %1$s Sekunden erneut.</string>
+  <string name="err_sign_in_banned_permanent">Die Anmeldung von dieser Adresse ist gesperrt.</string>
+  <string name="err_sign_in_unavailable">Die Anmeldung ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.</string>
   <string name="avatar_title">Profilbild</string>
   <string name="avatar_change">Bild ändern</string>
   <string name="avatar_pick">Bild auswählen</string>

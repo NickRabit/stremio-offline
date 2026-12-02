@@ -326,6 +326,16 @@ it("account recovery trims the account name and shows every outcome", async () =
   await click(button("Recover the account"));
   expect(host.textContent).toContain("The account could not be recovered");
 
+  bridge.recoverAccount.mockResolvedValueOnce({ outcome: "restart-required", username: "missing" });
+  await click(button("Recover the account"));
+  expect(host.textContent).toContain("Restart the app to finish the recovery");
+  // The key is spent: it is cleared so it is not tried again.
+  expect(recoveryKey!.value).toBe("");
+  expect(password!.value).toBe("");
+  await type(recoveryKey!, "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789");
+  await type(password!, "new-password");
+  await type(repeat!, "new-password");
+
   bridge.recoverAccount.mockResolvedValueOnce({ outcome: "invalid-key" });
   await click(button("Recover the account"));
   expect(host.textContent).toContain("That recovery key does not match this account");

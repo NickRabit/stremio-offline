@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import express from "express";
+import { configureClientAddresses, DEFAULT_CLIENT_ADDRESS_CONFIG } from "./client-address.js";
 import { apiRequestLimiter, authRequestLimiter, BoundedMemoryStore, isMediaTransferRequest, pageRequestLimiter } from "./request-limits.js";
 
 const servers: Array<ReturnType<express.Express["listen"]>> = [];
@@ -94,4 +95,35 @@ test("auth and page requests have independent IP-based quotas", async () => {
   assert.equal((await fetch(`${base}/api/auth/login`, { method: "POST" })).status, 429);
   assert.equal((await fetch(`${base}/page`)).status, 200);
   assert.equal((await fetch(`${base}/page`)).status, 429);
+});
+
+test("a trusted proxy gives different clients independent auth request budgets", async (t) => {
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  t.after(() => configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG));
+  const auth = authRequestLimiter({ limit: 1, userId: () => undefined });
+  const app = express();
+  app.post("/login", auth, (_req, res) => res.json({ ok: true }));
+  const server = app.listen(0, "127.0.0.1");
+  servers.push(server);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  assert.equal((await fetch(`${base}/login`, { method: "POST", headers: { "x-forwarded-for": "203.0.113.1" } })).status, 200);
+  assert.equal((await fetch(`${base}/login`, { method: "POST", headers: { "x-forwarded-for": "203.0.113.1" } })).status, 429);
+  assert.equal((await fetch(`${base}/login`, { method: "POST", headers: { "x-forwarded-for": "203.0.113.2" } })).status, 200);
+});
+
+test("forwarding headers do not split the auth request budget without a trusted proxy", async (t) => {
+  configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG);
+  t.after(() => configureClientAddresses(DEFAULT_CLIENT_ADDRESS_CONFIG));
+  const auth = authRequestLimiter({ limit: 1, userId: () => undefined });
+  const app = express();
+  app.post("/login", auth, (_req, res) => res.json({ ok: true }));
+  const server = app.listen(0, "127.0.0.1");
+  servers.push(server);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  assert.equal((await fetch(`${base}/login`, { method: "POST", headers: { "x-forwarded-for": "203.0.113.1" } })).status, 200);
+  assert.equal((await fetch(`${base}/login`, { method: "POST", headers: { "x-forwarded-for": "203.0.113.2" } })).status, 429);
 });

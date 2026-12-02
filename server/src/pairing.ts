@@ -43,7 +43,17 @@ export interface PairingStart {
 
 export type PairingPoll =
   | { status: "pending" }
-  | { status: "approved"; username: string; role: UserRecord["role"]; language: string; token: string; expiresAt: number; maxAgeSeconds: number };
+  | {
+    status: "approved";
+    userId: string;
+    username: string;
+    role: UserRecord["role"];
+    language: string;
+    token: string;
+    expiresAt: number;
+    maxAgeSeconds: number;
+    firstDelivery: boolean;
+  };
 
 export interface PairingInspection {
   code: string;
@@ -210,12 +220,14 @@ export class PairingRegistry {
       record.state = "delivered";
       return {
         status: "approved",
+        userId: current.id,
         username: current.username,
         role: current.role,
         language: languageOf(current.id),
         token,
         expiresAt,
         maxAgeSeconds: record.issued.maxAgeSeconds,
+        firstDelivery: true,
       };
     }
 
@@ -235,13 +247,27 @@ export class PairingRegistry {
     }
     return {
       status: "approved",
+      userId: current.id,
       username: current.username,
       role: current.role,
       language: languageOf(current.id),
       token: issued.token,
       expiresAt: issued.expiresAt,
       maxAgeSeconds: issued.maxAgeSeconds,
+      firstDelivery: false,
     };
+  }
+
+  approvedUser(pollToken: unknown): string | undefined {
+    if (typeof pollToken !== "string" || !POLL_TOKEN.test(pollToken)) return undefined;
+    const record = this.byPoll.get(digest(pollToken));
+    if (
+      !record
+      || !sameDigest(record.pollDigest, digest(pollToken))
+      || this.now() >= record.expiresAt
+      || (record.state !== "approved" && record.state !== "delivered")
+    ) return undefined;
+    return record.approval?.userId;
   }
 
   /** Ends a request its own browser gave up on. The record stops answering at once but is kept

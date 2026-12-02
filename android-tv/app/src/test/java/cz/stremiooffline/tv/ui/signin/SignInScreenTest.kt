@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.runtime.getValue
@@ -20,6 +21,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.junit.Rule
 import org.junit.Test
+import cz.stremiooffline.tv.data.PairingErrorInfo
+import cz.stremiooffline.tv.data.PairingFailure
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -51,7 +54,9 @@ class SignInScreenTest {
 
     override fun checkServer() {}
 
-    override fun signIn() {}
+    var onSignIn: () -> Unit = {}
+
+    override fun signIn() = onSignIn()
 
     val submittedCodes = mutableListOf<String>()
 
@@ -67,9 +72,11 @@ class SignInScreenTest {
       state = state.copy(challenge = null, code = "", error = null)
     }
 
-    override fun startPairing() {
+    var onStartPairing: () -> Unit = {
       state = state.copy(pairing = PairingState.Waiting("ABCDEF23", 300, 5, "http://nas:8090/?pair=ABCDEF23"))
     }
+
+    override fun startPairing() = onStartPairing()
 
     override fun cancelPairing() {
       state = state.copy(pairing = PairingState.Idle)
@@ -131,6 +138,36 @@ class SignInScreenTest {
 
     compose.onNodeWithTag(TagAddress).performKeyInput { pressKey(Key.DirectionDown) }
     compose.onNodeWithTag(TagUsername).assertIsFocused()
+  }
+
+  @Test
+  fun `a refused sign-in leaves focus on sign in while the server is checked again`() {
+    val actions = FakeActions(Ready.copy(username = "admin", password = "secret"))
+    // The view model checks the server again before it signs in, so the check is briefly not Found.
+    actions.onSignIn = { actions.state = actions.state.copy(busy = true, check = ServerCheck.Checking) }
+    mount(actions)
+    for (tag in listOf(TagAddress, TagUsername, TagPassword)) {
+      compose.onNodeWithTag(tag).performKeyInput { pressKey(Key.DirectionDown) }
+    }
+    compose.onNodeWithTag(TagSignIn).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.runOnIdle {
+      actions.state = actions.state.copy(busy = false, check = ServerCheck.Found("0.7.61"), error = ApiFailure.SourceBannedPermanent)
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSignIn).assertIsFocused()
+  }
+
+  @Test
+  fun `retrying a failed pairing keeps focus inside the pairing panel`() {
+    val actions = FakeActions(Ready.copy(pairing = PairingState.Failed(PairingErrorInfo(PairingFailure.SourceBanned, seconds = 600))))
+    actions.onStartPairing = { actions.state = actions.state.copy(busy = true, pairing = PairingState.Starting) }
+    mount(actions)
+    compose.onNodeWithTag(TagPairCancel).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.onNodeWithTag(TagPairRetry).assertIsFocused()
+    compose.onNodeWithTag(TagPairRetry).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagPairCancel).assertIsFocused()
   }
 
   @Test
@@ -198,6 +235,24 @@ class SignInScreenTest {
     compose.onNodeWithTag(TagPassword).assertExists()
     compose.onNodeWithTag(TagCode).assertDoesNotExist()
     compose.onNodeWithTag(TagAddress).assertIsFocused()
+  }
+
+  @Test
+  fun `a source ban shows its wait on the password form`() {
+    mount(FakeActions(Ready.copy(error = ApiFailure.SourceBanned, errorSeconds = 23)))
+    compose.waitForIdle()
+
+    compose.onNodeWithText("Sign-in from this address is blocked. Try again in 23 s.").assertExists()
+  }
+
+  @Test
+  fun `a waiting pairing view shows a short source ban`() {
+    mount(FakeActions(Ready.copy(
+      pairing = PairingState.Waiting("ABCDEF23", 300, 5, "http://nas:8090/?pair=ABCDEF23", banSeconds = 12),
+    )))
+    compose.waitForIdle()
+
+    compose.onNodeWithText("Sign-in from this address is blocked. Try again in 12 s.").assertExists()
   }
 
   @Test
