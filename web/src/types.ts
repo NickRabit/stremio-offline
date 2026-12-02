@@ -493,7 +493,7 @@ export interface DeviceTransfer {
 export type DownloadSnapshot = ServerDownloadSnapshot;
 
 export type PlaybackMode = "direct" | "remux" | "transcode";
-export type TileSize = "compact" | "small" | "medium" | "large";
+export type TileSize = "compact" | "small" | "medium" | "large" | "xlarge";
 export type TileShape = "poster" | "wide";
 export type StartView = "catalog" | "home" | "library";
 export type LibraryShelf = "resume" | "episodes" | "favorites";

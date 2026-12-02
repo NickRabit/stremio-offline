@@ -68,7 +68,7 @@ export type StoredProgress = { position: number; duration: number; title: string
 export type WatchedMarker = { name: string; poster?: string; addonKey?: string; season: number; episode: number; updatedAt: string };
 
 
-export type TileSize = "compact" | "small" | "medium" | "large";
+export type TileSize = "compact" | "small" | "medium" | "large" | "xlarge";
 export type TileShape = "poster" | "wide";
 export type CatalogOpen = "panel" | "detail";
 export type StartView = "catalog" | "home" | "library";
@@ -364,7 +364,7 @@ export class Store {
     const prefs = { ...defaultPrefs(), ...stored };
     if (stored?.tileSize === undefined) {
       const previous = (stored as Record<string, unknown> | undefined)?.libraryTileSize ?? (stored as Record<string, unknown> | undefined)?.catalogTileSize;
-      if (previous === "compact" || previous === "small" || previous === "medium" || previous === "large") prefs.tileSize = previous;
+      if (previous === "compact" || previous === "small" || previous === "medium" || previous === "large" || previous === "xlarge") prefs.tileSize = previous;
     }
     delete (prefs as Record<string, unknown>).catalogTileSize;
     delete (prefs as Record<string, unknown>).libraryTileSize;

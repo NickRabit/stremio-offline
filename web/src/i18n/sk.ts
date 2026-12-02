@@ -1447,6 +1447,7 @@ export const sk: Catalog = {
   "settings.tile.small": "Malý",
   "settings.tile.medium": "Stredná (predvolené)",
   "settings.tile.large": "Veľký",
+  "settings.tile.xlarge": "Extra veľký",
   "settings.streamSort": "Predvolené poradie zdroja",
   "settings.defaultRules": "Predvolené pravidlá",
   "settings.defaultRulesHint": "Podľa nich sa radí „Odporúčané“ a Prehrať vyberie prvý zdroj, ktorý ich spĺňa.",

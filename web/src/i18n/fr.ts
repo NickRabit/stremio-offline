@@ -1445,6 +1445,7 @@ export const fr: Catalog = {
   "settings.tile.small": "Petit",
   "settings.tile.medium": "Moyen (par défaut)",
   "settings.tile.large": "Grand",
+  "settings.tile.xlarge": "Très grand",
   "settings.streamSort": "Ordre source par défaut",
   "settings.defaultRules": "Règles par défaut",
   "settings.defaultRulesHint": "« Recommandé » trie les sources selon ces règles, et Lire choisit la première qui les respecte.",

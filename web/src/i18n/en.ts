@@ -1524,6 +1524,7 @@ export const en = {
   "settings.tile.small": "Small",
   "settings.tile.medium": "Medium (default)",
   "settings.tile.large": "Large",
+  "settings.tile.xlarge": "Extra large",
   "settings.streamSort": "Default source order",
   "settings.defaultRules": "Default rules",
   "settings.defaultRulesHint": "“Recommended” sorts sources by these rules, and Play picks the first one that meets them.",

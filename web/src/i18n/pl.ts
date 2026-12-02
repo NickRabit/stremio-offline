@@ -1447,6 +1447,7 @@ export const pl: Catalog = {
   "settings.tile.small": "Mały",
   "settings.tile.medium": "Średni (domyślny)",
   "settings.tile.large": "Duży",
+  "settings.tile.xlarge": "Bardzo duży",
   "settings.streamSort": "Domyślna kolejność źródeł",
   "settings.defaultRules": "Domyślne reguły",
   "settings.defaultRulesHint": "„Zalecane” sortuje źródła według tych reguł, a Odtwórz wybiera pierwsze, które je spełnia.",

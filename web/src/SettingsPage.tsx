@@ -325,7 +325,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     .sort((a, b) => a.name.localeCompare(b.name, localeTag()))
     .map((item) => <option key={item.code} value={item.code}>{item.name}</option>);
   const tileShapes = [{ value: "poster", key: "settings.shape.poster" }, { value: "wide", key: "settings.shape.wide" }] as const;
-  const tileSizes = [{ value: "compact", key: "settings.tile.compact" }, { value: "small", key: "settings.tile.small" }, { value: "medium", key: "settings.tile.medium" }, { value: "large", key: "settings.tile.large" }] as const;
+  const tileSizes = [{ value: "compact", key: "settings.tile.compact" }, { value: "small", key: "settings.tile.small" }, { value: "medium", key: "settings.tile.medium" }, { value: "large", key: "settings.tile.large" }, { value: "xlarge", key: "settings.tile.xlarge" }] as const;
   const importInput = useRef<HTMLInputElement>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   // The server stores a download or follow default only from rules this account may download with.

@@ -1445,6 +1445,7 @@ export const de: Catalog = {
   "settings.tile.small": "Klein",
   "settings.tile.medium": "Mittel (Standard)",
   "settings.tile.large": "Groß",
+  "settings.tile.xlarge": "Sehr groß",
   "settings.streamSort": "Standard-Quellreihenfolge",
   "settings.defaultRules": "Standardregeln",
   "settings.defaultRulesHint": "„Empfohlen“ sortiert Quellen nach diesen Regeln, und Abspielen wählt die erste passende.",

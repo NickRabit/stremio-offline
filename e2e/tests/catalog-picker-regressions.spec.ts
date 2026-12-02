@@ -103,7 +103,12 @@ test("All browses both typed resources, retries failed pages and is where a relo
   await expect(tile(page, "series 2")).toBeVisible();
   expect(calls.filter((call) => call === "movie-feed:2")).toHaveLength(1);
   expect(calls.filter((call) => call === "series-feed:1")).toHaveLength(2);
-  await more.click();
+  // Scrolling the button into view already asks for the next page, so a click can find it gone;
+  // the end of the list is reached the way a person reaches it, by scrolling to the bottom.
+  await page.locator(".poster-grid").evaluate((grid) => {
+    grid.scrollTop = grid.scrollHeight;
+    grid.dispatchEvent(new Event("scroll"));
+  });
   await expect(more).toHaveCount(0);
 
   await types.getByRole("button", { name: "Seriály", exact: true }).click();
