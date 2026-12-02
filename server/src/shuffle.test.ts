@@ -83,7 +83,7 @@ test("previous never rewinds the highest cursor used by next", async () => {
   assert.ok(started);
   const titles = [started.item.title];
   for (const action of ["next", "next", "previous", "next", "next", "next", "next"] as const) {
-    const answer = action === "next"
+    const answer: Awaited<ReturnType<ShuffleSessions["next"]>> | Awaited<ReturnType<ShuffleSessions["previous"]>> = action === "next"
       ? await sessions.next(owner, started.id, chooseAvailable(available))
       : await sessions.previous(owner, started.id, chooseAvailable(available));
     assert.ok(answer?.item);
