@@ -256,7 +256,15 @@ test("ten failures create one burst per source and hour without banning", async 
   ))?.count, 1);
   assert.equal((await eventRows(value, "security.signInBurst")).length, 2);
 
+  // Within the hour another run of ten (counters cleared, as an unban does) raises no second burst.
+  await value.database.run("DELETE FROM sign_in_source_failures WHERE source = ?", ["203.0.113.30"]);
+  await failTimes(value, "203.0.113.30", 10);
+  assert.equal((await value.database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM sign_in_bursts",
+  ))?.count, 1);
+
   value.now.value += HOUR;
+  await value.database.run("DELETE FROM sign_in_source_failures WHERE source = ?", ["203.0.113.30"]);
   await failTimes(value, "203.0.113.30", 10);
   assert.equal((await value.database.get<{ count: number }>(
     "SELECT COUNT(*) AS count FROM sign_in_bursts",
@@ -339,6 +347,8 @@ test("new administrator addresses alert after the first success and respect pref
 
   assert.ok(await record("203.0.113.51", ADMIN));
   assert.equal((await eventRows(value, "security.newAdminAddress")).length, 2);
+  // A plain account with a seen address signs in from a second one: still no administrator alert.
+  assert.ok(await record("203.0.113.60", USER));
   assert.ok(await record("203.0.113.52", USER));
   assert.equal((await eventRows(value, "security.newAdminAddress")).length, 2);
 
@@ -378,4 +388,20 @@ test("a committed burst stands when notifications are unavailable", async (t) =>
     "SELECT COUNT(*) AS count FROM sign_in_bursts",
   ))?.count, 1);
   assert.deepEqual(await eventRows(value), []);
+});
+
+test("the new-address alert follows history's own clock and seeds silently after the baseline", async (t) => {
+  const value = await fixture(t, {
+    users: [user(ADMIN, "admin"), user(ADMIN_TWO, "admin")],
+    destinations: [ADMIN, ADMIN_TWO],
+  });
+  const record = (source: string) => value.guard.run((gate) =>
+    gate.record({ outcome: "success", address: address(source), userId: ADMIN }));
+  assert.ok(await record("203.0.113.70"));
+  // Every observation aged out: the next success seeds the baseline again, as history marks it.
+  value.now.value += 31 * 24 * HOUR;
+  const id = await record("203.0.113.71");
+  const row = await value.database.get<{ new_address: number }>("SELECT new_address FROM sign_in_attempts WHERE id = ?", [id!]);
+  assert.equal(row?.new_address, 0);
+  assert.deepEqual(await eventRows(value, "security.newAdminAddress"), []);
 });

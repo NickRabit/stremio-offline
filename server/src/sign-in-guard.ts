@@ -54,7 +54,8 @@ export function signInGuard(
     if (!address) return [];
     const user = ctx.store.users().find((candidate) => candidate.id === record.userId);
     if (user?.role !== "admin") return [];
-    const since = Date.now() - SEEN_RETENTION_MS;
+    // The same instant history measures `new_address` from, so the alert and the row agree.
+    const since = prepared.at - SEEN_RETENTION_MS;
     if (!await view.isNewAddress(record.userId, address, since)) return [];
     return ctx.security?.stageSignIn("security.newAdminAddress", prepared.id) ?? [];
   };

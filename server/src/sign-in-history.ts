@@ -42,6 +42,8 @@ export interface SignInRecordInput {
 export interface PreparedAttempt {
   readonly id?: string;
   readonly statements: Statement[];
+  /** The attempt's own time, the one every baseline in its statements is measured from. */
+  readonly at: number;
 }
 
 export interface SignInItem {
@@ -188,10 +190,10 @@ export class SignInHistory {
     // never stored one by one: a client hammering a throttle must not write a row per
     // request or push real failures out of the bounded history.
     if (!input.address.resolved) {
-      return { statements: [count("unresolved")] };
+      return { statements: [count("unresolved")], at };
     }
     if (REFUSAL_OUTCOMES.has(input.outcome)) {
-      return { statements: [count(input.outcome)] };
+      return { statements: [count(input.outcome)], at };
     }
 
     const id = options.id ?? this.newId();
@@ -230,7 +232,7 @@ export class SignInHistory {
         );
       }
     }
-    return { id, statements };
+    return { id, statements, at };
   }
 
   commitWith(_prepared: PreparedAttempt): void {
