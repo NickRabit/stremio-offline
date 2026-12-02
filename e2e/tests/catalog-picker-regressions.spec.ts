@@ -111,6 +111,11 @@ test("All browses both typed resources, retries failed pages and is where a relo
   });
   await expect(more).toHaveCount(0);
 
+  await page.locator(".poster-grid").evaluate((grid) => {
+    grid.scrollTop = 0;
+    grid.dispatchEvent(new Event("scroll"));
+  });
+  await expect(types.getByRole("button", { name: "Seriály", exact: true })).toBeVisible();
   await types.getByRole("button", { name: "Seriály", exact: true }).click();
   await expect(tile(page, "movie 2")).toHaveCount(0);
   await page.reload();
