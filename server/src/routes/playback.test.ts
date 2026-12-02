@@ -1445,7 +1445,7 @@ test("a media-server hand-over longer than the range promised stops at the promi
       socket.write(`GET /api/media/${resourceId} HTTP/1.1\r\nHost: ${url.host}\r\nx-user: ada\r\nrange: bytes=0-191\r\nconnection: close\r\n\r\n`);
     });
     const parts: Buffer[] = [];
-    socket.on("data", (chunk) => parts.push(chunk));
+    socket.on("data", (chunk) => parts.push(Buffer.from(chunk)));
     socket.on("end", () => resolve(Buffer.concat(parts)));
     socket.on("error", reject);
   });
