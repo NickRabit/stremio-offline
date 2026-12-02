@@ -5,11 +5,15 @@ const SECURITY_ADMINS = `security.admins`;
 const SECURITY_TWO_FACTOR_WEAKENED = `security.twoFactorWeakened`;
 const SECURITY_ADMIN_SIGN_IN = `security.adminSignIn`;
 const SECURITY_PASSWORD_ENV_RESET = `security.passwordEnvReset`;
+const SECURITY_SIGN_IN_BAN = `security.signInBan`;
+const SECURITY_SIGN_IN_BURST = `security.signInBurst`;
+const SECURITY_NEW_ADMIN_ADDRESS = `security.newAdminAddress`;
 
 export const NOTIFICATION_KINDS = [
   "episode.released", "episode.downloaded", DOWNLOAD_COMPLETED, DOWNLOAD_FAILED,
   "follow.attention", "queue.finished", "queue.halted", "queue.resumed",
   SECURITY_ADMINS, SECURITY_TWO_FACTOR_WEAKENED, SECURITY_ADMIN_SIGN_IN, SECURITY_PASSWORD_ENV_RESET,
+  SECURITY_SIGN_IN_BAN, SECURITY_SIGN_IN_BURST, SECURITY_NEW_ADMIN_ADDRESS,
 ] as const;
 export type NotificationKind = typeof NOTIFICATION_KINDS[number];
 
@@ -21,7 +25,8 @@ export const ALWAYS_ON_KINDS: ReadonlySet<NotificationKind> = new Set([
 ]);
 /** Kinds only an administrator may receive or switch on. */
 export const ADMIN_KINDS: ReadonlySet<NotificationKind> = new Set([
-  "queue.halted", "queue.resumed", ...ALWAYS_ON_KINDS,
+  "queue.halted", "queue.resumed", SECURITY_SIGN_IN_BAN, SECURITY_SIGN_IN_BURST, SECURITY_NEW_ADMIN_ADDRESS,
+  ...ALWAYS_ON_KINDS,
 ]);
 /** Kinds that bypass the folding delay and quiet hours. */
 export const URGENT_KINDS: ReadonlySet<NotificationKind> = new Set([
@@ -67,7 +72,14 @@ export function recipientsFor(
   prefsOf: (userId: string, admin: boolean) => NotificationPrefs,
 ): string[] {
   const source = sourceOwner ? users.find((user) => user.id === sourceOwner) : undefined;
-  if (kind === "queue.halted" || kind === "queue.resumed" || ALWAYS_ON_KINDS.has(kind)) {
+  if (
+    kind === "queue.halted"
+    || kind === "queue.resumed"
+    || kind === SECURITY_SIGN_IN_BAN
+    || kind === SECURITY_SIGN_IN_BURST
+    || kind === SECURITY_NEW_ADMIN_ADDRESS
+    || ALWAYS_ON_KINDS.has(kind)
+  ) {
     return users.filter((user) => user.role === "admin" && eligible(user)).map((user) => user.id);
   }
 

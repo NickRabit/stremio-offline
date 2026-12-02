@@ -620,7 +620,8 @@ export interface SettingsBackup {
   addons: Array<{ manifestUrl: string; role: Addon["role"]; enabled: boolean; globalSearch: boolean; showOnHome?: boolean; homeCatalogs?: string[]; addedAt: string; downloadSettings: AddonDownloadSettings }>;
 }
 export type NotificationKind = "episode.released" | "episode.downloaded" | "download.completed" | "download.failed" | "follow.attention" | "queue.finished" | "queue.halted" | "queue.resumed"
-  | "security.admins" | "security.twoFactorWeakened" | "security.adminSignIn" | "security.passwordEnvReset";
+  | "security.admins" | "security.twoFactorWeakened" | "security.adminSignIn" | "security.passwordEnvReset"
+  | "security.signInBan" | "security.signInBurst" | "security.newAdminAddress";
 export interface NotificationPrefs { events: Record<NotificationKind, boolean>; allAccounts: boolean; quiet: { from: string; to: string } | null }
 export interface NotificationDestination { id: string; kind: string; detail: "titles" | "plain"; disabledReason: string | null; createdAt: string; topic: string | null; subscribeUrl?: string }
 export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean }; admin: boolean }

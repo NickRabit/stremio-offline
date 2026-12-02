@@ -41,12 +41,18 @@ test("defaults distinguish administrators and ordinary accounts", () => {
   assert.equal(admin.events["security.twoFactorWeakened"], true);
   assert.equal(admin.events["security.adminSignIn"], true);
   assert.equal(admin.events["security.passwordEnvReset"], true);
+  assert.equal(admin.events["security.signInBan"], true);
+  assert.equal(admin.events["security.signInBurst"], true);
+  assert.equal(admin.events["security.newAdminAddress"], true);
   assert.equal(user.events["queue.halted"], false);
   assert.equal(user.events["queue.resumed"], false);
   assert.equal(user.events["security.admins"], false);
   assert.equal(user.events["security.twoFactorWeakened"], false);
   assert.equal(user.events["security.adminSignIn"], false);
   assert.equal(user.events["security.passwordEnvReset"], false);
+  assert.equal(user.events["security.signInBan"], false);
+  assert.equal(user.events["security.signInBurst"], false);
+  assert.equal(user.events["security.newAdminAddress"], false);
   assert.equal(admin.allAccounts, false);
   assert.equal(admin.quiet, null);
 });
@@ -107,6 +113,9 @@ test("security changes reach every eligible administrator", () => {
     "security.twoFactorWeakened",
     "security.adminSignIn",
     "security.passwordEnvReset",
+    "security.signInBan",
+    "security.signInBurst",
+    "security.newAdminAddress",
   ] as const) {
     assert.deepEqual(recipients(kind, "source"), ["admin", "admin-two"], kind);
   }

@@ -1,8 +1,17 @@
-import type { ClientAddress } from "./client-address.js";
+import { canonicalAddress, type ClientAddress } from "./client-address.js";
+import type { SignInAlertKind } from "./notifications/security-events.js";
 import type { RouteContext } from "./routes/context.js";
-import type { SignInRecordInput } from "./sign-in-history.js";
-import { SignInPolicyError, type BanVerdict, type LockKey, type PolicyView } from "./sign-in-policy.js";
+import type { PreparedAttempt, SignInRecordInput } from "./sign-in-history.js";
+import {
+  SignInPolicyError,
+  type BanVerdict,
+  type Crossing,
+  type LockKey,
+  type PolicyView,
+} from "./sign-in-policy.js";
 import { StorageError, type Statement } from "./storage/app-database.js";
+
+const SEEN_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export interface SignInGate {
   sourceBan(address: ClientAddress): Promise<BanVerdict>;
@@ -20,10 +29,35 @@ export interface SignInGuard {
 }
 
 export function signInGuard(
-  ctx: Pick<RouteContext, "signInPolicy" | "signInHistory">,
+  ctx: Pick<RouteContext, "signInPolicy" | "signInHistory" | "store" | "security">,
 ): SignInGuard {
   const history = ctx.signInHistory;
   const policy = ctx.signInPolicy;
+  const signInAlerts = (crossings: readonly Crossing[]): Statement[] =>
+    crossings.flatMap((crossing): Statement[] => {
+      const kind: SignInAlertKind | undefined = crossing.kind === "ban"
+        ? "security.signInBan"
+        : crossing.kind === "burst"
+          ? "security.signInBurst"
+          : undefined;
+      if (!kind) return [];
+      const eventId = crossing.kind === "ban" ? crossing.banId : crossing.kind === "burst" ? crossing.eventId : "";
+      return ctx.security?.stageSignIn(kind, eventId) ?? [];
+    });
+  const newAddressAlerts = async (
+    view: PolicyView,
+    record: SignInRecordInput,
+    prepared: PreparedAttempt,
+  ): Promise<Statement[]> => {
+    if (record.outcome !== "success" || !record.address.resolved || !record.userId || !prepared.id) return [];
+    const address = canonicalAddress(record.address.address);
+    if (!address) return [];
+    const user = ctx.store.users().find((candidate) => candidate.id === record.userId);
+    if (user?.role !== "admin") return [];
+    const since = Date.now() - SEEN_RETENTION_MS;
+    if (!await view.isNewAddress(record.userId, address, since)) return [];
+    return ctx.security?.stageSignIn("security.newAdminAddress", prepared.id) ?? [];
+  };
   const refusal = async (record: SignInRecordInput): Promise<void> => {
     await history?.record(record);
   };
@@ -60,22 +94,28 @@ export function signInGuard(
     failure: async (record, key) => {
       const prepared = history.prepare(record);
       await policyCall(() =>
-        view.recordFailure({ address: record.address, key }, () => prepared.statements));
+        view.recordFailure({ address: record.address, key }, (crossings) => [
+          ...prepared.statements,
+          ...signInAlerts(crossings),
+        ]));
       history.commitWith(prepared);
       return prepared.id;
     },
     record: async (record) => {
       const prepared = history.prepare(record);
-      await policyCall(() => view.commit(prepared.statements));
+      const alerts = await policyCall(() => newAddressAlerts(view, record, prepared));
+      await policyCall(() => view.commit([...prepared.statements, ...alerts]));
       history.commitWith(prepared);
       return prepared.id;
     },
     issuanceExists: (id) => policyCall(() => view.issuanceExists(id)),
     issue: async (record, issuance, extra = []) => {
       const prepared = history.prepare(record, issuance);
+      const alerts = await policyCall(() => newAddressAlerts(view, record, prepared));
       await policyCall(() => view.commit([
         ...prepared.statements,
         ...extra,
+        ...alerts,
         {
           sql: "INSERT INTO sign_in_issuances (id, completed_at) VALUES (?, ?)",
           params: [issuance.id, issuance.at],

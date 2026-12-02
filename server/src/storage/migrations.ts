@@ -131,6 +131,8 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE sign_in_lock_failures (id INTEGER PRIMARY KEY, lock_key TEXT NOT NULL, lock_source TEXT, at INTEGER NOT NULL) STRICT",
       "CREATE INDEX sign_in_lock_failures_key_at ON sign_in_lock_failures(lock_key, at)",
       "CREATE INDEX sign_in_lock_failures_at ON sign_in_lock_failures(at)",
+      "CREATE TABLE sign_in_bursts (id TEXT PRIMARY KEY, source TEXT NOT NULL, at INTEGER NOT NULL) STRICT",
+      "CREATE INDEX sign_in_bursts_source_at ON sign_in_bursts(source, at)",
       "CREATE TABLE sign_in_locks (lock_key TEXT PRIMARY KEY, started_at INTEGER NOT NULL, until INTEGER NOT NULL) STRICT, WITHOUT ROWID",
       "CREATE TABLE sign_in_bans (id TEXT PRIMARY KEY, kind TEXT NOT NULL, family INTEGER NOT NULL, network TEXT NOT NULL, prefix INTEGER NOT NULL, started_at INTEGER NOT NULL, expires_at INTEGER, actor TEXT, reason TEXT, removed_at INTEGER, removed_by TEXT) STRICT",
       "CREATE INDEX sign_in_bans_host ON sign_in_bans(kind, network, started_at)",

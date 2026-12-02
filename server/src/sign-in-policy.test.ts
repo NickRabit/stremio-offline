@@ -86,7 +86,13 @@ const ruleRejects = (policy: SignInPolicy, run: () => Promise<unknown>, messageK
 
 test("source bans count a rolling hour, expire, and escalate within thirty days", async (t) => {
   const { database, policy, now } = await fixture(t);
-  for (let index = 0; index < 19; index += 1) assert.deepEqual(await fail(policy, "203.0.113.5"), []);
+  let burst: Crossing | undefined;
+  for (let index = 0; index < 19; index += 1) {
+    const crossings = await fail(policy, "203.0.113.5");
+    if (index === 9) [burst] = crossings;
+    else assert.deepEqual(crossings, []);
+  }
+  assert.equal(burst?.kind, "burst");
   assert.deepEqual(await policy.sourceBan(address("203.0.113.5")), { banned: false });
 
   const crossing = await fail(policy, "203.0.113.5");
@@ -171,7 +177,7 @@ test("account locks need thirty failures from three IPv4 or IPv6 /64 sources", a
   for (let index = 0; index < 10; index += 1) await fail(policy, "203.0.113.13", "three");
   for (let index = 0; index < 9; index += 1) await fail(policy, "203.0.113.14", "three");
   const crossings = await fail(policy, "203.0.113.14", "three");
-  assert.equal(crossings[0]?.kind, "lock");
+  assert.deepEqual(crossings.map((crossing) => crossing.kind), ["burst", "lock"]);
   assert.equal(await policy.isLocked({ kind: "account", id: "three" }), true);
   now.value += 15 * MINUTE;
   assert.equal(await policy.isLocked({ kind: "account", id: "three" }), false);
@@ -466,6 +472,8 @@ test("prune removes aged state and keeps active permanent bans and cleanup recor
     { sql: "INSERT INTO sign_in_source_failures (source, at) VALUES ('new-source', ?)", params: [NOW] },
     { sql: "INSERT INTO sign_in_lock_failures (lock_key, lock_source, at) VALUES ('old', 'old', ?)", params: [NOW - HOUR - 1] },
     { sql: "INSERT INTO sign_in_lock_failures (lock_key, lock_source, at) VALUES ('new', 'new', ?)", params: [NOW] },
+    { sql: "INSERT INTO sign_in_bursts (id, source, at) VALUES ('old-burst', 'old', ?)", params: [NOW - 91 * DAY] },
+    { sql: "INSERT INTO sign_in_bursts (id, source, at) VALUES ('new-burst', 'new', ?)", params: [NOW] },
     { sql: "INSERT INTO sign_in_locks (lock_key, started_at, until) VALUES ('expired', ?, ?)", params: [NOW - HOUR, NOW] },
     { sql: "INSERT INTO sign_in_locks (lock_key, started_at, until) VALUES ('active', ?, ?)", params: [NOW, NOW + HOUR] },
     {
@@ -493,6 +501,7 @@ test("prune removes aged state and keeps active permanent bans and cleanup recor
   await policy.prune(() => ["pending-issuance"]);
   assert.deepEqual(await database.all("SELECT source FROM sign_in_source_failures"), [{ source: "new-source" }]);
   assert.deepEqual(await database.all("SELECT lock_key FROM sign_in_lock_failures"), [{ lock_key: "new" }]);
+  assert.deepEqual(await database.all("SELECT id FROM sign_in_bursts"), [{ id: "new-burst" }]);
   assert.deepEqual(await database.all("SELECT lock_key FROM sign_in_locks"), [{ lock_key: "active" }]);
   assert.deepEqual(await database.all("SELECT id FROM sign_in_bans"), [{ id: "permanent" }]);
   assert.deepEqual(await database.all("SELECT id FROM sign_in_policy_actions"), [{ id: "new-action" }]);

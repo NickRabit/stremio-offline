@@ -8,6 +8,7 @@ import { signInGuard } from "./sign-in-guard.js";
 import { SignInHistory, type SignInRecordInput } from "./sign-in-history.js";
 import { SignInPolicy, SignInPolicyError, type LockKey } from "./sign-in-policy.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
+import type { Store } from "./store.js";
 
 const address: ClientAddress = { resolved: true, address: "203.0.113.5" };
 const key: LockKey = { kind: "account", id: "usr_00000001" };
@@ -31,7 +32,10 @@ test("without a policy every sign-in write delegates to history.record", async (
       return `event-${records.length}`;
     },
   } as unknown as SignInHistory;
-  const guard = signInGuard({ signInHistory: history });
+  const guard = signInGuard({
+    signInHistory: history,
+    store: { users: () => [] } as unknown as Store,
+  });
 
   assert.deepEqual(await guard.sourceBan(address), { banned: false });
   await guard.refusal(failure);
@@ -76,7 +80,11 @@ test("with a policy failure writes policy and history rows in one batch and stri
     await raw.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const guard = signInGuard({ signInHistory: history, signInPolicy: policy });
+  const guard = signInGuard({
+    signInHistory: history,
+    signInPolicy: policy,
+    store: { users: () => [] } as unknown as Store,
+  });
 
   const event = await guard.run((gate) => gate.failure(failure, key));
   assert.ok(event);

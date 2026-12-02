@@ -59,6 +59,11 @@ export interface SecurityEvent {
   accountId: string;
 }
 
+export type SignInAlertKind =
+  | "security.signInBan"
+  | "security.signInBurst"
+  | "security.newAdminAddress";
+
 export interface SecurityNotifierDeps {
   database: AppDatabase | undefined;
   notifications: NotificationStore;
@@ -242,6 +247,22 @@ export class SecurityNotifier {
     if (!this.database || !this.notifications.available) return [];
     if (!this.isAdmin(this.user(event.accountId))) return [];
     return this.statements(event, this.newId(), skipDestinations);
+  }
+
+  stageSignIn(kind: SignInAlertKind, eventId: string): Statement[] {
+    if (!this.database || !this.notifications.available) return [];
+    const recipients = recipientsFor(
+      kind,
+      undefined,
+      this.users(),
+      (userId) => this.notifications.prefsFor(userId),
+    );
+    return this.notifications.stage(recipients.map((recipient) => ({
+      kind,
+      recipient,
+      dedupeKey: `${kind}:${eventId}`,
+      subject: { eventId },
+    })));
   }
 
   async farewell(change: SecurityChange, destinations: readonly DestinationRow[]): Promise<void> {

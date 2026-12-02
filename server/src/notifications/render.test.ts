@@ -139,3 +139,32 @@ test("folded and unknown security changes use the plural count", () => {
     "1 security change on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out everywhere and change the password.",
   );
 });
+
+test("sign-in alerts render generic singular and plural text without subjects", () => {
+  const cases = [
+    ["security.signInBan", "1 sign-in source was banned.", "2 sign-in sources were banned."],
+    ["security.signInBurst", "Repeated sign-in failures from 1 source.", "Repeated sign-in failures from 2 sources."],
+    ["security.newAdminAddress", "1 administrator sign-in from a new address.", "2 administrator sign-ins from new addresses."],
+  ] as const;
+  for (const [kind, singular, plural] of cases) {
+    const privateSubject = {
+      eventId: "private-event",
+      address: "203.0.113.99",
+      name: "Private Name",
+      device: "Private Device",
+    };
+    for (const detail of ["titles", "plain"] as const) {
+      const one = renderMessage(kind, [privateSubject], detail, "en");
+      assert.equal(one.title, "Stremio Offline");
+      assert.ok(one.body.includes(singular), `${kind} ${detail} singular`);
+      const many = renderMessage(kind, [privateSubject, privateSubject], detail, "en");
+      assert.equal(many.title, "Stremio Offline");
+      assert.ok(many.body.includes(plural), `${kind} ${detail} plural`);
+      for (const body of [one.body, many.body]) {
+        for (const leaked of ["private-event", "203.0.113.99", "Private Name", "Private Device"]) {
+          assert.ok(!body.includes(leaked), `${kind} leaked ${leaked}`);
+        }
+      }
+    }
+  }
+});

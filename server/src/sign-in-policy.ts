@@ -24,6 +24,8 @@ const RETENTION_MS = 90 * DAY_MS;
 const SOURCE_LIMIT = 20;
 const LOCK_LIMIT = 30;
 const LOCK_SOURCE_LIMIT = 3;
+const BURST_WINDOW_MS = 10 * 60_000;
+const BURST_COOLDOWN_MS = HOUR_MS;
 const RULE_LIMIT = 1_000;
 const ALLOW_LIMIT = 256;
 const PRUNE_WARNING_INTERVAL_MS = 60_000;
@@ -37,6 +39,7 @@ export type BanVerdict =
   | { banned: true; permanent: false; retryAfterSeconds: number };
 export type Crossing =
   | { kind: "ban"; banId: string; address: string; until: number; escalated: boolean }
+  | { kind: "burst"; eventId: string; source: string }
   | { kind: "lock"; lockKey: string; until: number };
 export type BanDuration = "hour" | "day" | "week" | "permanent";
 
@@ -80,6 +83,7 @@ export interface PolicyView {
     key: LockKey;
   }, extra?: (crossings: Crossing[]) => Statement[]): Promise<Crossing[]>;
   issuanceExists(id: string): Promise<boolean>;
+  isNewAddress(userId: string, address: string, since: number): Promise<boolean>;
   commit(statements: Statement[]): Promise<void>;
 }
 
@@ -459,6 +463,7 @@ export class SignInPolicy {
                    OR (removed_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?)`,
           params: [now - RETENTION_MS, now - RETENTION_MS],
         },
+        pruneFailures("sign_in_bursts", now - RETENTION_MS),
         { sql: "DELETE FROM sign_in_policy_actions WHERE at <= ?", params: [now - RETENTION_MS] },
         ...(pendingIssuances === undefined ? [] : [{
           sql: "DELETE FROM sign_in_issuances WHERE completed_at <= ? AND id NOT IN (SELECT value FROM json_each(?))",
@@ -477,6 +482,13 @@ export class SignInPolicy {
         "SELECT 1 AS found FROM sign_in_issuances WHERE id = ?",
         [id],
       )) !== undefined,
+      isNewAddress: async (userId, address, since) => (await database.get(
+        `SELECT CASE WHEN
+           EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = 'address' AND last_seen >= ?)
+           AND NOT EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = 'address' AND value = ? AND last_seen >= ?)
+         THEN 1 ELSE 0 END AS is_new`,
+        [userId, since, userId, address, since],
+      ))?.is_new === 1,
       commit: async (statements) => { await database.batch(statements); },
     };
   }
@@ -487,6 +499,7 @@ export class SignInPolicy {
       isLocked: async () => false,
       recordFailure: async () => [],
       issuanceExists: async () => false,
+      isNewAddress: async () => false,
       commit: async () => undefined,
     };
   }
@@ -550,6 +563,23 @@ export class SignInPolicy {
         [sourceText, since],
       )
       : undefined;
+    const burstCount = storeSource
+      ? await database.get<CountRow>(
+        "SELECT COUNT(*) AS count FROM sign_in_source_failures WHERE source = ? AND at > ?",
+        [sourceText, now - BURST_WINDOW_MS],
+      )
+      : undefined;
+    const burstBlocked = storeSource
+      ? (await database.get(
+        "SELECT 1 AS found FROM sign_in_bursts WHERE source = ? AND at > ? LIMIT 1",
+        [sourceText, now - BURST_COOLDOWN_MS],
+      )) !== undefined
+      : false;
+    const burstCrossing: Crossing | undefined = storeSource
+      && (burstCount?.count ?? 0) + 1 === 10
+      && !burstBlocked
+      ? { kind: "burst", eventId: this.newId(), source: sourceText }
+      : undefined;
     const previouslyBanned = storeSource && (sourceCount?.count ?? 0) + 1 >= SOURCE_LIMIT
       ? (await database.get(
         "SELECT 1 AS found FROM sign_in_bans WHERE kind = 'auto' AND network = ? AND started_at >= ? LIMIT 1",
@@ -579,11 +609,18 @@ export class SignInPolicy {
       && newDistinct >= LOCK_SOURCE_LIMIT;
     const crossings: Crossing[] = [];
     if (sourceCrossing) crossings.push(sourceCrossing);
+    if (burstCrossing) crossings.push(burstCrossing);
     if (lockCrossing) crossings.push({ kind: "lock", lockKey, until: lockUntil });
 
     const statements: Statement[] = [];
     if (storeSource) {
       statements.push({ sql: "INSERT INTO sign_in_source_failures (source, at) VALUES (?, ?)", params: [sourceText, now] });
+      if (burstCrossing?.kind === "burst") {
+        statements.push({
+          sql: "INSERT INTO sign_in_bursts (id, source, at) VALUES (?, ?, ?)",
+          params: [burstCrossing.eventId, sourceText, now],
+        });
+      }
       if (sourceCrossing?.kind === "ban") {
         statements.push(
           {
