@@ -129,13 +129,53 @@ counted per source address and per account name at that address. A pause at one
 address leaves other addresses free to sign in, including first-time browsers.
 Clients that the server sees at the same address share the source limit.
 
-On SQLite-backed installations, administrators can read the public sign-in
-history through `/api/security/sign-ins`, or its hourly summary through
-`/api/security/sign-ins/summary`. Detailed attempts are kept for 30 days or
-50,000 rows, and hourly totals for 90 days. The JSON-only storage fallback
-keeps no persistent history. A successful sign-in is marked when its address
-or coarse device description has not been seen for that account in the
-previous 30 days.
+### Sign-in security
+
+On SQLite-backed installations the server also keeps a persistent record of
+sign-ins and enforces longer bans and locks on top of the short pause above.
+Behind a reverse proxy or Cloudflare Tunnel it needs `TRUST_PROXY`
+([Configuration](configuration.md)) to see the real client address; without
+it every request comes from the proxy, which is a private address and is never
+banned. The JSON-only storage fallback keeps no history and no bans.
+
+- **History.** Administrators see **Statistics → Sign-in security**: totals per
+  outcome, the sources with the most failures, and a paged list of attempts with
+  the time, outcome, address, the name as typed, the matching account and a
+  coarse device description. A successful sign-in is marked when its address or
+  device has not been seen for that account in the previous 30 days. Detailed
+  attempts are kept for 30 days or 50,000 rows, hourly totals for 90 days.
+- **Automatic source ban.** 20 wrong passwords or codes from one public address
+  within an hour ban that address for 24 hours, or 7 days when it was banned
+  automatically in the previous 30 days. A banned address gets a message with
+  the remaining wait on password and code entry, on the web and on the TV;
+  pairing a TV or a browser by phone stops when the ban outlasts the code, and
+  otherwise waits it out. Private, loopback and link-local addresses, trusted
+  proxies and addresses on the never-blocked list are never banned
+  automatically.
+- **Account lock.** 30 failures for one account name from at least three
+  different sources within an hour (IPv6 addresses in one /64 count as one)
+  lock fresh sign-ins of that name for 15 minutes. A locked account gets the
+  usual "wrong name or password" answer, so the lock does not reveal that the
+  account exists. Administrators see a **Sign-in locked** badge in
+  **Settings → Users** and can lift it with **Unlock sign-in**. Signed-in
+  devices keep working.
+- **Manual rules.** Under the attempts list an administrator can block an
+  address or a range (CIDR) for an hour, a day, seven days or permanently, with
+  a reason, and remove any block; **Block** and **Unblock** also sit beside each
+  top source. A rule that covers the administrator's own address, a trusted
+  proxy or a never-blocked address is refused, and so is a block from a
+  connection whose address the server cannot determine. The **Never blocked**
+  list starts with loopback and the private home ranges and can be edited.
+- **Alerts.** Administrators are notified of an automatic ban, of ten failures
+  from one source within ten minutes, and of an administrator signing in from a
+  new address (see [Notifications](notifications-spec.md)). Each can be
+  switched off in **Settings → Notifications**; the messages never name an
+  address or an account.
+- **Recovery** clears the bans and locks it could otherwise leave in place:
+  `ADMIN_PASSWORD_RESET`, and the desktop recovery key for an administrator,
+  lift every ban, lock and counter; the desktop recovery key for an ordinary
+  account lifts only that account's lock. The never-blocked list and the
+  history stay. See [Recovering a lockout](#recovering-a-lockout).
 
 ### Two-factor sign-in
 
@@ -420,6 +460,12 @@ In order of preference:
    apply a valid reset. It only acts on the app's own server, never on a remote
    one. Installations with no recovery key prepared can still use the unattended
    `ADMIN_PASSWORD_RESET` operator fallback described above.
+
+A successful recovery also lifts sign-in bans and locks: `ADMIN_PASSWORD_RESET`
+and the desktop recovery key of an administrator clear all of them, the desktop
+recovery key of an ordinary account clears that account's lock only. An
+administrator can also remove a ban or lift a lock by hand, see
+[Sign-in security](#sign-in-security).
 
 If administrators must use two-factor sign-in, a recovered administrator sets
 it up again right after signing in; that works in restricted mode too.
