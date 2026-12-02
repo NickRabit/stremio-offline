@@ -79,7 +79,9 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
 
   val usernameFocus = remember { FocusRequester() }
   val codeFocus = remember { FocusRequester() }
-  val ready = state.check is ServerCheck.Found
+  // A sign-in checks the server again before it sends the password; that brief check must not make
+  // the buttons unfocusable, or focus falls back to the address field and OK starts editing it.
+  val ready = state.check is ServerCheck.Found || (state.busy && state.check is ServerCheck.Checking)
   // Where focus goes once the server answers; the fields below the address stay closed until then.
   val pendingFocus = remember { mutableStateOf<FocusRequester?>(null) }
 
@@ -106,6 +108,12 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
     if (pairingShown) pairingCancelFocus.requestFocus()
     else if (wasPairing.value) phoneFocus.requestFocus()
     wasPairing.value = pairingShown
+  }
+  // Retry disappears the moment a failed pairing starts again; focus stays in the panel on Cancel
+  // instead of falling back to the address field.
+  val pairingFailed = state.pairing is PairingState.Failed
+  LaunchedEffect(pairingFailed) {
+    if (!pairingFailed && pairingShown) runCatching { pairingCancelFocus.requestFocus() }
   }
   LaunchedEffect(state.challenge) {
     if (state.challenge != null && state.pairing is PairingState.Idle) runCatching { codeFocus.requestFocus() }
