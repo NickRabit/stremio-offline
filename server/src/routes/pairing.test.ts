@@ -259,7 +259,7 @@ test("the ordinary-user flow inspects, explicitly approves, then delivers and re
   const firstSession = readSession(harness.user.secret, firstToken);
   assert.equal(firstSession?.userId, harness.user.id);
   const maxAge = Number(/Max-Age=(\d+)/.exec(firstCookie)?.[1]);
-  assert.ok(firstSession && Math.abs(maxAge - Math.floor((firstSession.expiresAt - Date.now()) / 1000)) <= 2);
+  assert.equal(maxAge, 30 * 24 * 60 * 60, "the cookie lives as long as the account's sign-in lifetime");
   assert.equal(JSON.stringify(deliveredBody).includes(firstToken), false);
 
   harness.now.value += PAIRING_INTERVAL_MS;
@@ -271,6 +271,7 @@ test("the ordinary-user flow inspects, explicitly approves, then delivers and re
   const replayCookie = replay.headers.get("set-cookie");
   assert.ok(replayCookie);
   assert.equal(parseCookies(replayCookie)[SESSION_COOKIE], firstToken);
+  assert.equal(/Max-Age=(\d+)/.exec(replayCookie)?.[1], String(maxAge), "a replay answers the very same cookie");
   assert.match(replayCookie, /;\s*Secure(?:;|$)/);
   assert.ok(harness.accessChecks.count >= 2, "approval checks requireAccess in the route context");
 });

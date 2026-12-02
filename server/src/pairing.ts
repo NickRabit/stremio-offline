@@ -31,7 +31,7 @@ interface PairingRecord {
   state: PairingState;
   inspection?: Authority & { nonceDigest: string };
   approval?: Authority;
-  issued?: { token: string; sid: string; expiresAt: number };
+  issued?: { token: string; sid: string; expiresAt: number; maxAgeSeconds: number };
 }
 
 export interface PairingStart {
@@ -43,7 +43,7 @@ export interface PairingStart {
 
 export type PairingPoll =
   | { status: "pending" }
-  | { status: "approved"; username: string; role: UserRecord["role"]; language: string; token: string; expiresAt: number };
+  | { status: "approved"; username: string; role: UserRecord["role"]; language: string; token: string; expiresAt: number; maxAgeSeconds: number };
 
 export interface PairingInspection {
   code: string;
@@ -202,9 +202,11 @@ export class PairingRegistry {
         throw invalid();
       }
       const sid = this.randomBytes(12).toString("base64url");
-      const expiresAt = now + sessionLifetimeMs(current);
+      const lifetimeMs = sessionLifetimeMs(current);
+      const expiresAt = now + lifetimeMs;
       const token = createSession(current.secret, current.id, expiresAt, sid);
-      record.issued = { token, sid, expiresAt };
+      // Fixed at issue, so a replayed poll answers the very same cookie.
+      record.issued = { token, sid, expiresAt, maxAgeSeconds: Math.floor(lifetimeMs / 1000) };
       record.state = "delivered";
       return {
         status: "approved",
@@ -213,6 +215,7 @@ export class PairingRegistry {
         language: languageOf(current.id),
         token,
         expiresAt,
+        maxAgeSeconds: record.issued.maxAgeSeconds,
       };
     }
 
@@ -237,6 +240,7 @@ export class PairingRegistry {
       language: languageOf(current.id),
       token: issued.token,
       expiresAt: issued.expiresAt,
+      maxAgeSeconds: issued.maxAgeSeconds,
     };
   }
 

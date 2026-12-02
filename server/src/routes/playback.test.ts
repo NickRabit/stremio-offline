@@ -113,7 +113,12 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
   const deps: PlaybackDeps = {
     store: { addons: () => [], libraries: () => [] } as unknown as Store,
     needsSetup: () => false,
-    currentSession: (req) => ({ sid: sessions[userOf(req)].sid, userId: "usr_00000001", expiresAt: sessions[userOf(req)].expiresAt }) as SessionInfo,
+    currentSession: (req) => ({
+      sid: sessions[userOf(req)].sid,
+      userId: "usr_00000001",
+      expiresAt: sessions[userOf(req)].expiresAt,
+      maxExpiresAt: sessions[userOf(req)].expiresAt,
+    }) as SessionInfo,
     currentUser: (req) => ({ username: userOf(req) }) as unknown as UserRecord,
     isSecure: () => false,
     stopOwnedPlayback: async () => undefined,

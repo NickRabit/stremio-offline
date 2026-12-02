@@ -112,11 +112,12 @@ devices; it does not disturb anybody else.
 
 An administrator can choose how long a remembered sign-in lasts for each
 account: 1, 7, 30, 90 or 365 days, or no limit. The default is 30 days. A
-remembered session is renewed with its full lifetime once less than half of
-that lifetime remains, so a device in regular use stays signed in. Lowering the
-lifetime shortens existing sessions on their next request without signing them
-out. Sign-ins without **Remember me** still use a browser-session cookie and
-last at most one day.
+remembered session is refreshed about once a day while the device is in use, so
+the lifetime is how long a device may stay unused. Lowering the lifetime
+shortens existing sessions on their next request without signing them out. No
+limit means 400 days without use, the longest a browser keeps a cookie.
+Sign-ins without **Remember me** still use a browser-session cookie and last at
+most one day.
 
 An administrator who sets somebody's password marks it **must change**: the
 account is asked for a new one at its next sign-in, and its other devices are
@@ -305,9 +306,9 @@ built-in pictures are Fluent Emoji by Microsoft, under the MIT License.
 A switch itself never extends a sign-in: the new session starts with the
 previous expiry, and the previous one is revoked with its playback and device
 downloads stopped, exactly like a sign-out of that device. On its next request,
-the session follows the target account's lifetime and half-life renewal. The
-web page reloads so nothing of the previous account is drawn; the TV rebuilds
-its session.
+the session follows the target account's lifetime and daily renewal. The web
+page reloads so nothing of the previous account is drawn; the TV rebuilds its
+session.
 
 Failed attempts are counted per target account, whatever device or address they
 come from. The first five cost nothing; after that each attempt waits, from 30

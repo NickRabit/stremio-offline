@@ -2,7 +2,7 @@ import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
 import type express from "express";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked,
+  clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, revocationExpiry,
   rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
@@ -741,7 +741,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       await ctx.store.update((state) => withUser(state, info.userId, (user) =>
         ({ ...user, revoked: {
           ...pruneRevoked(user.revoked),
-          [info.sid]: Math.max(info.expiresAt, Date.now() + sessionLifetimeMs(user)),
+          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
         } })));
       await ctx.stopOwnedPlayback(info.sid);
       log("INFO", "Sign-out", { username: findUserById(ctx.store.users(), info.userId)?.username });

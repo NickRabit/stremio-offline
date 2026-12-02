@@ -7,8 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import {
-  createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionCookie, sessionLifetimeMs,
-  sessionUserId, verifyPassword, type SessionInfo,
+  createSession, hashPassword, parseCookies, pruneRevoked, readSession, SESSION_COOKIE, sessionCookie,
+  sessionLifetimeMs, sessionUserId, verifyPassword, type SessionInfo,
 } from "../auth.js";
 import { messageKeyOf } from "../errors.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -857,6 +857,37 @@ test("POST /api/auth/logout without everywhere records the session id in revoked
   assert.deepEqual(harness.forgottenUsers, [owner.id]);
 });
 
+test("logging out a shortened session outlives the original token", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret", secret: "old-secret", sessionDays: 1 });
+  const originalExpiry = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  const shortened = createSession(
+    owner.secret,
+    owner.id,
+    Date.now() + 24 * 60 * 60 * 1000,
+    "sid-shortened",
+    true,
+    originalExpiry,
+  );
+  assert.equal(readSession(owner.secret, shortened)?.maxExpiresAt, originalExpiry);
+  const cookie = sessionCookie(shortened, true, false, 24 * 60 * 60);
+
+  const response = await api(harness.base, "/api/auth/logout", { method: "POST", body: {}, cookie });
+  assert.equal(response.status, 204);
+  const revokedUntil = findUserById(harness.store.users(), owner.id)?.revoked?.["sid-shortened"];
+  assert.ok(revokedUntil && revokedUntil >= originalExpiry);
+
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === owner.id
+      ? { ...user, revoked: pruneRevoked(user.revoked) }
+      : user);
+  });
+  const oldCopy = createSession(owner.secret, owner.id, originalExpiry, "sid-shortened", true, originalExpiry);
+  const after = await api(harness.base, "/api/auth/me", { cookie: `${SESSION_COOKIE}=${oldCopy}` });
+  assert.equal(after.status, 401);
+});
+
 test("PATCH /api/auth/password refuses a wrong current password and a short new one", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -957,9 +988,11 @@ test("remembered sign-ins use the account lifetime while browser sessions stay o
     method: "POST", body: { username: "owner", password: "current-secret", remember: true }, ip: "10.11.0.2",
   });
   assert.equal(unlimited.status, 200);
-  const unlimitedToken = parseCookies(unlimited.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
+  const unlimitedCookie = unlimited.headers.get("set-cookie") ?? "";
+  assert.match(unlimitedCookie, /Max-Age=34560000/);
+  const unlimitedToken = parseCookies(unlimitedCookie)[SESSION_COOKIE];
   const forever = readSession(owner.secret, unlimitedToken);
-  assert.ok(forever && Math.abs(forever.expiresAt - (Date.now() + 3650 * 24 * 60 * 60 * 1000)) < 1_000);
+  assert.ok(forever && Math.abs(forever.expiresAt - (Date.now() + 400 * 24 * 60 * 60 * 1000)) < 1_000);
 
   const browser = await api(harness.base, "/api/auth/login", {
     method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.11.0.3",

@@ -1,5 +1,5 @@
 import type express from "express";
-import { pruneRevoked, sessionCookie, sessionLifetimeMs } from "../auth.js";
+import { pruneRevoked, revocationExpiry, sessionCookie, sessionLifetimeMs } from "../auth.js";
 import { AppError } from "../errors.js";
 import { PairingError, PairingRegistry } from "../pairing.js";
 import { authRequestLimiter } from "../request-limits.js";
@@ -81,7 +81,11 @@ export function registerPairingRoutes(
             ...user,
             revoked: {
               ...pruneRevoked(user.revoked),
-              [issued.sid]: Math.max(issued.expiresAt, Date.now() + sessionLifetimeMs(user)),
+              [issued.sid]: revocationExpiry(
+                { expiresAt: issued.expiresAt, maxExpiresAt: issued.expiresAt },
+                sessionLifetimeMs(user),
+                Date.now(),
+              ),
             },
           }
           : user);
@@ -106,7 +110,7 @@ export function registerPairingRoutes(
         result.token,
         true,
         ctx.isSecure(req),
-        Math.max(0, Math.floor((result.expiresAt - Date.now()) / 1000)),
+        result.maxAgeSeconds,
       ));
       return res.json({
         status: "approved",

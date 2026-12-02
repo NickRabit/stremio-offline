@@ -17,14 +17,24 @@ export const sessionRenewal = (deps: {
   const now = Date.now();
   const expiry = renewedExpiry(info, sessionLifetimeMs(user), now);
   if (expiry !== undefined) {
-    const token = createSession(user.secret, user.id, expiry, info.sid, true);
+    const signedWith = user.secret;
+    const token = createSession(user.secret, user.id, expiry, info.sid, true, Math.max(info.maxExpiresAt, expiry));
     deps.adopt(req, token);
-    res.setHeader("set-cookie", sessionCookie(
-      token,
-      true,
-      deps.isSecure(req),
-      Math.floor((expiry - now) / 1000),
-    ));
+    const writeHead = res.writeHead;
+    res.writeHead = function (this: express.Response, ...args: Parameters<typeof writeHead>) {
+      if (!res.hasHeader("set-cookie")) {
+        const current = findUserById(deps.users(), info.userId);
+        if (current && !current.disabled && !current.revoked?.[info.sid] && current.secret === signedWith) {
+          res.setHeader("set-cookie", sessionCookie(
+            token,
+            true,
+            deps.isSecure(req),
+            Math.floor((expiry - now) / 1000),
+          ));
+        }
+      }
+      return Reflect.apply(writeHead, this, args) as express.Response;
+    } as express.Response["writeHead"];
   }
   next();
 };
