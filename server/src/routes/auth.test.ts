@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
-import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionCookie, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
+import {
+  createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionCookie, sessionLifetimeMs,
+  sessionUserId, verifyPassword, type SessionInfo,
+} from "../auth.js";
 import { messageKeyOf } from "../errors.js";
 import { profileAttempts } from "../profile-attempts.js";
 import { Store, type UserPrefs } from "../store.js";
@@ -127,6 +130,7 @@ interface SeedOptions {
   child?: boolean;
   unlock?: UserRecord["unlock"];
   twoFactor?: UserRecord["twoFactor"];
+  sessionDays?: number;
 }
 
 const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRecord> => {
@@ -136,6 +140,7 @@ const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRe
     passwordHash: await hashPassword(options.password ?? "current-secret"),
     secret: options.secret ?? "signing-secret",
     role: options.role ?? "admin",
+    ...(options.sessionDays === undefined ? {} : { sessionDays: options.sessionDays }),
     ...(options.child ? { child: true } : {}),
     ...(options.unlock ? { unlock: options.unlock } : {}),
     ...(options.twoFactor ? { twoFactor: options.twoFactor } : {}),
@@ -842,10 +847,12 @@ test("POST /api/auth/logout without everywhere records the session id in revoked
   const owner = await seedUser(harness.store, { password: "current-secret", secret: "old-secret" });
   const expiresAt = Date.now() + 60_000;
   const cookie = sessionCookie(createSession("old-secret", owner.id, expiresAt, "sid-single"), true, false);
+  const before = Date.now();
   const response = await api(harness.base, "/api/auth/logout", { method: "POST", body: {}, cookie });
   assert.equal(response.status, 204);
   assert.equal(findUserById(harness.store.users(), owner.id)?.secret, "old-secret");
-  assert.equal(findUserById(harness.store.users(), owner.id)?.revoked?.["sid-single"], expiresAt);
+  const revokedUntil = findUserById(harness.store.users(), owner.id)?.revoked?.["sid-single"];
+  assert.ok(revokedUntil && revokedUntil >= before + sessionLifetimeMs(owner));
   assert.deepEqual(harness.stopped, ["sid-single"]);
   assert.deepEqual(harness.forgottenUsers, [owner.id]);
 });
@@ -926,6 +933,42 @@ test("a password sign-in without a factor carries the setup requirement", async 
   assert.deepEqual(await response.json(), {
     username: "owner", role: "admin", mustChangePassword: false, twoFactor: false, twoFactorSetupRequired: false,
   });
+});
+
+test("remembered sign-ins use the account lifetime while browser sessions stay one day", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret", sessionDays: 7 });
+
+  const remembered = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret", remember: true }, ip: "10.11.0.1",
+  });
+  assert.equal(remembered.status, 200);
+  const weekCookie = remembered.headers.get("set-cookie") ?? "";
+  assert.match(weekCookie, /Max-Age=604800/);
+  const weekToken = parseCookies(weekCookie)[SESSION_COOKIE];
+  const week = readSession(owner.secret, weekToken);
+  assert.ok(week && Math.abs(week.expiresAt - (Date.now() + 7 * 24 * 60 * 60 * 1000)) < 1_000);
+
+  await harness.store.update((state) => {
+    state.users = (state.users ?? []).map((user) => user.id === owner.id ? { ...user, sessionDays: 0 } : user);
+  });
+  const unlimited = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret", remember: true }, ip: "10.11.0.2",
+  });
+  assert.equal(unlimited.status, 200);
+  const unlimitedToken = parseCookies(unlimited.headers.get("set-cookie") ?? "")[SESSION_COOKIE];
+  const forever = readSession(owner.secret, unlimitedToken);
+  assert.ok(forever && Math.abs(forever.expiresAt - (Date.now() + 3650 * 24 * 60 * 60 * 1000)) < 1_000);
+
+  const browser = await api(harness.base, "/api/auth/login", {
+    method: "POST", body: { username: "owner", password: "current-secret" }, ip: "10.11.0.3",
+  });
+  assert.equal(browser.status, 200);
+  const browserCookie = browser.headers.get("set-cookie") ?? "";
+  assert.doesNotMatch(browserCookie, /Max-Age/i);
+  const browserToken = readSession(owner.secret, parseCookies(browserCookie)[SESSION_COOKIE]);
+  assert.ok(browserToken && Math.abs(browserToken.expiresAt - (Date.now() + 24 * 60 * 60 * 1000)) < 1_000);
 });
 
 test("two-factor enrolment refreshes the caller session and moves unlock none to password", async (t) => {

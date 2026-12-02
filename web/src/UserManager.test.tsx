@@ -14,7 +14,7 @@ const ordinary: Session = { username: "bob", role: "user" };
 const account = (over: Partial<UserAccount> = {}): UserAccount => ({
   id: "usr_00000001", username: "ada", role: "admin", disabled: false, mustChangePassword: false,
   createdAt: "2026-01-01T00:00:00.000Z", permissions: { downloadToLibrary: true, downloadToDevice: true },
-  switcher: false, unlock: "password", hasPin: false, libraries: 0, addons: 0, ...over,
+  switcher: false, unlock: "password", hasPin: false, sessionDays: 30, libraries: 0, addons: 0, ...over,
 });
 const library = (over: Partial<LibraryView> = {}): LibraryView => ({
   id: "lib_ab12cd34", name: "Films", type: "movie", root: "/downloads/Films",
@@ -309,6 +309,28 @@ it("writes the switcher mark and unlock choice and marks the account in the list
 
   await choose("Switching to this profile requires", "pin");
   expect(writes).toContainEqual({ unlock: "pin" });
+});
+
+it("shows the account's sign-in lifetime and can set it to no limit", async () => {
+  const writes: Array<Record<string, unknown>> = [];
+  const row = account({ id: "usr_00000002", username: "bob", role: "user", sessionDays: 7 });
+  await mount({
+    session: admin,
+    users: [row, account()],
+    onWrite: (_url, body) => {
+      writes.push(body);
+      return account({ ...row, ...body });
+    },
+  });
+  await clickText("Edit");
+
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Sign-in lasts"]');
+  expect(select?.value).toBe("7");
+  expect([...select!.options].map((option) => option.textContent)).toEqual([
+    "1 day", "7 days", "30 days", "90 days", "1 year", "No limit",
+  ]);
+  await choose("Sign-in lasts", "0");
+  expect(writes).toContainEqual({ sessionDays: 0 });
 });
 
 it("marks an ordinary account as a child and only then offers catalogue browsing", async () => {

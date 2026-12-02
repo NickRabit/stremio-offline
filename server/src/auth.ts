@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import type { UserRecord } from "./users.js";
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -100,12 +101,40 @@ export function envCredentials(): { username: string; password: string } | undef
 }
 
 export const SESSION_COOKIE = "stremio_offline_session";
-export const REMEMBER_DAYS = 30;
+export const DEFAULT_SESSION_DAYS = 30;
+/** Stored as 0; still a real expiry so revocation entries can be pruned. */
+export const UNLIMITED_SESSION_DAYS = 3650;
+export const SESSION_DAY_CHOICES = [0, 1, 7, 30, 90, 365] as const;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function isSessionDays(value: unknown): value is number {
+  return SESSION_DAY_CHOICES.includes(value as typeof SESSION_DAY_CHOICES[number]);
+}
+
+/** Resolved days for an account: absent → 30, 0 → 3650. */
+export function sessionLifetimeMs(user: Pick<UserRecord, "sessionDays">): number {
+  const days = user.sessionDays === undefined
+    ? DEFAULT_SESSION_DAYS
+    : user.sessionDays === 0
+      ? UNLIMITED_SESSION_DAYS
+      : user.sessionDays;
+  return days * DAY_MS;
+}
+
+/** Returns the fresh expiry when a remembered session should be renewed or shortened. */
+export function renewedExpiry(info: SessionInfo, lifetimeMs: number, now: number): number | undefined {
+  if (!info.remember) return undefined;
+  const remaining = info.expiresAt - now;
+  return remaining < lifetimeMs / 2 || remaining > lifetimeMs + 60_000
+    ? now + lifetimeMs
+    : undefined;
+}
 
 export function sessionCookie(token: string, remember: boolean, secure: boolean, maxAgeSeconds?: number): string {
   const parts = [`${SESSION_COOKIE}=${token}`, "Path=/", "HttpOnly", "SameSite=Lax"];
   if (maxAgeSeconds !== undefined) parts.push(`Max-Age=${maxAgeSeconds}`);
-  else if (remember) parts.push(`Max-Age=${REMEMBER_DAYS * 24 * 60 * 60}`);
+  else if (remember) parts.push(`Max-Age=${DEFAULT_SESSION_DAYS * 24 * 60 * 60}`);
   if (secure) parts.push("Secure");
   return parts.join("; ");
 }

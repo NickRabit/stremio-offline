@@ -673,6 +673,7 @@ export interface UserAccount {
   avatar?: Avatar;
   createdAt: string; lastSeenAt?: string; permissions: UserPermissions;
   switcher: boolean; unlock: "none" | "pin" | "password"; hasPin: boolean;
+  sessionDays: number;
   libraries: number; addons: number; remoteLibraries?: number;
   twoFactor?: boolean;
 }

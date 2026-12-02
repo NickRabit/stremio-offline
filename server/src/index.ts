@@ -75,6 +75,7 @@ import { LibraryAutoScan } from "./library-autoscan.js";
 import { watchLibrary } from "./library-watch.js";
 import { ART_VARIANTS, ArtworkQueue, artNames, artOutput, artVariantKey, artworkBesideMedia, BACKDROP_OUTPUT, episodeArtName, fileMayUseFolderArtwork, findArtwork, type FolderListing, framePosition, galleryVariant, GALLERY_SIZE, pickArtwork, pictureShape, readFolderListing, POSTER_OUTPUT, saveBackdropPicture, saveFrame, savePicture, takePicture, saveGalleryPicture, type ArtShape, type ArtVariant, type Picture, type PictureOutcome, type PosterOutcome } from "./artwork.js";
 import { envCredentials, INTERNAL_TOKEN, parseCookies, readSession, sessionUserId, SESSION_COOKIE, type SessionInfo } from "./auth.js";
+import { sessionRenewal } from "./session-renewal.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
@@ -1036,6 +1037,15 @@ app.use("/api", twoFactorSetupMiddleware({
 app.use("/api", restrictedMiddleware({
   isOpen: (req) => OPEN_PATHS.has(req.path),
   isInternal: (req) => internalMediaRequest(req) || Boolean(airplayRequest(req)),
+}));
+app.use("/api", sessionRenewal({
+  currentSession,
+  users: () => store.users(),
+  isSecure,
+  adopt: (req, token) => {
+    req.headers.cookie = (req.headers.cookie ?? "").replace(new RegExp(`(^|;\\s*)${SESSION_COOKIE}=[^;]*`), `$1${SESSION_COOKIE}=${token}`);
+    accessClaims.delete(req);
+  },
 }));
 
 setInterval(() => {

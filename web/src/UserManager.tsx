@@ -14,6 +14,15 @@ const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" 
   jellyfin: "mediaServer.provider.jellyfin",
   emby: "mediaServer.provider.emby",
 };
+const SESSION_LIFETIME_DAYS = [1, 7, 30, 90, 365, 0] as const;
+const SESSION_LIFETIME_KEYS = {
+  0: "users.sessionLifetime0",
+  1: "users.sessionLifetime1",
+  7: "users.sessionLifetime7",
+  30: "users.sessionLifetime30",
+  90: "users.sessionLifetime90",
+  365: "users.sessionLifetime365",
+} as const;
 
 const roleLabel = (role: UserRole) => t(role === "admin" ? "users.administrator" : "users.ordinary");
 const addonRoleLabel = (role: Addon["role"]) =>
@@ -269,7 +278,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; sessionDays?: number }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -471,6 +480,16 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
             {switchFor(t("users.child"), t("users.childHint"), Boolean(account.child), false, (value) => void patch({ child: value }))}
             {account.child && switchFor(t("users.catalogue"), t("users.catalogueHint"), Boolean(account.catalogue), false,
               (value) => void patch({ catalogue: value }))}
+          </>}
+          {account && <>
+            <label className="user-edit-field">
+              <span>{t("users.sessionLifetime")}</span>
+              <select aria-label={t("users.sessionLifetime")} value={account.sessionDays} disabled={busy}
+                onChange={(event) => void patch({ sessionDays: Number(event.target.value) })}>
+                {SESSION_LIFETIME_DAYS.map((days) => <option key={days} value={days}>{t(SESSION_LIFETIME_KEYS[days])}</option>)}
+              </select>
+            </label>
+            <p className="identify-hint">{t("users.sessionLifetimeHint")}</p>
           </>}
           <div className="user-edit-password">
             <label className="user-edit-field"><span>{t(creating ? "auth.password" : "users.password")}</span>

@@ -331,7 +331,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
     id: BOB, username: "bob", role: "user", disabled: false, mustChangePassword: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     permissions: newUserPermissions(), child: false, catalogue: false, switcher: false, unlock: "password", hasPin: false,
-    twoFactor: true,
+    twoFactor: true, sessionDays: 30,
     libraries: 1, addons: 1, remoteLibraries: 0,
   });
   assert.deepEqual(body[0]!.libraries, 0, "an administrator is granted nothing by a list");
@@ -342,7 +342,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   // Every response goes through publicUser, not just the list.
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
-  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "switcher", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "switcher", "twoFactor", "unlock", "username"]);
 });
 
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
@@ -688,6 +688,36 @@ test("changing switcher and unlock does not bump permissionsVersion", async (t) 
   assert.equal(updated.permissionsVersion, 0);
   assert.equal(updated.switcher, true);
   assert.equal(updated.unlock, "pin");
+});
+
+test("an administrator changes an account's sign-in lifetime without bumping its permissions", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+  const secret = findUserById(harness.store.users(), BOB)!.secret;
+
+  const seven = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { sessionDays: 7 } });
+  assert.equal(seven.status, 200);
+  assert.equal((await seven.json() as { sessionDays: number }).sessionDays, 7);
+  const stored = findUserById(harness.store.users(), BOB)!;
+  assert.equal(stored.sessionDays, 7);
+  assert.equal(stored.permissionsVersion, 0);
+  assert.equal(stored.secret, secret);
+
+  const defaults = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { sessionDays: 30 } });
+  assert.equal(defaults.status, 200);
+  assert.equal((await defaults.json() as { sessionDays: number }).sessionDays, 30);
+  assert.equal(Object.prototype.hasOwnProperty.call(findUserById(harness.store.users(), BOB), "sessionDays"), false);
+  assert.equal(findUserById(harness.store.users(), BOB)?.permissionsVersion, 0);
+
+  const invalid = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { sessionDays: 5 } });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), {
+    error: "The sign-in lifetime is 1, 7, 30, 90 or 365 days, or 0 for no limit.",
+    messageKey: "err.invalidRequest",
+  });
+
+  const refused = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { sessionDays: 7 }, user: BOB });
+  assert.equal(refused.status, 403);
 });
 
 test("PATCH /api/users/:id/pin sets and removes a PIN and clears its attempt lock", async (t) => {

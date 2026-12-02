@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession, secretEquals, sessionCookie, sessionUserId, verifyPassword } from "./auth.js";
+import {
+  createSession, DECOY_HASH, hashPassword, LoginThrottle, parseCookies, pruneRevoked, readSession,
+  renewedExpiry, secretEquals, sessionCookie, sessionLifetimeMs, sessionUserId, verifyPassword,
+} from "./auth.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 test("a password hash holds no password and the same password hashes differently every time", async () => {
   const first = await hashPassword("tajneheslo");
@@ -52,6 +57,25 @@ test("a token signed with another user's secret does not pass", () => {
 test("an expired token does not pass", () => {
   const token = createSession("tajemstvi", "usr_a1b2c3d4", Date.now() - 1000);
   assert.equal(readSession("tajemstvi", token), undefined);
+});
+
+test("session lifetimes resolve the default and no-limit choices", () => {
+  assert.equal(sessionLifetimeMs({}), 30 * DAY_MS);
+  assert.equal(sessionLifetimeMs({ sessionDays: 0 }), 3650 * DAY_MS);
+  assert.equal(sessionLifetimeMs({ sessionDays: 7 }), 7 * DAY_MS);
+});
+
+test("renewal refreshes near expiry or after a lifetime is lowered", () => {
+  const now = 1_000_000;
+  const lifetime = 10 * DAY_MS;
+  const session = (remaining: number, remember = true) => ({
+    userId: "usr_a1b2c3d4", sid: "sid-renew", expiresAt: now + remaining, remember,
+  });
+
+  assert.equal(renewedExpiry(session(9 * DAY_MS, false), lifetime, now), undefined);
+  assert.equal(renewedExpiry(session(6 * DAY_MS), lifetime, now), undefined);
+  assert.equal(renewedExpiry(session(4 * DAY_MS), lifetime, now), now + lifetime);
+  assert.equal(renewedExpiry(session(11 * DAY_MS), lifetime, now), now + lifetime);
 });
 
 test("a forged token payload does not pass", () => {

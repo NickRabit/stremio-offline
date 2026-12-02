@@ -1,5 +1,5 @@
 import { createHash, randomBytes as cryptoRandomBytes, timingSafeEqual } from "node:crypto";
-import { createSession, readSession, REMEMBER_DAYS, type SessionInfo } from "./auth.js";
+import { createSession, readSession, sessionLifetimeMs, type SessionInfo } from "./auth.js";
 import { AppError } from "./errors.js";
 import type { UserRecord } from "./users.js";
 
@@ -202,7 +202,7 @@ export class PairingRegistry {
         throw invalid();
       }
       const sid = this.randomBytes(12).toString("base64url");
-      const expiresAt = now + REMEMBER_DAYS * 24 * 60 * 60 * 1000;
+      const expiresAt = now + sessionLifetimeMs(current);
       const token = createSession(current.secret, current.id, expiresAt, sid);
       record.issued = { token, sid, expiresAt };
       record.state = "delivered";
