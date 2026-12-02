@@ -575,6 +575,9 @@
   <string name="err_profile_unavailable">Tento profil nie je k dispozícii.</string>
   <string name="err_bad_credentials">Nesprávne používateľské meno alebo heslo.</string>
   <string name="err_too_many_attempts">Príliš veľa neúspešných pokusov. Skúste to znova o %1$s s.</string>
+  <string name="err_sign_in_banned">Prihlásenie z tejto adresy je zablokované. Skúste to znova o %1$s s.</string>
+  <string name="err_sign_in_banned_permanent">Prihlásenie z tejto adresy je zablokované.</string>
+  <string name="err_sign_in_unavailable">Prihlásenie je dočasne nedostupné. Skúste to neskôr.</string>
   <string name="avatar_title">Profilový obrázok</string>
   <string name="avatar_change">Zmeniť obrázok</string>
   <string name="avatar_pick">Vyberte obrázok</string>

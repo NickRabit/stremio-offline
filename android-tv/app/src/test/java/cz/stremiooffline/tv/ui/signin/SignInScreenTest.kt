@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.runtime.getValue
@@ -198,6 +199,24 @@ class SignInScreenTest {
     compose.onNodeWithTag(TagPassword).assertExists()
     compose.onNodeWithTag(TagCode).assertDoesNotExist()
     compose.onNodeWithTag(TagAddress).assertIsFocused()
+  }
+
+  @Test
+  fun `a source ban shows its wait on the password form`() {
+    mount(FakeActions(Ready.copy(error = ApiFailure.SourceBanned, errorSeconds = 23)))
+    compose.waitForIdle()
+
+    compose.onNodeWithText("Sign-in from this address is blocked. Try again in 23 s.").assertExists()
+  }
+
+  @Test
+  fun `a waiting pairing view shows a short source ban`() {
+    mount(FakeActions(Ready.copy(
+      pairing = PairingState.Waiting("ABCDEF23", 300, 5, "http://nas:8090/?pair=ABCDEF23", banSeconds = 12),
+    )))
+    compose.waitForIdle()
+
+    compose.onNodeWithText("Sign-in from this address is blocked. Try again in 12 s.").assertExists()
   }
 
   @Test

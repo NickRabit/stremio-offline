@@ -144,6 +144,115 @@ class SignInViewModelTest {
   }
 
   @Test
+  fun `a permanent source ban stops pairing`() = runTest(dispatcher) {
+    val store = MemoryStore(context)
+    val transport = FakeTransport(
+      polls = ArrayDeque(listOf(
+        PairingPollOutcome.Failed(PairingErrorInfo(PairingFailure.SourceBannedPermanent)),
+        PairingPollOutcome.Pending,
+      )),
+    )
+    val viewModel = viewModel(store, transport) { _, _, _, _, _, _, _ -> }
+
+    viewModel.reset(address.display, null)
+    viewModel.startPairing()
+    advanceUntilIdle()
+
+    val failed = viewModel.state.pairing as PairingState.Failed
+    assertEquals(PairingFailure.SourceBannedPermanent, failed.error.failure)
+    assertEquals(1, transport.pollCalls)
+  }
+
+  @Test
+  fun `a source ban beyond the pairing lifetime stops polling`() = runTest(dispatcher) {
+    val store = MemoryStore(context)
+    val transport = FakeTransport(
+      expiresIn = 30,
+      polls = ArrayDeque(listOf(
+        PairingPollOutcome.Failed(PairingErrorInfo(PairingFailure.SourceBanned, seconds = 30)),
+        PairingPollOutcome.Pending,
+      )),
+    )
+    var now = 1_000L
+    val viewModel = SignInViewModel(
+      store,
+      { _, _, _, _, _, _, _ -> },
+      PairingTransportFactory { transport },
+      now = { now },
+      wait = { now += it },
+      deviceLabel = "Test TV",
+    )
+
+    viewModel.reset(address.display, null)
+    viewModel.startPairing()
+    advanceUntilIdle()
+
+    val failed = viewModel.state.pairing as PairingState.Failed
+    assertEquals(PairingFailure.SourceBanned, failed.error.failure)
+    assertEquals(1, transport.pollCalls)
+  }
+
+  @Test
+  fun `a shorter source ban keeps polling and is cleared by approval`() = runTest(dispatcher) {
+    val store = MemoryStore(context)
+    var now = 1_000L
+    val transport = FakeTransport(
+      polls = ArrayDeque(listOf(
+        PairingPollOutcome.Failed(PairingErrorInfo(PairingFailure.SourceBanned, seconds = 12)),
+        PairingPollOutcome.Approved("owner", "en"),
+      )),
+      clock = { now },
+    )
+    val gate = CompletableDeferred<Unit>()
+    val waits = mutableListOf<Long>()
+    var signedIn = false
+    val viewModel = SignInViewModel(
+      store,
+      { _, _, _, _, _, _, _ -> signedIn = true },
+      PairingTransportFactory { transport },
+      now = { now },
+      wait = {
+        waits += it
+        now += it
+        if (waits.size == 2) gate.await()
+      },
+      deviceLabel = "Test TV",
+    )
+
+    viewModel.reset(address.display, null)
+    viewModel.startPairing()
+    runCurrent()
+
+    val waiting = viewModel.state.pairing as PairingState.Waiting
+    assertEquals(12, waiting.banSeconds)
+    assertEquals(listOf(5_000L, 12_000L), waits)
+
+    gate.complete(Unit)
+    advanceUntilIdle()
+    assertEquals(true, signedIn)
+    assertEquals(listOf(6_000L, 18_000L), transport.pollTimes)
+    assertEquals(PairingState.Idle, viewModel.state.pairing)
+  }
+
+  @Test
+  fun `a source ban from pairing start is terminal`() = runTest(dispatcher) {
+    val store = MemoryStore(context)
+    val transport = FakeTransport(
+      startOutcome = PairingStartOutcome.Failed(PairingErrorInfo(PairingFailure.SourceBanned, seconds = 20)),
+    )
+    val viewModel = viewModel(store, transport) { _, _, _, _, _, _, _ -> }
+
+    viewModel.reset(address.display, null)
+    viewModel.startPairing()
+    advanceUntilIdle()
+
+    val failed = viewModel.state.pairing as PairingState.Failed
+    assertEquals(PairingFailure.SourceBanned, failed.error.failure)
+    assertEquals(20, failed.error.seconds)
+    assertEquals(0, transport.pollCalls)
+  }
+
+  @Test
   fun `a late approval cannot persist or call back after cancellation`() = runTest(dispatcher) {
     val store = MemoryStore(context)
     val gate = CompletableDeferred<PairingPollOutcome>()
@@ -448,6 +557,35 @@ class SignInViewModelTest {
   }
 
   @Test
+  fun `password sign-in reports a source ban with its wait`() {
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    val server = MockWebServer()
+    server.start()
+    try {
+      val address = ServerAddress.parse(server.url("/").toString())!!
+      val store = MemoryStore(context)
+      val viewModel = SignInViewModel(store, { _, _, _, _, _, _, _ -> error("signed in") })
+      server.enqueue(MockResponse().setBody("""{"status":"ok","version":"0.7.61"}"""))
+      server.enqueue(MockResponse().setResponseCode(401).setBody("""{"messageKey":"err.notSignedIn"}"""))
+      server.enqueue(
+        MockResponse().setResponseCode(429).setHeader("Retry-After", "23")
+          .setBody("""{"messageKey":"err.signInBanned","vars":{"seconds":19}}"""),
+      )
+      viewModel.reset(address.display, null)
+      viewModel.onUsernameChange("demo")
+      viewModel.onPasswordChange("secret")
+      viewModel.signIn()
+      settle(viewModel)
+
+      assertEquals(ApiFailure.SourceBanned, viewModel.state.error)
+      assertEquals(23, viewModel.state.errorSeconds)
+      assertNull(store.loadSession(address.origin))
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
   fun `a challenge that arrives after the address changed is dropped`() {
     Dispatchers.setMain(Dispatchers.Unconfined)
     val server = MockWebServer()
@@ -633,10 +771,12 @@ class SignInViewModelTest {
     private val polls: ArrayDeque<PairingPollOutcome> = ArrayDeque(),
     private val gate: CompletableDeferred<PairingPollOutcome>? = null,
     private val expiresIn: Int = 300,
+    private val clock: () -> Long = { 0L },
   ) : PairingTransport {
     override val api: ApiClient = this@SignInViewModelTest.api
     var started = false
     var pollCalls = 0
+    val pollTimes = mutableListOf<Long>()
     var settingsCalls = 0
 
     override suspend fun start(deviceLabel: String): PairingStartOutcome {
@@ -649,6 +789,7 @@ class SignInViewModelTest {
 
     override suspend fun poll(pollToken: String): PairingPollOutcome {
       pollCalls += 1
+      pollTimes += clock()
       return gate?.await() ?: if (polls.isEmpty()) PairingPollOutcome.Pending else polls.removeFirst()
     }
 

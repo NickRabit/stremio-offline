@@ -81,6 +81,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
   const [phase, setPhase] = useState<Phase>("starting");
   const [remaining, setRemaining] = useState(0);
   const [error, setError] = useState("");
+  const [ban, setBan] = useState("");
   const [leaving, setLeaving] = useState(false);
 
   const link = useMemo(() => started ? phoneApprovalUrl(started.code, new URL(location.href), started.publicUrl) : null, [started]);
@@ -147,6 +148,26 @@ export function PhoneSignIn({ onSession, onCancel }: {
         setPhase("denied");
         return;
       }
+      if (value instanceof ApiError && value.messageKey === "err.signInBannedPermanent") {
+        stop();
+        setPhase("failed");
+        setError(describeError(value));
+        return;
+      }
+      const banSeconds = value instanceof ApiError ? Number(value.vars?.seconds) : NaN;
+      if (value instanceof ApiError && value.messageKey === "err.signInBanned" && Number.isFinite(banSeconds) && banSeconds > 0) {
+        if (!started || Date.now() + banSeconds * 1000 >= started.deadline) {
+          stop();
+          setPhase("failed");
+          setError(describeError(value));
+          return;
+        }
+        setPhase("waiting");
+        setError("");
+        setBan(describeError(value));
+        schedule(current, banSeconds);
+        return;
+      }
       const seconds = value instanceof ApiError && value.status === 429 ? Number(value.vars?.seconds) : NaN;
       if (value instanceof ApiError && value.status !== 429 && value.status !== 408 && value.status < 500) {
         stop();
@@ -161,6 +182,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
       if (inFlight.current === request) inFlight.current = null;
     }
     if (current !== generation.current) return;
+    setBan("");
     if (result.answer.status === "pending") schedule(current);
     else await enter(current, result.me, result.answer.username);
   };
@@ -175,6 +197,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
     const current = generation.current;
     setPhase("starting");
     setError("");
+    setBan("");
     setStarted(null);
     try {
       const next = await api.startPairing(browserDeviceLabel());
@@ -256,6 +279,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
         <dt>{t("pair.validFor")}</dt><dd>{clock(remaining)}</dd>
       </dl>
       <p className="login-lead" role="status">{t("phone.waiting")}</p>
+      {ban && <p className="login-lead" role="status">{ban}</p>}
     </>}
     {phase === "signingIn" && <p className="login-lead" role="status">{t("phone.signingIn")}</p>}
     {phase === "expired" && <p className="login-error" role="alert">{t("phone.expired")}</p>}

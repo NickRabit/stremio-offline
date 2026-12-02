@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.PairingFailure
 import cz.stremiooffline.tv.ui.components.BrandMark
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
@@ -210,7 +211,9 @@ fun SignInScreen(viewModel: SignInActions, prefillAddress: String, modifier: Mod
         val error = state.error
         if (error != null) {
           Text(
-            if (error == ApiFailure.TooMany) stringResource(R.string.tv_err_too_many, (state.errorSeconds ?: 0).toString())
+            if (error == ApiFailure.TooMany || error == ApiFailure.SourceBanned) {
+              stringResource(error.messageRes(), (state.errorSeconds ?: 0).toString())
+            }
             else stringResource(error.messageRes()),
             color = Tokens.Red,
             fontSize = 10.sp,
@@ -330,11 +333,25 @@ private fun PairingPanel(
           maxLines = 1,
         )
         Text(stringResource(R.string.pair_expires, state.expiresIn.toString()), color = Tokens.Muted, fontSize = 9.5.sp)
+        state.banSeconds?.let {
+          Text(
+            stringResource(R.string.err_sign_in_banned, it.toString()),
+            color = Tokens.Red,
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+          )
+        }
       }
       if (state.link.isNotBlank()) QrCode(state.link, Modifier.size(112.dp).testTag(TagPairQr))
     }
     is PairingState.Failed -> Text(
-      stringResource(state.error.failure.messageRes()),
+      if (state.error.failure == PairingFailure.SourceBanned && state.error.seconds != null) {
+        stringResource(state.error.failure.messageRes(), state.error.seconds.toString())
+      } else if (state.error.failure == PairingFailure.SourceBanned) {
+        stringResource(R.string.err_sign_in_banned_permanent)
+      } else {
+        stringResource(state.error.failure.messageRes())
+      },
       color = Tokens.Red,
       fontSize = 10.sp,
       lineHeight = 14.sp,
