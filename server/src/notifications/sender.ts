@@ -24,6 +24,7 @@ export type TransportResult =
   | { ok: false; retry: boolean; retryAfterMs?: number; gone?: "disable" | "delete"; reason: string };
 
 export interface NotificationTransport {
+  readonly wake?: boolean;
   send(destination: DestinationRow, message: OutgoingMessage): Promise<TransportResult>;
 }
 
@@ -95,6 +96,22 @@ export class NotificationSender {
     await this.running;
   }
 
+  async recover(): Promise<void> {
+    const database = this.deps.database;
+    if (!database) return;
+    const now = timestamp(this.deps.now());
+    await database.batch([
+      {
+        sql: "UPDATE notification_deliveries SET state = 'waiting', due_at = ?, updated_at = ? WHERE state = 'dispatching' AND attempts < ?",
+        params: [now, now, 1 + RETRY_MS.length],
+      },
+      {
+        sql: "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE state = 'dispatching' AND attempts >= ?",
+        params: [now, 1 + RETRY_MS.length],
+      },
+    ]);
+  }
+
   runOnce(): Promise<void> {
     if (this.running) return this.running;
     const running = this.run().then(
@@ -116,7 +133,7 @@ export class NotificationSender {
 
     const now = this.deps.now();
     const expired = await database.run(
-      "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE state IN ('waiting', 'dispatching') AND created_at < ?",
+      "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE state IN ('waiting', 'dispatching', 'awaiting_collection') AND created_at < ?",
       [timestamp(now), timestamp(now - EXPIRE_MS)],
     );
     if (expired.changes > 0) {
@@ -200,18 +217,16 @@ export class NotificationSender {
     const attemptId = this.newId();
     const attemptedAt = this.deps.now();
     const claimed = await database.run(
-      "UPDATE notification_deliveries SET attempts = attempts + 1, attempt_id = ?, updated_at = ? WHERE id = ? AND state = 'waiting'",
+      `UPDATE notification_deliveries SET attempts = attempts + 1, attempt_id = ?, updated_at = ?${transport.wake ? ", state = 'dispatching'" : ""} WHERE id = ? AND state = 'waiting'`,
       [attemptId, timestamp(attemptedAt), delivery.id],
     );
     if (claimed.changes === 0) return;
     const attempts = delivery.attempts + 1;
 
-    const message = {
-      ...renderMessage(kind, subjects, row.detail, this.deps.language(row.owner)),
-      kind,
-      urgent,
-      deliveryId: delivery.id,
-    };
+    const rendered = transport.wake
+      ? { title: "", body: "" }
+      : renderMessage(kind, subjects, row.detail, this.deps.language(row.owner));
+    const message = { ...rendered, kind, urgent, deliveryId: delivery.id };
     let result: TransportResult;
     try {
       result = await transport.send(row, message);
@@ -220,6 +235,13 @@ export class NotificationSender {
     }
 
     if (result.ok) {
+      if (transport.wake) {
+        await database.run(
+          "UPDATE notification_deliveries SET state = 'awaiting_collection', dispatched_at = ?, updated_at = ? WHERE id = ? AND attempt_id = ? AND state = 'dispatching'",
+          [timestamp(this.deps.now()), timestamp(this.deps.now()), delivery.id, attemptId],
+        );
+        return;
+      }
       await database.run(
         "UPDATE notification_deliveries SET state = 'sent', dispatched_at = ?, updated_at = ? WHERE id = ? AND attempt_id = ?",
         [timestamp(this.deps.now()), timestamp(this.deps.now()), delivery.id, attemptId],
@@ -236,14 +258,17 @@ export class NotificationSender {
     }
     if (result.retry && attempts < 1 + RETRY_MS.length) {
       const retryAfter = Number.isFinite(result.retryAfterMs) ? result.retryAfterMs! : 0;
+      const guard = transport.wake ? " AND state = 'dispatching'" : "";
+      const state = transport.wake ? ", state = 'waiting'" : "";
       await database.run(
-        "UPDATE notification_deliveries SET due_at = ?, updated_at = ? WHERE id = ? AND attempt_id = ?",
+        `UPDATE notification_deliveries SET due_at = ?, updated_at = ?${state} WHERE id = ? AND attempt_id = ?${guard}`,
         [timestamp(this.deps.now() + Math.max(RETRY_MS[attempts - 1]!, retryAfter)), timestamp(this.deps.now()), delivery.id, attemptId],
       );
       return;
     }
+    const guard = transport.wake ? " AND state = 'dispatching'" : "";
     await database.run(
-      "UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE id = ? AND attempt_id = ?",
+      `UPDATE notification_deliveries SET state = 'dropped', updated_at = ? WHERE id = ? AND attempt_id = ?${guard}`,
       [timestamp(this.deps.now()), delivery.id, attemptId],
     );
     log("WARN", "Notification delivery dropped", {

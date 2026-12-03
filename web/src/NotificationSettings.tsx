@@ -3,6 +3,13 @@ import { Bell } from "lucide-react";
 import { api, ApiError } from "./api";
 import { copyText } from "./clipboard";
 import { t } from "./i18n";
+import {
+  currentSubscription,
+  endpointId,
+  pushSupport,
+  subscribeThisBrowser,
+  unsubscribeThisBrowser,
+} from "./push-subscription";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import type {
   NotificationAdminView,
@@ -46,6 +53,9 @@ function useLatest<T>(value: T) {
 export function NotificationSettings({ restricted = false, onNotify, onError }: AccountProps) {
   const [view, setView] = useState<NotificationSettingsView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [browserEndpoint, setBrowserEndpoint] = useState<string | null>(null);
+  const [browserSubscriptionEndpoint, setBrowserSubscriptionEndpoint] = useState<string | null>(null);
+  const [browserChecked, setBrowserChecked] = useState(false);
   const [quietTimes, setQuietTimes] = useState(DEFAULT_QUIET);
   const reportError = useLatest(onError);
 
@@ -63,10 +73,42 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
     if (view?.prefs.quiet) setQuietTimes(view.prefs.quiet);
   }, [view?.prefs.quiet?.from, view?.prefs.quiet?.to]);
 
+  useEffect(() => {
+    let active = true;
+    setBrowserChecked(false);
+    if (!view?.channels.push || pushSupport() !== "supported") {
+      setBrowserEndpoint(null);
+      setBrowserSubscriptionEndpoint(null);
+      setBrowserChecked(true);
+      return () => { active = false; };
+    }
+    void currentSubscription().then(
+      async (subscription) => {
+        const id = subscription ? await endpointId(subscription.endpoint) : null;
+        if (active) {
+          setBrowserEndpoint(id);
+          setBrowserSubscriptionEndpoint(subscription?.endpoint ?? null);
+          setBrowserChecked(true);
+        }
+      },
+      () => {
+        if (active) {
+          setBrowserEndpoint(null);
+          setBrowserSubscriptionEndpoint(null);
+          setBrowserChecked(true);
+        }
+      },
+    );
+    return () => { active = false; };
+  }, [view?.channels.push]);
+
   if (restricted || !view) return null;
 
   const ntfy = view.destinations.find((destination) => destination.kind === "ntfy");
   const showNtfy = view.channels.ntfy || Boolean(ntfy);
+  const browser = view.destinations.find((destination) =>
+    destination.kind === "push" && destination.endpointId === browserEndpoint);
+  const support = pushSupport();
   const updateSettings = async (patch: Parameters<typeof api.updateNotificationSettings>[0]) => {
     setBusy(true);
     try { setView(await api.updateNotificationSettings(patch)); return true; }
@@ -128,13 +170,47 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
     if (!confirm(t("notifySettings.removeConfirm"))) return;
     void replaceView(() => api.removeNotificationDestination(destination.id));
   };
+  const enableBrowser = async () => {
+    if (!view.vapidPublicKey) return;
+    setBusy(true);
+    try {
+      const subscription = await subscribeThisBrowser(view.vapidPublicKey);
+      const json = subscription.toJSON();
+      if (!json.keys?.p256dh || !json.keys.auth) throw new Error();
+      const next = await api.savePush({
+        endpoint: subscription.endpoint,
+        keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+      });
+      setView(next);
+      setBrowserEndpoint(await endpointId(subscription.endpoint));
+      setBrowserSubscriptionEndpoint(subscription.endpoint);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const disableBrowser = async () => {
+    if (!browserEndpoint || !browserSubscriptionEndpoint) return;
+    setBusy(true);
+    try {
+      setView(await api.removePush(browserSubscriptionEndpoint));
+    } catch (error) {
+      onError(error);
+    } finally {
+      try { await unsubscribeThisBrowser(); } catch { /* the server side is already removed */ }
+      setBrowserEndpoint(null);
+      setBrowserSubscriptionEndpoint(null);
+      setBusy(false);
+    }
+  };
 
   return <section className="panel settings-section notification-section">
     <SettingsSectionHead icon={<Bell/>} title={t("notifySettings.title")} text={t("notifySettings.text")}/>
     {!view.available
       ? <p className="notice">{t("err.notificationsUnavailable")}</p>
       : <>
-        {!ntfy && !view.channels.ntfy && <p className="credentials-status muted">{t("notifySettings.noChannel")}</p>}
+        {!view.channels.ntfy && !view.channels.push && <p className="credentials-status muted">{t("notifySettings.noChannel")}</p>}
         <fieldset className="rules-fieldset notification-events">
           <legend>{t("notifySettings.events")}</legend>
           {EVENT_OPTIONS.map((option) => <label className="rules-check" key={option.kind}>
@@ -223,6 +299,36 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
             </div>}
           </div>
         </SettingControl>
+        {view.channels.push && support !== "desktopApp" && <div>
+          <h3>{t("notifySettings.browserTitle")}</h3>
+          <p className="setting-note">{t("notifySettings.browserHint")}</p>
+          {support === "unsupported" && <p className="setting-note">{t("notifySettings.browserUnsupported")}</p>}
+          {support === "homeScreen" && <p className="setting-note">{t("notifySettings.browserHomeScreen")}</p>}
+          {support === "supported" && Notification.permission === "denied" && <p className="setting-note">{t("notifySettings.browserBlocked")}</p>}
+          {support === "supported" && Notification.permission !== "denied" && browserChecked && (
+            browser ? <>
+              <SettingControl title={t("notifySettings.detail")} text={t("notifySettings.browserDetailHint")}>
+                <select
+                  aria-label={t("notifySettings.detail")}
+                  value={browser.detail}
+                  disabled={busy}
+                  onChange={(event) => void replaceView(() => api.updateNotificationDestination(browser.id, {
+                    detail: event.target.value as NotificationDestination["detail"],
+                  }))}
+                >
+                  <option value="titles">{t("notifySettings.detailTitles")}</option>
+                  <option value="plain">{t("notifySettings.detailPlain")}</option>
+                </select>
+              </SettingControl>
+              <div className="setting-actions">
+                <button disabled={busy} onClick={() => void testDestination(browser)}>{t("notifySettings.test")}</button>
+                <button className="danger" disabled={busy} onClick={() => void disableBrowser()}>{t("notifySettings.browserOff")}</button>
+              </div>
+            </> : <div className="setting-actions">
+              <button className="primary" disabled={busy} onClick={() => void enableBrowser()}>{t("notifySettings.browserOn")}</button>
+            </div>
+          )}
+        </div>}
         {showNtfy && <div>
           <h3>{t("notifySettings.ntfyTitle")}</h3>
           {!ntfy
@@ -292,10 +398,10 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
   if (restricted || !view) return null;
 
   const server = serverDraft ?? view.ntfy.server;
-  const save = async (ntfy: Parameters<typeof api.updateNotificationAdmin>[0]["ntfy"]) => {
+  const save = async (patch: Parameters<typeof api.updateNotificationAdmin>[0]) => {
     setBusy(true);
     try {
-      acceptView(await api.updateNotificationAdmin({ ntfy }));
+      acceptView(await api.updateNotificationAdmin(patch));
       return true;
     } catch (error) {
       onError(error);
@@ -313,11 +419,11 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
   const saveToken = async () => {
     const value = token.trim();
     if (!value || !tokenDraft) return;
-    if (await save({ token: value, expectedOrigin: tokenDraft.origin })) setTokenDraft(null);
+    if (await save({ ntfy: { token: value, expectedOrigin: tokenDraft.origin } })) setTokenDraft(null);
   };
   const removeToken = async () => {
     if (!confirm(t("notifyAdmin.tokenRemoveConfirm"))) return;
-    if (await save({ token: "", expectedOrigin: originOf(view.ntfy.server) })) setTokenDraft(null);
+    if (await save({ ntfy: { token: "", expectedOrigin: originOf(view.ntfy.server) } })) setTokenDraft(null);
   };
 
   return <section className="panel settings-section credentials-section notification-channel-section">
@@ -325,12 +431,23 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
     {!view.available
       ? <p className="notice">{t("err.notificationsUnavailable")}</p>
       : <>
+        <SettingControl title={t("notifyAdmin.push")} text={t("notifyAdmin.pushHint")}>
+          <select
+            aria-label={t("notifyAdmin.push")}
+            value={view.push.enabled ? "on" : "off"}
+            disabled={busy}
+            onChange={(event) => void save({ push: { enabled: event.target.value === "on" } })}
+          >
+            <option value="on">{t("notifyAdmin.on")}</option>
+            <option value="off">{t("notifyAdmin.off")}</option>
+          </select>
+        </SettingControl>
         <SettingControl title={t("notifyAdmin.enabled")}>
           <select
             aria-label={t("notifyAdmin.enabled")}
             value={view.ntfy.enabled ? "on" : "off"}
             disabled={busy}
-            onChange={(event) => void save({ enabled: event.target.value === "on" })}
+            onChange={(event) => void save({ ntfy: { enabled: event.target.value === "on" } })}
           >
             <option value="on">{t("notifyAdmin.on")}</option>
             <option value="off">{t("notifyAdmin.off")}</option>
@@ -351,7 +468,7 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
             />
           </label>
           <div className="setting-actions">
-            <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ server: server.trim() }).then((saved) => { if (saved) setServerDraft(null); })}>
+            <button className="primary" disabled={busy || server.trim() === view.ntfy.server} onClick={() => void save({ ntfy: { server: server.trim() } }).then((saved) => { if (saved) setServerDraft(null); })}>
               {t("common.save")}
             </button>
           </div>
@@ -363,7 +480,7 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
             aria-label={t("notifyAdmin.lan")}
             checked={view.ntfy.allowLan}
             disabled={busy}
-            onChange={(event) => void save({ allowLan: event.target.checked })}
+            onChange={(event) => void save({ ntfy: { allowLan: event.target.checked } })}
           />
           <span>{t("notifyAdmin.lan")}</span>
         </label>

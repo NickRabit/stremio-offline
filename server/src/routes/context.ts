@@ -28,6 +28,7 @@ export interface RouteContext {
    *  AirPlay grants. A sign-out or a password change must not touch its download queue. */
   stopUserSessions(userId: string): Promise<void>;
   forgetMediaPlayback?(userId: string): void;
+  forgetPush?(userId: string, target: { all: true } | { endpoint: string }): Promise<void>;
   /** Refuses at the moment a resource is issued or a transfer started: the account, its
    *  session, the secret behind the token, the rights and the content as they stand now. */
   requireAccess(req: express.Request, need?: AccessNeed): void;

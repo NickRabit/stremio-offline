@@ -104,6 +104,9 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/notifications\/settings$/ },
   { method: "PATCH", pattern: /^\/notifications\/settings$/ },
   { method: "POST", pattern: /^\/notifications\/ntfy$/ },
+  { method: "POST", pattern: /^\/notifications\/push$/ },
+  { method: "DELETE", pattern: /^\/notifications\/push$/ },
+  { method: "POST", pattern: /^\/notifications\/pending$/ },
   { method: "PATCH", pattern: /^\/notifications\/destinations\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/notifications\/destinations\/[^/]+$/ },
   { method: "POST", pattern: /^\/notifications\/destinations\/[^/]+\/test$/ },
@@ -210,6 +213,7 @@ export const CHILD_ALLOWED: Rule[] = rulesFor([
   ["POST", "/auth/logout"],
   ["GET", "/profiles"],
   ["POST", "/profiles/switch"],
+  ["POST", "/notifications/pending"],
   // A child picks a picture from the set; uploading its own stays refused.
   ["PATCH", "/auth/avatar"],
   ["GET", "/avatar/presets"],

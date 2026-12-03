@@ -9,6 +9,8 @@ import express from "express";
 import { createSession, parseCookies, readSession, SESSION_COOKIE, sessionUserId, type SessionInfo } from "../auth.js";
 import { messageKeyOf } from "../errors.js";
 import type { OutgoingMessage, TransportResult } from "../notifications/sender.js";
+import { PushCollector } from "../notifications/push-collect.js";
+import { textFor } from "../notifications/render.js";
 import { NotificationStore, type DestinationRow, type NtfyChannel } from "../notifications/store.js";
 import { defaultPrefs } from "../notifications/types.js";
 import { roleMiddleware } from "../roles.js";
@@ -16,6 +18,7 @@ import { openAppDatabase, type AppDatabase } from "../storage/app-database.js";
 import { defaultInstanceSettings, Store, type State } from "../store.js";
 import { emptyUserData, findUserById, newUserPermissions, type UserRecord } from "../users.js";
 import type { RouteContext } from "./context.js";
+import { registerAuthRoutes } from "./auth.js";
 import { registerNotificationRoutes } from "./notifications.js";
 
 const ADMIN = "usr_00000001";
@@ -61,6 +64,8 @@ interface Harness {
   base: string;
   store: Store;
   notifications: NotificationStore;
+  collector: PushCollector;
+  database?: AppDatabase;
   sent: Array<{ destination: DestinationRow; message: OutgoingMessage }>;
   setTransportResult(result: TransportResult): void;
   setLanguage(language: string): void;
@@ -121,7 +126,22 @@ async function mount(users: UserRecord[], available = true, options: MountOption
     now: () => Date.parse("2026-11-30T12:00:00.000Z"),
     timeZone: () => "UTC",
   });
+  let language = "en";
   await notifications.load();
+  const collector = new PushCollector({
+    database: wrapped.database,
+    store: notifications,
+    access: {
+      users: () => store.users(),
+      prefsFor: (id) => notifications.prefsFor(id),
+      addons: () => store.addons(),
+      libraries: () => store.libraries(),
+    },
+    language: () => language,
+    now: () => Date.parse("2026-11-30T12:00:00.000Z"),
+    timeZone: () => "UTC",
+    restricted: () => false,
+  });
   await notifications.saveNtfyChannel(options.ntfy ?? {});
 
   const currentSession = (req: express.Request): SessionInfo | undefined => {
@@ -162,7 +182,6 @@ async function mount(users: UserRecord[], available = true, options: MountOption
   }));
   const sent: Harness["sent"] = [];
   let transportResult: TransportResult = { ok: true };
-  let language = "en";
   registerNotificationRoutes(app, {
     ...ctx,
     notifications,
@@ -175,6 +194,15 @@ async function mount(users: UserRecord[], available = true, options: MountOption
       },
     },
     language: () => language,
+    collector,
+    vapidPublicKey: async () => "test-vapid-key",
+  });
+  registerAuthRoutes(app, {
+    ...ctx,
+    forgetPush: async (userId, target) => {
+      if ("all" in target) await notifications.removePushDestinations(userId);
+      else await notifications.removePushEndpoint(userId, target.endpoint);
+    },
   });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -191,6 +219,8 @@ async function mount(users: UserRecord[], available = true, options: MountOption
     base: `http://127.0.0.1:${port}`,
     store,
     notifications,
+    collector,
+    database: raw,
     sent,
     setTransportResult(result) {
       transportResult = result;
@@ -261,7 +291,8 @@ test("GET returns defaults, destinations, admin state and private caching", asyn
       createdAt: "2026-01-01T00:00:00.000Z",
       subscribeUrl: "https://ntfy.example/abcdefghijklmnopqrstuvwxyz",
     }],
-    channels: { ntfy: true },
+    channels: { ntfy: true, push: true },
+    vapidPublicKey: "test-vapid-key",
     admin: false,
   });
 
@@ -476,7 +507,8 @@ test("JSON storage reports notifications unavailable", async (t) => {
     available: false,
     prefs: defaultPrefs(false),
     destinations: [],
-    channels: { ntfy: false },
+    channels: { ntfy: false, push: false },
+    vapidPublicKey: null,
     admin: false,
   });
 
@@ -487,6 +519,22 @@ test("JSON storage reports notifications unavailable", async (t) => {
   });
   assert.equal(patch.status, 409);
   assert.equal(await keyOf(patch), "err.notificationsUnavailable");
+
+  const pendingResponse = await api(harness.base, "/api/notifications/pending", {
+    method: "POST",
+    cookie,
+    body: { endpoint: PUSH_ENDPOINT },
+  });
+  assert.equal(pendingResponse.status, 200);
+  assert.deepEqual(await pendingResponse.json(), {
+    viewer: USER,
+    child: false,
+    messages: [],
+    placeholder: {
+      title: "Stremio Offline",
+      body: textFor("notify.push.something", "en"),
+    },
+  });
 });
 
 test("both handlers refuse a request without a user", async (t) => {
@@ -511,6 +559,7 @@ test("administrators configure ntfy without receiving its token", async (t) => {
   assert.deepEqual(await initial.json(), {
     available: true,
     ntfy: { enabled: false, server: "", allowLan: false, tokenSet: false },
+    push: { enabled: true },
   });
 
   const saved = await api(harness.base, "/api/notifications/admin", {
@@ -530,6 +579,7 @@ test("administrators configure ntfy without receiving its token", async (t) => {
   assert.deepEqual(savedBody, {
     available: true,
     ntfy: { enabled: true, server: "https://ntfy.example", allowLan: true, tokenSet: true },
+    push: { enabled: true },
   });
   assert.ok(!JSON.stringify(savedBody).includes("secret-token"));
   assert.deepEqual(harness.notifications.ntfyChannel(), {
@@ -546,6 +596,30 @@ test("administrators configure ntfy without receiving its token", async (t) => {
   });
   assert.equal(cleared.status, 200);
   assert.equal((await cleared.json() as { ntfy: { tokenSet: boolean } }).ntfy.tokenSet, false);
+});
+
+test("administrators switch browser push independently and an empty patch is refused", async (t) => {
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin]);
+  t.after(harness.close);
+  const cookie = cookieFor(admin, "sid-admin-push");
+  const switched = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie,
+    body: { push: { enabled: false } },
+  });
+  assert.equal(switched.status, 200);
+  assert.deepEqual((await switched.json() as { push: unknown }).push, { enabled: false });
+  assert.deepEqual(harness.notifications.ntfyChannel(), {
+    enabled: false, server: "", allowLan: false, token: "",
+  });
+  const empty = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie,
+    body: {},
+  });
+  assert.equal(empty.status, 400);
+  assert.equal(await keyOf(empty), "err.invalidRequest");
 });
 
 test("the administrator route validates server and token fields", async (t) => {
@@ -726,6 +800,8 @@ test("new notification writes refuse children, cross-site requests and non-JSON 
   t.after(harness.close);
   const routes = [
     ["POST", "/api/notifications/ntfy", {}],
+    ["POST", "/api/notifications/push", pushBody()],
+    ["DELETE", "/api/notifications/push", { endpoint: PUSH_ENDPOINT }],
     ["PATCH", "/api/notifications/destinations/dest-1", { detail: "plain" }],
     ["DELETE", "/api/notifications/destinations/dest-1", {}],
     ["POST", "/api/notifications/destinations/dest-1/test", {}],
@@ -826,4 +902,239 @@ test("a token saved in a tab that still shows an older server is refused and lan
   assert.deepEqual(harness.notifications.ntfyChannel(), {
     enabled: true, server: "https://c.example", allowLan: false, token: "token-c",
   });
+});
+
+const PUSH_ENDPOINT = "https://fcm.googleapis.com/send/routes";
+
+const pushBody = (endpoint = PUSH_ENDPOINT) => ({
+  endpoint,
+  keys: { p256dh: "key", auth: "auth" },
+});
+
+const savePush = (harness: Harness, user: UserRecord, sid: string, endpoint = PUSH_ENDPOINT) =>
+  api(harness.base, "/api/notifications/push", {
+    method: "POST",
+    cookie: cookieFor(user, sid),
+    body: pushBody(endpoint),
+  });
+
+const pending = (harness: Harness, user: UserRecord, sid: string, endpoint = PUSH_ENDPOINT) =>
+  api(harness.base, "/api/notifications/pending", {
+    method: "POST",
+    cookie: cookieFor(user, sid),
+    body: { endpoint },
+  });
+
+const dispatchParentBatch = async (harness: Harness, owner: UserRecord, dedupe: string) => {
+  await harness.database!.batch(harness.notifications.stage([{
+    kind: "episode.released",
+    recipient: owner.id,
+    dedupeKey: dedupe,
+    subject: { name: "Parent Show", season: 1, episode: 2 },
+  }]));
+  const row = await harness.database!.get<{ id: string }>(
+    "SELECT id FROM notification_deliveries ORDER BY created_at DESC LIMIT 1",
+  );
+  assert.ok(row);
+  await harness.database!.run(
+    "UPDATE notification_deliveries SET state = 'dispatching', attempts = 1, attempt_id = 'attempt' WHERE id = ?",
+    [row.id],
+  );
+  return row.id;
+};
+
+test("push settings hide the endpoint and keys but expose the endpoint id and VAPID key", async (t) => {
+  const user = account(USER, "user");
+  const harness = await mount([user]);
+  t.after(harness.close);
+  const body = await (await savePush(harness, user, "sid-push-save")).json() as {
+    destinations: Array<Record<string, unknown>>;
+    channels: { push: boolean };
+    vapidPublicKey: string;
+  };
+  assert.equal(body.channels.push, true);
+  assert.equal(body.vapidPublicKey, "test-vapid-key");
+  assert.equal(body.destinations.length, 1);
+  assert.equal(body.destinations[0]!.kind, "push");
+  assert.equal(typeof body.destinations[0]!.endpointId, "string");
+  assert.equal(JSON.stringify(body).includes(PUSH_ENDPOINT), false);
+  assert.equal(JSON.stringify(body).includes("\"key\""), false);
+});
+
+test("a child viewer gets the other-profile placeholder and consumes nothing", async (t) => {
+  const parent = account(USER, "user");
+  const child = account(CHILD, "user", { child: true });
+  const harness = await mount([parent, child]);
+  t.after(harness.close);
+  assert.equal((await savePush(harness, parent, "sid-parent-save")).status, 200);
+  const delivery = await dispatchParentBatch(harness, parent, "parent:child");
+
+  const response = await pending(harness, child, "sid-child-pending");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    viewer: CHILD,
+    child: true,
+    messages: [],
+    placeholder: {
+      title: "Stremio Offline",
+      body: textFor("notify.push.otherProfile", "en"),
+    },
+  });
+  assert.equal((await harness.database!.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries WHERE id = ?",
+    [delivery],
+  ))?.state, "dispatching");
+});
+
+test("another adult gets the placeholder while the owner receives one batch then a placeholder", async (t) => {
+  const owner = account(USER, "user");
+  const other = account(ADMIN, "admin");
+  const harness = await mount([owner, other]);
+  t.after(harness.close);
+  assert.equal((await savePush(harness, owner, "sid-owner-save")).status, 200);
+  await dispatchParentBatch(harness, owner, "owner:other");
+
+  const otherAnswer = await pending(harness, other, "sid-other-pending");
+  assert.deepEqual((await otherAnswer.json() as { placeholder: { body: string } }).placeholder.body,
+    textFor("notify.push.otherProfile", "en"));
+
+  const own = await pending(harness, owner, "sid-owner-pending");
+  const ownBody = await own.json() as {
+    messages: Array<{ title: string; body: string; open: string }>;
+    placeholder: unknown;
+  };
+  assert.equal(ownBody.messages.length, 1);
+  assert.equal(ownBody.messages[0]!.body, "Parent Show S01E02 is out");
+  assert.equal(ownBody.messages[0]!.open, "following");
+  assert.equal(ownBody.placeholder, null);
+
+  const again = await pending(harness, owner, "sid-owner-pending-2");
+  assert.deepEqual(await again.json(), {
+    viewer: USER,
+    child: false,
+    messages: [],
+    placeholder: {
+      title: "Stremio Offline",
+      body: textFor("notify.push.something", "en"),
+    },
+  });
+});
+
+test("push registration refuses refused endpoints, cross-site requests and a switched-off channel", async (t) => {
+  const user = account(USER, "user");
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([admin, user]);
+  t.after(harness.close);
+  for (const endpoint of [
+    "http://fcm.googleapis.com/send/1",
+    "https://127.0.0.1/send/1",
+    "https://fcm.googleapis.com.example.org/send/1",
+  ]) {
+    const response = await api(harness.base, "/api/notifications/push", {
+      method: "POST",
+      cookie: cookieFor(user, "sid-refused-endpoint"),
+      body: pushBody(endpoint),
+    });
+    assert.equal(response.status, 400, endpoint);
+    assert.equal(await keyOf(response), "err.pushEndpointRefused", endpoint);
+  }
+
+  for (const [path, method, body] of [
+    ["/api/notifications/push", "POST", pushBody()],
+    ["/api/notifications/pending", "POST", { endpoint: PUSH_ENDPOINT }],
+  ] as const) {
+    const response = await api(harness.base, path, {
+      method,
+      cookie: cookieFor(user, "sid-cross-site-push"),
+      body,
+      fetchSite: "cross-site",
+    });
+    assert.equal(response.status, 403, path);
+  }
+
+  const off = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie: cookieFor(admin, "sid-push-admin-off"),
+    body: { push: { enabled: false } },
+  });
+  assert.equal(off.status, 200);
+  const refused = await savePush(harness, user, "sid-push-off");
+  assert.equal(refused.status, 409);
+  assert.equal(await keyOf(refused), "err.pushOff");
+});
+
+test("a switched-off push channel hands out nothing already queued", async (t) => {
+  const owner = account(USER, "user");
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([owner, admin]);
+  t.after(harness.close);
+  assert.equal((await savePush(harness, owner, "sid-owner-save-off")).status, 200);
+  await dispatchParentBatch(harness, owner, "owner:off");
+  const off = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie: cookieFor(admin, "sid-admin-channel-off"),
+    body: { push: { enabled: false } },
+  });
+  assert.equal(off.status, 200);
+  const answer = await (await pending(harness, owner, "sid-owner-pending-off")).json() as {
+    messages: unknown[];
+    placeholder: { body: string } | null;
+  };
+  assert.deepEqual(answer.messages, []);
+  assert.equal(answer.placeholder?.body, textFor("notify.push.something", "en"));
+});
+
+test("a child can call pending but not the push registration route", async (t) => {
+  const child = account(CHILD, "user", { child: true });
+  const harness = await mount([child]);
+  t.after(harness.close);
+  const accepted = await pending(harness, child, "sid-child-allowed");
+  assert.equal(accepted.status, 200);
+  const refused = await savePush(harness, child, "sid-child-refused");
+  assert.equal(refused.status, 403);
+  assert.equal(await keyOf(refused), "err.notAllowed");
+});
+
+test("sign-out removes only the caller's endpoint, while everywhere removes all their push subscriptions", async (t) => {
+  const owner = account(USER, "user");
+  const other = account(ADMIN, "admin");
+  const harness = await mount([owner, other]);
+  t.after(harness.close);
+  const ownerOne = "https://fcm.googleapis.com/send/owner-1";
+  const ownerTwo = "https://fcm.googleapis.com/send/owner-2";
+  const otherOne = "https://fcm.googleapis.com/send/other-1";
+  assert.equal((await savePush(harness, owner, "sid-save-owner-1", ownerOne)).status, 200);
+  assert.equal((await savePush(harness, owner, "sid-save-owner-2", ownerTwo)).status, 200);
+  assert.equal((await savePush(harness, other, "sid-save-other", otherOne)).status, 200);
+
+  const single = await api(harness.base, "/api/auth/logout", {
+    method: "POST",
+    cookie: cookieFor(owner, "sid-logout-one"),
+    body: { pushEndpoint: ownerOne },
+  });
+  assert.equal(single.status, 204);
+  assert.deepEqual(await harness.database!.all<{ endpoint: string }>(
+    "SELECT endpoint FROM notification_destinations ORDER BY endpoint",
+  ), [{ endpoint: ownerTwo }, { endpoint: otherOne }].sort((left, right) => left.endpoint.localeCompare(right.endpoint)));
+
+  const otherEndpoint = await api(harness.base, "/api/auth/logout", {
+    method: "POST",
+    cookie: cookieFor(owner, "sid-logout-other-endpoint"),
+    body: { pushEndpoint: otherOne },
+  });
+  assert.equal(otherEndpoint.status, 204);
+  assert.equal((await harness.database!.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_destinations WHERE endpoint = ?",
+    [otherOne],
+  ))?.count, 1, "another account's endpoint is untouched");
+
+  const everywhere = await api(harness.base, "/api/auth/logout", {
+    method: "POST",
+    cookie: cookieFor(owner, "sid-logout-everywhere"),
+    body: { everywhere: true },
+  });
+  assert.equal(everywhere.status, 204);
+  assert.deepEqual(await harness.database!.all<{ endpoint: string }>(
+    "SELECT endpoint FROM notification_destinations ORDER BY endpoint",
+  ), [{ endpoint: otherOne }]);
 });

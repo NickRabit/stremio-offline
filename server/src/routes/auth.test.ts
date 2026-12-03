@@ -645,6 +645,7 @@ test("signing in as the migrated user works and the cookie names the user id", a
   // The language and the personal data came across with the account.
   const me = await api(harness.base, "/api/auth/me", { cookie: `${SESSION_COOKIE}=${cookie}` });
   assert.deepEqual(await me.json(), {
+    id: owner!.id,
     username: "Ondra", role: "admin", language: "cs", mustChangePassword: false,
     child: false, catalogue: false, canSwitch: false, hasPin: false, twoFactor: false, twoFactorSetupRequired: false,
   });
@@ -681,6 +682,7 @@ test("GET /api/auth/me reports whether the switcher is useful and whether this a
   const response = await api(harness.base, "/api/auth/me", { cookie });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
+    id: owner.id,
     username: "owner",
     role: "admin",
     language: "en",

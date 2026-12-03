@@ -7,6 +7,8 @@ import { LOCALES, LOCALE_NAMES, localeTag, useI18n, type Locale } from "./i18n";
 import { PairDeviceDialog } from "./PairDeviceDialog";
 import { PhoneSignIn } from "./PhoneSignIn";
 import { withSignInLock } from "./sign-in-lock";
+import { changeViewer } from "./push-viewer";
+import { currentSubscription, meIdentity } from "./push-subscription";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
@@ -63,7 +65,8 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
     setError("");
     setBusy(true);
     try {
-      await finish(await withSignInLock(() => api.loginCode({ challenge, ...factorBody(recovery, factor) })));
+      await finish(await withSignInLock(() =>
+        changeViewer(() => api.loginCode({ challenge, ...factorBody(recovery, factor) }), meIdentity)));
     } catch (value) {
       if (value instanceof ApiError && value.messageKey === "err.challengeExpired") {
         setChallenge("");
@@ -88,7 +91,8 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
         onSession(await withSignInLock(() => api.setup(username.trim(), password, locale)));
       } else {
         try {
-          await finish(await withSignInLock(() => api.login(username.trim(), password, remember)));
+          await finish(await withSignInLock(() =>
+            changeViewer(() => api.login(username.trim(), password, remember), meIdentity)));
         } catch (value) {
           if (value instanceof ApiError && value.messageKey === "err.secondFactorRequired" && typeof value.body?.challenge === "string") {
             setChallenge(value.body.challenge);
@@ -202,7 +206,10 @@ export function PasswordChangeRequired({ session, onSession }: {
     finally { setBusy(false); }
   };
 
-  const signOut = async () => { try { await api.logout(false); } finally { location.reload(); } };
+  const signOut = async () => {
+    const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
+    try { await changeViewer(() => api.logout(false, endpoint), meIdentity); } finally { location.reload(); }
+  };
 
   return <div className="login-screen">
     <form className="panel login-card" onSubmit={submit}>
@@ -312,7 +319,8 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
 
   const signOut = async (everywhere: boolean) => {
     if (everywhere && !confirm(t("auth.signOutEverywhereConfirm"))) return;
-    try { await api.logout(everywhere); } finally { location.reload(); }
+    const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
+    try { await changeViewer(() => api.logout(everywhere, endpoint), meIdentity); } finally { location.reload(); }
   };
 
   const savePin = async () => {
@@ -496,7 +504,10 @@ export function TwoFactorSetupRequired({ session, onSession }: {
 }) {
   const { t } = useI18n();
   const [locked, setLocked] = useState(false);
-  const signOut = async () => { try { await api.logout(false); } finally { location.reload(); } };
+  const signOut = async () => {
+    const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
+    try { await changeViewer(() => api.logout(false, endpoint), meIdentity); } finally { location.reload(); }
+  };
   const finish = async () => {
     const current = await api.me().catch(() => null);
     // The factor is on whatever /auth/me says; a failed read must not leave the gate up.

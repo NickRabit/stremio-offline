@@ -623,9 +623,10 @@ export type NotificationKind = "episode.released" | "episode.downloaded" | "down
   | "security.admins" | "security.twoFactorWeakened" | "security.adminSignIn" | "security.passwordEnvReset"
   | "security.signInBan" | "security.signInBurst" | "security.newAdminAddress";
 export interface NotificationPrefs { events: Record<NotificationKind, boolean>; allAccounts: boolean; quiet: { from: string; to: string } | null }
-export interface NotificationDestination { id: string; kind: string; detail: "titles" | "plain"; disabledReason: string | null; createdAt: string; topic: string | null; subscribeUrl?: string }
-export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean }; admin: boolean }
-export interface NotificationAdminView { available: boolean; ntfy: { enabled: boolean; server: string; allowLan: boolean; tokenSet: boolean } }
+export interface NotificationDestination { id: string; kind: string; detail: "titles" | "plain"; disabledReason: string | null; createdAt: string; topic: string | null; subscribeUrl?: string; endpointId?: string }
+export interface PushSaveBody { endpoint: string; keys: { p256dh: string; auth: string }; detail?: "titles" | "plain"; previousEndpoint?: string }
+export interface NotificationSettingsView { available: boolean; prefs: NotificationPrefs; destinations: NotificationDestination[]; channels: { ntfy: boolean; push: boolean }; vapidPublicKey: string | null; admin: boolean }
+export interface NotificationAdminView { available: boolean; ntfy: { enabled: boolean; server: string; allowLan: boolean; tokenSet: boolean }; push: { enabled: boolean } }
 export interface Capabilities { h264: boolean; hevc: boolean; hevc10: boolean; vp8: boolean; vp9: boolean; av1: boolean; aac: boolean; mp3: boolean; opus: boolean; vorbis: boolean; ac3: boolean; eac3: boolean; flac: boolean }
 export type UpNextAt = "end" | "pct97" | "pct98" | "pct99" | "sec30" | "sec60" | "sec120" | "sec180";
 export interface PlaybackChapter { start: number; end: number; title?: string }
@@ -681,7 +682,7 @@ export interface UserAccount {
 /** `mustChangePassword` is set when an administrator chose the password this session signed
  *  in with. The server refuses everything but the change itself while it stands. */
 export interface Session {
-  username: string; role: UserRole; language?: Locale; mustChangePassword?: boolean;
+  id?: string; username: string; role: UserRole; language?: Locale; mustChangePassword?: boolean;
   child?: boolean; catalogue?: boolean;
   avatar?: Avatar;
   canSwitch?: boolean; hasPin?: boolean;

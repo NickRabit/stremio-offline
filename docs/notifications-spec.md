@@ -1,7 +1,8 @@
 # Notifications
 
-Status: the core and ntfy shipped in 0.7.177 (PR boundaries 1 and 2 below);
-Web Push, Telegram and desktop notifications are still proposed. Revised after a fresh-context review on
+Status: the core and ntfy shipped in 0.7.177 (PR boundaries 1 and 2 below), and
+Web Push shipped with PR boundary 3 (PUSH-1). Telegram and desktop notifications
+are still proposed. Revised after a fresh-context review on
 2026-11-29 and a second review (DeepSeek, checked against 0.7.176) on
 2026-11-30. Roadmap entry: [Notifications](roadmap.md#notifications), first in
 the owner's order of 2026-11-29.
@@ -31,7 +32,7 @@ Read these before changing anything; the design leans on each of them.
 | Child accounts | `CHILD_ALLOWED`, `CHILD_CATALOGUE_ALLOWED` (`roles.ts`), [users.md](users.md#child-accounts) | A child cannot download, see the queue or change settings. **A child with Catalogue browsing may follow a series** (`POST /follows`, `/follows/new-episodes`), without automatic downloads. A child may read `GET /settings`. |
 | Who may see what | `addonAllowed` / `allowedAddons` (`addons.ts`), library grants (`library-grants.ts`), `ownerSeesLibrary` (queue hook), `USER_ALLOWED` | An ordinary account sees only its own jobs and follows. `allowedAddons` checks the grant **only, not `addon.enabled`**. No route today hides a follow when its addon grant is removed; Home filters follows only by the addon's `showOnHome`. |
 | Request gate | `OPEN_PATHS`, `roleMiddleware` (`roles.ts`), session middleware (`index.ts`) | A request without a valid session gets 401 before any handler, unless its path is in `OPEN_PATHS`. |
-| Sign-out | `POST /api/auth/logout` (`routes/auth.ts`) | The body carries only `{ everywhere }`. |
+| Sign-out | `POST /api/auth/logout` (`routes/auth.ts`) | The body may carry `{ everywhere, pushEndpoint }`; Web Push cleanup is idempotent and scoped to the caller. |
 | Profile switching | `POST /api/profiles/switch` (`routes/profiles.ts`) | Revokes the caller's session id and issues a new cookie for the target (~167–186). One browser moves between household accounts — the core of the shared-device problem. |
 | Outbound requests | `safeFetch` (`security.ts`) refuses private addresses unless `ALLOW_PRIVATE_ADDONS` / `ALLOW_ADDON_HOSTS` (env only); `OutboundGuard` (`outbound.ts`) is a per-host rate limiter and circuit breaker that counts timeouts as failures | There is no per-host LAN exception an administrator sets in the interface, except the media-server connection's own `allowLan`. |
 | Secrets | `realDebridToken`, `tmdbApiKey` in `state.json` (carried in the settings backup); the encrypted vault `media-server-secrets.ts` (`media-server.key`) | Two existing patterns. |
@@ -39,7 +40,7 @@ Read these before changing anything; the design leans on each of them.
 | Instance settings | `PATCH /api/settings` (`routes/settings.ts`), `InstanceSettings` (`store.ts`) | The settings route is `PATCH`, not `PUT`. |
 | Schema | `MIGRATIONS` in `server/src/storage/migrations.ts` | Last version is 12 at 0.7.176; the next free number is taken when the PR is written. |
 | Translations | `web/src/i18n/*.ts` (ten catalogues); `scripts/android-strings.mjs` | The server has no catalogue; the TV's strings are generated from the web catalogues by a key list. |
-| Web app shell | `web/public/manifest.webmanifest` | Installable, but **no service worker yet**. |
+| Web app shell | `web/public/manifest.webmanifest`, `web/public/sw.js` | Installable; the notifications-only service worker handles `push` and `notificationclick`, caches nothing and is served with `Cache-Control: no-cache`. |
 | Storage engine | SQLite (`adr/0001-sqlite-storage.md`); first run may fall back to JSON (`storage/storage-mode.ts`) | Row-level writes; the owner wants no write without a change on the NAS. Notifications need SQLite (decision 3). |
 
 ## Decisions
@@ -430,6 +431,14 @@ is due).
   (token changed or revoked) sets `disabled_reason` on the destination and
   shows it in the account's settings. Either way its unfinished batches are discarded. A disabled destination gets no
   new rows; turning it on again does not replay anything.
+- **Catch-up per wake.** A Web Push wake carries no delivery id, so `pending`
+  returns every batch waiting for this browser, oldest first, at most five.
+  A wake that collected nothing (another profile on screen, an expired cookie,
+  a failed fetch) leaves its batch behind, and the next wake catches up
+  instead of staying one message behind. If two workers answer concurrent
+  wakes, the second gets the placeholder instead of nothing. Every browser
+  push therefore shows something, which Safari requires before it decides a
+  subscription has gone silent.
 - **Cap:** at most 20 *messages* (distinct accepted dispatches, counted once per batch) an hour per
   destination; further messages wait for the next hour. `queue.halted` is
   never capped. The public ntfy.sh server also has its own daily limit for
@@ -639,7 +648,7 @@ One feature, one PR chain, screenshots once at the end:
    preferences routes and settings page section, the string generator,
    `sameOriginOnly`. No outside channel; the in-app drain notice is untouched.
 2. **ntfy** and the administrator settings (smallest channel; fits the NAS).
-3. **Web Push** (the iPhone prototype passed on 2026-12-03) — VAPID, service worker,
+3. **Web Push** (shipped in PUSH-1; the iPhone prototype passed on 2026-12-03) — VAPID, service worker,
    subscription lifecycle, close-on-switch, scenarios 1, 2, 6.
 4. **Later**: Telegram (below), desktop system notifications.
 

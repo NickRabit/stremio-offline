@@ -185,7 +185,7 @@ test("saving default-on preferences creates releaseSince and later unchanged sav
 test("ntfy channel configuration round-trips and unchanged saves write nothing", async (t) => {
   const { database, store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
   assert.deepEqual(store.ntfyChannel(), { enabled: false, server: "", allowLan: false, token: "" });
-  assert.deepEqual(store.channelsView(), { ntfy: false });
+  assert.deepEqual(store.channelsView(), { ntfy: false, push: true });
 
   const saved = await store.saveNtfyChannel({
     enabled: true,
@@ -199,7 +199,7 @@ test("ntfy channel configuration round-trips and unchanged saves write nothing",
     allowLan: true,
     tokenSet: true,
   });
-  assert.deepEqual(store.channelsView(), { ntfy: true });
+  assert.deepEqual(store.channelsView(), { ntfy: true, push: true });
   assert.equal(counts.run, 1);
   assert.deepEqual(await database.get("SELECT kind FROM notification_channels"), { kind: "ntfy" });
 
@@ -219,6 +219,115 @@ test("ntfy channel configuration round-trips and unchanged saves write nothing",
     allowLan: true,
     token: "secret-token",
   });
+});
+
+test("the push channel defaults on and unchanged saves write nothing", async (t) => {
+  const { database, store, counts } = await fixture(t, { users: [{ id: ADMIN, role: "admin" }] });
+  assert.deepEqual(store.pushChannel(), { enabled: true });
+  assert.deepEqual(await store.savePushChannel(true), { enabled: true });
+  assert.equal(counts.run, 0);
+  assert.deepEqual(await store.savePushChannel(false), { enabled: false });
+  assert.equal(counts.run, 1);
+  assert.deepEqual(await database.get("SELECT kind, data FROM notification_channels"), {
+    kind: "push",
+    data: JSON.stringify({ enabled: false }),
+  });
+  const reloaded = new NotificationStore({
+    database,
+    users: () => [{ id: ADMIN, role: "admin" }],
+    now: () => NOW,
+    timeZone: () => "UTC",
+  });
+  await reloaded.load();
+  assert.deepEqual(reloaded.pushChannel(), { enabled: false });
+});
+
+test("push subscriptions update in place and expose only a stable endpoint id", async (t) => {
+  const { database, store, counts } = await fixture(t);
+  const endpoint = "https://fcm.googleapis.com/send/fixed-endpoint";
+  const first = await store.savePushSubscription(USER, {
+    endpoint,
+    p256dh: "first-key",
+    auth: "first-auth",
+    origin: "https://example.test",
+  });
+  assert.equal(first.kind, "push");
+  assert.equal(first.detail, "titles");
+  assert.equal(first.endpointId, "5218e6319250807519e88d0d038257ef");
+  assert.equal(JSON.stringify(first).includes(endpoint), false);
+  assert.equal(JSON.stringify(first).includes("first-key"), false);
+  assert.equal(counts.batch, 1);
+
+  const updated = await store.savePushSubscription(USER, {
+    endpoint,
+    p256dh: "second-key",
+    auth: "second-auth",
+    origin: "https://example.test",
+    detail: "plain",
+  });
+  assert.equal(updated.id, first.id);
+  assert.equal(updated.detail, "plain");
+  const row = await database.get<{ data: string }>("SELECT data FROM notification_destinations WHERE id = ?", [first.id]);
+  assert.deepEqual(JSON.parse(row!.data), {
+    p256dh: "second-key",
+    auth: "second-auth",
+    origin: "https://example.test",
+  });
+  assert.equal((await store.pushDestinationByEndpoint(endpoint))?.owner, USER);
+});
+
+test("moving an endpoint to another owner drops that subscription's unfinished batch", async (t) => {
+  const { database, store } = await fixture(t, {
+    users: [{ id: USER, role: "user" }, { id: OTHER, role: "user" }],
+  });
+  const endpoint = "https://fcm.googleapis.com/send/move-1";
+  await store.savePushSubscription(USER, {
+    endpoint,
+    p256dh: "p",
+    auth: "a",
+    origin: "https://example.test",
+  });
+  await database.batch(store.stage([event(USER, "move")]));
+  assert.equal((await database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_deliveries",
+  ))?.count, 1);
+
+  await store.savePushSubscription(OTHER, {
+    endpoint,
+    p256dh: "p2",
+    auth: "a2",
+    origin: "https://example.test",
+  });
+  assert.deepEqual(await database.all("SELECT owner FROM notification_destinations"), [{ owner: OTHER }]);
+  assert.equal((await database.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM notification_deliveries",
+  ))?.count, 0);
+  assert.deepEqual(store.destinationsFor(USER), []);
+  assert.equal(store.destinationsFor(OTHER)[0]?.kind, "push");
+});
+
+test("a replacement endpoint keeps the previous detail and deletes the old row", async (t) => {
+  const { database, store } = await fixture(t);
+  const previousEndpoint = "https://fcm.googleapis.com/send/old";
+  const endpoint = "https://fcm.googleapis.com/send/new";
+  const old = await store.savePushSubscription(USER, {
+    endpoint: previousEndpoint,
+    p256dh: "old-p",
+    auth: "old-a",
+    origin: "https://example.test",
+    detail: "plain",
+  });
+  const replacement = await store.savePushSubscription(USER, {
+    endpoint,
+    p256dh: "new-p",
+    auth: "new-a",
+    origin: "https://example.test",
+    previousEndpoint,
+  });
+  assert.notEqual(replacement.id, old.id);
+  assert.equal(replacement.detail, "plain");
+  assert.deepEqual(await database.all("SELECT endpoint FROM notification_destinations"), [{ endpoint }]);
+  assert.deepEqual(store.destinationsFor(USER).map((destination) => destination.id), [replacement.id]);
 });
 
 test("a new ntfy destination chooses detail by child presence and starts releases", async (t) => {

@@ -171,6 +171,8 @@ import { createFollowNotifier } from "./notifications/follow-events.js";
 import { SecurityNotifier } from "./notifications/security-events.js";
 import { NotificationSender } from "./notifications/sender.js";
 import { createNtfyTransport } from "./notifications/ntfy.js";
+import { PushCollector } from "./notifications/push-collect.js";
+import { createWebPushTransport, vapidLoader } from "./notifications/web-push.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -268,8 +270,14 @@ if (database) {
   await reconcilePendingSignIns({ store, policy: signInPolicy });
 }
 await notifications.load();
+const vapid = vapidLoader(DATA_DIR);
 const notificationTransports = {
   ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),
+  push: createWebPushTransport({
+    keys: vapid,
+    enabled: () => notifications.pushChannel().enabled,
+    log,
+  }),
 };
 const notificationLanguage = (id: string) => store.prefs(id).uiLanguage;
 const security = new SecurityNotifier({
@@ -292,6 +300,20 @@ const notificationSender = new NotificationSender({
   },
   language: notificationLanguage,
   transports: notificationTransports,
+  now: Date.now,
+  timeZone: serverTimeZone,
+  restricted: restrictedMode,
+});
+const pushCollector = new PushCollector({
+  database,
+  store: notifications,
+  access: {
+    users: () => store.users(),
+    prefsFor: (id) => notifications.prefsFor(id),
+    addons: () => store.addons(),
+    libraries: () => store.libraries(),
+  },
+  language: notificationLanguage,
   now: Date.now,
   timeZone: serverTimeZone,
   restricted: restrictedMode,
@@ -1085,6 +1107,10 @@ setInterval(() => {
 const routeContext: RouteContext = {
   store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
+  forgetPush: async (userId, target) => {
+    if ("all" in target) await notifications.removePushDestinations(userId);
+    else await notifications.removePushEndpoint(userId, target.endpoint);
+  },
   requireAccess, stopContentAccess, security,
 };
 registerAuthRoutes(app, routeContext);
@@ -1094,6 +1120,8 @@ registerNotificationRoutes(app, {
   notifications,
   transports: notificationTransports,
   language: notificationLanguage,
+  collector: pushCollector,
+  vapidPublicKey: async () => (await vapid()).publicKey,
 });
 registerSecurityRoutes(app, routeContext);
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
@@ -3403,6 +3431,9 @@ app.use(express.static(webRoot, {
       res.setHeader("Cache-Control", ASSET_CACHE_CONTROL);
       res.setHeader("Vary", "Accept-Encoding");
     }
+    if (path.dirname(path.resolve(file)) === webRoot && path.basename(file) === "sw.js") {
+      res.setHeader("Cache-Control", "no-cache");
+    }
     if (file.endsWith("index.html")) res.setHeader("Cache-Control", "no-store");
   },
 }));
@@ -3469,6 +3500,7 @@ process.on("uncaughtException", (error) => {
 // `HOST` is what the desktop shell narrows to loopback; a plain install keeps the whole
 // interface. The port that comes back is the one the socket took, not the one requested.
 const listenTarget = resolveListenTarget();
+await notificationSender.recover();
 try {
   const bound = await startServer({ app, ...listenTarget });
   markServerReady();

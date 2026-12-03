@@ -2,7 +2,7 @@ import { serverText, t } from "./i18n";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, Download, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, MediaServerConnection, MediaServerProvider, NewEpisode, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, Download, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, MediaServerConnection, MediaServerProvider, NewEpisode, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
@@ -369,6 +369,8 @@ export const api = {
   updateNotificationSettings: (patch: { events?: Partial<Record<NotificationKind, boolean>>; allAccounts?: boolean; quiet?: { from: string; to: string } | null }) =>
     request<NotificationSettingsView>("/api/notifications/settings", { method: "PATCH", body: JSON.stringify(patch) }),
   setUpNtfy: () => request<NotificationSettingsView>("/api/notifications/ntfy", { method: "POST", body: "{}" }),
+  savePush: (body: PushSaveBody) => request<NotificationSettingsView>("/api/notifications/push", { method: "POST", body: JSON.stringify(body) }),
+  removePush: (endpoint: string) => request<NotificationSettingsView>("/api/notifications/push", { method: "DELETE", body: JSON.stringify({ endpoint }) }),
   updateNotificationDestination: (id: string, patch: { detail: "titles" | "plain" }) =>
     request<NotificationSettingsView>(`/api/notifications/destinations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   removeNotificationDestination: (id: string) =>
@@ -376,7 +378,7 @@ export const api = {
   testNotificationDestination: (id: string) =>
     request<{ ok: boolean }>(`/api/notifications/destinations/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" }),
   notificationAdmin: () => request<NotificationAdminView>("/api/notifications/admin"),
-  updateNotificationAdmin: (patch: { ntfy: { enabled?: boolean; server?: string; allowLan?: boolean; token?: string; expectedOrigin?: string } }) =>
+  updateNotificationAdmin: (patch: { ntfy?: { enabled?: boolean; server?: string; allowLan?: boolean; token?: string; expectedOrigin?: string }; push?: { enabled: boolean } }) =>
     request<NotificationAdminView>("/api/notifications/admin", { method: "PATCH", body: JSON.stringify(patch) }),
   views: () => request<UserViews>("/api/views"),
   updateViews: (patch: Partial<UserViews>) => request<UserViews>("/api/views", { method: "PATCH", body: JSON.stringify(patch) }),
@@ -564,7 +566,8 @@ export const api = {
   login: (username: string, password: string, remember: boolean) => request<Session>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, remember }) }),
   loginCode: (body: { challenge: string; code?: string; recoveryCode?: string }) =>
     request<Session & { recoveryCodesLeft?: number }>("/api/auth/login/code", { method: "POST", body: JSON.stringify(body) }),
-  logout: (everywhere = false) => request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere }) }),
+  logout: (everywhere = false, pushEndpoint?: string) =>
+    request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere, ...(pushEndpoint ? { pushEndpoint } : {}) }) }),
   changeCredentials: (payload: { username?: string; currentPassword?: string; newPassword: string; code?: string; recoveryCode?: string }) => request<Session>("/api/auth/password", { method: "PATCH", body: JSON.stringify(payload) }),
   twoFactor: () => request<TwoFactorStatus>("/api/auth/two-factor"),
   twoFactorSetup: (currentPassword: string) => request<TwoFactorSetup>("/api/auth/two-factor/setup", { method: "POST", body: JSON.stringify({ currentPassword }) }),

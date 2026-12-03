@@ -376,6 +376,20 @@ relative's PIN on purpose; the cost is typing that password once.
 
 Restricted mode lists no profiles and refuses the switch.
 
+## Browser notifications
+
+An adult can turn on **This browser** under Settings -> Account -> Notifications.
+The page asks the browser for permission, subscribes this browser and lets the
+account choose whether lock-screen text shows titles or only a generic message.
+The test button confirms delivery. The same subscription stays with the browser
+across profile switches and is removed on sign-out.
+
+Web Push works in desktop browsers and Android Chrome. On iPhone and iPad it
+requires iOS or iPadOS 16.4 or newer and the app added to the home screen; it
+does not work in Safari browser chrome. The desktop apps show no browser option.
+An administrator can switch Web Push off for the instance under
+Settings -> Services; it is on by default.
+
 ## Child accounts
 
 A child account is an ordinary account with one more switch: **Settings →

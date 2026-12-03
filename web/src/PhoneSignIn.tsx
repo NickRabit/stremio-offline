@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
 import { api, ApiError, describeError } from "./api";
 import { useI18n } from "./i18n";
+import { viewerIdentity } from "./push-subscription";
+import { reconcileViewer } from "./push-viewer";
 import { withSignInLock } from "./sign-in-lock";
 import type { PairingStart, Session } from "./types";
 
@@ -116,6 +118,8 @@ export function PhoneSignIn({ onSession, onCancel }: {
     token.current = null;
     stop();
     if (pending && username !== undefined && me.username !== username) await cancelFirmly(pending);
+    // The cookie now names this account: record it before anything titled can be shown for it.
+    await reconcileViewer(viewerIdentity(me));
     onSession(me);
   };
 
