@@ -28,7 +28,7 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 | Notifications: browser notifications | ntfy has shipped (0.7.177). Next: Web Push for the browser and the iPhone home-screen app, after a payload-free push prototype on a real iPhone through the tunnel; then Telegram and desktop system notifications on the same core. See [Notifications](#notifications). |
+| 1 | Notifications: browser notifications | ntfy has shipped (0.7.177). Next: Web Push for the browser and the iPhone home-screen app; the payload-free push prototype passed on the owner's iPhone on 2026-12-03; then Telegram and desktop system notifications on the same core. See [Notifications](#notifications). |
 | 2 | Following a series from the television | Follow a series for its new episodes from the Android TV detail, in the same D-pad panel style as the season download that already exists. Small work on a known pattern. See [Android TV](#android-tv). |
 | 3 | Collections, lists and smarter Home rows | TMDB film series and hand-made lists an account can share, then Home rows from a filter, a "Because you watched" row and lists as rows. NuvioTV 1.1 has just added lists to its library (watchlist, manual, external and dynamic), which confirms the direction. See [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
@@ -555,8 +555,9 @@ the change that caused them, folded per two minutes, checked again at delivery
 against what the account may see, and never sent to child accounts.
 Notifications need SQLite storage.
 
-Still open: Web Push (browser and iPhone home-screen app; prototype the
-payload-free push with a credentialed fetch on a real iPhone first), Telegram,
+Still open: Web Push (browser and iPhone home-screen app; the payload-free
+push with a credentialed fetch worked on a real iPhone on 2026-12-03, see
+[the prototype](notifications-spec.md#iphone-prototype-2026-12-03)), Telegram,
 desktop system notifications.
 
 ### Player extras
