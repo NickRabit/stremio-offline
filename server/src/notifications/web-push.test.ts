@@ -73,7 +73,8 @@ test("VAPID keys are created once with mode 0600 and reused", async (t) => {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const first = await loadVapidKeys(dir);
   const file = path.join(dir, "push-vapid.json");
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  // Windows has no POSIX file modes: stat reports 0o666 whatever was asked.
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
   const second = await loadVapidKeys(dir);
   assert.deepEqual(second, first);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), first);
