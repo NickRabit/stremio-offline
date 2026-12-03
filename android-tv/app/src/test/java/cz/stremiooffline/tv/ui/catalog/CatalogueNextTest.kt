@@ -123,7 +123,7 @@ class CatalogueNextTest {
     api.streamsValues["series:tt1:1:2"] = listOf(StreamDto(sourceId = "s2", kind = "remote", playable = true, name = "Two HD"))
     mount(api)
     compose.waitUntil(5_000) { bridge.offer != null }
-    assertEquals("Show · Two", bridge.offer?.title)
+    assertEquals("Show · S1 · E2 · Two", bridge.offer?.title)
 
     compose.runOnUiThread { bridge.advance() }
     compose.waitForIdle()
@@ -290,7 +290,7 @@ class CatalogueNextTest {
     advance()
     compose.waitUntil(5_000) { played.size == 2 }
     assertEquals("a2", played.last().sourceId)
-    compose.waitUntil(5_000) { bridge.offer?.title == "Show · Three" }
+    compose.waitUntil(5_000) { bridge.offer?.title == "Show · S1 · E3 · Three" }
 
     advance()
     compose.waitUntil(5_000) { played.size == 3 }

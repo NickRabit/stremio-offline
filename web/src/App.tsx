@@ -61,6 +61,7 @@ import { Empty, Nav, Onboarding } from "./app-chrome";
 import { FavoritesView } from "./FavoritesView";
 import { CatalogueTitleDetail, catalogueStreamId, type CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import { ImdbRating, imdbRating } from "./ImdbRating";
+import { episodeLine } from "./episode-code";
 import { TitleExtraFacts, TitleExtrasActions } from "./TitleExtras";
 import { clearTitleExtrasCache, useTitleExtras } from "./title-extras";
 import { Downloads } from "./DownloadsPage";
@@ -205,16 +206,18 @@ const abortedRequest = (error: unknown) => error instanceof DOMException && erro
 const typeLabel = (type: string) => type === "movie" ? t("catalog.movies") : type === "series" ? t("catalog.series") : type;
 const touchDevice = () => (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0)
   || (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
-/** A video entry may carry nothing but its place in the show; the episode list names it by that. */
-const episodeLabel = (video: Video) => video.title || video.name
-  || (video.season != null || video.episode != null
-    ? `${String(video.season ?? 0).padStart(2, "0")}×${String(video.episode ?? 0).padStart(2, "0")}`
-    : t("episodes.one"));
+/** How the player, the up-next card and a queued download name an episode: its place in the show
+ *  first, so two episodes are never told apart only by a name the addon may not even give. */
+const episodeLabel = (video: Video) => {
+  const name = video.title || video.name;
+  if (video.season == null && video.episode == null) return name || t("episodes.one");
+  return episodeLine(video.season ?? 0, video.episode ?? 0, name);
+};
 
 /** What the player names a shared detail's title: its name, and for an episode its numbering
  *  beside it, so the row on screen is never the wrong episode of the right show. */
 const detailPlaybackTitle = (target: CatalogueDetailTarget) => target.season != null && target.episode != null
-  ? `${target.name} · ${String(target.season).padStart(2, "0")}×${String(target.episode).padStart(2, "0")}`
+  ? `${target.name} · ${episodeLine(target.season, target.episode, target.episodeTitle)}`
   : target.name;
 
 
@@ -3687,6 +3690,7 @@ export function App() {
     ...(episode.season != null ? { season: episode.season } : {}),
     ...(episode.episode != null ? { episode: episode.episode } : {}),
     ...(episode.id != null ? { videoId: String(episode.id) } : {}),
+    ...(episode.title || episode.name ? { episodeTitle: episode.title || episode.name } : {}),
   });
   // The next episode's rows are read while this one plays, so the countdown meets a list already
   // there. A local file or a media server answers for its own episode, and asks for nothing here.

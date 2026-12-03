@@ -451,6 +451,8 @@ class CatalogDetailTest {
     press(Key.DirectionCenter)
     val target = played.single()
     assertEquals("series:tt1:1:3", target.key)
+    // The player names the episode by its place in the show too, not by its title alone.
+    assertEquals("Show · S1 · E3 · Three", target.title)
     assertEquals("series", target.subtitleType)
     assertEquals("tt1:1:3", target.subtitleTarget)
     assertEquals("show.jpg", target.poster)

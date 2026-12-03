@@ -14,6 +14,7 @@ import { EpisodePicker } from "./EpisodePicker";
 import { NativeLibrarySaveDialog, type NativeSaveLibrary } from "./NativeLibrarySaveDialog";
 import { defaultSource, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
+import { episodeLine } from "./episode-code";
 import { Player } from "./Player";
 import { streamGroupLabel } from "./source-rows";
 import { SaveTargetDialog } from "./SaveTargetDialog";
@@ -1224,8 +1225,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   };
 
   const sequence = [...episodes.items].sort(episodeOrder);
-  const episodeTitle = (item: RemoteItem) =>
-    `${t("mediaServer.episodeLabel", { season: item.season ?? 0, episode: item.episode ?? 0 })} · ${item.name}`;
+  const episodeTitle = (item: RemoteItem) => episodeLine(item.season ?? 0, item.episode ?? 0, item.name);
   const playIndex = playing ? sequence.findIndex((item) => item.id === playing.item.id) : -1;
   const playPrevious = playIndex > 0 ? sequence[playIndex - 1] : null;
   const playNext = playIndex >= 0 && playIndex < sequence.length - 1 ? sequence[playIndex + 1] : null;
