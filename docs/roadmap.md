@@ -12,7 +12,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 Rechecked against `origin/main` at `51532905` (0.7.183) on 2026-12-03.
 The owner set the order of the next three items on 2026-11-29: the numbered
 rows below, first to third. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
-Stremio and Nuvio on 2026-11-05, extended on 2026-11-18 and 2026-11-29 (see
+Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
 which items need the strongest model for design and review. The dated engineering audit later in this file is
@@ -48,6 +48,11 @@ metadata store, or scheduler for each platform.
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Proposed | What a Continue watching card opens | Per account: play at once or open the title detail, like the catalogue's **Panel \| Detail** choice; Nuvio added it on mobile and TV. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Proposed | Episode ratings and season posters | A rating beside each episode and the season's own poster in the season tabs (NuvioTV 1.2). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Proposed | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), as Plex has promised. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Sign-in security: overview, bans and alerts | Since 0.7.182: the real client address behind a trusted proxy (`TRUST_PROXY`), **Statistics → Sign-in security** with the history of attempts, automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. Docker Desktop on macOS and Windows hides the client address behind its gateway, so bans only work on Linux Docker such as the NAS. See [Accounts → Sign-in security](users.md#sign-in-security). |
 | Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
@@ -710,6 +715,46 @@ Also noticed and declined: Stremio's Live TV page with a programme guide
 player) and Nuvio's ClearKey-protected streams on webOS (no such sources
 here).
 
+### Rechecked on 2026-12-03
+
+Compared again with Nuvio (Mobile 1.0 to 1.1 beta 4, TV 1.1 to 1.2 beta 4),
+Stremio (Tech Update #90, Web 6.1), Emby 4.10.2 and Plex (Media Server 1.43.6
+beta), and checked against `main` at 0.7.183. Already here and not repeated:
+falling back to the next source when one fails, a remembered playback speed.
+None of the items below exists in the code today.
+
+- **Plex as a third media server** (Nuvio Mobile 1.1 and NuvioTV 1.2): Plex
+  Media Server libraries beside [Jellyfin and Emby](#jellyfin-and-emby-libraries),
+  under the same rules: read-only, every byte through our proxy, per-library
+  grants, history kept here. Plex signs in through plex.tv with its own token
+  and serves files and metadata differently, so it is a new provider behind
+  the existing boundary, not a variant of the Jellyfin one.
+- **What a Continue watching card opens** (Nuvio Mobile 0.6.13, NuvioTV 1.2):
+  per account, play from the saved position at once or open the title detail.
+  The same shape as the catalogue's **Panel | Detail** choice (0.7.180), on
+  the web, desktop and Android TV.
+- **Subtitles after a skip back** (Emby 4.10.2, "automatic subtitles on skip
+  back"): with subtitles off, a skip back of up to about 30 seconds shows the
+  subtitles in the preferred language until playback passes the point it
+  started from. Useful on the TV, where turning subtitles on takes several
+  presses.
+- **Episode ratings and season posters** (NuvioTV 1.2): a rating beside each
+  episode in the list and the season's own poster in the season tabs, from
+  TMDB. Belongs with [More ratings](#direction-and-delivery-order) and the
+  title detail.
+- **Import lists from other services** (Plex promised importing lists from
+  other platforms by the end of 2026): an IMDb or Letterboxd list imported
+  once into [Collections and lists](#collections-and-lists), titles matched by
+  IMDb id; unmatched titles listed, not dropped silently.
+- **Smaller subtitle extras** for [Subtitles](#subtitles): fonts of one's own
+  for subtitles (NuvioTV imports them from a phone), the outline width (Nuvio),
+  and subtitles on trailers (NuvioTV 1.2).
+
+Also noticed and declined: magnet links and `.torrent` files in Stremio's
+desktop app (the owner does not want torrents handled here beyond the existing
+Real-Debrid hand-off), Usenet sources and a memory-only torrent cache (Nuvio),
+and Plex's new free live channels.
+
 ### Two-factor sign-in
 
 Delivered; see [Done](#done) and [two-factor-spec.md](two-factor-spec.md). The
@@ -823,6 +868,9 @@ The [implementation specification](sign-in-security-spec.md) defines the propose
 - A public social network of lists, reactions and follows (Plex 2026).
 - Anime episode renumbering and AniSkip (Nuvio): only if the household starts
   watching anime.
+- Magnet links, `.torrent` files and Usenet as sources (Stremio desktop,
+  Nuvio): the owner decided on 2026-12-03 not to handle torrents here beyond
+  the existing Real-Debrid hand-off.
 
 ### Implementation risk
 
@@ -833,8 +881,8 @@ implements it too. Elsewhere a cheaper implementer with a clear task is enough.
 | Risk | Items | Why |
 | --- | --- | --- |
 | Strongest model throughout | Library bulk rename, guided library split, the system audit and refactoring, send to the television and watch together | Moving files on the NAS together with metadata, favourites and progress must survive a crash and never delete on uncertainty; real-time sync spans three clients. |
-| Strongest model for design and review | Trakt and Simkl, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in, sign-in security | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor or a ban that must never lock the only administrator out, and a client address that must not be taken from a header nobody vouches for. |
-| Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource |  Contained client or read-only server work with existing patterns to follow. |
+| Strongest model for design and review | Trakt and Simkl, Plex as a media server, NFO files, the remote bitrate cap, notifications, automatic subtitle sync, two-factor sign-in, sign-in security | Tokens and two-way sync conflicts; writes on the NAS; telling LAN from remote; never revealing a title an account or a child may not see; audio alignment that must not make subtitles worse; a second factor or a ban that must never lock the only administrator out, and a client address that must not be taken from a header nobody vouches for. |
+| Cheaper implementer | Finish time, progressive seeking, spoiler-safe Up next, interface scale, more ratings, subtitle styling on the TV, night audio, smarter Home rows, idle screen, collections, Home spotlight, media keys, addon order per resource, what Continue watching opens, subtitles after a skip back, episode ratings and season posters, list import |  Contained client or read-only server work with existing patterns to follow. |
 
 ## Engineering health
 
