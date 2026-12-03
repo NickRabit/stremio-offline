@@ -218,6 +218,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     // interface would otherwise render the whole app and watch every call it makes come back
     // refused, with nothing to say why or what to do about it.
     res.json({
+      id: user.id,
       username: user.username,
       role: user.role,
       language,
@@ -988,6 +989,17 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         } })));
       await ctx.stopOwnedPlayback(info.sid);
       log("INFO", "Sign-out", { username: findUserById(ctx.store.users(), info.userId)?.username });
+    }
+    try {
+      if (req.body?.everywhere) {
+        await ctx.forgetPush?.(info.userId, { all: true });
+      } else if (typeof req.body?.pushEndpoint === "string" && req.body.pushEndpoint.length <= 1000) {
+        await ctx.forgetPush?.(info.userId, { endpoint: req.body.pushEndpoint });
+      }
+    } catch (error) {
+      log("WARN", "Push subscription cleanup on sign-out failed", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
     }
     ctx.forgetMediaPlayback?.(info.userId);
     res.status(204).end();

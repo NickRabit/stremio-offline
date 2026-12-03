@@ -16,6 +16,20 @@ const clipboard = vi.hoisted(() => ({
 }));
 
 vi.mock("./clipboard", () => ({ copyText: clipboard.copyText }));
+const push = vi.hoisted(() => ({
+  pushSupport: vi.fn((): "supported" | "unsupported" | "homeScreen" | "desktopApp" => "supported"),
+  currentSubscription: vi.fn(async () => null as PushSubscription | null),
+  endpointId: vi.fn(async (endpoint: string) => `id:${endpoint}`),
+  subscribeThisBrowser: vi.fn(),
+  unsubscribeThisBrowser: vi.fn(async () => null as string | null),
+}));
+vi.mock("./push-subscription", () => ({
+  pushSupport: push.pushSupport,
+  currentSubscription: push.currentSubscription,
+  endpointId: push.endpointId,
+  subscribeThisBrowser: push.subscribeThisBrowser,
+  unsubscribeThisBrowser: push.unsubscribeThisBrowser,
+}));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -42,7 +56,8 @@ const accountView = (over: Partial<NotificationSettingsView> = {}): Notification
   available: true,
   prefs: { events: defaultEvents(), allAccounts: false, quiet: null },
   destinations: [],
-  channels: { ntfy: true },
+  channels: { ntfy: true, push: false },
+  vapidPublicKey: null,
   admin: false,
   ...over,
 });
@@ -58,9 +73,21 @@ const destination = (over: Partial<NotificationDestination> = {}): NotificationD
   ...over,
 });
 
+const pushDestination = (over: Partial<NotificationDestination> = {}): NotificationDestination => ({
+  id: "push/1",
+  kind: "push",
+  detail: "titles",
+  disabledReason: null,
+  createdAt: "2026-11-30T10:00:00.000Z",
+  topic: null,
+  endpointId: `id:browser-endpoint`,
+  ...over,
+});
+
 const adminView = (over: Partial<NotificationAdminView> = {}): NotificationAdminView => ({
   available: true,
   ntfy: { enabled: false, server: "https://ntfy.sh", allowLan: false, tokenSet: false },
+  push: { enabled: true },
   ...over,
 });
 
@@ -109,6 +136,13 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
       state.account = { ...state.account, destinations: [next] };
       return json(state.account);
     }
+    if (url === "/api/notifications/push") {
+      state.account = {
+        ...state.account,
+        destinations: method === "DELETE" ? [] : [pushDestination()],
+      };
+      return json(state.account);
+    }
     if (url === "/api/notifications/destinations/ntfy%2F1") {
       if (method === "DELETE") {
         state.account = { ...state.account, destinations: [] };
@@ -133,13 +167,14 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
     if (url === "/api/notifications/admin") {
       if (method === "PATCH") {
         const patch = JSON.parse(body ?? "{}") as {
-          ntfy: Partial<NotificationAdminView["ntfy"]> & { token?: string; expectedOrigin?: string };
+          ntfy?: Partial<NotificationAdminView["ntfy"]> & { token?: string; expectedOrigin?: string };
+          push?: NotificationAdminView["push"];
         };
-        if (patch.ntfy.expectedOrigin !== undefined && patch.ntfy.expectedOrigin !== new URL(state.admin.ntfy.server).origin) {
+        if (patch.ntfy?.expectedOrigin !== undefined && patch.ntfy.expectedOrigin !== new URL(state.admin.ntfy.server).origin) {
           return json({ error: "The ntfy server was changed in the meantime.", messageKey: "err.ntfyServerChanged" }, 409);
         }
-        delete patch.ntfy.expectedOrigin;
-        const tokenSet = patch.ntfy.token === undefined ? state.admin.ntfy.tokenSet : patch.ntfy.token !== "";
+        if (patch.ntfy) delete patch.ntfy.expectedOrigin;
+        const tokenSet = patch.ntfy?.token === undefined ? state.admin.ntfy.tokenSet : patch.ntfy.token !== "";
         state.admin = {
           ...state.admin,
           ntfy: {
@@ -147,6 +182,7 @@ const installFetch = (initialAccount = accountView(), initialAdmin = adminView()
             ...patch.ntfy,
             tokenSet,
           },
+          push: patch.push ?? state.admin.push,
         };
       }
       return json(state.admin);
@@ -203,6 +239,13 @@ beforeEach(() => {
   clipboard.copyText.mockClear();
   onNotify.mockReset();
   onError.mockReset();
+  push.pushSupport.mockReturnValue("supported");
+  push.currentSubscription.mockResolvedValue(null);
+  push.endpointId.mockImplementation(async (endpoint: string) => `id:${endpoint}`);
+  push.subscribeThisBrowser.mockReset();
+  push.unsubscribeThisBrowser.mockReset();
+  push.unsubscribeThisBrowser.mockResolvedValue("browser-endpoint");
+  vi.stubGlobal("Notification", { permission: "default" });
   document.body.innerHTML = "";
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -226,7 +269,7 @@ describe("NotificationSettings", () => {
   });
 
   it("keeps events and quiet hours when no channel is available", async () => {
-    await renderAccount(accountView({ channels: { ntfy: false } }));
+    await renderAccount(accountView({ channels: { ntfy: false, push: false } }));
     expect(host.textContent).toContain(en["notifySettings.noChannel"]);
     expect(host.querySelector(".notification-events")).not.toBeNull();
     expect(byAria<HTMLSelectElement>(en["notifySettings.quiet"])).not.toBeNull();
@@ -475,9 +518,95 @@ describe("NotificationSettings", () => {
     await renderAccount(accountView({ destinations: [destination({ disabledReason: "gone" })] }));
     expect(host.querySelector(".notice")?.textContent).toBe(en["notifySettings.disabled"]);
   });
+
+  it("hides the browser block in the desktop app", async () => {
+    push.pushSupport.mockReturnValue("desktopApp");
+    await renderAccount(accountView({
+      channels: { ntfy: false, push: true },
+      vapidPublicKey: "vapid-public",
+    }));
+    expect(host.textContent).not.toContain(en["notifySettings.browserTitle"]);
+  });
+
+  it("turns browser notifications on and saves the subscription", async () => {
+    const subscription = {
+      endpoint: "browser-endpoint",
+      toJSON: () => ({ keys: { p256dh: "browser-key", auth: "browser-auth" } }),
+    } as unknown as PushSubscription;
+    push.subscribeThisBrowser.mockResolvedValue(subscription);
+    await renderAccount(accountView({
+      channels: { ntfy: false, push: true },
+      vapidPublicKey: "vapid-public",
+    }));
+    const turnOn = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["notifySettings.browserOn"])!;
+    await act(async () => {
+      turnOn.click();
+      await flush();
+      await flush();
+    });
+    expect(push.subscribeThisBrowser).toHaveBeenCalledWith("vapid-public");
+    expect(writes()).toContainEqual({
+      url: "/api/notifications/push",
+      method: "POST",
+      body: JSON.stringify({
+        endpoint: "browser-endpoint",
+        keys: { p256dh: "browser-key", auth: "browser-auth" },
+      }),
+    });
+  });
+
+  it("turns browser notifications off on the server and in the browser", async () => {
+    push.currentSubscription.mockResolvedValue({
+      endpoint: "browser-endpoint",
+      options: { applicationServerKey: new Uint8Array([1]) },
+    } as unknown as PushSubscription);
+    await renderAccount(accountView({
+      channels: { ntfy: false, push: true },
+      vapidPublicKey: "vapid-public",
+      destinations: [pushDestination()],
+    }));
+    const turnOff = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["notifySettings.browserOff"])!;
+    await act(async () => {
+      turnOff.click();
+      await flush();
+      await flush();
+    });
+    expect(writes()).toContainEqual({
+      url: "/api/notifications/push",
+      method: "DELETE",
+      body: JSON.stringify({ endpoint: "browser-endpoint" }),
+    });
+    expect(push.unsubscribeThisBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains a blocked browser permission", async () => {
+    vi.stubGlobal("Notification", { permission: "denied" });
+    await renderAccount(accountView({
+      channels: { ntfy: false, push: true },
+      vapidPublicKey: "vapid-public",
+    }));
+    expect(host.textContent).toContain(en["notifySettings.browserBlocked"]);
+    expect(host.textContent).not.toContain(en["notifySettings.browserOn"]);
+  });
 });
 
 describe("NotificationChannelSettings", () => {
+  it("switches browser push independently and places it before ntfy", async () => {
+    await renderAdmin();
+    const pushSelect = byAria<HTMLSelectElement>(en["notifyAdmin.push"]);
+    const ntfySelect = byAria<HTMLSelectElement>(en["notifyAdmin.enabled"]);
+    expect(pushSelect.compareDocumentPosition(ntfySelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => {
+      pushSelect.value = "off";
+      pushSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      await flush();
+    });
+    expect(JSON.parse(writes()[0]!.body!)).toEqual({ push: { enabled: false } });
+    expect(byAria<HTMLSelectElement>(en["notifyAdmin.push"]).value).toBe("off");
+  });
+
   it("binds a token to the server this tab showed and reloads when another tab moved it", async () => {
     const installed = installFetch(accountView(), adminView({
       ntfy: { enabled: true, server: "https://a.example/ntfy", allowLan: false, tokenSet: false },

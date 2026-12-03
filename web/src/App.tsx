@@ -40,6 +40,8 @@ import { ResumeView } from "./ResumeView";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { locale, localeTag, setLocale, t, useI18n, type Key } from "./i18n";
+import { changeViewer, reconcileViewer } from "./push-viewer";
+import { currentSubscription, meIdentity, pushSupport, refreshSubscription, viewerIdentity } from "./push-subscription";
 import { runtimeLabel } from "./runtime-format";
 import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, resolveStreamSort, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
 import { freshPrefetch, NEXT_PREFETCH_FRESH_MS } from "./next-prefetch";
@@ -396,6 +398,7 @@ export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const requestViewRef = useRef<(target: View) => void>(() => undefined);
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
   useLayoutEffect(() => {
@@ -1523,13 +1526,31 @@ export function App() {
       openViewNow(target);
     });
   };
+  requestViewRef.current = requestView;
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      const message: unknown = event.data;
+      if (typeof message !== "object" || message === null) return;
+      const { type, view: target } = message as { type?: unknown; view?: unknown };
+      if (type !== "stremio-offline-open"
+        || (target !== "home" && target !== "following" && target !== "downloads")) return;
+      requestViewRef.current(target);
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []);
   const toggleSidebar = () => setSidebarCollapsed((current) => {
     const next = !current;
     try { localStorage.setItem("sidebar-collapsed", next ? "1" : "0"); } catch { /* private mode may forbid storage */ }
     return next;
   });
   /** The account menu and the child switcher sign out through the same call. */
-  const signOut = async () => { try { clearHomeCache(); await api.logout(); } finally { location.reload(); } };
+  const signOut = async () => {
+    const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
+    try { clearHomeCache(); await changeViewer(() => api.logout(false, endpoint), meIdentity); }
+    finally { location.reload(); }
+  };
   const applyOwnAvatar = (answer: { avatar: Avatar | null }) => {
     const avatar = answer.avatar ?? undefined;
     setSession((current) => {
@@ -1731,11 +1752,37 @@ export function App() {
   // rides along on this one call. Only a fresh install falls back to the browser's guess.
   useEffect(() => {
     api.me()
-      .then((status) => {
+      .then(async (status) => {
         if (status.language) setLocale(status.language);
+        // Recorded alongside start-up, never ahead of it: the app does not wait on IndexedDB.
+        void reconcileViewer(viewerIdentity(status), {
+          signIn: t("notify.push.signIn"),
+          something: t("notify.push.something"),
+        });
         if ("setup" in status) { setSetupNeeded(true); setSession(null); } else setSession(status);
+        const requested = new URLSearchParams(location.search).get("open");
+        if (requested === "following" || requested === "downloads") {
+          const url = new URL(location.href);
+          url.searchParams.delete("open");
+          history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
+          window.setTimeout(() => requestViewRef.current(requested), 0);
+        }
+        if (!("setup" in status) && !status.child && pushSupport() === "supported") {
+          try {
+            if (await currentSubscription()) {
+              const view = await api.notificationSettings();
+              await refreshSubscription(view, api.savePush);
+            }
+          } catch { /* a subscription refresh must not keep the signed-in app from starting */ }
+        }
       })
-      .catch(() => setSession(null));
+      .catch(() => {
+        void reconcileViewer(null, {
+          signIn: t("notify.push.signIn"),
+          something: t("notify.push.something"),
+        });
+        setSession(null);
+      });
   }, []);
   // Loading data only makes sense after signing in; before that it would just throw 401s.
   // Every settings answer is merged into the state rather than assigned over it: an ordinary

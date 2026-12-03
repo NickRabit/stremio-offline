@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AppError } from "../errors.js";
 import { DOWNLOAD_WINDOW_TIME } from "../download-window.js";
 import type { AppDatabase, Statement } from "../storage/app-database.js";
@@ -36,6 +36,7 @@ export interface DestinationView {
   kind: string;
   detail: "titles" | "plain";
   topic: string | null;
+  endpointId?: string;
   disabledReason: string | null;
   createdAt: string;
 }
@@ -52,6 +53,10 @@ export interface NtfyChannelView {
   server: string;
   allowLan: boolean;
   tokenSet: boolean;
+}
+
+export interface PushChannel {
+  enabled: boolean;
 }
 
 export interface DestinationRow {
@@ -74,6 +79,11 @@ const defaultNtfyChannel = (): NtfyChannel => ({
   allowLan: false,
   token: "",
 });
+
+const defaultPushChannel = (): PushChannel => ({ enabled: true });
+
+export const endpointId = (endpoint: string): string =>
+  createHash("sha256").update(endpoint).digest("hex").slice(0, 32);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -140,7 +150,9 @@ export class NotificationStore {
   private readonly storedPrefs = new Map<string, unknown>();
   private readonly destinations = new Map<string, DestinationView[]>();
   private ntfy = defaultNtfyChannel();
+  private push = defaultPushChannel();
   private ntfyChain: Promise<unknown> = Promise.resolve();
+  private pushChain: Promise<unknown> = Promise.resolve();
   private haltAt: string | undefined;
 
   constructor(deps: NotificationStoreDeps) {
@@ -159,6 +171,7 @@ export class NotificationStore {
     this.storedPrefs.clear();
     this.destinations.clear();
     this.ntfy = defaultNtfyChannel();
+    this.push = defaultPushChannel();
     this.haltAt = undefined;
     if (!this.database) return;
     const [prefs, destinations, channels, halt] = await Promise.all([
@@ -169,10 +182,11 @@ export class NotificationStore {
         kind: string;
         detail: "titles" | "plain";
         topic: string | null;
+        endpoint: string | null;
         disabled_reason: string | null;
         created_at: string;
-      }>("SELECT id, owner, kind, detail, topic, disabled_reason, created_at FROM notification_destinations"),
-      this.database.get<{ data: string }>("SELECT data FROM notification_channels WHERE kind = 'ntfy'"),
+      }>("SELECT id, owner, kind, detail, topic, endpoint, disabled_reason, created_at FROM notification_destinations"),
+      this.database.all<{ kind: string; data: string }>("SELECT kind, data FROM notification_channels WHERE kind IN ('ntfy', 'push')"),
       this.database.get<{ started_at: string }>("SELECT started_at FROM notification_halt WHERE id = 1"),
     ]);
     for (const row of prefs) {
@@ -189,16 +203,22 @@ export class NotificationStore {
         kind: row.kind,
         detail: row.detail,
         topic: row.topic,
+        ...(row.kind === "push" && row.endpoint ? { endpointId: endpointId(row.endpoint) } : {}),
         disabledReason: row.disabled_reason,
         createdAt: row.created_at,
       });
       this.destinations.set(row.owner, list);
     }
-    if (channels) {
+    for (const channel of channels) {
       try {
-        this.ntfy = ntfyChannelFrom(JSON.parse(channels.data));
+        const data: unknown = JSON.parse(channel.data);
+        if (channel.kind === "ntfy") this.ntfy = ntfyChannelFrom(data);
+        else if (channel.kind === "push" && isObject(data) && typeof data.enabled === "boolean") {
+          this.push = { enabled: data.enabled };
+        }
       } catch {
-        this.ntfy = defaultNtfyChannel();
+        if (channel.kind === "ntfy") this.ntfy = defaultNtfyChannel();
+        else this.push = defaultPushChannel();
       }
     }
     this.haltAt = halt?.started_at;
@@ -208,8 +228,30 @@ export class NotificationStore {
     return { ...this.ntfy };
   }
 
-  channelsView(): { ntfy: boolean } {
-    return { ntfy: this.ntfy.enabled && this.ntfy.server !== "" };
+  pushChannel(): PushChannel {
+    return { ...this.push };
+  }
+
+  channelsView(): { ntfy: boolean; push: boolean } {
+    return {
+      ntfy: this.ntfy.enabled && this.ntfy.server !== "",
+      push: this.push.enabled,
+    };
+  }
+
+  savePushChannel(enabled: boolean): Promise<{ enabled: boolean }> {
+    const run = this.pushChain.then(async () => {
+      if (this.push.enabled !== enabled && this.database) {
+        await this.database.run(
+          "INSERT INTO notification_channels (kind, data, updated_at) VALUES ('push', ?, ?) ON CONFLICT(kind) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+          [JSON.stringify({ enabled }), new Date(this.now()).toISOString()],
+        );
+        this.push = { enabled };
+      }
+      return { ...this.push };
+    });
+    this.pushChain = run.catch(() => undefined);
+    return run;
   }
 
   /** A token belongs to the server it was entered for: moving to another origin drops it in the
@@ -368,6 +410,136 @@ export class NotificationStore {
 
     if (!activeBefore) await this.markReleaseWanted(owner);
     return copyDestination(view);
+  }
+
+  async savePushSubscription(
+    owner: string,
+    input: {
+      endpoint: string;
+      p256dh: string;
+      auth: string;
+      origin: string;
+      detail?: "titles" | "plain";
+      previousEndpoint?: string;
+    },
+  ): Promise<DestinationView> {
+    if (!this.database) throw new Error("Notification storage is unavailable.");
+    const same = await this.database.get<DestinationRow & { createdAt: string }>(
+      "SELECT id, owner, kind, detail, topic, endpoint, data, disabled_reason AS disabledReason, created_at AS createdAt FROM notification_destinations WHERE kind = 'push' AND endpoint = ?",
+      [input.endpoint],
+    );
+    const previousEndpoint = input.previousEndpoint && input.previousEndpoint !== input.endpoint
+      ? input.previousEndpoint
+      : undefined;
+    const previous = previousEndpoint
+      ? await this.database.get<DestinationRow>(
+          "SELECT id, owner, kind, detail, topic, endpoint, data, disabled_reason AS disabledReason FROM notification_destinations WHERE kind = 'push' AND endpoint = ? AND owner = ?",
+          [previousEndpoint, owner],
+        )
+      : undefined;
+    const activeBefore = (this.destinations.get(owner) ?? [])
+      .some((destination) => destination.disabledReason === null);
+    const detail = input.detail
+      ?? previous?.detail
+      ?? (same?.owner === owner ? same.detail : undefined)
+      ?? (this.users().some((user) => user.child) ? "plain" : "titles");
+    const updatedAt = new Date(this.now()).toISOString();
+    const statements: Statement[] = [];
+    if (previous) {
+      statements.push({
+        sql: "DELETE FROM notification_destinations WHERE id = ? AND owner = ?",
+        params: [previous.id, owner],
+      });
+    }
+    let view: DestinationView;
+    if (same?.owner === owner) {
+      statements.push({
+        sql: "UPDATE notification_destinations SET data = ?, detail = ? WHERE id = ? AND owner = ?",
+        params: [JSON.stringify({ p256dh: input.p256dh, auth: input.auth, origin: input.origin }), detail, same.id, owner],
+      });
+      view = {
+        id: same.id,
+        kind: "push",
+        detail,
+        topic: null,
+        endpointId: endpointId(input.endpoint),
+        disabledReason: same.disabledReason,
+        createdAt: same.createdAt,
+      };
+    } else {
+      if (same) {
+        statements.push({
+          sql: "DELETE FROM notification_destinations WHERE id = ?",
+          params: [same.id],
+        });
+      }
+      view = {
+        id: this.newId(),
+        kind: "push",
+        detail,
+        topic: null,
+        endpointId: endpointId(input.endpoint),
+        disabledReason: null,
+        createdAt: updatedAt,
+      };
+      statements.push({
+        sql: "INSERT INTO notification_destinations (id, owner, kind, detail, topic, endpoint, data, disabled_reason, created_at) VALUES (?, ?, 'push', ?, NULL, ?, ?, NULL, ?)",
+        params: [
+          view.id,
+          owner,
+          detail,
+          input.endpoint,
+          JSON.stringify({ p256dh: input.p256dh, auth: input.auth, origin: input.origin }),
+          updatedAt,
+        ],
+      });
+    }
+    await this.database.batch(statements);
+
+    for (const id of [previous?.id, same?.id].filter((value): value is string => Boolean(value))) {
+      for (const [destinationOwner, destinations] of this.destinations) {
+        const remaining = destinations.filter((destination) => destination.id !== id);
+        if (remaining.length) this.destinations.set(destinationOwner, remaining);
+        else this.destinations.delete(destinationOwner);
+      }
+    }
+    const destinations = this.destinations.get(owner) ?? [];
+    destinations.push(view);
+    this.destinations.set(owner, destinations);
+    if (!activeBefore) await this.markReleaseWanted(owner);
+    return copyDestination(view);
+  }
+
+  async pushDestinationByEndpoint(endpoint: string): Promise<DestinationRow | undefined> {
+    return await this.database?.get<DestinationRow>(
+      "SELECT id, owner, kind, detail, topic, endpoint, data, disabled_reason AS disabledReason FROM notification_destinations WHERE kind = 'push' AND endpoint = ?",
+      [endpoint],
+    );
+  }
+
+  async removePushEndpoint(owner: string, endpoint: string): Promise<boolean> {
+    const database = this.database;
+    if (!database) return false;
+    const row = await database.get<{ id: string }>(
+      "SELECT id FROM notification_destinations WHERE kind = 'push' AND owner = ? AND endpoint = ?",
+      [owner, endpoint],
+    );
+    if (!row) return false;
+    await this.deleteDestination(row.id);
+    return true;
+  }
+
+  async removePushDestinations(owner: string): Promise<void> {
+    if (!this.database) return;
+    // Nothing to forget means nothing written: a sign-out must not touch the disk for nothing.
+    if (!(this.destinations.get(owner) ?? []).some((destination) => destination.kind === "push")) return;
+    await this.database.run(
+      "DELETE FROM notification_destinations WHERE owner = ? AND kind = 'push'",
+      [owner],
+    );
+    const remaining = (this.destinations.get(owner) ?? []).filter((destination) => destination.kind !== "push");
+    if (remaining.length) this.destinations.set(owner, remaining);
+    else this.destinations.delete(owner);
   }
 
   async setDestinationDetail(

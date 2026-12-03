@@ -6,6 +6,8 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { clearHomeCache } from "./home-cache";
 import { t, useI18n, type Key } from "./i18n";
+import { changeViewer } from "./push-viewer";
+import { meIdentity } from "./push-subscription";
 import { Avatar } from "./Avatar";
 import type { ProfileEntry } from "./types";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
@@ -88,7 +90,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     setBusy(true);
     setError("");
     try {
-      await api.switchProfile({ id: profile.id, ...body });
+      await changeViewer(() => api.switchProfile({ id: profile.id, ...body }), meIdentity);
       setSecret("");
       onSwitched();
     } catch (value) {

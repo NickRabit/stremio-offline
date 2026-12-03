@@ -47,6 +47,7 @@ async function fixture(
     prefs?: NotificationPrefs[];
     transport?: () => Promise<TransportResult>;
     noTransport?: boolean;
+    wake?: boolean;
   } = {},
 ): Promise<Fixture> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "notification-sender-"));
@@ -89,6 +90,7 @@ async function fixture(
   };
   const calls: Call[] = [];
   const transport: NotificationTransport = {
+    wake: options.wake,
     async send(destination, message) {
       calls.push({ destination, message });
       return options.transport ? await options.transport() : { ok: true };
@@ -365,4 +367,101 @@ test("concurrent runs send a delivery only once", async (t) => {
   value.setNow(Date.parse(due!.due_at));
   await Promise.all([value.sender.runOnce(), value.sender.runOnce()]);
   assert.equal(value.calls.length, 1);
+});
+
+test("a wake transport dispatches an empty message and awaits collection", async (t) => {
+  const value = await fixture(t, { wake: true });
+  await stage(value, "episode.released", "wake", { name: "Hidden until collection" });
+  await runWhenDue(value);
+  assert.equal(value.calls.length, 1);
+  assert.equal(value.calls[0]!.message.title, "");
+  assert.equal(value.calls[0]!.message.body, "");
+  assert.deepEqual(await value.database.get<{ state: string; dispatched_at: string }>(
+    "SELECT state, dispatched_at FROM notification_deliveries",
+  ), {
+    state: "awaiting_collection",
+    dispatched_at: new Date(NOW + 2 * 60_000).toISOString(),
+  });
+});
+
+test("a temporary wake failure returns dispatching to waiting", async (t) => {
+  const value = await fixture(t, {
+    wake: true,
+    transport: async () => ({ ok: false, retry: true, reason: "temporary" }),
+  });
+  await stage(value, "episode.released", "wake-retry", { name: "Retry wake" });
+  await runWhenDue(value);
+  assert.deepEqual(await value.database.get<{ state: string; attempts: number; due_at: string }>(
+    "SELECT state, attempts, due_at FROM notification_deliveries",
+  ), {
+    state: "waiting",
+    attempts: 1,
+    due_at: new Date(NOW + 2 * 60_000 + RETRY_MS[0]!).toISOString(),
+  });
+});
+
+test("a batch collected before provider acceptance is not reopened", async (t) => {
+  let release!: (result: TransportResult) => void;
+  let started!: () => void;
+  const sending = new Promise<void>((resolve) => { started = resolve; });
+  const result = new Promise<TransportResult>((resolve) => { release = resolve; });
+  const value = await fixture(t, {
+    wake: true,
+    transport: async () => {
+      started();
+      return await result;
+    },
+  });
+  await stage(value, "episode.released", "early", { name: "Early" });
+  const due = await value.database.get<{ due_at: string; id: string }>(
+    "SELECT due_at, id FROM notification_deliveries",
+  );
+  value.setNow(Date.parse(due!.due_at));
+  const running = value.sender.runOnce();
+  await sending;
+  assert.equal((await value.database.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries",
+  ))?.state, "dispatching");
+  await value.database.run(
+    "UPDATE notification_deliveries SET state = 'sent', dispatched_at = ? WHERE id = ?",
+    [new Date(NOW + 2 * 60_000).toISOString(), due!.id],
+  );
+  release({ ok: true });
+  await running;
+  assert.equal((await value.database.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries",
+  ))?.state, "sent");
+});
+
+test("recover returns interrupted wake attempts to waiting and drops the exhausted", async (t) => {
+  const value = await fixture(t, { wake: true });
+  await stage(value, "episode.released", "recover", { name: "Recover" });
+  await stage(value, "download.failed", "exhausted", { title: "Exhausted" });
+  await value.database.run(
+    "UPDATE notification_deliveries SET state = 'dispatching', attempts = 1, attempt_id = 'old' WHERE kind = 'episode.released'",
+  );
+  await value.database.run(
+    "UPDATE notification_deliveries SET state = 'dispatching', attempts = ? WHERE kind = 'download.failed'",
+    [1 + RETRY_MS.length],
+  );
+  await value.sender.recover();
+  assert.deepEqual(await value.database.all<{ kind: string; state: string; due_at: string }>(
+    "SELECT kind, state, due_at FROM notification_deliveries ORDER BY kind",
+  ), [
+    { kind: "download.failed", state: "dropped", due_at: new Date(NOW + 2 * 60_000).toISOString() },
+    { kind: "episode.released", state: "waiting", due_at: new Date(NOW).toISOString() },
+  ]);
+});
+
+test("expiry includes batches awaiting collection", async (t) => {
+  const value = await fixture(t, { wake: true });
+  await stage(value, "episode.released", "awaiting-expire", { name: "Old wake" });
+  await value.database.run(
+    "UPDATE notification_deliveries SET state = 'awaiting_collection'",
+  );
+  value.setNow(NOW + EXPIRE_MS + 1);
+  await value.sender.runOnce();
+  assert.equal((await value.database.get<{ state: string }>(
+    "SELECT state FROM notification_deliveries",
+  ))?.state, "dropped");
 });

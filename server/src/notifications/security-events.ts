@@ -279,7 +279,7 @@ export class SecurityNotifier {
     const sends = destinations.map(async (destination) => {
       try {
         const transport = this.transports[destination.kind];
-        if (!transport) return;
+        if (!transport || transport.wake) return;
         const rendered = renderMessage(kind, [{ change }], "plain", this.language(destination.owner));
         const result = await transport.send(destination, {
           title: rendered.title,

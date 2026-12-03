@@ -356,6 +356,38 @@ test("farewell writes nothing and sends the current destination and language", a
   assert.equal((await fixture.database.get<{ count: number }>("SELECT COUNT(*) AS count FROM notification_events"))?.count, 0);
 });
 
+test("farewell skips wake transports", async (t) => {
+  const fixture = await coreFixture(t);
+  const sends: OutgoingMessage[] = [];
+  const security = new SecurityNotifier({
+    database: fixture.database,
+    notifications: fixture.notifications,
+    users: () => fixture.users,
+    settings: () => ({}),
+    transports: {
+      ntfy: {
+        wake: true,
+        send: async (_destination, message) => {
+          sends.push(message);
+          return { ok: true };
+        },
+      },
+    },
+    language: () => "en",
+  });
+  await security.farewell("channelChanged", [{
+    id: "wake",
+    owner: A,
+    kind: "ntfy",
+    detail: "titles",
+    topic: "topic",
+    endpoint: null,
+    data: null,
+    disabledReason: null,
+  }]);
+  assert.deepEqual(sends, []);
+});
+
 test("a farewell transport that never resolves is bounded", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const notifications = new NotificationStore({
@@ -511,6 +543,8 @@ async function routeFixture(
     notifications,
     transports,
     language: (id) => store.prefs(id).uiLanguage,
+    collector: { collect: async () => null, queueTest: () => undefined },
+    vapidPublicKey: async () => "test-vapid-key",
   });
   registerUsersRoutes(app, {
     ...ctx,

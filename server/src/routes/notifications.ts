@@ -4,17 +4,21 @@ import { subscribeUrl } from "../notifications/ntfy.js";
 import { textFor } from "../notifications/render.js";
 import { sameOriginOnly } from "../notifications/same-origin.js";
 import type { SecurityNotifier } from "../notifications/security-events.js";
+import type { CollectedMessage, PushCollector } from "../notifications/push-collect.js";
 import type { NotificationTransport } from "../notifications/sender.js";
 import { serverOrigin, type DestinationRow, type NtfyChannel, type NotificationStore } from "../notifications/store.js";
 import {
   ADMIN_KINDS, ALWAYS_ON_KINDS, NOTIFICATION_KINDS, defaultPrefs, type NotificationKind, type QuietHours,
 } from "../notifications/types.js";
+import { pushEndpointAllowed } from "../notifications/web-push.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface NotificationRouteDeps extends RouteContext {
   notifications: NotificationStore;
   transports: Partial<Record<string, NotificationTransport>>;
   language: (userId: string) => string;
+  collector: Pick<PushCollector, "collect" | "queueTest">;
+  vapidPublicKey: () => Promise<string>;
   security?: SecurityNotifier;
 }
 
@@ -29,6 +33,21 @@ const notFound = () => new AppError("The item was not found.", "err.itemNotFound
 const quietPattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+const base64urlPattern = /^[A-Za-z0-9_-]+$/;
+const keyString = (value: unknown): value is string =>
+  typeof value === "string" && value.length >= 1 && value.length <= 200 && base64urlPattern.test(value);
+const requestOrigin = (req: express.Request): string => {
+  const value = req.get("origin");
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.origin !== "null"
+      ? url.origin
+      : "";
+  } catch {
+    return "";
+  }
+};
 
 const jsonOnly: express.RequestHandler = (req, _res, next) => {
   if (typeof req.is(["application/json", "application/*+json"]) !== "string") {
@@ -75,8 +94,11 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
   const requireAvailable = () => {
     if (!deps.notifications.available) throw unavailable();
   };
-  const response = (userId: string, isAdmin: boolean) => {
+  const response = async (userId: string, isAdmin: boolean) => {
     const channel = deps.notifications.ntfyChannel();
+    const channels = deps.notifications.available
+      ? deps.notifications.channelsView()
+      : { ntfy: false, push: false };
     return {
       available: deps.notifications.available,
       prefs: deps.notifications.available ? deps.notifications.prefsFor(userId) : defaultPrefs(isAdmin),
@@ -88,7 +110,10 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
               : {}),
           }))
         : [],
-      channels: deps.notifications.available ? deps.notifications.channelsView() : { ntfy: false },
+      channels,
+      vapidPublicKey: deps.notifications.available && channels.push
+        ? await deps.vapidPublicKey()
+        : null,
       admin: isAdmin,
     };
   };
@@ -102,15 +127,16 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
         allowLan: channel.allowLan,
         tokenSet: channel.token !== "",
       },
+      push: { enabled: deps.notifications.available && deps.notifications.pushChannel().enabled },
     };
   };
   const testSentAt = new Map<string, number>();
 
-  app.get("/api/notifications/settings", (req, res) => {
+  app.get("/api/notifications/settings", asyncRoute(async (req, res) => {
     res.setHeader("cache-control", "private, no-store");
     const user = account(req);
-    res.json(response(user.id, user.role === "admin"));
-  });
+    res.json(await response(user.id, user.role === "admin"));
+  }));
 
   app.patch("/api/notifications/settings", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
     res.setHeader("cache-control", "private, no-store");
@@ -163,8 +189,100 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     }
 
     const saved = await deps.notifications.savePrefs(user.id, prefs);
-    const view = response(user.id, isAdmin);
+    const view = await response(user.id, isAdmin);
     res.json({ ...view, prefs: saved });
+  }));
+
+  app.post("/api/notifications/push", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
+    res.setHeader("cache-control", "private, no-store");
+    const user = account(req);
+    requireAvailable();
+    if (!deps.notifications.pushChannel().enabled) {
+      throw new AppError(
+        "Browser notifications are not switched on on this server.",
+        "err.pushOff",
+        409,
+      );
+    }
+    if (!isObject(req.body)) throw invalidRequest();
+    const endpoint = req.body.endpoint;
+    const keys = req.body.keys;
+    const detail = req.body.detail;
+    const previousEndpoint = req.body.previousEndpoint;
+    if (typeof endpoint !== "string" || !isObject(keys) || !keyString(keys.p256dh) || !keyString(keys.auth)) {
+      throw invalidRequest();
+    }
+    if (!pushEndpointAllowed(endpoint)) {
+      throw new AppError(
+        "This browser's push endpoint is not accepted.",
+        "err.pushEndpointRefused",
+        400,
+      );
+    }
+    if (detail !== undefined && detail !== "titles" && detail !== "plain") throw invalidRequest();
+    if (previousEndpoint !== undefined
+      && (typeof previousEndpoint !== "string" || previousEndpoint.length > 1000)) {
+      throw invalidRequest();
+    }
+    await deps.notifications.savePushSubscription(user.id, {
+      endpoint,
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+      origin: requestOrigin(req),
+      ...(detail === undefined ? {} : { detail }),
+      ...(previousEndpoint === undefined ? {} : { previousEndpoint }),
+    });
+    res.json(await response(user.id, user.role === "admin"));
+  }));
+
+  app.delete("/api/notifications/push", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
+    res.setHeader("cache-control", "private, no-store");
+    const user = account(req);
+    requireAvailable();
+    if (!isObject(req.body) || typeof req.body.endpoint !== "string" || req.body.endpoint.length > 1000) {
+      throw invalidRequest();
+    }
+    await deps.notifications.removePushEndpoint(user.id, req.body.endpoint);
+    res.json(await response(user.id, user.role === "admin"));
+  }));
+
+  app.post("/api/notifications/pending", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
+    res.setHeader("cache-control", "private, no-store");
+    const viewer = deps.currentUser(req);
+    if (!viewer) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    if (!isObject(req.body) || typeof req.body.endpoint !== "string" || req.body.endpoint.length > 1000) {
+      throw invalidRequest();
+    }
+    const placeholder = (key: "notify.push.something" | "notify.push.otherProfile") => ({
+      title: "Stremio Offline",
+      body: textFor(key, deps.language(viewer.id)),
+    });
+    if (!deps.notifications.available) {
+      res.json({
+        viewer: viewer.id,
+        child: Boolean(viewer.child),
+        messages: [],
+        placeholder: placeholder("notify.push.something"),
+      });
+      return;
+    }
+    const destination = await deps.notifications.pushDestinationByEndpoint(req.body.endpoint);
+    let messages: CollectedMessage[] = [];
+    let fallback = placeholder("notify.push.something");
+    if (destination && destination.owner !== viewer.id) {
+      fallback = placeholder("notify.push.otherProfile");
+    } else if (destination && viewer.child) {
+      fallback = placeholder("notify.push.otherProfile");
+    } else if (destination) {
+      const message = await deps.collector.collect(destination);
+      if (message) messages = [message];
+    }
+    res.json({
+      viewer: viewer.id,
+      child: Boolean(viewer.child),
+      messages,
+      placeholder: messages.length ? null : fallback,
+    });
   }));
 
   app.post("/api/notifications/ntfy", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
@@ -187,7 +305,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       user.id,
       () => deps.security?.stageEvent({ change: "topicRegenerated", accountId: user.id }) ?? [],
     );
-    res.json(response(user.id, user.role === "admin"));
+    res.json(await response(user.id, user.role === "admin"));
   }));
 
   app.patch("/api/notifications/destinations/:id", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
@@ -200,7 +318,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     }
     const destination = await deps.notifications.setDestinationDetail(user.id, id, req.body.detail);
     if (!destination) throw notFound();
-    res.json(response(user.id, user.role === "admin"));
+    res.json(await response(user.id, user.role === "admin"));
   }));
 
   app.delete("/api/notifications/destinations/:id", sameOriginOnly, jsonOnly, asyncRoute(async (req, res) => {
@@ -218,7 +336,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       id,
       (deleted) => deps.security?.stageEvent({ change: "destinationRemoved", accountId: user.id }, deleted) ?? [],
     );
-    res.json(response(user.id, user.role === "admin"));
+    res.json(await response(user.id, user.role === "admin"));
   }));
 
   app.post(
@@ -247,6 +365,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       let ok = false;
       if (transport) {
         try {
+          if (destination.kind === "push") deps.collector.queueTest(destination.id);
           const result = await transport.send(destination, {
             title: "Stremio Offline",
             body: textFor("notify.test", deps.language(user.id)),
@@ -280,60 +399,71 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     res.setHeader("cache-control", "private, no-store");
     const user = admin(req);
     requireAvailable();
-    if (!isObject(req.body) || !isObject(req.body.ntfy)) throw invalidRequest();
-    const patch: Partial<NtfyChannel> = {};
-    const input = req.body.ntfy;
-    if (input.enabled !== undefined) {
-      if (typeof input.enabled !== "boolean") throw invalidRequest();
-      patch.enabled = input.enabled;
+    if (!isObject(req.body) || (req.body.ntfy === undefined && req.body.push === undefined)) {
+      throw invalidRequest();
     }
-    if (input.server !== undefined) patch.server = adminServer(input.server);
-    if (input.allowLan !== undefined) {
-      if (typeof input.allowLan !== "boolean") throw invalidRequest();
-      patch.allowLan = input.allowLan;
+    let pushEnabled: boolean | undefined;
+    if (req.body.push !== undefined) {
+      if (!isObject(req.body.push) || typeof req.body.push.enabled !== "boolean") throw invalidRequest();
+      pushEnabled = req.body.push.enabled;
     }
-    if (input.token !== undefined) {
-      if (typeof input.token !== "string") throw invalidRequest();
-      const token = input.token.trim();
-      if (token.length > 200) throw invalidRequest();
-      patch.token = token;
-    }
-    if (input.expectedOrigin !== undefined && typeof input.expectedOrigin !== "string") throw invalidRequest();
-    // A token without a new address is for the server the caller saw; without saying which,
-    // it could land on one another tab has switched to meanwhile.
-    if (patch.token !== undefined && patch.server === undefined && input.expectedOrigin === undefined) throw invalidRequest();
-    const oldChannel = deps.notifications.ntfyChannel();
-    if (typeof input.expectedOrigin === "string" && serverOrigin(oldChannel.server) !== input.expectedOrigin) {
-      throw new AppError(
-        "The ntfy server was changed in the meantime. Check the address and enter the token again.",
-        "err.ntfyServerChanged",
-        409,
+    if (req.body.ntfy !== undefined) {
+      if (!isObject(req.body.ntfy)) throw invalidRequest();
+      const patch: Partial<NtfyChannel> = {};
+      const input = req.body.ntfy;
+      if (input.enabled !== undefined) {
+        if (typeof input.enabled !== "boolean") throw invalidRequest();
+        patch.enabled = input.enabled;
+      }
+      if (input.server !== undefined) patch.server = adminServer(input.server);
+      if (input.allowLan !== undefined) {
+        if (typeof input.allowLan !== "boolean") throw invalidRequest();
+        patch.allowLan = input.allowLan;
+      }
+      if (input.token !== undefined) {
+        if (typeof input.token !== "string") throw invalidRequest();
+        const token = input.token.trim();
+        if (token.length > 200) throw invalidRequest();
+        patch.token = token;
+      }
+      if (input.expectedOrigin !== undefined && typeof input.expectedOrigin !== "string") throw invalidRequest();
+      // A token without a new address is for the server the caller saw; without saying which,
+      // it could land on one another tab has switched to meanwhile.
+      if (patch.token !== undefined && patch.server === undefined && input.expectedOrigin === undefined) throw invalidRequest();
+      const oldChannel = deps.notifications.ntfyChannel();
+      if (typeof input.expectedOrigin === "string" && serverOrigin(oldChannel.server) !== input.expectedOrigin) {
+        throw new AppError(
+          "The ntfy server was changed in the meantime. Check the address and enter the token again.",
+          "err.ntfyServerChanged",
+          409,
+        );
+      }
+      // Anything that can stop the current server from receiving counts: switching it off, another
+      // address or path, another token (a wrong one disables every destination on its first 401) and
+      // the home-network switch. A channel that was not delivering yet has nothing to silence.
+      const delivering = oldChannel.enabled && oldChannel.server !== "";
+      const changed = delivering && (
+        patch.enabled === false
+        || (patch.server !== undefined && patch.server !== oldChannel.server)
+        || (patch.token !== undefined && patch.token !== oldChannel.token)
+        || (patch.allowLan !== undefined && patch.allowLan !== oldChannel.allowLan)
       );
+      if (changed && deps.security) {
+        const destinations = (await Promise.all(deps.store.users()
+          .filter((recipient) => recipient.role === "admin" && !recipient.child && !recipient.disabled)
+          .flatMap((recipient) => deps.notifications.destinationsFor(recipient.id)
+            .filter((destination) => destination.kind === "ntfy" && destination.disabledReason === null)
+            .map((destination) => deps.notifications.destinationRow(destination.id)))))
+          .filter((destination): destination is DestinationRow => destination !== undefined);
+        await deps.security.farewell("channelChanged", destinations);
+      }
+      await deps.notifications.saveNtfyChannel(patch, {
+        ...(typeof input.expectedOrigin === "string" ? { expectedOrigin: input.expectedOrigin } : {}),
+        // Queued in the same write as the new channel: a crash cannot keep one without the other.
+        stage: () => changed ? deps.security?.stageEvent({ change: "channelChanged", accountId: user.id }) ?? [] : [],
+      });
     }
-    // Anything that can stop the current server from receiving counts: switching it off, another
-    // address or path, another token (a wrong one disables every destination on its first 401) and
-    // the home-network switch. A channel that was not delivering yet has nothing to silence.
-    const delivering = oldChannel.enabled && oldChannel.server !== "";
-    const changed = delivering && (
-      patch.enabled === false
-      || (patch.server !== undefined && patch.server !== oldChannel.server)
-      || (patch.token !== undefined && patch.token !== oldChannel.token)
-      || (patch.allowLan !== undefined && patch.allowLan !== oldChannel.allowLan)
-    );
-    if (changed && deps.security) {
-      const destinations = (await Promise.all(deps.store.users()
-        .filter((recipient) => recipient.role === "admin" && !recipient.child && !recipient.disabled)
-        .flatMap((recipient) => deps.notifications.destinationsFor(recipient.id)
-          .filter((destination) => destination.kind === "ntfy" && destination.disabledReason === null)
-          .map((destination) => deps.notifications.destinationRow(destination.id)))))
-        .filter((destination): destination is DestinationRow => destination !== undefined);
-      await deps.security.farewell("channelChanged", destinations);
-    }
-    await deps.notifications.saveNtfyChannel(patch, {
-      ...(typeof input.expectedOrigin === "string" ? { expectedOrigin: input.expectedOrigin } : {}),
-      // Queued in the same write as the new channel: a crash cannot keep one without the other.
-      stage: () => changed ? deps.security?.stageEvent({ change: "channelChanged", accountId: user.id }) ?? [] : [],
-    });
+    if (pushEnabled !== undefined) await deps.notifications.savePushChannel(pushEnabled);
     res.json(adminResponse());
   }));
 

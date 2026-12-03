@@ -6,6 +6,17 @@ import { setLocale } from "./i18n";
 import { ProfileSwitcher } from "./ProfileSwitcher";
 import type { ProfileEntry } from "./types";
 
+const viewerHooks = vi.hoisted(() => ({
+  order: [] as string[],
+  changeViewer: vi.fn(async <T,>(change: () => Promise<T>) => {
+    const result = await change();
+    return result;
+  }),
+  meIdentity: vi.fn(async () => null),
+}));
+vi.mock("./push-viewer", () => ({ changeViewer: viewerHooks.changeViewer }));
+vi.mock("./push-subscription", () => ({ meIdentity: viewerHooks.meIdentity }));
+
 const profiles = (over: Partial<ProfileEntry> = {}): ProfileEntry[] => [
   { id: "usr_a", username: "Alice", unlock: "pin", current: false, ...over },
   { id: "usr_b", username: "Bob", unlock: "password", current: true },
@@ -24,6 +35,17 @@ beforeEach(() => {
   root = createRoot(host);
   profilesMock = vi.spyOn(api, "profiles").mockResolvedValue({ profiles: profiles() });
   switchMock = vi.spyOn(api, "switchProfile").mockResolvedValue({ username: "Alice", role: "user" });
+  viewerHooks.order.length = 0;
+  viewerHooks.changeViewer.mockReset();
+  viewerHooks.changeViewer.mockImplementation(async <T,>(change: () => Promise<T>) => {
+    viewerHooks.order.push("changeViewer");
+    return await change();
+  });
+  switchMock.mockImplementation(async () => {
+    viewerHooks.order.push("switchProfile");
+    return { username: "Alice", role: "user" };
+  });
+  viewerHooks.meIdentity.mockClear();
 });
 
 afterEach(() => {
@@ -119,6 +141,8 @@ describe("ProfileSwitcher", () => {
     await flush();
 
     expect(switchMock).toHaveBeenCalledWith({ id: "usr_a" });
+    expect(viewerHooks.order).toEqual(["changeViewer", "switchProfile"]);
+    expect(viewerHooks.changeViewer).toHaveBeenCalledWith(expect.any(Function), viewerHooks.meIdentity);
     expect(onSwitched).toHaveBeenCalledTimes(1);
   });
 
