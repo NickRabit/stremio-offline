@@ -119,6 +119,21 @@ test("collector returns one oldest batch per call and keeps the next queued", as
   ))!.count, 2);
 });
 
+test("collectAll catches up on batches a missed wake left behind, oldest first and capped", async (t) => {
+  const value = await fixture(t);
+  const ids: string[] = [];
+  for (let index = 0; index < 7; index += 1) {
+    ids.push(await candidate(value, "episode.released", `catch-up-${index}`, {
+      name: `Show ${index}`,
+    }, NOW - 10_000 + index));
+  }
+  const first = await value.collector.collectAll(value.destination);
+  assert.deepEqual(first.map((message) => message.id), ids.slice(0, 5));
+  const rest = await value.collector.collectAll(value.destination);
+  assert.deepEqual(rest.map((message) => message.id), ids.slice(5));
+  assert.deepEqual(await value.collector.collectAll(value.destination), []);
+});
+
 test("concurrent collections are serialized and take different batches", async (t) => {
   const value = await fixture(t);
   const first = await candidate(value, "episode.released", "concurrent-one", {

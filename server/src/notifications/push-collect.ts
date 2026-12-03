@@ -36,6 +36,7 @@ interface DeliveryEvent {
 }
 
 const TEST_TTL_MS = 60_000;
+export const COLLECT_LIMIT = 5;
 const timestamp = (value: number) => new Date(value).toISOString();
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,6 +61,19 @@ export class PushCollector {
     const run = this.chain.then(() => this.collectOne(destination));
     this.chain = run.catch(() => undefined);
     return run;
+  }
+
+  /** Everything waiting for this browser, oldest first, at most `limit` batches. A wake that found
+   *  nothing to collect (another profile on screen, an expired cookie, a failed fetch) leaves its
+   *  batch behind, and the next wake must catch up rather than stay one message behind. */
+  async collectAll(destination: DestinationRow, limit = COLLECT_LIMIT): Promise<CollectedMessage[]> {
+    const messages: CollectedMessage[] = [];
+    while (messages.length < limit) {
+      const message = await this.collect(destination);
+      if (!message) break;
+      messages.push(message);
+    }
+    return messages;
   }
 
   queueTest(destinationId: string): void {

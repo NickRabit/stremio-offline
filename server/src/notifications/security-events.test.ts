@@ -543,7 +543,7 @@ async function routeFixture(
     notifications,
     transports,
     language: (id) => store.prefs(id).uiLanguage,
-    collector: { collect: async () => null, queueTest: () => undefined },
+    collector: { collectAll: async () => [], queueTest: () => undefined },
     vapidPublicKey: async () => "test-vapid-key",
   });
   registerUsersRoutes(app, {

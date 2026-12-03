@@ -559,8 +559,8 @@ Notifications need SQLite storage.
 off, chooses the detail level and sends a test. The administrator can switch
 Web Push off for the instance beside the ntfy controls; it is on by default.
 On iPhone and iPad, add the app to the home screen first. Each wake collects
-at most one batch, so every push displays something even when workers answer
-concurrent wakes (see [delivery](notifications-spec.md#8-delivery)).
+everything waiting for that browser (at most five batches), and every push
+displays something even when workers answer concurrent wakes (see [delivery](notifications-spec.md#8-delivery)).
 
 Still open: Telegram and desktop system notifications.
 

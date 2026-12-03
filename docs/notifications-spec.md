@@ -431,11 +431,14 @@ is due).
   (token changed or revoked) sets `disabled_reason` on the destination and
   shows it in the account's settings. Either way its unfinished batches are discarded. A disabled destination gets no
   new rows; turning it on again does not replay anything.
-- **One batch per wake.** A Web Push wake is tied to one dispatched delivery,
-  and `pending` returns at most one batch for this browser. If two workers
-  answer concurrent wakes, the second gets the placeholder instead of nothing.
-  Every browser push therefore shows something, which Safari requires before
-  it decides a subscription has gone silent.
+- **Catch-up per wake.** A Web Push wake carries no delivery id, so `pending`
+  returns every batch waiting for this browser, oldest first, at most five.
+  A wake that collected nothing (another profile on screen, an expired cookie,
+  a failed fetch) leaves its batch behind, and the next wake catches up
+  instead of staying one message behind. If two workers answer concurrent
+  wakes, the second gets the placeholder instead of nothing. Every browser
+  push therefore shows something, which Safari requires before it decides a
+  subscription has gone silent.
 - **Cap:** at most 20 *messages* (distinct accepted dispatches, counted once per batch) an hour per
   destination; further messages wait for the next hour. `queue.halted` is
   never capped. The public ntfy.sh server also has its own daily limit for

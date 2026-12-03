@@ -17,7 +17,7 @@ export interface NotificationRouteDeps extends RouteContext {
   notifications: NotificationStore;
   transports: Partial<Record<string, NotificationTransport>>;
   language: (userId: string) => string;
-  collector: Pick<PushCollector, "collect" | "queueTest">;
+  collector: Pick<PushCollector, "collectAll" | "queueTest">;
   vapidPublicKey: () => Promise<string>;
   security?: SecurityNotifier;
 }
@@ -112,7 +112,11 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
         : [],
       channels,
       vapidPublicKey: deps.notifications.available && channels.push
-        ? await deps.vapidPublicKey()
+        ? await deps.vapidPublicKey().catch((error: unknown) => {
+            // A damaged key file switches off this browser's option, not the whole settings screen.
+            console.error("[notifications] browser push keys could not be read:", error);
+            return null;
+          })
         : null,
       admin: isAdmin,
     };
@@ -274,8 +278,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     } else if (destination && viewer.child) {
       fallback = placeholder("notify.push.otherProfile");
     } else if (destination) {
-      const message = await deps.collector.collect(destination);
-      if (message) messages = [message];
+      messages = await deps.collector.collectAll(destination);
     }
     res.json({
       viewer: viewer.id,
