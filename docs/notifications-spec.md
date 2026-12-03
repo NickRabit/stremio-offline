@@ -222,7 +222,8 @@ browser now**.
   delete the parent's subscription the moment the tablet is switched to the
   child. A subscription is deleted only on explicit sign-out in that browser,
   on "sign out everywhere", on account deletion, on the account becoming a
-  child, or on a 401/403/404/410 from the push service.
+  child, or on a 404/410 from the push service (see
+  [the prototype](#iphone-prototype-2026-12-03) for 401/403).
 - **One endpoint, one owner.** `endpoint` is unique across the instance.
   Registering an endpoint that another account holds moves it to the caller in
   one statement (the previous owner's undelivered deliveries for it are
@@ -285,15 +286,51 @@ browser now**.
   every app start the page compares the subscription's
   `options.applicationServerKey` with the server's current public key, and
   when they differ it unsubscribes, subscribes again and replaces the stored
-  endpoint (keeping its detail level). The old endpoint may answer 401/403
-  rather than 404/410; every one of those deletes it.
+  endpoint (keeping its detail level), so the page, not a 401/403 from the
+  push service, retires a subscription made with an old key.
+- **`sub` must be real.** Apple refuses a token whose `sub` is a made-up
+  address (`mailto:…@example.invalid` got 403 `BadJwtToken`); the instance's
+  own `https:` origin was accepted.
 - Each push is sent with `TTL: 86400` and `Urgency: normal` (`high` for
   `queue.halted`).
 - iOS delivers Web Push only to a home-screen app (iOS 16.4+); the page says so
-  in Safari. **Payload-free push with a credentialed worker fetch has not been
-  tested on an iPhone or behind Cloudflare Access: prototype it on a real
-  device before the Web Push PR** (owner's iPhone, home-screen app, through the
-  tunnel).
+  in Safari. Payload-free push with a credentialed worker fetch works on a
+  real iPhone: see [the prototype](#iphone-prototype-2026-12-03).
+- **Every notification gets its own `tag`.** On the iPhone a notification
+  whose tag matched one already on screen was neither shown nor did it
+  replace the old one. Closing notifications on a viewer change goes through
+  `getNotifications()`, which does not need a shared tag.
+
+#### iPhone prototype, 2026-12-03
+
+A stand-alone page with a service worker, served over HTTPS through a
+temporary Cloudflare quick tunnel (no Cloudflare Access: the owner reaches the
+NAS through an HTTPS reverse proxy), on the owner's iPhone (the user agent
+reports iOS 18.7), added to the home screen and signed in there (a
+home-screen app keeps its own cookies, apart from Safari). The server sent
+VAPID-signed pushes with an empty body; the worker called `POST /api/pending`.
+
+| Case | Result |
+| --- | --- |
+| App open | Push accepted (201); the worker's request carried the `HttpOnly; Secure; SameSite=Lax` session cookie, `Sec-Fetch-Site: same-origin`; the text it fetched was shown. |
+| App closed (swiped away) and the phone locked | Same, within a second; shown on the lock screen. |
+| Signed out in the app, app closed | The request came without the cookie and got 401; the fixed "sign in to see it" text was shown. |
+| Same `tag` as a notification already on screen | Nothing shown and nothing replaced. With a fresh tag, shown. |
+| `sub` = `mailto:` on `example.invalid` | Apple answered 403 `{"reason":"BadJwtToken"}`. |
+
+What follows for the implementation:
+
+- The design in this section holds: no payload, the worker fetches with the
+  cookie of whoever is signed in, and `sameOriginOnly` can guard `pending`.
+- **A 401 or 403 from the push service does not delete the subscription.**
+  Apple uses 403 for a token it does not like, so a fault on our side (a bad
+  `sub`, a clock far off, a damaged key) would otherwise wipe every
+  subscription on the instance. Log it once per hour per push service and drop
+  the batch; only 404 and 410 delete. A key that really changed is handled by
+  the page comparing keys on start (above).
+- Not covered: the request through Cloudflare Access (not in use) and a
+  profile switch between two accounts; both stay under the acceptance
+  scenarios.
 
 ### 5. ntfy and Telegram carry text, so the recipient chooses the detail
 
@@ -387,8 +424,9 @@ is due).
   network errors, 5xx and 429. `Retry-After` and ntfy's `RateLimit` headers
   push `due_at` later and do not count as an attempt. After the last attempt
   the row is `dropped` and logged once.
-- A response that means "gone": Web Push 401/403/404/410 **deletes** the
-  subscription (the browser makes a new one on its next visit); ntfy 401/403
+- A response that means "gone": Web Push 404/410 **deletes** the
+  subscription (the browser makes a new one on its next visit; 401/403 does
+  not delete, see [the prototype](#iphone-prototype-2026-12-03)); ntfy 401/403
   (token changed or revoked) sets `disabled_reason` on the destination and
   shows it in the account's settings. Either way its unfinished batches are discarded. A disabled destination gets no
   new rows; turning it on again does not replay anything.
@@ -601,7 +639,7 @@ One feature, one PR chain, screenshots once at the end:
    preferences routes and settings page section, the string generator,
    `sameOriginOnly`. No outside channel; the in-app drain notice is untouched.
 2. **ntfy** and the administrator settings (smallest channel; fits the NAS).
-3. **Web Push**: after the iPhone prototype — VAPID, service worker,
+3. **Web Push** (the iPhone prototype passed on 2026-12-03) — VAPID, service worker,
    subscription lifecycle, close-on-switch, scenarios 1, 2, 6.
 4. **Later**: Telegram (below), desktop system notifications.
 
