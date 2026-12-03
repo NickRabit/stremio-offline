@@ -826,7 +826,7 @@ fun CatalogDetailScreen(
   }
 
   val baseTitle = localizedTitle(args.meta, meta, settings.uiLanguage)
-  val playerTitle = if (pick.selectedVideo != null) "$baseTitle · ${pick.selectedVideo!!.label}" else baseTitle
+  val playerTitle = if (pick.selectedVideo != null) "$baseTitle · ${episodeLine(pick.selectedVideo!!)}" else baseTitle
   // The stored position of what Play would play, and the one key Mark as unwatched clears: the
   // card's own keys when the detail came from Continue watching, that key otherwise.
   val forgetKeys: List<String> = if (args.forgetKeys.isNotEmpty() && !ui.forget.done) {
@@ -1216,7 +1216,7 @@ fun CatalogDetailScreen(
   LaunchedEffect(nextBridge, pick.selectedVideo?.id, meta.videos, baseTitle) {
     val bridge = nextBridge ?: return@LaunchedEffect
     bridge.offer = catalogueEpisodeAfter(meta.videos.orEmpty(), pick.selectedVideo)?.let { video ->
-      CatalogueNextOffer("$baseTitle · ${video.label}", { selectVideo(video); pick.season = video.season ?: pick.season; armPendingPlay() }, { cancelPendingPlay() })
+      CatalogueNextOffer("$baseTitle · ${episodeLine(video)}", { selectVideo(video); pick.season = video.season ?: pick.season; armPendingPlay() }, { cancelPendingPlay() })
     }
   }
 

@@ -16,7 +16,7 @@ const openFirstEpisode = async (page: Page) => {
   await detail.getByRole("button", { name: "Přehrát", exact: true }).click();
 
   const overlay = page.locator(".player-overlay");
-  await expect(overlay.locator(".player-head strong")).toContainText("První díl");
+  await expect(overlay.locator(".player-head strong")).toContainText("01×01 · První díl");
   return { overlay, detail };
 };
 
@@ -35,14 +35,14 @@ test.describe("up next", () => {
     const card = overlay.locator(".player-up-next");
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card).toContainText("NÁSLEDUJE");
-    await expect(card.locator("strong")).toHaveText("Druhý díl");
+    await expect(card.locator("strong")).toHaveText("01×02 · Druhý díl");
 
     await card.getByRole("button", { name: "Přehrát hned" }).click();
-    await expect(overlay.locator(".player-head strong")).toContainText("Druhý díl");
+    await expect(overlay.locator(".player-head strong")).toContainText("01×02 · Druhý díl");
     await expect(detail.locator(".episode-current")).toContainText("Druhý díl");
     // That episode runs to its own end, which is when the season behind it is offered.
     await expect(card).toBeVisible({ timeout: 30_000 });
-    await expect(card.locator("strong")).toHaveText("Nová série");
+    await expect(card.locator("strong")).toHaveText("02×01 · Nová série");
   });
 
   test("the countdown moves on by itself", async ({ page }) => {
@@ -51,7 +51,7 @@ test.describe("up next", () => {
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card).toContainText("Spustí se za");
 
-    await expect(overlay.locator(".player-head strong")).toContainText("Druhý díl", { timeout: 30_000 });
+    await expect(overlay.locator(".player-head strong")).toContainText("01×02 · Druhý díl", { timeout: 30_000 });
     await expect(detail.locator(".episode-current")).toContainText("Druhý díl");
   });
 

@@ -205,11 +205,14 @@ const abortedRequest = (error: unknown) => error instanceof DOMException && erro
 const typeLabel = (type: string) => type === "movie" ? t("catalog.movies") : type === "series" ? t("catalog.series") : type;
 const touchDevice = () => (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0)
   || (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
-/** A video entry may carry nothing but its place in the show; the episode list names it by that. */
-const episodeLabel = (video: Video) => video.title || video.name
-  || (video.season != null || video.episode != null
-    ? `${String(video.season ?? 0).padStart(2, "0")}×${String(video.episode ?? 0).padStart(2, "0")}`
-    : t("episodes.one"));
+/** How the player, the up-next card and a queued download name an episode: its place in the show
+ *  first, so two episodes are never told apart only by a name the addon may not even give. */
+const episodeLabel = (video: Video) => {
+  const name = video.title || video.name;
+  if (video.season == null && video.episode == null) return name || t("episodes.one");
+  const code = `${String(video.season ?? 0).padStart(2, "0")}×${String(video.episode ?? 0).padStart(2, "0")}`;
+  return name ? `${code} · ${name}` : code;
+};
 
 /** What the player names a shared detail's title: its name, and for an episode its numbering
  *  beside it, so the row on screen is never the wrong episode of the right show. */
