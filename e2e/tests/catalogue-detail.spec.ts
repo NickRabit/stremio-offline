@@ -28,11 +28,11 @@ test("a show played from the full detail carries its own episode and plays the n
   await expect(player).toBeVisible();
   // The episode on screen travels with the title, and the next one comes from the detail's own
   // show, never from whatever the browse panel happens to have selected behind it.
-  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · 01×01");
+  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E1 · První díl");
   await expect(player.locator(".next-episode")).toHaveAttribute("title", /Druhý díl/);
 
   await player.locator(".next-episode").click();
-  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · 01×02");
+  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E2 · Druhý díl");
   await player.getByRole("button", { name: "Zavřít přehrávač", exact: true }).click();
   await expect(player).toHaveCount(0);
   await expect(main.locator(".episode-current")).toContainText("01×02");
@@ -49,7 +49,7 @@ test("the player's save arrow opens the destination dialog above the playing epi
   const main = page.locator("main.view-title-detail");
   await main.getByRole("button", { name: "Přehrát", exact: true }).click();
   const player = page.locator(".player-overlay");
-  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · 01×01");
+  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E1 · První díl");
   // The sample is a few seconds long: slowed down and held, it stays on screen with its controls.
   await player.locator("video").evaluate((video: HTMLVideoElement) => {
     video.defaultPlaybackRate = 0.1;
@@ -106,7 +106,7 @@ test("the next episode's sources are read again when the episode ran longer than
   await page.clock.fastForward("31:00");
   const clicked = events.length;
   await player.locator(".next-episode").click();
-  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · 01×02");
+  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E2 · Druhý díl");
   await expect.poll(() => events.slice(clicked).includes("playback")).toBe(true);
   const afterClick = events.slice(clicked);
   const beforeStart = events.slice(0, clicked + afterClick.indexOf("playback"));
