@@ -9,7 +9,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `19b07f1e` (0.7.174) on 2026-11-29.
+Rechecked against `origin/main` at `51532905` (0.7.183) on 2026-12-03.
 The owner set the order of the next three items on 2026-11-29: the numbered
 rows below, first to third. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18 and 2026-11-29 (see
@@ -48,11 +48,13 @@ metadata store, or scheduler for each platform.
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Implemented | Sign-in security: overview, bans and alerts | The real client address behind a trusted proxy, **Statistics → Sign-in security** with the history of attempts, automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. See [Accounts → Sign-in security](users.md#sign-in-security). |
+| Implemented | Sign-in security: overview, bans and alerts | Since 0.7.182: the real client address behind a trusted proxy (`TRUST_PROXY`), **Statistics → Sign-in security** with the history of attempts, automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. Docker Desktop on macOS and Windows hides the client address behind its gateway, so bans only work on Linux Docker such as the NAS. See [Accounts → Sign-in security](users.md#sign-in-security). |
+| Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
+| Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
-| Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
+| Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
 | Implemented | Reload after a server update | An open tab, the iPhone home-screen app and the desktop's remote window notice a new server version and reload once at the next safe change of screen, never during playback, with a dialog open or with unsaved text (0.7.172). |
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
@@ -85,8 +87,16 @@ Shipped in `main`; implementation details live in the linked guides.
   for adults and mandatory for administrators when chosen, with recovery through
   `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. The
   Android TV app asks for the code after the password; signing in with a phone
-  works too (0.7.174).
+  works too (0.7.174). A desktop recovery asks for the account's one-time
+  recovery key, created in **Settings → Account** (0.7.176).
   [Accounts](users.md#two-factor-sign-in), [specification](two-factor-spec.md).
+- **Sign-in security**: the real client address behind a trusted proxy, the
+  history of attempts in **Statistics → Sign-in security**, automatic and
+  manual bans of an address or range, a temporary account lock with unlock in
+  **Settings → Users**, recovery that clears them, and three administrator
+  alerts through notifications (0.7.182).
+  [Accounts → Sign-in security](users.md#sign-in-security),
+  [specification](sign-in-security-spec.md).
 - **Reload after a server update**: every API answer carries the server
   version; an open tab, the iPhone home-screen app or the desktop's remote
   window reloads once at the next safe change of screen onto the screen that
@@ -113,7 +123,10 @@ Shipped in `main`; implementation details live in the linked guides.
   remembered playback sources survive closing the player (#693).
   [Specification](title-detail-spec.md).
 - **Accounts**: administrator and user roles, per-user libraries, addons,
-  download permissions, preferences and session revocation. [Accounts](users.md).
+  download permissions, preferences and session revocation. Each account has
+  its own sign-in lifetime, set by an administrator, and a session in use
+  renews itself (0.7.181). New administrator passwords need at least twelve
+  characters (0.7.176). [Accounts](users.md).
 - **Playback**: direct play, remux, hardware transcode (VAAPI, NVENC,
   VideoToolbox), timeline previews, subtitle timing, next-episode countdown,
   device volume memory and a Fill screen toggle. Chapters, playing badges,
@@ -179,8 +192,15 @@ Shipped in `main`; implementation details live in the linked guides.
 - **Phones and tablets**: responsive layouts and Home Screen setup. On a
   landscape tablet the catalogue detail runs the full height beside the list
   and the toolbars fit one row; the menu starts collapsed only on a touch
-  tablet (0.7.173).
+  tablet (0.7.173). The catalogue header folds on scroll at every window size
+  (0.7.183).
   [Mobile guide](mobile.md).
+- **Catalogue and tiles**: each account chooses whether a catalogue title
+  opens the side panel with sources or the full title detail with a
+  full-width grid (**Panel | Detail** in the results header and in
+  **Settings → Appearance**); a child account always gets the detail
+  (0.7.180). Every page shares one tile width per size step, from Compact to
+  the new Extra large (0.7.181).
 - **Home**: the queue, Continue watching, new episodes, Ready to play, Recently
   added, Tonight, Favourites (library stars and starred catalogue titles in one
   list, one section in the navigation) and the titles waiting for a match on one page;
@@ -522,7 +542,10 @@ hours and whether titles are shown. Events: a new episode of a followed series,
 a followed episode downloaded, any other download finished or failed, an
 automatic download that needs attention, the queue finished, the queue stopped
 or runs again (administrators), and security changes on administrator
-accounts (0.7.178, always on: see [Security alerts](notifications-spec.md#security-alerts-for-administrators)). Events are written in the same SQLite batch as
+accounts (0.7.178, always on: see [Security alerts](notifications-spec.md#security-alerts-for-administrators)), and for
+administrators an automatic ban, a burst of failed sign-ins and an
+administrator signing in from a new address (0.7.182, see
+[Sign-in security](#sign-in-security)). Events are written in the same SQLite batch as
 the change that caused them, folded per two minutes, checked again at delivery
 against what the account may see, and never sent to child accounts.
 Notifications need SQLite storage.
