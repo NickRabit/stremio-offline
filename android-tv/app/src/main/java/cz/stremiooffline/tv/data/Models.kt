@@ -39,6 +39,7 @@ data class SettingsResponse(
   val streamSort: String? = null,
   val realDebridConfigured: Boolean = false,
   val downloadSourceProfile: String? = null,
+  val followSourceProfile: String? = null,
   val upNextAt: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,

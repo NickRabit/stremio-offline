@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.data
 
 import cz.stremiooffline.tv.playback.PlaybackApi
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 
 /** The library browse and paging one screen needs. */
@@ -102,6 +103,24 @@ interface CatalogApi : SearchHistoryApi {
     target: DownloadTargetDto? = null,
     origin: BulkRemoteOriginDto? = null,
   ): BulkDownloadResult
+}
+
+interface FollowApi {
+  suspend fun followByMeta(type: String, id: String): FollowDto? = throw ApiError(ApiFailure.Generic)
+
+  suspend fun follow(type: String, id: String, name: String, poster: String?, addonKey: String?): FollowDto =
+    throw ApiError(ApiFailure.Generic)
+
+  /** `autoDownload`: absent = leave, JsonNull = turn off, object = set. */
+  suspend fun updateFollow(id: String, patch: JsonObject): FollowDto =
+    throw ApiError(ApiFailure.Generic)
+
+  suspend fun unfollow(id: String): Unit = throw ApiError(ApiFailure.Generic)
+
+  /** How many already released episodes a saved follow would queue now with [start]
+   *  (`GET /api/follows/{id}/preview`); the server reads the owner's watched marker. */
+  suspend fun followPreview(id: String, startMode: String, startSeason: Int?, startEpisode: Int?, aheadCount: Int?): Int =
+    throw ApiError(ApiFailure.Generic)
 }
 
 interface GlobalSearchApi : SearchHistoryApi {
@@ -220,7 +239,7 @@ interface RemoteLibraryApi {
 }
 
 /** Everything a signed-in screen does: library, detail, catalogue, Home, images and playback. */
-interface TvApi : LibraryApi, FavoritesApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
+interface TvApi : LibraryApi, FavoritesApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
   val http: OkHttpClient
   /** The address as the user typed it, shown on the Settings screen. */
   val serverAddress: String

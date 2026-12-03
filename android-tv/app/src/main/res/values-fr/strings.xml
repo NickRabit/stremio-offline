@@ -265,6 +265,57 @@
   <string name="tv_on">Activé</string>
   <string name="tv_off">Désactivé</string>
   <string name="tv_chapters_button">Chapitres</string>
+  <string name="follow_follow">Suivre</string>
+  <string name="follow_following">Suivi</string>
+  <string name="follow_followed">Vous suivez cette série. Les nouveaux épisodes apparaissent dans la bibliothèque.</string>
+  <string name="follow_create_title">Suivre la série</string>
+  <string name="follow_dialog_title">Suivi</string>
+  <string name="follow_mode_notify">Seulement me signaler les nouveaux épisodes</string>
+  <string name="follow_mode_notify_hint">Les nouveaux épisodes apparaissent dans la Bibliothèque ; rien n\'est téléchargé.</string>
+  <string name="follow_mode_download">Télécharger automatiquement les nouveaux épisodes</string>
+  <string name="follow_mode_download_hint">Chaque nouvel épisode est téléchargé une fois, dès qu\'une source adaptée apparaît.</string>
+  <string name="follow_auto_on_hint">Les nouveaux épisodes se téléchargent automatiquement</string>
+  <string name="follow_setup_title">Télécharger automatiquement les nouveaux épisodes</string>
+  <string name="follow_start_heading">Où commencer</string>
+  <string name="follow_start_new">Uniquement les épisodes diffusés à partir de maintenant</string>
+  <string name="follow_start_from">À partir de %1$s</string>
+  <string name="follow_start_ahead">Garder des épisodes prêts à partir de là où je regarde</string>
+  <plurals name="follow_ahead_count">
+    <item quantity="one">%1$s épisode</item>
+    <item quantity="other">%1$s épisodes</item>
+  </plurals>
+  <plurals name="follow_start_ahead_summary">
+    <item quantity="one">%1$s épisode d\'avance sur le visionnage</item>
+    <item quantity="other">%1$s épisodes d\'avance sur le visionnage</item>
+  </plurals>
+  <string name="follow_preview_none">Rien ne se télécharge tout de suite.</string>
+  <string name="follow_preview_count">%1$s épisodes déjà diffusés vont se télécharger maintenant.</string>
+  <string name="follow_follow_and_download">Suivre et télécharger</string>
+  <string name="follow_next_episode">Prochain épisode : %1$s · %2$s</string>
+  <string name="follow_no_next_episode">Aucun prochain épisode annoncé</string>
+  <string name="follow_paused_badge">En pause</string>
+  <string name="follow_paused">Suspendre le suivi</string>
+  <string name="follow_auto_summary">%1$s, dans %2$s</string>
+  <plurals name="follow_grace_summary">
+    <item quantity="one">attend %1$s jour %2$s</item>
+    <item quantity="other">attend %1$s jours %2$s</item>
+  </plurals>
+  <string name="follow_auto_enable">Télécharger automatiquement les nouveaux épisodes…</string>
+  <string name="follow_auto_edit">Modifier les réglages…</string>
+  <string name="follow_auto_disable">Arrêter les téléchargements automatiques</string>
+  <string name="follow_count_queued">%1$s en file</string>
+  <string name="follow_count_waiting">%1$s en attente d\'une source</string>
+  <string name="follow_count_completed">%1$s téléchargés</string>
+  <string name="follow_unfollow">Ne plus suivre</string>
+  <string name="follow_unfollow_confirm">Ne plus suivre cette série ? Les fichiers téléchargés restent dans la bibliothèque.</string>
+  <string name="rules_wait_for_audio">Attendre une piste audio dans ma langue</string>
+  <string name="rules_wait_for_audio_language">Attendre une piste audio : %1$s</string>
+  <string name="rules_wait_none">Ne pas attendre</string>
+  <plurals name="rules_wait_days">
+    <item quantity="one">%1$s jour</item>
+    <item quantity="other">%1$s jours</item>
+  </plurals>
+  <string name="common_save">Enregistrer</string>
   <string name="tv_skip_segments_auto">Ignorer automatiquement l’introduction et le récapitulatif</string>
   <string name="tv_hide_spoilers">Flouter les images des épisodes non vus</string>
   <string name="tv_back_to_source">Revenir à la source précédente</string>

@@ -9,9 +9,10 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `51532905` (0.7.183) on 2026-12-03.
-The owner set the order of the next three items on 2026-11-29: the numbered
-rows below, first to third. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
+Rechecked against `origin/main` at `af1f61a1` (0.7.185) on 2026-12-03.
+The owner set the order of the next three items on 2026-11-29; notifications
+and following a series from the television have shipped, so the one numbered
+row below is what is left of that order. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
 [Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
 until the owner sets one. [Implementation risk](#implementation-risk) says
@@ -28,9 +29,9 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 | Notifications: browser notifications | ntfy has shipped (0.7.177), and Web Push now covers desktop browsers, Android Chrome and the iPhone home-screen app. Next: Telegram and desktop system notifications on the same core. See [Notifications](#notifications). |
-| 2 | Following a series from the television | Follow a series for its new episodes from the Android TV detail, in the same D-pad panel style as the season download that already exists. Small work on a known pattern. See [Android TV](#android-tv). |
-| 3 | Collections, lists and smarter Home rows | TMDB film series and hand-made lists an account can share, then Home rows from a filter, a "Because you watched" row and lists as rows. NuvioTV 1.1 has just added lists to its library (watchlist, manual, external and dynamic), which confirms the direction. See [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
+| 1 | Collections, lists and smarter Home rows | TMDB film series and hand-made lists an account can share, then Home rows from a filter, a "Because you watched" row and lists as rows. NuvioTV 1.1 has just added lists to its library (watchlist, manual, external and dynamic), which confirms the direction. See [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
+| Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
+| Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
@@ -478,12 +479,11 @@ title detail (#688, #690); next-episode playback requests that episode's addon
 subtitles (#687). Play random runs from the library toolbar or a long OK on a
 folder. Continue watching also appears in the launcher's own Play Next row on
 Android 8 and newer (#759), and the download queue opens on the television
-(#760).
+(#760). Since 0.7.186 a catalogue series can be followed from its detail, with
+or without automatic downloads.
 
 Still open on the television:
 
-- **Following a series** (automatic new episodes) from the TV, in the same panel
-  style as the series download. Second in the owner's order of 2026-11-29.
 - **Playback speed and subtitle styling** on the TV, reading the account's
   styles set on the web (see [Player extras](#player-extras)).
 

@@ -27,6 +27,7 @@ import cz.stremiooffline.tv.data.DownloadsResponseDto
 import cz.stremiooffline.tv.data.FavoriteFilter
 import cz.stremiooffline.tv.data.FavoriteToggleDto
 import cz.stremiooffline.tv.data.FavoritesPage
+import cz.stremiooffline.tv.data.FollowDto
 import cz.stremiooffline.tv.data.HomeResponseDto
 import cz.stremiooffline.tv.data.HomeLayoutDto
 import cz.stremiooffline.tv.data.HomeLayoutResponseDto
@@ -86,6 +87,7 @@ import cz.stremiooffline.tv.data.ApiFailure
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 
 /** A `TvApi` that answers from memory, so a screen can be tested without a server. */
@@ -211,6 +213,24 @@ open class FakeTvApi : TvApi {
   var watchlistGate: CompletableDeferred<Unit>? = null
   var watchlistFailure: ApiFailure? = null
   var watchlistAnswer: ((Boolean) -> Boolean)? = null
+  var followByMetaValue: FollowDto? = null
+  var followByMetaFailure: ApiError? = null
+  var followByMetaGate: CompletableDeferred<Unit>? = null
+  val followByMetaRequests: MutableList<Pair<String, String>> = mutableListOf()
+  val followRequests: MutableList<FollowCreateRequest> = mutableListOf()
+  var followFailure: ApiError? = null
+  var followAnswer: (FollowCreateRequest) -> FollowDto = { request ->
+    FollowDto(id = "follow_1", type = request.type, metaId = request.id, name = request.name)
+  }
+  val updateFollowRequests: MutableList<Pair<String, JsonObject>> = mutableListOf()
+  var updateFollowFailure: ApiError? = null
+  var updateFollowAnswer: (String, JsonObject) -> FollowDto = { id, _ ->
+    followByMetaValue?.copy(id = id) ?: FollowDto(id = id, type = "series", enabled = true)
+  }
+  val unfollowRequests: MutableList<String> = mutableListOf()
+  val followPreviewRequests: MutableList<List<Any?>> = mutableListOf()
+  var followPreviewAnswer: (String, String, Int?, Int?, Int?) -> Int = { _, _, _, _, _ -> 0 }
+  var unfollowFailure: ApiError? = null
   var downloads: MutableList<Pair<String?, MediaDto>> = mutableListOf()
   /** The source id each `download()` was called with, so a test can name the queued source. */
   var queuedSourceIds: MutableList<String> = mutableListOf()
@@ -686,6 +706,37 @@ open class FakeTvApi : TvApi {
     return WatchlistToggleDto("$type:$id", watchlistAnswer?.invoke(favorite) ?: favorite)
   }
 
+  override suspend fun followByMeta(type: String, id: String): FollowDto? {
+    followByMetaRequests += type to id
+    followByMetaGate?.let { withContext(currentCoroutineContext()) { it.await() } }
+    followByMetaFailure?.let { throw it }
+    return followByMetaValue
+  }
+
+  override suspend fun follow(type: String, id: String, name: String, poster: String?, addonKey: String?): FollowDto {
+    val request = FollowCreateRequest(type, id, name, poster, addonKey)
+    followRequests += request
+    followFailure?.let { throw it }
+    return followAnswer(request).also { followByMetaValue = it }
+  }
+
+  override suspend fun updateFollow(id: String, patch: JsonObject): FollowDto {
+    updateFollowRequests += id to patch
+    updateFollowFailure?.let { throw it }
+    return updateFollowAnswer(id, patch).also { followByMetaValue = it }
+  }
+
+  override suspend fun followPreview(id: String, startMode: String, startSeason: Int?, startEpisode: Int?, aheadCount: Int?): Int {
+    followPreviewRequests += listOf(id, startMode, startSeason, startEpisode, aheadCount)
+    return followPreviewAnswer(id, startMode, startSeason, startEpisode, aheadCount)
+  }
+
+  override suspend fun unfollow(id: String) {
+    unfollowRequests += id
+    unfollowFailure?.let { throw it }
+    followByMetaValue = null
+  }
+
   override suspend fun download(title: String, sourceId: String, media: MediaDto, target: DownloadTargetDto?): DownloadResult {
     downloadCalls += 1
     downloadGate?.await()
@@ -1122,6 +1173,14 @@ data class ProgressSave(
   val stableKey: String?,
   val final: Boolean,
   val shuffle: Boolean,
+)
+
+data class FollowCreateRequest(
+  val type: String,
+  val id: String,
+  val name: String,
+  val poster: String?,
+  val addonKey: String?,
 )
 
 data class CatalogRequest(val addonKey: String, val type: String, val id: String, val skip: Int, val genre: String?)

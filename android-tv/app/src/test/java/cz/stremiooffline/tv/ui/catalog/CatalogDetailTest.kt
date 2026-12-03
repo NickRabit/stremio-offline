@@ -17,7 +17,9 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
@@ -34,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.DownloadTargetSettingsDto
+import cz.stremiooffline.tv.data.FollowDto
 import cz.stremiooffline.tv.data.RemoteCapabilitiesDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.catalog.ResumeEpisode
@@ -235,6 +238,149 @@ class CatalogDetailTest {
     press(Key.DirectionCenter)
 
     assertEquals(listOf(Triple("movie", "tt1", true)), api.favoriteCalls)
+  }
+
+  @Test
+  fun `a catalogue series shows the follow bell after the favourite star`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["series:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(
+      api,
+      CatalogDetailArgs(
+        MetaDto(
+          id = "tt1",
+          type = "series",
+          name = "Show",
+          videos = listOf(VideoDto(id = "tt1:1:1", season = 1, episode = 1, released = "2020-01-01")),
+        ),
+        "Cinemeta",
+        "series",
+      ),
+    )
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(hasTestTag(TagCatalogFollow)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    val favourite = compose.onNodeWithTag(TagCatalogFavourite).getUnclippedBoundsInRoot()
+    val follow = compose.onNodeWithTag(TagCatalogFollow).getUnclippedBoundsInRoot()
+    assertTrue(favourite.right <= follow.left)
+    compose.onNodeWithTag(TagCatalogFollow).assertContentDescriptionEquals("Follow")
+    compose.onNodeWithText("Follow").assertExists()
+  }
+
+  @Test
+  fun `a film has no follow bell`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCatalogFollow).assertDoesNotExist()
+    assertTrue(api.followByMetaRequests.isEmpty())
+  }
+
+  @Test
+  fun `a library detail has no follow bell`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    mount(
+      api,
+      CatalogDetailArgs(
+        MetaDto(id = "local", type = "series", name = "Show"),
+        "Library",
+        "series",
+        backend = LibraryBackend(
+          rows = mapOf("local" to listOf(stream("local-file", name = "Episode"))),
+          favouritePath = "/shows/show",
+          favourite = false,
+        ),
+      ),
+    )
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCatalogFollow).assertDoesNotExist()
+    assertTrue(api.followByMetaRequests.isEmpty())
+  }
+
+  @Test
+  fun `the follow bell waits for a successful lookup`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.followByMetaGate = CompletableDeferred()
+    api.streamsValues["series:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(
+      api,
+      CatalogDetailArgs(MetaDto(id = "tt1", type = "series", name = "Show"), "Cinemeta", "series"),
+    )
+    compose.waitUntil(5_000) { api.followByMetaRequests.isNotEmpty() }
+    compose.onNodeWithTag(TagCatalogFollow).assertDoesNotExist()
+
+    api.followByMetaGate?.complete(Unit)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(hasTestTag(TagCatalogFollow)).fetchSemanticsNodes().isNotEmpty()
+    }
+  }
+
+  @Test
+  fun `a child account has no follow bell`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["series:tt1"] = listOf(stream("s1", name = "FullHD"))
+    compose.setContent {
+      CatalogDetailScreen(
+        api = api,
+        args = CatalogDetailArgs(
+          MetaDto(id = "tt1", type = "series", name = "Show"),
+          "Cinemeta",
+          "series",
+        ),
+        child = true,
+        childCatalogue = true,
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCatalogFollow).assertDoesNotExist()
+    assertTrue(api.followByMetaRequests.isEmpty())
+  }
+
+  @Test
+  fun `a failed follow lookup hides the bell`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.followByMetaFailure = cz.stremiooffline.tv.data.ApiError(cz.stremiooffline.tv.data.ApiFailure.Generic)
+    api.streamsValues["series:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(
+      api,
+      CatalogDetailArgs(MetaDto(id = "tt1", type = "series", name = "Show"), "Cinemeta", "series"),
+    )
+    compose.waitUntil(5_000) { api.followByMetaRequests.isNotEmpty() }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagCatalogFollow).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a followed series labels the bell as following`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.followByMetaValue = FollowDto(id = "f1", type = "series", metaId = "tt1", name = "Show")
+    api.streamsValues["series:tt1"] = listOf(stream("s1", name = "FullHD"))
+    mount(
+      api,
+      CatalogDetailArgs(MetaDto(id = "tt1", type = "series", name = "Show"), "Cinemeta", "series"),
+    )
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(hasTestTag(TagCatalogFollow)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    compose.onNodeWithTag(TagCatalogFollow).assertContentDescriptionEquals("Following")
+    compose.onNodeWithText("Following").assertExists()
   }
 
   @Test

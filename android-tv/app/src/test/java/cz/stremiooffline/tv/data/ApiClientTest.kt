@@ -553,11 +553,11 @@ class ApiClientTest {
   }
 
   @Test
-  fun `source profiles ignore fields this client does not use`() = runTest {
+  fun `source profiles carry the template and ignore fields this client does not use`() = runTest {
     server.enqueue(
       MockResponse().setBody(
         """{"profiles":[{"id":"travel","name":"Small files","revision":1,""" +
-          """"operations":["play","downloadToLibrary"],"template":{"quality":480},""" +
+          """"operations":["play","downloadToLibrary"],"template":"rules",""" +
           """"policy":{"schemaVersion":1,"scope":{"mode":"allAvailable"},""" +
           """"constraints":{"sourceKinds":["http"],"audio":{"mode":"strict","preferred":{"preference":"audio"},"extra":true},""" +
           """"subtitles":{"mode":"off"},"heightPixels":{"min":480,"max":720},"bytes":{"max":4000000000},""" +
@@ -573,11 +573,23 @@ class ApiClientTest {
     assertEquals("travel", profiles.single().id)
     assertEquals("Small files", profiles.single().name)
     assertEquals(1, profiles.single().revision)
+    assertEquals("rules", profiles.single().template)
     assertEquals(listOf("play", "downloadToLibrary"), profiles.single().operations)
     assertEquals("strict", profiles.single().policy?.constraints?.audio?.mode)
     assertEquals(480L, profiles.single().policy?.constraints?.heightPixels?.min)
     assertEquals(720L, profiles.single().policy?.constraints?.heightPixels?.max)
     assertEquals(4_000_000_000L, profiles.single().policy?.constraints?.bytes?.max)
+  }
+
+  @Test
+  fun `a series nobody follows answers null rather than failing`() = runTest {
+    val api = client(start())
+    server.enqueue(MockResponse().setBody("""{"follow":null}"""))
+    assertEquals(null, api.followByMeta("series", "tt1"))
+    assertEquals("/api/follows/by-meta/series/tt1", server.takeRequest().path)
+
+    server.enqueue(MockResponse().setBody("""{"follow":{"id":"f1","type":"series","metaId":"tt1","name":"Show","enabled":true,"future":1}}"""))
+    assertEquals("f1", api.followByMeta("series", "tt1")?.id)
   }
 
   @Test

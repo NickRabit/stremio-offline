@@ -17,6 +17,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -882,6 +883,72 @@ class ApiClient(
     val payload = downloadJson.encodeToString(BulkDownloadRequest.serializer(), body)
     return request(Request.Builder().url(address.resolve("/api/downloads/bulk")).post(payload.toRequestBody(mediaType)).build())
       .decode() ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  /** `{"follow": null}` is the ordinary answer for a series nobody follows; only an unreadable
+   *  body is a failure. */
+  override suspend fun followByMeta(type: String, id: String): FollowDto? {
+    val answer = request(
+      Request.Builder()
+        .url(address.resolve("/api/follows/by-meta/" + encode(type) + "/" + encode(id)))
+        .get()
+        .build(),
+    ).decode<FollowByMetaDto>() ?: throw ApiError(ApiFailure.Generic)
+    return answer.follow
+  }
+
+  override suspend fun follow(type: String, id: String, name: String, poster: String?, addonKey: String?): FollowDto {
+    val payload = buildJsonObject {
+      put("type", type)
+      put("id", id)
+      put("name", name)
+      poster?.takeIf { it.isNotBlank() }?.let { put("poster", it) }
+      addonKey?.takeIf { it.isNotBlank() }?.let { put("addonKey", it) }
+    }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/follows"))
+        .post(payload.toString().toRequestBody(mediaType))
+        .build(),
+    ).decode<FollowDto>() ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  override suspend fun updateFollow(id: String, patch: JsonObject): FollowDto =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/follows/" + encode(id)))
+        .patch(patch.toString().toRequestBody(mediaType))
+        .build(),
+    ).decode<FollowDto>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun unfollow(id: String) {
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/follows/" + encode(id)))
+        .delete()
+        .build(),
+    )
+  }
+
+  override suspend fun followPreview(
+    id: String,
+    startMode: String,
+    startSeason: Int?,
+    startEpisode: Int?,
+    aheadCount: Int?,
+  ): Int {
+    val query = buildString {
+      append("?startMode=").append(encode(startMode))
+      startSeason?.let { append("&startSeason=").append(it) }
+      startEpisode?.let { append("&startEpisode=").append(it) }
+      aheadCount?.let { append("&aheadCount=").append(it) }
+    }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/follows/" + encode(id) + "/preview" + query))
+        .get()
+        .build(),
+    ).decode<FollowPreviewDto>()?.count ?: throw ApiError(ApiFailure.Generic)
   }
 
   override suspend fun prepareBulk(body: BulkPrepareRequest): BulkPrepareResponse {
