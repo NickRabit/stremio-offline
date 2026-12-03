@@ -228,6 +228,8 @@ open class FakeTvApi : TvApi {
     followByMetaValue?.copy(id = id) ?: FollowDto(id = id, type = "series", enabled = true)
   }
   val unfollowRequests: MutableList<String> = mutableListOf()
+  val followPreviewRequests: MutableList<List<Any?>> = mutableListOf()
+  var followPreviewAnswer: (String, String, Int?, Int?, Int?) -> Int = { _, _, _, _, _ -> 0 }
   var unfollowFailure: ApiError? = null
   var downloads: MutableList<Pair<String?, MediaDto>> = mutableListOf()
   /** The source id each `download()` was called with, so a test can name the queued source. */
@@ -722,6 +724,11 @@ open class FakeTvApi : TvApi {
     updateFollowRequests += id to patch
     updateFollowFailure?.let { throw it }
     return updateFollowAnswer(id, patch).also { followByMetaValue = it }
+  }
+
+  override suspend fun followPreview(id: String, startMode: String, startSeason: Int?, startEpisode: Int?, aheadCount: Int?): Int {
+    followPreviewRequests += listOf(id, startMode, startSeason, startEpisode, aheadCount)
+    return followPreviewAnswer(id, startMode, startSeason, startEpisode, aheadCount)
   }
 
   override suspend fun unfollow(id: String) {

@@ -43,7 +43,12 @@ data class FollowSelectionDto(
 )
 
 @Serializable
-data class FollowTargetSettingsDto(val libraryId: String? = null)
+data class FollowTargetSettingsDto(
+  val libraryId: String? = null,
+  /** The folder inside the library and its layout, pinned when the follow was saved. */
+  val subfolder: String? = null,
+  val layout: String? = null,
+)
 
 @Serializable
 data class FollowSourceProfileDto(val profileId: String = "", val revision: Int = 0)
@@ -54,3 +59,6 @@ data class FollowDownloadsDto(
   val waiting: Int = 0,
   val completed: Int = 0,
 )
+
+@Serializable
+data class FollowPreviewDto(val count: Int = 0)

@@ -25,6 +25,7 @@ import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.FollowAutoDownloadDto
 import cz.stremiooffline.tv.data.FollowDto
+import cz.stremiooffline.tv.data.FollowTargetSettingsDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
@@ -138,6 +139,9 @@ internal fun autoDownloadPatch(
   rule: SourceProfileDto,
   graceDays: Int,
   libraryId: String?,
+  /** The follow's pinned target, kept whole when the library is still the same one, so an edit
+   *  does not drop the folder and layout the follow was saved with. */
+  pinned: FollowTargetSettingsDto? = null,
 ): JsonObject = buildJsonObject {
   put(
     "autoDownload",
@@ -172,7 +176,16 @@ internal fun autoDownloadPatch(
         },
       )
       libraryId?.let {
-        put("target", buildJsonObject { put("libraryId", it) })
+        put(
+          "target",
+          buildJsonObject {
+            put("libraryId", it)
+            if (pinned?.libraryId == it) {
+              pinned.subfolder?.takeIf { folder -> folder.isNotBlank() }?.let { folder -> put("subfolder", folder) }
+              pinned.layout?.takeIf { layout -> layout.isNotBlank() }?.let { layout -> put("layout", layout) }
+            }
+          },
+        )
       }
     },
   )
@@ -185,11 +198,27 @@ internal fun ruleWaitsForAudio(rule: SourceProfileDto): Boolean {
   return policy.criteria.any { it.kind == "audioTier" }
 }
 
-internal fun followPreviewCount(videos: List<VideoDto>, start: FollowStart, nowMs: Long): Int = when (start) {
+/**
+ * The episodes a new follow would queue at once. [watchingFrom] is the episode the viewer is at --
+ * the series' Continue watching row, the next one after the last finished -- and an "ahead"
+ * window starts there, as the server's own window starts after the watched marker. Without it
+ * the window starts at the first episode, as it does for somebody who never watched.
+ */
+internal fun followPreviewCount(
+  videos: List<VideoDto>,
+  start: FollowStart,
+  nowMs: Long,
+  watchingFrom: FollowStart.From? = null,
+): Int = when (start) {
   FollowStart.New -> 0
   is FollowStart.Ahead -> videos
     .asSequence()
     .filter { (it.season ?: 0) >= 1 && it.episode != null }
+    .filter { video ->
+      watchingFrom == null ||
+        video.season!! > watchingFrom.season ||
+        (video.season == watchingFrom.season && video.episode!! >= watchingFrom.episode)
+    }
     .sortedWith(compareBy<VideoDto>({ it.season }, { it.episode }))
     .take(start.count.coerceAtLeast(0))
     .count { video -> video.released.toReleaseMillis()?.let { it <= nowMs } == true }
@@ -219,11 +248,15 @@ private class FollowPanelState {
   var error by mutableStateOf<String?>(null)
   var restoreTo by mutableStateOf<String?>(null)
   var setupOpener by mutableStateOf(TagFollowDownload)
+  var watchingFrom by mutableStateOf<FollowStart.From?>(null)
+  var serverPreview by mutableStateOf<Triple<FollowStart, String, Int>?>(null)
 
   fun openSetup(follow: FollowDto?, opener: String) {
     val auto = follow?.autoDownload
     start = auto.toFollowStart()
-    graceDays = auto?.graceDays ?: 2
+    // The server leaves `graceDays` out when it is zero, so an existing rule without it waits
+    // for nothing; only a rule set up for the first time starts at two days, as on the web.
+    graceDays = if (auto != null) auto.graceDays ?: 0 else 2
     pickedLibrary = auto?.selection?.targetSettings?.libraryId
     chosenRuleId = null
     ruleTouched = false
@@ -273,7 +306,44 @@ internal fun CatalogFollowPanelHost(
   LaunchedEffect(Unit) {
     if (state.follow == null) return@LaunchedEffect
     try {
-      api.followByMeta("series", metaId)?.let { state.follow = it }
+      val fresh = api.followByMeta("series", metaId)
+      state.follow = fresh
+      // Unfollowed from another device meanwhile: offer to follow again instead of acting on
+      // a follow that is gone.
+      if (fresh == null && ui.screen != FollowScreen.Main) {
+        ui.restoreTo = null
+        ui.screen = FollowScreen.Main
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: ApiError) {
+    }
+  }
+
+  // Where the viewer is in this series, for the "ahead" count of a follow not saved yet.
+  LaunchedEffect(Unit) {
+    try {
+      ui.watchingFrom = api.progressList()
+        .firstOrNull { it.series?.id == metaId && (it.series?.season ?: 0) >= 1 && (it.series?.episode ?: 0) >= 1 }
+        ?.series?.let { FollowStart.From(it.season, it.episode) }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: ApiError) {
+    }
+  }
+
+  // A saved follow asks the server, which reads the owner's own watched marker.
+  LaunchedEffect(ui.screen, ui.start, state.follow?.id) {
+    val id = state.follow?.id?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+    if (ui.screen != FollowScreen.Setup) return@LaunchedEffect
+    val start = ui.start
+    try {
+      val count = when (start) {
+        FollowStart.New -> api.followPreview(id, "new", null, null, null)
+        is FollowStart.From -> api.followPreview(id, "from", start.season, start.episode, null)
+        is FollowStart.Ahead -> api.followPreview(id, "ahead", null, null, start.count)
+      }
+      ui.serverPreview = Triple(start, id, count)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: ApiError) {
@@ -319,7 +389,8 @@ internal fun CatalogFollowPanelHost(
   val targetLibrary = ui.pickedLibrary?.takeIf { id -> writableLibraries.any { it.id == id } } ?: defaultLibrary
   val targetLibraryName = writableLibraries.firstOrNull { it.id == targetLibrary }?.name
     ?: stringResource(R.string.save_target_default_library)
-  val previewCount = followPreviewCount(videos, ui.start, System.currentTimeMillis())
+  val localPreview = followPreviewCount(videos, ui.start, System.currentTimeMillis(), ui.watchingFrom)
+  val previewCount = ui.serverPreview?.takeIf { it.first == ui.start && it.second == state.follow?.id }?.third ?: localPreview
 
   fun failureText(error: ApiError): String =
     error.serverMessage?.takeIf { it.isNotBlank() }
@@ -327,6 +398,17 @@ internal fun CatalogFollowPanelHost(
 
   fun closePanel() {
     state.panelOpen = false
+  }
+
+  /** A 404 on a follow this panel still shows means it was removed on another device: drop it
+   *  and offer to follow again rather than showing a failure for a follow that is gone. */
+  fun forgetIfGone(failure: ApiError): Boolean {
+    if (failure.failure != ApiFailure.NotFound || state.follow == null) return false
+    state.follow = null
+    ui.error = null
+    ui.restoreTo = null
+    ui.screen = FollowScreen.Main
+    return true
   }
 
   fun requestFocus(tag: String?, fallback: FocusRequester = openingFocus) {
@@ -401,6 +483,7 @@ internal fun CatalogFollowPanelHost(
       rule,
       if (ruleWaitsForAudio(rule)) ui.graceDays else 0,
       targetLibrary,
+      state.follow?.autoDownload?.selection?.targetSettings,
     )
     val wasFollowing = state.follow != null
     ui.busy = true
@@ -422,6 +505,7 @@ internal fun CatalogFollowPanelHost(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (failure: ApiError) {
+        if (!createdHere && forgetIfGone(failure)) return@launch
         ui.error = failureText(failure)
         if (createdHere) ui.screen = FollowScreen.Status
       } finally {
@@ -446,7 +530,7 @@ internal fun CatalogFollowPanelHost(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (failure: ApiError) {
-        ui.error = failureText(failure)
+        if (!forgetIfGone(failure)) ui.error = failureText(failure)
       } finally {
         ui.busy = false
       }
@@ -466,7 +550,7 @@ internal fun CatalogFollowPanelHost(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (failure: ApiError) {
-        ui.error = failureText(failure)
+        if (!forgetIfGone(failure)) ui.error = failureText(failure)
       } finally {
         ui.busy = false
       }

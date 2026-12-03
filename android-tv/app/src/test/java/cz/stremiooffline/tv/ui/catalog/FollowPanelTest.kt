@@ -470,6 +470,101 @@ class FollowPanelTest {
   }
 
   @Test
+  fun `an edit keeps the pinned folder and layout and a zero audio wait`() {
+    val follow = FollowDto(
+      id = "f1",
+      type = "series",
+      metaId = "tt1",
+      name = "Show",
+      enabled = true,
+      autoDownload = FollowAutoDownloadDto(
+        startMode = "new",
+        selection = FollowSelectionDto(FollowTargetSettingsDto("shows", subfolder = "Kids", layout = "flat")),
+        sourceProfile = FollowSourceProfileDto("my-language", 4),
+      ),
+    )
+    val api = api(follow)
+    mount(api)
+    openPanel(follow)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagFollowWait).assertTextContains("Don't wait", substring = true)
+    submit()
+    compose.waitUntil(5_000) { api.updateFollowRequests.isNotEmpty() }
+    val auto = api.updateFollowRequests.single().second["autoDownload"] as JsonObject
+    assertEquals(JsonPrimitive(0), auto["graceDays"])
+    assertEquals(
+      buildJsonObject {
+        put("libraryId", "shows")
+        put("subfolder", "Kids")
+        put("layout", "flat")
+      },
+      auto["target"],
+    )
+  }
+
+  @Test
+  fun `a saved follow asks the server for the preview`() {
+    val follow = FollowDto(
+      id = "f1",
+      type = "series",
+      metaId = "tt1",
+      name = "Show",
+      enabled = true,
+    )
+    val api = api(follow)
+    api.followPreviewAnswer = { _, mode, _, _, _ -> if (mode == "new") 0 else 7 }
+    mount(api)
+    openPanel(follow)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagFollowStart).assertIsFocused()
+    press(Key.DirectionCenter)
+    focusDown(TagFollowStartAhead)
+    press(Key.DirectionCenter)
+    focusDown(followAheadTag(2))
+    press(Key.DirectionCenter)
+    back()
+    compose.waitUntil(5_000) { api.followPreviewRequests.any { it[1] == "ahead" } }
+    assertEquals(listOf<Any?>("f1", "ahead", null, null, 2), api.followPreviewRequests.last { it[1] == "ahead" })
+    compose.waitUntil(5_000) {
+      compose.onAllNodesWithText("7", substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithTag(TagFollowPreview).assertTextContains("7", substring = true)
+  }
+
+  @Test
+  fun `a change to a follow already removed elsewhere opens the follow choices`() {
+    val follow = FollowDto(id = "f1", type = "series", metaId = "tt1", name = "Show", enabled = true)
+    val api = api(follow)
+    api.updateFollowFailure = ApiError(ApiFailure.NotFound, serverMessage = "Follow not found", status = 404)
+    mount(api)
+    openPanel(follow)
+    focusDown(TagFollowPaused)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(androidx.compose.ui.test.hasTestTag(TagFollowNotify)).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithTag(TagFollowError).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogFollow).assertContentDescriptionEquals("Follow")
+  }
+
+  @Test
+  fun `a follow removed on another device opens the follow choices`() {
+    val follow = FollowDto(id = "f1", type = "series", metaId = "tt1", name = "Show", enabled = true)
+    val api = api(follow)
+    mount(api)
+    compose.waitUntil(5_000) { api.followByMetaRequests.isNotEmpty() }
+    compose.waitForIdle()
+    api.followByMetaValue = null
+    focusRight(TagCatalogFollow)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(androidx.compose.ui.test.hasTestTag(TagFollowNotify)).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithTag(TagFollowUnfollow).assertDoesNotExist()
+    assertEquals(2, api.followByMetaRequests.size)
+  }
+
+  @Test
   fun `back returns from each sub screen and closes the root to the bell`() {
     val api = api()
     mount(api)
@@ -536,6 +631,19 @@ class FollowPanelTest {
     assertEquals(0, followPreviewCount(episodes, FollowStart.New, now))
     assertEquals(2, followPreviewCount(episodes, FollowStart.Ahead(4), now))
     assertEquals(2, followPreviewCount(episodes, FollowStart.From(1, 2), now))
+  }
+
+  @Test
+  fun `an ahead preview starts where the viewer is`() {
+    val now = java.time.Instant.parse("2021-01-01T00:00:00Z").toEpochMilli()
+    val episodes = listOf(
+      VideoDto(id = "a", season = 1, episode = 1, released = "2020-01-01"),
+      VideoDto(id = "b", season = 1, episode = 2, released = "2020-01-08"),
+      VideoDto(id = "c", season = 1, episode = 3, released = "2022-01-15"),
+    )
+    assertEquals(2, followPreviewCount(episodes, FollowStart.Ahead(2), now))
+    assertEquals(1, followPreviewCount(episodes, FollowStart.Ahead(2), now, FollowStart.From(1, 2)))
+    assertEquals(0, followPreviewCount(episodes, FollowStart.Ahead(2), now, FollowStart.From(1, 3)))
   }
 
   @Test

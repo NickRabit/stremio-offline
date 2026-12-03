@@ -116,6 +116,11 @@ interface FollowApi {
     throw ApiError(ApiFailure.Generic)
 
   suspend fun unfollow(id: String): Unit = throw ApiError(ApiFailure.Generic)
+
+  /** How many already released episodes a saved follow would queue now with [start]
+   *  (`GET /api/follows/{id}/preview`); the server reads the owner's watched marker. */
+  suspend fun followPreview(id: String, startMode: String, startSeason: Int?, startEpisode: Int?, aheadCount: Int?): Int =
+    throw ApiError(ApiFailure.Generic)
 }
 
 interface GlobalSearchApi : SearchHistoryApi {

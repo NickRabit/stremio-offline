@@ -930,6 +930,27 @@ class ApiClient(
     )
   }
 
+  override suspend fun followPreview(
+    id: String,
+    startMode: String,
+    startSeason: Int?,
+    startEpisode: Int?,
+    aheadCount: Int?,
+  ): Int {
+    val query = buildString {
+      append("?startMode=").append(encode(startMode))
+      startSeason?.let { append("&startSeason=").append(it) }
+      startEpisode?.let { append("&startEpisode=").append(it) }
+      aheadCount?.let { append("&aheadCount=").append(it) }
+    }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/follows/" + encode(id) + "/preview" + query))
+        .get()
+        .build(),
+    ).decode<FollowPreviewDto>()?.count ?: throw ApiError(ApiFailure.Generic)
+  }
+
   override suspend fun prepareBulk(body: BulkPrepareRequest): BulkPrepareResponse {
     val payload = downloadJson.encodeToString(BulkPrepareRequest.serializer(), body)
     return requestCancellable(
