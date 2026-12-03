@@ -321,6 +321,17 @@ move the title.
 Follows live in `follows.json` in the data directory. A full data-directory
 backup includes it; the settings export does not.
 
+
+On **Android TV**, a series opened from a catalogue has a bell after the star.
+It follows the series the same two ways: only tell me, or download new
+episodes. Downloading asks where to start (new episodes, from the episode
+selected in the detail, or N episodes ahead), the rules, how long to wait
+for audio in your language, and the library. A followed series' bell shows
+the next episode and what the automatic downloads did. From there you can
+change the settings, stop automatic downloads, pause the follow or unfollow.
+The calendar, the activity list and skipping or retrying an episode stay on
+the web.
+
 ### Segmented downloads
 
 One file can also be pulled over several connections at once, each fetching its

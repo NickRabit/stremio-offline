@@ -60,6 +60,7 @@ class DetailAction(
 
 /**
  * The one action row every title detail draws: Play, Sources, Start over, To library, Favourite,
+ * Follow,
  * Mark as unwatched, Mark watched, then [extras] in the order given. A null action is not drawn.
  * As on the web, every icon carries its short name under it; Play and Sources say theirs in text.
  */
@@ -70,6 +71,7 @@ fun DetailActionRow(
   sources: (@Composable () -> Unit)?,
   toLibrary: DetailAction?,
   favourite: DetailAction?,
+  follow: DetailAction? = null,
   unwatched: DetailAction?,
   watched: DetailAction?,
   caption: ActionCaption,
@@ -86,6 +88,7 @@ fun DetailActionRow(
     startOver?.let { DetailActionButton(it, stringResource(R.string.detail_action_from_start), caption) }
     toLibrary?.let { DetailActionButton(it, stringResource(R.string.save_to_library), caption) }
     favourite?.let { DetailActionButton(it, stringResource(R.string.detail_action_favorite), caption) }
+    follow?.let { DetailActionButton(it, it.label, caption) }
     unwatched?.let { DetailActionButton(it, stringResource(R.string.detail_action_unwatched), caption) }
     watched?.let { DetailActionButton(it, stringResource(R.string.detail_action_watched), caption) }
     extras.forEach { DetailActionButton(it, extraName(it), caption) }
@@ -191,6 +194,36 @@ val EyeOffIcon: ImageVector = outlineIcon("EyeOff") {
   arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 15f, y1 = 12f)
   moveTo(3f, 3f)
   lineTo(21f, 21f)
+}
+
+val BellIcon: ImageVector = outlineIcon("Bell") {
+  moveTo(10.268f, 21f)
+  arcToRelative(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = false, dx1 = 3.464f, dy1 = 0f)
+  moveTo(3.262f, 15.326f)
+  arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 4f, y1 = 17f)
+  horizontalLineTo(20f)
+  arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 20.74f, y1 = 15.327f)
+  curveTo(19.41f, 13.956f, 18f, 12.499f, 18f, 8f)
+  arcTo(6f, 6f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 6f, y1 = 8f)
+  curveTo(6f, 12.499f, 4.589f, 13.956f, 3.262f, 15.326f)
+  close()
+}
+
+val BellRingIcon: ImageVector = outlineIcon("BellRing") {
+  moveTo(10.268f, 21f)
+  arcToRelative(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = false, dx1 = 3.464f, dy1 = 0f)
+  moveTo(22f, 8f)
+  curveTo(22f, 5.7f, 21.2f, 3.7f, 20f, 2f)
+  moveTo(3.262f, 15.326f)
+  arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 4f, y1 = 17f)
+  horizontalLineTo(20f)
+  arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 20.74f, y1 = 15.327f)
+  curveTo(19.41f, 13.956f, 18f, 12.499f, 18f, 8f)
+  arcTo(6f, 6f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 6f, y1 = 8f)
+  curveTo(6f, 12.499f, 4.589f, 13.956f, 3.262f, 15.326f)
+  close()
+  moveTo(4f, 2f)
+  curveTo(2.8f, 3.7f, 2f, 5.7f, 2f, 8f)
 }
 
 val ForgetIcon: ImageVector = outlineIcon("Forget") {

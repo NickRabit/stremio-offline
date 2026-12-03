@@ -265,6 +265,57 @@
   <string name="tv_on">On</string>
   <string name="tv_off">Off</string>
   <string name="tv_chapters_button">Chapters</string>
+  <string name="follow_follow">Follow</string>
+  <string name="follow_following">Following</string>
+  <string name="follow_followed">You are following this series. New episodes appear in the Library.</string>
+  <string name="follow_create_title">Follow series</string>
+  <string name="follow_dialog_title">Following</string>
+  <string name="follow_mode_notify">Only tell me about new episodes</string>
+  <string name="follow_mode_notify_hint">New episodes show up in the Library; nothing is downloaded.</string>
+  <string name="follow_mode_download">Download new episodes automatically</string>
+  <string name="follow_mode_download_hint">Each new episode is downloaded once, as soon as a matching source appears.</string>
+  <string name="follow_auto_on_hint">New episodes download automatically</string>
+  <string name="follow_setup_title">Download new episodes automatically</string>
+  <string name="follow_start_heading">Where to start</string>
+  <string name="follow_start_new">Only episodes released from now on</string>
+  <string name="follow_start_from">From %1$s</string>
+  <string name="follow_start_ahead">Keep episodes ready from where I am watching</string>
+  <plurals name="follow_ahead_count">
+    <item quantity="one">%1$s episode</item>
+    <item quantity="other">%1$s episodes</item>
+  </plurals>
+  <plurals name="follow_start_ahead_summary">
+    <item quantity="one">%1$s episode ahead of viewing</item>
+    <item quantity="other">%1$s episodes ahead of viewing</item>
+  </plurals>
+  <string name="follow_preview_none">Nothing downloads right away.</string>
+  <string name="follow_preview_count">%1$s already released episodes will download now.</string>
+  <string name="follow_follow_and_download">Follow and download</string>
+  <string name="follow_next_episode">Next episode: %1$s · %2$s</string>
+  <string name="follow_no_next_episode">No upcoming episode announced</string>
+  <string name="follow_paused_badge">Paused</string>
+  <string name="follow_paused">Pause following</string>
+  <string name="follow_auto_summary">%1$s, into %2$s</string>
+  <plurals name="follow_grace_summary">
+    <item quantity="one">waits %1$s day for %2$s</item>
+    <item quantity="other">waits %1$s days for %2$s</item>
+  </plurals>
+  <string name="follow_auto_enable">Download new episodes automatically…</string>
+  <string name="follow_auto_edit">Change settings…</string>
+  <string name="follow_auto_disable">Stop automatic downloads</string>
+  <string name="follow_count_queued">%1$s queued</string>
+  <string name="follow_count_waiting">%1$s waiting for a source</string>
+  <string name="follow_count_completed">%1$s downloaded</string>
+  <string name="follow_unfollow">Unfollow</string>
+  <string name="follow_unfollow_confirm">Stop following this series? Downloaded files stay in the library.</string>
+  <string name="rules_wait_for_audio">Wait for audio in my language</string>
+  <string name="rules_wait_for_audio_language">Wait for audio in %1$s</string>
+  <string name="rules_wait_none">Don\'t wait</string>
+  <plurals name="rules_wait_days">
+    <item quantity="one">%1$s day</item>
+    <item quantity="other">%1$s days</item>
+  </plurals>
+  <string name="common_save">Save</string>
   <string name="tv_skip_segments_auto">Skip intro and recap automatically</string>
   <string name="tv_hide_spoilers">Blur unwatched episode images</string>
   <string name="tv_back_to_source">Back to the previous source</string>

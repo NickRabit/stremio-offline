@@ -65,6 +65,7 @@ data class SourceProfileDto(
   val id: String = "",
   val nameKey: String? = null,
   val name: String? = null,
+  val template: String? = null,
   val revision: Int = 0,
   val operations: List<String> = emptyList(),
   /** The public policy fields a rule summary reads. The rest of the profile is ignored. */
