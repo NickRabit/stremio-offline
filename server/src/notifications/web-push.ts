@@ -127,6 +127,35 @@ export async function loadVapidKeys(dataDir: string): Promise<VapidKeys> {
   }
 }
 
+export const VAPID_RETRY_MS = 60_000;
+
+/** Loads the keys once and shares them. A failed load (a damaged or unreadable file) is kept for
+ *  a minute, so the log is not flooded, and then tried again: a repaired file takes effect
+ *  without a restart. */
+export function vapidLoader(
+  dataDir: string,
+  options: { load?: (dir: string) => Promise<VapidKeys>; now?: () => number } = {},
+): () => Promise<VapidKeys> {
+  const load = options.load ?? loadVapidKeys;
+  const now = options.now ?? Date.now;
+  let current: Promise<VapidKeys> | undefined;
+  let failedAt: number | undefined;
+  return () => {
+    if (current && failedAt !== undefined && now() - failedAt >= VAPID_RETRY_MS) {
+      current = undefined;
+      failedAt = undefined;
+    }
+    if (!current) {
+      const loading = load(dataDir);
+      current = loading;
+      loading.catch(() => {
+        if (current === loading) failedAt = now();
+      });
+    }
+    return current;
+  };
+}
+
 export function pushEndpointAllowed(endpoint: string): boolean {
   if (endpoint.length > 1000) return false;
   let url: URL;

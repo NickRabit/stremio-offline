@@ -172,7 +172,7 @@ import { SecurityNotifier } from "./notifications/security-events.js";
 import { NotificationSender } from "./notifications/sender.js";
 import { createNtfyTransport } from "./notifications/ntfy.js";
 import { PushCollector } from "./notifications/push-collect.js";
-import { createWebPushTransport, loadVapidKeys } from "./notifications/web-push.js";
+import { createWebPushTransport, vapidLoader } from "./notifications/web-push.js";
 
 const DATA_DIR = process.env.DATA_DIR ?? "/data";
 const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR ?? "/downloads";
@@ -270,8 +270,7 @@ if (database) {
   await reconcilePendingSignIns({ store, policy: signInPolicy });
 }
 await notifications.load();
-let vapidPromise: ReturnType<typeof loadVapidKeys> | undefined;
-const vapid = () => (vapidPromise ??= loadVapidKeys(DATA_DIR));
+const vapid = vapidLoader(DATA_DIR);
 const notificationTransports = {
   ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),
   push: createWebPushTransport({

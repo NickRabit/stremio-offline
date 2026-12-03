@@ -277,7 +277,8 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       fallback = placeholder("notify.push.otherProfile");
     } else if (destination && viewer.child) {
       fallback = placeholder("notify.push.otherProfile");
-    } else if (destination) {
+    } else if (destination && deps.notifications.channelsView().push) {
+      // A channel the administrator switched off hands out nothing, not even what was queued.
       messages = await deps.collector.collectAll(destination);
     }
     res.json({

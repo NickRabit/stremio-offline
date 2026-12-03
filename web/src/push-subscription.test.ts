@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   endpointId,
+  pushRefreshPending,
   pushSupport,
   refreshSubscription,
 } from "./push-subscription";
@@ -88,6 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete (navigator as Navigator & { standalone?: boolean }).standalone;
@@ -178,5 +180,47 @@ describe("web push subscriptions", () => {
       keys: { p256dh: "p256dh", auth: "auth" },
       previousEndpoint: ENDPOINT,
     });
+  });
+
+  it("finishes a refresh that stopped after unsubscribing, on the next start", async () => {
+    const replacement = subscription([1, 2, 3], { endpoint: "https://fcm.googleapis.com/send/new" });
+    const registration = ready(null, replacement);
+    browser({
+      serviceWorker: {
+        getRegistration: vi.fn(async () => ready(null)),
+        register: vi.fn(async () => registration),
+        ready: Promise.resolve(registration),
+      },
+    });
+    const failing = vi.fn(async (_body: PushSaveBody) => { throw new Error("offline"); });
+    const current = subscription([9, 9, 9]);
+    const root = ready(current);
+    (navigator.serviceWorker as unknown as { getRegistration: () => Promise<unknown> }).getRegistration = vi.fn(async () => root);
+    await expect(refreshSubscription(view("AQID", await endpointId(ENDPOINT)), failing)).rejects.toThrow("offline");
+    expect(pushRefreshPending()).toBe(true);
+
+    // Next start: no subscription in the browser, the server still knows the old endpoint.
+    (navigator.serviceWorker as unknown as { getRegistration: () => Promise<unknown> }).getRegistration = vi.fn(async () => ready(null));
+    const save = vi.fn(async (_body: PushSaveBody) => undefined);
+    await refreshSubscription(view("AQID", await endpointId(ENDPOINT)), save);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ previousEndpoint: ENDPOINT }));
+    expect(pushRefreshPending()).toBe(false);
+  });
+
+  it("forgets an unfinished refresh whose old endpoint the server no longer has", async () => {
+    localStorage.setItem("stremio-offline-push-refresh", ENDPOINT);
+    const registration = ready(null);
+    browser({
+      serviceWorker: {
+        getRegistration: vi.fn(async () => registration),
+        register: vi.fn(async () => registration),
+        ready: Promise.resolve(registration),
+      },
+    });
+    const save = vi.fn(async (_body: PushSaveBody) => undefined);
+    await refreshSubscription(view("AQID"), save);
+    expect(save).not.toHaveBeenCalled();
+    expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(pushRefreshPending()).toBe(false);
   });
 });

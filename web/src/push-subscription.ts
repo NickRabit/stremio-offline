@@ -78,23 +78,35 @@ export async function unsubscribeThisBrowser(): Promise<string | null> {
   return endpoint;
 }
 
-export async function refreshSubscription(
-  view: NotificationSettingsView,
+/** The endpoint a key refresh unsubscribed from, kept until the server has the replacement: a
+ *  refresh cut short between the two (a closed tab, a failed request) is finished on the next
+ *  start rather than leaving this browser with no subscription the server knows. */
+const REFRESH_KEY = "stremio-offline-push-refresh";
+
+const storedRefresh = (): string | null => {
+  try { return localStorage.getItem(REFRESH_KEY); } catch { return null; }
+};
+const rememberRefresh = (endpoint: string | null) => {
+  try {
+    if (endpoint === null) localStorage.removeItem(REFRESH_KEY);
+    else localStorage.setItem(REFRESH_KEY, endpoint);
+  } catch { /* without storage an interrupted refresh waits for the next manual switch */ }
+};
+
+/** Whether an earlier key refresh is still unfinished in this browser. */
+export const pushRefreshPending = (): boolean => storedRefresh() !== null;
+
+const knownEndpoint = async (view: NotificationSettingsView, endpoint: string) => {
+  const id = await endpointId(endpoint);
+  return view.destinations.some((destination) => destination.kind === "push" && destination.endpointId === id);
+};
+
+async function resubscribe(
+  vapidKey: string,
+  previousEndpoint: string,
   save: (body: PushSaveBody) => Promise<unknown>,
 ): Promise<void> {
-  if (pushSupport() !== "supported" || Notification.permission !== "granted") return;
-  const subscription = await currentSubscription();
-  if (!subscription) return;
-  const thisEndpoint = await endpointId(subscription.endpoint);
-  if (!view.destinations.some((destination) =>
-    destination.kind === "push" && destination.endpointId === thisEndpoint)) return;
-  if (!view.vapidPublicKey) return;
-  const expected = bytes(view.vapidPublicKey);
-  if (sameBytes(applicationKey(subscription), expected)) return;
-
-  const previousEndpoint = subscription.endpoint;
-  await subscription.unsubscribe();
-  const replacement = await subscribeThisBrowser(view.vapidPublicKey);
+  const replacement = await subscribeThisBrowser(vapidKey);
   const json = replacement.toJSON();
   if (!json.keys?.p256dh || !json.keys.auth) throw new Error();
   await save({
@@ -102,6 +114,35 @@ export async function refreshSubscription(
     keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
     previousEndpoint,
   });
+  rememberRefresh(null);
+}
+
+export async function refreshSubscription(
+  view: NotificationSettingsView,
+  save: (body: PushSaveBody) => Promise<unknown>,
+): Promise<void> {
+  if (pushSupport() !== "supported" || Notification.permission !== "granted") return;
+  if (!view.vapidPublicKey) return;
+  const interrupted = storedRefresh();
+  if (interrupted !== null) {
+    // Still on the server under its old endpoint: finish. Gone (saved after all, removed by a
+    // sign-out, or another account's): nothing is left to finish.
+    if (await knownEndpoint(view, interrupted)) {
+      await resubscribe(view.vapidPublicKey, interrupted, save);
+      return;
+    }
+    rememberRefresh(null);
+  }
+  const subscription = await currentSubscription();
+  if (!subscription) return;
+  if (!await knownEndpoint(view, subscription.endpoint)) return;
+  const expected = bytes(view.vapidPublicKey);
+  if (sameBytes(applicationKey(subscription), expected)) return;
+
+  const previousEndpoint = subscription.endpoint;
+  rememberRefresh(previousEndpoint);
+  await subscription.unsubscribe();
+  await resubscribe(view.vapidPublicKey, previousEndpoint, save);
 }
 
 export function viewerIdentity(answer: AuthStatus | null | undefined): ViewerIdentity | null {

@@ -41,7 +41,7 @@ import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { locale, localeTag, setLocale, t, useI18n, type Key } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
-import { currentSubscription, meIdentity, pushSupport, refreshSubscription, viewerIdentity } from "./push-subscription";
+import { currentSubscription, meIdentity, pushRefreshPending, pushSupport, refreshSubscription, viewerIdentity } from "./push-subscription";
 import { runtimeLabel } from "./runtime-format";
 import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, resolveStreamSort, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
 import { freshPrefetch, NEXT_PREFETCH_FRESH_MS } from "./next-prefetch";
@@ -398,6 +398,11 @@ export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  // However the session ended (expired, revoked, a 401 from any call), this browser has no viewer
+  // now: close titled notifications on screen and record that, so the worker shows none either.
+  useEffect(() => {
+    if (session === null) void reconcileViewer(null);
+  }, [session]);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
@@ -1769,7 +1774,7 @@ export function App() {
         }
         if (!("setup" in status) && !status.child && pushSupport() === "supported") {
           try {
-            if (await currentSubscription()) {
+            if (pushRefreshPending() || await currentSubscription()) {
               const view = await api.notificationSettings();
               await refreshSubscription(view, api.savePush);
             }

@@ -1063,6 +1063,27 @@ test("push registration refuses refused endpoints, cross-site requests and a swi
   assert.equal(await keyOf(refused), "err.pushOff");
 });
 
+test("a switched-off push channel hands out nothing already queued", async (t) => {
+  const owner = account(USER, "user");
+  const admin = account(ADMIN, "admin");
+  const harness = await mount([owner, admin]);
+  t.after(harness.close);
+  assert.equal((await savePush(harness, owner, "sid-owner-save-off")).status, 200);
+  await dispatchParentBatch(harness, owner, "owner:off");
+  const off = await api(harness.base, "/api/notifications/admin", {
+    method: "PATCH",
+    cookie: cookieFor(admin, "sid-admin-channel-off"),
+    body: { push: { enabled: false } },
+  });
+  assert.equal(off.status, 200);
+  const answer = await (await pending(harness, owner, "sid-owner-pending-off")).json() as {
+    messages: unknown[];
+    placeholder: { body: string } | null;
+  };
+  assert.deepEqual(answer.messages, []);
+  assert.equal(answer.placeholder?.body, textFor("notify.push.something", "en"));
+});
+
 test("a child can call pending but not the push registration route", async (t) => {
   const child = account(CHILD, "user", { child: true });
   const harness = await mount([child]);

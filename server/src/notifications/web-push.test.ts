@@ -15,6 +15,8 @@ import {
   loadVapidKeys,
   pushEndpointAllowed,
   vapidAuthorization,
+  vapidLoader,
+  VAPID_RETRY_MS,
   type VapidKeys,
 } from "./web-push.js";
 
@@ -204,4 +206,25 @@ test("429 and 5xx retry with Retry-After, and the channel switch stops sends", a
   assert.deepEqual(await off.send(destination(), message), {
     ok: false, retry: false, reason: "channel off",
   });
+});
+
+test("a failed key load is retried after a minute, not kept until restart", async () => {
+  let now = NOW;
+  let calls = 0;
+  const good = keys();
+  const loader = vapidLoader("/unused", {
+    now: () => now,
+    load: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("damaged");
+      return good;
+    },
+  });
+  await assert.rejects(loader(), /damaged/);
+  await assert.rejects(loader(), /damaged/);
+  assert.equal(calls, 1);
+  now += VAPID_RETRY_MS;
+  assert.deepEqual(await loader(), good);
+  assert.deepEqual(await loader(), good);
+  assert.equal(calls, 2);
 });
