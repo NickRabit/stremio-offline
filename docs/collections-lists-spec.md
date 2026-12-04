@@ -1,0 +1,421 @@
+# Film series, lists and smarter Home rows
+
+Status: proposed. Item 1 of the [roadmap](roadmap.md#direction-and-delivery-order).
+The owner settled the decisions below on 2026-12-04, after an analysis that
+compared Plex, Jellyfin, Emby, Stremio and Nuvio.
+
+## Goal
+
+Three things that the roadmap row called "Collections, lists and smarter Home
+rows", delivered as four separate steps in this order:
+
+1. **Film series.** A film that belongs to a TMDB collection shows the whole
+   series in its detail, with what this account can play and what it has
+   watched. Later in the same step, a library view can fold the films of one
+   series into a single tile.
+2. **Lists.** An adult account makes named lists of titles, shares one with
+   chosen adult accounts as read-only, and pins lists to Home. An
+   administrator can give a child account one list as a fourth Home row.
+3. **Because you watched.** One Home row built from the TMDB recommendations
+   for something the account finished recently.
+4. **Rows from a filter.** A Home row defined by library, genre, watched state,
+   length, year and sort. It needs genres and runtime stored with the library
+   records first.
+
+Each step is its own pull request. Step 4 gets a short specification of its own
+before it starts; this document fixes only its shape.
+
+## How the others do it
+
+| App | Film series | Hand-made lists | Sharing | On Home | Dynamic |
+| --- | --- | --- | --- | --- | --- |
+| Plex | Automatic from metadata, plus smart collections | Lists (March 2026) beside the Watchlist, collections and playlists, which did not change | Friends, by link; managed users cannot see lists | A collection can be pinned to Home, also for shared users | Smart collections from a filter |
+| Jellyfin | The TMDb Box Sets plugin builds them in a scheduled task, with a minimum number of films | Manual collections and playlists | Whoever can see the library | Through plugins | No |
+| Emby | Collections; 4.10 shows the missing items | Collections and playlists | By library | Per-user Home sections | Dynamic sections (4.10) |
+| Stremio | No | Library only; lists through addons | No | Addon catalogues on the Board | Through addons |
+| Nuvio | No | Watchlist, manual, external, dynamic and liked lists through MDBList | Through MDBList | Lists as rows, chosen in settings | MDBList dynamic lists |
+
+What this means here: nobody mixes hand-made lists with automatic series, and
+Favourites stay a separate thing everywhere. Jellyfin users complain about
+"series" of a single film and about deleted automatic collections coming back
+on the next run, so a library tile needs at least two distinct films, and
+nothing about a series is stored as something a person could delete.
+
+## What exists today
+
+| Piece | Where | What matters here |
+| --- | --- | --- |
+| Star | `routes/personal.ts` `POST /api/watchlist`, `POST /api/library/favorite`; `favorite-identity.ts` | Catalogue titles are starred by `type:id`; library paths are folded to the title they are bound to. Favourites are all of these together. |
+| Home rows | `server/src/home.ts` `HomeLayout`, `HOME_BUILTIN_ROWS`, `homeCatalogRowId`; `routes/home.ts` `arrangementOf`, `/api/home?rows=` | Each account orders and hides rows; addon catalogue rows are `catalog:<addon>:<type>:<id>` and are offered per account. A child gets the fixed `CHILD_ROWS`. Rows can be requested one by one. |
+| TMDB detail | `tmdb.ts` `tmdbTitleExtras`, `title-extras.ts` `tmdbRelated` | `/movie/{id}` with `append_to_response=…recommendations…`; up to 12 related titles mapped to IMDb ids. Only runs when someone opens the detail. The plain `/movie/{id}` answer carries `belongs_to_collection`, which nothing reads yet. |
+| TMDB id mappings | `tmdb-ids.ts`, table `tmdb_ids` | IMDb ↔ TMDB in both directions, persisted. |
+| Owned titles | [person-filmography-spec.md](person-filmography-spec.md#owned-titles), `localCopies` in `index.ts` | Local library records the viewer may see, matched by TMDB id, computed per request. Jellyfin and Emby are not consulted: there is no index of their provider ids. |
+| Library record | `library-match.ts` `LibraryMetaRecord` | Type, id, name, year, description. No genres and no runtime. |
+| Library "collection" | `library.ts` `LibraryKind` | Already means a folder holding several films. The new feature is called **film series** in code and interface to avoid the clash. |
+| Views | `views.ts` `parseViews` | Per-account sort, filter and layout of each library. |
+| Child account | [users.md](users.md#child-accounts), `roles.ts` `CHILD_ALLOWED` | Three fixed Home rows, a title page without similar titles, no downloads. |
+| Allow-lists | `roles.ts` `USER_ALLOWED`, `CHILD_ALLOWED`, `CHILD_CATALOGUE_ALLOWED` | Every new `/api` route a non-administrator uses must be listed, or it answers 403. |
+
+## Decisions
+
+1. **Four steps, in this order:** film series, lists, Because you watched, rows
+   from a filter.
+2. **The film series section shows from the first part.** An adult viewer with
+   one film of a series in the library sees the whole series in that film's
+   detail, which is when it helps most. Child accounts do not get the section,
+   as they do not get similar titles.
+3. **A part's state is two independent facts:** where this account can play it
+   (local library, Jellyfin, Emby, or nowhere) and whether this viewer has
+   watched it. Unreleased parts are marked as such.
+4. **A missing part offers To library**, which opens the existing source
+   choice for that catalogue title, and only when the account may download to
+   the library. The click starts the choice; whether anything downloads
+   depends on the sources found. No new button kind.
+5. **Grouping library tiles is off by default**, a per-account view option.
+   With it on, a tile appears only for at least two distinct films of one
+   series that the account sees in the current view; two copies of the same
+   film count once.
+6. **The first delivery is the detail section alone.** Grouping follows in the
+   same step once series membership is known for films whose detail nobody has
+   opened.
+7. **Every adult account can make lists** and share each with chosen adult
+   accounts. A recipient decides whether to pin a shared list to its Home.
+8. **The owner edits, recipients read.** Every reader, adult or child, sees
+   only the items it may see. On Android TV an adult opens its own and shared
+   lists, pins them and adds titles to its own; lists are created and renamed
+   on the web.
+9. **Favourites do not change.** The star stays its own action; a title can be
+   a favourite and in several lists at once.
+10. **A child's fourth Home row is chosen by an administrator**, one optional
+    list per child account. In this version it shows only titles available in
+    the libraries granted to the child. The server derives the count and the
+    preview posters from that filtered set. When access is removed and no
+    visible title is left, the row disappears.
+11. **Because you watched is not promised as the cheapest step.** It has to
+    find recommendations for titles whose detail nobody opened, and it loads
+    on its own so a slow TMDB never holds up Home.
+
+## Step 1: film series
+
+### 1a. The section in the title detail
+
+**Route.** `GET /api/film-series?type=movie&id=<id>`: a route of its own, loaded
+after the detail so the detail never waits for it. Adults only: it goes into
+`USER_ALLOWED`, not into the child lists. Without a TMDB key, or for a film in
+no series, it answers `{ series: null }` and the interface shows nothing.
+
+**Answer.**
+
+```ts
+interface FilmSeriesResponse {
+  series: null | {
+    tmdbId: number;
+    name: string;
+    poster?: string;      // proxied
+    backdrop?: string;    // proxied
+    parts: FilmSeriesPart[];   // by release date, undated last
+    partial?: true;       // at least one part's availability could not be checked
+  };
+}
+interface FilmSeriesPart {
+  tmdbId: number;
+  type: "movie";
+  id?: string;            // IMDb id when known; without it the part cannot be opened or downloaded
+  name: string;
+  year?: string;
+  poster?: string;
+  released: boolean;
+  current: boolean;       // the film whose detail asked
+  availabilityUnknown?: true;   // a granted remote library did not answer for this part
+  playable: Array<
+    | { kind: "local"; path: string }
+    | { kind: "remote"; provider: "jellyfin" | "emby"; libraryId: string; itemId: string }
+  >;
+  watched: boolean;
+}
+```
+
+**Data.**
+
+- The film's TMDB id comes from `tmdb_ids`, or from one lookup that the mapping
+  then keeps.
+- Membership comes from `belongs_to_collection` on `/movie/{id}`. Where the
+  detail already fetched that answer, membership is read from it at no extra
+  cost.
+- The parts come from one `/collection/{id}` request, kept in memory for seven
+  days per collection and language, with a ten-minute memory for failures and
+  concurrent requests sharing one call, the way the person filmography cache
+  works.
+- IMDb ids of the parts go through `tmdbExternalIdResult` and land in
+  `tmdb_ids`, at most four at a time. A part whose IMDb id is not found is
+  still listed, without `id`.
+
+**Per viewer, never cached with the series.**
+
+- *Local:* the library records the viewer may see, matched by TMDB id exactly
+  as [owned titles](person-filmography-spec.md#owned-titles) are.
+- *Jellyfin and Emby:* for each remote library granted to the viewer, one
+  provider request for all the parts' TMDB ids where the provider accepts a
+  list of ids, otherwise one bounded lookup per part through the existing
+  media-server matching. Results are kept in memory for ten minutes per
+  library and TMDB id. A provider that fails marks every part it could not
+  answer for with `availabilityUnknown` and sets `partial`; it never fails the
+  whole answer. An empty `playable` on such a part does not mean the film is
+  missing: the interface says "availability could not be checked" for it. Which of the two the providers support is
+  the first thing to check when implementing.
+- *Watched:* from the viewer's own progress and the remote-media state, the
+  same facts that mark a title watched in the library.
+
+**Interface.** Web and desktop: a **Film series** section in the title detail,
+below the episodes and above Similar titles, as a row of posters with a marker
+for each state, the current film outlined. Selecting a part opens its detail.
+A part shows **To library** when all of these hold: it is released, it has an
+IMDb id for the source choice, `playable` is empty and its availability is
+known (no `availabilityUnknown`), and the account may download to the library.
+Watched does not count: a film seen long ago that this account cannot play
+any more is exactly one someone may want to save again. The watched marker
+stays a separate fact on the card. A part whose availability is unknown shows
+"availability could not be checked" and no To library. Android TV:
+the same row in the catalogue detail, in a composable of its own: the
+catalogue detail composable is already close to ART's register limit, which
+fails with a `VerifyError` that only a device shows.
+
+### 1b. Membership for every film, and grouped tiles
+
+**Membership store.** A SQLite table, written only when a value changes:
+
+```sql
+CREATE TABLE film_series_members (
+  tmdb_movie_id INTEGER PRIMARY KEY,
+  series_id INTEGER,          -- NULL: checked, in no series
+  checked_at TEXT NOT NULL
+);
+```
+
+The series names and posters are not stored; they come from the memory cache
+or a `/collection/{id}` request when a grouped tile needs them.
+
+**Backfill.** A background task walks the library films that have a TMDB id
+and no row, or a row older than 90 days, and asks `/movie/{id}` without
+appended data, one request at a time with a pause between them, stopping on a
+TMDB rate-limit answer until the time it names. Every successful check
+writes its `checked_at`, changed answer or not, so a restart does not make the
+films just checked look stale again; that is one row write per film every 90
+days. A failed request writes nothing. A film the detail opened updates its
+row at no extra cost. Jellyfin and Emby films are
+included when their provider ids carry a TMDB id.
+
+**Grouping.** A view option, **Group film series**, in the library view menu of
+film and mixed libraries, stored in the account's views. When on:
+
+- the server works in this order over the whole library view, never inside one
+  page: grants and the view's filters, then folding the films of one series
+  into one tile when at least two distinct films (by TMDB id) remain, copies of
+  one film counting once, then sorting the resulting tiles, then paging;
+- the tile shows the series name and a mosaic of the parts present, and sorts
+  by its newest part under a date sort and by its name under a name sort;
+- opening it shows the parts present in this view, and a link to the full
+  series in the detail of the first one.
+
+## Step 2: lists
+
+### Storage
+
+Rows in `application.sqlite`, not `state.json`. Covered by the existing
+database backup; not part of the configuration export, like favourites.
+
+```sql
+CREATE TABLE lists (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  sort TEXT NOT NULL,            -- manual | added | year | name
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE list_items (
+  list_id TEXT NOT NULL,
+  type TEXT NOT NULL,            -- movie | series
+  title_id TEXT NOT NULL,        -- the star's key: IMDb id or the addon's id
+  name TEXT NOT NULL,
+  year TEXT,
+  poster TEXT,
+  position INTEGER NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (list_id, type, title_id)
+);
+CREATE TABLE list_shares (
+  list_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (list_id, user_id)
+);
+```
+
+Limits: 200 lists per account, 1,000 items per list, a name of 1 to 100
+characters, a description up to 1,000. An item is a title identified the way
+the star identifies it. A library item or a Jellyfin or Emby item is added as
+the title it is bound to; one that is not identified cannot be added, and the
+interface says why. IMDb ids as the key keep a later import from IMDb or
+Letterboxd simple.
+
+### Who sees what
+
+- Only the owner changes a list's content, name, sort and shares.
+- A list shared with an account is readable by it while that account is an
+  enabled adult. Sharing with a child or a disabled account is refused; an
+  account that later becomes a child stops seeing lists shared with it, and
+  the share rows stay for when the switch is cleared.
+- Anything else answers exactly as a list that does not exist, as every
+  per-account route does ([users.md](users.md#what-an-administrator-grants)).
+- **Visibility first, for every reader.** The server first picks the items
+  this viewer may see, then builds everything else from that set alone: the
+  list detail, the item count, the four preview posters, the Home row and its
+  count. An item the viewer may see is one with a catalogue identity it can
+  open, or one available in a library granted to it; an item the owner added
+  only from a library the viewer has not been granted is left out entirely,
+  not shown as unavailable. The child's Home row below applies the same rule
+  with the narrower child grants.
+- Where a visible title can be played is computed per viewer, as for film
+  series: a list never tells a recipient what is in a library it has not been
+  granted.
+- Deleting an account deletes its lists and its shares, and clears any child
+  Home row that pointed at one of its lists.
+
+### Routes
+
+All in `USER_ALLOWED`; none in the child lists.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/lists` | The viewer's own lists and those shared with it, with counts, pinned state and four preview posters each. |
+| `POST /api/lists` | Create `{ name, description?, sort? }`. |
+| `GET /api/lists/:id?offset&limit` | The list with its items for this viewer, availability per item. |
+| `PATCH /api/lists/:id` | Owner: `{ name?, description?, sort?, shares? }`. |
+| `DELETE /api/lists/:id` | Owner. |
+| `POST /api/lists/:id/items` | Owner: `{ type, id, name, year?, poster? }`. |
+| `DELETE /api/lists/:id/items/:type/:titleId` | Owner. |
+| `PUT /api/lists/:id/order` | Owner, manual sort: the full ordered key list. |
+| `PUT /api/lists/:id/pin` | Recipient or owner: `{ pinned }`, which adds or removes the Home row. |
+| `GET /api/lists/containing?type&id` | Which of the viewer's own lists hold a title, for the add dialog. |
+| `GET /api/share-targets` | The enabled adult accounts the list may be shared with, by name. |
+
+### Home rows
+
+- A pinned list is a row `list:<id>` in the account's Home layout, offered
+  beside the `catalog:` rows and placed, hidden and ordered the same way.
+  A row whose list was deleted or unshared is dropped where the offer set is
+  built, as an unconfigured addon row is today.
+- **Child accounts.** An administrator sets **Home list** in **Settings → Users
+  →** child account: none, or one of the lists that administrator owns. It is
+  stored on the child's account record. The row comes fourth, after the three
+  fixed rows. Its cards are the list's items available in a library granted to
+  the child, local or remote; catalogue-only items are left out in this
+  version, even with *Catalogue browsing*. The count and posters are derived
+  from that filtered set; with none left, the row is not sent. The child gets
+  no `/api/lists` route; the row arrives through `/api/home` like the other
+  three.
+
+### Interface
+
+- **Web and desktop:** a **Lists** page in the navigation (in More on phones):
+  own lists, then shared ones with the owner's name. A list page with its items,
+  sort, and for the owner rename, description, share, reorder and remove. **Add
+  to list…** in every title detail beside the star, opening a dialog of the
+  account's own lists with checkboxes and **New list**. Dialogs follow
+  [ui-conventions.md](ui-conventions.md).
+- **Android TV:** a **Lists** screen in the rail that opens the account's own
+  lists and those shared with it, each list as a grid of its visible items,
+  with **Pin to Home** and **Unpin**; pinned lists as Home rows; **Add to
+  list** in the title detail, choosing among the account's own lists. So
+  pinning stays optional for someone who only uses the television. No
+  creating, renaming or sharing on the television.
+
+## Step 3: Because you watched
+
+- **Source title:** the viewer's movies and series finished in the last 14
+  days, newest first; each Home load picks one of the last three in turn. A
+  series counts when an episode was finished. No source, no row.
+- **Recommendations:** `/movie/{id}/recommendations` or
+  `/tv/{id}/recommendations` for the source, in memory for 24 hours per title
+  and language, IMDb ids through `tmdb_ids` as `tmdbRelated` does today, up to
+  20 cards.
+- **Order and filtering:** titles available in this viewer's libraries first,
+  then the rest; titles watched or in progress and the source itself left out.
+- **Row:** built-in id `because`, titled "Because you watched *Dune*", on by
+  default for adults and arrangeable like the other rows. It is requested on
+  its own with `/api/home?rows=because`, after the rest of Home, so a slow or
+  failing TMDB only leaves this row empty. Not offered to child accounts.
+- **Clients:** web, desktop and Android TV, which already draw Home rows from
+  the same answer.
+
+## Step 4: rows from a filter (outline)
+
+- **Prerequisite:** `LibraryMetaRecord` gains `genres` (TMDB genre ids) and
+  `runtime` (minutes), filled on the next metadata refresh and written only
+  when they change. Jellyfin and Emby items bring their own.
+- **Definition** in the account's Home layout: a name, libraries, movie or
+  series, genres, watched or not, maximum length, year range, sort (added,
+  year, random) and a limit. Row id `filter:<id>`.
+- **Editing** in the Home layout dialog on the web; Android TV only shows the
+  rows.
+- It replaces Nuvio's dynamic lists and Plex's smart collections as a row, not
+  as another kind of list.
+
+A short specification of its own settles the query limits, how random stays
+stable between pages, and the genre names in ten languages before the step
+starts.
+
+## Tests
+
+Per step, before its pull request is ready. UI tests must fail on the bug they
+guard before the fix, not only unit tests.
+
+- **Step 1a:** series parts in release order with unreleased last; local,
+  remote and watched states for one viewer and their absence for a viewer
+  without the grant; a failing provider gives `availabilityUnknown` on its
+  parts, "availability could not be checked" in the interface and no To
+  library; no section without a TMDB key; a child gets 403 on the route and no
+  section; **To library** only with the download permission, and shown for a
+  watched part that is not playable. Web Playwright test of the section; Android TV
+  test of the row with D-pad focus and opening a part.
+- **Step 1b:** the backfill records `checked_at` for an unchanged answer and,
+  after a restart, does not ask again about a film checked within 90 days;
+  writes nothing for a failed request; stops on a rate limit and resumes;
+  grouping needs two distinct films after filters; two copies of one film give
+  no group; two parts that would fall on either side of a page boundary still
+  make one tile; option off by default.
+- **Step 2:** every route through the real middleware for owner, recipient,
+  stranger, child and disabled account; a stranger gets the same answer as for
+  a missing list; an item the owner has only in a library the recipient is not
+  granted is absent from the recipient's list detail, count, preview posters
+  and Home row; limits;
+  pin and unpin change the Home offer; deleting an account; the child row
+  filtered to granted libraries, disappearing when the last visible title
+  goes. Web tests for the Lists page and the add dialog; Android TV tests for
+  the Lists screen, pinning and unpinning, a pinned row and adding to a list
+  with the remote.
+- **Step 3:** the source rotation, exclusions, local first, the row requested
+  alone, and Home answering without it when TMDB fails.
+
+## Documentation to update
+
+- [roadmap.md](roadmap.md): the row and the sections, as each step ships.
+- [users.md](users.md): sharing lists, the child's Home list.
+- [libraries.md](libraries.md): grouping film series.
+- [home-spec.md](home-spec.md): list rows, the child's fourth row, Because you
+  watched.
+- [backup.md](backup.md): lists in `application.sqlite`.
+- Web i18n: every new key in all ten catalogues; Android TV strings through
+  `strings.keys`.
+
+## Out of scope
+
+- A public network of lists, reactions and comments (declined in the roadmap).
+- Lists edited by several accounts.
+- Play queues and playlists.
+- MDBList and Trakt lists as rows, which belong with More ratings and Trakt.
+- Importing IMDb or Letterboxd lists, a roadmap item of its own.
+- Collections read from Jellyfin or Emby (box sets), after step 1.
+- Catalogue-only titles in a child's Home list.
