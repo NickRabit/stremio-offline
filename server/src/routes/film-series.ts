@@ -32,6 +32,8 @@ export interface FilmSeriesRouteDeps {
 const REMOTE_TTL_MS = 10 * 60_000;
 const REMOTE_CACHE_LIMIT = 500;
 const REMOTE_CONCURRENCY = 2;
+/** A media server that just failed is not asked again for this long, by any opening. */
+const REMOTE_FAILURE_TTL_MS = 60_000;
 
 interface RemoteCacheEntry {
   at: number;
@@ -42,6 +44,9 @@ const recordHasOwn = (value: object, key: string) => Object.prototype.hasOwnProp
 
 export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSeriesRouteDeps): void {
   const remoteCache = new Map<string, RemoteCacheEntry>();
+  // viewer + library -> when it failed. Without it every opening of every film detail asked a
+  // server that is down once per part, each waiting for the connection to fail.
+  const remoteDown = new Map<string, number>();
   const nowOf = () => deps.now?.() ?? Date.now();
 
   const cachedRemote = (key: string, now: number): boolean | undefined => {
@@ -122,6 +127,14 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
       // nothing -- a missing IMDb id must not read as "not available".
       const jobs = lookup.series.parts.flatMap((part) =>
         libraries.map((library) => ({ part, library, provider: library.provider! })));
+      const downKey = (libraryId: string) => `${viewer.id}\0${libraryId}`;
+      const isDown = (libraryId: string) => {
+        const at = remoteDown.get(downKey(libraryId));
+        if (at === undefined) return false;
+        if (now - at < REMOTE_FAILURE_TTL_MS) return true;
+        remoteDown.delete(downKey(libraryId));
+        return false;
+      };
       const isAvailable = async (libraryId: string, target: string): Promise<boolean> => {
         const cacheKey = `${viewer.id}\0${libraryId}\0${target}`;
         const hit = cachedRemote(cacheKey, now);
@@ -138,16 +151,29 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
           if (!job) return;
           const targets = [...(job.part.id ? [job.part.id] : []), `tmdb:${job.part.tmdbId}`];
           let available = false;
-          try {
-            for (const target of targets) {
-              available = await isAvailable(job.library.id, target);
-              if (disconnect.signal.aborted) return;
-              if (available) break;
+          // A library that failed (in this request or within the last minute) is not asked
+          // again: the part is marked unknown at once, unless a cached answer already exists.
+          if (isDown(job.library.id)) {
+            const cached = targets.some((target) => cachedRemote(`${viewer.id}\0${job.library.id}\0${target}`, now) === true);
+            if (!cached) {
+              unknown.add(job.part.tmdbId);
+              continue;
             }
-          } catch (error) {
-            if (disconnect.signal.aborted) return;
-            unknown.add(job.part.tmdbId);
-            continue;
+            available = true;
+          } else {
+            try {
+              for (const target of targets) {
+                available = await isAvailable(job.library.id, target);
+                if (disconnect.signal.aborted) return;
+                if (available) break;
+              }
+            } catch (error) {
+              if (disconnect.signal.aborted) return;
+              remoteDown.set(downKey(job.library.id), now);
+              if (remoteDown.size > REMOTE_CACHE_LIMIT) remoteDown.delete(remoteDown.keys().next().value!);
+              unknown.add(job.part.tmdbId);
+              continue;
+            }
           }
           if (!available) continue;
           const providers = remoteAvailable.get(job.part.tmdbId) ?? [];
