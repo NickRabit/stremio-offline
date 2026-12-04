@@ -38,6 +38,7 @@ async function mount(options: {
   localBindings?: Array<{ tmdbId: number; grantedTo: string[] }>;
   visible?: FilmSeriesRouteDeps["remote"]["visibleLibraries"];
   matching?: FilmSeriesRouteDeps["remote"]["matchingItems"];
+  now?: () => number;
 }): Promise<Harness> {
   const data = options.data ?? emptyUserData();
   const store = {
@@ -59,6 +60,7 @@ async function mount(options: {
     },
     imageProxy: { rewriteFilmSeries: (response) => response },
     fetchImpl: options.fetchImpl,
+    ...(options.now ? { now: options.now } : {}),
   };
   const app = express();
   app.use(express.json());
@@ -229,6 +231,45 @@ test("a part is found by its TMDB id when its IMDb id is missing or not on the s
   ]);
   assert.ok(!asked.includes("undefined"), "a part without an IMDb id is never asked by a blank id");
   assert.equal(asked.filter((id) => id === "tt0099088").length, 1, "the IMDb id is asked first");
+});
+
+test("a media server that fails is asked once per opening and not again for a minute", async (t) => {
+  clear();
+  t.after(clear);
+  let clock = Date.UTC(2026, 11, 4, 12);
+  let calls = 0;
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    now: () => clock,
+    visible: async () => [{
+      id: "rlib_down", connectionId: "conn", remoteId: "1", name: "Films", type: "movie",
+      enabled: true, order: 0, showOnHome: true, showInContinueWatching: true,
+      browseMode: "titles", mosaic: true, showInFavorites: true, showInSearch: true,
+      capabilities: { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false },
+      provider: "jellyfin",
+    }],
+    matching: async () => {
+      calls += 1;
+      throw new Error("connection refused");
+    },
+  });
+  t.after(harness.close);
+  const open = async () => {
+    const body = await (await fetch(`${harness.base}/api/meta/movie/tt0088763/film-series`)).json() as SeriesBody;
+    assert.deepEqual(body.series?.parts.map((part) => part.availabilityUnknown), [true, true, true]);
+  };
+
+  await open();
+  // Two workers may both be in flight when the first failure lands; never one per part.
+  assert.ok(calls <= 2, `asked ${calls} times for three parts`);
+  const afterFirst = calls;
+  clock += 59_000;
+  await open();
+  assert.equal(calls, afterFirst, "a server that failed a moment ago is not asked again");
+  clock += 2_000;
+  await open();
+  assert.ok(calls > afterFirst, "after a minute the server is asked again");
 });
 
 test("a missing key, a series and a film without a collection answer series null", async (t) => {
