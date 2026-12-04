@@ -381,22 +381,73 @@ Implemented in 0.7.190 on the web, desktop and Android TV.
 - **Clients:** web, desktop and Android TV, which already draw Home rows from
   the same answer.
 
-## Step 4: rows from a filter (outline)
+## Step 4: rows from a filter
 
-- **Prerequisite:** `LibraryMetaRecord` gains `genres` (TMDB genre ids) and
-  `runtime` (minutes), filled on the next metadata refresh and written only
-  when they change. Jellyfin and Emby items bring their own.
-- **Definition** in the account's Home layout: a name, libraries, movie or
-  series, genres, watched or not, maximum length, year range, sort (added,
-  year, random) and a limit. Row id `filter:<id>`.
-- **Editing** in the Home layout dialog on the web; Android TV only shows the
-  rows.
-- It replaces Nuvio's dynamic lists and Plex's smart collections as a row, not
-  as another kind of list.
+A Home row an adult defines from its local libraries, such as unwatched
+comedies under 100 minutes. It replaces Nuvio's dynamic lists and Plex's smart
+collections as a row, not as another kind of list.
 
-A short specification of its own settles the query limits, how random stays
-stable between pages, and the genre names in ten languages before the step
-starts.
+### Title facts
+
+- **What:** the genres and the length of every film and series in a local
+  library. Genres are kept as language-free keys (`action`, `comedy`,
+  `scifi`, …, the keys `web/src/genres.ts` already translates as `genre.*` in
+  all ten languages), mapped from TMDB genre ids; the length is minutes (a
+  film's `runtime`, a series' typical episode length).
+- **Where from:** TMDB, by title. A film's genres and length come with the
+  `/movie/{id}` answer the film series backfill already asks for, so a film
+  costs no extra request; a series costs one `/tv/{id}` request.
+- **Where kept:** a SQLite table `title_facts` keyed by type and IMDb id, one
+  row per title whatever number of copies the libraries hold, loaded into
+  memory at start. A row is written only when its facts change or when it is
+  checked again after 90 days, never on a Home request.
+- **When:** the background pass that learns film series also fills missing
+  facts, paced, pausing for playback and scans, honouring TMDB's 429 answers.
+  Until a title's facts are known, a row that filters by genre or length
+  leaves it out.
+- **Without a TMDB key** there are no facts: genre and length conditions are
+  disabled in the dialog, with a line saying they need the key. Year, watched
+  state and order work without it.
+
+### The definition
+
+Stored in the account's Home layout (`prefs.homeLayout.filters`), at most 10
+per account, row id `filter:<id>`:
+
+| Field | Values |
+| --- | --- |
+| Name | 1–80 characters, the row's heading |
+| Show | films or series (one per row) |
+| Libraries | chosen local libraries; none chosen means every library the account sees on Home |
+| Genres | any of the chosen genre keys; none means any genre |
+| Watched | all, not started, or started or watched |
+| Length | at most N minutes (films only), 1–600 |
+| Year | from and to, each optional |
+| Order | newly added, newest year first, or random |
+
+- **Not started** means no position and never finished; **started or
+  watched** is the rest. A film counts as finished when this account finished
+  it here or a Jellyfin or Emby copy is marked watched (the same lookup the film
+  series and Because you watched use); a series counts as started when an
+  episode has a position or a finished marker.
+- **Random** is seeded by the account, the day and the row, so the order holds
+  for the day and the row's shuffle button changes it; **newly added** is the
+  time the library first recognised the title.
+- **Cards:** the library title cards Tonight draws, at most 20, only from
+  libraries the account may see and that show on Home. A child account gets no
+  filter rows.
+- **Jellyfin and Emby** libraries are not included in this step.
+
+### Editing and clients
+
+- **Web:** the Home layout dialog gains **Add a filtered row**, a form with the
+  fields above; each filter row in the dialog has **Edit** and **Delete**, and
+  moves and hides like any row.
+- **Android TV** draws the rows with their names and moves and hides them in
+  its layout panel; it does not edit them.
+- **Performance:** a filter row walks the library records in memory once per
+  request, like Tonight; no disk read or write and no TMDB request on a Home
+  request.
 
 ## Tests
 
@@ -429,6 +480,10 @@ guard before the fix, not only unit tests.
   with the remote.
 - **Step 3:** the source rotation, exclusions, local first, the row requested
   alone, and Home answering without it when TMDB fails.
+- **Step 4:** the facts mapping and backfill (no write without change, pacing,
+  no key), each condition and order on its own, the limit of 10, invalid
+  definitions refused, a child without rows; web tests for the form and the
+  dialog; Android TV tests for a filter row's heading and its layout entry.
 
 ## Documentation to update
 
