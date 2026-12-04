@@ -469,7 +469,7 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
         {deviceStandIn && <DetailIcon icon={<Download/>} label={t("detail.action.device")} disabled aria-label={t("common.loading")}/>}
         {onToggleFavorite && <DetailFavoriteButton favorite={favorite} disabled={favoriteDisabled} onToggle={onToggleFavorite}
           {...(favoriteAriaLabel ? { ariaLabel: favoriteAriaLabel } : {})} {...(favoriteTitle ? { title: favoriteTitle } : {})}/>}
-        {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("lists.addTo")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}
+        {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
       </div>}
     </div>

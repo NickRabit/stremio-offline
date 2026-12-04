@@ -447,6 +447,19 @@ test("PATCH /api/settings stores each library page shape separately", async (t) 
   assert.equal(harness.state.userData?.[CAROL]?.prefs.resumeTileShape, "poster");
 });
 
+test("PATCH /api/settings stores the lists page shape and falls back to poster for an unknown one", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const stored = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { listsTileShape: "wide" } });
+  assert.equal(stored.status, 200);
+  const body = await stored.json() as Record<string, unknown>;
+  assert.equal(body.listsTileShape, "wide");
+  assert.equal(body.favoritesTileShape, "poster");
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.listsTileShape, "wide");
+  const unknown = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { listsTileShape: "landscape" } });
+  assert.equal((await unknown.json() as Record<string, unknown>).listsTileShape, "poster");
+});
+
 test("PATCH /api/settings stores the next-episode and segment choices for one account", async (t) => {
   const harness = await mount();
   t.after(harness.close);

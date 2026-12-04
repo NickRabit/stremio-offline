@@ -345,7 +345,9 @@ All in `USER_ALLOWED`; none in the child lists.
 
 - **Web and desktop:** a **Lists** page in the navigation (in More on phones):
   own lists, then shared ones with the owner's name. A list page with its items,
-  sort, and for the owner rename, description, share, reorder and remove. **Add
+  sort, and for the owner rename, description, share, reorder and remove. Both
+  pages draw the same cards, toolbar and portrait/landscape toggle as Favourites,
+  with a shape of their own (`listsTileShape`, per account). **Add
   to list…** in every title detail beside the star, opening a dialog of the
   account's own lists with checkboxes and **New list**. Dialogs follow
   [ui-conventions.md](ui-conventions.md).

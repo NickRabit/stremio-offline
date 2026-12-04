@@ -72,7 +72,7 @@ describe("HomeFilterDialog", () => {
     await act(async () => { radio("Show", "Films").click(); });
     await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
     await act(async () => {
-      [...host.querySelectorAll<HTMLLabelElement>(".home-filter-checks label")]
+      [...host.querySelectorAll<HTMLLabelElement>(".check-list label")]
         .find((label) => label.textContent === "Everything")!.querySelector<HTMLInputElement>("input")!.click();
     });
     await act(async () => { button("Action").click(); });

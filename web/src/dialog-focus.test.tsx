@@ -9,9 +9,10 @@ import { useDialogFocus } from "./dialog-focus";
 let host: HTMLDivElement;
 let root: Root;
 let trigger: HTMLButtonElement;
-function Dialog() {
+const onEscape = vi.fn();
+function Dialog({ escape = false }: { escape?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  useDialogFocus(ref);
+  useDialogFocus(ref, escape ? onEscape : undefined);
   return <div ref={ref} role="dialog" aria-modal="true" tabIndex={-1}>
     <button>First</button><button disabled>Disabled</button><button hidden>Hidden</button><button>Last</button>
   </div>;
@@ -41,6 +42,17 @@ it("leaves a newer modal in control", () => {
   const next = document.createElement("div"); next.setAttribute("role", "dialog"); next.setAttribute("aria-modal", "true");
   next.innerHTML = '<button>Newer</button>'; document.body.append(next);
   const button = next.querySelector("button")!; button.focus(); tab(); expect(document.activeElement).toBe(button); next.remove();
+});
+
+const escape = () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+it("closes on Escape only when asked to, and only as the topmost modal", () => {
+  onEscape.mockClear();
+  escape(); expect(onEscape).not.toHaveBeenCalled();
+  act(() => root.render(<Dialog escape/>));
+  escape(); expect(onEscape).toHaveBeenCalledTimes(1);
+  const next = document.createElement("div"); next.setAttribute("role", "dialog"); next.setAttribute("aria-modal", "true");
+  next.innerHTML = '<button>Newer</button>'; document.body.append(next);
+  next.querySelector("button")!.focus(); escape(); expect(onEscape).toHaveBeenCalledTimes(1); next.remove();
 });
 
 it("keeps an all-disabled dialog focused and recovers when a control enables", () => {

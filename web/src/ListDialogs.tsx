@@ -13,12 +13,12 @@ export function ListEditDialog({ list, onClose, onSaved }: {
 }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
-  useDialogFocus(overlay);
   useDialogViewport(overlay);
   const [name, setName] = useState(list?.name ?? "");
   const [description, setDescription] = useState(list?.description ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useDialogFocus(overlay, () => { if (!busy) onClose(); });
 
   const save = async () => {
     if (!name.trim() || busy) return;
@@ -37,12 +37,12 @@ export function ListEditDialog({ list, onClose, onSaved }: {
   };
 
   return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true"
-    aria-label={t(list ? "lists.edit" : "lists.new")}
+    aria-label={(list ? t("lists.editTitle", { name: list.name }) : t("lists.new"))}
     onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <form className="panel identify-card dialog-split list-edit-card"
       onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <div className="identify-head">
-        <h2>{t(list ? "lists.edit" : "lists.new")}</h2>
+        <h2>{(list ? t("lists.editTitle", { name: list.name }) : t("lists.new"))}</h2>
         <button type="button" className="icon-button" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
       </div>
       <div className="dialog-body">
@@ -69,12 +69,12 @@ export function ListShareDialog({ list, onClose, onSaved }: {
 }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
-  useDialogFocus(overlay);
   useDialogViewport(overlay);
   const [targets, setTargets] = useState<Array<{ id: string; name: string }> | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(list.shares?.map((share) => share.id) ?? []));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useDialogFocus(overlay, () => { if (!busy) onClose(); });
 
   useEffect(() => {
     let live = true;
@@ -103,17 +103,17 @@ export function ListShareDialog({ list, onClose, onSaved }: {
   });
 
   return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true"
-    aria-label={t("lists.share")} onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    aria-label={t("lists.shareTitle", { name: list.name })} onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div className="panel identify-card dialog-split list-share-card">
       <div className="identify-head">
-        <h2>{t("lists.share")}</h2>
+        <h2>{t("lists.shareTitle", { name: list.name })}</h2>
         <button type="button" className="icon-button" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
       </div>
       <div className="dialog-body">
         {targets === null ? <p className="identify-hint">{t("common.loading")}</p>
           : targets.length === 0 ? <p className="identify-hint">{t("lists.shareNone")}</p>
-          : <div className="add-to-list-options">{targets.map((target) =>
-            <label className="add-to-list-option" key={target.id}>
+          : <div className="check-list">{targets.map((target) =>
+            <label key={target.id}>
               <input type="checkbox" checked={chosen.has(target.id)} disabled={busy}
                 onChange={(event) => toggle(target.id, event.target.checked)}/>
               <span>{target.name}</span>

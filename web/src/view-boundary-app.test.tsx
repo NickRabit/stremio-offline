@@ -45,7 +45,7 @@ const settings: Settings = {
   upNextAt: "end", skipSegmentsAuto: false,
   libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24,
   tileSize: "medium", catalogTileShape: "poster", libraryTileShape: "poster",
-  favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster",
+  favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster",
   homeTileShape: "wide", searchTileShape: "poster", startView: "catalog", libraryShelf: "resume",
   realDebridConfigured: false, tmdbConfigured: false,
 };

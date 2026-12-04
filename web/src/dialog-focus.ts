@@ -1,6 +1,10 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
-export function useDialogFocus(ref: RefObject<HTMLElement | null>) {
+// `onEscape`, when given, closes the dialog on Escape -- only the topmost modal
+// hears it, so a dialog opened over another one closes alone.
+export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: () => void) {
+  const escape = useRef(onEscape);
+  escape.current = onEscape;
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -10,7 +14,9 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>) {
     )].filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") && node.getClientRects().length > 0 && !node.closest('[hidden],[inert]') && getComputedStyle(node).visibility !== "hidden");
     if (!dialog.contains(document.activeElement)) (controls()[0] ?? dialog).focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) !== dialog) return;
+      if ([...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) !== dialog) return;
+      if (event.key === "Escape" && escape.current && !event.isComposing) { event.preventDefault(); event.stopPropagation(); escape.current(); return; }
+      if (event.key !== "Tab") return;
       const available = controls();
       const first = available[0];
       const last = available.at(-1);

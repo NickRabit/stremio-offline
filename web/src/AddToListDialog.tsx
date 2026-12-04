@@ -18,7 +18,7 @@ export interface AddToListTitle {
 export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onClose: () => void }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
-  useDialogFocus(overlay);
+  useDialogFocus(overlay, onClose);
   useDialogViewport(overlay);
   const [lists, setLists] = useState<ListSummary[]>([]);
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -110,15 +110,15 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
         {available === false ? <p className="identify-hint">{t("lists.unavailable")}</p>
           : <>
             {available === null && <p className="identify-hint">{t("common.loading")}</p>}
-            {available && <div className="add-to-list-options">
-              {lists.map((list) => <label className="add-to-list-option" key={list.id}>
+            {available && <div className="check-list">
+              {lists.map((list) => <label key={list.id}>
                 <input type="checkbox" checked={containing.has(list.id)} disabled={busy.has(list.id)}
                   onChange={(event) => void toggle(list, event.target.checked)}/>
                 <span>{list.name}</span>
               </label>)}
             </div>}
             {available && <form className="add-to-list-new" onSubmit={(event) => { event.preventDefault(); void create(); }}>
-              <input value={name} aria-label={t("lists.name")} placeholder={t("lists.name")}
+              <input value={name} maxLength={100} aria-label={t("lists.new")} placeholder={t("lists.new")}
                 onChange={(event) => setName(event.target.value)}/>
               <button type="submit" disabled={creating || !name.trim()}>{t("lists.create")}</button>
             </form>}

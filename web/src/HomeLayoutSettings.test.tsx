@@ -99,7 +99,8 @@ describe("HomeLayoutSettings", () => {
       layout: { order: ["resume", "list:lst_weekend"], hidden: [], feeds: [] },
     });
     await render();
-    expect(labels()).toEqual(["Continue watching", "Weekend"]);
+    expect(labels()).toEqual(["Continue watching", "WeekendList"]);
+    expect([...host.querySelectorAll(".home-layout-badge")].map((badge) => badge.textContent)).toEqual(["List"]);
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Move Weekend up"]')!.disabled).toBe(false);
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Move Weekend down"]')!.disabled).toBe(true);
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Show Weekend"]')!.checked).toBe(true);

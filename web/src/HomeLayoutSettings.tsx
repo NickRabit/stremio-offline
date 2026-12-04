@@ -17,8 +17,8 @@ const feedKeyOf = (id: string): string | undefined => {
 const labelTextOf = (row: HomeLayoutEntry): string =>
   row.kind === "builtin" ? t(row.label as Key) : row.kind === "feed" ? homeFeedTitle(row.id, row.label) : row.label;
 
-const labelOf = (row: HomeLayoutEntry) => row.kind === "filter"
-  ? <>{row.label}<span className="home-layout-badge">{t("settings.homeFilterKind")}</span></>
+const labelOf = (row: HomeLayoutEntry) => row.kind === "filter" || row.kind === "list"
+  ? <>{row.label}<span className="home-layout-badge">{t(row.kind === "filter" ? "settings.homeFilterKind" : "settings.homeListKind")}</span></>
   : labelTextOf(row);
 
 /** How long a change waits before it is written, so flipping two switches is one save. */
@@ -149,27 +149,31 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
         return <li key={row.id} className={`home-layout-row${shownOf(row.id) ? "" : " hidden"}`}>
           <span className="home-layout-label">{labelOf(row)}</span>
           <span className="home-layout-controls">
-          {movable && <button type="button" className="icon" disabled={disabled || index === 0}
+          {movable && <button type="button" className="icon home-layout-up" disabled={disabled || index === 0}
             aria-label={t("settings.homeMoveUp", { row: labelTextOf(row) })} title={t("settings.homeMoveUp", { row: labelTextOf(row) })}
             onClick={() => move(row.id, -1)}><ChevronUp/></button>}
-          {movable && <button type="button" className="icon" disabled={disabled || index === arranged.length - 1}
+          {movable && <button type="button" className="icon home-layout-down" disabled={disabled || index === arranged.length - 1}
             aria-label={t("settings.homeMoveDown", { row: labelTextOf(row) })} title={t("settings.homeMoveDown", { row: labelTextOf(row) })}
             onClick={() => move(row.id, 1)}><ChevronDown/></button>}
-          {row.kind === "filter" && <button type="button" className="icon" disabled={disabled}
+          <label className="switch home-layout-switch"><input type="checkbox" role="switch" checked={shownOf(row.id)} disabled={disabled}
+            aria-label={t("settings.homeShowRow", { row: labelTextOf(row) })} onChange={() => toggle(row.id)}/><span/></label>
+          {row.kind === "filter" && <button type="button" className="icon home-layout-edit" disabled={disabled}
             aria-label={t("settings.homeFilterEdit")} title={t("settings.homeFilterEdit")}
             onClick={() => setDialog({ filter: savedFilters.find((held) => `filter:${held.id}` === row.id) })}><Pencil/></button>}
-          <label className="switch"><input type="checkbox" role="switch" checked={shownOf(row.id)} disabled={disabled}
-            aria-label={t("settings.homeShowRow", { row: labelTextOf(row) })} onChange={() => toggle(row.id)}/><span/></label>
-          {row.kind === "filter" && <button type="button" className="danger icon" disabled={disabled}
+          {row.kind === "filter" && <button type="button" className="danger icon home-layout-remove" disabled={disabled}
             aria-label={t("settings.homeFilterDelete")} title={t("settings.homeFilterDelete")}
             onClick={() => { const filter = savedFilters.find((held) => `filter:${held.id}` === row.id); if (filter) removeFilter(filter); }}><Trash2/></button>}
-          {row.kind === "feed" && personal.has(feedKeyOf(row.id) ?? "") && <button type="button" className="danger icon"
+          {row.kind === "feed" && personal.has(feedKeyOf(row.id) ?? "") && <button type="button" className="danger icon home-layout-remove"
             disabled={disabled} aria-label={t("settings.homeRemove", { row: labelTextOf(row) })} title={t("settings.homeRemove", { row: labelTextOf(row) })}
             onClick={() => removeFeed(row.id)}><Trash2/></button>}
           </span>
         </li>;
       })}
     </ul>
+    <div className="home-layout-filter-add">
+      <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
+      {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
+    </div>
     {offered.length > 0 && <div className="home-layout-add">
       <strong>{t("settings.homeAddCatalog")}</strong>
       <small>{t("settings.homeAddCatalogHint")}</small>
@@ -177,10 +181,6 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
         <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelTextOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
       </li>)}</ul>
     </div>}
-    <div className="home-layout-filter-add">
-      <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
-      {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
-    </div>
     <div className="setting-actions">
       <button type="button" disabled={disabled} onClick={reset}><RotateCcw/> {t("settings.homeReset")}</button>
     </div>
