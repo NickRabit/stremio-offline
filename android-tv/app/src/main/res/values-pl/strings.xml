@@ -551,6 +551,15 @@
   <string name="detail_people">Obsada i twórcy</string>
   <string name="detail_people_hint_tv">OK wyszuka nazwisko</string>
   <string name="detail_related">Podobne tytuły</string>
+  <string name="film_series_title">Seria filmów</string>
+  <string name="film_series_current">Ten film</string>
+  <string name="film_series_local">W bibliotece</string>
+  <string name="film_series_jellyfin">W Jellyfin</string>
+  <string name="film_series_emby">W Emby</string>
+  <string name="film_series_watched">Obejrzany</string>
+  <string name="film_series_unreleased">Jeszcze nie wydany</string>
+  <string name="film_series_unknown">Nie udało się sprawdzić dostępności</string>
+  <string name="film_series_missing">Niedostępny</string>
   <string name="detail_role_director">Reżyseria</string>
   <string name="detail_role_creator">Twórca</string>
   <string name="detail_role_writer">Scenariusz</string>

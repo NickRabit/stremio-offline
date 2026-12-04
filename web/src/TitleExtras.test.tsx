@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { setLocale } from "./i18n";
+import { setLocale, t } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import { CrewLine } from "./detail-copy";
 import { isTagLine, synopsisOf, TitleExtraFacts, TitleExtrasActions, TitleExtrasRows, trailerFromExtras, type TitleExtrasActionsValue } from "./TitleExtras";
-import type { TitleExtras } from "./types";
+import type { FilmSeries, TitleExtras } from "./types";
 
 class RecordingIntersectionObserver {
   static instances: RecordingIntersectionObserver[] = [];
@@ -50,6 +50,13 @@ const cast = {
   source: "tmdb" as const,
 };
 
+const series = (parts: FilmSeries["parts"]): FilmSeries => ({
+  tmdbId: 100,
+  name: "The Series",
+  poster: "/series.jpg",
+  parts,
+});
+
 let root: Root;
 let host: HTMLDivElement;
 
@@ -82,8 +89,112 @@ const mountChild = (node: ReactNode) => {
 
 describe("TitleExtrasRows", () => {
   it("draws nothing, loading included, for a child", () => {
-    mountChild(<TitleExtrasRows extras={cast} loading/>);
+    mountChild(<TitleExtrasRows extras={cast} loading filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", released: true, current: false, available: ["local"], watched: false },
+      { tmdbId: 2, id: "tt2", name: "Second", released: true, current: true, available: [], watched: false },
+    ])}/>);
     expect(host.querySelector(".title-extras")).toBeNull();
+  });
+
+  it("puts the film series between videos and related titles with the series name", () => {
+    mount(<TitleExtrasRows extras={{
+      ...cast,
+      videos: [{ key: "abcdefghijk", name: "Trailer", kind: "trailer", thumbnail: "" }],
+    }} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", released: true, current: true, available: ["local"], watched: false },
+      { tmdbId: 2, id: "tt2", name: "Second", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    const rows = [...host.querySelectorAll(".title-extras > .extras-row")];
+    const videos = rows.find((row) => row.textContent?.includes("Trailers and extras"))!;
+    const filmSeriesRow = rows.find((row) => row.classList.contains("film-series"))!;
+    const related = rows.find((row) => row.textContent?.includes("More like this"))!;
+    expect(videos.compareDocumentPosition(filmSeriesRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filmSeriesRow.compareDocumentPosition(related) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filmSeriesRow.querySelector("h3 small")!.textContent).toBe("The Series");
+  });
+
+  it("does not draw a film series row for one part", () => {
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "Only", released: true, current: true, available: ["local"], watched: false },
+    ])}/>);
+    expect(host.querySelector(".film-series")).toBeNull();
+  });
+
+  it("marks the current part as non-interactive and labels it", () => {
+    const actions = mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", year: "1980", released: true, current: true, available: ["local"], watched: false },
+      { tmdbId: 2, id: "tt2", name: "Second", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    const current = host.querySelector(".film-series-part.current")!;
+    expect(current.getAttribute("aria-current")).toBe("true");
+    expect(current.tagName).toBe("DIV");
+    expect(current.textContent).toContain(t("filmSeries.current"));
+    act(() => { (current as HTMLElement).click(); });
+    expect(actions.openTitle).not.toHaveBeenCalled();
+  });
+
+  it("opens each released part with an id", () => {
+    const actions = mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", poster: "/first.jpg", released: true, current: true, available: ["local"], watched: false },
+      { tmdbId: 2, id: "tt2", name: "Second", poster: "/second.jpg", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    act(() => { [...host.querySelectorAll<HTMLButtonElement>(".film-series-part")].find((tile) => tile.textContent?.includes("Second"))!.click(); });
+    expect(actions.openTitle).toHaveBeenCalledWith({ type: "movie", id: "tt2", name: "Second", poster: "/second.jpg" });
+  });
+
+  it("keeps the media server's copy first when the rows belong to a remote title", () => {
+    const actions = mount(<TitleExtrasRows extras={cast} loading={false} remoteFirst filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", released: true, current: true, available: ["local"], watched: false },
+      { tmdbId: 2, id: "tt2", name: "Second", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    act(() => { [...host.querySelectorAll<HTMLButtonElement>(".film-series-part")].find((tile) => tile.textContent?.includes("Second"))!.click(); });
+    expect(actions.openTitle).toHaveBeenCalledWith(
+      { type: "movie", id: "tt2", name: "Second", poster: undefined },
+      { remoteFirst: true },
+    );
+  });
+
+  it("disables a part without an IMDb id", () => {
+    const actions = mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", released: true, current: true, available: ["local"], watched: false },
+      { tmdbId: 2, name: "Unmapped", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    const tile = [...host.querySelectorAll<HTMLButtonElement>(".film-series-part")].find((part) => part.textContent?.includes("Unmapped"))!;
+    expect(tile.disabled).toBe(true);
+    act(() => { tile.click(); });
+    expect(actions.openTitle).not.toHaveBeenCalled();
+  });
+
+  it("chooses one state line by precedence and shows watched separately", () => {
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "Unreleased", released: false, current: false, available: [], availabilityUnknown: true, watched: true },
+      { tmdbId: 2, id: "tt2", name: "Unknown", released: true, current: false, available: [], availabilityUnknown: true, watched: false },
+      { tmdbId: 3, id: "tt3", name: "Available", released: true, current: false, available: ["local", "jellyfin"], watched: false },
+      { tmdbId: 4, id: "tt4", name: "Missing", released: true, current: false, available: [], watched: false },
+      { tmdbId: 5, id: "tt5", name: "Local, Jellyfin down", released: true, current: false, available: ["local"], availabilityUnknown: true, watched: false },
+    ])}/>);
+    const tiles = [...host.querySelectorAll(".film-series-part")];
+    const state = (tile: Element) => tile.querySelector(".state:not(.watched)")!;
+    expect(state(tiles[0]!).textContent).toBe(t("filmSeries.unreleased"));
+    expect(state(tiles[1]!).textContent).toBe(t("filmSeries.unknown"));
+    expect(state(tiles[1]!).classList.contains("unknown")).toBe(true);
+    expect(state(tiles[2]!).textContent).toBe(`${t("filmSeries.local")}, ${t("filmSeries.jellyfin")}`);
+    expect(state(tiles[2]!).classList.contains("available")).toBe(true);
+    expect(state(tiles[3]!).textContent).toBe(t("filmSeries.missing"));
+    // A media server that could not be asked must not hide a confirmed library copy.
+    expect(state(tiles[4]!).textContent).toBe(t("filmSeries.local"));
+    expect(state(tiles[4]!).classList.contains("available")).toBe(true);
+    expect(tiles[0]!.querySelector(".state.watched")!.textContent).toBe(t("filmSeries.watched"));
+    expect(tiles[1]!.querySelector(".state.watched")).toBeNull();
+  });
+
+  it("renders a two-part film series when no people, videos or related titles exist", () => {
+    mount(<TitleExtrasRows extras={{ people: [], related: [], source: "tmdb" }} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "First", released: true, current: true, available: ["local"], watched: false },
+      { tmdbId: 2, id: "tt2", name: "Second", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    expect(host.querySelector(".film-series")).not.toBeNull();
+    expect(host.querySelectorAll(".title-extras > .extras-row")).toHaveLength(1);
   });
 
   it("puts the crew in the strip around the cast, with their role in place of a character", () => {

@@ -66,6 +66,7 @@ import { ImdbRating, imdbRating } from "./ImdbRating";
 import { episodeLine } from "./episode-code";
 import { TitleExtraFacts, TitleExtrasActions } from "./TitleExtras";
 import { clearTitleExtrasCache, useTitleExtras } from "./title-extras";
+import { clearFilmSeriesCache } from "./film-series";
 import { Downloads } from "./DownloadsPage";
 import { Home } from "./Home";
 import { clearHomeCache } from "./home-cache";
@@ -565,6 +566,7 @@ export function App() {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
     clearTitleExtrasCache();
+    clearFilmSeriesCache();
     opsStatus.current.set(job.id, job.status);
     try {
       // A move the user asked for by hand lands somewhere they did not see before, so the
@@ -814,6 +816,7 @@ export function App() {
       notify(t("library.scanDone", { matched: state.matched, skipped: state.skipped, failed: state.failed }));
       setScanEpoch((value) => value + 1);
       clearTitleExtrasCache();
+      clearFilmSeriesCache();
       void loadSuggestionCount();
     }
   };
@@ -996,7 +999,7 @@ export function App() {
   // and only after its first page came back. Whatever was merely typed past is not.
   const recordedQuery = useRef<string | null>(null);
   // Another account must never see this one's history, nor the library marks cached for the previous one.
-  useEffect(() => { setSearchState(null); recordedQuery.current = null; clearTitleExtrasCache(); }, [session?.username]);
+  useEffect(() => { setSearchState(null); recordedQuery.current = null; clearTitleExtrasCache(); clearFilmSeriesCache(); }, [session?.username]);
   const recordSearch = (query: string) => {
     if (!searchStateRef.current?.saveHistory || recordedQuery.current === query) return;
     recordedQuery.current = query;
@@ -1597,6 +1600,7 @@ export function App() {
         if (previous && previous !== "completed" && job.status === "completed") {
           notify(t("downloads.inLibrary", { title: job.title }));
           clearTitleExtrasCache();
+          clearFilmSeriesCache();
           // Ready to play and Recently added gained a card; Home refreshes only those rows, and
           // only while it is the view on screen -- the answer would otherwise land behind another view.
           if (viewRef.current === "home") home.refresh(["completed", "recent"]);

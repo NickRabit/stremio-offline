@@ -283,6 +283,80 @@ test("POST /api/progress writes the position through the deferred helper", async
   assert.deepEqual(harness.data(BOB).progress, {}, "the position is the caller's own");
 });
 
+test("finishing a catalogue movie writes a durable watched title", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  const watched = harness.data(ALICE).watchedTitles["movie:tt9"] as { finishedAt: string };
+  assert.equal(typeof watched.finishedAt, "string");
+});
+
+test("finishing a library file bound to a movie writes its watched title", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  bindFilm(harness);
+
+  const response = await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: `file:${FILM_FILE}`, path: FILM_FILE, title: "Heat", position: 95, duration: 100 },
+  });
+
+  assert.equal(response.status, 204);
+  assert.equal("movie:tt9" in harness.data(ALICE).watchedTitles, true);
+});
+
+test("a non-finishing movie report and a finished episode write no watched title", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: "movie:tt9", position: 50, duration: 100, title: "Heat" },
+  });
+  await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: "series:tt5:1:2", position: 95, duration: 100, title: "Dark", series: { id: "tt5", name: "Dark", season: 1, episode: 2 } },
+  });
+
+  assert.deepEqual(harness.data(ALICE).watchedTitles, {});
+});
+
+test("clearing watch history also clears watched titles", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).watchedTitles = { "movie:tt9": { finishedAt: "2026-01-01T00:00:00.000Z" } };
+
+  const response = await api(harness.base, "/api/progress", { method: "DELETE", user: ALICE });
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).watchedTitles, {});
+});
+
+test("watched titles keep the newest two thousand finishes", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).watchedTitles = Object.fromEntries(Array.from({ length: 2_000 }, (_, index) => [
+    `movie:tt${1_000_000 + index}`,
+    { finishedAt: new Date(Date.UTC(2020, 0, 1) + index * 1_000).toISOString() },
+  ]));
+
+  await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+
+  const watched = harness.data(ALICE).watchedTitles;
+  assert.equal(Object.keys(watched).length, 2_000);
+  assert.equal("movie:tt9" in watched, true);
+  assert.equal("movie:tt1000000" in watched, false, "the oldest finish is dropped");
+});
+
 test("periodic progress is deferred, unchanged reports are ignored, and a final report is immediate", async (t) => {
   const harness = await mount();
   t.after(harness.close);

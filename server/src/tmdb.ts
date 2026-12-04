@@ -386,6 +386,182 @@ export async function tmdbPerson(
   return { status: "found", person: body };
 }
 
+export type TmdbMovieCollectionResult =
+  | { status: "found"; collectionId: number }
+  | { status: "none" }
+  | { status: "failed" };
+
+interface TmdbMovieCollectionResponse {
+  belongs_to_collection?: { id?: number } | null;
+}
+
+/** The collection membership of one movie, without the appended detail sections. */
+export async function tmdbMovieCollection(
+  tmdbId: number,
+  config: TmdbConfig,
+  fetchImpl?: FetchLike,
+  signal?: AbortSignal,
+): Promise<TmdbMovieCollectionResult> {
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) return { status: "failed" };
+  throwIfCancelled(signal);
+  let reply: TmdbReply<TmdbMovieCollectionResponse>;
+  try {
+    reply = await tmdbReply<TmdbMovieCollectionResponse>(
+      `/movie/${tmdbId}`,
+      { api_key: config.apiKey, language: config.language },
+      fetchImpl,
+      signal,
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB movie collection lookup failed", {
+      operation: "movie_collection",
+      id: tmdbId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const { response } = reply;
+  throwIfCancelled(signal);
+  if (response.status === 404) return { status: "none" };
+  if (!response.ok) {
+    log("WARN", "TMDB movie collection lookup failed", {
+      operation: "movie_collection",
+      id: tmdbId,
+      status: response.status,
+      retryAfterMs: tmdbRetryAfterMs(response),
+    });
+    return { status: "failed" };
+  }
+  let body: TmdbMovieCollectionResponse;
+  try {
+    if (reply.parseError) throw reply.parseError;
+    body = reply.body ?? await readTmdbJson<TmdbMovieCollectionResponse>(response, signal);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("TMDB movie response is not an object.");
+    throwIfCancelled(signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB answered with malformed movie JSON", {
+      operation: "movie_collection",
+      id: tmdbId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const collectionId = body.belongs_to_collection?.id;
+  return typeof collectionId === "number" && Number.isInteger(collectionId) && collectionId > 0
+    ? { status: "found", collectionId }
+    : { status: "none" };
+}
+
+export interface TmdbCollection {
+  id: number;
+  name: string;
+  posterPath?: string;
+  backdropPath?: string;
+  parts: Array<{ tmdbId: number; name: string; releaseDate?: string; posterPath?: string }>;
+}
+
+export type TmdbCollectionResult =
+  | { status: "found"; collection: TmdbCollection }
+  | { status: "missing" }
+  | { status: "failed" };
+
+interface TmdbCollectionPart {
+  id?: number;
+  media_type?: string;
+  title?: string;
+  name?: string;
+  release_date?: string;
+  poster_path?: string | null;
+}
+
+interface TmdbCollectionResponse {
+  id?: number;
+  name?: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  parts?: TmdbCollectionPart[];
+}
+
+const tmdbReleaseDate = (value: unknown): string | undefined =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+
+/** One TMDB collection in the requested language, with only its movie parts. */
+export async function tmdbCollection(
+  collectionId: number,
+  config: TmdbConfig,
+  fetchImpl?: FetchLike,
+  signal?: AbortSignal,
+): Promise<TmdbCollectionResult> {
+  if (!Number.isInteger(collectionId) || collectionId <= 0) return { status: "failed" };
+  throwIfCancelled(signal);
+  let reply: TmdbReply<TmdbCollectionResponse>;
+  try {
+    reply = await tmdbReply<TmdbCollectionResponse>(
+      `/collection/${collectionId}`,
+      { api_key: config.apiKey, language: config.language },
+      fetchImpl,
+      signal,
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB collection lookup failed", {
+      operation: "collection",
+      id: collectionId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const { response } = reply;
+  throwIfCancelled(signal);
+  if (response.status === 404) return { status: "missing" };
+  if (!response.ok) {
+    log("WARN", "TMDB collection lookup failed", {
+      operation: "collection",
+      id: collectionId,
+      status: response.status,
+      retryAfterMs: tmdbRetryAfterMs(response),
+    });
+    return { status: "failed" };
+  }
+  let body: TmdbCollectionResponse;
+  try {
+    if (reply.parseError) throw reply.parseError;
+    body = reply.body ?? await readTmdbJson<TmdbCollectionResponse>(response, signal);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("TMDB collection response is not an object.");
+    throwIfCancelled(signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB answered with malformed collection JSON", {
+      operation: "collection",
+      id: collectionId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const parts = (Array.isArray(body.parts) ? body.parts : []).flatMap((part) => {
+    if (part?.media_type !== "movie" || typeof part.id !== "number" || !Number.isInteger(part.id) || part.id <= 0) return [];
+    const name = typeof part.title === "string" && part.title.trim()
+      ? part.title.trim()
+      : typeof part.name === "string" ? part.name.trim() : "";
+    const releaseDate = tmdbReleaseDate(part.release_date);
+    const posterPath = typeof part.poster_path === "string" && part.poster_path ? part.poster_path : undefined;
+    return [{ tmdbId: part.id, name, ...(releaseDate ? { releaseDate } : {}), ...(posterPath ? { posterPath } : {}) }];
+  });
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  return {
+    status: "found",
+    collection: {
+      id: typeof body.id === "number" && Number.isInteger(body.id) && body.id > 0 ? body.id : collectionId,
+      name,
+      ...(typeof body.poster_path === "string" && body.poster_path ? { posterPath: body.poster_path } : {}),
+      ...(typeof body.backdrop_path === "string" && body.backdrop_path ? { backdropPath: body.backdrop_path } : {}),
+      parts,
+    },
+  };
+}
+
 export interface TmdbPersonHit {
   id?: number;
   name?: string;

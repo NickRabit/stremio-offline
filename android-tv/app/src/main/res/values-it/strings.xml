@@ -519,6 +519,15 @@
   <string name="detail_people">Cast e troupe</string>
   <string name="detail_people_hint_tv">OK cerca il nome</string>
   <string name="detail_related">Titoli simili</string>
+  <string name="film_series_title">Saga cinematografica</string>
+  <string name="film_series_current">Questo film</string>
+  <string name="film_series_local">In libreria</string>
+  <string name="film_series_jellyfin">In Jellyfin</string>
+  <string name="film_series_emby">In Emby</string>
+  <string name="film_series_watched">Visto</string>
+  <string name="film_series_unreleased">Non ancora uscito</string>
+  <string name="film_series_unknown">Impossibile verificare la disponibilità</string>
+  <string name="film_series_missing">Non disponibile</string>
   <string name="detail_role_director">Regia</string>
   <string name="detail_role_creator">Creato da</string>
   <string name="detail_role_writer">Sceneggiatura</string>

@@ -551,6 +551,15 @@
   <string name="detail_people">Актёры и создатели</string>
   <string name="detail_people_hint_tv">OK ищет имя</string>
   <string name="detail_related">Похожие названия</string>
+  <string name="film_series_title">Серия фильмов</string>
+  <string name="film_series_current">Этот фильм</string>
+  <string name="film_series_local">В библиотеке</string>
+  <string name="film_series_jellyfin">В Jellyfin</string>
+  <string name="film_series_emby">В Emby</string>
+  <string name="film_series_watched">Просмотрен</string>
+  <string name="film_series_unreleased">Ещё не вышел</string>
+  <string name="film_series_unknown">Не удалось проверить доступность</string>
+  <string name="film_series_missing">Недоступен</string>
   <string name="detail_role_director">Режиссёр</string>
   <string name="detail_role_creator">Создатель</string>
   <string name="detail_role_writer">Сценарий</string>

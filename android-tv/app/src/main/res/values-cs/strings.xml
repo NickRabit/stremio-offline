@@ -551,6 +551,15 @@
   <string name="detail_people">Herci a tvůrci</string>
   <string name="detail_people_hint_tv">OK vyhledá jméno v katalozích</string>
   <string name="detail_related">Podobné tituly</string>
+  <string name="film_series_title">Filmová série</string>
+  <string name="film_series_current">Tento film</string>
+  <string name="film_series_local">V knihovně</string>
+  <string name="film_series_jellyfin">V Jellyfinu</string>
+  <string name="film_series_emby">V Emby</string>
+  <string name="film_series_watched">Zhlédnuto</string>
+  <string name="film_series_unreleased">Ještě nevyšlo</string>
+  <string name="film_series_unknown">Dostupnost se nepodařilo ověřit</string>
+  <string name="film_series_missing">Není k dispozici</string>
   <string name="detail_role_director">Režie</string>
   <string name="detail_role_creator">Tvůrce</string>
   <string name="detail_role_writer">Scénář</string>

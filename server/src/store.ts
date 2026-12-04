@@ -40,7 +40,7 @@ export type EnvResetOutcome =
   | { outcome: "already-applied"; user: UserRecord };
 
 const PERSONAL_MARKER = "domain.personal";
-const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchlist", "remoteMedia"] as const;
+const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"] as const;
 const PERSONAL_DOMAINS = [...PERSONAL_MAP_DOMAINS, "favorites"] as const;
 type PersonalDomain = typeof PERSONAL_DOMAINS[number];
 type PersonalMapDomain = typeof PERSONAL_MAP_DOMAINS[number];
@@ -215,7 +215,7 @@ export interface State { schemaVersion?: number;
   defaultsInstalled: boolean;
   /** The accounts. A migrated install has exactly one: the administrator. */
   users?: UserRecord[];
-  /** One record per user: the personal settings and the four personal maps. */
+  /** One record per user: the personal settings and the personal maps. */
   userData?: Record<string, UserData>;
   /** The `ADMIN_PASSWORD_RESET` value the server last acted on. */
   envReset?: EnvReset;
@@ -555,7 +555,7 @@ export class Store {
       // failure between them would lose it. It stays in state.json until a start that finds it
       // claimed.
       const legacy = this.state as unknown as MigratableState;
-      if (["favorites", "watchlist", "progress", "watchedSeries"].some((key) => Object.prototype.hasOwnProperty.call(legacy, key))) {
+      if (["favorites", "watchlist", "progress", "watchedSeries", "watchedTitles"].some((key) => Object.prototype.hasOwnProperty.call(legacy, key))) {
         return undefined;
       }
       return await this.importPersonalRows();
@@ -628,6 +628,7 @@ export class Store {
       const hadRemoteMedia = Object.prototype.hasOwnProperty.call(data, "remoteMedia");
       data.progress = map(domains, "progress");
       data.watchedSeries = map(domains, "watchedSeries");
+      data.watchedTitles = map(domains, "watchedTitles");
       data.watchlist = map(domains, "watchlist");
       const favorites = domains?.get("favorites");
       if (!favorites) {

@@ -5,7 +5,7 @@ import { useChildMode } from "./child-mode";
 import { localeTag, t, useI18n, type Locale } from "./i18n";
 import { hideBroken } from "./settings-ui";
 import { trailerAction } from "./trailers";
-import type { RelatedTitle, TitleExtras, TitlePerson, TitleVideo, Trailer } from "./types";
+import type { FilmSeries, FilmSeriesPart, RelatedTitle, TitleExtras, TitlePerson, TitleVideo, Trailer } from "./types";
 
 export interface TitleExtrasTarget {
   type: "movie" | "series";
@@ -186,11 +186,12 @@ export function peopleInStripOrder(people: TitlePerson[]): TitlePerson[] {
   return STRIP_ORDER.flatMap((role) => people.filter((person) => person.role === role));
 }
 
-/** Cast, crew and similar titles under the actions. Nothing while there is nothing to show,
- *  and never an error: a failed read looks the same as an empty one. */
-export function TitleExtrasRows({ extras, loading, secureMode = false, onTrailer, remoteFirst = false, titleName }: {
+/** Cast, crew, videos, film series and similar titles under the actions. Nothing while there is
+ *  nothing to show, and never an error: a failed read looks the same as an empty one. */
+export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = false, onTrailer, remoteFirst = false, titleName }: {
   extras: TitleExtras | null;
   loading: boolean;
+  filmSeries?: FilmSeries | null;
   secureMode?: boolean;
   onTrailer?: (trailer: Trailer) => void;
   /** A similar title opens with the media server's own copy leading Play. */
@@ -219,7 +220,8 @@ export function TitleExtrasRows({ extras, loading, secureMode = false, onTrailer
   const people = extras?.people ?? [];
   const related = extras?.related ?? [];
   const videos = extras?.videos ?? [];
-  if (!people.length && !related.length && !videos.length) return null;
+  const seriesParts = filmSeries && filmSeries.parts.length >= 2 ? filmSeries.parts : [];
+  if (!people.length && !related.length && !videos.length && !seriesParts.length) return null;
   const strip = peopleInStripOrder(people);
   const openVideo = (video: TitleVideo) => {
     const trailer: Trailer = { youtubeId: video.key, title: video.name, provider: "tmdb" };
@@ -253,11 +255,53 @@ export function TitleExtrasRows({ extras, loading, secureMode = false, onTrailer
         <small>{translate(`detail.video.${video.kind}`)}</small>
       </button>)}</ExtrasStrip>
     </div>}
+    {filmSeries && seriesParts.length > 0 && <FilmSeriesRow
+      series={filmSeries}
+      onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}
+    />}
     {related.length > 0 && <div className="extras-row">
       <h3>{translate("detail.related")}</h3>
       <ExtrasStrip>{related.map((title) => <RelatedTile key={`${title.type}:${title.id}`} title={title} onOpen={(target) => remoteFirst ? actions.openTitle(target, { remoteFirst }) : actions.openTitle(target)}/>)}</ExtrasStrip>
     </div>}
   </section>;
+}
+
+function FilmSeriesRow({ series, onOpen }: {
+  series: FilmSeries;
+  onOpen: (title: TitleExtrasTarget) => void;
+}) {
+  return <div className="extras-row film-series">
+    <h3>{t("filmSeries.title")} <small>{series.name}</small></h3>
+    <ExtrasStrip>{series.parts.map((part) => <FilmSeriesTile key={part.tmdbId} part={part} onOpen={onOpen}/>)}</ExtrasStrip>
+  </div>;
+}
+
+function FilmSeriesTile({ part, onOpen }: {
+  part: FilmSeriesPart;
+  onOpen: (title: TitleExtrasTarget) => void;
+}) {
+  const available = part.available.map((kind) => t(`filmSeries.${kind}`)).join(", ");
+  // A confirmed copy always shows: one server that could not be asked must not hide the library.
+  const state = available ? { text: available, kind: "available" }
+    : !part.released ? { text: t("filmSeries.unreleased"), kind: "" }
+      : part.availabilityUnknown ? { text: t("filmSeries.unknown"), kind: "unknown" }
+        : { text: t("filmSeries.missing"), kind: "" };
+  const meta = [part.current ? t("filmSeries.current") : "", part.year ?? ""].filter(Boolean).join(" · ");
+  const content = <>
+    <span className="related-art">{part.poster ? <NearImage src={part.poster} alt="" onError={hideBroken}/> : part.name}</span>
+    <strong>{part.name}</strong>
+    {meta ? <small className="film-series-meta">{meta}</small> : null}
+    <small className={`state ${state.kind}`.trim()}>{state.text}</small>
+    {part.watched ? <small className="state watched">{t("filmSeries.watched")}</small> : null}
+  </>;
+  const className = `related film-series-part${part.current ? " current" : ""}`;
+  if (part.current) return <div className={className} aria-current="true">{content}</div>;
+  const open = () => {
+    if (!part.id) return;
+    const title = { type: "movie" as const, id: part.id, name: part.name, poster: part.poster };
+    onOpen(title);
+  };
+  return <button type="button" className={className} disabled={!part.id} onClick={open}>{content}</button>;
 }
 
 function RelatedTile({ title, onOpen }: { title: RelatedTitle; onOpen: (title: TitleExtrasTarget) => void }) {

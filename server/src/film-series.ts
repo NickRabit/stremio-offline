@@ -1,0 +1,324 @@
+import type { FetchLike } from "./debrid.js";
+import { OutboundError } from "./outbound.js";
+import { keyFingerprint } from "./title-extras.js";
+import {
+  tmdbCollection,
+  tmdbExternalIdResult,
+  tmdbImage,
+  tmdbMovieCollection,
+  type TmdbConfig,
+  type TmdbMovieCollectionResult,
+} from "./tmdb.js";
+import { tmdbIds } from "./tmdb-ids.js";
+
+export interface FilmSeriesPart {
+  tmdbId: number;
+  id?: string;
+  name: string;
+  year?: string;
+  poster?: string;
+  released: boolean;
+  current: boolean;
+  available: Array<"local" | "jellyfin" | "emby">;
+  availabilityUnknown?: true;
+  watched: boolean;
+}
+
+export interface FilmSeries {
+  tmdbId: number;
+  name: string;
+  poster?: string;
+  backdrop?: string;
+  partial?: true;
+  parts: FilmSeriesPart[];
+}
+
+export interface FilmSeriesResponse { series: FilmSeries | null }
+
+interface FilmSeriesSourcePart {
+  tmdbId: number;
+  id?: string;
+  name: string;
+  releaseDate?: string;
+  posterPath?: string;
+}
+
+interface FilmSeriesSource {
+  id: number;
+  name: string;
+  posterPath?: string;
+  backdropPath?: string;
+  parts: FilmSeriesSourcePart[];
+}
+
+export type FilmSeriesLookup =
+  | { status: "found"; series: FilmSeriesSource; incomplete?: true }
+  | { status: "none" }
+  | { status: "failed" };
+
+const SUCCESS_TTL_MS = 7 * 24 * 60 * 60_000;
+const FAILURE_TTL_MS = 10 * 60_000;
+const CACHE_LIMIT = 500;
+const IMDB_LOOKUPS_IN_FLIGHT = 4;
+
+interface CacheEntry<T> {
+  at: number;
+  ttl: number;
+  value: T;
+}
+
+interface InFlight<T> {
+  controller: AbortController;
+  waiting: number;
+  promise: Promise<T>;
+}
+
+const membershipCache = new Map<string, CacheEntry<TmdbMovieCollectionResult>>();
+const collectionCache = new Map<string, CacheEntry<FilmSeriesLookup>>();
+const membershipInFlight = new Map<string, InFlight<TmdbMovieCollectionResult>>();
+const collectionInFlight = new Map<string, InFlight<FilmSeriesLookup>>();
+
+export function clearFilmSeriesCache(): void {
+  membershipCache.clear();
+  collectionCache.clear();
+  for (const entry of membershipInFlight.values()) entry.controller.abort();
+  for (const entry of collectionInFlight.values()) entry.controller.abort();
+  membershipInFlight.clear();
+  collectionInFlight.clear();
+}
+
+const remember = <T>(cache: Map<string, CacheEntry<T>>, key: string, entry: CacheEntry<T>) => {
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size <= CACHE_LIMIT) return;
+  const oldest = cache.keys().next().value;
+  if (oldest !== undefined) cache.delete(oldest);
+};
+
+const cached = <T>(cache: Map<string, CacheEntry<T>>, key: string, now: number): T | undefined => {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  if (now - entry.at < entry.ttl) {
+    remember(cache, key, entry);
+    return entry.value;
+  }
+  cache.delete(key);
+  return undefined;
+};
+
+const throwIfCancelled = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new OutboundError("cancelled");
+};
+
+function joinInFlight<T>(entry: InFlight<T>, signal?: AbortSignal): Promise<T> {
+  entry.waiting += 1;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = () => {
+      if (done) return false;
+      done = true;
+      signal?.removeEventListener("abort", leave);
+      entry.waiting -= 1;
+      return true;
+    };
+    function leave() {
+      if (!finish()) return;
+      if (entry.waiting === 0) entry.controller.abort();
+      reject(new OutboundError("cancelled"));
+    }
+    if (signal?.aborted) {
+      leave();
+      return;
+    }
+    signal?.addEventListener("abort", leave, { once: true });
+    entry.promise.then(
+      (value) => { if (finish()) resolve(value); },
+      (error: unknown) => { if (finish()) reject(error); },
+    );
+  });
+}
+
+function shared<T>(
+  cache: Map<string, CacheEntry<T>>,
+  inFlight: Map<string, InFlight<T>>,
+  key: string,
+  now: number,
+  ttl: (value: T) => number,
+  build: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const hit = cached(cache, key, now);
+  if (hit !== undefined) return Promise.resolve(hit);
+  let entry = inFlight.get(key);
+  if (!entry || entry.controller.signal.aborted) {
+    const controller = new AbortController();
+    const promise = build(controller.signal).then((value) => {
+      throwIfCancelled(controller.signal);
+      remember(cache, key, { at: now, ttl: ttl(value), value });
+      return value;
+    });
+    const started: InFlight<T> = {
+      controller,
+      waiting: 0,
+      promise: promise.finally(() => {
+        if (inFlight.get(key) === started) inFlight.delete(key);
+      }),
+    };
+    started.promise.catch(() => undefined);
+    inFlight.set(key, started);
+    entry = started;
+  }
+  return joinInFlight(entry, signal);
+}
+
+const resultTtl = (value: { status: string; incomplete?: true }) =>
+  value.status === "failed" || value.incomplete ? FAILURE_TTL_MS : SUCCESS_TTL_MS;
+
+const mapLimit = async <T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> => {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await work(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+};
+
+async function collectionLookup(
+  collectionId: number,
+  language: string,
+  deps: FilmSeriesDeps,
+  signal: AbortSignal,
+): Promise<FilmSeriesLookup> {
+  const result = await tmdbCollection(collectionId, deps.tmdb, deps.fetchImpl, signal);
+  throwIfCancelled(signal);
+  if (result.status !== "found") return result.status === "missing" ? { status: "none" } : { status: "failed" };
+  let incomplete = false;
+  const parts = await mapLimit(result.collection.parts, IMDB_LOOKUPS_IN_FLIGHT, async (part) => {
+    throwIfCancelled(signal);
+    let imdb = tmdbIds.imdbOf("movie", part.tmdbId);
+    if (imdb === undefined) {
+      const external = await tmdbExternalIdResult("movie", part.tmdbId, deps.tmdb, deps.fetchImpl, signal);
+      throwIfCancelled(signal);
+      if (external.status === "found") imdb = external.imdb;
+      if (external.status === "failed") incomplete = true;
+    }
+    return {
+      ...part,
+      ...(typeof imdb === "string" ? { id: imdb } : {}),
+    };
+  });
+  throwIfCancelled(signal);
+  return {
+    status: "found",
+    series: {
+      ...result.collection,
+      parts,
+    },
+    // A part whose IMDb id could not be looked up is asked about again soon, not in a week.
+    ...(incomplete ? { incomplete: true as const } : {}),
+  };
+}
+
+export interface FilmSeriesDeps {
+  tmdb: TmdbConfig;
+  fetchImpl?: FetchLike;
+  now?: () => number;
+  signal?: AbortSignal;
+}
+
+export async function filmSeries(
+  tmdbId: number,
+  language: string,
+  deps: FilmSeriesDeps,
+): Promise<FilmSeriesLookup> {
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) return { status: "failed" };
+  const now = deps.now?.() ?? Date.now();
+  const membershipKey = `movie:${tmdbId}`;
+  const membership = await shared(
+    membershipCache,
+    membershipInFlight,
+    membershipKey,
+    now,
+    resultTtl,
+    (signal) => tmdbMovieCollection(tmdbId, deps.tmdb, deps.fetchImpl, signal),
+    deps.signal,
+  );
+  throwIfCancelled(deps.signal);
+  if (membership.status !== "found") return membership.status === "none" ? { status: "none" } : { status: "failed" };
+
+  const collectionKey = `${membership.collectionId}:${language}:${keyFingerprint(deps.tmdb.apiKey)}`;
+  return shared(
+    collectionCache,
+    collectionInFlight,
+    collectionKey,
+    now,
+    resultTtl,
+    (signal) => collectionLookup(membership.collectionId, language, deps, signal),
+    deps.signal,
+  );
+}
+
+const localDate = (now: number): string => {
+  const date = new Date(now);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+export interface FilmSeriesFacts {
+  currentTmdbId: number;
+  now: number;
+  owned: ReadonlySet<string>;
+  remoteAvailable: ReadonlyMap<number, ReadonlyArray<"jellyfin" | "emby">>;
+  availabilityUnknown: ReadonlySet<number>;
+  watched: (imdb: string) => boolean;
+}
+
+export function composeFilmSeries(series: FilmSeriesSource, facts: FilmSeriesFacts): FilmSeries {
+  const today = localDate(facts.now);
+  const parts = [...series.parts]
+    .sort((left, right) => {
+      if (left.releaseDate && right.releaseDate) {
+        const date = left.releaseDate.localeCompare(right.releaseDate);
+        if (date) return date;
+      } else if (left.releaseDate !== right.releaseDate) {
+        return left.releaseDate ? -1 : 1;
+      }
+      return left.name.localeCompare(right.name);
+    })
+    .map((part): FilmSeriesPart => {
+      const available: FilmSeriesPart["available"] = [];
+      if (facts.owned.has(`movie:${part.tmdbId}`)) available.push("local");
+      for (const provider of facts.remoteAvailable.get(part.tmdbId) ?? []) {
+        if (!available.includes(provider)) available.push(provider);
+      }
+      const poster = tmdbImage(part.posterPath, "w342");
+      return {
+        tmdbId: part.tmdbId,
+        ...(part.id ? { id: part.id } : {}),
+        name: part.name,
+        ...(part.releaseDate ? { year: part.releaseDate.slice(0, 4) } : {}),
+        ...(poster ? { poster } : {}),
+        released: Boolean(part.releaseDate && part.releaseDate <= today),
+        current: part.tmdbId === facts.currentTmdbId,
+        available,
+        ...(facts.availabilityUnknown.has(part.tmdbId) ? { availabilityUnknown: true as const } : {}),
+        watched: Boolean(part.id && facts.watched(part.id)),
+      };
+    });
+  const poster = tmdbImage(series.posterPath, "w342");
+  const backdrop = tmdbImage(series.backdropPath, "w1280");
+  return {
+    tmdbId: series.id,
+    name: series.name,
+    ...(poster ? { poster } : {}),
+    ...(backdrop ? { backdrop } : {}),
+    ...(parts.some((part) => part.availabilityUnknown) ? { partial: true as const } : {}),
+    parts,
+  };
+}

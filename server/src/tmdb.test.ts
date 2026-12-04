@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -712,6 +712,59 @@ test("an external id lookup answers the IMDb id, or nothing when there is none",
   assert.equal(await tmdbExternalId("series", 1397, config, async () => json({ id: 1397, imdb_id: "nm0001" })), null, "a non-IMDb id is not used");
   assert.equal(await tmdbExternalId("movie", 0, config, async () => json({ imdb_id: "tt1" })), null);
   assert.equal(await tmdbExternalId("movie", 31411, config, async () => json({}, 500)), null);
+});
+
+test("movie collection membership distinguishes found, none, missing and failed", async () => {
+  const calls: string[] = [];
+  assert.deepEqual(await tmdbMovieCollection(31410, config, async (url) => {
+    calls.push(url);
+    return json({ belongs_to_collection: { id: 314 } });
+  }), { status: "found", collectionId: 314 });
+  assert.equal(new URL(calls[0]!).pathname, "/3/movie/31410");
+  assert.equal(new URL(calls[0]!).searchParams.has("append_to_response"), false);
+
+  assert.deepEqual(await tmdbMovieCollection(1, config, async () => json({})), { status: "none" });
+  assert.deepEqual(await tmdbMovieCollection(2, config, async () => json({}, 404)), { status: "none" });
+  assert.deepEqual(await tmdbMovieCollection(3, config, async () => json({}, 503)), { status: "failed" });
+  assert.deepEqual(await tmdbMovieCollection(4, config, async () => { throw new Error("offline"); }), { status: "failed" });
+});
+
+test("a TMDB collection keeps movie parts with valid ids and dates", async () => {
+  const calls: string[] = [];
+  const result = await tmdbCollection(314, config, async (url) => {
+    calls.push(url);
+    return json({
+      id: 314,
+      name: "Back to the Future Collection",
+      poster_path: "/collection.jpg",
+      backdrop_path: "/backdrop.jpg",
+      parts: [
+        { id: 105, media_type: "movie", title: "Back to the Future", release_date: "1985-07-03", poster_path: "/one.jpg" },
+        { id: 165, media_type: "movie", name: "Part II", release_date: "1989-1-1" },
+        { id: 196, media_type: "tv", title: "Not a movie", release_date: "1990-05-25" },
+        { id: 0, media_type: "movie", title: "No id" },
+        { id: 240, media_type: "movie", title: "Part III", release_date: "1990-05-25" },
+      ],
+    });
+  });
+
+  assert.equal(new URL(calls[0]!).searchParams.get("language"), "cs");
+  assert.deepEqual(result, {
+    status: "found",
+    collection: {
+      id: 314,
+      name: "Back to the Future Collection",
+      posterPath: "/collection.jpg",
+      backdropPath: "/backdrop.jpg",
+      parts: [
+        { tmdbId: 105, name: "Back to the Future", releaseDate: "1985-07-03", posterPath: "/one.jpg" },
+        { tmdbId: 165, name: "Part II" },
+        { tmdbId: 240, name: "Part III", releaseDate: "1990-05-25" },
+      ],
+    },
+  });
+  assert.deepEqual(await tmdbCollection(315, config, async () => json({}, 404)), { status: "missing" });
+  assert.deepEqual(await tmdbCollection(316, config, async () => json({}, 500)), { status: "failed" });
 });
 
 test("a find pair answers an external id lookup without a request", async () => {

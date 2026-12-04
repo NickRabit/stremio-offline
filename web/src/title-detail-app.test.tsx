@@ -328,6 +328,7 @@ beforeEach(() => {
       const id = decodeURIComponent(path.split("/")[4] ?? "");
       return json(extrasFor(id));
     }
+    if (path.endsWith("/film-series")) return json({ series: null });
     if (path.startsWith("/api/meta/")) {
       if (metaGate) await metaGate;
       if (path.includes("/tt2")) return json(town);

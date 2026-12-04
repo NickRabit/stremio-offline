@@ -259,7 +259,7 @@ test("the recovery ledger decides by comparison, not by hashing again", async ()
 
 test("a new user cannot queue onto the NAS but may save to the device", () => {
   assert.deepEqual(newUserPermissions(), { downloadToLibrary: false, downloadToDevice: true });
-  assert.deepEqual(emptyUserData(), { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} });
+  assert.deepEqual(emptyUserData(), { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} });
 });
 
 const singleAccountState = (): MigratableState => ({
@@ -283,6 +283,7 @@ const singleAccountState = (): MigratableState => ({
   watchlist: { "tt1": { type: "movie", id: "tt1" } },
   progress: { "tt2": { position: 10, duration: 100, title: "Neco" } },
   watchedSeries: { "tt3": { season: 1, episode: 2 } },
+  watchedTitles: { "movie:tt3": { finishedAt: "2026-01-01T00:00:00.000Z" } },
 });
 
 test("the one account becomes the administrator and its data moves under the user", () => {

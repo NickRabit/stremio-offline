@@ -81,6 +81,35 @@ data class TitleExtrasDto(
 )
 
 @Serializable
+data class FilmSeriesResponseDto(
+  val series: FilmSeriesDto? = null,
+)
+
+@Serializable
+data class FilmSeriesDto(
+  val tmdbId: Long = 0,
+  val name: String = "",
+  val poster: String? = null,
+  val backdrop: String? = null,
+  val partial: Boolean? = null,
+  val parts: List<FilmSeriesPartDto> = emptyList(),
+)
+
+@Serializable
+data class FilmSeriesPartDto(
+  val tmdbId: Long = 0,
+  val id: String? = null,
+  val name: String = "",
+  val year: String? = null,
+  val poster: String? = null,
+  val released: Boolean = false,
+  val current: Boolean = false,
+  val available: List<String> = emptyList(),
+  val availabilityUnknown: Boolean? = null,
+  val watched: Boolean = false,
+)
+
+@Serializable
 data class TitleRatingsDto(
   val imdb: String? = null,
   val tmdb: Double? = null,

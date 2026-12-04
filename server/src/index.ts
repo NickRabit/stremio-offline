@@ -120,6 +120,7 @@ import { registerDeviceRoutes } from "./routes/device.js";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics.js";
 import { EventLoopDelay } from "./process-io.js";
 import { registerDownloadRoutes } from "./routes/downloads.js";
+import { registerFilmSeriesRoutes } from "./routes/film-series.js";
 import { calendarFeedHandler, registerFollowRoutes } from "./routes/follows.js";
 import { registerIntroSegmentRoutes } from "./routes/intro-segments.js";
 import { registerLibrariesRoutes } from "./routes/libraries.js";
@@ -1774,6 +1775,29 @@ registerCatalogRoutes(app, {
   ownRecord: (relative, records) => ownRecord(relative, records),
   metaStore, externalIds, debridReady: (infoHash) => debridReady.has(infoHash),
   subtitleDelay, mediaSources: mediaServerSources,
+});
+registerFilmSeriesRoutes(app, {
+  ...routeContext,
+  prefsOf,
+  dataOf,
+  ownedTitles: (viewer) => {
+    const visible = visibleLibraries(store.libraries(), viewer);
+    const records = Object.entries(metaStore.qualifiedMeta())
+      .filter(([key]) => {
+        const parsed = parseLibraryPath(key);
+        const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
+        return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
+      })
+      .map(([, record]) => record);
+    return ownedTitleKeys(records, (kind, imdb) => tmdbIds.tmdbOf(kind, imdb));
+  },
+  authorityOf,
+  remote: {
+    visibleLibraries: (authority, signal) => mediaServers.visibleLibraries(authority, signal),
+    matchingItems: (authority, libraryId, type, catalogId, signal) =>
+      mediaServers.matchingItems(authority, libraryId, type, catalogId, signal),
+  },
+  imageProxy: images,
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */

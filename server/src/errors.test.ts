@@ -100,7 +100,7 @@ before(async () => {
       role: "admin", createdAt: "2026-01-01T00:00:00.000Z",
       permissions: { downloadToLibrary: true, downloadToDevice: true }, permissionsVersion: 0,
     }],
-    userData: { [ADMIN]: { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} } },
+    userData: { [ADMIN]: { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} } },
   }, null, 2));
   server = await spawnServer({
     DATA_DIR: dataDir,

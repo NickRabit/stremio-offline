@@ -519,6 +519,15 @@
   <string name="detail_people">Cast and crew</string>
   <string name="detail_people_hint_tv">OK searches for the name</string>
   <string name="detail_related">More like this</string>
+  <string name="film_series_title">Film series</string>
+  <string name="film_series_current">This film</string>
+  <string name="film_series_local">In library</string>
+  <string name="film_series_jellyfin">In Jellyfin</string>
+  <string name="film_series_emby">In Emby</string>
+  <string name="film_series_watched">Watched</string>
+  <string name="film_series_unreleased">Not released yet</string>
+  <string name="film_series_unknown">Availability could not be checked</string>
+  <string name="film_series_missing">Not available</string>
   <string name="detail_role_director">Director</string>
   <string name="detail_role_creator">Created by</string>
   <string name="detail_role_writer">Writer</string>

@@ -78,6 +78,7 @@ import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.AudioFactsDto
+import cz.stremiooffline.tv.data.FilmSeriesDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TitlePersonDto
@@ -121,14 +122,19 @@ private val StripOrder = listOf("creator", "director", "cast", "writer", "novel"
 
 class TitleExtrasState {
   var extras by mutableStateOf<TitleExtrasDto?>(null)
+  var filmSeries by mutableStateOf<FilmSeriesDto?>(null)
   var loading by mutableStateOf(false)
   var actionsFocused by mutableStateOf(false)
   val scroll = ScrollState(0)
   val castFocus = FocusRequester()
   val personFocus = FocusRequester()
   val videoFocus = FocusRequester()
+  val seriesFocus = FocusRequester()
   val relatedFocus = FocusRequester()
-  var restoreRelatedId: String? = null
+  var restoreSeriesId by mutableStateOf<String?>(null)
+  /** A movie's series request is still out, so a part to restore may yet appear in it. */
+  var seriesPending by mutableStateOf(false)
+  var restoreRelatedId by mutableStateOf<String?>(null)
   var restorePersonKey: String? = null
   private var videosResolved by mutableStateOf<Boolean?>(null)
 
@@ -146,10 +152,16 @@ class TitleExtrasState {
     val target = when {
       cast.isNotEmpty() -> castFocus
       videosResolved == true -> videoFocus
+      filmSeries?.hasFocusablePart() == true -> seriesFocus
       extras?.related.orEmpty().isNotEmpty() -> relatedFocus
       else -> return false
     }
     return runCatching { target.requestFocus() }.isSuccess
+  }
+
+  fun focusFilmSeries(): Boolean {
+    if (filmSeries?.hasFocusablePart() != true) return false
+    return runCatching { seriesFocus.requestFocus() }.isSuccess
   }
 
   fun videosShown(resolver: (String) -> Boolean): Boolean {
@@ -163,12 +175,33 @@ class TitleExtrasState {
     request++
     key = null
     extras = null
+    filmSeries = null
+    seriesPending = false
     videosResolved = null
     loading = false
   }
 
   suspend fun load(api: TvApi, type: String, id: String, language: String?) {
-    load(type, id) { api.titleExtras(type, id, language) }
+    val nextKey = "$type:$id"
+    if (key == nextKey && extras != null) return
+    seriesPending = type == "movie"
+    try {
+      load(type, id) { api.titleExtras(type, id, language) }
+      if (key != nextKey || type != "movie") return
+      val current = request
+      val loaded = try {
+        api.filmSeries(type, id, language).series
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+      if (current != request || key != nextKey) return
+      filmSeries = loaded
+    } finally {
+      // A newer title owns the flag once the key has moved on.
+      if (key == nextKey) seriesPending = false
+    }
   }
 
   suspend fun load(type: String, id: String, fetch: suspend () -> TitleExtrasDto?) {
@@ -236,6 +269,7 @@ class TitleExtrasState {
     if (key != nextKey) {
       key = nextKey
       extras = null
+      filmSeries = null
       videosResolved = null
     }
     loading = true
@@ -468,17 +502,19 @@ fun TitleExtrasRows(
   videoResolver: ((String) -> Boolean)? = null,
   onVideo: ((TitleVideoDto) -> Unit)? = null,
 ) {
-  val extras = state.extras
-  if (extras == null) {
+  val filmSeries = state.filmSeries?.takeIf { it.parts.size >= 2 }
+  val extras = state.extras ?: if (filmSeries == null) {
     if (state.loading) TitleExtrasSkeleton()
     return
+  } else {
+    TitleExtrasDto()
   }
   val context = LocalContext.current
   val resolver = videoResolver ?: { key ->
     context.packageManager.queryIntentActivities(videoIntent(key), 0).isNotEmpty()
   }
   val videosShown = state.videosShown(resolver)
-  if (extras.people.isEmpty() && !videosShown && extras.related.isEmpty()) return
+  if (extras.people.isEmpty() && !videosShown && filmSeries == null && extras.related.isEmpty()) return
 
   val crewLabels = mapOf(
     "creator" to stringResource(R.string.detail_role_creator),
@@ -493,8 +529,15 @@ fun TitleExtrasRows(
   val relatedState = rememberLazyListState()
   val castState = rememberLazyListState()
 
-  LaunchedEffect(extras.related, state.restoreRelatedId) {
+  LaunchedEffect(extras.related, state.restoreRelatedId, state.seriesPending, filmSeries) {
     val wanted = state.restoreRelatedId ?: return@LaunchedEffect
+    // A part opened from the series row may also be a related title, and the related answer
+    // usually lands first: wait for the series so focus returns to the row it was opened from.
+    if (state.restoreSeriesId == wanted &&
+      (state.seriesPending || filmSeries?.parts.orEmpty().any { it.id == wanted && it.isFocusable() })
+    ) {
+      return@LaunchedEffect
+    }
     val index = extras.related.indexOfFirst { it.id == wanted }
     if (index >= 0) {
       relatedState.scrollToItem(index)
@@ -567,6 +610,9 @@ fun TitleExtrasRows(
                   event.key == Key.DirectionDown && videosShown -> {
                     runCatching { state.videoFocus.requestFocus() }.isSuccess
                   }
+                  event.key == Key.DirectionDown && state.focusFilmSeries() -> true
+                  event.key == Key.DirectionDown && extras.related.isNotEmpty() ->
+                    runCatching { state.relatedFocus.requestFocus() }.isSuccess
                   else -> false
                 }
               } else {
@@ -615,8 +661,11 @@ fun TitleExtrasRows(
                   true
                 }
               }
-              Key.DirectionDown -> extras.related.isNotEmpty() &&
-                runCatching { state.relatedFocus.requestFocus() }.isSuccess
+              Key.DirectionDown -> when {
+                state.focusFilmSeries() -> true
+                extras.related.isNotEmpty() -> runCatching { state.relatedFocus.requestFocus() }.isSuccess
+                else -> false
+              }
               else -> false
             }
           },
@@ -639,6 +688,18 @@ fun TitleExtrasRows(
       }
     }
 
+    if (filmSeries != null) {
+      FilmSeriesRow(
+        state = state,
+        series = filmSeries,
+        imageUrl = imageUrl,
+        videosShown = videosShown,
+        relatedShown = extras.related.isNotEmpty(),
+        onUpFromRows = onUpFromRows,
+        onRelated = onRelated,
+      )
+    }
+
     if (extras.related.isNotEmpty()) {
       Text(
         stringResource(R.string.detail_related),
@@ -655,6 +716,7 @@ fun TitleExtrasRows(
           .onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
               when {
+                state.focusFilmSeries() -> true
                 videosShown -> runCatching { state.videoFocus.requestFocus() }.isSuccess
                 cast.isNotEmpty() -> runCatching { state.castFocus.requestFocus() }.isSuccess
                 else -> {
@@ -672,7 +734,10 @@ fun TitleExtrasRows(
           RelatedCard(
             title = title,
             imageUrl = imageUrl(title.poster),
-            onClick = { onRelated(title) },
+            onClick = {
+              state.restoreSeriesId = null
+              onRelated(title)
+            },
             modifier = if (restore || (state.restoreRelatedId == null && index == 0)) {
               Modifier.focusRequester(state.relatedFocus)
             } else {

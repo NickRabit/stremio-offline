@@ -786,6 +786,16 @@ class ApiClient(
     ).decode() ?: throw ApiError(ApiFailure.Generic)
   }
 
+  override suspend fun filmSeries(type: String, id: String, language: String?): FilmSeriesResponseDto {
+    val suffix = if (!language.isNullOrEmpty()) "?language=" + encode(language) else ""
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/meta/" + encode(type) + "/" + encode(id) + "/film-series" + suffix))
+        .get()
+        .build(),
+    ).decode() ?: throw ApiError(ApiFailure.Generic)
+  }
+
   override suspend fun searchPeople(query: String, language: String?): PersonSearchDto {
     val suffix = if (!language.isNullOrEmpty()) "&language=" + encode(language) else ""
     return request(

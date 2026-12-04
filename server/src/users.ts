@@ -114,6 +114,7 @@ export interface UserData {
   watchlist: Record<string, unknown>;
   progress: Record<string, unknown>;
   watchedSeries: Record<string, unknown>;
+  watchedTitles: Record<string, unknown>;
   /** One account's own state for verified media-server items, keyed by their remote progress
    *  key. Kept apart from `progress` so filesystem and catalogue parsers never read a remote
    *  id as a path or a series. Absent until the first write, so older state keeps its shape. */
@@ -335,6 +336,7 @@ export interface MigratableState {
   watchlist?: Record<string, unknown>;
   progress?: Record<string, unknown>;
   watchedSeries?: Record<string, unknown>;
+  watchedTitles?: Record<string, unknown>;
 }
 
 /** The keys of Settings that belong to the person rather than the instance. */
@@ -410,12 +412,14 @@ export function claimLegacyData(state: MigratableState, id: string): void {
       watchlist: Object.keys(held?.watchlist ?? {}).length ? held!.watchlist : state.watchlist ?? {},
       progress: Object.keys(held?.progress ?? {}).length ? held!.progress : state.progress ?? {},
       watchedSeries: Object.keys(held?.watchedSeries ?? {}).length ? held!.watchedSeries : state.watchedSeries ?? {},
+      watchedTitles: Object.keys(held?.watchedTitles ?? {}).length ? held!.watchedTitles : state.watchedTitles ?? {},
     } as UserData,
   };
   delete state.favorites;
   delete state.watchlist;
   delete state.progress;
   delete state.watchedSeries;
+  delete state.watchedTitles;
   if (state.settings) {
     const remaining: Record<string, unknown> = { ...state.settings };
     for (const key of PERSONAL_SETTINGS) delete remaining[key];
@@ -444,7 +448,7 @@ export const newUserPermissions = (): UserPermissions =>
   ({ downloadToLibrary: false, downloadToDevice: true });
 
 export const emptyUserData = (): UserData =>
-  ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} });
+  ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} });
 
 /** Whether a stored feed token is the presented one. Equal-length bytes go through
  *  `timingSafeEqual`; a token of another length is answered by that length alone, which is
