@@ -358,19 +358,26 @@ All in `USER_ALLOWED`; none in the child lists.
 
 ## Step 3: Because you watched
 
+Implemented in 0.7.190 on the web, desktop and Android TV.
+
 - **Source title:** the viewer's movies and series finished in the last 14
   days, newest first; each Home load picks one of the last three in turn. A
   series counts when an episode was finished. No source, no row.
-- **Recommendations:** `/movie/{id}/recommendations` or
-  `/tv/{id}/recommendations` for the source, in memory for 24 hours per title
-  and language, IMDb ids through `tmdb_ids` as `tmdbRelated` does today, up to
-  20 cards.
+- **Recommendations:** one TMDB request, `/movie/{id}` or `/tv/{id}` with
+  `append_to_response=recommendations`, which also gives the source's own
+  name. The result is kept in memory for 24 hours per title and language (at
+  most 200 titles); a failed build is kept for 10 minutes. IMDb ids come
+  through `tmdb_ids` as `tmdbRelated` does today, at most four lookups at a
+  time, up to 20 cards. A lookup that fails costs only its card. Nothing is
+  written to disk.
 - **Order and filtering:** titles available in this viewer's libraries first,
   then the rest; titles watched or in progress and the source itself left out.
 - **Row:** built-in id `because`, titled "Because you watched *Dune*", on by
   default for adults and arrangeable like the other rows. It is requested on
   its own with `/api/home?rows=because`, after the rest of Home, so a slow or
-  failing TMDB only leaves this row empty. Not offered to child accounts.
+  failing TMDB only leaves this row empty. The server waits for TMDB at most
+  8 seconds; past that the row is empty for this load and the next Home has
+  it from memory. An empty row is not drawn. Not offered to child accounts.
 - **Clients:** web, desktop and Android TV, which already draw Home rows from
   the same answer.
 

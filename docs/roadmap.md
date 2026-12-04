@@ -29,7 +29,7 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 | Collections, lists and smarter Home rows | Four steps in this order, set by the owner on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row; Home rows from a filter. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
+| 1 | Collections, lists and smarter Home rows | Four steps in this order, set by the owner on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
@@ -672,9 +672,10 @@ cannot be processed and the option must say so.
   library, genre, watched state, length and sort, such as unwatched comedies
   under 100 minutes. It extends the personal Home layout; it does not replace
   the fixed rows.
-- **Because you watched** (Plex's planned match score is the heavy version):
-  one row built from the similar titles of something the account finished
-  recently, local copies first. The title detail already loads similar titles.
+- **Because you watched** — implemented in 0.7.190: one row built from the
+  TMDB recommendations of something the account finished in the last 14 days,
+  local copies first, requested on its own so it never slows Home. Plex's
+  planned match score remains the heavy version.
 - **MDBList lists as rows** (NuvioTV 1.1): an account's MDBList watchlist and
   lists as Home rows, using the same MDBList key as [More ratings](#direction-and-delivery-order).
 - **Missing items in a collection** (Emby 4.10): once

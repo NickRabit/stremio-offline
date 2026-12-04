@@ -92,6 +92,21 @@ directly. The section is hidden when nothing is new.
 
 Tonight tops up from the account's unfinished favourites when fewer than 12 unstarted titles are eligible.
 
+**Because you watched.** The built-in row `because`, right after Tonight, on
+by default for adults and arranged and hidden like the others; a child never
+gets it. Its source is one of the three titles the account finished most
+recently in the last 14 days (a film, or a series with a finished episode),
+taken in turn on each Home load. Its cards are `list-title` cards of TMDB's
+recommendations for that title, without the source, titles watched or in
+progress and series already started, local copies first, at most 20. The row
+carries `title`, the source's name, and is headed "Because you watched
+*Dune*". Clients ask for it alone (`GET /api/home?rows=because`) after the
+rest of Home, so a slow TMDB never holds the other rows; a bare `/api/home`
+leaves it out. The server waits at most 8 seconds and answers an empty,
+`partial` row past that; TMDB failing or no TMDB key also give an empty row,
+never an error. Nothing is drawn while it loads or when it is empty. The
+recommendations are kept in memory for 24 hours per title and language.
+
 **Lists.** A list the account pinned (its own, or one shared with it that it
 may still read) is a row `list:<listId>` titled with the list name, placed
 after the catalogue feeds and arranged and hidden like them; unpinning or
