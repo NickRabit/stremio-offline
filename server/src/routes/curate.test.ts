@@ -27,7 +27,7 @@ const instancePrefs: UserPrefs = {
   uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui",
   mergeByName: false, streamSort: "recommended", trackProgress: true, showResumeRow: true,
   upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false,
-  tileSize: "medium", catalogTileShape: "poster", catalogOpen: "panel", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster",
+  tileSize: "medium", catalogTileShape: "poster", catalogOpen: "panel", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster",
   startView: "catalog",
   libraryShelf: "resume",
 };

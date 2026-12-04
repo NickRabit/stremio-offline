@@ -610,7 +610,7 @@ export interface Settings {
   serverTimeZone?: string;
   tileSize: TileSize;
   catalogTileShape: TileShape; catalogOpen?: "panel" | "detail"; libraryTileShape: TileShape; favoritesTileShape: TileShape;
-  resumeTileShape: TileShape; followingTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
+  resumeTileShape: TileShape; followingTileShape: TileShape; listsTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
   startView: StartView;
   libraryShelf: LibraryShelf;
   /** This account's own Home arrangement. Absent means it has never arranged one. */

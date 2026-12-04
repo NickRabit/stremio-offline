@@ -132,6 +132,7 @@ function parseSettings(value: unknown): Settings {
   const favoritesTileShape = String(source.favoritesTileShape ?? "");
   const resumeTileShape = String(source.resumeTileShape ?? "");
   const followingTileShape = String(source.followingTileShape ?? "");
+  const listsTileShape = String(source.listsTileShape ?? "");
   const sharedLibraryShape = TILE_SHAPES.has(libraryTileShape) ? libraryTileShape as Settings["libraryTileShape"] : undefined;
   const homeTileShape = String(source.homeTileShape ?? "");
   const searchTileShape = String(source.searchTileShape ?? "");
@@ -177,6 +178,7 @@ function parseSettings(value: unknown): Settings {
     favoritesTileShape: TILE_SHAPES.has(favoritesTileShape) ? favoritesTileShape as Settings["favoritesTileShape"] : sharedLibraryShape ?? fallback.favoritesTileShape,
     resumeTileShape: TILE_SHAPES.has(resumeTileShape) ? resumeTileShape as Settings["resumeTileShape"] : sharedLibraryShape ?? fallback.resumeTileShape,
     followingTileShape: TILE_SHAPES.has(followingTileShape) ? followingTileShape as Settings["followingTileShape"] : sharedLibraryShape ?? fallback.followingTileShape,
+    listsTileShape: TILE_SHAPES.has(listsTileShape) ? listsTileShape as Settings["listsTileShape"] : fallback.listsTileShape,
     homeTileShape: TILE_SHAPES.has(homeTileShape) ? homeTileShape as Settings["homeTileShape"] : fallback.homeTileShape,
     searchTileShape: TILE_SHAPES.has(searchTileShape) ? searchTileShape as Settings["searchTileShape"] : fallback.searchTileShape,
     startView: START_VIEWS.has(startView) ? startView as Settings["startView"] : fallback.startView,

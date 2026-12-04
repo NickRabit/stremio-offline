@@ -232,7 +232,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       mergeByName, streamSort, trackProgress, showResumeRow,
       upNextAt, skipSegmentsAuto, hideSpoilers,
       subtitleStyle, subtitleStyleHdr,
-      tileSize, catalogTileShape, catalogOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
+      tileSize, catalogTileShape, catalogOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
       homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
       ...instance
     } = flat;
@@ -245,7 +245,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
         catalogTileShape, catalogOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
-        followingTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
+        followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
         ...(homeLayout ? { homeLayout } : {}),
         ...(downloadSourceProfile ? { downloadSourceProfile } : {}),
         ...(followSourceProfile ? { followSourceProfile } : {}),
@@ -617,7 +617,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (req.body.libraryTileShape !== undefined) {
         prefs.libraryTileShape = String(req.body.libraryTileShape) === "wide" ? "wide" : "poster";
       }
-      for (const key of ["favoritesTileShape", "resumeTileShape", "followingTileShape", "searchTileShape"] as const) {
+      for (const key of ["favoritesTileShape", "resumeTileShape", "followingTileShape", "listsTileShape", "searchTileShape"] as const) {
         if (req.body[key] !== undefined) prefs[key] = String(req.body[key]) === "wide" ? "wide" : "poster";
       }
       if (req.body.homeTileShape !== undefined) {

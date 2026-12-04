@@ -21,7 +21,7 @@ export function HomeFilterDialog(props: {
 }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
-  useDialogFocus(overlay);
+  useDialogFocus(overlay, props.onClose);
   useDialogViewport(overlay);
   const [draft, setDraft] = useState(() => homeFilterDraft(props.filter));
   const libraries = homeFilterLibraries(props.options.libraries, draft.type);
@@ -66,7 +66,7 @@ export function HomeFilterDialog(props: {
 
         <div className="user-edit-field" role="group" aria-label={t("settings.homeFilterLibraries")}>
           <span>{t("settings.homeFilterLibraries")}</span>
-          <div className="home-filter-checks">
+          <div className="check-list">
             {libraries.map((library) => <label key={library.id}>
               <input type="checkbox" checked={draft.libraries.includes(library.id)}
                 onChange={() => setDraft((current) => ({ ...current, libraries: toggle(current.libraries, library.id) }))}/>

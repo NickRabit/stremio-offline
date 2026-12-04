@@ -1,6 +1,7 @@
-import { Film, FolderOpen, HardDrive, MoreVertical, Star, StarOff } from "lucide-react";
+import { Film, FolderOpen, HardDrive, Star, StarOff } from "lucide-react";
 import { useState, type JSX } from "react";
 import { Empty, ShapeToggle } from "./app-chrome";
+import { OverviewCard } from "./OverviewCard";
 import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
 import { TileArt } from "./TileArt";
@@ -58,16 +59,12 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   const card = (item: FavoriteItem, open: JSX.Element) => {
     const key = itemKey(item);
     const menuOpen = menuFor === key;
-    return <article key={key} className="browse-item favorite-card">
-      <div className="browse-frame">
-        {open}
-        <button className="browse-menu" aria-label={t("home.menu", { title: itemTitle(item) })} aria-expanded={menuOpen}
-          onClick={() => setMenuFor(menuOpen ? null : key)}><MoreVertical/></button>
-      </div>
-      {menuOpen && <span className="browse-actions" onClick={(event) => event.stopPropagation()}>
-        <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>
-      </span>}
-    </article>;
+    return <OverviewCard key={key} open={open} menu={{
+      label: t("home.menu", { title: itemTitle(item) }),
+      open: menuOpen,
+      onToggle: () => setMenuFor(menuOpen ? null : key),
+      children: <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>,
+    }}/>;
   };
   return <div className="favorites-view">
     <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("favorites.title")}</h2></div>

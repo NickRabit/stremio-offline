@@ -46,10 +46,10 @@ afterEach(() => {
 
 const flush = async () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 const render = async (onPinned = () => undefined) => {
-  await act(async () => { root.render(<ListsPage onOpenTitle={() => undefined} onPinned={onPinned}/>); });
+  await act(async () => { root.render(<ListsPage shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined} onPinned={onPinned}/>); });
   await flush();
 };
-const tile = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".list-tile")]
+const tile = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".list-tile .browse-open")]
   .find((button) => button.querySelector("strong")?.textContent === name);
 const open = async (name: string) => {
   await act(async () => { tile(name)!.click(); });
@@ -149,7 +149,7 @@ describe("ListsPage", () => {
     await act(async () => { remove.click(); await Promise.resolve(); });
     expect(confirm).toHaveBeenCalledWith("Delete the list “Weekend”? The titles themselves stay where they are.");
     expect(api.deleteList).toHaveBeenCalledWith("lst_own");
-    expect(host.querySelector(".list-page-heading")).not.toBeNull();
-    expect(host.querySelector(".list-detail-page")).toBeNull();
+    expect(host.querySelector(".lists-view:not(.list-detail-view)")).not.toBeNull();
+    expect(host.querySelector(".list-detail-view")).toBeNull();
   });
 });

@@ -114,7 +114,7 @@ export interface UserPrefs {
   mergeByName: boolean; streamSort: string; trackProgress: boolean; showResumeRow: boolean;
   tileSize: TileSize;
   catalogTileShape: TileShape; libraryTileShape: TileShape; favoritesTileShape: TileShape;
-  resumeTileShape: TileShape; followingTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
+  resumeTileShape: TileShape; followingTileShape: TileShape; listsTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
   /** What selecting a film or series in the catalogue opens: the side panel with its sources, or the full detail. */
   catalogOpen: CatalogOpen;
   /** The view the app opens on; the catalogue unless the person chose otherwise. */
@@ -239,7 +239,7 @@ export interface State { schemaVersion?: number;
   /** Policy cleanups a recovery committed in state.json but SQLite may not have applied yet. */
   pendingPolicyCleanups?: PendingPolicyCleanup[] }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
-const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
+const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
 
 /** A fresh install starts with the one library the download directory has always been,
  *  so it never runs the migration an upgrade needs. */

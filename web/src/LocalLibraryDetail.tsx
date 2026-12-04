@@ -343,7 +343,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     id: bound.id,
     name: identity?.bound?.name || title,
     ...(item.year ? { year: item.year } : {}),
-    ...(item.poster ? { poster: item.poster } : {}),
+    ...(item.poster ?? enrichment.meta?.poster ? { poster: item.poster ?? enrichment.meta?.poster } : {}),
     origin: { kind: "local" },
   } : null;
 

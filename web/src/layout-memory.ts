@@ -3,7 +3,7 @@ import type { Settings, TileShape, TileSize } from "./types";
 /** The settings that size and shape the tiles. They arrive with the rest of the settings, a
  *  moment after the first frame, so the browser keeps the last ones it saw: the skeletons are
  *  drawn at their final size and nothing moves when the settings land. */
-const SHAPE_KEYS = ["catalogTileShape", "libraryTileShape", "favoritesTileShape", "resumeTileShape", "followingTileShape", "homeTileShape", "searchTileShape"] as const;
+const SHAPE_KEYS = ["catalogTileShape", "libraryTileShape", "favoritesTileShape", "resumeTileShape", "followingTileShape", "listsTileShape", "homeTileShape", "searchTileShape"] as const;
 const TILE_SIZES: readonly TileSize[] = ["compact", "small", "medium", "large", "xlarge"];
 const TILE_SHAPES: readonly TileShape[] = ["poster", "wide"];
 const STORAGE_KEY = "tile-layout";

@@ -80,7 +80,7 @@ describe("AddToListDialog", () => {
 
   it("creates a list and adds the title in one go", async () => {
     await render();
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="New list"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     await act(async () => {
       setter.call(input, "New list");
