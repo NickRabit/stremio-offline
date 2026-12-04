@@ -535,6 +535,141 @@ test("a favourites filter is not served the list a plain call cached", async () 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("browse folds two distinct films of one series into one item", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-group-"));
+  try {
+    await writeFile(path.join(root, "Alpha.mkv"), "aaa");
+    await writeFile(path.join(root, "Solo.mkv"), "s");
+    await writeFile(path.join(root, "Zulu.mkv"), "zzzz");
+    const films = new Map([
+      ["Alpha.mkv", { tmdbId: 11, seriesId: 7 }],
+      ["Zulu.mkv", { tmdbId: 12, seriesId: 7 }],
+    ]);
+    const result = await browseDirectory(root, "", "", 0, 20, "name", false, "", undefined, undefined, false, undefined, {
+      filmOf: (value) => films.get(value),
+    });
+
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.items.map((item) => item.path), ["series:7", "Solo.mkv"]);
+    const group = result.items[0];
+    assert.ok(group?.kind === "series");
+    assert.equal(group.seriesId, 7);
+    assert.equal(group.filmCount, 2);
+    assert.deepEqual(group.parts, ["Alpha.mkv", "Zulu.mkv"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("two copies of one film are not a series group", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-copies-"));
+  try {
+    await writeFile(path.join(root, "Alpha.mkv"), "a");
+    await writeFile(path.join(root, "Zulu.mkv"), "z");
+    const result = await browseDirectory(root, "", "", 0, 20, "name", false, "", undefined, undefined, false, undefined, {
+      filmOf: (value) => value.endsWith(".mkv") ? { tmdbId: 11, seriesId: 7 } : undefined,
+    });
+
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.items.map((item) => item.path), ["Alpha.mkv", "Zulu.mkv"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a series is grouped only from distinct films left after the view filter", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-filter-"));
+  try {
+    await writeFile(path.join(root, "Alpha.mkv"), "a");
+    await writeFile(path.join(root, "Solo.mkv"), "s");
+    await writeFile(path.join(root, "Zulu.mkv"), "z");
+    const films = new Map([
+      ["Alpha.mkv", { tmdbId: 11, seriesId: 7 }],
+      ["Zulu.mkv", { tmdbId: 12, seriesId: 7 }],
+    ]);
+    const result = await browseDirectory(root, "", "", 0, 20, "name", false, "", new Set(["Alpha.mkv", "Solo.mkv"]),
+      undefined, false, undefined, { filmOf: (value) => films.get(value) });
+
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.items.map((item) => item.path), ["Alpha.mkv", "Solo.mkv"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a series group is paged as one item at a page boundary", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-pages-"));
+  try {
+    for (const name of ["Alpha.mkv", "Middle.mkv", "Next.mkv", "Zulu.mkv"]) await writeFile(path.join(root, name), name);
+    const films = new Map([
+      ["Alpha.mkv", { tmdbId: 11, seriesId: 7 }],
+      ["Zulu.mkv", { tmdbId: 12, seriesId: 7 }],
+    ]);
+    const grouping = { filmOf: (value: string) => films.get(value) };
+    const first = await browseDirectory(root, "", "", 0, 2, "name", false, "", undefined, undefined, false, undefined, grouping);
+    const second = await browseDirectory(root, "", "", 2, 2, "name", false, "", undefined, undefined, false, undefined, grouping);
+
+    assert.equal(first.total, 3);
+    assert.deepEqual(first.items.map((item) => item.path), ["series:7", "Middle.mkv"]);
+    assert.deepEqual(second.items.map((item) => item.path), ["Next.mkv"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("opening one series keeps just its entries, ungrouped and sorted", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-open-"));
+  try {
+    for (const name of ["Alpha.mkv", "Other.mkv", "Zulu.mkv"]) await writeFile(path.join(root, name), name);
+    const films = new Map([
+      ["Alpha.mkv", { tmdbId: 11, seriesId: 7 }],
+      ["Other.mkv", { tmdbId: 21, seriesId: 8 }],
+      ["Zulu.mkv", { tmdbId: 12, seriesId: 7 }],
+    ]);
+    const result = await browseDirectory(root, "", "", 0, 20, "name", false, "", undefined, undefined, false, undefined, {
+      filmOf: (value) => films.get(value),
+      only: 7,
+    });
+
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.items.map((item) => [item.kind, item.path]), [
+      ["file", "Alpha.mkv"],
+      ["file", "Zulu.mkv"],
+    ]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a series group sorts by its smallest part or newest part", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-order-"));
+  try {
+    await writeFile(path.join(root, "Alpha.mkv"), "aaa");
+    await writeFile(path.join(root, "Beta.mkv"), "bb");
+    await writeFile(path.join(root, "Zulu.mkv"), "zzzz");
+    await utimes(path.join(root, "Alpha.mkv"), new Date("2024-01-01T00:00:00.000Z"), new Date("2024-01-01T00:00:00.000Z"));
+    await utimes(path.join(root, "Beta.mkv"), new Date("2024-03-01T00:00:00.000Z"), new Date("2024-03-01T00:00:00.000Z"));
+    await utimes(path.join(root, "Zulu.mkv"), new Date("2024-05-01T00:00:00.000Z"), new Date("2024-05-01T00:00:00.000Z"));
+    const films = new Map([
+      ["Alpha.mkv", { tmdbId: 11, seriesId: 7 }],
+      ["Zulu.mkv", { tmdbId: 12, seriesId: 7 }],
+    ]);
+    const grouping = { filmOf: (value: string) => films.get(value) };
+    const byName = await browseDirectory(root, "", "", 0, 20, "name", false, "", undefined, undefined, false, undefined, grouping);
+    assert.deepEqual(byName.items.map((item) => item.path), ["series:7", "Beta.mkv"]);
+
+    const byDate = await browseDirectory(root, "", "", 0, 20, "added", true, "", undefined, undefined, false, undefined, grouping);
+    const group = byDate.items[0];
+    assert.ok(group?.kind === "series");
+    assert.equal(group.path, "series:7");
+    assert.equal(group.modified, "2024-05-01T00:00:00.000Z");
+    assert.equal(group.size, 7);
+    assert.deepEqual(group.parts, ["Zulu.mkv", "Alpha.mkv"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("browse without grouping keeps the original entries", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-off-"));
+  try {
+    await writeFile(path.join(root, "Alpha.mkv"), "a");
+    await writeFile(path.join(root, "Zulu.mkv"), "z");
+    const result = await browseDirectory(root, "", "", 0, 20, "name");
+
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.items.map((item) => item.path), ["Alpha.mkv", "Zulu.mkv"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("a folder listing is the same whichever path built it", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "stremio-identical-"));
   try {

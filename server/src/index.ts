@@ -46,10 +46,11 @@ import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, t
 import type { ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
+import { FilmSeriesNames } from "./film-series-names.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
@@ -2278,6 +2279,13 @@ const filmSeriesBackfill = new FilmSeriesBackfill({
   now: Date.now,
   sleep: (ms, signal) => delay(ms, undefined, { signal }).then(() => undefined),
 });
+const filmSeriesNames = new FilmSeriesNames({
+  lookup: async (seriesId, language, signal) => {
+    const config = tmdbConfigOf(language);
+    return config ? tmdbCollectionName(seriesId, config, undefined, signal) : undefined;
+  },
+  now: Date.now,
+});
 const metaBackfill = new ArtworkQueue();
 // A title the catalogue answers without a description would otherwise be asked
 // about on every single browse, so a finished attempt holds for a while.
@@ -2921,7 +2929,7 @@ const renameEntry = createRenameEntry({
   invalidateLibrary,
 });
 
-registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, transferLibraryItem, wirePath, withFavorites });
+registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
 /** The one search and resolution service behind both the scan and the manual identity
  *  search, so the row somebody picks by hand is the row the scanner would have picked. */
 const libraryCandidates = createLibraryCandidates({

@@ -107,6 +107,22 @@ const cached = <T>(cache: Map<string, CacheEntry<T>>, key: string, now: number):
   return undefined;
 };
 
+export function cachedFilmSeriesName(
+  seriesId: number,
+  language: string,
+  apiKey: string | undefined,
+  now: number,
+): string | undefined {
+  if (!Number.isInteger(seriesId) || seriesId <= 0) return undefined;
+  const prefix = `${seriesId}:${language}:`;
+  const cacheKey = apiKey === undefined
+    ? [...collectionCache.keys()].find((key) => key.startsWith(prefix))
+    : `${prefix}${keyFingerprint(apiKey)}`;
+  if (!cacheKey) return undefined;
+  const value = cached(collectionCache, cacheKey, now);
+  return value?.status === "found" ? value.series.name || undefined : undefined;
+}
+
 const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new OutboundError("cancelled");
 };

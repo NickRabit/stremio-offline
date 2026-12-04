@@ -8,12 +8,14 @@ import { askedSurface, imageSurface, logPoster, noteImage, type ImageFrom } from
 import { etagMatches, FileSnapCache, fileEtag } from "../byte-cache.js";
 import type { ArtShape } from "../artwork.js";
 import { episodeNumberOf, folderMosaicUnits, knownTitleForUnit, mosaicIdentities, mosaicSkipped, pendingSuggestionKeys, unitFor, type GalleryEntry, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "../library-match.js";
+import type { FilmSeriesMembers } from "../film-series-members.js";
+import type { FilmSeriesNames } from "../film-series-names.js";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
 import { assertStillAdmin } from "../roles.js";
 import { libraryFor, libraryPath, libraryVisible, parseLibraryPath, placed, posixBase, posixDir, posixJoin, relativeWithin, resolveLibraryPath, toFs, visibleLibraries, type LibraryRecord, type Viewer } from "../libraries.js";
 import { composeMosaic, MOSAIC_CACHE_CONTROL, MOSAIC_IMMUTABLE_CACHE_CONTROL, MosaicCache, mosaicShape } from "../mosaic.js";
-import { browseDirectory, holdsLibraryRoot, isPathWithin, isVideo, listFolders, type HeldTree, type LibraryEntry } from "../library.js";
+import { browseDirectory, holdsLibraryRoot, isPathWithin, isVideo, listFolders, type HeldTree, type LibraryEntry, type SeriesGrouping } from "../library.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryHealth } from "../library-probe.js";
 import type { TransferProgress } from "../library-transfer.js";
@@ -28,6 +30,7 @@ import type { RenameRequest } from "../library-rename-recovery.js";
 import { parsePattern, planRenames, type RenameCandidate } from "../library-rename-plan.js";
 import { createRenameEntry } from "../library-rename-entry.js";
 import { subtitleSidecars } from "../library-sidecars.js";
+import type { TmdbIdMap } from "../tmdb-ids.js";
 
 /** Browsing a library and the file operations under it. */
 export interface ContentDeps extends RouteContext {
@@ -37,6 +40,8 @@ export interface ContentDeps extends RouteContext {
   dataOf(req: express.Request): UserData;
   deleteLibraryItem(relative: string): Promise<void>;
   fileExists(file: string): Promise<boolean>;
+  filmSeriesMembers?: Pick<FilmSeriesMembers, "get">;
+  filmSeriesNames?: Pick<FilmSeriesNames, "get" | "want">;
   /** What the binding says the title's gallery holds, slot by slot. */
   galleryOf(key: string): GalleryEntry[];
   /** Where one gallery slot's picture sits, or nothing where the store cannot place it. */
@@ -68,6 +73,7 @@ export interface ContentDeps extends RouteContext {
   scheduleFolderArtwork(key: string, shape?: ArtShape): void;
   sweepArtwork(): Promise<void>;
   thumbUrl(param: "path" | "dir" | "key", value: string, art: string | undefined, shape?: ArtShape): Promise<string | undefined>;
+  tmdbIds?: Pick<TmdbIdMap, "tmdbOf">;
   transferLibraryItem(relative: string, folder: string, copy?: boolean, progress?: TransferProgress, confirmTypeMismatch?: boolean): Promise<string>;
   wirePath(key: string): string;
   /** Whether each row's path is starred -- its own star, or the star of the title it stands for. */
@@ -83,7 +89,7 @@ export interface ContentDeps extends RouteContext {
 }
 
 export function registerContentRoutes(app: express.Application, deps: ContentDeps): void {
-  const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, transferLibraryItem, wirePath, withFavorites } = deps;
+  const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites } = deps;
   const fileSnaps = deps.fileSnaps ?? new FileSnapCache();
   const mosaics = deps.mosaics ?? new MosaicCache(path.join(os.tmpdir(), `mosaics-${randomBytes(6).toString("hex")}`));
   const renameEntry = createRenameEntry({
@@ -151,6 +157,11 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const sort = sorts.has(String(req.query.sort)) ? String(req.query.sort) as "name" : "name";
     const onlyFavorites = req.query.favorites === "1";
     const onlyUnconfirmed = req.query.unconfirmed === "1";
+    const groupSeries = req.query.groupSeries === "1";
+    const seriesValue = String(req.query.series ?? "");
+    const onlySeries = /^[1-9]\d*$/.test(seriesValue) && Number.isSafeInteger(Number(seriesValue))
+      ? Number(seriesValue)
+      : undefined;
     // A prewarm only wants the rows and their existing pictures. It skips the maintenance and
     // the missing-artwork scheduling the ordinary flow does, so it never produces a poster.
     const prewarm = req.query.prewarm === "1";
@@ -198,18 +209,70 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const markers = markersOf(data);
     const relative = resolved?.relative ?? "";
     const looseEpisodes = seriesTyped || unitFor(libraryPath(library.id, relative), units)?.kind === "series";
+    const filmOf = (path: string): { tmdbId: number; seriesId: number } | undefined => {
+      if (!tmdbIds || !filmSeriesMembers) return undefined;
+      const key = inLibrary(path);
+      const unit = unitFor(key, units);
+      const file = isVideo(posixBase(path)) ? key : undefined;
+      const record = knownTitleForUnit(unit, progressRecords, file);
+      if (record?.type !== "movie" || !record.id) return undefined;
+      const direct = /^tmdb:([1-9]\d*)$/.exec(record.id);
+      const tmdbId = direct
+        ? Number(direct[1])
+        : /^tt\d+$/.test(record.id) ? tmdbIds.tmdbOf("movie", record.id) : undefined;
+      if (typeof tmdbId !== "number" || !Number.isInteger(tmdbId) || tmdbId <= 0) return undefined;
+      const member = filmSeriesMembers.get(tmdbId);
+      return member?.seriesId == null ? undefined : { tmdbId, seriesId: member.seriesId };
+    };
+    const grouping: SeriesGrouping | undefined = !seriesTyped && (groupSeries || onlySeries !== undefined) && tmdbIds && filmSeriesMembers
+      ? { filmOf, ...(onlySeries === undefined ? {} : { only: onlySeries }) }
+      : undefined;
     const result = hidden ? { path: relative, items: [], total: 0 } : await browseDirectory(library.root, relative, String(req.query.query ?? ""),
       Math.max(0, Number(req.query.skip) || 0), limit, sort, req.query.order === "desc", String(req.query.seed ?? ""), onlyPaths,
-      carveOutsOf(library), looseEpisodes, await heldTreeOf(library));
+      carveOutsOf(library), looseEpisodes, await heldTreeOf(library), grouping);
     // Missing thumbnails are produced in the background; the client asks for the page again shortly.
+    const language = prefsOf(req).uiLanguage;
+    const missingNames = new Set<number>();
+    const partLabel = (part: string) => {
+      const base = posixBase(part);
+      return isVideo(base) ? base.replace(/\.[^.]+$/, "") : base;
+    };
     const items = await Promise.all(result.items.map(async (item) => {
       const key = inLibrary(item.path);
       const path = wirePath(key);
+      if (item.kind === "series") {
+        const posters: string[] = [];
+        for (const part of item.parts) {
+          if (posters.length >= 4) break;
+          const partKey = inLibrary(part);
+          const partPath = wirePath(partKey);
+          const file = isVideo(posixBase(part));
+          const art = file ? await locateFileArtwork(partKey) : (await locateFolderArtworkPair(partKey)).poster;
+          const poster = await thumbUrl(file ? "path" : "dir", partPath, art);
+          if (poster) posters.push(poster);
+        }
+        const knownName = filmSeriesNames?.get(item.seriesId, language);
+        const name = knownName ?? partLabel(item.parts[0] ?? "");
+        const namePending = knownName === undefined;
+        if (namePending) missingNames.add(item.seriesId);
+        return {
+          kind: "series" as const,
+          seriesId: item.seriesId,
+          path,
+          name,
+          filmCount: item.filmCount,
+          size: item.size,
+          modified: item.modified,
+          parts: item.parts.map((part) => wirePath(inLibrary(part))),
+          posters,
+          namePending,
+        };
+      }
       // A job already writing this row's picture leaves the address minted from the file it is
       // about to replace, so the row says "ask again" for as long as the write is in flight.
       const moving = artworkBusy(key);
       if (item.kind === "folder") {
-        const { item: withMeta, backfill } = await attachBrowseMeta({ ...item, path }, prefsOf(req).uiLanguage, { prewarm, units: progressUnits });
+        const { item: withMeta, backfill } = await attachBrowseMeta({ ...item, path }, language, { prewarm, units: progressUnits });
         // A collection stands for several films: it shows their posters rather than a folder
         // frame of its own, and no frame is scheduled for it.
         const fan = await folderFan(key, library, units);
@@ -245,7 +308,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
         titleKey ?? fileKey,
       )?.[1];
       const covered = !watched && !titleKey && markerCovers(markers[localSeriesId(key, progressUnits)], item);
-      const { item: withMeta, backfill } = await attachBrowseMeta({ ...item, path }, prefsOf(req).uiLanguage, { prewarm, units: progressUnits });
+      const { item: withMeta, backfill } = await attachBrowseMeta({ ...item, path }, language, { prewarm, units: progressUnits });
       return {
         ...withMeta,
         path,
@@ -257,15 +320,30 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
         backfill, moving,
       };
     }));
-    const marked = withFavorites(items, data, progressRecords, progressUnits);
+    // Ask the page again only while a name is really on its way; one that failed or cannot be
+    // asked (no TMDB key) leaves the first part's label in place instead of polling forever.
+    const namesComing = missingNames.size > 0 && Boolean(filmSeriesNames?.want([...missingNames], language));
+    const favoriteByPath = new Map(withFavorites(items.filter((item) => item.kind !== "series"), data, progressRecords, progressUnits)
+      .map((item) => [item.path, item.favorite] as const));
+    const marked = items.map((item) => item.kind === "series"
+      ? item
+      : { ...item, favorite: favoriteByPath.get(item.path) ?? false });
     const collage = (item: { kind: string; posters?: string[] }) => item.kind === "folder" && (item.posters?.length ?? 0) > 1;
+    const pendingName = namesComing && marked.some((item) => item.kind === "series" && item.namePending);
     res.json({
       ...result, path: wirePath(inLibrary(result.path)),
-      items: marked.map(({ backfill: _backfill, moving: _moving, ...item }) => item),
+      items: marked.map((item) => {
+        if (item.kind === "series") {
+          const { namePending: _namePending, ...row } = item;
+          return row;
+        }
+        const { backfill: _backfill, moving: _moving, ...row } = item;
+        return row;
+      }),
       // A picture still being written is as much a reason to ask again as one that is missing:
       // the address the row carries names the file that job is about to replace, and the browser
       // keeps an address of the thumbnail route for a year.
-      pending: marked.some((item) => (collage(item)
+      pending: pendingName || marked.some((item) => item.kind !== "series" && (collage(item)
         ? Boolean(item.backfill) || item.moving
         : !item.poster || !item.wide || item.backfill || item.moving)),
     });

@@ -1354,11 +1354,11 @@ test("GET /api/views answers each caller with their own browsing chrome", async 
   t.after(harness.close);
 
   const patched = await api(harness.base, "/api/views", { method: "PATCH", user: ALICE, body: {
-    libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } },
+    libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" } },
   } });
   assert.equal(patched.status, 200);
   assert.deepEqual(await patched.json(), {
-    libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } },
+    libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" } },
     extras: {},
     downloads: defaultDownloads,
     catalog: defaultCatalog,
@@ -1367,7 +1367,7 @@ test("GET /api/views answers each caller with their own browsing chrome", async 
   const alice = await (await api(harness.base, "/api/views", { user: ALICE })).json() as {
     libraries: Record<string, unknown>; downloads: unknown;
   };
-  assert.deepEqual(alice.libraries, { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } });
+  assert.deepEqual(alice.libraries, { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" } });
 
   const bob = await (await api(harness.base, "/api/views", { user: BOB })).json() as { libraries: unknown; downloads: unknown; catalog: unknown };
   assert.deepEqual(bob.libraries, {}, "Alice's library is not Bob's");

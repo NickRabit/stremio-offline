@@ -83,6 +83,11 @@ configured library, and still counts.
 Sorting, the favourites-only filter and the grid/list layout are remembered per
 library and per account, so one person's choice does not follow another's.
 
+`/api/library/browse` also accepts the server-side `groupSeries=1` option for
+movie and mixed libraries. It folds films of one TMDB series into a single tile
+and `series=<id>` opens that tile's parts. The web toggle that sets this option
+follows; clients that omit it keep the ordinary ungrouped listing.
+
 Continue watching groups episodes into one tile per series. A catalogue series
 that finishes an episode can offer **Next episode** with that episode
 preselected; this uses the addon's available episode list, not a subscription

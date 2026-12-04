@@ -217,8 +217,11 @@ film and mixed libraries, stored in the account's views. When on:
   page: grants and the view's filters, then folding the films of one series
   into one tile when at least two distinct films (by TMDB id) remain, copies of
   one film counting once, then sorting the resulting tiles, then paging;
-- the tile shows the series name and a mosaic of the parts present, and sorts
-  by its newest part under a date sort and by its name under a name sort;
+- the tile shows the series name and a mosaic of the parts present. It sorts by
+  its newest part under a date sort and by its smallest part label under a name
+  sort; the series name is neither stored nor fetched while browsing. The first
+  browse response uses the first part's label while the name is fetched in the
+  background for the next response;
 - opening it shows the parts present in this view, and a link to the full
   series in the detail of the first one.
 
