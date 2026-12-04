@@ -256,6 +256,22 @@ test("a missing first copy of a title falls back to the next copy that exists", 
   assert.deepEqual(labels(await row(harness, selected)), ["B Present"]);
 });
 
+test("a finished film known only by its TMDB id counts as watched", async (t) => {
+  const harness = await mount(t);
+  harness.records[recordKey(LIBRARY, "Direct")] = { type: "movie", id: "tmdb:11", name: "Direct" };
+  harness.records[recordKey(LIBRARY, "Remote")] = { type: "movie", id: "tmdb:12", name: "Remote" };
+  harness.records[recordKey(LIBRARY, "Fresh")] = { type: "movie", id: "tmdb:13", name: "Fresh" };
+  const user = harness.data.get(ALICE)!;
+  user.watchedTitles = { "movie:tmdb:11": { finishedAt: "2026-01-01T00:00:00.000Z" } };
+  user.remoteMedia = { remote: { title: { type: "movie", id: "tmdb:12" }, watched: true } };
+  const selected = filter({ watched: "unseen" });
+  setFilter(harness, selected);
+
+  assert.deepEqual(labels(await row(harness, selected)), ["Fresh"]);
+  selected.watched = "seen";
+  assert.deepEqual(labels(await row(harness, selected)).sort(), ["Direct", "Remote"]);
+});
+
 test("watched filters include local, Jellyfin and progress state", async (t) => {
   const harness = await mount(t);
   for (const [id, name] of [["tt1", "Local"], ["tt2", "Jellyfin"], ["tt3", "Progress"], ["tt5", "Unseen"]] as const) {

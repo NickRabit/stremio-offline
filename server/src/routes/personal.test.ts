@@ -298,6 +298,20 @@ test("finishing a catalogue movie writes a durable watched title", async (t) => 
   assert.equal(typeof watched.finishedAt, "string");
 });
 
+test("finishing a movie known only by its TMDB id writes a durable watched title", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: "movie:tmdb:11", position: 95, duration: 100, title: "Direct" },
+  });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal("movie:tmdb:11" in harness.data(ALICE).watchedTitles, true);
+});
+
 test("finishing a library file bound to a movie writes its watched title", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);

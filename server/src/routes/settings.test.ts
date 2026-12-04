@@ -1808,6 +1808,23 @@ test("PATCH /api/settings clears the Home layout with null", async (t) => {
   assert.equal("homeLayout" in (harness.state.userData?.[CAROL]?.prefs ?? {}), false);
 });
 
+test("PATCH /api/settings with a null Home layout resets the arrangement but keeps the filters", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const kept = {
+    id: "filter01", name: "Comedies", type: "movie" as const, libraries: [], genres: ["comedy"],
+    watched: "unseen" as const, sort: "random" as const,
+  };
+  harness.state.userData![CAROL]!.prefs.homeLayout = {
+    order: ["filter:filter01", "resume"], hidden: ["recent"], feeds: ["x"], filters: [kept],
+  };
+
+  const response = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { homeLayout: null } });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(harness.state.userData?.[CAROL]?.prefs.homeLayout, { order: [], hidden: [], feeds: [], filters: [kept] });
+});
+
 test("PATCH /api/settings keeps only the row ids the account can arrange, deduplicated", async (t) => {
   const harness = await mount();
   t.after(harness.close);

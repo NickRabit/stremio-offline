@@ -32,6 +32,7 @@ import type { RemoteProgressWriter, StoredProgress, UserPrefs, WatchedMarker, Wa
 import type { MetaItem } from "../types.js";
 import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
+import { WATCHED_FILM_ID } from "../watched-films.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
@@ -770,13 +771,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           };
         }
       }
-      const movieImdb = resolved.title
-        ? resolved.title.type === "movie" && /^tt\d+$/.test(resolved.title.id) ? resolved.title.id : undefined
-        : /^movie:(tt\d+)$/.exec(key)?.[1];
-      if (finished && !shuffle && movieImdb) {
+      // A film known by IMDb id or, matched straight to TMDB, by `tmdb:N`.
+      const movieId = resolved.title
+        ? resolved.title.type === "movie" && WATCHED_FILM_ID.test(resolved.title.id) ? resolved.title.id : undefined
+        : /^movie:(.+)$/.exec(key)?.[1];
+      if (finished && !shuffle && movieId && WATCHED_FILM_ID.test(movieId)) {
         const newest = Object.entries({
           ...watchedOf(data),
-          [`movie:${movieImdb}`]: { finishedAt: record.updatedAt },
+          [`movie:${movieId}`]: { finishedAt: record.updatedAt },
         }).sort(([leftKey, left], [rightKey, right]) =>
           right.finishedAt.localeCompare(left.finishedAt) || leftKey.localeCompare(rightKey));
         data.watchedTitles = Object.fromEntries(newest.slice(0, 2_000));
