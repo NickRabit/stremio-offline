@@ -214,6 +214,57 @@ test("a rate-limited film is retried after the requested wait", async (t) => {
   assert.deepEqual(members.get(4), { seriesId: 40, checkedAt: 1_000 });
 });
 
+test("a library scan that starts during a rate-limit wait holds back the retry until it ends", async (t) => {
+  const members = new FilmSeriesMembers();
+  const events: string[] = [];
+  let scanning = false;
+  const sleeper = onePassSleeper();
+  const backfill = new FilmSeriesBackfill(dependencies(members, (ms, signal) => {
+    events.push(`sleep ${ms}`);
+    if (ms === 5_000) scanning = true;
+    else if (ms === 30_000) scanning = false;
+    return sleeper.sleep(ms, signal);
+  }, {
+    candidates: () => [4],
+    busy: () => scanning,
+    lookup: async (tmdbId) => {
+      events.push(`request ${tmdbId}`);
+      return events.length === 1
+        ? { status: "failed", retryAfterMs: 5_000 }
+        : { status: "found", collectionId: 40 };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS, busyMs: 30_000 });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(events, ["request 4", "sleep 5000", "sleep 30000", "request 4", `sleep ${PAUSE_MS}`, `sleep ${IDLE_MS}`]);
+});
+
+test("a key removed during a pass stops the next request, and a replaced key is used at once", async (t) => {
+  const members = new FilmSeriesMembers();
+  let key: string | undefined = "old-key";
+  const requests: string[] = [];
+  const sleeper = onePassSleeper();
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    candidates: () => [1, 2, 3],
+    apiKey: () => key,
+    lookup: async (tmdbId, apiKey) => {
+      requests.push(`${tmdbId} ${apiKey}`);
+      key = tmdbId === 1 ? "new-key" : undefined;
+      return { status: "none" };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(requests, ["1 old-key", "2 new-key"]);
+  assert.equal(members.get(3), undefined);
+});
+
 test("playback keeps the backfill from sending a request, checking again in long steps", async (t) => {
   const members = new FilmSeriesMembers();
   const sleeper = onePassSleeper();

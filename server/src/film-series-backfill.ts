@@ -74,20 +74,23 @@ export class FilmSeriesBackfill {
   }
 
   private async pass(signal: AbortSignal): Promise<void> {
-    const apiKey = this.deps.apiKey();
-    if (!apiKey) return;
+    if (!this.deps.apiKey()) return;
     const now = this.deps.now();
     const ids = [...new Set(this.deps.candidates())]
       .filter((tmdbId) => this.deps.members.due(tmdbId, now))
       .sort((left, right) => left - right);
 
     for (const tmdbId of ids) {
-      while (this.deps.busy()) {
-        await this.deps.sleep(this.busyMs, signal);
-        if (signal.aborted) return;
-      }
       let result: TmdbMovieCollectionResult | undefined;
       while (!result) {
+        // Before every attempt, a retry after a 429 included: playback and a library scan win,
+        // and the key is read again so a removed or replaced key takes effect at once.
+        while (this.deps.busy()) {
+          await this.deps.sleep(this.busyMs, signal);
+          if (signal.aborted) return;
+        }
+        const apiKey = this.deps.apiKey();
+        if (!apiKey) return;
         try {
           result = await this.deps.lookup(tmdbId, apiKey, signal);
         } catch (error) {
