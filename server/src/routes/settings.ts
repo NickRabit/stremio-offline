@@ -633,7 +633,11 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       }
       if (req.body.homeLayout !== undefined) {
         if (req.body.homeLayout === null) {
-          delete prefs.homeLayout;
+          // Reset puts the rows back in their default order; the filters are rows the user
+          // wrote, not an arrangement, so they stay (in their default place).
+          const filters = parseHomeLayout(prefs.homeLayout)?.filters;
+          if (filters?.length) prefs.homeLayout = { order: [], hidden: [], feeds: [], filters };
+          else delete prefs.homeLayout;
         } else {
           const parsed = postedLayout!;
           const existingFilters = parseHomeLayout(prefs.homeLayout)?.filters;

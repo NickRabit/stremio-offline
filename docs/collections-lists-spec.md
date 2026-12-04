@@ -428,8 +428,9 @@ per account, row id `filter:<id>`:
 - **Not started** means no position and never finished; **started or
   watched** is the rest. A film counts as finished when this account finished
   it here or a Jellyfin or Emby copy is marked watched (the same lookup the film
-  series and Because you watched use); a series counts as started when an
-  episode has a position or a finished marker.
+  series and Because you watched use), by IMDb id or, for a film matched
+  straight to TMDB, by `tmdb:N`; a series counts as started when an episode
+  has a position or a finished marker.
 - **Random** is seeded by the account, the day and the row, so the order holds
   for the day and the row's shuffle button changes it; **newly added** is the
   time the library first recognised the title.
@@ -442,7 +443,10 @@ per account, row id `filter:<id>`:
 
 - **Web:** the Home layout dialog gains **Add a filtered row**, a form with the
   fields above; each filter row in the dialog has **Edit** and **Delete**, and
-  moves and hides like any row.
+  moves and hides like any row. **Reset to default** restores the order,
+  hidden rows and added feeds but keeps the filters, each in its default place.
+  Switching a filter between films and series unticks the libraries the other
+  type does not offer.
 - **Android TV** draws the rows with their names and moves and hides them in
   its layout panel; it does not edit them.
 - **Performance:** a filter row walks the library records in memory once per
