@@ -49,6 +49,7 @@ import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
+import { BecauseCache } from "./because.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
 import { FilmSeriesNames } from "./film-series-names.js";
 import { ListStore } from "./lists.js";
@@ -3475,8 +3476,10 @@ registerShuffleRoutes(app, {
 // Home's confirm row shows what the curate route proposes, so it is registered once that
 // route exists.
 const homeCatalogs = new HomeCatalogCache();
+const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows: curate.suggestionRows,
+registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows: curate.suggestionRows,
+  because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {
     const config = tmdbConfigOf(prefsOf().uiLanguage);

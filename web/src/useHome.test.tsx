@@ -118,13 +118,14 @@ describe("useHome", () => {
   it("loads the built-in rows first and an addon shelf only once it is revealed, in one request per moment", async () => {
     const home = vi.spyOn(api, "home").mockImplementation(async (rows) => answer(rows ?? []));
     await act(async () => { root.render(<Probe/>); });
-    expect(home).toHaveBeenCalledTimes(2);
+    expect(home).toHaveBeenCalledTimes(3);
     expect(home.mock.calls[0]![0]).toEqual(["resume"]);
-    expect(home.mock.calls[1]![0]!.some((row) => row.startsWith("catalog:") || row === "resume")).toBe(false);
+    expect(home.mock.calls[1]![0]!.some((row) => row.startsWith("catalog:") || row === "resume" || row === "because")).toBe(false);
+    expect(home.mock.calls[2]![0]).toEqual(["because"]);
 
     await act(async () => { hook.reveal(movie); hook.reveal(series); hook.reveal(movie); await vi.runAllTimersAsync(); });
-    expect(home).toHaveBeenCalledTimes(3);
-    expect(home.mock.calls[2]![0]).toEqual([movie, series]);
+    expect(home).toHaveBeenCalledTimes(4);
+    expect(home.mock.calls[3]![0]).toEqual([movie, series]);
     expect(hook.rows[movie]?.status).toBe("ok");
   });
 
@@ -136,9 +137,10 @@ describe("useHome", () => {
 
     account = "alice";
     await act(async () => { root.render(<Probe/>); });
-    expect(home).toHaveBeenCalledTimes(2);
+    expect(home).toHaveBeenCalledTimes(3);
     expect(home.mock.calls[0]![0]).toEqual(["resume"]);
     expect(home.mock.calls[1]![0]).not.toContain("resume");
+    expect(home.mock.calls[2]![0]).toEqual(["because"]);
   });
 
   it("asks again for a shelf the server could not fill in time, and gives up after a few tries", async () => {

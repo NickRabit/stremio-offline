@@ -56,6 +56,11 @@ describe("home cache", () => {
     expect(readHomeCache("bob")).toBeNull();
   });
 
+  it("keeps a row's source title", () => {
+    writeHomeCache("alice", [{ id: "because" }], { because: { ...ok([]), title: "Dune" } });
+    expect(readHomeCache("alice")?.rows.because?.title).toBe("Dune");
+  });
+
   it("reads a written Home even when the stored payload also carries a version", () => {
     writeHomeCache("alice", order, rows());
     const value = JSON.parse(stored()!);

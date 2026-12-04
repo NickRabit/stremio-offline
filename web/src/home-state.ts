@@ -45,6 +45,8 @@ export interface HomeRowState {
   status: HomeRowStatus;
   items: HomeCard[];
   hasMore: boolean;
+  /** The source name `because` uses in its heading. */
+  title?: string;
   /** The row's exact count, present only where the server computed one (`confirm`). */
   total?: number;
   /** An addon lookup timed out, so a card may be missing but the row is usable. */
@@ -78,6 +80,7 @@ export function homeReducer(state: HomeRows, action: HomeAction): HomeRows {
         status: "loading",
         items: current?.items ?? [],
         hasMore: current?.hasMore ?? false,
+        title: current?.title,
         total: current?.total,
         partial: current?.partial ?? false,
         request: action.request,
@@ -99,7 +102,16 @@ export function homeReducer(state: HomeRows, action: HomeAction): HomeRows {
       next[row] = { ...current, status: "error" };
       continue;
     }
-    next[row] = { status: "ok", items: answered.items, hasMore: answered.hasMore, total: answered.total, partial: answered.partial === true, request: current.request, settled: true };
+    next[row] = {
+      status: "ok",
+      items: answered.items,
+      hasMore: answered.hasMore,
+      ...(answered.title ? { title: answered.title } : {}),
+      total: answered.total,
+      partial: answered.partial === true,
+      request: current.request,
+      settled: true,
+    };
   }
   return next;
 }

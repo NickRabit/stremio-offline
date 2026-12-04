@@ -143,6 +143,7 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
     },
     libraryKey: (value: string) => libraryPath(LIBRARY, value),
     dataOf,
+    prefsOf: () => ({ uiLanguage: "en" }),
     markersOf: () => ({}),
     progressOf: () => ({}),
     suggestionRows: async () => [],

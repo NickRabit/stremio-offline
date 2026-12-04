@@ -18,7 +18,7 @@ const job = (over: Partial<Download> & Pick<Download, "id">): Download => ({
 });
 const rowState = (over: Partial<HomeRowState> = {}): HomeRowState => ({ status: "ok", items: [], hasMore: false, partial: false, request: 1, ...over });
 const allEmpty = (over: Partial<HomeRows> = {}): HomeRows => ({
-  resume: rowState(), episodes: rowState(), completed: rowState(), recent: rowState(), tonight: rowState(), favorites: rowState(), confirm: rowState(), ...over,
+  resume: rowState(), episodes: rowState(), completed: rowState(), recent: rowState(), tonight: rowState(), because: rowState(), favorites: rowState(), confirm: rowState(), ...over,
 });
 type ResumeFile = Extract<HomeCard, { kind: "resume-file" }>;
 type Completed = Extract<HomeCard, { kind: "completed" }>;
@@ -28,6 +28,7 @@ type Recent = Extract<HomeCard, { kind: "recent" }>;
 type Tonight = Extract<HomeCard, { kind: "tonight" }>;
 type Confirm = Extract<HomeCard, { kind: "confirm" }>;
 type Discovery = Extract<HomeCard, { kind: "discovery" }>;
+type ListTitle = Extract<HomeCard, { kind: "list-title" }>;
 const resumeFile = (key = "file:a"): ResumeFile => ({
   kind: "resume-file", key, title: `Title ${key}`, path: `lib_00000000/${key}.mkv`,
   progress: { position: 1, duration: 4 }, updatedAt: at, forgetKeys: [key, `${key}:extra`],
@@ -44,11 +45,15 @@ const tonightFile = (): Tonight => ({ kind: "tonight", key: "lib_00000000/t.mkv"
 const tonightFolder = (): Tonight => ({ kind: "tonight", key: "lib_00000000/tf", path: "lib_00000000/tf", itemKind: "folder", label: "Folder", libraryId: "lib_00000000" });
 const confirmCard = (): Confirm => ({ kind: "confirm", key: "s1", libraryId: "lib_00000000", library: "Films", label: "guess.mkv", path: "lib_00000000/guess.mkv", candidate: { name: "Real Title", year: "2023", poster: "art" } });
 const discoveryCard = (): Discovery => ({ kind: "discovery", key: "movie:tt1", type: "movie", id: "tt1", name: "Film", title: "Film", year: "2025" });
+const becauseCard = (): ListTitle => ({
+  kind: "list-title", key: "because:movie:tt2", type: "movie", id: "tt2", name: "Arrival",
+  title: "Arrival", available: [],
+});
 const catalogAddon = { key: "cinemeta", role: "catalog" as const, enabled: true, globalSearch: true, showOnHome: true,
   manifest: { id: "com.linvo.cinemeta", name: "Cinemeta", version: "1", catalogs: [{ type: "movie", id: "top", name: "Popular" }] } };
 const catalogRow = homeCatalogRowId("cinemeta", "movie", "top");
 const catalogOrder: HomeOrderEntry[] = [
-  { id: "resume" }, { id: "favorites" }, { id: "tonight" }, { id: catalogRow },
+  { id: "resume" }, { id: "favorites" }, { id: "tonight" }, { id: "because" }, { id: catalogRow },
   { id: "episodes" }, { id: "completed" }, { id: "recent" }, { id: "confirm" },
 ];
 
@@ -489,6 +494,38 @@ describe("Home", () => {
     await click(primary(catalogRow));
     expect(onOpenCatalogue).toHaveBeenCalledWith(card);
     expect(row(catalogRow)!.querySelector(".browse-menu")).toBeNull();
+  });
+
+  it("titles because with its source and opens a recommendation as a catalogue title", async () => {
+    const card = becauseCard();
+    const { onOpenCatalogue } = await render({
+      order: [{ id: "because" }],
+      rows: allEmpty({ because: rowState({ title: "Dune", items: [card] }) }),
+    });
+    expect(row("because")!.textContent).toContain("Because you watched Dune");
+    await click(primary("because"));
+    expect(onOpenCatalogue).toHaveBeenCalledWith(card);
+  });
+
+  it("draws no because heading or skeleton while loading and nothing when it is empty", async () => {
+    await render({
+      order: [{ id: "because" }],
+      rows: allEmpty({ because: rowState({ status: "loading" }) }),
+    });
+    expect(row("because")).toBeNull();
+    expect(host.querySelector('[data-row="because"] .skeleton')).toBeNull();
+
+    await render({
+      order: [{ id: "because" }],
+      rows: allEmpty({ because: rowState({ settled: true }) }),
+    });
+    expect(row("because")).toBeNull();
+
+    await render({
+      order: [{ id: "because" }],
+      rows: allEmpty({ because: rowState({ partial: true }) }),
+    });
+    expect(row("because")).toBeNull();
   });
 
   it("holds an addon shelf as a titled placeholder until it nears the screen, then asks for it once", async () => {

@@ -102,10 +102,11 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
     retries.current.clear();
     if (builtinRows.includes("resume")) {
       refresh(["resume"]);
-      refresh(builtinRows.filter((row) => row !== "resume"));
+      refresh(builtinRows.filter((row) => row !== "resume" && row !== "because"));
     } else {
-      refresh(builtinRows);
+      refresh(builtinRows.filter((row) => row !== "because"));
     }
+    if (builtinRows.includes("because")) refresh(["because"]);
     refresh(orderRef.current.filter((entry) => isHomeCatalogRow(entry.id) && shown.current.has(entry.id)).map((entry) => entry.id));
   }, [builtinRows, refresh]);
 

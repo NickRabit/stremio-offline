@@ -51,6 +51,18 @@ const flushSave = async () => { await act(async () => { await vi.advanceTimersBy
 const labels = () => [...host.querySelectorAll(".home-layout-row .home-layout-label")].map((element) => element.textContent);
 
 describe("HomeLayoutSettings", () => {
+  it("shows the because row's built-in label", async () => {
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id: "because", kind: "builtin", label: "home.becauseRow", shown: true, position: 1, added: true },
+      ],
+      layout: { order: ["resume", "because"], hidden: [], feeds: [] },
+    });
+    await render();
+    expect(labels()).toContain("Because you watched");
+  });
+
   it("renders the arranged rows and the catalogues that could be added", async () => {
     await render();
     expect(labels()).toEqual(["Continue watching", "Favourites", "Ready to play", "Cinemeta · Popular (movie)"]);
