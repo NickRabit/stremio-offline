@@ -165,4 +165,14 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE film_series_members (tmdb_movie_id INTEGER PRIMARY KEY, series_id INTEGER, checked_at INTEGER NOT NULL) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 20,
+    statements: [
+      "CREATE TABLE lists (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT, sort TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT",
+      "CREATE INDEX lists_owner ON lists(owner_user_id)",
+      "CREATE TABLE list_items (list_id TEXT NOT NULL, type TEXT NOT NULL, title_id TEXT NOT NULL, name TEXT NOT NULL, year TEXT, poster TEXT, origins TEXT NOT NULL, position INTEGER NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY (list_id, type, title_id)) STRICT, WITHOUT ROWID",
+      "CREATE TABLE list_shares (list_id TEXT NOT NULL, user_id TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (list_id, user_id)) STRICT, WITHOUT ROWID",
+      "CREATE INDEX list_shares_user ON list_shares(user_id)",
+    ],
+  },
 ];

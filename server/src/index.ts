@@ -51,6 +51,7 @@ import { tmdbIds } from "./tmdb-ids.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
 import { FilmSeriesNames } from "./film-series-names.js";
+import { ListStore } from "./lists.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
@@ -128,6 +129,7 @@ import { registerFilmSeriesRoutes } from "./routes/film-series.js";
 import { calendarFeedHandler, registerFollowRoutes } from "./routes/follows.js";
 import { registerIntroSegmentRoutes } from "./routes/intro-segments.js";
 import { registerLibrariesRoutes } from "./routes/libraries.js";
+import { registerListRoutes } from "./routes/lists.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
@@ -241,6 +243,7 @@ const signInPolicy = new SignInPolicy({
   trusted: () => installedClientAddressConfig().trusted,
 });
 const filmSeriesMembers = new FilmSeriesMembers();
+const listStore = new ListStore();
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
@@ -248,6 +251,7 @@ try {
     store.attachDatabase(database);
     tmdbIds.attachDatabase(database);
     filmSeriesMembers.attachDatabase(database);
+    listStore.attachDatabase(database);
     followStore.attachDatabase(database);
     metaStore.attachDatabase(database);
     artworks.attachDatabase(database);
@@ -273,6 +277,7 @@ const notifications = new NotificationStore({
   timeZone: serverTimeZone,
 });
 await store.load();
+await listStore.load();
 if (database) {
   await reconcilePendingSignIns({ store, policy: signInPolicy });
 }
@@ -909,12 +914,21 @@ const deleteNotificationAccount = (userId: string) => {
     });
   });
 };
+const deleteListAccount = (userId: string) => {
+  void listStore.removeAccount(userId).catch((error) => {
+    log("WARN", "List data could not be deleted", {
+      userId,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  });
+};
 /** An account that is gone: what it holds open, its unfinished queue work and the partial
  *  files behind it. A finished file is library content and never leaves with the account. */
 const deleteUserAccess = (userId: string, avatar?: UserRecord["avatar"]) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
   deleteNotificationAccount(userId);
+  deleteListAccount(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
@@ -1807,6 +1821,25 @@ registerFilmSeriesRoutes(app, {
   },
   imageProxy: images,
   members: filmSeriesMembers,
+});
+registerListRoutes(app, {
+  ...routeContext,
+  lists: listStore,
+  localTitles: (viewer) => {
+    const visible = visibleLibraries(store.libraries(), viewer);
+    return new Set(Object.entries(metaStore.qualifiedMeta())
+      .filter(([key]) => {
+        const parsed = parseLibraryPath(key);
+        const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
+        return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
+      })
+      .flatMap(([, record]) => record.id && (record.type === "movie" || record.type === "series")
+        ? [`${record.type}:${record.id}`]
+        : []));
+  },
+  remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)),
+  posterOf,
+  proxied: (value) => images.proxied(value),
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */
