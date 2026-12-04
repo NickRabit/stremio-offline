@@ -67,10 +67,10 @@ nothing about a series is stored as something a person could delete.
 3. **A part's state is two independent facts:** where this account can play it
    (local library, Jellyfin, Emby, or nowhere) and whether this viewer has
    watched it. Unreleased parts are marked as such.
-4. **A missing part offers To library**, which opens the existing source
-   choice for that catalogue title, and only when the account may download to
-   the library. The click starts the choice; whether anything downloads
-   depends on the sources found. No new button kind.
+4. **A missing part leads to To library** through its own detail, which is
+   the existing source choice and offers To library only when the account may
+   download to the library. Whether anything downloads depends on the sources
+   found. No new button kind on the tile.
 5. **Grouping library tiles is off by default**, a per-account view option.
    With it on, a tile appears only for at least two distinct films of one
    series that the account sees in the current view; two copies of the same
@@ -99,10 +99,14 @@ nothing about a series is stored as something a person could delete.
 
 ### 1a. The section in the title detail
 
-**Route.** `GET /api/film-series?type=movie&id=<id>`: a route of its own, loaded
-after the detail so the detail never waits for it. Adults only: it goes into
-`USER_ALLOWED`, not into the child lists. Without a TMDB key, or for a film in
-no series, it answers `{ series: null }` and the interface shows nothing.
+Implemented as described here; this text records what was built.
+
+**Route.** `GET /api/meta/:type/:id/film-series`, beside `/extras`, loaded
+apart from the detail so the detail never waits for it. Adults only: it is in
+`USER_ALLOWED` and in no child list, and the web client refuses it for a child
+too. Without a TMDB key, for a type other than `movie`, for a film in no
+series, or when TMDB fails, it answers `200 { series: null }` and the interface
+shows nothing.
 
 **Answer.**
 
@@ -119,66 +123,68 @@ interface FilmSeriesResponse {
 }
 interface FilmSeriesPart {
   tmdbId: number;
-  type: "movie";
-  id?: string;            // IMDb id when known; without it the part cannot be opened or downloaded
+  id?: string;            // IMDb id when known; without it the part cannot be opened
   name: string;
   year?: string;
   poster?: string;
   released: boolean;
   current: boolean;       // the film whose detail asked
+  available: Array<"local" | "jellyfin" | "emby">;
   availabilityUnknown?: true;   // a granted remote library did not answer for this part
-  playable: Array<
-    | { kind: "local"; path: string }
-    | { kind: "remote"; provider: "jellyfin" | "emby"; libraryId: string; itemId: string }
-  >;
   watched: boolean;
 }
 ```
 
+A part says where the account can play it, not how: opening a part opens its
+own detail, which already lists its local copies and media-server sources.
+
 **Data.**
 
-- The film's TMDB id comes from `tmdb_ids`, or from one lookup that the mapping
-  then keeps.
-- Membership comes from `belongs_to_collection` on `/movie/{id}`. Where the
-  detail already fetched that answer, membership is read from it at no extra
-  cost.
+- The film's TMDB id comes from `tmdbIdOf`, which keeps the pairing in
+  `tmdb_ids`.
+- Membership comes from `belongs_to_collection` on a plain `/movie/{id}`,
+  kept in memory for seven days (ten minutes for a failure).
 - The parts come from one `/collection/{id}` request, kept in memory for seven
-  days per collection and language, with a ten-minute memory for failures and
-  concurrent requests sharing one call, the way the person filmography cache
-  works.
-- IMDb ids of the parts go through `tmdbExternalIdResult` and land in
-  `tmdb_ids`, at most four at a time. A part whose IMDb id is not found is
-  still listed, without `id`.
+  days per collection, language and API key, with concurrent requests sharing
+  one call, the way the person filmography cache works. A collection in which
+  an IMDb id lookup failed is kept for ten minutes only.
+- IMDb ids of the parts go through `tmdb_ids` and `tmdbExternalIdResult`, at
+  most four at a time. A part whose IMDb id is not found is still listed,
+  without `id`.
 
 **Per viewer, never cached with the series.**
 
 - *Local:* the library records the viewer may see, matched by TMDB id exactly
   as [owned titles](person-filmography-spec.md#owned-titles) are.
-- *Jellyfin and Emby:* for each remote library granted to the viewer, one
-  provider request for all the parts' TMDB ids where the provider accepts a
-  list of ids, otherwise one bounded lookup per part through the existing
-  media-server matching. Results are kept in memory for ten minutes per
-  library and TMDB id. A provider that fails marks every part it could not
-  answer for with `availabilityUnknown` and sets `partial`; it never fails the
-  whole answer. An empty `playable` on such a part does not mean the film is
-  missing: the interface says "availability could not be checked" for it. Which of the two the providers support is
-  the first thing to check when implementing.
-- *Watched:* from the viewer's own progress and the remote-media state, the
-  same facts that mark a title watched in the library.
+- *Jellyfin and Emby:* for each enabled film or mixed remote library visible
+  to the viewer, `matchingItems` per part with an IMDb id, at most two calls in
+  flight per request, each answer kept in memory for ten minutes per viewer,
+  library and IMDb id. A call that throws marks the part `availabilityUnknown`
+  and the series `partial`; it never fails the whole answer. No provider
+  accepts a list of ids through the existing matching, so the lookup is one
+  per part.
+- *Watched:* the viewer's `watchedTitles` (below), or a media-server record of
+  the viewer for that IMDb id marked watched.
 
-**Interface.** Web and desktop: a **Film series** section in the title detail,
-below the episodes and above Similar titles, as a row of posters with a marker
-for each state, the current film outlined. Selecting a part opens its detail.
-A part shows **To library** when all of these hold: it is released, it has an
-IMDb id for the source choice, `playable` is empty and its availability is
-known (no `availabilityUnknown`), and the account may download to the library.
-Watched does not count: a film seen long ago that this account cannot play
-any more is exactly one someone may want to save again. The watched marker
-stays a separate fact on the card. A part whose availability is unknown shows
-"availability could not be checked" and no To library. Android TV:
-the same row in the catalogue detail, in a composable of its own: the
-catalogue detail composable is already close to ART's register limit, which
-fails with a `VerifyError` that only a device shows.
+**Watched films.** Before this step a finished local or catalogue film was
+only removed from Continue watching, and nothing remembered it was watched.
+A progress report that finishes a film now records `movie:<imdb> →
+{ finishedAt }` in the account's personal `watchedTitles` map (newest 2,000
+kept), one more row in the same write. **Clear watch history** empties it.
+**Mark watched** on a library film still only clears its position.
+
+**Interface.** Web and desktop: a **Film series** row inside the title extras
+of the catalogue, library and media-server detail, after the videos and before
+More like this, shown for a series of at least two parts. Each tile shows one
+state line, in this order: not released yet, availability could not be
+checked, where it can be played (in library, in Jellyfin, in Emby), else not
+available; and "Watched" as a second line. The current film is outlined and
+not a button; a part without an IMDb id is disabled; any other part opens its
+detail, where the existing sources and **To library** are (a media-server
+detail opens it with that server's copy first). The catalogue side panel is
+unchanged. Android TV: the same row in the catalogue detail, in its own
+composable (`FilmSeriesRow.kt`), with the D-pad running cast, videos, film
+series, More like this, and focus returning to the part that was opened.
 
 ### 1b. Membership for every film, and grouped tiles
 
@@ -377,8 +383,7 @@ guard before the fix, not only unit tests.
   without the grant; a failing provider gives `availabilityUnknown` on its
   parts, "availability could not be checked" in the interface and no To
   library; no section without a TMDB key; a child gets 403 on the route and no
-  section; **To library** only with the download permission, and shown for a
-  watched part that is not playable. Web Playwright test of the section; Android TV
+  section; a missing part opens its detail, where To library is. Web Playwright test of the section; Android TV
   test of the row with D-pad focus and opening a part.
 - **Step 1b:** the backfill records `checked_at` for an unchanged answer and,
   after a restart, does not ask again about a film checked within 90 days;
