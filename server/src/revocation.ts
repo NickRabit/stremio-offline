@@ -46,6 +46,31 @@ export interface AccessSource extends RemoteAccessSource {
   libraries(): LibraryRecord[];
 }
 
+/** Content that may be read without a browser session. The user is already resolved as live. */
+export interface ContentReadNeed {
+  libraryId?: string;
+  addonKey?: string;
+}
+
+export function contentReadable(user: UserRecord, source: AccessSource, need: ContentReadNeed = {}): boolean {
+  if (user.child && !user.catalogue && need.addonKey !== undefined) return false;
+  const viewer: Viewer = { id: user.id, role: user.role };
+  if (need.libraryId !== undefined) {
+    if (REMOTE_LIBRARY_ID.test(need.libraryId)) {
+      const library = source.remoteLibraries().find((item) => item.id === need.libraryId);
+      if (!library || !remoteLibraryVisibleTo(source.mediaConnections(), library, viewer)) return false;
+    } else {
+      const library = source.libraries().find((item) => item.id === need.libraryId);
+      if (!library || !library.enabled || !libraryVisible(library, viewer)) return false;
+    }
+  }
+  if (need.addonKey !== undefined) {
+    const addon = source.addons().find((item) => item.key === need.addonKey);
+    if (!addon || !addon.enabled || !addonAllowed(addon, viewer)) return false;
+  }
+  return true;
+}
+
 /**
  * Whether the request may no longer be answered. The whole chain is validated, not the
  * counter alone: the account, its session, the secret behind the token, the rights and the
@@ -61,25 +86,11 @@ export function accessLost(source: AccessSource, claim: AccessClaim | undefined,
   // password change mid-request.
   const session = readSession(user.secret, claim.token);
   if (!session || session.userId !== claim.userId || session.sid !== claim.sid) return true;
-  if (user.child && !user.catalogue && need.addonKey !== undefined) return true;
-  const viewer: Viewer = { id: user.id, role: user.role };
-  if (need.libraryId !== undefined) {
-    if (REMOTE_LIBRARY_ID.test(need.libraryId)) {
-      const library = source.remoteLibraries().find((item) => item.id === need.libraryId);
-      if (!library || !remoteLibraryVisibleTo(source.mediaConnections(), library, viewer)) return true;
-    } else {
-      const library = source.libraries().find((item) => item.id === need.libraryId);
-      if (!library || !library.enabled || !libraryVisible(library, viewer)) return true;
-    }
-  }
+  if (!contentReadable(user, source, need)) return true;
   if (need.remote !== undefined) {
     // The grant, the connection generation and the owner session all have to still line up.
     if (need.remote.owner.userId !== claim.userId || need.remote.owner.sid !== claim.sid) return true;
     if (!remoteContentAccessible(source, need.remote)) return true;
-  }
-  if (need.addonKey !== undefined) {
-    const addon = source.addons().find((item) => item.key === need.addonKey);
-    if (!addon || !addon.enabled || !addonAllowed(addon, viewer)) return true;
   }
   if (need.permission === "downloadToLibrary" || need.permission === "downloadToDevice") {
     // Either download of a remote original holds only while the grant checked above does, and the
