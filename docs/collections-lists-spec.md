@@ -397,7 +397,7 @@ collections as a row, not as another kind of list.
 - **Where from:** TMDB, by title. A film's genres and length come with the
   `/movie/{id}` answer the film series backfill already asks for, so a film
   costs no extra request; a series costs one `/tv/{id}` request.
-- **Where kept:** a SQLite table `title_facts` keyed by type and IMDb id, one
+- **Where kept:** a SQLite table `title_facts` keyed by type and TMDB id, one
   row per title whatever number of copies the libraries hold, loaded into
   memory at start. A row is written only when its facts change or when it is
   checked again after 90 days, never on a Home request.
