@@ -1652,6 +1652,7 @@ export const sk: Catalog = {
   "settings.homeFilterSeries": "Seriály",
   "settings.homeFilterLibraries": "Knižnice",
   "settings.homeFilterAllLibraries": "Všetky knižnice",
+  "settings.homeFilterRemoveUnavailable": "Odstrániť nedostupné knižnice",
   "settings.homeFilterGenres": "Žánre",
   "settings.homeFilterAnyGenre": "Akýkoľvek žáner",
   "settings.homeFilterNeedsTmdb": "Žánre a dĺžka potrebujú kľúč TMDB v Nastaveniach.",
