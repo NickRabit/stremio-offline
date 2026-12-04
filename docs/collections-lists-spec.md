@@ -227,6 +227,22 @@ film and mixed libraries, stored in the account's views. When on:
 
 ## Step 2: lists
 
+Implemented in 0.7.189 as described here, with these details settled while
+building it:
+
+- Each item records where it was added from (`origins`): a catalogue, a local
+  library copy, or the Jellyfin or Emby libraries it came from. A catalogue
+  item is visible to every adult reader; any item is visible to a reader with
+  a local copy it is granted, or with one of the item's remote libraries
+  enabled and granted. No media-server request decides visibility.
+- A child's Home list card names what to open: the local copy, or the
+  media-server item found by one lookup per remote-only title (two at a time,
+  remembered for ten minutes, within Home's lookup deadline).
+- `lists.pinned` holds the owner's own pin; a recipient's pin stays in
+  `list_shares.pinned`.
+- The television cannot create lists; with none of its own, **Add to list**
+  says that lists are made on the web.
+
 ### Storage
 
 Rows in `application.sqlite`, not `state.json`. Covered by the existing
