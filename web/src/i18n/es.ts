@@ -1650,6 +1650,7 @@ export const es: Catalog = {
   "settings.homeFilterSeries": "Series",
   "settings.homeFilterLibraries": "Bibliotecas",
   "settings.homeFilterAllLibraries": "Todas las bibliotecas",
+  "settings.homeFilterRemoveUnavailable": "Quitar bibliotecas no disponibles",
   "settings.homeFilterGenres": "Géneros",
   "settings.homeFilterAnyGenre": "Cualquier género",
   "settings.homeFilterNeedsTmdb": "Los géneros y la duración necesitan una clave de TMDB en Ajustes.",

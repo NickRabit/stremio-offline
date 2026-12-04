@@ -1650,6 +1650,7 @@ export const ptBR: Catalog = {
   "settings.homeFilterSeries": "Séries",
   "settings.homeFilterLibraries": "Bibliotecas",
   "settings.homeFilterAllLibraries": "Todas as bibliotecas",
+  "settings.homeFilterRemoveUnavailable": "Remover bibliotecas indisponíveis",
   "settings.homeFilterGenres": "Gêneros",
   "settings.homeFilterAnyGenre": "Qualquer gênero",
   "settings.homeFilterNeedsTmdb": "Gêneros e duração precisam de uma chave do TMDB nas Configurações.",
