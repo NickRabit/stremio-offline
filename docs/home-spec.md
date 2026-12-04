@@ -117,6 +117,18 @@ order, at most 20. A child account gets no pinned rows; its administrator's
 titles available in the child's libraries (each card names the local copy or
 media-server item to open) and left out when empty.
 
+**Rows from a filter.** An adult account may define up to 10 rows `filter:<id>`
+in its Home layout (`prefs.homeLayout.filters`): a name, films or series,
+libraries, genres, watched state, maximum length (films), year range and an
+order (newly added, newest year, or random for the day with a shuffle button).
+Its cards are the library title cards Tonight draws, one per title from the
+first copy that exists, at most 20. Genres and runtimes come from the cached
+TMDB facts (`title_facts`) a background pass fills, so a Home request never asks
+TMDB or writes to disk; a title without facts is left out only when a genre or
+length condition is set. The web Home layout dialog adds, edits and deletes
+them, and Reset to default keeps them; Android TV draws, moves and hides them.
+A child gets none. See [step 4 of the specification](collections-lists-spec.md#step-4-rows-from-a-filter).
+
 ## Rules that apply to every row
 
 - Per account, always. Home is personal even for an administrator: the queue row

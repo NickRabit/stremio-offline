@@ -1,6 +1,6 @@
 # Film series, lists and smarter Home rows
 
-Status: proposed. Item 1 of the [roadmap](roadmap.md#direction-and-delivery-order).
+Status: implemented (steps 1–4, 0.7.187–0.7.191). Item 1 of the [roadmap](roadmap.md#direction-and-delivery-order).
 The owner settled the decisions below on 2026-12-04, after an analysis that
 compared Plex, Jellyfin, Emby, Stremio and Nuvio.
 
