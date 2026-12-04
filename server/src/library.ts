@@ -613,9 +613,23 @@ export interface BrowseFolder { path: string; name: string; fileCount: number; s
 export type BrowseMeta = { year?: string; description?: string; catalogName?: string; match?: LibraryMatch; skipLookup?: boolean };
 export type BrowseItem =
   | ({ kind: "folder"; favorite?: boolean } & BrowseFolder & BrowseMeta)
-  | ({ kind: "file"; favorite?: boolean } & LibraryFile & BrowseMeta);
+  | ({ kind: "file"; favorite?: boolean } & LibraryFile & BrowseMeta)
+  | {
+    kind: "series"; path: string; seriesId: number; label: string; size: number; modified: string;
+    /** The parts' paths, in the order the view's sort gives them. */
+    parts: string[];
+    /** Distinct films in the group (copies of one film count once). */
+    filmCount: number;
+  };
 /** One sorted list. Two arrays would split that order back into groups when rendered. */
 export interface BrowseResult { path: string; items: BrowseItem[]; total: number }
+
+export interface SeriesGrouping {
+  /** The film an entry stands for, or undefined when it is not one film in a known series. */
+  filmOf(path: string): { tmdbId: number; seriesId: number } | undefined;
+  /** Open one group: keep only this series' entries, ungrouped. */
+  only?: number;
+}
 
 /** Whether any video sits under this folder. Stops at the first one, unlike listVideos. */
 export async function hasVideo(root: string, relative: string, exclude?: ReadonlySet<string>, depth = 0): Promise<boolean> {
@@ -641,6 +655,7 @@ export async function hasVideo(root: string, relative: string, exclude?: Readonl
 interface MixedItem {
   path: string; label: string; size: number; modified: string;
   season?: number | null; episode?: number | null; folder?: BrowseFolder; file?: LibraryFile;
+  series?: { seriesId: number; parts: MixedItem[]; filmCount: number };
 }
 
 interface BrowseCacheEntry { complete: boolean; mtimeMs?: number; signature: string; builtAt: number; mixed: MixedItem[] }
@@ -765,7 +780,7 @@ async function readMixed(root: string, relative: string, entries: Dirent[], need
  *  opening a folder is for, except under a filter, which finds a match anywhere beneath it. */
 export async function browseDirectory(root: string, relative: string, query = "", skip = 0, limit = 60,
   sort: LibrarySort = "name", descending = false, seed = "", onlyPaths?: ReadonlySet<string>,
-  exclude?: ReadonlySet<string>, looseEpisodes = false, held?: HeldTree): Promise<BrowseResult> {
+  exclude?: ReadonlySet<string>, looseEpisodes = false, held?: HeldTree, grouping?: SeriesGrouping): Promise<BrowseResult> {
   const target = resolveInside(root, relative);
   if (!target) return { path: relative, items: [], total: 0 };
   let entries: Dirent[] | undefined;
@@ -807,40 +822,100 @@ export async function browseDirectory(root: string, relative: string, query = ""
     }
     return true;
   }) : eligible;
-  const ordered = sortFiles(distinct, sort, descending, seed);
-  const page = ordered.slice(skip, skip + limit);
-
-  const items: BrowseItem[] = [];
-  for (const item of page) {
-    if (item.folder) {
-      if (complete) { items.push({ kind: "folder", ...item.folder }); continue; }
-      const aggregate = held?.folder(item.folder.path);
-      if (aggregate) {
-        items.push({ kind: "folder", ...item.folder, ...aggregate });
+  // Only a grouped view resolves each entry's film; an ordinary browse pays nothing for it.
+  const films = grouping ? new Map(distinct.map((item) => [item.path, grouping.filmOf(item.path)] as const)) : new Map<string, undefined>();
+  let listed: MixedItem[];
+  if (grouping?.only !== undefined) {
+    listed = distinct.filter((item) => films.get(item.path)?.seriesId === grouping.only);
+  } else if (grouping) {
+    const buckets = new Map<number, MixedItem[]>();
+    for (const item of distinct) {
+      const seriesId = films.get(item.path)?.seriesId;
+      if (seriesId === undefined) continue;
+      const bucket = buckets.get(seriesId);
+      if (bucket) bucket.push(item);
+      else buckets.set(seriesId, [item]);
+    }
+    const groupingIds = new Set<number>();
+    const bucketFilms = new Map<number, Set<number>>();
+    for (const [seriesId, bucket] of buckets) {
+      const tmdbIds = new Set(bucket.map((item) => films.get(item.path)!.tmdbId));
+      if (tmdbIds.size >= 2) {
+        groupingIds.add(seriesId);
+        bucketFilms.set(seriesId, tmdbIds);
+      }
+    }
+    const emitted = new Set<number>();
+    listed = [];
+    for (const item of distinct) {
+      const seriesId = films.get(item.path)?.seriesId;
+      if (seriesId === undefined || !groupingIds.has(seriesId)) {
+        listed.push(item);
         continue;
       }
+      if (emitted.has(seriesId)) continue;
+      emitted.add(seriesId);
+      const parts = sortFiles(buckets.get(seriesId)!, sort, descending, seed);
+      const labels = parts.map((part) => part.label).sort((left, right) => left.localeCompare(right, "cs"));
+      listed.push({
+        path: `series:${seriesId}`,
+        // The series name is not stored here, and browsing must not ask TMDB for it.
+        label: labels[0] ?? "",
+        size: parts.reduce((sum, part) => sum + part.size, 0),
+        modified: parts.reduce((newest, part) => part.modified > newest ? part.modified : newest, ""),
+        series: { seriesId, parts, filmCount: bucketFilms.get(seriesId)!.size },
+      });
+    }
+  } else {
+    listed = distinct;
+  }
+  const ordered = sortFiles(listed, sort, descending, seed);
+  const page = ordered.slice(skip, skip + limit);
+
+  // A cheap listing (name or random order) leaves sizes and dates to the rows actually sent;
+  // a group fills its parts the same way, so its size and date do not depend on the sort.
+  const filled = async (item: MixedItem): Promise<Exclude<BrowseItem, { kind: "series" }>> => {
+    if (item.folder) {
+      if (complete) return { kind: "folder", ...item.folder };
+      const aggregate = held?.folder(item.folder.path);
+      if (aggregate) return { kind: "folder", ...item.folder, ...aggregate };
       const inside = await listVideos(root, item.folder.path, 0, exclude);
-      items.push({
+      return {
         kind: "folder", ...item.folder,
         fileCount: inside.length,
         size: inside.reduce((sum, f) => sum + f.size, 0),
         modified: inside.map((f) => f.modified).sort().at(-1) ?? "",
-      });
-      continue;
+      };
     }
     const file = item.file!;
-    if (complete) { items.push({ kind: "file", ...file }); continue; }
+    if (complete) return { kind: "file", ...file };
     const found = held?.file(file.path);
-    if (found) {
-      items.push({ kind: "file", ...file, size: found.size, modified: found.modified });
-      continue;
-    }
+    if (found) return { kind: "file", ...file, size: found.size, modified: found.modified };
     const fileInfo = await stat(path.join(root, toFs(file.path))).catch(() => undefined);
-    items.push({
+    return {
       kind: "file", ...file,
       size: fileInfo?.size ?? file.size,
       modified: fileInfo?.mtime.toISOString() ?? file.modified,
-    });
+    };
+  };
+
+  const items: BrowseItem[] = [];
+  for (const item of page) {
+    if (item.series) {
+      const parts = complete ? undefined : await Promise.all(item.series.parts.map(filled));
+      items.push({
+        kind: "series",
+        path: item.path,
+        seriesId: item.series.seriesId,
+        label: item.label,
+        size: parts ? parts.reduce((sum, part) => sum + part.size, 0) : item.size,
+        modified: parts ? parts.reduce((newest, part) => part.modified > newest ? part.modified : newest, "") : item.modified,
+        parts: item.series.parts.map((part) => part.path),
+        filmCount: item.series.filmCount,
+      });
+      continue;
+    }
+    items.push(await filled(item));
   }
   return { path: relative, items, total: ordered.length };
 }

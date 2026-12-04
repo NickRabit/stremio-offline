@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Maximize2, PanelRight, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
+import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
@@ -101,7 +101,7 @@ import { initialSidebarCollapsed, toCssPx, useUiScale } from "./ui-scale";
 import { useLibrarySources } from "./library-sources";
 import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -167,6 +167,7 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
       sort: recall("sort", ["name", "added", "size", "random"] as const, "name") as LibrarySort,
       order: recall("order", ["asc", "desc"] as const, "asc"),
       favoritesOnly: recall("favorites", ["0", "1"] as const, "0") === "1",
+      groupSeries: false,
       view: recall("view", ["grid", "list"] as const, "grid"),
     };
   } catch { return null; }
@@ -449,6 +450,8 @@ export function App() {
   const [browseSort, setBrowseSort] = useState<LibrarySort>("name");
   const [browseDesc, setBrowseDesc] = useState(false);
   const [browseView, setBrowseView] = useState<"grid" | "list">("grid");
+  const [browseGroupSeries, setBrowseGroupSeries] = useState(false);
+  const [openSeries, setOpenSeries] = useState<{ id: number; name: string; path: string; tilePath: string } | null>(null);
   /** The local file or matched-movie folder open in the library's detail, and where its listing
    *  sat, so Back returns to the exact spot. */
   const [localDetail, setLocalDetail] = useState<{ item: TreeItem } | null>(null);
@@ -547,6 +550,7 @@ export function App() {
   const localDetailScroll = useRef(0);
   const localDetailScroller = useRef<HTMLElement | null>(null);
   const pendingLocalFocus = useRef<string | null>(null);
+  const pendingSeriesFocus = useRef<string | null>(null);
   /** Set when the sidebar's Library entry is clicked: the root must land at the very top once its
    *  remote and local blocks have reflowed, not at the offset the old listing left behind. */
   const pendingRootReset = useRef(false);
@@ -623,7 +627,8 @@ export function App() {
   };
   const openBulkDestination = (copy: boolean) => {
     const paths = [...selectedPaths];
-    const selectedItems = browse?.items.filter((item): item is TreeItem => item.kind !== "library" && selectedPaths.has(item.path)) ?? [];
+    const selectedItems = browse?.items.filter((item): item is TreeItem =>
+      (item.kind === "folder" || item.kind === "file") && selectedPaths.has(item.path)) ?? [];
     const kinds = new Set(selectedItems.map((item) => item.titleType).filter(Boolean));
     setMovePath({ path: paths[0]!, paths, copy, label: t("library.bulkItems", { count: paths.length }), type: kinds.size === 1 ? [...kinds][0] : undefined });
   };
@@ -734,7 +739,9 @@ export function App() {
     setBrowseQuery("");
     setFromFavorites(options.fromFavorites ?? false);
     setMenuFor(null);
+    pendingSeriesFocus.current = null;
     setLocalDetail(null);
+    setOpenSeries(null);
     setLocalFolderView(null);
     setLocalSeries(stub);
     setLocalSeriesEpisode(options.episodePath || options.episode ? {
@@ -761,6 +768,7 @@ export function App() {
         return;
       }
       navigated.current = true; setBrowseQuery(""); setFromFavorites(false); setMenuFor(null);
+      pendingSeriesFocus.current = null; setOpenSeries(null);
       setLocalSeries(null); setLocalFolderView(null); setBrowsePath(item.path); setView("library");
       return;
     }
@@ -825,6 +833,7 @@ export function App() {
   const currentLibraryId = libraries.length === 1
     ? libraries[0]?.id
     : libraries.find((library) => browsePath === library.id || browsePath.startsWith(`${library.id}/`))?.id;
+  const currentLibrary = currentLibraryId ? libraries.find((library) => library.id === currentLibraryId) : undefined;
   const startScan = async (options: { force?: boolean } = {}) => {
     try {
       scanWanted.current = true;
@@ -1138,6 +1147,8 @@ export function App() {
     sort: browseSort,
     desc: browseDesc,
     unconfirmed: onlyUnconfirmed,
+    groupSeries: browseGroupSeries && openSeries === null,
+    series: openSeries?.id,
     scanEpoch,
     fail,
   });
@@ -1224,7 +1235,7 @@ export function App() {
   const persistLibraryPrefs = (next: Partial<LibraryViewPrefs>) => {
     const scope = scopeOf(browsePath, libraryIds);
     if (scope.kind === "none") return;
-    const prefs: LibraryViewPrefs = { sort: browseSort, order: browseDesc ? "desc" : "asc", favoritesOnly: false, view: browseView, ...next };
+    const prefs: LibraryViewPrefs = { sort: browseSort, order: browseDesc ? "desc" : "asc", favoritesOnly: false, groupSeries: browseGroupSeries, view: browseView, ...next };
     if (scope.kind === "library") {
       setViews((current) => withLibrary(current, scope.id, prefs));
       queueViews({ libraries: { [scope.id]: prefs } });
@@ -1410,11 +1421,13 @@ export function App() {
   };
   const resetLibrary = () => {
     pendingLocalFocus.current = null;
+    pendingSeriesFocus.current = null;
     localDetailScroll.current = 0;
     localDetailScroller.current = null;
     setLibraryCompact(false);
     setMenuFor(null); setFromFavorites(false); setBrowseFocus(null);
     setLocalDetail(null);
+    setOpenSeries(null);
     setBrowsePath(""); setBrowseQuery("");
     // The remote browser keeps its own library, folder and title; the signal drops all of it and
     // the one-shot remote target goes with them, so the section starts at the top.
@@ -2024,7 +2037,10 @@ export function App() {
     // Every listed entry carries its own favourite flag; collecting them is enough.
     setLibraryFavorites((current) => {
       const next = new Set(current);
-      for (const item of browse.items) { if (item.kind !== "library" && item.favorite) next.add(item.path); else next.delete(item.path); }
+      for (const item of browse.items) {
+        if ((item.kind === "folder" || item.kind === "file") && item.favorite) next.add(item.path);
+        else next.delete(item.path);
+      }
       return [...next];
     });
   }, [browse]);
@@ -2073,6 +2089,7 @@ export function App() {
     const prefs = prefsFor(views, scopeOf(browsePath, libraryIds));
     setBrowseSort(prefs.sort);
     setBrowseDesc(prefs.order === "desc");
+    setBrowseGroupSeries(prefs.groupSeries);
     setBrowseView(prefs.view);
     setBrowseApplied(true);
   }, [viewsReady, scopeKey, views]);
@@ -2191,7 +2208,10 @@ export function App() {
     navigated.current = true;
     const slash = target.lastIndexOf("/");
     setMenuFor(null); setFromFavorites(false); setBrowseQuery("");
+    pendingLocalFocus.current = null;
+    pendingSeriesFocus.current = null;
     setLocalDetail(null);
+    setOpenSeries(null);
     setBrowsePath(slash > 0 ? target.slice(0, slash) : "");
     focusScrolled.current = null;
     setBrowseFocus(target);
@@ -2206,7 +2226,7 @@ export function App() {
   /** The live row for a path, so a detail keeps the favorite and position the listing has, not
    *  the snapshot it was opened on. */
   const browseItemAt = (path: string): TreeItem | null =>
-    (browse?.items.find((entry) => entry.kind !== "library" && entry.path === path) as TreeItem | undefined) ?? null;
+    (browse?.items.find((entry) => (entry.kind === "folder" || entry.kind === "file") && entry.path === path) as TreeItem | undefined) ?? null;
   /** The library's own detail: a file, or a folder that stands for exactly one movie. The scroll
    *  position is kept so Back lands on the tile the viewer came from. */
   const openLocalDetail = (item: TreeItem) => {
@@ -2227,11 +2247,26 @@ export function App() {
     }
     setLocalDetail(null);
   };
+  const openSeriesGroup = (item: BrowseSeries) => {
+    setMenuFor(null);
+    setOpenSeries({ id: item.seriesId, name: item.name, path: browsePath, tilePath: item.path });
+  };
+  const closeOpenSeries = (restoreFocus = false) => {
+    if (!openSeries) return;
+    pendingLocalFocus.current = null;
+    // The tile's own path: a server with several libraries prefixes it with the library.
+    if (restoreFocus) pendingSeriesFocus.current = openSeries.tilePath;
+    else pendingSeriesFocus.current = null;
+    setLocalDetail(null);
+    setOpenSeries(null);
+  };
   /** The breadcrumb Back: it closes an open detail first, then climbs one folder, then leaves. */
   const libraryBack = () => {
     setMenuFor(null);
     if (localDetail) { closeLocalDetail(); return; }
+    if (openSeries) { closeOpenSeries(true); return; }
     setBrowseQuery("");
+    pendingSeriesFocus.current = null;
     if (browsePath.startsWith(":")) setFromFavorites(false);
     setBrowsePath(browsePath.startsWith(":") ? "" : browsePath.includes("/") ? browsePath.slice(0, browsePath.lastIndexOf("/")) : fromFavorites ? ":favorites" : "");
   };
@@ -2241,8 +2276,10 @@ export function App() {
     setMenuFor(null);
     if (localDetail && path === browsePath) { closeLocalDetail(); return; }
     pendingLocalFocus.current = null;
+    pendingSeriesFocus.current = null;
     setBrowseQuery("");
     setLocalDetail(null);
+    setOpenSeries(null);
     setBrowsePath(path);
   };
   // Back puts the listing back where it was and returns focus to the tile that was opened.
@@ -2263,9 +2300,46 @@ export function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [localDetail, view, remoteOpen, remoteRootsPresent]);
+  useEffect(() => {
+    const wanted = pendingSeriesFocus.current;
+    if (!wanted || view !== "library" || localDetail || openSeries || !browse || browse.path !== browsePath || browse.series !== undefined) return;
+    // The listing reloads from its first page; the tile may sit further down, so pages load until
+    // it turns up or the listing ends, as a jump to one title does.
+    if (!browse.items.some((item) => item.path === wanted)) {
+      if (browseBusy) return;
+      if (browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
+      else pendingSeriesFocus.current = null;
+      return;
+    }
+    pendingSeriesFocus.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      const tile = document.querySelector<HTMLButtonElement>(`[data-path="${CSS.escape(wanted)}"] .library-open`);
+      tile?.focus({ preventScroll: true });
+      tile?.scrollIntoView({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [browse, browseBusy, view, localDetail, openSeries, browsePath]);
   // A remote library or another view owns the page: the local detail must not linger behind it.
-  useEffect(() => { if (remoteOpen && localDetail) { pendingLocalFocus.current = null; setLocalDetail(null); } }, [remoteOpen]);
-  useEffect(() => { if (view !== "library" && localDetail) { pendingLocalFocus.current = null; setLocalDetail(null); } }, [view]);
+  useEffect(() => {
+    if (!remoteOpen) return;
+    pendingLocalFocus.current = null;
+    pendingSeriesFocus.current = null;
+    setLocalDetail(null);
+    setOpenSeries(null);
+  }, [remoteOpen]);
+  useEffect(() => {
+    if (view === "library") return;
+    pendingLocalFocus.current = null;
+    pendingSeriesFocus.current = null;
+    setLocalDetail(null);
+    setOpenSeries(null);
+  }, [view]);
+  useEffect(() => {
+    if (!openSeries) return;
+    if (view === "library" && browsePath === openSeries.path && browseGroupSeries) return;
+    pendingSeriesFocus.current = null;
+    setOpenSeries(null);
+  }, [browseGroupSeries, browsePath, openSeries, view]);
   useEffect(() => {
     const path = localSeries?.path;
     if (!path) {
@@ -2296,8 +2370,16 @@ export function App() {
   }, [localDetail, remoteOpen, view, browsePath, remoteRootsPresent, browse?.path, browseBusy]);
   /** The listing's live row for the open detail, so its favorite and position never go stale. */
   const liveLocalItem = localDetail ? browseItemAt(localDetail.item.path) : null;
+  // An open group and its folder share one path, so only the answer for exactly this group (or,
+  // with none open, an answer for no group) may be drawn; anything else is still on its way.
+  const listedBrowse = (openSeries ? browse?.series === openSeries.id : browse?.series === undefined) ? browse : null;
+  const firstSeriesItem = openSeries ? listedBrowse?.items[0] : undefined;
+  const firstSeriesDetailItem = firstSeriesItem?.kind === "file" || firstSeriesItem?.kind === "folder"
+    ? firstSeriesItem : null;
   const localFolderActive = localFolderView !== null && (browsePath === localFolderView || browsePath.startsWith(`${localFolderView}/`));
   const openLocalSeries = !localDetail && localSeries?.path === browsePath && localFolderView !== localSeries.path ? localSeries : null;
+  const canGroupSeries = !libraryList && !localDetail && !openLocalSeries && !openSeries && !browsePath.startsWith(":")
+    && (currentLibrary?.type === "movie" || currentLibrary?.type === "mixed");
   const liveLocalSeries = openLocalSeries ? browseItemAt(openLocalSeries.path) : null;
   const localSeriesWithin = localSeries && (browsePath === localSeries.path || browsePath.startsWith(`${localSeries.path}/`))
     ? localSeries.path
@@ -4340,7 +4422,13 @@ export function App() {
         <div className="browse-bar">
           <nav className="crumbs" ref={localCrumbsRef} aria-label={t("library.breadcrumbs")}>
             {(browsePath || localDetail) && <button className="library-back" aria-label={localDetail ? t("mediaServer.back") : t("library.folderUp")} onClick={libraryBack}><ChevronLeft/></button>}
-            <button onClick={() => { setFromFavorites(false); goLocalFolder(""); }} disabled={!browsePath && !localDetail}><HardDrive/> {t("nav.library")}</button>
+            <button onClick={() => {
+              setFromFavorites(false);
+              // The root crumb is the group's own listing only while the group sits at the root.
+              if (openSeries && browsePath === "") closeOpenSeries(true);
+              else goLocalFolder("");
+            }}
+              disabled={!browsePath && !localDetail && !openSeries}><HardDrive/> {t("nav.library")}</button>
             {(fromFavorites || browsePath === ":favorites") && <span>
               <ChevronRight/>
               <button disabled={browsePath === ":favorites" && !localDetail} onClick={() => { setBrowseQuery(""); setLocalDetail(null); setBrowsePath(":favorites"); }}>{t("favorite.off")}</button>
@@ -4349,11 +4437,20 @@ export function App() {
               <ChevronRight/>
               {/* Segment zero is a library id; the id is never shown. */}
               <button
-                aria-current={index === all.length - 1 && openLocalSeries ? "page" : undefined}
-                disabled={index === all.length - 1 && !localDetail}
-                onClick={() => goLocalFolder(all.slice(0, index + 1).join("/"))}
+                aria-current={index === all.length - 1 && openLocalSeries && !openSeries ? "page" : undefined}
+                disabled={index === all.length - 1 && !localDetail && !openSeries}
+                onClick={() => {
+                  if (openSeries && index === all.length - 1) closeOpenSeries(true);
+                  else goLocalFolder(all.slice(0, index + 1).join("/"));
+                }}
               >{index === 0 ? libraries.find((library) => library.id === part)?.name ?? part : part}</button>
             </span>)}
+            {openSeries && <span>
+              <ChevronRight/>
+              <button aria-current={localDetail ? undefined : "page"} disabled={!localDetail} onClick={closeLocalDetail}>
+                {openSeries.name}
+              </button>
+            </span>}
             {localDetail && <span>
               <ChevronRight/>
               <button aria-current="page" disabled>{localDetail.item.kind === "file" ? (localDetail.item.season != null ? `${localDetail.item.season}×${String(localDetail.item.episode ?? 0).padStart(2, "0")} ${localDetail.item.label}` : localDetail.item.label) : localDetail.item.name}</button>
@@ -4385,6 +4482,12 @@ export function App() {
             {!libraryList && !localDetail && !openLocalSeries && suggestionCount > 0 && <button className={onlyUnconfirmed ? "active-filter" : ""} title={t("library.onlyUnconfirmed")}
               aria-pressed={onlyUnconfirmed} disabled={browsePath === ":favorites"}
               onClick={() => setOnlyUnconfirmed((value) => !value)}><Sparkles/></button>}
+            {canGroupSeries && <button className={browseGroupSeries ? "active-filter" : ""} title={t("filmSeries.group")} aria-label={t("filmSeries.group")}
+              aria-pressed={browseGroupSeries} onClick={() => {
+                const next = !browseGroupSeries;
+                setBrowseGroupSeries(next);
+                persistLibraryPrefs({ groupSeries: next });
+              }}><Layers/></button>}
             {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} onClick={() => { setBrowseView((value) => value === "grid" ? "list" : "grid"); persistLibraryPrefs({ view: browseView === "grid" ? "list" : "grid" }); }}>
               {browseView === "grid" ? <List/> : <LayoutGrid/>}
             </button>}
@@ -4399,6 +4502,10 @@ export function App() {
               setBrowsePath(localSeries.path);
               setLocalSeriesRefresh((value) => value + 1);
             }}><Info/><span>{t("library.titleDetail")}</span></button>}
+            {openSeries && !localDetail && firstSeriesDetailItem && <button className="title-detail-toggle" aria-label={t("filmSeries.full")} title={t("filmSeries.full")} onClick={() => {
+              setMenuFor(null);
+              openLocalDetail(firstSeriesDetailItem);
+            }}><Film/><span>{t("filmSeries.full")}</span></button>}
             {!child && !libraryList && !localDetail && !openLocalSeries && browseView === "grid" && <button className="shape-toggle" title={t(settings.libraryTileShape === "wide" ? "library.shapePoster" : "library.shapeWide")} aria-pressed={settings.libraryTileShape === "wide"} onClick={() => void toggleShape("libraryTileShape")}>{settings.libraryTileShape === "wide" ? <RectangleVertical/> : <RectangleHorizontal/>}</button>}
             {!child && <div className="library-maintenance" onKeyDown={(event) => {
               if (event.key === "Escape" && menuFor === ":library-tools") event.currentTarget.querySelector<HTMLButtonElement>(".library-maintenance-toggle")?.focus();
@@ -4508,16 +4615,19 @@ export function App() {
           <span>{t("library.suggestionsWaiting", { count: suggestionCount })}</span>
           <button type="button" onClick={() => setSuggestionsOpen(true)}>{t("library.suggestionsReview")}</button>
         </div>}
-        {!browse || !browse.items.length
+        {!listedBrowse || !listedBrowse.items.length
           ? (browseBusy ? <div className="loading">{t("common.loading")}</div>
             : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : "library.emptyText")}/>)
           : <>
             <div className={browseView === "grid" ? "browse-grid" : "browse-rows"}>
-              {browse.items.map((item) => item.kind === "library"
+              {listedBrowse.items.map((item) => item.kind === "library"
                 ? <LibraryTile key={item.path} name={item.name} meta={libraryMeta(item)} posters={item.posters} mosaic={item.mosaic} poster={item.poster}
                     fallback={<HardDrive/>} count={item.fileCount} enabled={item.enabled} unreachable={item.unreachable} path={item.path}
                     action={item.enabled ? <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></> : t("library.disabled")}
-                    onOpen={() => { setBrowseQuery(""); setFromFavorites(false); setMenuFor(null); setBrowsePath(item.path); }}/>
+                    onOpen={() => {
+                      pendingSeriesFocus.current = null;
+                      setBrowseQuery(""); setFromFavorites(false); setMenuFor(null); setOpenSeries(null); setBrowsePath(item.path);
+                    }}/>
                 : item.kind === "folder"
                 ? <LibraryItem key={item.path} folder focused={browseFocus === item.path} selected={selectedPaths.has(item.path)} dataPath={item.path}
                     onOpen={() => {
@@ -4529,7 +4639,8 @@ export function App() {
                         openLocalSeriesAt(item.path, item.name, { fromFavorites: browsePath === ":favorites" || fromFavorites, row: item });
                         return;
                       }
-                      setBrowseQuery(""); setFromFavorites(browsePath === ":favorites" || fromFavorites); setBrowsePath(item.path);
+                      pendingSeriesFocus.current = null;
+                      setBrowseQuery(""); setFromFavorites(browsePath === ":favorites" || fromFavorites); setOpenSeries(null); setBrowsePath(item.path);
                     }}
                     art={<>
                       {item.mosaic
@@ -4556,6 +4667,16 @@ export function App() {
                       </>}
                     </LibraryItemMenu>}
                   </LibraryItem>
+                : item.kind === "series"
+                ? <LibraryItem key={item.path} dataPath={item.path} onOpen={() => { if (!selectionMode) openSeriesGroup(item); }}
+                    art={<>
+                      {item.posters.length > 1
+                        ? <PosterMosaic posters={item.posters} label={t("library.mosaicAlt", { count: item.posters.length })}/>
+                        : <TileArt shape={settings.libraryTileShape} poster={item.posters[0]} fallback={<Layers/>}/>}
+                      <i className="browse-badge">{item.filmCount}</i>
+                    </>}
+                    title={item.name} meta={t("filmSeries.films", { count: item.filmCount })}
+                    action={<><FolderOpen/> {t("library.openFolder")} <ChevronRight/></>}/>
                 : <LibraryItem key={item.path} focused={browseFocus === item.path} selected={selectedPaths.has(item.path)} dataPath={item.path}
                     onOpen={() => selectionMode ? toggleSelection(item.path) : openLocalDetail(item)}
                     art={<><TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
@@ -4583,9 +4704,9 @@ export function App() {
             </div>
             {browseBusy && <div className="loading">{t("common.loading")}</div>}
             {(() => {
-              const nactenych = browse.items.length;
-              return !browseBusy && nactenych < browse.total && <div className="load-more">
-                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t("common.loadMore")} ({browse.total - nactenych})</button>
+              const nactenych = listedBrowse.items.length;
+              return !browseBusy && nactenych < listedBrowse.total && <div className="load-more">
+                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t("common.loadMore")} ({listedBrowse.total - nactenych})</button>
               </div>;
             })()}
           </>}

@@ -987,7 +987,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       return { kind: "catalog", type: entry.type, id: entry.id, name: entry.name, ...(poster ? { poster } : {}) } satisfies FavoriteCatalogItem;
     }
     const item = await describeLibraryPath(entry.key, { stale: true });
-    if (!item) return undefined;
+    if (!item || item.kind === "series") return undefined;
     const key = libraryKey(entry.key);
     const { poster: art, wide } = item.kind === "folder"
       ? await locateFolderArtworkPair(key)

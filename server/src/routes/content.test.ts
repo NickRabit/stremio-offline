@@ -8,6 +8,8 @@ import { test } from "node:test";
 import express from "express";
 import { messageKeyOf } from "../errors.js";
 import { starredPath } from "../favorite-identity.js";
+import type { FilmSeriesMember } from "../film-series-members.js";
+import type { FilmSeriesNames } from "../film-series-names.js";
 import { libraryPath, libraryVisible, parseLibraryPath, relativeWithin, resolveLibraryPath, visibleLibraries, type LibraryRecord, type Viewer } from "../libraries.js";
 import type { GalleryEntry, LibraryMetaRecord, LibrarySuggestion, TitleUnit } from "../library-match.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
@@ -40,6 +42,7 @@ interface Calls {
   /** Whether each entries read accepted the held walk. */
   entriesStale: boolean[];
   artworkAsked: string[];
+  nameWanted: Array<{ seriesIds: number[]; language: string }>;
   swept: number;
   scheduledFolder: string[];
   scheduledFile: string[];
@@ -68,6 +71,9 @@ interface LibraryState {
   /** The local and catalogue markers the browse listing reads too. */
   markers?: Record<string, WatchedMarker>;
   units?: import("../library-match.js").TitleUnit[];
+  seriesMembers?: Map<number, FilmSeriesMember>;
+  tmdbIds?: Map<string, number>;
+  filmSeriesNames?: Pick<FilmSeriesNames, "get" | "want">;
   /** A fake catalogue picture per key, so a test can see where a mosaic reads its posters. */
   artwork?: (key: string) => string | undefined;
   /** Whether a picture for this key is being written right now. */
@@ -102,6 +108,31 @@ const put = async (root: string, relative: string) => {
   await writeFile(path.join(root, relative), "video");
 };
 
+const filmGroupState = (filmSeriesNames?: Pick<FilmSeriesNames, "get" | "want">): LibraryState => {
+  const keys = ["Alpha.mkv", "Solo.mkv", "Zulu.mkv"].map((name) => `lib_00000001/${name}`);
+  return {
+    units: keys.map((key) => ({
+      key,
+      kind: "movie",
+      relative: key.slice("lib_00000001/".length),
+      sampleFiles: [key],
+    })),
+    records: {
+      [keys[0]!]: { type: "movie", id: "tmdb:11", source: "scan" },
+      [keys[1]!]: { type: "movie", id: "tmdb:99", source: "scan" },
+      [keys[2]!]: { type: "movie", id: "tmdb:12", source: "scan" },
+    },
+    seriesMembers: new Map([
+      [11, { seriesId: 7, checkedAt: 0 }],
+      [12, { seriesId: 7, checkedAt: 0 }],
+    ]),
+    artwork: (key) => key.endsWith("Alpha.mkv") ? "alpha.jpg"
+      : key.endsWith("Solo.mkv") ? "solo.jpg"
+        : key.endsWith("Zulu.mkv") ? "zulu.jpg" : undefined,
+    filmSeriesNames,
+  };
+};
+
 const exists = async (file: string) => Boolean(await stat(file).catch(() => undefined));
 
 const makeRoot = () => mkdtemp(path.join(tmpdir(), "stremio-content-"));
@@ -111,7 +142,7 @@ const makeRoot = () => mkdtemp(path.join(tmpdir(), "stremio-content-"));
  *  is real: the resolver, the browse walk and the name checks are module singletons. */
 const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], activeItems: () => string[] = () => [], state: LibraryState = {}): Promise<Harness> => {
   const pathReservations = new PathReservations();
-  const calls: Calls = { invalidated: 0, browsed: [], rootBrowses: 0, deleted: [], transfers: [], relocated: [], thumbAsked: [], entriesAsked: 0, entriesStale: [], artworkAsked: [], swept: 0, scheduledFolder: [], scheduledFile: [], rootPrewarm: [], browseMetaPrewarm: [], browseMetaUnits: [], heldTreeReads: 0, unitReads: [] };
+  const calls: Calls = { invalidated: 0, browsed: [], rootBrowses: 0, deleted: [], transfers: [], relocated: [], thumbAsked: [], entriesAsked: 0, entriesStale: [], artworkAsked: [], nameWanted: [], swept: 0, scheduledFolder: [], scheduledFile: [], rootPrewarm: [], browseMetaPrewarm: [], browseMetaUnits: [], heldTreeReads: 0, unitReads: [] };
   const nestedRelative = (library: LibraryRecord, other: LibraryRecord): string | undefined => {
     const relative = path.relative(path.resolve(library.root), path.resolve(other.root));
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return undefined;
@@ -156,6 +187,18 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     dataOf: () => ({ ...emptyUserData(), favorites: state.favorites ?? [], watchlist: state.watchlist ?? {} }),
     deleteLibraryItem: async (relative) => { calls.deleted.push(relative); },
     fileExists: async (file) => exists(file),
+    filmSeriesMembers: {
+      get: (tmdbId) => state.seriesMembers?.get(tmdbId),
+    },
+    filmSeriesNames: state.filmSeriesNames
+      ? {
+        get: (seriesId, language) => state.filmSeriesNames!.get(seriesId, language),
+        want: (seriesIds, language) => {
+          calls.nameWanted.push({ seriesIds, language });
+          return state.filmSeriesNames!.want(seriesIds, language);
+        },
+      }
+      : undefined,
     galleryOf: () => state.gallery ?? [],
     galleryArtwork: (key, index) => state.galleryArtwork?.(key, index),
     healthOf: (record) => ({ unreachable: false, readOnly: false, realRoot: record.root, caseInsensitive: state.caseInsensitive ?? false }),
@@ -219,6 +262,9 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     scheduleFolderArtwork: (key) => { calls.scheduledFolder.push(key); },
     sweepArtwork: async () => { calls.swept += 1; },
     thumbUrl: async (param, value, art) => (art ? `${param}:${value}` : undefined),
+    tmdbIds: {
+      tmdbOf: (kind, imdb) => state.tmdbIds?.get(`${kind}:${imdb}`),
+    },
     transferLibraryItem: async (relative, folder, copy, _progress, confirmTypeMismatch) => {
       calls.transfers.push({ relative, folder, copy, confirmTypeMismatch });
       const hold = state.transferHold;
@@ -337,6 +383,123 @@ test("GET /api/library/browse lists what is inside one library", async (t) => {
   assert.equal(body.total, 1);
   assert.deepEqual(body.items.map((item) => [item.kind, item.path, item.label]), [["file", "Films/Heat.mkv", "Heat"]]);
   assert.equal(harness.calls.rootBrowses, 0, "one library is opened, not listed");
+});
+
+test("groupSeries folds a movie library and answers the first name from its first part", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Alpha.mkv");
+  await put(root, "Solo.mkv");
+  await put(root, "Zulu.mkv");
+  const names = {
+    get: () => undefined,
+    want: () => true,
+  };
+  const harness = await mount([{ ...library("lib_00000001", root), type: "movie" }], [], () => [], filmGroupState(names));
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const response = await api(harness.base, "/api/library/browse?groupSeries=1&prewarm=1");
+  const body = await response.json() as {
+    items: Array<Record<string, unknown>>;
+    pending: boolean;
+    total: number;
+  };
+
+  assert.equal(response.status, 200);
+  assert.equal(body.total, 2);
+  assert.equal(body.pending, true);
+  const { modified, ...group } = body.items[0]!;
+  assert.deepEqual(group, {
+    kind: "series",
+    path: "series:7",
+    seriesId: 7,
+    name: "Alpha",
+    filmCount: 2,
+    // A name listing still fills the parts' sizes and dates for the group.
+    size: 10,
+    parts: ["Alpha.mkv", "Zulu.mkv"],
+    posters: ["path:Alpha.mkv", "path:Zulu.mkv"],
+  });
+  assert.match(String(modified), /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal("favorite" in body.items[0]!, false);
+  assert.deepEqual(harness.calls.nameWanted, [{ seriesIds: [7], language: "en" }]);
+});
+
+test("a group whose name cannot come does not keep the page asking again", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Alpha.mkv");
+  await put(root, "Zulu.mkv");
+  const harness = await mount([{ ...library("lib_00000001", root), type: "movie" }], [], () => [], filmGroupState({
+    get: () => undefined,
+    // No TMDB key, or the name failed a moment ago: nothing is on its way.
+    want: () => false,
+  }));
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const body = await (await api(harness.base, "/api/library/browse?groupSeries=1&prewarm=1")).json() as {
+    items: Array<{ kind: string; name?: string }>;
+    pending: boolean;
+  };
+  assert.deepEqual(body.items.map((item) => [item.kind, item.name]), [["series", "Alpha"]]);
+  assert.equal(body.pending, false);
+});
+
+test("groupSeries never groups a series-typed library", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Alpha.mkv");
+  await put(root, "Zulu.mkv");
+  const harness = await mount([{ ...library("lib_00000001", root), type: "series" }], [], () => [], {
+    filmSeriesNames: { get: () => undefined, want: () => false },
+  });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const body = await (await api(harness.base, "/api/library/browse?groupSeries=1")).json() as {
+    items: Array<{ kind: string }>;
+  };
+  assert.deepEqual(body.items.map((item) => item.kind), ["file", "file"]);
+  assert.deepEqual(harness.calls.nameWanted, []);
+});
+
+test("browse without groupSeries keeps the ordinary movie rows", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Alpha.mkv");
+  await put(root, "Solo.mkv");
+  await put(root, "Zulu.mkv");
+  const harness = await mount([{ ...library("lib_00000001", root), type: "movie" }], [], () => [], filmGroupState());
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const body = await (await api(harness.base, "/api/library/browse?prewarm=1")).json() as {
+    items: Array<{ kind: string; path: string }>;
+  };
+  assert.deepEqual(body.items.map((item) => [item.kind, item.path]), [
+    ["file", "Alpha.mkv"],
+    ["file", "Solo.mkv"],
+    ["file", "Zulu.mkv"],
+  ]);
+});
+
+test("series opens one group as its ungrouped, sorted parts", async (t) => {
+  const root = await makeRoot();
+  await put(root, "Alpha.mkv");
+  await put(root, "Solo.mkv");
+  await put(root, "Zulu.mkv");
+  const harness = await mount([{ ...library("lib_00000001", root), type: "movie" }], [], () => [], filmGroupState({
+    get: () => undefined,
+    want: () => false,
+  }));
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const body = await (await api(harness.base, "/api/library/browse?series=7&prewarm=1")).json() as {
+    items: Array<{ kind: string; path: string }>;
+    total: number;
+    series?: number;
+  };
+  assert.equal(body.total, 2);
+  assert.equal(body.series, 7, "the answer names the group it lists");
+  assert.deepEqual(body.items.map((item) => [item.kind, item.path]), [
+    ["file", "Alpha.mkv"],
+    ["file", "Zulu.mkv"],
+  ]);
+  assert.deepEqual(harness.calls.nameWanted, []);
 });
 
 test("GET /api/library/browse passes the held tree to the listing", async (t) => {

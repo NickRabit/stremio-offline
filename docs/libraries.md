@@ -83,6 +83,11 @@ configured library, and still counts.
 Sorting, the favourites-only filter and the grid/list layout are remembered per
 library and per account, so one person's choice does not follow another's.
 
+**Group film series** in the toolbar folds films of one TMDB series into a
+single tile in movie and mixed libraries. Opening the tile shows the parts in
+the current view, and **Whole series** opens the first part's detail. Leaving
+the group through the breadcrumb returns to the grouped listing.
+
 Continue watching groups episodes into one tile per series. A catalogue series
 that finishes an episode can offer **Next episode** with that episode
 preselected; this uses the addon's available episode list, not a subscription

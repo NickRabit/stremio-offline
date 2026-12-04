@@ -1,4 +1,5 @@
 import type { FetchLike } from "./debrid.js";
+import type { FilmSeriesMembers } from "./film-series-members.js";
 import { OutboundError } from "./outbound.js";
 import { keyFingerprint } from "./title-extras.js";
 import {
@@ -105,6 +106,22 @@ const cached = <T>(cache: Map<string, CacheEntry<T>>, key: string, now: number):
   cache.delete(key);
   return undefined;
 };
+
+export function cachedFilmSeriesName(
+  seriesId: number,
+  language: string,
+  apiKey: string | undefined,
+  now: number,
+): string | undefined {
+  if (!Number.isInteger(seriesId) || seriesId <= 0) return undefined;
+  const prefix = `${seriesId}:${language}:`;
+  const cacheKey = apiKey === undefined
+    ? [...collectionCache.keys()].find((key) => key.startsWith(prefix))
+    : `${prefix}${keyFingerprint(apiKey)}`;
+  if (!cacheKey) return undefined;
+  const value = cached(collectionCache, cacheKey, now);
+  return value?.status === "found" ? value.series.name || undefined : undefined;
+}
 
 const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new OutboundError("cancelled");
@@ -229,6 +246,7 @@ export interface FilmSeriesDeps {
   fetchImpl?: FetchLike;
   now?: () => number;
   signal?: AbortSignal;
+  members?: FilmSeriesMembers;
 }
 
 export async function filmSeries(
@@ -245,7 +263,19 @@ export async function filmSeries(
     membershipKey,
     now,
     resultTtl,
-    (signal) => tmdbMovieCollection(tmdbId, deps.tmdb, deps.fetchImpl, signal),
+    async (signal) => {
+      const result = await tmdbMovieCollection(tmdbId, deps.tmdb, deps.fetchImpl, signal);
+      // Not awaited: the row is in memory at once and a slow disk must never slow the detail.
+      // `record` logs and swallows its own write failure.
+      if (result.status === "found" || result.status === "none") {
+        void deps.members?.record(
+          tmdbId,
+          result.status === "found" ? result.collectionId : null,
+          deps.now?.() ?? Date.now(),
+        );
+      }
+      return result;
+    },
     deps.signal,
   );
   throwIfCancelled(deps.signal);

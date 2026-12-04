@@ -627,7 +627,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
 
     const described = await Promise.all(ordered.map(async (key) => {
       const item = await describeLibraryPath(key);
-      return item ? { key, item } : undefined;
+      return item && item.kind !== "series" ? { key, item } : undefined;
     }));
     const present = described
       .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)

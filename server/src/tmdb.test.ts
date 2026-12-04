@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -726,7 +726,33 @@ test("movie collection membership distinguishes found, none, missing and failed"
   assert.deepEqual(await tmdbMovieCollection(1, config, async () => json({})), { status: "none" });
   assert.deepEqual(await tmdbMovieCollection(2, config, async () => json({}, 404)), { status: "none" });
   assert.deepEqual(await tmdbMovieCollection(3, config, async () => json({}, 503)), { status: "failed" });
+  assert.deepEqual(await tmdbMovieCollection(5, config, async () => new Response("{}", {
+    status: 429,
+    headers: { "retry-after": "30" },
+  })), { status: "failed", retryAfterMs: 30_000 });
+  assert.deepEqual(await tmdbMovieCollection(6, config, async () => new Response("{}", {
+    status: 429,
+  })), { status: "failed", retryAfterMs: 60_000 });
   assert.deepEqual(await tmdbMovieCollection(4, config, async () => { throw new Error("offline"); }), { status: "failed" });
+});
+
+test("a collection name is read without asking for its parts", async () => {
+  const calls: string[] = [];
+  const name = await tmdbCollectionName(314, config, async (url) => {
+    calls.push(url);
+    return json({ id: 314, name: "Back to the Future Collection", parts: [{ id: 105 }] });
+  });
+  assert.equal(name, "Back to the Future Collection");
+  assert.equal(new URL(calls[0]!).pathname, "/3/collection/314");
+  assert.equal(new URL(calls[0]!).searchParams.get("language"), "cs");
+  assert.equal(await tmdbCollectionName(315, config, async () => json({}, 404)), undefined);
+
+  let requests = 0;
+  assert.equal(await tmdbCollectionName(314, { apiKey: "", language: "en" }, async () => {
+    requests += 1;
+    return json({ name: "Not requested" });
+  }), undefined);
+  assert.equal(requests, 0);
 });
 
 test("a TMDB collection keeps movie parts with valid ids and dates", async () => {

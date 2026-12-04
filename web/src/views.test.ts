@@ -40,21 +40,21 @@ describe("scopeOf", () => {
 
 describe("prefsFor", () => {
   it("defaults a library to the name ascending", () => {
-    expect(prefsFor(empty(), scopeOf("lib_aaaaaaaa", []))).toMatchObject({ sort: "name", order: "asc" });
+    expect(prefsFor(empty(), scopeOf("lib_aaaaaaaa", []))).toMatchObject({ sort: "name", order: "asc", groupSeries: false });
   });
 
   it("prefers what the scope stored", () => {
-    const views = empty({ extras: { ":favorites": { sort: "size", order: "desc", favoritesOnly: false, view: "list" } } });
-    expect(prefsFor(views, scopeOf(":favorites", []))).toEqual({ sort: "size", order: "desc", favoritesOnly: false, view: "list" });
+    const views = empty({ extras: { ":favorites": { sort: "size", order: "desc", favoritesOnly: false, groupSeries: true, view: "list" } } });
+    expect(prefsFor(views, scopeOf(":favorites", []))).toEqual({ sort: "size", order: "desc", favoritesOnly: false, groupSeries: true, view: "list" });
   });
 });
 
 describe("withLibrary", () => {
   it("does not clone a sibling library's prefs", () => {
-    const views = empty({ libraries: { lib_bbbbbbbb: { sort: "added", order: "desc", favoritesOnly: true, view: "list" } } });
-    const next = withLibrary(views, "lib_aaaaaaaa", { sort: "size", order: "desc", favoritesOnly: false, view: "grid" });
+    const views = empty({ libraries: { lib_bbbbbbbb: { sort: "added", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" } } });
+    const next = withLibrary(views, "lib_aaaaaaaa", { sort: "size", order: "desc", favoritesOnly: false, groupSeries: true, view: "grid" });
     expect(next.libraries["lib_bbbbbbbb"]).toBe(views.libraries["lib_bbbbbbbb"]);
-    expect(next.libraries["lib_aaaaaaaa"]).toEqual({ sort: "size", order: "desc", favoritesOnly: false, view: "grid" });
+    expect(next.libraries["lib_aaaaaaaa"]).toEqual({ sort: "size", order: "desc", favoritesOnly: false, groupSeries: true, view: "grid" });
   });
 });
 

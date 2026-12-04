@@ -66,6 +66,17 @@ describe("request", () => {
     expect(optionsOf(2).method).toBe("POST");
   });
 
+  it("sends film series grouping and an open series only when asked", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ path: "", items: [], total: 0, pending: false })));
+    await api.browse({ path: "Films", groupSeries: false });
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("groupSeries");
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("series=");
+    await api.browse({ path: "Films", groupSeries: true, series: 42 });
+    const url = new URL(String(fetchMock.mock.calls[1][0]), "http://localhost");
+    expect(url.searchParams.get("groupSeries")).toBe("1");
+    expect(url.searchParams.get("series")).toBe("42");
+  });
+
   it("carries a resolved catalogue name as the remote streams name filter", async () => {
     fetchMock.mockResolvedValue(json({ streams: [] }));
     await api.remoteLibraryStreams("lib/1", "series", "tt5:1:2", undefined, "Show & Order");
@@ -463,11 +474,11 @@ describe("settings", () => {
 describe("views", () => {
   it("patches the stored browsing chrome without putting it on the query string", async () => {
     fetchMock.mockResolvedValue(json({ libraries: {}, extras: {}, downloads: {} }));
-    await api.updateViews({ libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } } });
+    await api.updateViews({ libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: true, view: "list" } } });
     expect(fetchMock.mock.calls[0][0]).toBe("/api/views");
     expect(optionsOf().method).toBe("PATCH");
     expect(JSON.parse(String(optionsOf().body))).toEqual({
-      libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } },
+      libraries: { lib_0000000a: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: true, view: "list" } },
     });
   });
 });

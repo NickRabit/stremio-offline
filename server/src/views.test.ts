@@ -10,9 +10,9 @@ const REMOTE_LIBRARY = `rlib_${"a".repeat(32)}`;
 
 test("a remote library keeps its own view preferences under the rlib_ handle", () => {
   const parsed = parseViews({ libraries: { [REMOTE_LIBRARY]: { sort: "added", order: "desc", view: "list" } } });
-  assert.deepEqual(parsed.libraries[REMOTE_LIBRARY], { sort: "added", order: "desc", favoritesOnly: false, view: "list" });
+  assert.deepEqual(parsed.libraries[REMOTE_LIBRARY], { sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "list" });
   const merged = applyPatch(parsed, { libraries: { [REMOTE_LIBRARY]: { sort: "size", order: "asc", favoritesOnly: true, view: "list" } } });
-  assert.deepEqual(merged.libraries[REMOTE_LIBRARY], { sort: "size", order: "asc", favoritesOnly: true, view: "list" });
+  assert.deepEqual(merged.libraries[REMOTE_LIBRARY], { sort: "size", order: "asc", favoritesOnly: true, groupSeries: false, view: "list" });
   assert.deepEqual(parseViews(merged).libraries[REMOTE_LIBRARY], merged.libraries[REMOTE_LIBRARY], "the remote prefs survive a round trip");
   assert.deepEqual(applyPatch(emptyViews(), { libraries: { "not-an-id": { sort: "name" } } }).libraries, {}, "a random key is still dropped");
 });
@@ -25,25 +25,34 @@ test("parseViews reads nothing, or junk, as the empty object", () => {
 
 test("parseViews keeps what it knows and falls back field by field", () => {
   const stored = parseViews({
-    libraries: { [LIBRARY]: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } },
+    libraries: { [LIBRARY]: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" } },
     extras: { ":resume": { sort: "nope" } },
     downloads: { sort: "titleSort", pageSize: 50, status: "gone" },
   });
-  assert.deepEqual(stored.libraries[LIBRARY], { sort: "size", order: "desc", favoritesOnly: true, view: "list" });
-  assert.deepEqual(stored.extras[":resume"], { sort: "added", order: "desc", favoritesOnly: false, view: "grid" });
+  assert.deepEqual(stored.libraries[LIBRARY], { sort: "size", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" });
+  assert.deepEqual(stored.extras[":resume"], { sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" });
   assert.deepEqual(stored.downloads, { ...defaultDownloadsView(), sort: "titleSort", pageSize: 50 });
 });
 
 test("the defaults differ per scope", () => {
-  assert.deepEqual(defaultLibraryView(), { sort: "name", order: "asc", favoritesOnly: false, view: "grid" });
-  assert.deepEqual(defaultResumeView(), { sort: "added", order: "desc", favoritesOnly: false, view: "grid" });
+  assert.deepEqual(defaultLibraryView(), { sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
+  assert.deepEqual(defaultResumeView(), { sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" });
   assert.deepEqual(defaultDownloadsView(), { sort: "order", direction: "asc", status: "", dateField: "createdAt", pageSize: 20 });
   assert.deepEqual(defaultCatalogView(), { recentCount: 3, recent: [], hiddenAddons: [], last: null });
   assert.deepEqual(emptyViews(), { libraries: {}, extras: {}, downloads: defaultDownloadsView(), catalog: defaultCatalogView() });
 });
 
+test("groupSeries round-trips and older writes without it are accepted", () => {
+  const parsed = parseViews({ libraries: { [LIBRARY]: { sort: "name", groupSeries: true } } });
+  assert.equal(parsed.libraries[LIBRARY]?.groupSeries, true);
+  assert.equal(parseViews(parsed).libraries[LIBRARY]?.groupSeries, true);
+
+  const written = applyPatch(parsed, { libraries: { [LIBRARY]: { sort: "added" } } });
+  assert.equal(written.libraries[LIBRARY]?.groupSeries, false);
+});
+
 const alice = (): UserViews => ({
-  libraries: { [LIBRARY]: { sort: "size", order: "desc", favoritesOnly: true, view: "list" } },
+  libraries: { [LIBRARY]: { sort: "size", order: "desc", favoritesOnly: true, groupSeries: false, view: "list" } },
   extras: {},
   downloads: defaultDownloadsView(),
   catalog: defaultCatalogView(),
@@ -53,9 +62,9 @@ const ref = (id: string, addonKey = "cine", type = "movie") => ({ addonKey, type
 
 test("applyPatch merges one library and leaves another alone", () => {
   const other = "lib_0000000b";
-  const before: UserViews = { ...alice(), libraries: { ...alice().libraries, [other]: { sort: "added", order: "desc", favoritesOnly: false, view: "grid" } } };
+  const before: UserViews = { ...alice(), libraries: { ...alice().libraries, [other]: { sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" } } };
   const next = applyPatch(before, { libraries: { [LIBRARY]: { sort: "name" } } });
-  assert.deepEqual(next.libraries[LIBRARY], { sort: "name", order: "asc", favoritesOnly: false, view: "grid" });
+  assert.deepEqual(next.libraries[LIBRARY], { sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
   assert.deepEqual(next.libraries[other], before.libraries[other]);
   assert.deepEqual(next.downloads, before.downloads);
 });
@@ -94,7 +103,7 @@ test("applyPatch ignores unknown top-level keys", () => {
 
 test("applyPatch folds an extra onto its own default", () => {
   const next = applyPatch(emptyViews(), { extras: { ":resume": { view: "list" } } });
-  assert.deepEqual(next.extras[":resume"], { sort: "added", order: "desc", favoritesOnly: false, view: "list" });
+  assert.deepEqual(next.extras[":resume"], { sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "list" });
   assert.deepEqual(next.extras[":favorites"], undefined);
 });
 

@@ -15,6 +15,7 @@ export interface LibraryViewPrefs {
   sort: LibrarySort;
   order: LibraryOrder;
   favoritesOnly: boolean;
+  groupSeries: boolean;
   view: LibraryLayout;
 }
 
@@ -45,9 +46,9 @@ export type UserViews = {
 };
 
 export const defaultLibraryView = (): LibraryViewPrefs =>
-  ({ sort: "name", order: "asc", favoritesOnly: false, view: "grid" });
+  ({ sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
 export const defaultResumeView = (): LibraryViewPrefs =>
-  ({ sort: "added", order: "desc", favoritesOnly: false, view: "grid" });
+  ({ sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" });
 export const defaultDownloadsView = (): DownloadsViewPrefs =>
   ({ sort: "order", direction: "asc", status: "", dateField: "createdAt", pageSize: 20 });
 export const defaultCatalogView = (): CatalogViewPrefs =>
@@ -93,6 +94,7 @@ const parseLibraryView = (value: unknown, fallback: LibraryViewPrefs): LibraryVi
     sort: pick(LIBRARY_SORTS, source.sort) ?? fallback.sort,
     order: pick(ORDERS, source.order) ?? fallback.order,
     favoritesOnly: typeof source.favoritesOnly === "boolean" ? source.favoritesOnly : fallback.favoritesOnly,
+    groupSeries: typeof source.groupSeries === "boolean" ? source.groupSeries : fallback.groupSeries,
     view: pick(LAYOUTS, source.view) ?? fallback.view,
   };
 };
@@ -265,6 +267,7 @@ const patchLibraryView = (value: unknown, fallback: LibraryViewPrefs): LibraryVi
     sort: requiredEnum(LIBRARY_SORTS, source.sort, fallback.sort),
     order: requiredEnum(ORDERS, source.order, fallback.order),
     favoritesOnly: requiredBoolean(source.favoritesOnly, fallback.favoritesOnly),
+    groupSeries: typeof source.groupSeries === "boolean" ? source.groupSeries : fallback.groupSeries,
     view: requiredEnum(LAYOUTS, source.view, fallback.view),
   };
 };

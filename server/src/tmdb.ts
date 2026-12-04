@@ -389,10 +389,14 @@ export async function tmdbPerson(
 export type TmdbMovieCollectionResult =
   | { status: "found"; collectionId: number }
   | { status: "none" }
-  | { status: "failed" };
+  | { status: "failed"; retryAfterMs?: number };
 
 interface TmdbMovieCollectionResponse {
   belongs_to_collection?: { id?: number } | null;
+}
+
+interface TmdbCollectionNameResponse {
+  name?: string;
 }
 
 /** The collection membership of one movie, without the appended detail sections. */
@@ -424,6 +428,9 @@ export async function tmdbMovieCollection(
   const { response } = reply;
   throwIfCancelled(signal);
   if (response.status === 404) return { status: "none" };
+  if (response.status === 429) {
+    return { status: "failed", retryAfterMs: tmdbRetryAfterMs(response) || 60_000 };
+  }
   if (!response.ok) {
     log("WARN", "TMDB movie collection lookup failed", {
       operation: "movie_collection",
@@ -452,6 +459,62 @@ export async function tmdbMovieCollection(
   return typeof collectionId === "number" && Number.isInteger(collectionId) && collectionId > 0
     ? { status: "found", collectionId }
     : { status: "none" };
+}
+
+/** A collection's localized name without loading its parts or external ids. */
+export async function tmdbCollectionName(
+  collectionId: number,
+  config: TmdbConfig,
+  fetchImpl?: FetchLike,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  if (!Number.isInteger(collectionId) || collectionId <= 0 || !config.apiKey) return undefined;
+  throwIfCancelled(signal);
+  let reply: TmdbReply<TmdbCollectionNameResponse>;
+  try {
+    reply = await tmdbReply<TmdbCollectionNameResponse>(
+      `/collection/${collectionId}`,
+      { api_key: config.apiKey, language: config.language },
+      fetchImpl,
+      signal,
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB collection name lookup failed", {
+      operation: "collection_name",
+      id: collectionId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return undefined;
+  }
+  const { response } = reply;
+  throwIfCancelled(signal);
+  if (response.status === 404) return undefined;
+  if (!response.ok) {
+    log("WARN", "TMDB collection name lookup failed", {
+      operation: "collection_name",
+      id: collectionId,
+      status: response.status,
+      retryAfterMs: tmdbRetryAfterMs(response),
+    });
+    return undefined;
+  }
+  let body: TmdbCollectionNameResponse;
+  try {
+    if (reply.parseError) throw reply.parseError;
+    body = reply.body ?? await readTmdbJson<TmdbCollectionNameResponse>(response, signal);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("TMDB collection response is not an object.");
+    throwIfCancelled(signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB answered with malformed collection JSON", {
+      operation: "collection_name",
+      id: collectionId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return undefined;
+  }
+  return typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
 }
 
 export interface TmdbCollection {

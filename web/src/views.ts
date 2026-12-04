@@ -12,7 +12,7 @@ export type ViewScope =
 const LIBRARY_ID = /^lib_[0-9a-f]{8}$/;
 
 export const defaultLibraryView = (): LibraryViewPrefs =>
-  ({ sort: "name", order: "asc", favoritesOnly: false, view: "grid" });
+  ({ sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
 export const defaultDownloadsView = (): DownloadsViewPrefs =>
   ({ sort: "order", direction: "asc", status: "", dateField: "createdAt", pageSize: 20 });
 export const defaultCatalogView = (): CatalogViewPrefs =>

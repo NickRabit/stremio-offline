@@ -6,6 +6,7 @@ import { AirPlayAccess } from "./airplay-access.js";
 import path from "node:path";
 import { constants } from "node:fs";
 import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { addonAllowed, allowedAddons, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
@@ -45,8 +46,11 @@ import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, t
 import type { ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieReleases, tmdbSeasonAirDates, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
+import { FilmSeriesBackfill } from "./film-series-backfill.js";
+import { FilmSeriesMembers } from "./film-series-members.js";
+import { FilmSeriesNames } from "./film-series-names.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
@@ -236,12 +240,14 @@ const signInPolicy = new SignInPolicy({
   now: Date.now,
   trusted: () => installedClientAddressConfig().trusted,
 });
+const filmSeriesMembers = new FilmSeriesMembers();
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
   if (database) {
     store.attachDatabase(database);
     tmdbIds.attachDatabase(database);
+    filmSeriesMembers.attachDatabase(database);
     followStore.attachDatabase(database);
     metaStore.attachDatabase(database);
     artworks.attachDatabase(database);
@@ -328,6 +334,8 @@ reportProgress();
 await metaStore.load();
 reportProgress();
 await tmdbIds.load(path.join(DATA_DIR, "tmdb-ids.json"));
+reportProgress();
+await filmSeriesMembers.load();
 reportProgress();
 await attachTitleExtrasDisk(path.join(DATA_DIR, "title-extras"));
 reportProgress();
@@ -1798,6 +1806,7 @@ registerFilmSeriesRoutes(app, {
       mediaServers.matchingItems(authority, libraryId, type, catalogId, signal),
   },
   imageProxy: images,
+  members: filmSeriesMembers,
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */
@@ -2253,6 +2262,30 @@ async function locateFileArtwork(key: string, shape: ArtShape = "poster", read: 
 const playbackIdleSeconds = Number(process.env.PLAYBACK_IDLE_SECONDS);
 const PLAYBACK_IDLE_SECONDS = Number.isFinite(playbackIdleSeconds) && playbackIdleSeconds > 0 ? playbackIdleSeconds : 300;
 const playbackBusy = () => playback.diagnostics().sessions.some((session) => session.idleSeconds < PLAYBACK_IDLE_SECONDS);
+const filmSeriesBackfill = new FilmSeriesBackfill({
+  members: filmSeriesMembers,
+  // Jellyfin and Emby films are out of scope until their provider-id inventory is enumerated.
+  candidates: () => [...ownedTitleKeys(
+    Object.values(metaStore.qualifiedMeta()),
+    (kind, imdb) => tmdbIds.tmdbOf(kind, imdb),
+  )].flatMap((key) => {
+    const match = /^movie:(\d+)$/.exec(key);
+    return match ? [Number(match[1])] : [];
+  }),
+  apiKey: () => store.settings().tmdbApiKey,
+  // Playback wins, and a library scan already asks TMDB: the two must not compete for its limit.
+  busy: () => playbackBusy() || ["running", "paused"].includes(libraryScan.snapshot().status),
+  lookup: (tmdbId, apiKey, signal) => tmdbMovieCollection(tmdbId, { apiKey, language: "en" }, undefined, signal),
+  now: Date.now,
+  sleep: (ms, signal) => delay(ms, undefined, { signal }).then(() => undefined),
+});
+const filmSeriesNames = new FilmSeriesNames({
+  lookup: async (seriesId, language, signal) => {
+    const config = tmdbConfigOf(language);
+    return config ? tmdbCollectionName(seriesId, config, undefined, signal) : undefined;
+  },
+  now: Date.now,
+});
 const metaBackfill = new ArtworkQueue();
 // A title the catalogue answers without a description would otherwise be asked
 // about on every single browse, so a finished attempt holds for a while.
@@ -2896,7 +2929,7 @@ const renameEntry = createRenameEntry({
   invalidateLibrary,
 });
 
-registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, transferLibraryItem, wirePath, withFavorites });
+registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
 /** The one search and resolution service behind both the scan and the manual identity
  *  search, so the row somebody picks by hand is the row the scanner would have picked. */
 const libraryCandidates = createLibraryCandidates({
@@ -3528,6 +3561,7 @@ await notificationSender.recover();
 try {
   const bound = await startServer({ app, ...listenTarget });
   markServerReady();
+  filmSeriesBackfill.start();
   localSearchIndex?.start();
   // Scheduled without a wait: the first pass fills the caches after the server is already up.
   maintenance.start();
@@ -3585,7 +3619,7 @@ const shutdown = createShutdown({
   maintenance,
   followService,
   killRunningMedia,
-  flushes: [() => notificationSender.stop(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
+  flushes: [() => filmSeriesBackfill.stop(), () => notificationSender.stop(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,
   closeStorage: async () => {
