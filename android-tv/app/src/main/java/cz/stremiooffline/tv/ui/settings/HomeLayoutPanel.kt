@@ -94,7 +94,8 @@ internal fun typeTag(type: String): String = when (type) {
  *  (film/seriál)", told apart the way the catalogue picker tells its twin lists apart. */
 @Composable
 internal fun homeRowLabel(row: HomeLayoutRow): String =
-  if (row.kind == "list") {
+  if (row.kind == "list" || row.kind == "filter") {
+    // A list and a filtered row are named by the account itself; the TV only moves and hides them.
     row.label
   } else if (row.kind == "builtin") {
     // An unknown built-in key still beats showing "home." at the viewer.

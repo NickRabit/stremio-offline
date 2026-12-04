@@ -291,6 +291,20 @@ class HomeLayoutPanelTest {
   }
 
   @Test
+  fun `a filtered row shows its own name and moves like any row`() {
+    val api = fake()
+    api.homeLayoutValue = HomeLayoutResponseDto(
+      rows = listOf(entry("resume", "builtin", "home.continue"), entry("filter:abc12345", "filter", "Unwatched comedies")),
+      layout = HomeLayoutDto(order = listOf("resume", "filter:abc12345")),
+    )
+    mount(api)
+    openPanel()
+
+    compose.onNodeWithText("Unwatched comedies").assertExists()
+    compose.onNodeWithText("filter:abc12345").assertDoesNotExist()
+  }
+
+  @Test
   fun `a because row uses the built-in label`() {
     val api = fake()
     api.homeLayoutValue = HomeLayoutResponseDto(

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, LayoutList, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, LayoutList, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "./api";
+import { HomeFilterDialog } from "./HomeFilterDialog";
 import { SettingsSectionHead } from "./settings-ui";
 import { t, useI18n, type Key } from "./i18n";
 import { homeFeedTitle } from "./home-state";
-import type { HomeLayout, HomeLayoutEntry, HomeLayoutResponse } from "../../server/src/home";
-import { homeFeedSelectionKey, parseHomeCatalogRowId } from "../../server/src/home";
+import type { HomeFilterRow, HomeLayout, HomeLayoutEntry, HomeLayoutResponse } from "../../server/src/home";
+import { HOME_FILTER_LIMIT, homeFeedSelectionKey, parseHomeCatalogRowId } from "../../server/src/home";
 
 /** A row's own feed key, so "Remove" can name it in `feeds`. */
 const feedKeyOf = (id: string): string | undefined => {
@@ -13,11 +14,22 @@ const feedKeyOf = (id: string): string | undefined => {
   return parsed ? homeFeedSelectionKey(parsed.addonKey, parsed.type, parsed.id) : undefined;
 };
 
-const labelOf = (row: HomeLayoutEntry): string =>
-  row.kind === "builtin" ? t(row.label as Key) : row.kind === "list" ? row.label : homeFeedTitle(row.id, row.label);
+const labelTextOf = (row: HomeLayoutEntry): string =>
+  row.kind === "builtin" ? t(row.label as Key) : row.kind === "feed" ? homeFeedTitle(row.id, row.label) : row.label;
+
+const labelOf = (row: HomeLayoutEntry) => row.kind === "filter"
+  ? <>{row.label}<span className="home-layout-badge">{t("settings.homeFilterKind")}</span></>
+  : labelTextOf(row);
 
 /** How long a change waits before it is written, so flipping two switches is one save. */
 export const HOME_LAYOUT_SAVE_MS = 300;
+
+type HomeLayoutDraft = Omit<HomeLayout, "filters"> & {
+  filters?: Array<HomeFilterRow | Omit<HomeFilterRow, "id">>;
+};
+
+const isSavedFilter = (filter: HomeFilterRow | Omit<HomeFilterRow, "id">): filter is HomeFilterRow =>
+  typeof (filter as { id?: unknown }).id === "string";
 
 /** The account's own Home arrangement: every row it may have, the ones it shows, the order
  *  they sit in, and the catalogue feeds it added for itself. Personal, so an ordinary account
@@ -26,9 +38,10 @@ export const HOME_LAYOUT_SAVE_MS = 300;
 export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: boolean; onError: (error: unknown) => void }) {
   useI18n();
   const [view, setView] = useState<HomeLayoutResponse | null>(null);
-  const [draft, setDraft] = useState<HomeLayout | null>(null);
+  const [draft, setDraft] = useState<HomeLayoutDraft | null>(null);
+  const [dialog, setDialog] = useState<{ filter?: HomeFilterRow } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pending = useRef<HomeLayout | null>(null);
+  const pending = useRef<HomeLayoutDraft | null>(null);
   const sequence = useRef(0);
   const report = useRef(onError);
   report.current = onError;
@@ -49,12 +62,12 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     const next = pending.current;
     pending.current = null;
     // A change made just before leaving Settings is sent rather than dropped with the timer.
-    if (next) void api.updateSettings({ homeLayout: next }).catch(() => undefined);
+    if (next) void api.updateSettings({ homeLayout: next as HomeLayout }).catch(() => undefined);
   }, []);
 
   /** Shows the change at once and writes it shortly after; the answer is read back so the
    *  arrangement, hidden rows and feeds stay the server's canonical answer. */
-  const save = (next: HomeLayout) => {
+  const save = (next: HomeLayoutDraft) => {
     setDraft(next);
     pending.current = next;
     if (timer.current) clearTimeout(timer.current);
@@ -62,7 +75,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     timer.current = setTimeout(() => {
       timer.current = undefined;
       pending.current = null;
-      api.updateSettings({ homeLayout: next })
+      api.updateSettings({ homeLayout: next as HomeLayout })
         .then(() => { if (token === sequence.current) return load(token); }, (error) => report.current(error))
         .catch(() => undefined);
     }, HOME_LAYOUT_SAVE_MS);
@@ -101,10 +114,31 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   };
   const toggle = (id: string) => save({ ...draft, hidden: shownOf(id) ? [...draft.hidden, id] : draft.hidden.filter((held) => held !== id) });
   const add = (id: string) => { const key = feedKeyOf(id); if (key) save({ ...draft, feeds: [...draft.feeds, key] }); };
-  const remove = (id: string) => {
+  const removeFeed = (id: string) => {
     const key = feedKeyOf(id);
     save({ ...draft, feeds: draft.feeds.filter((held) => held !== key), order: draft.order.filter((held) => held !== id), hidden: draft.hidden.filter((held) => held !== id) });
   };
+  const saveFilter = (filter: HomeFilterRow | Omit<HomeFilterRow, "id">) => {
+    const filters = draft.filters ?? [];
+    save({
+      ...draft,
+      filters: isSavedFilter(filter)
+        ? filters.map((held) => isSavedFilter(held) && held.id === filter.id ? filter : held)
+        : [...filters, filter],
+    });
+  };
+  const removeFilter = (filter: HomeFilterRow) => {
+    const id = `filter:${filter.id}`;
+    save({
+      ...draft,
+      filters: (draft.filters ?? []).filter((held) => !isSavedFilter(held) || held.id !== filter.id),
+      order: draft.order.filter((held) => held !== id),
+      hidden: draft.hidden.filter((held) => held !== id),
+    });
+  };
+  const filterCount = draft.filters?.length ?? 0;
+  const filterLimitReached = filterCount >= HOME_FILTER_LIMIT;
+  const savedFilters = (draft.filters ?? []).filter(isSavedFilter);
 
   return <section className="panel settings-section home-layout-section">
     <SettingsSectionHead icon={<LayoutList/>} title={t("settings.homeTitle")} text={t("settings.homeText")}/>
@@ -116,16 +150,22 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
           <span className="home-layout-label">{labelOf(row)}</span>
           <span className="home-layout-controls">
           {movable && <button type="button" className="icon" disabled={disabled || index === 0}
-            aria-label={t("settings.homeMoveUp", { row: labelOf(row) })} title={t("settings.homeMoveUp", { row: labelOf(row) })}
+            aria-label={t("settings.homeMoveUp", { row: labelTextOf(row) })} title={t("settings.homeMoveUp", { row: labelTextOf(row) })}
             onClick={() => move(row.id, -1)}><ChevronUp/></button>}
           {movable && <button type="button" className="icon" disabled={disabled || index === arranged.length - 1}
-            aria-label={t("settings.homeMoveDown", { row: labelOf(row) })} title={t("settings.homeMoveDown", { row: labelOf(row) })}
+            aria-label={t("settings.homeMoveDown", { row: labelTextOf(row) })} title={t("settings.homeMoveDown", { row: labelTextOf(row) })}
             onClick={() => move(row.id, 1)}><ChevronDown/></button>}
+          {row.kind === "filter" && <button type="button" className="icon" disabled={disabled}
+            aria-label={t("settings.homeFilterEdit")} title={t("settings.homeFilterEdit")}
+            onClick={() => setDialog({ filter: savedFilters.find((held) => `filter:${held.id}` === row.id) })}><Pencil/></button>}
           <label className="switch"><input type="checkbox" role="switch" checked={shownOf(row.id)} disabled={disabled}
-            aria-label={t("settings.homeShowRow", { row: labelOf(row) })} onChange={() => toggle(row.id)}/><span/></label>
+            aria-label={t("settings.homeShowRow", { row: labelTextOf(row) })} onChange={() => toggle(row.id)}/><span/></label>
+          {row.kind === "filter" && <button type="button" className="danger icon" disabled={disabled}
+            aria-label={t("settings.homeFilterDelete")} title={t("settings.homeFilterDelete")}
+            onClick={() => { const filter = savedFilters.find((held) => `filter:${held.id}` === row.id); if (filter) removeFilter(filter); }}><Trash2/></button>}
           {row.kind === "feed" && personal.has(feedKeyOf(row.id) ?? "") && <button type="button" className="danger icon"
-            disabled={disabled} aria-label={t("settings.homeRemove", { row: labelOf(row) })} title={t("settings.homeRemove", { row: labelOf(row) })}
-            onClick={() => remove(row.id)}><Trash2/></button>}
+            disabled={disabled} aria-label={t("settings.homeRemove", { row: labelTextOf(row) })} title={t("settings.homeRemove", { row: labelTextOf(row) })}
+            onClick={() => removeFeed(row.id)}><Trash2/></button>}
           </span>
         </li>;
       })}
@@ -134,11 +174,17 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       <strong>{t("settings.homeAddCatalog")}</strong>
       <small>{t("settings.homeAddCatalogHint")}</small>
       <ul>{offered.map((row) => <li key={row.id}><span>{labelOf(row)}</span>
-        <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
+        <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelTextOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
       </li>)}</ul>
     </div>}
+    <div className="home-layout-filter-add">
+      <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
+      {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
+    </div>
     <div className="setting-actions">
       <button type="button" disabled={disabled} onClick={reset}><RotateCcw/> {t("settings.homeReset")}</button>
     </div>
+    {dialog && view.filterOptions && <HomeFilterDialog filter={dialog.filter} options={view.filterOptions}
+      onClose={() => setDialog(null)} onSave={saveFilter}/>}
   </section>;
 }

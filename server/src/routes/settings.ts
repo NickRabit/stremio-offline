@@ -11,7 +11,7 @@ import { MEDIA_SERVER_CONFIGURATION_MAX_BYTES } from "../media-server-store.js";
 import type { MediaServerAuthority, MediaServerManager } from "../media-server-manager.js";
 import { ResourceError } from "../media-resources.js";
 import { homeCatalogOfferings } from "../home-catalogs.js";
-import { HOME_LAYOUT_FEED_LIMIT, HOME_LAYOUT_ROW_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeRowOrder, parseHomeLayout } from "../home.js";
+import { HOME_FILTER_LIMIT, HOME_LAYOUT_FEED_LIMIT, HOME_LAYOUT_ROW_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeRowOrder, parseHomeLayout } from "../home.js";
 import { LANGUAGE_NAMES, isUiLanguage, normalizeLanguage } from "../language.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { currentLevel, log, parseLevel, setLevel } from "../logger.js";
@@ -505,6 +505,13 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       && (!postedLayout || postedLayout.order.length > HOME_LAYOUT_ROW_LIMIT || postedLayout.hidden.length > HOME_LAYOUT_ROW_LIMIT || postedLayout.feeds.length > HOME_LAYOUT_FEED_LIMIT)) {
       throw new AppError("A Home layout must list an order, the hidden rows and the feeds.", "err.homeLayoutShape", 400);
     }
+    const postedFilters = (req.body.homeLayout as Record<string, unknown> | null | undefined)?.filters;
+    if (req.body.homeLayout !== undefined && req.body.homeLayout !== null && postedFilters !== undefined
+      && (!Array.isArray(postedFilters)
+        || postedFilters.length > HOME_FILTER_LIMIT
+        || (postedLayout?.filters?.length ?? 0) !== postedFilters.length)) {
+      throw new AppError("A filtered row is not valid.", "err.homeFilterInvalid", 400);
+    }
     const subtitleStyle: unknown = req.body.subtitleStyle;
     const subtitleStyleHdr: unknown = req.body.subtitleStyleHdr;
     if ((subtitleStyle !== undefined && subtitleStyle !== null && !isSubtitleStyle(subtitleStyle))
@@ -628,7 +635,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         if (req.body.homeLayout === null) {
           delete prefs.homeLayout;
         } else {
-          const parsed = parseHomeLayout(req.body.homeLayout)!;
+          const parsed = postedLayout!;
+          const existingFilters = parseHomeLayout(prefs.homeLayout)?.filters;
+          const filters = parsed.filters !== undefined ? parsed.filters : existingFilters;
           const usable = actor ? allowedAddons(state.addons, { id: actor.id, role: actor.role }) : [];
           const offerings = homeCatalogOfferings(usable);
           const valid = new Set(offerings.map((target) => homeFeedSelectionKey(target.addon.key, target.definition.type, target.definition.id)));
@@ -637,12 +646,14 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
           const arrangeable = new Set<string>([
             ...homeRowOrder(actor?.role === "admin", []).map((entry) => entry.id),
             ...offerings.map((target) => homeCatalogRowId(target.addon.key, target.definition.type, target.definition.id)),
+            ...(filters ?? []).map((filter) => homeFilterRowId(filter.id)),
           ]);
           const ids = (values: string[]) => [...new Set(values)].filter((id) => arrangeable.has(id)).slice(0, HOME_LAYOUT_ROW_LIMIT);
           prefs.homeLayout = {
             order: ids(parsed.order),
             hidden: ids(parsed.hidden),
             feeds: [...new Set(parsed.feeds.filter((key) => valid.has(key)))].slice(0, HOME_LAYOUT_FEED_LIMIT),
+            ...(filters !== undefined ? { filters } : {}),
           };
         }
       }

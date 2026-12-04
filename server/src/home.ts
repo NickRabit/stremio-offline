@@ -2,6 +2,8 @@
  *  a request, the store or an addon: the route gathers already-permission-filtered inputs
  *  and this module merges, orders and bounds them. */
 
+import { TMDB_GENRE_KEYS } from "./tmdb-genres.js";
+
 export const HOME_ROW_LIMIT = 20;
 export const HOME_CANDIDATES = 30;
 export const HOME_MARKER_LIMIT = 20;
@@ -16,14 +18,15 @@ export const HOME_RESUME_FILE_LIMIT = 2000;
 /** How many row ids and extra feeds one personal layout may name. A body over either is refused. */
 export const HOME_LAYOUT_ROW_LIMIT = 200;
 export const HOME_LAYOUT_FEED_LIMIT = 50;
+export const HOME_FILTER_LIMIT = 10;
 
 export type BuiltinHomeRowId = "resume" | "completed" | "favorites" | "recent" | "episodes" | "tonight" | "because" | "confirm";
-export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string}` | `list:${string}`;
+export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string}` | `list:${string}` | `filter:${string}`;
 
 /** Every shelf the page draws, in the page's order. `confirm` is a count in the heading, not a shelf. */
 export const HOME_ROWS = ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent", "confirm"] as const satisfies readonly BuiltinHomeRowId[];
 
-export interface HomeOrderEntry { id: HomeRowId; title?: string }
+export interface HomeOrderEntry { id: HomeRowId; title?: string; shuffle?: true }
 
 /** The rows one account's Home shows, in display order: addon carousels sit before `episodes`,
  *  `confirm` only for an administrator. */
@@ -42,6 +45,7 @@ export const homeCatalogSelectionKey = (type: string, id: string) => `${encodeUR
 export const homeCatalogRowId = (addonKey: string, type: string, id: string): HomeRowId =>
   `catalog:${encodeURIComponent(addonKey)}:${encodeURIComponent(type)}:${encodeURIComponent(id)}`;
 export const homeListRowId = (listId: string): HomeRowId => `list:${listId}`;
+export const homeFilterRowId = (id: string): HomeRowId => `filter:${id}`;
 
 /** The catalogue feed key a personal `homeLayout.feeds` entry stores: the addon and the
  *  catalogue it names, each part encoded the way `homeCatalogSelectionKey` encodes its own. */
@@ -60,12 +64,77 @@ export const HOME_BUILTIN_LABELS: Record<BuiltinHomeRowId, string> = {
   confirm: "home.toConfirm",
 };
 
-/** One account's arrangement of its Home: the row order it placed, the rows it hid and the
- *  extra feeds it added for itself. */
-export interface HomeLayout { order: string[]; hidden: string[]; feeds: string[] }
+export type HomeFilterWatched = "any" | "unseen" | "seen";
+export type HomeFilterSort = "added" | "year" | "random";
+
+export interface HomeFilterRow {
+  id: string;
+  name: string;
+  type: "movie" | "series";
+  libraries: string[];
+  genres: string[];
+  watched: HomeFilterWatched;
+  maxMinutes?: number;
+  yearFrom?: number;
+  yearTo?: number;
+  sort: HomeFilterSort;
+}
+
+/** One account's arrangement of its Home: the row order it placed, the rows it hid, the
+ *  extra feeds it added for itself and its filtered rows. */
+export interface HomeLayout { order: string[]; hidden: string[]; feeds: string[]; filters?: HomeFilterRow[] }
 
 const stringArray = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === "string") ? value as string[] : undefined;
+
+const FILTER_ID = /^[a-z0-9]{8,24}$/;
+const FILTER_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+const GENRE_KEYS = new Set(Object.values(TMDB_GENRE_KEYS));
+
+const newFilterId = (): string =>
+  Array.from(globalThis.crypto.getRandomValues(new Uint8Array(12)), (byte) => FILTER_ID_ALPHABET[byte % FILTER_ID_ALPHABET.length]).join("");
+
+const filterInteger = (value: unknown, minimum: number, maximum: number): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= minimum && value <= maximum ? value : undefined;
+
+export function parseHomeFilter(value: unknown): HomeFilterRow | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const id = record.id === undefined
+    ? newFilterId()
+    : typeof record.id === "string" && FILTER_ID.test(record.id) ? record.id : undefined;
+  const name = typeof record.name === "string" ? record.name.trim() : "";
+  const type = record.type;
+  const libraries = stringArray(record.libraries);
+  const rawGenres = stringArray(record.genres);
+  const watched = record.watched;
+  const sort = record.sort;
+  if (!id || name.length < 1 || name.length > 80 || (type !== "movie" && type !== "series") || !libraries) return undefined;
+  if (!rawGenres || rawGenres.some((genre) => !GENRE_KEYS.has(genre))) return undefined;
+  if (watched !== "any" && watched !== "unseen" && watched !== "seen") return undefined;
+  if (sort !== "added" && sort !== "year" && sort !== "random") return undefined;
+
+  const maxMinutes = record.maxMinutes === undefined ? undefined : filterInteger(record.maxMinutes, 1, 600);
+  const yearFrom = record.yearFrom === undefined ? undefined : filterInteger(record.yearFrom, 1870, 2100);
+  const yearTo = record.yearTo === undefined ? undefined : filterInteger(record.yearTo, 1870, 2100);
+  if (record.maxMinutes !== undefined && (maxMinutes === undefined || type !== "movie")) return undefined;
+  if (record.yearFrom !== undefined && yearFrom === undefined) return undefined;
+  if (record.yearTo !== undefined && yearTo === undefined) return undefined;
+  if (yearFrom !== undefined && yearTo !== undefined && yearTo < yearFrom) return undefined;
+
+  return {
+    id,
+    name,
+    type,
+    libraries: [...new Set(libraries)],
+    genres: [...new Set(rawGenres)].sort(),
+    watched,
+    ...(maxMinutes !== undefined ? { maxMinutes } : {}),
+    ...(yearFrom !== undefined ? { yearFrom } : {}),
+    ...(yearTo !== undefined ? { yearTo } : {}),
+    sort,
+  };
+}
 
 /** Reads a stored or submitted `homeLayout`. A shape that is not the three string arrays is
  *  refused (`undefined`); a well-formed shape that names rows this request does not offer is
@@ -77,7 +146,18 @@ export function parseHomeLayout(value: unknown): HomeLayout | undefined {
   const hidden = stringArray(record.hidden);
   const feeds = stringArray(record.feeds);
   if (!order || !hidden || !feeds) return undefined;
-  return { order, hidden, feeds };
+  let filters: HomeFilterRow[] | undefined;
+  if (record.filters !== undefined) {
+    filters = [];
+    if (Array.isArray(record.filters)) {
+      for (const raw of record.filters) {
+        if (filters.length >= HOME_FILTER_LIMIT) break;
+        const filter = parseHomeFilter(raw);
+        if (filter) filters.push(filter);
+      }
+    }
+  }
+  return { order, hidden, feeds, ...(filters !== undefined ? { filters } : {}) };
 }
 
 /** The account's arrangement over the rows a request offers: the ids it placed come first in
@@ -226,14 +306,21 @@ export interface HomeResponse { generatedAt: string; order: HomeOrderEntry[]; ro
  *  account could add is told apart from a feed it hid. */
 export interface HomeLayoutEntry {
   id: HomeRowId;
-  kind: "builtin" | "feed" | "list";
+  kind: "builtin" | "feed" | "list" | "filter";
   label: string;
   shown: boolean;
   position: number;
   added: boolean;
 }
 
-export interface HomeLayoutResponse { rows: HomeLayoutEntry[]; layout: HomeLayout }
+export interface HomeLayoutResponse {
+  rows: HomeLayoutEntry[];
+  layout: HomeLayout;
+  filterOptions: {
+    tmdb: boolean;
+    libraries: Array<{ id: string; name: string; type?: string }>;
+  };
+}
 
 /** The catalogue title a Continue watching candidate belongs to. The type is part of the
  *  identity, so a film and a series that share an id never merge. */

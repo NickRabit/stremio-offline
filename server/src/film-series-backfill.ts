@@ -1,14 +1,19 @@
 import type { FilmSeriesMembers } from "./film-series-members.js";
 import { log } from "./logger.js";
-import type { TmdbMovieCollectionResult } from "./tmdb.js";
+import type { TitleFactsStore } from "./title-facts.js";
+import type { TmdbMovieCollectionResult, TmdbSeriesFactsResult } from "./tmdb.js";
 
 export interface FilmSeriesBackfillDeps {
   members: FilmSeriesMembers;
+  facts: TitleFactsStore;
   /** The TMDB ids of every film in every local library, deduplicated. */
   candidates(): number[];
+  /** The TMDB ids of every series in every local library, deduplicated. */
+  seriesCandidates(): number[];
   apiKey(): string | undefined;
   busy(): boolean;
   lookup(tmdbId: number, apiKey: string, signal: AbortSignal): Promise<TmdbMovieCollectionResult>;
+  seriesLookup(tmdbId: number, apiKey: string, signal: AbortSignal): Promise<TmdbSeriesFactsResult>;
   now(): number;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
@@ -61,7 +66,7 @@ export class FilmSeriesBackfill {
         if (!signal.aborted) await this.deps.sleep(this.idleMs, signal);
       } catch (error) {
         if (signal.aborted) return;
-        log("WARN", "Film series backfill failed", {
+        log("WARN", "Home title backfill failed", {
           reason: error instanceof Error ? error.message : String(error),
         });
         try {
@@ -76,43 +81,88 @@ export class FilmSeriesBackfill {
   private async pass(signal: AbortSignal): Promise<void> {
     if (!this.deps.apiKey()) return;
     const now = this.deps.now();
-    const ids = [...new Set(this.deps.candidates())]
-      .filter((tmdbId) => this.deps.members.due(tmdbId, now))
+    const filmIds = [...new Set(this.deps.candidates())]
+      .filter((tmdbId) => this.deps.members.due(tmdbId, now) || this.deps.facts.due("movie", tmdbId, now))
       .sort((left, right) => left - right);
 
-    for (const tmdbId of ids) {
-      let result: TmdbMovieCollectionResult | undefined;
-      while (!result) {
-        // Before every attempt, a retry after a 429 included: playback and a library scan win,
-        // and the key is read again so a removed or replaced key takes effect at once.
-        while (this.deps.busy()) {
-          await this.deps.sleep(this.busyMs, signal);
-          if (signal.aborted) return;
-        }
-        const apiKey = this.deps.apiKey();
-        if (!apiKey) return;
-        try {
-          result = await this.deps.lookup(tmdbId, apiKey, signal);
-        } catch (error) {
-          if (signal.aborted) return;
-          log("WARN", "Film series membership lookup failed", {
-            tmdbId,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-          break;
-        }
+    for (const tmdbId of filmIds) {
+      const result = await this.request(tmdbId, signal, this.deps.lookup, "Film");
+      if (!result) {
+        // Stopped or the key went away: end the pass. A failed lookup still waits its pause,
+        // so a network outage never turns into a burst of requests.
+        if (signal.aborted || !this.deps.apiKey()) return;
+        await this.deps.sleep(this.pauseMs, signal);
         if (signal.aborted) return;
-        if (result.status === "failed" && result.retryAfterMs !== undefined) {
-          await this.deps.sleep(result.retryAfterMs, signal);
-          if (signal.aborted) return;
-          result = undefined;
-        }
+        continue;
       }
-      if (result?.status === "found") await this.deps.members.record(tmdbId, result.collectionId, this.deps.now());
-      if (result?.status === "none") await this.deps.members.record(tmdbId, null, this.deps.now());
+      const checkedAt = this.deps.now();
+      if (result.status === "found") {
+        await this.deps.members.record(tmdbId, result.collectionId, checkedAt);
+        await this.deps.facts.record("movie", tmdbId, result.facts, checkedAt);
+      } else if (result.status === "none") {
+        await this.deps.members.record(tmdbId, null, checkedAt);
+        await this.deps.facts.record("movie", tmdbId, result.facts, checkedAt);
+      }
       if (signal.aborted) return;
       await this.deps.sleep(this.pauseMs, signal);
       if (signal.aborted) return;
     }
+
+    const seriesIds = [...new Set(this.deps.seriesCandidates())]
+      .filter((tmdbId) => this.deps.facts.due("series", tmdbId, now))
+      .sort((left, right) => left - right);
+    for (const tmdbId of seriesIds) {
+      const result = await this.request(tmdbId, signal, this.deps.seriesLookup, "Series facts");
+      if (!result) {
+        if (signal.aborted || !this.deps.apiKey()) return;
+        await this.deps.sleep(this.pauseMs, signal);
+        if (signal.aborted) return;
+        continue;
+      }
+      if (result.status === "found") {
+        await this.deps.facts.record("series", tmdbId, result.facts, this.deps.now());
+      } else if (result.status === "none") {
+        await this.deps.facts.record("series", tmdbId, { genres: [] }, this.deps.now());
+      }
+      if (signal.aborted) return;
+      await this.deps.sleep(this.pauseMs, signal);
+      if (signal.aborted) return;
+    }
+  }
+
+  private async request<T extends { status: string; retryAfterMs?: number }>(
+    tmdbId: number,
+    signal: AbortSignal,
+    lookup: (tmdbId: number, apiKey: string, signal: AbortSignal) => Promise<T>,
+    label: string,
+  ): Promise<T | undefined> {
+    let result: T | undefined;
+    while (!result) {
+      // Before every attempt, a retry after a 429 included: playback and a library scan win,
+      // and the key is read again so a removed or replaced key takes effect at once.
+      while (this.deps.busy()) {
+        await this.deps.sleep(this.busyMs, signal);
+        if (signal.aborted) return undefined;
+      }
+      const apiKey = this.deps.apiKey();
+      if (!apiKey) return undefined;
+      try {
+        result = await lookup(tmdbId, apiKey, signal);
+      } catch (error) {
+        if (signal.aborted) return undefined;
+        log("WARN", `${label} lookup failed`, {
+          tmdbId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return undefined;
+      }
+      if (signal.aborted) return undefined;
+      if (result.status === "failed" && result.retryAfterMs !== undefined) {
+        await this.deps.sleep(result.retryAfterMs, signal);
+        if (signal.aborted) return undefined;
+        result = undefined;
+      }
+    }
+    return result;
   }
 }

@@ -6,6 +6,7 @@ import { readLimitedBody } from "./response-body.js";
 import { tmdbIds, type TmdbKind } from "./tmdb-ids.js";
 import type { FetchLike } from "./debrid.js";
 import type { MetaItem } from "./types.js";
+import { genreKeys, type TitleFacts } from "./title-facts.js";
 
 export interface TmdbConfig {
   apiKey: string;
@@ -387,12 +388,25 @@ export async function tmdbPerson(
 }
 
 export type TmdbMovieCollectionResult =
-  | { status: "found"; collectionId: number }
-  | { status: "none" }
+  | { status: "found"; collectionId: number; facts: TitleFacts }
+  | { status: "none"; facts: TitleFacts }
   | { status: "failed"; retryAfterMs?: number };
 
 interface TmdbMovieCollectionResponse {
   belongs_to_collection?: { id?: number } | null;
+  genres?: Array<{ id?: number }>;
+  runtime?: number | null;
+}
+
+export type TmdbSeriesFactsResult =
+  | { status: "found"; facts: TitleFacts }
+  | { status: "none" }
+  | { status: "failed"; retryAfterMs?: number };
+
+interface TmdbSeriesFactsResponse {
+  genres?: Array<{ id?: number }>;
+  episode_run_time?: number[];
+  last_episode_to_air?: { runtime?: number | null } | null;
 }
 
 interface TmdbCollectionNameResponse {
@@ -427,7 +441,7 @@ export async function tmdbMovieCollection(
   }
   const { response } = reply;
   throwIfCancelled(signal);
-  if (response.status === 404) return { status: "none" };
+  if (response.status === 404) return { status: "none", facts: { genres: [] } };
   if (response.status === 429) {
     return { status: "failed", retryAfterMs: tmdbRetryAfterMs(response) || 60_000 };
   }
@@ -456,9 +470,85 @@ export async function tmdbMovieCollection(
     return { status: "failed" };
   }
   const collectionId = body.belongs_to_collection?.id;
+  const runtime = typeof body.runtime === "number" && Number.isInteger(body.runtime) && body.runtime > 0
+    ? body.runtime
+    : undefined;
+  const facts: TitleFacts = {
+    genres: genreKeys(body.genres?.map((genre) => genre.id)),
+    ...(runtime !== undefined ? { runtime } : {}),
+  };
   return typeof collectionId === "number" && Number.isInteger(collectionId) && collectionId > 0
-    ? { status: "found", collectionId }
-    : { status: "none" };
+    ? { status: "found", collectionId, facts }
+    : { status: "none", facts };
+}
+
+/** A series' genres and typical episode length, without asking for appended detail sections. */
+export async function tmdbSeriesFacts(
+  tmdbId: number,
+  config: TmdbConfig,
+  fetchImpl?: FetchLike,
+  signal?: AbortSignal,
+): Promise<TmdbSeriesFactsResult> {
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) return { status: "failed" };
+  throwIfCancelled(signal);
+  let reply: TmdbReply<TmdbSeriesFactsResponse>;
+  try {
+    reply = await tmdbReply<TmdbSeriesFactsResponse>(
+      `/tv/${tmdbId}`,
+      { api_key: config.apiKey, language: config.language },
+      fetchImpl,
+      signal,
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB series facts lookup failed", {
+      operation: "series_facts",
+      id: tmdbId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const { response } = reply;
+  throwIfCancelled(signal);
+  if (response.status === 404) return { status: "none" };
+  if (response.status === 429) {
+    return { status: "failed", retryAfterMs: tmdbRetryAfterMs(response) || 60_000 };
+  }
+  if (!response.ok) {
+    log("WARN", "TMDB series facts lookup failed", {
+      operation: "series_facts",
+      id: tmdbId,
+      status: response.status,
+      retryAfterMs: tmdbRetryAfterMs(response),
+    });
+    return { status: "failed" };
+  }
+  let body: TmdbSeriesFactsResponse;
+  try {
+    if (reply.parseError) throw reply.parseError;
+    body = reply.body ?? await readTmdbJson<TmdbSeriesFactsResponse>(response, signal);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("TMDB series response is not an object.");
+    throwIfCancelled(signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB answered with malformed series JSON", {
+      operation: "series_facts",
+      id: tmdbId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const episodeRuntime = body.episode_run_time?.find((value) => typeof value === "number" && value > 0);
+  const lastRuntime = body.last_episode_to_air?.runtime;
+  const runtime = episodeRuntime
+    ?? (typeof lastRuntime === "number" && lastRuntime > 0 ? lastRuntime : undefined);
+  return {
+    status: "found",
+    facts: {
+      genres: genreKeys(body.genres?.map((genre) => genre.id)),
+      ...(runtime !== undefined ? { runtime } : {}),
+    },
+  };
 }
 
 interface TmdbRecommendationsResponse {

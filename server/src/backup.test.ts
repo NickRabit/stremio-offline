@@ -40,6 +40,33 @@ test("a backup keeps the settings, the order and the addon's sensitive URL", () 
   assert.deepEqual(parseSettingsBackup(backup).addons, backup.addons);
 });
 
+test("filtered Home rows survive a backup round trip", () => {
+  const filter = {
+    id: "filterrow01",
+    name: "Short comedies",
+    type: "movie" as const,
+    libraries: ["lib_00000001"],
+    genres: ["comedy"],
+    watched: "unseen" as const,
+    maxMinutes: 100,
+    yearFrom: 1990,
+    yearTo: 2024,
+    sort: "random" as const,
+  };
+  const settings = {
+    ...defaultSettings(),
+    homeLayout: {
+      order: ["filter:filterrow01", "resume"],
+      hidden: ["recent"],
+      feeds: [],
+      filters: [filter],
+    },
+  };
+
+  const parsed = parseSettingsBackup(JSON.parse(JSON.stringify(createSettingsBackup(settings, [])))).settings.homeLayout;
+  assert.deepEqual(parsed, settings.homeLayout);
+});
+
 test("a download window survives backup and an invalid one is dropped", () => {
   const settings = { ...defaultSettings(), downloadWindow: { start: "22:00", end: "06:00" } };
   const backup = createSettingsBackup(settings, []);

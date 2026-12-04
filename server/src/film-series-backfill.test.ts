@@ -5,6 +5,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { FilmSeriesBackfill, type FilmSeriesBackfillDeps } from "./film-series-backfill.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
+import { TitleFactsStore, type TitleFacts } from "./title-facts.js";
 import {
   openAppDatabase,
   StorageError,
@@ -13,6 +14,7 @@ import {
 
 const IDLE_MS = 10_000;
 const PAUSE_MS = 100;
+const FACTS: TitleFacts = { genres: ["comedy"], runtime: 95 };
 
 function abortableSleep(signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -90,10 +92,13 @@ function dependencies(
 ): FilmSeriesBackfillDeps {
   return {
     members,
+    facts: new TitleFactsStore(),
     candidates: () => [3, 2, 1, 3],
+    seriesCandidates: () => [],
     apiKey: () => "test-key",
     busy: () => false,
-    lookup: async (tmdbId) => ({ status: "found", collectionId: tmdbId * 10 }),
+    lookup: async (tmdbId) => ({ status: "found", collectionId: tmdbId * 10, facts: FACTS }),
+    seriesLookup: async () => ({ status: "none" }),
     now: () => 1_000,
     sleep,
     ...overrides,
@@ -102,13 +107,16 @@ function dependencies(
 
 test("only due films are asked in id order, and found and none are recorded", async (t) => {
   const members = new FilmSeriesMembers();
+  const facts = new TitleFactsStore();
   await members.record(2, 20, 1_000);
+  await facts.record("movie", 2, FACTS, 1_000);
   const requests: number[] = [];
   const sleeper = onePassSleeper();
   const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    facts,
     lookup: async (tmdbId) => {
       requests.push(tmdbId);
-      return tmdbId === 1 ? { status: "found", collectionId: 314 } : { status: "none" };
+      return tmdbId === 1 ? { status: "found", collectionId: 314, facts: FACTS } : { status: "none", facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
   t.after(() => backfill.stop());
@@ -135,12 +143,16 @@ test("a restart keeps films checked within ninety days out of the next pass", as
   });
 
   const firstMembers = new FilmSeriesMembers();
+  const firstFacts = new TitleFactsStore();
   firstMembers.attachDatabase(database);
+  firstFacts.attachDatabase(database);
   await firstMembers.load();
+  await firstFacts.load();
   const firstSleeper = onePassSleeper();
   const firstBackfill = new FilmSeriesBackfill(dependencies(firstMembers, firstSleeper.sleep, {
+    facts: firstFacts,
     candidates: () => [8],
-    lookup: async () => ({ status: "found", collectionId: 80 }),
+    lookup: async () => ({ status: "found", collectionId: 80, facts: FACTS }),
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
   firstBackfill.start();
   await firstSleeper.idleReached;
@@ -149,16 +161,20 @@ test("a restart keeps films checked within ninety days out of the next pass", as
 
   database = await openAppDatabase({ dataDir });
   const restartedMembers = new FilmSeriesMembers();
+  const restartedFacts = new TitleFactsStore();
   restartedMembers.attachDatabase(database);
+  restartedFacts.attachDatabase(database);
   await restartedMembers.load();
+  await restartedFacts.load();
   const requests: number[] = [];
   const restartedSleeper = onePassSleeper();
   const restartedBackfill = new FilmSeriesBackfill(dependencies(restartedMembers, restartedSleeper.sleep, {
+    facts: restartedFacts,
     candidates: () => [8],
     now: () => 2_000,
     lookup: async (tmdbId) => {
       requests.push(tmdbId);
-      return { status: "found", collectionId: 80 };
+      return { status: "found", collectionId: 80, facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
   t.after(() => restartedBackfill.stop());
@@ -178,7 +194,7 @@ test("a failed request writes nothing and the pass moves to the next film", asyn
     candidates: () => [5, 6],
     lookup: async (tmdbId) => {
       requests.push(tmdbId);
-      return tmdbId === 5 ? { status: "failed" } : { status: "none" };
+      return tmdbId === 5 ? { status: "failed" } : { status: "none", facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
   t.after(() => backfill.stop());
@@ -201,7 +217,7 @@ test("a rate-limited film is retried after the requested wait", async (t) => {
       requests.push(tmdbId);
       return requests.length === 1
         ? { status: "failed", retryAfterMs: 5_000 }
-        : { status: "found", collectionId: 40 };
+        : { status: "found", collectionId: 40, facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
   t.after(() => backfill.stop());
@@ -231,7 +247,7 @@ test("a library scan that starts during a rate-limit wait holds back the retry u
       events.push(`request ${tmdbId}`);
       return events.length === 1
         ? { status: "failed", retryAfterMs: 5_000 }
-        : { status: "found", collectionId: 40 };
+        : { status: "found", collectionId: 40, facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS, busyMs: 30_000 });
   t.after(() => backfill.stop());
@@ -253,7 +269,7 @@ test("a key removed during a pass stops the next request, and a replaced key is 
     lookup: async (tmdbId, apiKey) => {
       requests.push(`${tmdbId} ${apiKey}`);
       key = tmdbId === 1 ? "new-key" : undefined;
-      return { status: "none" };
+      return { status: "none", facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
   t.after(() => backfill.stop());
@@ -278,7 +294,7 @@ test("playback keeps the backfill from sending a request, checking again in long
     },
     lookup: async (tmdbId) => {
       requests.push(tmdbId);
-      return { status: "none" };
+      return { status: "none", facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS, busyMs: 30_000 });
   t.after(() => backfill.stop());
@@ -320,7 +336,7 @@ test("stop during a sleep ends the loop", async () => {
     candidates: () => [9],
     lookup: async (tmdbId) => {
       requests.push(tmdbId);
-      return { status: "none" };
+      return { status: "none", facts: FACTS };
     },
   }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
 
@@ -329,4 +345,143 @@ test("stop during a sleep ends the loop", async () => {
   await backfill.stop();
 
   assert.deepEqual(requests, [9]);
+});
+
+test("a film due only for its facts is looked up once and records both answers", async (t) => {
+  const members = new FilmSeriesMembers();
+  await members.record(9, 90, 1_000);
+  const facts = new TitleFactsStore();
+  const sleeper = onePassSleeper();
+  let requests = 0;
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    facts,
+    candidates: () => [9],
+    lookup: async () => {
+      requests += 1;
+      return { status: "found", collectionId: 90, facts: { genres: ["drama"], runtime: 110 } };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.equal(requests, 1);
+  assert.deepEqual(members.get(9), { seriesId: 90, checkedAt: 1_000 });
+  assert.deepEqual(facts.get("movie", 9), { genres: ["drama"], runtime: 110 });
+});
+
+test("series facts are learned in the same pass after films", async (t) => {
+  const members = new FilmSeriesMembers();
+  const facts = new TitleFactsStore();
+  const sleeper = onePassSleeper();
+  const requests: number[] = [];
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    facts,
+    candidates: () => [],
+    seriesCandidates: () => [12, 12],
+    seriesLookup: async (tmdbId) => {
+      requests.push(tmdbId);
+      return { status: "found", facts: { genres: ["scifiFantasy"], runtime: 48 } };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(requests, [12]);
+  assert.deepEqual(facts.get("series", 12), { genres: ["scifiFantasy"], runtime: 48 });
+});
+
+test("a rate-limited series is retried after the requested wait", async (t) => {
+  const members = new FilmSeriesMembers();
+  const facts = new TitleFactsStore();
+  const sleeper = onePassSleeper();
+  const requests: number[] = [];
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    facts,
+    candidates: () => [],
+    seriesCandidates: () => [13],
+    seriesLookup: async (tmdbId) => {
+      requests.push(tmdbId);
+      return requests.length === 1
+        ? { status: "failed", retryAfterMs: 5_000 }
+        : { status: "found", facts: { genres: ["comedy"] } };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(requests, [13, 13]);
+  assert.deepEqual(sleeper.calls, [5_000, PAUSE_MS, IDLE_MS]);
+  assert.deepEqual(facts.get("series", 13), { genres: ["comedy"] });
+});
+
+test("playback holds back series facts in long steps", async (t) => {
+  const members = new FilmSeriesMembers();
+  const facts = new TitleFactsStore();
+  const sleeper = onePassSleeper();
+  let busyChecks = 0;
+  const requests: number[] = [];
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    facts,
+    candidates: () => [],
+    seriesCandidates: () => [14],
+    busy: () => {
+      busyChecks += 1;
+      return busyChecks <= 2;
+    },
+    seriesLookup: async (tmdbId) => {
+      requests.push(tmdbId);
+      return { status: "none" };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS, busyMs: 30_000 });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(requests, [14]);
+  assert.deepEqual(sleeper.calls, [30_000, 30_000, PAUSE_MS, IDLE_MS]);
+  assert.deepEqual(facts.get("series", 14), { genres: [] });
+});
+
+test("a lookup that throws still waits the pause before the next title", async (t) => {
+  const members = new FilmSeriesMembers();
+  const requests: number[] = [];
+  const sleeper = onePassSleeper();
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    candidates: () => [1, 2],
+    seriesCandidates: () => [7, 8],
+    lookup: async (tmdbId) => { requests.push(tmdbId); throw new Error("network down"); },
+    seriesLookup: async (tmdbId) => { requests.push(tmdbId); throw new Error("network down"); },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(requests, [1, 2, 7, 8]);
+  assert.deepEqual(sleeper.calls, [PAUSE_MS, PAUSE_MS, PAUSE_MS, PAUSE_MS, IDLE_MS]);
+});
+
+test("a key removed during the pass ends it at once", async (t) => {
+  const members = new FilmSeriesMembers();
+  const requests: number[] = [];
+  let key: string | undefined = "test-key";
+  const sleeper = onePassSleeper();
+  const backfill = new FilmSeriesBackfill(dependencies(members, sleeper.sleep, {
+    candidates: () => [1, 2, 3],
+    apiKey: () => key,
+    lookup: async (tmdbId) => { requests.push(tmdbId); key = undefined; return { status: "failed" }; },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await sleeper.idleReached;
+
+  assert.deepEqual(requests, [1]);
 });

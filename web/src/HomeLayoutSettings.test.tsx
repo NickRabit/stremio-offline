@@ -4,10 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { api } from "./api";
 import { HOME_LAYOUT_SAVE_MS, HomeLayoutSettings } from "./HomeLayoutSettings";
 import { setLocale } from "./i18n";
-import { homeCatalogRowId, homeFeedSelectionKey, type HomeLayoutResponse } from "../../server/src/home";
+import { homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type HomeFilterRow, type HomeLayoutResponse } from "../../server/src/home";
 
 const movie = homeCatalogRowId("cinemeta", "movie", "top");
 const trending = homeCatalogRowId("extra", "movie", "trending");
+const filter = (id: string, name = `Filter ${id}`): HomeFilterRow => ({
+  id, name, type: "movie", libraries: [], genres: [], watched: "any", sort: "added",
+});
 
 const layout = (): HomeLayoutResponse => ({
   rows: [
@@ -18,6 +21,7 @@ const layout = (): HomeLayoutResponse => ({
     { id: trending, kind: "feed", label: "Extra · Trending", shown: false, position: 4, added: false },
   ],
   layout: { order: ["resume", "favorites", "completed", movie], hidden: ["completed"], feeds: [] },
+  filterOptions: { tmdb: true, libraries: [] },
 });
 
 let root: Root;
@@ -198,5 +202,88 @@ describe("HomeLayoutSettings", () => {
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Show Favourites"]')!.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Move Favourites up"]')!.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>(".home-layout-section .setting-actions button")!.disabled).toBe(true);
+  });
+
+  it("shows a filter row's name and badge and opens it filled for editing", async () => {
+    const saved = filter("aaaaaaaaaaaa", "Short comedies");
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id: homeFilterRowId(saved.id), kind: "filter", label: saved.name, shown: true, position: 1, added: true },
+      ],
+      layout: { order: ["resume", homeFilterRowId(saved.id)], hidden: [], feeds: [], filters: [saved] },
+      filterOptions: { tmdb: true, libraries: [] },
+    });
+    await render();
+    const row = [...host.querySelectorAll<HTMLLIElement>(".home-layout-row")]
+      .find((element) => element.querySelector(".home-layout-label")?.textContent?.includes("Short comedies"))!;
+    expect(row.querySelector(".home-layout-badge")?.textContent).toBe("Filter");
+    await act(async () => { row.querySelector<HTMLButtonElement>('button[aria-label="Edit"]')!.click(); });
+    expect(host.querySelector<HTMLInputElement>('input[placeholder="Unwatched comedies"]')!.value).toBe("Short comedies");
+  });
+
+  it("deletes a filter from the filters, order and hidden rows", async () => {
+    const saved = filter("bbbbbbbbbbbb", "Deleted row");
+    const id = homeFilterRowId(saved.id);
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id, kind: "filter", label: saved.name, shown: false, position: 1, added: true },
+      ],
+      layout: { order: ["resume", id], hidden: [id], feeds: [], filters: [saved] },
+      filterOptions: { tmdb: true, libraries: [] },
+    });
+    const update = vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    await render();
+    const row = [...host.querySelectorAll<HTMLLIElement>(".home-layout-row")]
+      .find((element) => element.querySelector(".home-layout-label")?.textContent?.includes("Deleted row"))!;
+    await act(async () => { row.querySelector<HTMLButtonElement>('button[aria-label="Delete row"]')!.click(); });
+    await flushSave();
+    expect(update).toHaveBeenCalledWith({
+      homeLayout: { order: ["resume"], hidden: [], feeds: [], filters: [] },
+    });
+  });
+
+  it("appends a new filter without an id", async () => {
+    const update = vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    await render();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".home-layout-filter-add button")!.click(); });
+    const input = host.querySelector<HTMLInputElement>('input[placeholder="Unwatched comedies"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input, "Evening");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent === "Save")!.click();
+    });
+    await flushSave();
+    expect(update).toHaveBeenCalledWith({
+      homeLayout: {
+        order: ["resume", "favorites", "completed", movie],
+        hidden: ["completed"],
+        feeds: [],
+        filters: [{
+          name: "Evening", type: "movie", libraries: [], genres: [], watched: "any", sort: "added",
+        }],
+      },
+    });
+  });
+
+  it("disables adding filtered rows at the account limit", async () => {
+    const filters = Array.from({ length: 10 }, (_, index) => filter(`cccccccccc${String(index).padStart(2, "0")}`));
+    const ids = filters.map((held) => homeFilterRowId(held.id));
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        ...filters.map((held, index): HomeLayoutResponse["rows"][number] => ({
+          id: ids[index]!, kind: "filter", label: held.name, shown: true, position: index + 1, added: true,
+        })),
+      ],
+      layout: { order: ["resume", ...ids], hidden: [], feeds: [], filters },
+      filterOptions: { tmdb: true, libraries: [] },
+    });
+    await render();
+    const add = host.querySelector<HTMLButtonElement>(".home-layout-filter-add button")!;
+    expect(add.disabled).toBe(true);
+    expect(host.querySelector(".home-layout-filter-add small")?.textContent).toContain("at most 10");
   });
 });

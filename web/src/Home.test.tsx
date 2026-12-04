@@ -7,7 +7,7 @@ import { EAGER_CARDS } from "./HomeShelf";
 import { setLocale } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import type { HomeRowState, HomeRows } from "./home-state";
-import type { HomeCard, HomeOrderEntry } from "../../server/src/home";
+import type { HomeCard, HomeOrderEntry, HomeRowId } from "../../server/src/home";
 import { homeCatalogRowId } from "../../server/src/home";
 import type { Download, TileShape } from "./types";
 
@@ -720,6 +720,37 @@ describe("Home", () => {
     await click(shuffle);
     await click(shuffle);
     expect(onShuffle.mock.calls).toEqual([[catalogRow, 1], [catalogRow, 2]]);
+  });
+
+  it("uses a filter row's order title and only shuffles the row marked random", async () => {
+    const random = "filter:aaaaaaaaaaaa" as HomeRowId;
+    const ordered = "filter:bbbbbbbbbbbb" as HomeRowId;
+    const onShuffle = vi.fn();
+    await render({
+      order: [
+        { id: random, title: "Short comedies", shuffle: true },
+        { id: ordered, title: "Unseen dramas" },
+      ],
+      rows: allEmpty({
+        [random]: rowState({ items: [tonightFile()] }),
+        [ordered]: rowState({ items: [{ ...tonightFile(), key: "lib_00000000/o.mkv", path: "lib_00000000/o.mkv", label: "Ordered" }] }),
+      }),
+      onShuffle,
+    });
+    expect(row(random)!.querySelector("h3")?.textContent).toBe("Short comedies");
+    expect(row(ordered)!.querySelector("h3")?.textContent).toBe("Unseen dramas");
+    const shuffle = row(random)!.querySelector<HTMLButtonElement>(".home-shuffle")!;
+    expect(row(ordered)!.querySelector(".home-shuffle")).toBeNull();
+    await click(shuffle);
+    expect(onShuffle).toHaveBeenCalledWith(random, 1);
+  });
+
+  it("opens a Tonight-style filter card's title detail when the card carries one", async () => {
+    const linked = { ...tonightFile(), title: { type: "movie" as const, id: "tt1" } };
+    const { onOpenCatalogue, onPlay } = await render({ rows: allEmpty({ tonight: rowState({ items: [linked] }) }) });
+    await click(primary("tonight"));
+    expect(onOpenCatalogue).toHaveBeenCalledWith(linked);
+    expect(onPlay).not.toHaveBeenCalled();
   });
 
   it("shows the To confirm count as a heading chip that opens the suggestions dialog", async () => {

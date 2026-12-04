@@ -152,6 +152,19 @@ describe("useHome", () => {
     expect(home.mock.calls.some(([rows]) => rows?.length === 1 && rows[0] === list)).toBe(true);
   });
 
+  it("asks for a filter row the server's order names, once per Home visit", async () => {
+    const filter = "filter:aaaaaaaaaaaa" as HomeRowId;
+    const home = vi.spyOn(api, "home").mockImplementation(async (rows) => ({
+      ...answer(rows ?? [], new Set(), { [filter]: [card] }),
+      order: [{ id: "resume" }, { id: filter, title: "Short comedies", shuffle: true }],
+    }));
+    await act(async () => { root.render(<Probe/>); await vi.runAllTimersAsync(); });
+    const asked = () => home.mock.calls.filter(([rows]) => rows?.includes(filter));
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]![0]).toEqual([filter]);
+    expect(hook.rows[filter]?.items).toEqual([card]);
+  });
+
   it("waits for an account and splits its first Home load around resume", async () => {
     account = null;
     const home = vi.spyOn(api, "home").mockImplementation(() => new Promise(() => {}));

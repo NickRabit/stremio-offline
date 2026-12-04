@@ -11,15 +11,15 @@ import { allowedAddons } from "../addons.js";
 import { HomeCatalogCache, homeCatalogOfferings, homeCatalogTargets, type HomeCatalogTarget } from "../home-catalogs.js";
 import {
   HOME_BECAUSE_DEADLINE_MS, HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
-  arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeListRowId, homeRowOrder, mergeResume, parseHomeLayout,
+  arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeListRowId, homeRowOrder, mergeResume, parseHomeLayout,
   parseResumeFilter, resumePage, tmdbIdOfIdentity,
-  type HomeCard, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
+  type HomeCard, type HomeFilterRow, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
   withEpisodeNaming, type BuiltinHomeRowId, type RemoteHomeCard, type ResumeCard, type ResumeCatalogueItem, type ResumeFileItem, type ResumeIdentity, type ResumeSources,
 } from "../home.js";
 import { libraryFor, libraryPath, libraryPathOpen, libraryVisible, parseLibraryPath, posixBase, showsInContinueWatching, showsInFavorites, showsOnHome, type LibraryRecord, type Viewer } from "../libraries.js";
 import { isPathWithin, isVideo, type BrowseItem } from "../library.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
-import { artworkBindingKey, knownTitleEntry } from "../library-match.js";
+import { artworkBindingKey, knownTitleEntry, type LibraryMetaRecord } from "../library-match.js";
 import type { LibrarySeenStore } from "../library-seen.js";
 import { itemAvailability, itemVisible, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
@@ -27,6 +27,7 @@ import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.
 import type { PublicRemoteLibrary } from "../media-server-types.js";
 import type { StoredProgress, UserPrefs, WatchedMarker } from "../store.js";
 import type { TmdbConfig } from "../tmdb.js";
+import type { TitleFactsStore } from "../title-facts.js";
 import type { UserData, UserRecord } from "../users.js";
 import type { MetaItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
@@ -107,6 +108,9 @@ export interface HomeDeps extends RouteContext {
   markersOf(data: UserData): Record<string, WatchedMarker>;
   progressOf(data: UserData): Record<string, StoredProgress>;
   metaStore: LibraryMetaStore;
+  facts?: TitleFactsStore;
+  tmdbOf?: (kind: "movie" | "series", imdb: string) => number | null | undefined;
+  hasTmdbKey?: () => boolean;
   /** The first-seen index: the times this app met each library file, not the file's own dates. */
   seen: LibrarySeenStore;
   suggestionRows(libraryId?: string): Promise<HomeSuggestion[]>;
@@ -138,14 +142,16 @@ const requestedRows = (
   raw: unknown,
   catalogRows: Map<HomeRowId, HomeCatalogTarget>,
   listRows: ReadonlyMap<HomeRowId, StoredList>,
+  filterRows: ReadonlyMap<HomeRowId, HomeFilterRow>,
 ): HomeRowId[] => {
-  if (raw === undefined) return [...ALL_ROWS.filter((id) => id !== "because"), ...catalogRows.keys(), ...listRows.keys()];
+  if (raw === undefined) return [...ALL_ROWS.filter((id) => id !== "because"), ...catalogRows.keys(), ...listRows.keys(), ...filterRows.keys()];
   const value = Array.isArray(raw) ? raw.join(",") : String(raw);
   const wanted = new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean));
   return [
     ...ALL_ROWS.filter((id) => wanted.has(id)),
     ...[...catalogRows.keys()].filter((id) => wanted.has(id)),
     ...[...listRows.keys()].filter((id) => wanted.has(id)),
+    ...[...filterRows.keys()].filter((id) => wanted.has(id)),
   ];
 };
 
@@ -171,13 +177,31 @@ const seedHash = (value: string): number => {
   return hash >>> 0;
 };
 
+const hashTop = (seed: string, keys: string[], limit: number): string[] => {
+  const kept: Array<{ key: string; hash: number }> = [];
+  for (const key of keys) {
+    const entry = { key, hash: seedHash(`${seed}:${key}`) };
+    let at = kept.length;
+    while (at > 0) {
+      const previous = kept[at - 1]!;
+      if (previous.hash < entry.hash || (previous.hash === entry.hash && previous.key.localeCompare(entry.key) <= 0)) break;
+      at -= 1;
+    }
+    if (at < limit) {
+      kept.splice(at, 0, entry);
+      if (kept.length > limit) kept.pop();
+    }
+  }
+  return kept.map((entry) => entry.key);
+};
+
 const shuffleOf = (raw: unknown): number => {
   const value = Math.trunc(Number(Array.isArray(raw) ? raw[0] : raw));
   return Number.isFinite(value) ? Math.min(99, Math.max(0, value)) : 0;
 };
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): void {
-  const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
 
   /** A key the caller may open now: its library is still configured, switched on and granted.
    *  `pathVisible` covers the removed and the lost-grant case; the enabled switch is Home's.
@@ -216,6 +240,50 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     if (!art) scheduleFolderArtwork(key);
     if (!wide) scheduleFolderArtwork(key, "wide");
     return { poster: await thumbUrl("dir", relative, art), wide: await thumbUrl("dir", relative, wide, "wide") };
+  };
+
+  const titleCards = async (
+    req: express.Request,
+    // An entry may list several copies of one title: the first that exists makes the card.
+    ordered: ReadonlyArray<string | readonly string[]>,
+    records: ReturnType<LibraryMetaStore["qualifiedMeta"]>,
+    limit: number,
+  ): Promise<HomeCard[]> => {
+    const described = await Promise.all(ordered.map(async (entry) => {
+      for (const key of typeof entry === "string" ? [entry] : entry) {
+        const item = await describeLibraryPath(key);
+        if (item && item.kind !== "series") return { key, item };
+      }
+      return undefined;
+    }));
+    const present = described
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
+      .slice(0, limit);
+    const titleArtworkDeadline = Date.now() + homeLookupDeadlineMs;
+    return mapBounded(present, 4, async ({ key, item }) => {
+      const record = records[key];
+      const relative = wirePath(key);
+      const { poster, wide } = item.kind === "folder" ? await folderArtwork(key, relative) : await fileArtwork(key, relative);
+      const identity: ResumeIdentity | undefined = record && record.id !== "" && (record.type === "movie" || record.type === "series")
+        ? { type: record.type, id: record.id }
+        : undefined;
+      const titleArt = identity
+        ? await personal.titleArtwork(req, identity, {
+          ...(artworkBindingKey({ key, record }, identity) ? { boundKey: key } : {}),
+          deadlineMs: Math.max(0, titleArtworkDeadline - Date.now()),
+        })
+        : {};
+      return {
+        kind: "tonight", key, path: relative, itemKind: item.kind,
+        label: record?.name || (item.kind === "folder" ? item.name : item.label),
+        ...(record?.year ? { year: record.year } : {}),
+        ...(titleArt.poster ?? poster ? { poster: titleArt.poster ?? poster } : {}),
+        ...(titleArt.wide ?? wide ? { wide: titleArt.wide ?? wide } : {}),
+        ...(record && record.id !== "" && (record.type === "movie" || record.type === "series")
+          ? { title: { type: record.type, id: record.id } } : {}),
+        libraryId: parseLibraryPath(key)?.libraryId ?? "",
+      } satisfies HomeCard;
+    });
   };
 
   const mapBounded = async <T, R>(items: T[], limit: number, work: (item: T, index: number) => Promise<R>): Promise<R[]> => {
@@ -874,23 +942,6 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
 
     const utcDate = new Date(now()).toISOString().slice(0, 10);
     const seed = `${viewer.id}:${utcDate}:${shuffleOf(req.query.shuffle)}`;
-    const hashTop = (keys: string[], limit: number): string[] => {
-      const kept: Array<{ key: string; hash: number }> = [];
-      for (const key of keys) {
-        const entry = { key, hash: seedHash(`${seed}:${key}`) };
-        let at = kept.length;
-        while (at > 0) {
-          const previous = kept[at - 1]!;
-          if (previous.hash < entry.hash || (previous.hash === entry.hash && previous.key.localeCompare(entry.key) <= 0)) break;
-          at -= 1;
-        }
-        if (at < limit) {
-          kept.splice(at, 0, entry);
-          if (kept.length > limit) kept.pop();
-        }
-      }
-      return kept.map((entry) => entry.key);
-    };
 
     // Only when the unstarted pool is short of a full row: unfinished favourites top it up,
     // in the same per-day order and after the unstarted titles.
@@ -899,46 +950,111 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       !known.has(key) && personal.pathVisible(key, viewer, libraries) && showsOnHome(key, libraries)
       && showsInFavorites(key, libraries) && libraryOnHome(key, libraries) && !finished(key));
     const ordered = [
-      ...hashTop(eligible, TONIGHT_CARDS + TONIGHT_SPARES),
-      ...hashTop(topUp, TONIGHT_CARDS + TONIGHT_SPARES),
+      ...hashTop(seed, eligible, TONIGHT_CARDS + TONIGHT_SPARES),
+      ...hashTop(seed, topUp, TONIGHT_CARDS + TONIGHT_SPARES),
     ].slice(0, TONIGHT_CARDS + TONIGHT_SPARES);
 
-    const described = await Promise.all(ordered.map(async (key) => {
-      const item = await describeLibraryPath(key);
-      return item && item.kind !== "series" ? { key, item } : undefined;
-    }));
-    const present = described
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
-      .slice(0, TONIGHT_CARDS);
-    const titleArtworkDeadline = Date.now() + homeLookupDeadlineMs;
-    const cards = await mapBounded(present, 4, async ({ key, item }) => {
-      const record = records[key];
-      const relative = wirePath(key);
-      const { poster, wide } = item.kind === "folder" ? await folderArtwork(key, relative) : await fileArtwork(key, relative);
-      const identity: ResumeIdentity | undefined = record && record.id !== "" && (record.type === "movie" || record.type === "series")
-        ? { type: record.type, id: record.id }
-        : undefined;
-      const titleArt = identity
-        ? await personal.titleArtwork(req, identity, {
-          ...(artworkBindingKey({ key, record }, identity) ? { boundKey: key } : {}),
-          deadlineMs: Math.max(0, titleArtworkDeadline - Date.now()),
-        })
-        : {};
-      return {
-        kind: "tonight", key, path: relative, itemKind: item.kind,
-        label: record?.name || (item.kind === "folder" ? item.name : item.label),
-        ...(record?.year ? { year: record.year } : {}),
-        ...(titleArt.poster ?? poster ? { poster: titleArt.poster ?? poster } : {}),
-        ...(titleArt.wide ?? wide ? { wide: titleArt.wide ?? wide } : {}),
-        // The record names the title the card stands for, so OK opens that title's detail.
-        ...(record && record.id !== "" && (record.type === "movie" || record.type === "series")
-          ? { title: { type: record.type, id: record.id } } : {}),
-        // A favourite carried over from before libraries names no library; it still draws, and
-        // only its single-library install can resolve the card.
-        libraryId: parseLibraryPath(key)?.libraryId ?? "",
-      } satisfies HomeCard;
-    });
+    const cards = await titleCards(req, ordered, records, TONIGHT_CARDS);
     return { status: "ok", items: cards, hasMore: false };
+  };
+
+  const filterRow = async (req: express.Request, viewer: Viewer, filter: HomeFilterRow): Promise<HomeRow> => {
+    const libraries = store.libraries();
+    const records = metaStore.qualifiedMeta();
+    const data = dataOf(req);
+    const progress = Object.entries(progressOf(data));
+    const seenFilms = watchedFilmIds(data);
+    const markers = markersOf(data);
+
+    const started = (key: string, id: string): boolean => progress.some(([progressKey, value]) =>
+      value.series?.id === id || progressKey === `movie:${id}` || Boolean(value.path && isPathWithin(value.path, key)));
+
+    // `key` is the first copy in path order and names the title for sorting; `keys` keeps every
+    // copy, so one that is missing on disk does not hide the next.
+    type RecordWithIdentity = { key: string; keys: string[]; record: LibraryMetaRecord & { type: "movie" | "series" } };
+    const byIdentity = new Map<string, RecordWithIdentity>();
+    for (const [key, record] of Object.entries(records).sort(([left], [right]) => left.localeCompare(right))) {
+      if (record.type !== "movie" && record.type !== "series") continue;
+      if (record.type !== filter.type) continue;
+      if (!record.id || record.unmatched || record.season !== undefined || record.episode !== undefined) continue;
+      const target = parseLibraryPath(key);
+      if (!target) continue;
+      const library = libraryFor(libraries, target.libraryId);
+      if (!library || !library.enabled || library.unreachable || !libraryVisible(library, viewer)) continue;
+      if (nestedHidden(library, target.relative, viewer)) continue;
+      if (!showsOnHome(key, libraries)) continue;
+      if (filter.libraries.length && !filter.libraries.includes(library.id)) continue;
+      const identity = `${record.type}:${record.id}`;
+      const known = byIdentity.get(identity);
+      if (known) known.keys.push(key);
+      else byIdentity.set(identity, { key, keys: [key], record: { ...record, type: record.type } });
+    }
+
+    const needsFacts = filter.genres.length > 0 || (filter.type === "movie" && filter.maxMinutes !== undefined);
+    const chosenGenres = new Set(filter.genres);
+    const candidates: Array<RecordWithIdentity & { year?: number }> = [];
+    for (const { key, keys, record } of byIdentity.values()) {
+      const year = record.year !== undefined && record.year !== "" && Number.isFinite(Number(record.year))
+        ? Number(record.year)
+        : undefined;
+      if ((filter.yearFrom !== undefined || filter.yearTo !== undefined) && year === undefined) continue;
+      if (year !== undefined && filter.yearFrom !== undefined && year < filter.yearFrom) continue;
+      if (year !== undefined && filter.yearTo !== undefined && year > filter.yearTo) continue;
+
+      if (needsFacts) {
+        // A title matched straight to TMDB carries its id, as the background pass reads it.
+        const direct = /^tmdb:([1-9]\d*)$/.exec(record.id);
+        const tmdbId = direct ? Number(direct[1]) : /^tt\d+$/.test(record.id) ? tmdbOf?.(record.type, record.id) : undefined;
+        const titleFacts = tmdbId && Number.isInteger(tmdbId) && tmdbId > 0 ? facts?.get(record.type, tmdbId) : undefined;
+        if (!titleFacts) continue;
+        if (filter.genres.length && !titleFacts.genres.some((genre) => chosenGenres.has(genre))) continue;
+        if (filter.type === "movie" && filter.maxMinutes !== undefined
+          && (titleFacts.runtime === undefined || titleFacts.runtime > filter.maxMinutes)) continue;
+      }
+
+      const seen = filter.type === "movie"
+        ? seenFilms.has(record.id) || keys.some((copy) => started(copy, record.id))
+        : keys.some((copy) => started(copy, record.id)) || Boolean(markers[record.id]);
+      if (filter.watched === "unseen" && seen) continue;
+      if (filter.watched === "seen" && !seen) continue;
+      candidates.push({ key, keys, record, ...(year !== undefined ? { year } : {}) });
+    }
+
+    let ordered: string[];
+    if (filter.sort === "added") {
+      const time = (record: (typeof candidates)[number]["record"]): number | undefined => {
+        const parsed = record.matchedAt ? Date.parse(record.matchedAt) : Number.NaN;
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
+      const times = new Map(candidates.map((entry) => [entry.key, time(entry.record)]));
+      ordered = candidates.sort((left, right) => {
+        const leftTime = times.get(left.key);
+        const rightTime = times.get(right.key);
+        if (leftTime !== undefined && rightTime !== undefined && leftTime !== rightTime) return rightTime - leftTime;
+        if (leftTime !== undefined && rightTime === undefined) return -1;
+        if (leftTime === undefined && rightTime !== undefined) return 1;
+        return left.key.localeCompare(right.key);
+      }).map((entry) => entry.key);
+    } else if (filter.sort === "year") {
+      ordered = candidates.sort((left, right) => {
+        if (left.year !== undefined && right.year !== undefined && left.year !== right.year) return right.year - left.year;
+        if (left.year !== undefined && right.year === undefined) return -1;
+        if (left.year === undefined && right.year !== undefined) return 1;
+        return (left.record.name ?? left.key).localeCompare(right.record.name ?? right.key) || left.key.localeCompare(right.key);
+      }).map((entry) => entry.key);
+    } else {
+      const seed = `${viewer.id}:${new Date(now()).toISOString().slice(0, 10)}:${filter.id}:${shuffleOf(req.query.shuffle)}`;
+      ordered = hashTop(seed, candidates.map((entry) => entry.key), HOME_ROW_LIMIT + TONIGHT_SPARES);
+    }
+
+    const copies = new Map(candidates.map((entry) => [entry.key, entry.keys]));
+    const cards = await titleCards(
+      req,
+      ordered.slice(0, HOME_ROW_LIMIT + TONIGHT_SPARES).map((key) => copies.get(key) ?? key),
+      records,
+      HOME_ROW_LIMIT,
+    );
+    return { status: "ok", items: cards, hasMore: candidates.length > HOME_ROW_LIMIT };
   };
 
   /** Library titles the scan proposed and nobody has confirmed. The list is built in memory,
@@ -1012,6 +1128,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     targets: Map<HomeRowId, HomeCatalogTarget>;
     /** Every list row the account currently has on Home, keyed by row id. */
     lists: Map<HomeRowId, StoredList>;
+    /** Every filtered row the account currently has on Home, keyed by row id. */
+    filters: Map<HomeRowId, HomeFilterRow>;
     /** Every catalogue the account's usable addons offer, keyed by row id. */
     offerings: Map<HomeRowId, HomeCatalogTarget>;
     /** The feed keys the account may name, in the order it stored them. */
@@ -1034,6 +1152,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       return {
         targets: new Map(),
         lists: listRows,
+        filters: new Map(),
         offerings: new Map(),
         feedKeys: [],
         arranged: homeList ? [...CHILD_ROWS, homeListRowId(homeList.id)] : [...CHILD_ROWS],
@@ -1077,13 +1196,16 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       left.name.localeCompare(right.name, undefined, { sensitivity: "base" }) || left.id.localeCompare(right.id))) {
       listRows.set(homeListRowId(list.id), list);
     }
+    const filterRows = new Map<HomeRowId, HomeFilterRow>();
+    for (const filter of layout?.filters ?? []) filterRows.set(homeFilterRowId(filter.id), filter);
     const entries = [
       ...[...targets.entries()].map(([id, target]) => ({ id, title: feedTitle(target) })),
       ...[...listRows].map(([id, list]) => ({ id, title: list.name })),
+      ...[...filterRows].map(([id, filter]) => ({ id, title: filter.name })),
     ];
     const defaultOrder = homeRowOrder(viewer.role === "admin", entries).map((entry) => entry.id);
     const { order, hidden } = arrangeHomeRows(defaultOrder, layout);
-    return { targets, lists: listRows, offerings, feedKeys, arranged: order, hidden };
+    return { targets, lists: listRows, filters: filterRows, offerings, feedKeys, arranged: order, hidden };
   };
 
   /** A remembered answer is drawn at once and refreshed behind it when stale. Only a shelf
@@ -1152,7 +1274,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     res.set("Cache-Control", "private, no-store");
     const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
     let visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
-    const requested = requestedRows(req.query.rows, arrangement.targets, arrangement.lists);
+    const requested = requestedRows(req.query.rows, arrangement.targets, arrangement.lists, arrangement.filters);
     const childRows = new Map<HomeRowId, HomeRow>();
     if (account?.child) {
       const homeRow = visible.find((id) => arrangement.lists.has(id));
@@ -1171,7 +1293,14 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     const order = visible.map((id) => {
       const target = arrangement.targets.get(id);
       const list = arrangement.lists.get(id);
-      return target ? { id, title: feedTitle(target) } : list ? { id, title: list.name } : { id };
+      const filter = arrangement.filters.get(id);
+      return target
+        ? { id, title: feedTitle(target) }
+        : list
+          ? { id, title: list.name }
+          : filter
+            ? { id, title: filter.name, ...(filter.sort === "random" ? { shuffle: true as const } : {}) }
+            : { id };
     });
     // Only the rows the order carries are built: a row an account never sees in `order` --
     // the administrator's `confirm` for anybody else, or any row it hid -- must not appear in
@@ -1185,13 +1314,16 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       try {
         const catalogRow = arrangement.targets.get(id);
         const listRow = arrangement.lists.get(id);
+        const filterDefinition = arrangement.filters.get(id);
         const prepared = childRows.get(id);
         rows[id] = prepared
           ?? (catalogRow
             ? await addonCatalogRow(req, viewer, id, catalogRow)
             : listRow
               ? await listTitleRow(req, res, viewer, listRow, false)
-              : await builders[id as BuiltinHomeRowId](req, viewer, proofs));
+              : filterDefinition
+                ? await filterRow(req, viewer, filterDefinition)
+                : await builders[id as BuiltinHomeRowId](req, viewer, proofs));
       } catch (error) {
         rows[id] = { status: "error", error: rowError(error), items: [], hasMore: false };
       }
@@ -1238,10 +1370,11 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     const entry = (id: HomeRowId, position: number, added: boolean): HomeLayoutEntry => {
       const target = arrangement.targets.get(id) ?? arrangement.offerings.get(id);
       const list = arrangement.lists.get(id);
+      const filter = arrangement.filters.get(id);
       return {
         id,
-        kind: list ? "list" : id.startsWith("catalog:") ? "feed" : "builtin",
-        label: list ? list.name : id.startsWith("catalog:") ? feedTitle(target!) : HOME_BUILTIN_LABELS[id as BuiltinHomeRowId],
+        kind: list ? "list" : filter ? "filter" : id.startsWith("catalog:") ? "feed" : "builtin",
+        label: list ? list.name : filter ? filter.name : id.startsWith("catalog:") ? feedTitle(target!) : HOME_BUILTIN_LABELS[id as BuiltinHomeRowId],
         shown: added && !arrangement.hidden.has(id),
         position,
         added,
@@ -1256,7 +1389,18 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     }
     const response: HomeLayoutResponse = {
       rows,
-      layout: { order: arrangement.arranged, hidden: [...arrangement.hidden], feeds: arrangement.feedKeys },
+      layout: {
+        order: arrangement.arranged,
+        hidden: [...arrangement.hidden],
+        feeds: arrangement.feedKeys,
+        filters: [...arrangement.filters.values()],
+      },
+      filterOptions: {
+        tmdb: hasTmdbKey?.() ?? false,
+        libraries: store.libraries()
+          .filter((library) => library.enabled && !library.unreachable && libraryVisible(library, viewer) && showsOnHome(library.id, store.libraries()))
+          .map((library) => ({ id: library.id, name: library.name, type: library.type })),
+      },
     };
     res.json(response);
   }));

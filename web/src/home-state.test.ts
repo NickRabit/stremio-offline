@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { HOME_ROWS, emptyHomeRows, homeAllRowsEmpty, homeReducer, homeRowsFor } from "./home-state";
-import type { HomeCard, HomeResponse, HomeRow, HomeRowId } from "../../server/src/home";
+import { HOME_ROWS, emptyHomeRows, homeAllRowsEmpty, homeReducer, homeRowsFor, isHomeOrderRow } from "./home-state";
+import { homeCatalogRowId, type HomeCard, type HomeResponse, type HomeRow, type HomeRowId } from "../../server/src/home";
 
 const card = (key: string): HomeCard => ({
   kind: "resume-file", key, title: key, path: `lib_00000000/${key}.mkv`,
@@ -22,6 +22,15 @@ describe("HOME_ROWS", () => {
     expect([...homeRowsFor(true)]).toEqual([...HOME_ROWS]);
     expect([...homeRowsFor(false)]).toEqual(["resume", "favorites", "tonight", "because", "episodes", "completed", "recent"]);
     expect(homeRowsFor(false)).not.toContain("confirm");
+  });
+});
+
+describe("isHomeOrderRow", () => {
+  it("recognises list and filter rows named only by the server", () => {
+    expect(isHomeOrderRow("list:lst_aaaaaaaaaaaa")).toBe(true);
+    expect(isHomeOrderRow("filter:aaaaaaaaaaaa")).toBe(true);
+    expect(isHomeOrderRow("resume")).toBe(false);
+    expect(isHomeOrderRow(homeCatalogRowId("cinemeta", "movie", "top"))).toBe(false);
   });
 });
 
