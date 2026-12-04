@@ -281,9 +281,10 @@ function FilmSeriesTile({ part, onOpen }: {
   onOpen: (title: TitleExtrasTarget) => void;
 }) {
   const available = part.available.map((kind) => t(`filmSeries.${kind}`)).join(", ");
-  const state = !part.released ? { text: t("filmSeries.unreleased"), kind: "" }
-    : part.availabilityUnknown ? { text: t("filmSeries.unknown"), kind: "unknown" }
-      : available ? { text: available, kind: "available" }
+  // A confirmed copy always shows: one server that could not be asked must not hide the library.
+  const state = available ? { text: available, kind: "available" }
+    : !part.released ? { text: t("filmSeries.unreleased"), kind: "" }
+      : part.availabilityUnknown ? { text: t("filmSeries.unknown"), kind: "unknown" }
         : { text: t("filmSeries.missing"), kind: "" };
   const meta = [part.current ? t("filmSeries.current") : "", part.year ?? ""].filter(Boolean).join(" · ");
   const content = <>

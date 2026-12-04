@@ -45,12 +45,11 @@ export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
       setState({ key, series: null });
       return;
     }
-    const cached = readCache(key);
-    if (cached) {
-      setState({ key, series: cached.series });
-      return;
-    }
-    setState({ key, series: null });
+    // The cached answer is drawn at once, but every opening asks again: watched and
+    // availability belong to the viewer and change while the page stays open (a film
+    // finished, history cleared, a copy added), and the server keeps TMDB and media-server
+    // lookups cached, so the second request is cheap.
+    setState({ key, series: readCache(key)?.series ?? null });
     let running = inflight.get(key);
     if (!running) {
       const seen = generation;
@@ -68,7 +67,8 @@ export function useFilmSeries(type?: string, id?: string): FilmSeries | null {
     void running.then((series) => {
       if (mine === epoch.current) setState({ key, series });
     }).catch(() => {
-      if (mine === epoch.current) setState({ key, series: null });
+      // A failed refresh keeps what is on screen rather than dropping the row.
+      if (mine === epoch.current) setState({ key, series: readCache(key)?.series ?? null });
     });
     return () => { if (epoch.current === mine) epoch.current += 1; };
   }, [key, type, id, locale, child]);

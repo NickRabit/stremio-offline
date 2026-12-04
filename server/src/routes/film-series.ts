@@ -110,40 +110,41 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
           .filter((library) => library.enabled && (library.type === "movie" || library.type === "mixed") && library.provider);
       } catch (error) {
         if (disconnect.signal.aborted) return;
-        for (const part of lookup.series.parts) if (part.id) unknown.add(part.tmdbId);
+        for (const part of lookup.series.parts) unknown.add(part.tmdbId);
       }
       if (disconnect.signal.aborted) return;
 
-      const jobs = lookup.series.parts.flatMap((part) => part.id
-        ? libraries.map((library) => ({ part, library, provider: library.provider! }))
-        : []);
+      // Every part has a TMDB id; the IMDb id is missing when its lookup failed. A remote item may
+      // carry only one of the two, so a part is asked by IMDb first and by TMDB when that finds
+      // nothing -- a missing IMDb id must not read as "not available".
+      const jobs = lookup.series.parts.flatMap((part) =>
+        libraries.map((library) => ({ part, library, provider: library.provider! })));
+      const isAvailable = async (libraryId: string, target: string): Promise<boolean> => {
+        const cacheKey = `${viewer.id}\0${libraryId}\0${target}`;
+        const hit = cachedRemote(cacheKey, now);
+        if (hit !== undefined) return hit;
+        const items = await deps.remote.matchingItems(authority, libraryId, "movie", target, disconnect.signal);
+        const available = items.length > 0;
+        rememberRemote(cacheKey, available, now);
+        return available;
+      };
       let next = 0;
       const worker = async () => {
         for (;;) {
           const job = jobs[next++];
           if (!job) return;
-          const cacheKey = `${viewer.id}\0${job.library.id}\0${job.part.id}`;
-          const hit = cachedRemote(cacheKey, now);
-          let available: boolean;
-          if (hit !== undefined) {
-            available = hit;
-          } else {
-            try {
-              const items = await deps.remote.matchingItems(
-                authority,
-                job.library.id,
-                "movie",
-                job.part.id!,
-                disconnect.signal,
-              );
+          const targets = [...(job.part.id ? [job.part.id] : []), `tmdb:${job.part.tmdbId}`];
+          let available = false;
+          try {
+            for (const target of targets) {
+              available = await isAvailable(job.library.id, target);
               if (disconnect.signal.aborted) return;
-              available = items.length > 0;
-              rememberRemote(cacheKey, available, now);
-            } catch (error) {
-              if (disconnect.signal.aborted) return;
-              unknown.add(job.part.tmdbId);
-              continue;
+              if (available) break;
             }
+          } catch (error) {
+            if (disconnect.signal.aborted) return;
+            unknown.add(job.part.tmdbId);
+            continue;
           }
           if (!available) continue;
           const providers = remoteAvailable.get(job.part.tmdbId) ?? [];

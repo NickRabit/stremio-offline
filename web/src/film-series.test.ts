@@ -144,18 +144,60 @@ describe("useFilmSeries", () => {
     expect(output()).toBe("Current");
   });
 
-  it("keeps an answer for one hour", async () => {
+  it("draws the cached answer at once and replaces it with a fresh one on every opening", async () => {
+    // A film finished (or history cleared) after the first opening must show on the next one
+    // without reloading the page.
+    let watched = false;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      calls.push(new URL(String(input), "http://localhost").pathname);
+      const body = answer("Series");
+      body.series.parts[1]!.watched = watched;
+      return Promise.resolve(json(body));
+    }));
+    function WatchedHarness() {
+      const value = useFilmSeries("movie", "tt1");
+      return createElement("output", null, value ? String(value.parts[1]!.watched) : "");
+    }
+    const open = async () => {
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => { root.render(createElement(WatchedHarness)); });
+    };
+    await open();
+    await flush();
+    expect(output()).toBe("false");
+
+    watched = true;
+    const gate = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      calls.push(new URL(String(input), "http://localhost").pathname);
+      return gate.promise;
+    }));
+    await open();
+    expect(output()).toBe("false"); // the cached answer, drawn before the refresh lands
+    const body = answer("Series");
+    body.series.parts[1]!.watched = true;
+    await act(async () => { gate.resolve(json(body)); });
+    await flush();
+    expect(output()).toBe("true");
+
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ error: "no" }, 500))));
+    await open();
+    await flush();
+    expect(output()).toBe("true"); // a failed refresh keeps what was shown
+    expect(calls).toHaveLength(2);
+  });
+
+  it("forgets the cached answer after one hour", async () => {
     let clock = 1_000_000;
     setFilmSeriesClock(() => clock);
     await render("movie", "tt1");
-    await act(async () => { root.unmount(); });
-    root = createRoot(host);
-    await render("movie", "tt1");
-    expect(calls).toHaveLength(1);
     clock += 60 * 60 * 1000;
+    const gate = deferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => gate.promise));
     await act(async () => { root.unmount(); });
     root = createRoot(host);
-    await render("movie", "tt1");
-    expect(calls).toHaveLength(2);
+    await act(async () => { root.render(createElement(Harness, { type: "movie", id: "tt1" })); });
+    expect(output()).toBe("");
   });
 });

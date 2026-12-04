@@ -8,11 +8,10 @@ import org.junit.Test
 class FilmSeriesStateTest {
 
   @Test
-  fun `unreleased wins over every availability state`() {
+  fun `unreleased wins over unknown and missing availability`() {
     val line = filmSeriesStateLine(
       FilmSeriesPartDto(
         released = false,
-        available = listOf("local", "jellyfin", "emby"),
         availabilityUnknown = true,
         watched = true,
       ),
@@ -23,7 +22,7 @@ class FilmSeriesStateTest {
   }
 
   @Test
-  fun `unknown availability wins over a nonempty playable list`() {
+  fun `a confirmed local copy shows even when a media server could not be asked`() {
     val line = filmSeriesStateLine(
       FilmSeriesPartDto(
         released = true,
@@ -32,8 +31,15 @@ class FilmSeriesStateTest {
       ),
     )
 
-    assertEquals(listOf(R.string.film_series_unknown), line.labels)
+    assertEquals(listOf(R.string.film_series_local), line.labels)
     assertEquals(false, line.watched)
+  }
+
+  @Test
+  fun `unknown availability shows only when no source was confirmed`() {
+    val line = filmSeriesStateLine(FilmSeriesPartDto(released = true, availabilityUnknown = true))
+
+    assertEquals(listOf(R.string.film_series_unknown), line.labels)
   }
 
   @Test

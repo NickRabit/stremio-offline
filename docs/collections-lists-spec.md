@@ -381,8 +381,9 @@ guard before the fix, not only unit tests.
 - **Step 1a:** series parts in release order with unreleased last; local,
   remote and watched states for one viewer and their absence for a viewer
   without the grant; a failing provider gives `availabilityUnknown` on its
-  parts, "availability could not be checked" in the interface and no To
-  library; no section without a TMDB key; a child gets 403 on the route and no
+  parts and "availability could not be checked" in the interface only when no
+  source was confirmed (a local or other server's copy still shows), and no To
+  library; a part without an IMDb id is still asked by its TMDB id; no section without a TMDB key; a child gets 403 on the route and no
   section; a missing part opens its detail, where To library is. Web Playwright test of the section; Android TV
   test of the row with D-pad focus and opening a part.
 - **Step 1b:** the backfill records `checked_at` for an unchanged answer and,

@@ -68,14 +68,16 @@ internal data class StateLine(
 )
 
 internal fun filmSeriesStateLine(part: FilmSeriesPartDto): StateLine {
+  // A confirmed copy always shows: one server that could not be asked must not hide the library.
+  val confirmed = listOfNotNull(
+    R.string.film_series_local.takeIf { "local" in part.available },
+    R.string.film_series_jellyfin.takeIf { "jellyfin" in part.available },
+    R.string.film_series_emby.takeIf { "emby" in part.available },
+  )
   val labels = when {
+    confirmed.isNotEmpty() -> confirmed
     !part.released -> listOf(R.string.film_series_unreleased)
     part.availabilityUnknown == true -> listOf(R.string.film_series_unknown)
-    part.available.isNotEmpty() -> listOfNotNull(
-      R.string.film_series_local.takeIf { "local" in part.available },
-      R.string.film_series_jellyfin.takeIf { "jellyfin" in part.available },
-      R.string.film_series_emby.takeIf { "emby" in part.available },
-    ).ifEmpty { listOf(R.string.film_series_missing) }
     else -> listOf(R.string.film_series_missing)
   }
   return StateLine(labels, part.watched)

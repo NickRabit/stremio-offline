@@ -192,6 +192,45 @@ test("a remote library failure marks the part unknown while the route still succ
   assert.equal(third?.availabilityUnknown, true);
 });
 
+test("a part is found by its TMDB id when its IMDb id is missing or not on the server", async (t) => {
+  clear();
+  t.after(clear);
+  // Part II's IMDb lookup fails; Part III has an IMDb id the server's item does not carry.
+  const fetchImpl: FetchLike = async (url) => {
+    if (url.includes("/movie/165/external_ids")) return json({}, 503);
+    return seriesFetch(url);
+  };
+  const asked: string[] = [];
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl,
+    visible: async () => [{
+      id: "rlib_emby", connectionId: "conn", remoteId: "1", name: "Films", type: "movie",
+      enabled: true, order: 0, showOnHome: true, showInContinueWatching: true,
+      browseMode: "titles", mosaic: true, showInFavorites: true, showInSearch: true,
+      capabilities: { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false },
+      provider: "emby",
+    }],
+    // The remote items carry only TMDB ids.
+    matching: async (_authority, _libraryId, _type, catalogId) => {
+      asked.push(catalogId);
+      return catalogId === "tmdb:165" || catalogId === "tmdb:196" ? [{}] : [];
+    },
+  });
+  t.after(harness.close);
+
+  const response = await fetch(`${harness.base}/api/meta/movie/tt0088763/film-series`);
+  assert.equal(response.status, 200);
+  const body = await response.json() as SeriesBody;
+  assert.deepEqual(body.series?.parts.map((part) => ({ id: part.id, available: part.available })), [
+    { id: "tt0088763", available: [] },
+    { id: undefined, available: ["emby"] },
+    { id: "tt0099088", available: ["emby"] },
+  ]);
+  assert.ok(!asked.includes("undefined"), "a part without an IMDb id is never asked by a blank id");
+  assert.equal(asked.filter((id) => id === "tt0099088").length, 1, "the IMDb id is asked first");
+});
+
 test("a missing key, a series and a film without a collection answer series null", async (t) => {
   clear();
   t.after(clear);

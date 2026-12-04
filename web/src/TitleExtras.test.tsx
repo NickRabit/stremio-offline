@@ -167,10 +167,11 @@ describe("TitleExtrasRows", () => {
 
   it("chooses one state line by precedence and shows watched separately", () => {
     mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
-      { tmdbId: 1, id: "tt1", name: "Unreleased", released: false, current: false, available: ["local"], availabilityUnknown: true, watched: true },
-      { tmdbId: 2, id: "tt2", name: "Unknown", released: true, current: false, available: ["emby"], availabilityUnknown: true, watched: false },
+      { tmdbId: 1, id: "tt1", name: "Unreleased", released: false, current: false, available: [], availabilityUnknown: true, watched: true },
+      { tmdbId: 2, id: "tt2", name: "Unknown", released: true, current: false, available: [], availabilityUnknown: true, watched: false },
       { tmdbId: 3, id: "tt3", name: "Available", released: true, current: false, available: ["local", "jellyfin"], watched: false },
       { tmdbId: 4, id: "tt4", name: "Missing", released: true, current: false, available: [], watched: false },
+      { tmdbId: 5, id: "tt5", name: "Local, Jellyfin down", released: true, current: false, available: ["local"], availabilityUnknown: true, watched: false },
     ])}/>);
     const tiles = [...host.querySelectorAll(".film-series-part")];
     const state = (tile: Element) => tile.querySelector(".state:not(.watched)")!;
@@ -180,6 +181,9 @@ describe("TitleExtrasRows", () => {
     expect(state(tiles[2]!).textContent).toBe(`${t("filmSeries.local")}, ${t("filmSeries.jellyfin")}`);
     expect(state(tiles[2]!).classList.contains("available")).toBe(true);
     expect(state(tiles[3]!).textContent).toBe(t("filmSeries.missing"));
+    // A media server that could not be asked must not hide a confirmed library copy.
+    expect(state(tiles[4]!).textContent).toBe(t("filmSeries.local"));
+    expect(state(tiles[4]!).classList.contains("available")).toBe(true);
     expect(tiles[0]!.querySelector(".state.watched")!.textContent).toBe(t("filmSeries.watched"));
     expect(tiles[1]!.querySelector(".state.watched")).toBeNull();
   });
