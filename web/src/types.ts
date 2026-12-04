@@ -932,7 +932,9 @@ export interface LibraryOpsState {
 /** One destination in the move dialog. Unlike a browsed folder it may hold no video at all. */
 export interface LibraryFolder { path: string; name: string }
 
-export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean }
+/** `series` is set on the answer for one opened film series group (`series=<id>`), whose
+ *  listing shares the folder's path. */
+export interface BrowseResult { path: string; items: BrowseItem[]; total: number; pending: boolean; series?: number }
 export type LibrarySort = "name" | "added" | "size" | "random";
 export type LibraryOrder = "asc" | "desc";
 export type LibraryLayout = "grid" | "list";

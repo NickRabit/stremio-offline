@@ -872,50 +872,50 @@ export async function browseDirectory(root: string, relative: string, query = ""
   const ordered = sortFiles(listed, sort, descending, seed);
   const page = ordered.slice(skip, skip + limit);
 
+  // A cheap listing (name or random order) leaves sizes and dates to the rows actually sent;
+  // a group fills its parts the same way, so its size and date do not depend on the sort.
+  const filled = async (item: MixedItem): Promise<Exclude<BrowseItem, { kind: "series" }>> => {
+    if (item.folder) {
+      if (complete) return { kind: "folder", ...item.folder };
+      const aggregate = held?.folder(item.folder.path);
+      if (aggregate) return { kind: "folder", ...item.folder, ...aggregate };
+      const inside = await listVideos(root, item.folder.path, 0, exclude);
+      return {
+        kind: "folder", ...item.folder,
+        fileCount: inside.length,
+        size: inside.reduce((sum, f) => sum + f.size, 0),
+        modified: inside.map((f) => f.modified).sort().at(-1) ?? "",
+      };
+    }
+    const file = item.file!;
+    if (complete) return { kind: "file", ...file };
+    const found = held?.file(file.path);
+    if (found) return { kind: "file", ...file, size: found.size, modified: found.modified };
+    const fileInfo = await stat(path.join(root, toFs(file.path))).catch(() => undefined);
+    return {
+      kind: "file", ...file,
+      size: fileInfo?.size ?? file.size,
+      modified: fileInfo?.mtime.toISOString() ?? file.modified,
+    };
+  };
+
   const items: BrowseItem[] = [];
   for (const item of page) {
     if (item.series) {
+      const parts = complete ? undefined : await Promise.all(item.series.parts.map(filled));
       items.push({
         kind: "series",
         path: item.path,
         seriesId: item.series.seriesId,
         label: item.label,
-        size: item.size,
-        modified: item.modified,
+        size: parts ? parts.reduce((sum, part) => sum + part.size, 0) : item.size,
+        modified: parts ? parts.reduce((newest, part) => part.modified > newest ? part.modified : newest, "") : item.modified,
         parts: item.series.parts.map((part) => part.path),
         filmCount: item.series.filmCount,
       });
       continue;
     }
-    if (item.folder) {
-      if (complete) { items.push({ kind: "folder", ...item.folder }); continue; }
-      const aggregate = held?.folder(item.folder.path);
-      if (aggregate) {
-        items.push({ kind: "folder", ...item.folder, ...aggregate });
-        continue;
-      }
-      const inside = await listVideos(root, item.folder.path, 0, exclude);
-      items.push({
-        kind: "folder", ...item.folder,
-        fileCount: inside.length,
-        size: inside.reduce((sum, f) => sum + f.size, 0),
-        modified: inside.map((f) => f.modified).sort().at(-1) ?? "",
-      });
-      continue;
-    }
-    const file = item.file!;
-    if (complete) { items.push({ kind: "file", ...file }); continue; }
-    const found = held?.file(file.path);
-    if (found) {
-      items.push({ kind: "file", ...file, size: found.size, modified: found.modified });
-      continue;
-    }
-    const fileInfo = await stat(path.join(root, toFs(file.path))).catch(() => undefined);
-    items.push({
-      kind: "file", ...file,
-      size: fileInfo?.size ?? file.size,
-      modified: fileInfo?.mtime.toISOString() ?? file.modified,
-    });
+    items.push(await filled(item));
   }
   return { path: relative, items, total: ordered.length };
 }

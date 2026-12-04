@@ -407,17 +407,19 @@ test("groupSeries folds a movie library and answers the first name from its firs
   assert.equal(response.status, 200);
   assert.equal(body.total, 2);
   assert.equal(body.pending, true);
-  assert.deepEqual(body.items[0], {
+  const { modified, ...group } = body.items[0]!;
+  assert.deepEqual(group, {
     kind: "series",
     path: "series:7",
     seriesId: 7,
     name: "Alpha",
     filmCount: 2,
-    size: 0,
-    modified: "",
+    // A name listing still fills the parts' sizes and dates for the group.
+    size: 10,
     parts: ["Alpha.mkv", "Zulu.mkv"],
     posters: ["path:Alpha.mkv", "path:Zulu.mkv"],
   });
+  assert.match(String(modified), /^\d{4}-\d{2}-\d{2}T/);
   assert.equal("favorite" in body.items[0]!, false);
   assert.deepEqual(harness.calls.nameWanted, [{ seriesIds: [7], language: "en" }]);
 });
@@ -489,8 +491,10 @@ test("series opens one group as its ungrouped, sorted parts", async (t) => {
   const body = await (await api(harness.base, "/api/library/browse?series=7&prewarm=1")).json() as {
     items: Array<{ kind: string; path: string }>;
     total: number;
+    series?: number;
   };
   assert.equal(body.total, 2);
+  assert.equal(body.series, 7, "the answer names the group it lists");
   assert.deepEqual(body.items.map((item) => [item.kind, item.path]), [
     ["file", "Alpha.mkv"],
     ["file", "Zulu.mkv"],

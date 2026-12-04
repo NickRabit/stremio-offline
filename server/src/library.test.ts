@@ -559,6 +559,28 @@ test("browse folds two distinct films of one series into one item", async () => 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("a series group carries the same size and date whichever sort lists it", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "stremio-series-sizes-"));
+  try {
+    await writeFile(path.join(root, "Alpha.mkv"), "aaa");
+    await writeFile(path.join(root, "Zulu.mkv"), "zzz");
+    const filmOf = (value: string) => value.endsWith(".mkv") ? { tmdbId: value.startsWith("A") ? 11 : 12, seriesId: 7 } : undefined;
+    const groupBy = async (sort: "name" | "size" | "random") => {
+      const result = await browseDirectory(root, "", "", 0, 20, sort, false, "", undefined, undefined, false, undefined, { filmOf });
+      const group = result.items[0];
+      assert.ok(group?.kind === "series");
+      return { size: group.size, modified: group.modified };
+    };
+
+    const bySize = await groupBy("size");
+    assert.equal(bySize.size, 6);
+    assert.notEqual(bySize.modified, "");
+    // Name and random listings read only labels up front; the group still fills its parts.
+    assert.deepEqual(await groupBy("name"), bySize);
+    assert.deepEqual(await groupBy("random"), bySize);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("two copies of one film are not a series group", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "stremio-series-copies-"));
   try {

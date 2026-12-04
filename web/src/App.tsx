@@ -451,7 +451,7 @@ export function App() {
   const [browseDesc, setBrowseDesc] = useState(false);
   const [browseView, setBrowseView] = useState<"grid" | "list">("grid");
   const [browseGroupSeries, setBrowseGroupSeries] = useState(false);
-  const [openSeries, setOpenSeries] = useState<{ id: number; name: string; path: string } | null>(null);
+  const [openSeries, setOpenSeries] = useState<{ id: number; name: string; path: string; tilePath: string } | null>(null);
   /** The local file or matched-movie folder open in the library's detail, and where its listing
    *  sat, so Back returns to the exact spot. */
   const [localDetail, setLocalDetail] = useState<{ item: TreeItem } | null>(null);
@@ -2249,12 +2249,13 @@ export function App() {
   };
   const openSeriesGroup = (item: BrowseSeries) => {
     setMenuFor(null);
-    setOpenSeries({ id: item.seriesId, name: item.name, path: browsePath });
+    setOpenSeries({ id: item.seriesId, name: item.name, path: browsePath, tilePath: item.path });
   };
   const closeOpenSeries = (restoreFocus = false) => {
     if (!openSeries) return;
     pendingLocalFocus.current = null;
-    if (restoreFocus) pendingSeriesFocus.current = `series:${openSeries.id}`;
+    // The tile's own path: a server with several libraries prefixes it with the library.
+    if (restoreFocus) pendingSeriesFocus.current = openSeries.tilePath;
     else pendingSeriesFocus.current = null;
     setLocalDetail(null);
     setOpenSeries(null);
@@ -2301,7 +2302,7 @@ export function App() {
   }, [localDetail, view, remoteOpen, remoteRootsPresent]);
   useEffect(() => {
     const wanted = pendingSeriesFocus.current;
-    if (!wanted || view !== "library" || localDetail || openSeries || !browse || browse.path !== browsePath) return;
+    if (!wanted || view !== "library" || localDetail || openSeries || !browse || browse.path !== browsePath || browse.series !== undefined) return;
     if (!browse.items.some((item) => item.path === wanted)) return;
     pendingSeriesFocus.current = null;
     const frame = window.requestAnimationFrame(() => {
@@ -2360,8 +2361,10 @@ export function App() {
   }, [localDetail, remoteOpen, view, browsePath, remoteRootsPresent, browse?.path, browseBusy]);
   /** The listing's live row for the open detail, so its favorite and position never go stale. */
   const liveLocalItem = localDetail ? browseItemAt(localDetail.item.path) : null;
-  const firstSeriesItem = openSeries && browse?.path === browsePath
-    ? browse.items[0] : undefined;
+  // An open group and its folder share one path, so only the answer for exactly this group (or,
+  // with none open, an answer for no group) may be drawn; anything else is still on its way.
+  const listedBrowse = (openSeries ? browse?.series === openSeries.id : browse?.series === undefined) ? browse : null;
+  const firstSeriesItem = openSeries ? listedBrowse?.items[0] : undefined;
   const firstSeriesDetailItem = firstSeriesItem?.kind === "file" || firstSeriesItem?.kind === "folder"
     ? firstSeriesItem : null;
   const localFolderActive = localFolderView !== null && (browsePath === localFolderView || browsePath.startsWith(`${localFolderView}/`));
@@ -4603,12 +4606,12 @@ export function App() {
           <span>{t("library.suggestionsWaiting", { count: suggestionCount })}</span>
           <button type="button" onClick={() => setSuggestionsOpen(true)}>{t("library.suggestionsReview")}</button>
         </div>}
-        {!browse || !browse.items.length
+        {!listedBrowse || !listedBrowse.items.length
           ? (browseBusy ? <div className="loading">{t("common.loading")}</div>
             : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : "library.emptyText")}/>)
           : <>
             <div className={browseView === "grid" ? "browse-grid" : "browse-rows"}>
-              {browse.items.map((item) => item.kind === "library"
+              {listedBrowse.items.map((item) => item.kind === "library"
                 ? <LibraryTile key={item.path} name={item.name} meta={libraryMeta(item)} posters={item.posters} mosaic={item.mosaic} poster={item.poster}
                     fallback={<HardDrive/>} count={item.fileCount} enabled={item.enabled} unreachable={item.unreachable} path={item.path}
                     action={item.enabled ? <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></> : t("library.disabled")}
@@ -4692,9 +4695,9 @@ export function App() {
             </div>
             {browseBusy && <div className="loading">{t("common.loading")}</div>}
             {(() => {
-              const nactenych = browse.items.length;
-              return !browseBusy && nactenych < browse.total && <div className="load-more">
-                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t("common.loadMore")} ({browse.total - nactenych})</button>
+              const nactenych = listedBrowse.items.length;
+              return !browseBusy && nactenych < listedBrowse.total && <div className="load-more">
+                <button onClick={() => void loadBrowse(browsePath, nactenych)}>{t("common.loadMore")} ({listedBrowse.total - nactenych})</button>
               </div>;
             })()}
           </>}

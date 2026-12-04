@@ -332,6 +332,9 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const pendingName = namesComing && marked.some((item) => item.kind === "series" && item.namePending);
     res.json({
       ...result, path: wirePath(inLibrary(result.path)),
+      // An opened group says which one it is: its listing shares the folder's path, so the
+      // client tells it from the folder's own answer by this alone.
+      ...(onlySeries === undefined ? {} : { series: onlySeries }),
       items: marked.map((item) => {
         if (item.kind === "series") {
           const { namePending: _namePending, ...row } = item;

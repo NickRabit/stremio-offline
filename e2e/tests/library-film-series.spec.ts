@@ -6,9 +6,10 @@ const libraryId = "lib_0000000a";
 const seriesId = 100;
 const firstPart = "Part One.mkv";
 const secondPart = "Part Two.mkv";
+const unrelated = "Aardvark.mkv";
 
-const library = (type: "movie" | "series") => ({
-  id: libraryId, name: "Films", type, root: "/films", enabled: true, order: 0,
+const library = (type: "movie" | "series", id = libraryId, name = "Films") => ({
+  id, name, type, root: `/${id}`, enabled: true, order: 0,
   addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: false, autoScanMetadata: true,
   unreachable: false, readOnly: false, writable: true, defaultMovie: true, defaultSeries: true,
   titles: 2, files: 2, bytes: 2_000_000_000,
@@ -19,27 +20,63 @@ const file = (path: string, label: string) => ({
   modified: "2026-09-01", match: "matched", titleType: "movie", favorite: false,
 });
 
-async function prepare(page: Page, type: "movie" | "series") {
+interface PrepareOptions {
+  /** A second library, so paths carry the library prefix as on a server with several. */
+  twoLibraries?: boolean;
+  /** Holds the answer for the opened group until the test releases it. */
+  holdSeries?: Promise<void>;
+}
+
+async function prepare(page: Page, type: "movie" | "series", options: PrepareOptions = {}) {
   const requests: URL[] = [];
-  await page.route("**/api/libraries", (route) => route.fulfill({ json: [library(type)] }));
+  // With one library its paths are bare; with several each carries the library's id.
+  const prefix = options.twoLibraries ? `${libraryId}/` : "";
+  const libraries = options.twoLibraries ? [library(type), library("series", "lib_0000000b", "Shows")] : [library(type)];
+  await page.route("**/api/libraries", (route) => route.fulfill({ json: libraries }));
+  // The mocked libraries do not exist on the test server: a save sent there would come back
+  // without them (switching grouping off again) and leak into the next test. Saves stay here.
+  let saved: Record<string, unknown> = {};
+  await page.route("**/api/views", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const sent = route.request().postDataJSON() as { libraries?: Record<string, unknown> };
+    saved = { ...saved, ...sent.libraries };
+    const stored = await (await route.fetch({ method: "GET", postData: undefined })).json() as { libraries: Record<string, unknown> };
+    await route.fulfill({ json: { ...stored, libraries: { ...stored.libraries, ...saved } } });
+  });
   await page.route("**/api/library/browse?*", async (route: Route) => {
     const url = new URL(route.request().url());
     requests.push(url);
+    const path = url.searchParams.get("path") ?? "";
     const series = url.searchParams.get("series");
     const grouped = url.searchParams.get("groupSeries") === "1";
+    if (options.twoLibraries && !path) {
+      const items = libraries.map((entry) => ({
+        kind: "library", libraryId: entry.id, name: entry.name, label: entry.name, type: entry.type,
+        enabled: true, fileCount: 2, titles: 2, size: 2_000_000_000, unreachable: false, readOnly: false, path: entry.id,
+      }));
+      await route.fulfill({ json: { path: "", items, total: items.length, pending: false } });
+      return;
+    }
+    if (series === String(seriesId) && options.holdSeries) await options.holdSeries;
+    // An unrelated film sorts first in the library itself, so a stale listing would offer it.
+    const ungrouped = [file(`${prefix}${unrelated}`, "Aardvark"), file(`${prefix}${firstPart}`, "Part One"), file(`${prefix}${secondPart}`, "Part Two")];
     const items = series === String(seriesId)
-      ? [file(firstPart, "Part One"), file(secondPart, "Part Two")]
+      ? [file(`${prefix}${firstPart}`, "Part One"), file(`${prefix}${secondPart}`, "Part Two")]
       : grouped
         ? [{
-          kind: "series", seriesId, path: `series:${seriesId}`, name: "Test Saga", filmCount: 2,
-          size: 2_000_000_000, modified: "2026-09-01", parts: [firstPart, secondPart],
+          kind: "series", seriesId, path: `${prefix}series:${seriesId}`, name: "Test Saga", filmCount: 2,
+          size: 2_000_000_000, modified: "2026-09-01", parts: [`${prefix}${firstPart}`, `${prefix}${secondPart}`],
           posters: ["/poster-one.jpg", "/poster-two.jpg"],
-        }]
-        : [file(firstPart, "Part One"), file(secondPart, "Part Two")];
-    await route.fulfill({ json: { path: "", items, total: items.length, pending: false } });
+        }, file(`${prefix}${unrelated}`, "Aardvark")]
+        : ungrouped;
+    await route.fulfill({ json: {
+      path: options.twoLibraries ? libraryId : "", items, total: items.length, pending: false,
+      ...(series ? { series: Number(series) } : {}),
+    } });
   });
   await page.goto("/");
   await goToView(page, "Library");
+  if (options.twoLibraries) await page.locator(`[data-path="${libraryId}"] .library-open, [data-path="${libraryId}"] button`).first().click();
   return requests;
 }
 
@@ -119,4 +156,39 @@ test("a group opens its parts, Whole series opens the first detail, and the crum
   await page.locator(".crumbs").getByRole("button", { name: "Library", exact: true }).click();
   const restored = page.locator(`[data-path="series:${seriesId}"] .library-open`);
   await expect(restored).toBeFocused();
+});
+
+test("Whole series waits for the group's own answer and never offers the library's first film", async ({ page }) => {
+  let release!: () => void;
+  const holdSeries = new Promise<void>((resolve) => { release = resolve; });
+  await prepare(page, "movie", { holdSeries });
+  await prepareDetail(page);
+  await page.getByRole("button", { name: "Group film series", exact: true }).click();
+  // The poster mosaic keeps moving, so the tile is opened from the keyboard as a user would.
+  await page.locator(`[data-path="series:${seriesId}"] .library-open`).focus();
+  await page.keyboard.press("Enter");
+
+  // The breadcrumb already names the group, but its answer has not come.
+  await expect(page.locator(".crumbs")).toContainText("Test Saga");
+  await expect(page.getByRole("button", { name: "Whole series", exact: true })).toHaveCount(0);
+  await expect(page.locator(".browse-item", { hasText: "Aardvark" })).toHaveCount(0);
+
+  release();
+  await expect(page.locator(".browse-item", { hasText: "Part One" })).toBeVisible();
+  await expect(page.locator(".browse-item", { hasText: "Aardvark" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Whole series", exact: true }).click();
+  await expect(page.locator(".crumbs")).toContainText("Part One");
+});
+
+test("closing a group returns focus to its tile on a server with several libraries", async ({ page }) => {
+  await prepare(page, "movie", { twoLibraries: true });
+  await page.getByRole("button", { name: "Group film series", exact: true }).click();
+
+  const tile = page.locator(`[data-path="${libraryId}/series:${seriesId}"] .library-open`);
+  await tile.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".browse-item", { hasText: "Part Two" })).toBeVisible();
+
+  await page.locator(".crumbs").getByRole("button", { name: "Films", exact: true }).click();
+  await expect(tile).toBeFocused();
 });
