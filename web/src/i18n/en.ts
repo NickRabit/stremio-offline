@@ -1866,6 +1866,7 @@ export const en = {
   "err.listItemOrigin": "This title cannot be added from here.",
   "err.listOrder": "The order does not match the list.",
   "err.listShareTarget": "A list can be shared only with enabled adult accounts.",
+  "err.homeListInvalid": "Choose one of your own lists for a child account.",
   "err.missingTitleKey": "Missing title key.",
   "err.missingFolder": "Missing folder.",
   "err.missingLibraryItems": "Select at least one library item.",

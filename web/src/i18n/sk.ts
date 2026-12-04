@@ -1771,6 +1771,7 @@ export const sk: Catalog = {
   "err.listItemOrigin": "Tento titul odtiaľto pridať nemožno.",
   "err.listOrder": "Poradie nezodpovedá zoznamu.",
   "err.listShareTarget": "Zoznam možno zdieľať len so zapnutými účtami dospelých.",
+  "err.homeListInvalid": "Pre detský účet vyberte jeden zo svojich zoznamov.",
   "err.missingTitleKey": "Chýba kľúč názvu.",
   "err.missingFolder": "Chýba priečinok.",
   "err.missingLibraryItems": "Vyberte aspoň jednu položku knižnice.",

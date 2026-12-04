@@ -104,6 +104,8 @@ const mount = async (options: {
     ...ctx,
     deleteUserAccess: async () => undefined,
     permissionsChanged: async () => undefined,
+    listOwner: () => undefined,
+    listName: () => undefined,
   };
 
   const app = express();

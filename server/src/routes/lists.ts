@@ -9,6 +9,7 @@ import {
   listName,
   listSort,
   listYear,
+  readableBy,
   sortItems,
   type ListItemView,
   type ListStore,
@@ -26,7 +27,8 @@ export interface ListRouteDeps {
   store: Store;
   currentUser(req: express.Request): UserRecord | undefined;
   lists: ListStore;
-  localTitles(viewer: Viewer): ReadonlySet<string>;
+  localTitles(viewer: Viewer): ReadonlyMap<string, string>;
+  listsRemoved(ids: string[]): Promise<void>;
   remoteLibraries(req: express.Request): Promise<PublicRemoteLibrary[]>;
   posterOf(value: unknown): string | undefined;
   proxied(value: string | undefined): string | undefined;
@@ -43,7 +45,7 @@ interface ReadableList {
 interface Viewing {
   user: UserRecord;
   viewer: Viewer;
-  local: ReadonlySet<string>;
+  local: ReadonlyMap<string, string>;
   remoteEnabled: ReadonlySet<string>;
   providers: ReadonlyMap<string, "jellyfin" | "emby">;
 }
@@ -69,11 +71,9 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
 
   const readable = (user: UserRecord, listId: string): ReadableList => {
     const list = deps.lists.get(listId);
-    if (!list || !adultEnabled(user)) throw listNotFound();
-    if (list.ownerId === user.id) return { list, own: true, pinned: list.pinned };
-    const share = deps.lists.shares(listId).find((candidate) => candidate.userId === user.id);
-    if (!share) throw listNotFound();
-    return { list, own: false, pinned: share.pinned };
+    const access = list ? readableBy(list, user, deps.lists) : undefined;
+    if (!list || !access) throw listNotFound();
+    return { list, ...access };
   };
 
   const owner = (user: UserRecord, listId: string): StoredList => {
@@ -253,6 +253,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
     await deps.lists.remove(list.id);
+    await deps.listsRemoved([list.id]);
     res.status(204).end();
   }));
 
@@ -276,6 +277,9 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const selected = origin as Record<string, unknown>;
     if (selected.kind === "catalog") {
       origins = { catalog: true, remote: [] };
+    } else if (selected.kind === "local") {
+      // Added from a library copy: readers see it only through a copy they are granted.
+      origins = { catalog: false, remote: [] };
     } else if (selected.kind === "remote" && typeof selected.libraryId === "string") {
       const libraries = (await deps.remoteLibraries(req)).filter((library) => library.enabled);
       if (!libraries.some((library) => library.id === selected.libraryId)) {

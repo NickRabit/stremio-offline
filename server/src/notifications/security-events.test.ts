@@ -550,6 +550,8 @@ async function routeFixture(
     ...ctx,
     deleteUserAccess: async () => undefined,
     permissionsChanged: async () => undefined,
+    listOwner: () => undefined,
+    listName: () => undefined,
   });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;

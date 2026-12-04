@@ -1771,6 +1771,7 @@ export const ru: Catalog = {
   "err.listItemOrigin": "Это название нельзя добавить отсюда.",
   "err.listOrder": "Порядок не совпадает со списком.",
   "err.listShareTarget": "Списком можно поделиться только с включёнными взрослыми учётными записями.",
+  "err.homeListInvalid": "Выберите один из своих списков для детской учётной записи.",
   "err.missingTitleKey": "Отсутствует ключ заголовка.",
   "err.missingFolder": "Отсутствует папка.",
   "err.missingLibraryItems": "Выберите хотя бы один элемент библиотеки.",

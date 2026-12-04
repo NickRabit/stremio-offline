@@ -1769,6 +1769,7 @@ export const es: Catalog = {
   "err.listItemOrigin": "Este título no se puede añadir desde aquí.",
   "err.listOrder": "El orden no coincide con la lista.",
   "err.listShareTarget": "Una lista solo se puede compartir con cuentas de adultos activas.",
+  "err.homeListInvalid": "Elige una de tus propias listas para una cuenta infantil.",
   "err.missingTitleKey": "Falta la clave del título.",
   "err.missingFolder": "Falta carpeta.",
   "err.missingLibraryItems": "Seleccione al menos un elemento de la biblioteca.",

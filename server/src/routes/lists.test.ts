@@ -32,14 +32,18 @@ interface Harness {
   base: string;
   lists: ListStore;
   database?: AppDatabase;
-  local: Map<string, ReadonlySet<string>>;
+  local: Map<string, ReadonlyMap<string, string>>;
   remote: Map<string, PublicRemoteLibrary[]>;
+  homeListWrites: number;
+  homeListOf(userId: string): string | undefined;
+  setHomeList(userId: string, listId: string | undefined): void;
+  listsRemoved(ids: string[]): Promise<void>;
   close(): Promise<void>;
 }
 
 async function mount(t: TestContext, options: { persistent: boolean } = { persistent: true }): Promise<Harness> {
   const users = [owner, recipient, stranger, child, disabled, administrator];
-  const accounts = new Map(users.map((user) => [user.id, user]));
+  const accounts = new Map(users.map((user) => [user.id, { ...user }]));
   const currentUser = (req: express.Request) => accounts.get(String(req.headers["x-user"] ?? ""));
   let clock = Date.parse("2026-01-01T00:00:00.000Z");
   let nextId = 1;
@@ -53,9 +57,18 @@ async function mount(t: TestContext, options: { persistent: boolean } = { persis
   if (database) lists.attachDatabase(database);
   await lists.load();
 
-  const local = new Map<string, ReadonlySet<string>>();
+  const local = new Map<string, ReadonlyMap<string, string>>();
   const remote = new Map<string, PublicRemoteLibrary[]>();
-  const store = { users: () => users } as unknown as Store;
+  let homeListWrites = 0;
+  const listsRemoved = async (ids: string[]) => {
+    const removed = new Set(ids);
+    const pointed = [...accounts.values()].filter((user) =>
+      user.child && user.homeList !== undefined && removed.has(user.homeList));
+    if (!pointed.length) return;
+    homeListWrites += 1;
+    for (const user of pointed) delete user.homeList;
+  };
+  const store = { users: () => [...accounts.values()] } as unknown as Store;
   const app = express();
   app.use(express.json());
   app.use("/api", roleMiddleware({
@@ -71,7 +84,8 @@ async function mount(t: TestContext, options: { persistent: boolean } = { persis
     store,
     currentUser,
     lists,
-    localTitles: (viewer) => local.get(viewer.id) ?? new Set(),
+    localTitles: (viewer) => local.get(viewer.id) ?? new Map(),
+    listsRemoved,
     remoteLibraries: async (req) => remote.get(currentUser(req)?.id ?? "") ?? [],
     posterOf: (value) => value === undefined || value === null ? undefined : String(value),
     proxied: (value) => value === undefined ? undefined : `proxied:${value}`,
@@ -92,6 +106,15 @@ async function mount(t: TestContext, options: { persistent: boolean } = { persis
     ...(database ? { database } : {}),
     local,
     remote,
+    get homeListWrites() { return homeListWrites; },
+    homeListOf: (userId) => accounts.get(userId)?.homeList,
+    setHomeList: (userId, listId) => {
+      const user = accounts.get(userId);
+      if (!user) return;
+      if (listId === undefined) delete user.homeList;
+      else user.homeList = listId;
+    },
+    listsRemoved,
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -199,7 +222,7 @@ test("remote and local visibility control items, totals, counts, posters and ava
     remoteLibrary("remote-emby", "emby"),
     remoteLibrary("remote-jellyfin", "jellyfin"),
   ]);
-  harness.local.set(owner.id, new Set(["movie:ttlocal"]));
+  harness.local.set(owner.id, new Map([["movie:ttlocal", "lib_local"]]));
   const list = await createList(harness.lists, "lst_bbbbbbbbbbbb");
   await harness.lists.setShares(list.id, [recipient.id], "2026-01-02T00:00:00.000Z");
   await harness.lists.addItem(list.id, {
@@ -233,7 +256,7 @@ test("remote and local visibility control items, totals, counts, posters and ava
   assert.equal(recipientLists.lists[0]?.count, 2);
   assert.deepEqual(recipientLists.lists[0]?.posters, ["proxied:cat.jpg", "proxied:both.jpg"]);
 
-  harness.local.set(recipient.id, new Set(["movie:ttlocal"]));
+  harness.local.set(recipient.id, new Map([["movie:ttlocal", "lib_local"]]));
   const withLocal = detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body);
   assert.equal(withLocal.total, 3);
   assert.deepEqual(withLocal.items.map((item) => item.id), ["ttcat", "ttlocal", "ttboth"]);
@@ -249,6 +272,15 @@ test("remote and local visibility control items, totals, counts, posters and ava
   assert.equal(mergedRemote.status, 200);
   assert.deepEqual((mergedRemote.body as { available: string[] }).available, ["jellyfin", "emby"]);
   assert.equal(detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body).total, 3);
+
+  // Added from a library copy: a reader without a copy of its own never sees it.
+  const addedLocal = await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
+    type: "movie", id: "ttownercopy", name: "Owner's copy", origin: { kind: "local" },
+  });
+  assert.equal(addedLocal.status, 201);
+  assert.equal(detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body).total, 3);
+  harness.local.set(recipient.id, new Map([["movie:ttlocal", "lib_local"], ["movie:ttownercopy", "lib_local/copy.mkv"]]));
+  assert.equal(detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body).total, 4);
 });
 
 test("list summaries, containing and sorting follow each viewer's own data", async (t) => {
@@ -400,6 +432,38 @@ test("administrators act on their own lists and read shared lists without owning
   const created = await call(harness, administrator, "POST", "/api/lists", { name: "Admin list" });
   assert.equal(created.status, 201);
   assert.equal((await call(harness, administrator, "PATCH", `/api/lists/${summary(created.body).id}`, { name: "Renamed" })).status, 200);
+});
+
+test("deleting a list clears children that named it and leaves untouched children alone", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const pointed = await createList(harness.lists, "lst_888888888888");
+  const unrelated = await createList(harness.lists, "lst_999999999999");
+  harness.setHomeList(child.id, pointed.id);
+  harness.setHomeList(recipient.id, unrelated.id);
+
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${pointed.id}`)).status, 204);
+  assert.equal(harness.homeListOf(child.id), undefined);
+  assert.equal(harness.homeListOf(recipient.id), unrelated.id);
+  assert.equal(harness.homeListWrites, 1);
+
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${unrelated.id}`)).status, 204);
+  assert.equal(harness.homeListOf(recipient.id), unrelated.id, "a non-child keeps the stored value");
+  assert.equal(harness.homeListWrites, 1, "nothing is written when no child pointed at the list");
+});
+
+test("removing an owner account clears the child Home list after the list store succeeds", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_aaaaaaaaaaab");
+  harness.setHomeList(child.id, list.id);
+
+  const owned = harness.lists.ownedBy(owner.id).map((entry) => entry.id);
+  await harness.lists.removeAccount(owner.id);
+  await harness.listsRemoved(owned);
+
+  assert.equal(harness.homeListOf(child.id), undefined);
+  assert.equal(harness.homeListWrites, 1);
 });
 
 test("without a database reads are empty and every write is unavailable", async (t) => {

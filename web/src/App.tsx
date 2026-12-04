@@ -3299,7 +3299,7 @@ export function App() {
   // detail for another.
   const homePlay = (card: HomeCard) => {
     if (card.kind === "remote") { openRemoteCard(card, true); return; }
-    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue") return;
+    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue" || card.kind === "list-title") return;
     // A catalogue card written from a library file plays that file; without one it has nothing to
     // play and opens its detail instead.
     if (card.kind === "resume-catalogue") {
@@ -3324,6 +3324,12 @@ export function App() {
    *  card on its own only shows the detail. */
   const homeOpen = (card: HomeCard, autoplay = false) => {
     if (card.kind === "remote") { openRemoteCard(card); return; }
+    // A list title opens its detail; a child's card that only a media server holds opens there.
+    if (card.kind === "list-title") {
+      if (card.remote && !card.local) { openRemoteCard(card.remote); return; }
+      openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}) });
+      return;
+    }
     if ((card.kind === "resume-file" || card.kind === "completed" || card.kind === "recent") && card.seriesPath) {
       const name = card.seriesPath.slice(card.seriesPath.lastIndexOf("/") + 1);
       openLocalSeriesAt(card.seriesPath, name, {

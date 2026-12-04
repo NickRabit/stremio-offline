@@ -1771,6 +1771,7 @@ export const pl: Catalog = {
   "err.listItemOrigin": "Tego tytułu nie można dodać stąd.",
   "err.listOrder": "Kolejność nie odpowiada liście.",
   "err.listShareTarget": "Listę można udostępnić tylko włączonym kontom dorosłych.",
+  "err.homeListInvalid": "Wybierz jedną ze swoich list dla konta dziecka.",
   "err.missingTitleKey": "Brak klucza tytułu.",
   "err.missingFolder": "Brakujący folder.",
   "err.missingLibraryItems": "Wybierz co najmniej jeden element biblioteki.",

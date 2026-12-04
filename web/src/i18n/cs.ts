@@ -1862,6 +1862,7 @@ export const cs: Catalog = {
   "err.listItemOrigin": "Tento titul odsud přidat nelze.",
   "err.listOrder": "Pořadí neodpovídá seznamu.",
   "err.listShareTarget": "Seznam lze sdílet jen se zapnutými účty dospělých.",
+  "err.homeListInvalid": "Pro dětský účet vyberte jeden ze svých seznamů.",
   "err.missingTitleKey": "Chybí klíč titulu.",
   "err.missingFolder": "Chybí složka.",
   "err.missingLibraryItems": "Vyberte alespoň jednu položku knihovny.",

@@ -1,5 +1,6 @@
 import { AppError } from "./errors.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
+import type { UserRecord } from "./users.js";
 
 export type ListSort = "manual" | "added" | "year" | "name";
 export const LIST_SORTS: readonly ListSort[] = ["manual", "added", "year", "name"];
@@ -528,6 +529,17 @@ export class ListStore {
   }
 }
 
+export function readableBy(
+  list: StoredList,
+  user: UserRecord | undefined,
+  store: ListStore,
+): { own: boolean; pinned: boolean } | undefined {
+  if (!user || user.disabled || user.child) return undefined;
+  if (list.ownerId === user.id) return { own: true, pinned: list.pinned };
+  const share = store.shares(list.id).find((candidate) => candidate.userId === user.id);
+  return share ? { own: false, pinned: share.pinned } : undefined;
+}
+
 export function sortItems(items: StoredListItem[], sort: ListSort): StoredListItem[] {
   const byName = (left: StoredListItem, right: StoredListItem) =>
     left.name.localeCompare(right.name, undefined, { sensitivity: "base" }) || left.position - right.position;
@@ -547,7 +559,7 @@ export function sortItems(items: StoredListItem[], sort: ListSort): StoredListIt
 export function itemVisible(
   item: StoredListItem,
   viewer: { child: boolean },
-  localTitles: ReadonlySet<string>,
+  localTitles: { has(key: string): boolean },
   remoteEnabled: ReadonlySet<string>,
 ): boolean {
   if (item.origins.catalog && !viewer.child) return true;
@@ -557,7 +569,7 @@ export function itemVisible(
 
 export function itemAvailability(
   item: StoredListItem,
-  localTitles: ReadonlySet<string>,
+  localTitles: { has(key: string): boolean },
   remote: ReadonlyMap<string, "jellyfin" | "emby">,
 ): Array<"local" | "jellyfin" | "emby"> {
   const available: Array<"local" | "jellyfin" | "emby"> = [];

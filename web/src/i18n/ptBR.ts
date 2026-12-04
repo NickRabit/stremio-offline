@@ -1769,6 +1769,7 @@ export const ptBR: Catalog = {
   "err.listItemOrigin": "Este título não pode ser adicionado daqui.",
   "err.listOrder": "A ordem não corresponde à lista.",
   "err.listShareTarget": "Uma lista só pode ser compartilhada com contas de adultos ativas.",
+  "err.homeListInvalid": "Escolha uma das suas próprias listas para uma conta infantil.",
   "err.missingTitleKey": "Chave de título ausente.",
   "err.missingFolder": "Pasta ausente.",
   "err.missingLibraryItems": "Selecione pelo menos um item de biblioteca.",

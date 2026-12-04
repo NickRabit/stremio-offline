@@ -17,7 +17,7 @@ export const HOME_LAYOUT_ROW_LIMIT = 200;
 export const HOME_LAYOUT_FEED_LIMIT = 50;
 
 export type BuiltinHomeRowId = "resume" | "completed" | "favorites" | "recent" | "episodes" | "tonight" | "confirm";
-export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string}`;
+export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string}` | `list:${string}`;
 
 /** Every shelf the page draws, in the page's order. `confirm` is a count in the heading, not a shelf. */
 export const HOME_ROWS = ["resume", "favorites", "tonight", "episodes", "completed", "recent", "confirm"] as const satisfies readonly BuiltinHomeRowId[];
@@ -40,6 +40,7 @@ export const HOME_BUILTIN_ROWS: readonly BuiltinHomeRowId[] = ["resume", "comple
 export const homeCatalogSelectionKey = (type: string, id: string) => `${encodeURIComponent(type)}:${encodeURIComponent(id)}`;
 export const homeCatalogRowId = (addonKey: string, type: string, id: string): HomeRowId =>
   `catalog:${encodeURIComponent(addonKey)}:${encodeURIComponent(type)}:${encodeURIComponent(id)}`;
+export const homeListRowId = (listId: string): HomeRowId => `list:${listId}`;
 
 /** The catalogue feed key a personal `homeLayout.feeds` entry stores: the addon and the
  *  catalogue it names, each part encoded the way `homeCatalogSelectionKey` encodes its own. */
@@ -121,6 +122,11 @@ export function parseHomeCatalogRowId(row: string): { addonKey: string; type: st
   }
 }
 
+export function parseHomeListRowId(row: string): string | undefined {
+  const parts = row.split(":");
+  return parts.length === 2 && parts[0] === "list" && parts[1] ? parts[1] : undefined;
+}
+
 export interface HomeProgress { position: number; duration: number }
 
 export interface RemoteHomeCard {
@@ -182,6 +188,12 @@ export type HomeCard = (
       poster?: string; wide?: string; season: number; episode: number; title?: string; released: string }
   | { kind: "discovery"; key: string; type: string; id: string; name: string; title: string;
       poster?: string; wide?: string; year?: string }
+  | { kind: "list-title"; key: string; type: "movie" | "series"; id: string; name: string; title: string;
+      poster?: string; wide?: string; year?: string;
+      available: Array<"local" | "jellyfin" | "emby">;
+      /** Child rows only: where the child opens it. */
+      local?: { path: string; itemKind: "file" | "folder"; libraryId: string };
+      remote?: { provider: "jellyfin" | "emby"; libraryId: string; itemId: string; itemType: "movie" | "series" } }
   | { kind: "tonight"; key: string; path: string; itemKind: "file" | "folder"; label: string;
       year?: string; poster?: string; wide?: string; libraryId: string;
       /** The catalogue title the library record names, when it names one: OK opens that title's
@@ -210,7 +222,7 @@ export interface HomeResponse { generatedAt: string; order: HomeOrderEntry[]; ro
  *  account could add is told apart from a feed it hid. */
 export interface HomeLayoutEntry {
   id: HomeRowId;
-  kind: "builtin" | "feed";
+  kind: "builtin" | "feed" | "list";
   label: string;
   shown: boolean;
   position: number;
