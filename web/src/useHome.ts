@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { readHomeCache, writeHomeCache } from "./home-cache";
-import { emptyHomeRows, homeReducer, homeRowsFor, isHomeCatalogRow, isHomeListRow, type HomeRows } from "./home-state";
+import { emptyHomeRows, homeReducer, homeRowsFor, isHomeCatalogRow, isHomeOrderRow, type HomeRows } from "./home-state";
 import { isScrolling } from "./home-omit";
 import type { HomeOrderEntry, HomeRowId } from "../../server/src/home";
 
@@ -40,9 +40,9 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const pending = useRef(new Set<HomeRowId>());
   const cacheTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** List rows already asked in this Home visit. Only the server's order names them, so a
-   *  list the order brings in is asked once, as soon as an answer shows it. */
-  const listsAsked = useRef(new Set<HomeRowId>());
+  /** Server-named rows already asked in this Home visit. A list or filter the order brings in
+   *  is asked once, as soon as an answer shows it. */
+  const orderRowsAsked = useRef(new Set<HomeRowId>());
   /** Bumped on an account change, so a retry planned for the previous account is dropped. */
   const epoch = useRef(0);
 
@@ -74,10 +74,10 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
         if (generation !== epoch.current) return;
         setOrder(response.order);
         orderRef.current = response.order;
-        const lists = response.order.map((entry) => entry.id).filter((id) => isHomeListRow(id) && !listsAsked.current.has(id));
-        if (lists.length) {
-          for (const id of lists) listsAsked.current.add(id);
-          refresh(lists, options);
+        const namedRows = response.order.map((entry) => entry.id).filter((id) => isHomeOrderRow(id) && !orderRowsAsked.current.has(id));
+        if (namedRows.length) {
+          for (const id of namedRows) orderRowsAsked.current.add(id);
+          refresh(namedRows, options);
         }
         const unfinished: HomeRowId[] = [];
         for (const row of rows) {
@@ -115,10 +115,10 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
       refresh(builtinRows.filter((row) => row !== "because"));
     }
     if (builtinRows.includes("because")) refresh(["because"]);
-    listsAsked.current.clear();
-    const lists = orderRef.current.map((entry) => entry.id).filter(isHomeListRow);
-    for (const id of lists) listsAsked.current.add(id);
-    refresh(lists);
+    orderRowsAsked.current.clear();
+    const namedRows = orderRef.current.map((entry) => entry.id).filter(isHomeOrderRow);
+    for (const id of namedRows) orderRowsAsked.current.add(id);
+    refresh(namedRows);
     refresh(orderRef.current.filter((entry) => isHomeCatalogRow(entry.id) && shown.current.has(entry.id)).map((entry) => entry.id));
   }, [builtinRows, refresh]);
 
@@ -129,7 +129,7 @@ export function useHome({ active, account, admin, playerOpen }: { active: boolea
     shown.current = shownCatalogueRows(rows);
     pending.current.clear();
     retries.current.clear();
-    listsAsked.current.clear();
+    orderRowsAsked.current.clear();
     for (const timer of timers.current) clearTimeout(timer);
     timers.current.clear();
     orderRef.current = order;

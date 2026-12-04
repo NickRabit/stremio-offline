@@ -19,7 +19,7 @@ import { ResourceError } from "../media-resources.js";
 import type { Store, UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { AddonRecord, MetaItem } from "../types.js";
-import { homeCatalogRowId, homeFeedSelectionKey, type RemoteHomeCard } from "../home.js";
+import { homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type RemoteHomeCard } from "../home.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 import { registerHomeRoutes, type CompletedJobView, type HomeDeps } from "./home.js";
 
@@ -2037,6 +2037,26 @@ test("Home draws the account's saved row order", async (t) => {
 
   const body = await (await api(harness.base, "/api/home", ALICE)).json() as { order: Array<{ id: string }> };
   assert.deepEqual(body.order.map((entry) => entry.id), [...defaultOrder].reverse());
+});
+
+test("a random filter row is marked for shuffling and the other sorts are not", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const random = { id: "aaaaaaaaaaaa", name: "Random films", type: "movie" as const, libraries: [], genres: [], watched: "any" as const, sort: "random" as const };
+  const added = { id: "bbbbbbbbbbbb", name: "New films", type: "movie" as const, libraries: [], genres: [], watched: "any" as const, sort: "added" as const };
+  harness.data(ALICE).prefs.homeLayout = {
+    order: [], hidden: [], feeds: [], filters: [random, added],
+  };
+
+  const body = await (await api(harness.base, "/api/home", ALICE)).json() as {
+    order: Array<{ id: string; title?: string; shuffle?: true }>;
+  };
+  const randomEntry = body.order.find((entry) => entry.id === homeFilterRowId(random.id));
+  const addedEntry = body.order.find((entry) => entry.id === homeFilterRowId(added.id));
+  assert.equal(randomEntry?.title, "Random films");
+  assert.equal(randomEntry?.shuffle, true);
+  assert.equal(addedEntry?.title, "New films");
+  assert.equal("shuffle" in addedEntry!, false);
 });
 
 test("a built-in row the account never placed keeps its default place", async (t) => {

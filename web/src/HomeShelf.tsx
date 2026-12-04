@@ -37,7 +37,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   actions: HomeCardActions;
   onRetry: (row: HomeRowId) => void;
   onShowAll: (target: ShowAllTarget) => void;
-  /** Tonight and Cinemeta can be reshuffled independently. */
+  /** The rows the server allows to be reshuffled. */
   onShuffle?: () => void;
   /** A shelf that loads only once it nears the screen; until then it is a placeholder. */
   onVisible?: () => void;
@@ -119,7 +119,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   return <section className="home-row" data-row={row}>
     <div className="subhead">
       <div className="home-head">{heading(rowTitle)}{row === "confirm" && state.total != null && <span className="count">{state.total}</span>}{partial && <button type="button" className="home-partial" title={t("home.partial")} aria-label={t("home.partial")} aria-expanded={explained} aria-controls={`home-partial-${row}`} onClick={() => setExplained((open) => !open)}><TriangleAlert aria-hidden="true"/></button>}</div>
-      {(row === "tonight" || row.startsWith("catalog:") ) && onShuffle && <button className="home-shuffle" aria-label={t("home.shuffle")} title={t("home.shuffle")} onClick={onShuffle}><Shuffle/></button>}
+      {onShuffle && <button className="home-shuffle" aria-label={t("home.shuffle")} title={t("home.shuffle")} onClick={onShuffle}><Shuffle/></button>}
       {target && (!child || childViewAllowed(target, catalogue)) && <button className="resume-show-all" onClick={() => onShowAll(target)}>{t(SHOW_ALL[row] ?? "library.showAll")}<ChevronRight/></button>}
     </div>
     {partial && explained && <div className="home-note" id={`home-partial-${row}`} role="note"><span>{t("home.partialHint")}</span><button className="home-retry" onClick={() => { setExplained(false); onRetry(row); }}>{t("home.retry")}</button></div>}

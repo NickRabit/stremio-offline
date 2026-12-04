@@ -1,0 +1,88 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  HOME_FILTER_GENRES,
+  homeFilterDraft,
+  homeFilterGenreOptions,
+  homeFilterIsValid,
+  homeFilterLibraries,
+  homeFilterPayload,
+  homeFilterWithType,
+} from "./home-filter";
+import { setLocale } from "./i18n";
+
+beforeEach(() => setLocale("en"));
+
+describe("home filters", () => {
+  it("offers the film and series genre lists", () => {
+    expect(HOME_FILTER_GENRES.movie).toEqual([
+      "action", "adventure", "animation", "comedy", "crime", "documentary", "drama", "family", "fantasy",
+      "history", "horror", "music", "mystery", "romance", "scifi", "tvMovie", "thriller", "war", "western",
+    ]);
+    expect(HOME_FILTER_GENRES.series).toEqual([
+      "actionAdventure", "animation", "comedy", "crime", "documentary", "drama", "family", "kids",
+      "mystery", "news", "reality", "scifiFantasy", "soap", "talk", "warPolitics", "western",
+    ]);
+    expect(homeFilterGenreOptions("movie").map((genre) => genre.key).slice(0, 4))
+      .toEqual(["action", "adventure", "animation", "comedy"]);
+    expect(homeFilterGenreOptions("series").find((genre) => genre.key === "scifiFantasy")?.label)
+      .toBe("Sci-Fi & Fantasy");
+  });
+
+  it("offers libraries that take the chosen type", () => {
+    const libraries = [
+      { id: "all", name: "Everything" },
+      { id: "films", name: "Films", type: "movie" },
+      { id: "shows", name: "Shows", type: "series" },
+      { id: "mixed", name: "Mixed", type: "mixed" },
+    ];
+    expect(homeFilterLibraries(libraries, "movie").map((library) => library.id)).toEqual(["all", "films", "mixed"]);
+    expect(homeFilterLibraries(libraries, "series").map((library) => library.id)).toEqual(["all", "shows", "mixed"]);
+  });
+
+  it("drops genres the other type does not offer and clears the film length for series", () => {
+    const draft = {
+      ...homeFilterDraft(),
+      type: "movie" as const,
+      genres: ["action", "animation", "western"],
+      maxMinutes: "90",
+    };
+    const series = homeFilterWithType(draft, "series");
+    expect(series.type).toBe("series");
+    expect(series.genres).toEqual(["animation", "western"]);
+    expect(series.maxMinutes).toBe("");
+    expect(homeFilterWithType(series, "series")).toBe(series);
+  });
+
+  it("rejects a blank name, out-of-range numbers and a reversed year range", () => {
+    const base = { ...homeFilterDraft(), name: "Short films" };
+    expect(homeFilterIsValid(base)).toBe(true);
+    expect(homeFilterIsValid({ ...base, name: "   " })).toBe(false);
+    expect(homeFilterIsValid({ ...base, maxMinutes: "0" })).toBe(false);
+    expect(homeFilterIsValid({ ...base, maxMinutes: "601" })).toBe(false);
+    expect(homeFilterIsValid({ ...base, maxMinutes: "1.5" })).toBe(false);
+    expect(homeFilterIsValid({ ...base, maxMinutes: "600" })).toBe(true);
+    expect(homeFilterIsValid({ ...base, yearFrom: "1869" })).toBe(false);
+    expect(homeFilterIsValid({ ...base, yearTo: "2101" })).toBe(false);
+    expect(homeFilterIsValid({ ...base, yearFrom: "2025", yearTo: "2024" })).toBe(false);
+    expect(homeFilterIsValid({ ...base, yearFrom: "2024", yearTo: "2025" })).toBe(true);
+  });
+
+  it("trims the payload and leaves empty numbers out", () => {
+    const payload = homeFilterPayload({
+      ...homeFilterDraft(),
+      name: "  Short films  ",
+      maxMinutes: "100",
+      yearFrom: "1990",
+    });
+    expect(payload).toEqual({
+      name: "Short films",
+      type: "movie",
+      libraries: [],
+      genres: [],
+      watched: "any",
+      sort: "added",
+      maxMinutes: 100,
+      yearFrom: 1990,
+    });
+  });
+});

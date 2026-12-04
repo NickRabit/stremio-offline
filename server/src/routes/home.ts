@@ -1278,7 +1278,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       const target = arrangement.targets.get(id);
       const list = arrangement.lists.get(id);
       const filter = arrangement.filters.get(id);
-      return target ? { id, title: feedTitle(target) } : list ? { id, title: list.name } : filter ? { id, title: filter.name } : { id };
+      return target
+        ? { id, title: feedTitle(target) }
+        : list
+          ? { id, title: list.name }
+          : filter
+            ? { id, title: filter.name, ...(filter.sort === "random" ? { shuffle: true as const } : {}) }
+            : { id };
     });
     // Only the rows the order carries are built: a row an account never sees in `order` --
     // the administrator's `confirm` for anybody else, or any row it hid -- must not appear in

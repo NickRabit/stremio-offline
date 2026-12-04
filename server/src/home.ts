@@ -26,7 +26,7 @@ export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string
 /** Every shelf the page draws, in the page's order. `confirm` is a count in the heading, not a shelf. */
 export const HOME_ROWS = ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent", "confirm"] as const satisfies readonly BuiltinHomeRowId[];
 
-export interface HomeOrderEntry { id: HomeRowId; title?: string }
+export interface HomeOrderEntry { id: HomeRowId; title?: string; shuffle?: true }
 
 /** The rows one account's Home shows, in display order: addon carousels sit before `episodes`,
  *  `confirm` only for an administrator. */

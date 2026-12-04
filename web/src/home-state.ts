@@ -6,8 +6,8 @@ import type { Addon } from "./types";
 export { HOME_ROWS };
 
 export const isHomeCatalogRow = (row: HomeRowId): boolean => row.startsWith("catalog:");
-/** A pinned list, or a child's Home list: named only by the server's order. */
-export const isHomeListRow = (row: HomeRowId): boolean => row.startsWith("list:");
+/** A list or filter row: named only by the server's order. */
+export const isHomeOrderRow = (row: HomeRowId): boolean => row.startsWith("list:") || row.startsWith("filter:");
 
 /** A feed row's heading: the add-on and catalogue names with the catalogue's type appended, so
  *  two catalogues that share a name are told apart the way the catalogue picker tells them. */
