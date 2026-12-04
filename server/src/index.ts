@@ -3041,7 +3041,9 @@ const libraryScan = new LibraryScan({
   // The run has just rewritten the bindings, so the walks behind the next listing are primed
   // again. It runs in the background: the completion state is already saved and nobody is
   // waiting on the warm-up.
-  onCompleted: () => { void warmLibraryCaches(); return pruneStaleSuggestions(); },
+  // Titles the run matched get their genres, length and film series now, so a filtered Home
+  // row shows a new download the same day instead of after the backfill's six-hour wait.
+  onCompleted: () => { void warmLibraryCaches(); filmSeriesBackfill.wake(); return pruneStaleSuggestions(); },
   // A library with its automatic lookup switched off stays out of the walk the scanner
   // takes: no catalogue search, no refresh, and no fingerprint that could look like news.
   automaticLibraryEnabled: (libraryId) => {

@@ -29,6 +29,10 @@ export class FilmSeriesBackfill {
   private readonly busyMs: number;
   private controller?: AbortController;
   private loop?: Promise<void>;
+  /** Cuts the idle wait short; set only while the loop waits between passes. */
+  private idle?: AbortController;
+  /** A wake that came during a pass, which may have listed its titles before the new ones. */
+  private wakeRequested = false;
 
   constructor(
     private readonly deps: FilmSeriesBackfillDeps,
@@ -51,6 +55,13 @@ export class FilmSeriesBackfill {
     });
   }
 
+  /** A library scan has finished: titles it matched get their facts and series now, not
+   *  after the six-hour wait. A wake during a pass runs one more pass after it. */
+  wake(): void {
+    if (this.idle) this.idle.abort();
+    else this.wakeRequested = true;
+  }
+
   async stop(): Promise<void> {
     const running = this.loop;
     this.controller?.abort();
@@ -62,8 +73,9 @@ export class FilmSeriesBackfill {
   private async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
+        this.wakeRequested = false;
         await this.pass(signal);
-        if (!signal.aborted) await this.deps.sleep(this.idleMs, signal);
+        if (!signal.aborted && !this.wakeRequested) await this.idleWait(signal);
       } catch (error) {
         if (signal.aborted) return;
         log("WARN", "Home title backfill failed", {
@@ -75,6 +87,19 @@ export class FilmSeriesBackfill {
           if (signal.aborted) return;
         }
       }
+    }
+  }
+
+  private async idleWait(signal: AbortSignal): Promise<void> {
+    const idle = new AbortController();
+    this.idle = idle;
+    try {
+      await this.deps.sleep(this.idleMs, AbortSignal.any([signal, idle.signal]));
+    } catch (error) {
+      // Woken: go straight to the next pass. Stopped: the loop ends on its own signal.
+      if (!idle.signal.aborted || signal.aborted) throw error;
+    } finally {
+      if (this.idle === idle) this.idle = undefined;
     }
   }
 

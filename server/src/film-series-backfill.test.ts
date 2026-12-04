@@ -485,3 +485,67 @@ test("a key removed during the pass ends it at once", async (t) => {
 
   assert.deepEqual(requests, [1]);
 });
+
+test("a wake after a library scan starts the next pass without the six-hour wait", async (t) => {
+  const members = new FilmSeriesMembers();
+  const owned = [1];
+  const requests: number[] = [];
+  let idleCount = 0;
+  const idles: Array<() => void> = [];
+  const nextIdle = () => new Promise<void>((resolve) => idles.push(resolve));
+  const firstIdle = nextIdle();
+  const secondIdle = nextIdle();
+  const backfill = new FilmSeriesBackfill(dependencies(members, (ms, signal) => {
+    if (ms !== IDLE_MS) return Promise.resolve();
+    idles[idleCount++]?.();
+    return abortableSleep(signal);
+  }, {
+    candidates: () => owned,
+    lookup: async (tmdbId) => {
+      requests.push(tmdbId);
+      return { status: "none", facts: FACTS };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await firstIdle;
+  owned.push(7);
+  backfill.wake();
+  await secondIdle;
+
+  assert.deepEqual(requests, [1, 7]);
+});
+
+test("a wake during a pass runs one more pass right after it", async (t) => {
+  const members = new FilmSeriesMembers();
+  const owned = [1];
+  const requests: number[] = [];
+  let backfill!: FilmSeriesBackfill;
+  const idleCalls: number[] = [];
+  let announceIdle!: () => void;
+  const idleReached = new Promise<void>((resolve) => { announceIdle = resolve; });
+  backfill = new FilmSeriesBackfill(dependencies(members, (ms, signal) => {
+    if (ms !== IDLE_MS) return Promise.resolve();
+    idleCalls.push(ms);
+    announceIdle();
+    return abortableSleep(signal);
+  }, {
+    candidates: () => owned,
+    lookup: async (tmdbId) => {
+      requests.push(tmdbId);
+      if (tmdbId === 1) {
+        owned.push(7);
+        backfill.wake();
+      }
+      return { status: "none", facts: FACTS };
+    },
+  }), { pauseMs: PAUSE_MS, idleMs: IDLE_MS });
+  t.after(() => backfill.stop());
+
+  backfill.start();
+  await idleReached;
+
+  assert.deepEqual(requests, [1, 7], "the second pass ran before any idle wait");
+  assert.equal(idleCalls.length, 1);
+});

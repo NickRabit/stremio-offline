@@ -403,6 +403,8 @@ collections as a row, not as another kind of list.
   checked again after 90 days, never on a Home request.
 - **When:** the background pass that learns film series also fills missing
   facts, paced, pausing for playback and scans, honouring TMDB's 429 answers.
+  It runs at start, every six hours, and right after each finished library
+  scan, so a new download reaches a filtered row the same day.
   Until a title's facts are known, a row that filters by genre or length
   leaves it out.
 - **Without a TMDB key** there are no facts: genre and length conditions are
