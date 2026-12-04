@@ -132,6 +132,8 @@ class TitleExtrasState {
   val seriesFocus = FocusRequester()
   val relatedFocus = FocusRequester()
   var restoreSeriesId by mutableStateOf<String?>(null)
+  /** A movie's series request is still out, so a part to restore may yet appear in it. */
+  var seriesPending by mutableStateOf(false)
   var restoreRelatedId by mutableStateOf<String?>(null)
   var restorePersonKey: String? = null
   private var videosResolved by mutableStateOf<Boolean?>(null)
@@ -174,6 +176,7 @@ class TitleExtrasState {
     key = null
     extras = null
     filmSeries = null
+    seriesPending = false
     videosResolved = null
     loading = false
   }
@@ -181,18 +184,24 @@ class TitleExtrasState {
   suspend fun load(api: TvApi, type: String, id: String, language: String?) {
     val nextKey = "$type:$id"
     if (key == nextKey && extras != null) return
-    load(type, id) { api.titleExtras(type, id, language) }
-    if (key != nextKey || type != "movie") return
-    val current = request
-    val loaded = try {
-      api.filmSeries(type, id, language).series
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      null
+    seriesPending = type == "movie"
+    try {
+      load(type, id) { api.titleExtras(type, id, language) }
+      if (key != nextKey || type != "movie") return
+      val current = request
+      val loaded = try {
+        api.filmSeries(type, id, language).series
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+      if (current != request || key != nextKey) return
+      filmSeries = loaded
+    } finally {
+      // A newer title owns the flag once the key has moved on.
+      if (key == nextKey) seriesPending = false
     }
-    if (current != request || key != nextKey) return
-    filmSeries = loaded
   }
 
   suspend fun load(type: String, id: String, fetch: suspend () -> TitleExtrasDto?) {
@@ -520,10 +529,12 @@ fun TitleExtrasRows(
   val relatedState = rememberLazyListState()
   val castState = rememberLazyListState()
 
-  LaunchedEffect(extras.related, state.restoreRelatedId) {
+  LaunchedEffect(extras.related, state.restoreRelatedId, state.seriesPending, filmSeries) {
     val wanted = state.restoreRelatedId ?: return@LaunchedEffect
+    // A part opened from the series row may also be a related title, and the related answer
+    // usually lands first: wait for the series so focus returns to the row it was opened from.
     if (state.restoreSeriesId == wanted &&
-      filmSeries?.parts.orEmpty().any { it.id == wanted && it.isFocusable() }
+      (state.seriesPending || filmSeries?.parts.orEmpty().any { it.id == wanted && it.isFocusable() })
     ) {
       return@LaunchedEffect
     }
@@ -723,7 +734,10 @@ fun TitleExtrasRows(
           RelatedCard(
             title = title,
             imageUrl = imageUrl(title.poster),
-            onClick = { onRelated(title) },
+            onClick = {
+              state.restoreSeriesId = null
+              onRelated(title)
+            },
             modifier = if (restore || (state.restoreRelatedId == null && index == 0)) {
               Modifier.focusRequester(state.relatedFocus)
             } else {

@@ -5,6 +5,7 @@ package cz.stremiooffline.tv.ui.detail
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +19,7 @@ import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.FilmSeriesDto
 import cz.stremiooffline.tv.data.FilmSeriesPartDto
+import cz.stremiooffline.tv.data.FilmSeriesResponseDto
 import cz.stremiooffline.tv.data.NextEpisodeDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.RemoteItemContext
@@ -28,6 +30,10 @@ import cz.stremiooffline.tv.data.TitleRatingsDto
 import cz.stremiooffline.tv.data.TitleVideoDto
 import cz.stremiooffline.tv.data.VideoFactsDto
 import cz.stremiooffline.tv.ui.FakeTvApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -573,6 +579,54 @@ class TitleExtrasTest {
     compose.waitForIdle()
     compose.onNodeWithTag(filmSeriesPartTag(2)).assertIsFocused()
     assertNull(state.restoreSeriesId)
+    assertNull(state.restoreRelatedId)
+  }
+
+  @Test
+  fun `returning to a part waits for the series when the related answer lands first`() {
+    // On the television the extras (with related titles) answer before the series does. The part
+    // opened from the series row is often a related title too; focus must go back to the row the
+    // viewer left, not to the related card that happened to be drawn first.
+    val api = FakeTvApi().apply {
+      titleExtrasValue = extras()
+      filmSeriesValue = FilmSeriesResponseDto(series = focusableSeries())
+      filmSeriesGates["movie:tt1"] = CompletableDeferred()
+    }
+    val state = TitleExtrasState().apply {
+      restoreSeriesId = "tt2"
+      restoreRelatedId = "tt2"
+    }
+    mount(state)
+    CoroutineScope(Dispatchers.Unconfined).launch { state.load(api, "movie", "tt1", "cs") }
+
+    compose.waitForIdle()
+    compose.onNodeWithTag(relatedTitleTag("tt2")).assertIsNotFocused()
+    assertEquals("the related row leaves the restore to the series", "tt2", state.restoreRelatedId)
+
+    compose.runOnIdle { api.filmSeriesGates.getValue("movie:tt1").complete(Unit) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(filmSeriesPartTag(2)).assertIsFocused()
+    assertNull(state.restoreSeriesId)
+    assertNull(state.restoreRelatedId)
+  }
+
+  @Test
+  fun `returning to a related title still focuses it once the series lacks it`() {
+    val api = FakeTvApi().apply {
+      titleExtrasValue = extras()
+      filmSeriesValue = FilmSeriesResponseDto(series = null)
+      filmSeriesGates["movie:tt1"] = CompletableDeferred()
+    }
+    val state = TitleExtrasState().apply {
+      restoreSeriesId = "tt2"
+      restoreRelatedId = "tt2"
+    }
+    mount(state)
+    CoroutineScope(Dispatchers.Unconfined).launch { state.load(api, "movie", "tt1", "cs") }
+
+    compose.runOnIdle { api.filmSeriesGates.getValue("movie:tt1").complete(Unit) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(relatedTitleTag("tt2")).assertIsFocused()
     assertNull(state.restoreRelatedId)
   }
 
