@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -718,13 +718,13 @@ test("movie collection membership distinguishes found, none, missing and failed"
   const calls: string[] = [];
   assert.deepEqual(await tmdbMovieCollection(31410, config, async (url) => {
     calls.push(url);
-    return json({ belongs_to_collection: { id: 314 } });
-  }), { status: "found", collectionId: 314 });
+    return json({ belongs_to_collection: { id: 314 }, genres: [{ id: 35 }, { id: 28 }, { id: 35 }], runtime: 101 });
+  }), { status: "found", collectionId: 314, facts: { genres: ["action", "comedy"], runtime: 101 } });
   assert.equal(new URL(calls[0]!).pathname, "/3/movie/31410");
   assert.equal(new URL(calls[0]!).searchParams.has("append_to_response"), false);
 
-  assert.deepEqual(await tmdbMovieCollection(1, config, async () => json({})), { status: "none" });
-  assert.deepEqual(await tmdbMovieCollection(2, config, async () => json({}, 404)), { status: "none" });
+  assert.deepEqual(await tmdbMovieCollection(1, config, async () => json({ genres: [{ id: 18 }], runtime: 0 })), { status: "none", facts: { genres: ["drama"] } });
+  assert.deepEqual(await tmdbMovieCollection(2, config, async () => json({}, 404)), { status: "none", facts: { genres: [] } });
   assert.deepEqual(await tmdbMovieCollection(3, config, async () => json({}, 503)), { status: "failed" });
   assert.deepEqual(await tmdbMovieCollection(5, config, async () => new Response("{}", {
     status: 429,
@@ -734,6 +734,41 @@ test("movie collection membership distinguishes found, none, missing and failed"
     status: 429,
   })), { status: "failed", retryAfterMs: 60_000 });
   assert.deepEqual(await tmdbMovieCollection(4, config, async () => { throw new Error("offline"); }), { status: "failed" });
+});
+
+test("series facts use the first episode runtime and fall back to the last episode", async () => {
+  const calls: string[] = [];
+  assert.deepEqual(await tmdbSeriesFacts(700, config, async (url) => {
+    calls.push(url);
+    return json({
+      genres: [{ id: 10765 }, { id: 35 }, { id: 28 }],
+      episode_run_time: [0, 52],
+      last_episode_to_air: { runtime: 50 },
+    });
+  }), { status: "found", facts: { genres: ["action", "comedy", "scifiFantasy"], runtime: 52 } });
+  assert.equal(new URL(calls[0]!).pathname, "/3/tv/700");
+  assert.equal(new URL(calls[0]!).searchParams.has("append_to_response"), false);
+
+  assert.deepEqual(await tmdbSeriesFacts(701, config, async () => json({
+    episode_run_time: [],
+    last_episode_to_air: { runtime: 47 },
+  })), { status: "found", facts: { genres: [], runtime: 47 } });
+  assert.deepEqual(await tmdbSeriesFacts(702, config, async () => json({
+    episode_run_time: [-1, 0],
+    last_episode_to_air: { runtime: null },
+  })), { status: "found", facts: { genres: [] } });
+});
+
+test("series facts distinguish found, missing and rate limited", async () => {
+  assert.deepEqual(await tmdbSeriesFacts(703, config, async () => json({ genres: [{ id: 18 }] })), {
+    status: "found",
+    facts: { genres: ["drama"] },
+  });
+  assert.deepEqual(await tmdbSeriesFacts(704, config, async () => json({}, 404)), { status: "none" });
+  assert.deepEqual(await tmdbSeriesFacts(705, config, async () => new Response("{}", {
+    status: 429,
+    headers: { "retry-after": "15" },
+  })), { status: "failed", retryAfterMs: 15_000 });
 });
 
 test("a collection name is read without asking for its parts", async () => {

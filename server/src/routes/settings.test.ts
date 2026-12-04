@@ -19,7 +19,7 @@ import { publicAddon } from "../security.js";
 import { defaultInstanceSettings, defaultPrefs, type State, type Store, type StoredSourceProfile, type UserPrefs } from "../store.js";
 import type { AddonRecord } from "../types.js";
 import { emptyUserData, type Role, type UserData, type UserRecord } from "../users.js";
-import { homeCatalogRowId, homeFeedSelectionKey } from "../home.js";
+import { HOME_FILTER_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type HomeLayout } from "../home.js";
 import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { STREAM_SORTS } from "../stream-sort.js";
 import { DEFAULT_SUBTITLE_STYLE } from "../subtitle-style.js";
@@ -1845,6 +1845,91 @@ test("PATCH /api/settings refuses a Home layout beyond the caps and writes nothi
     assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.homeLayoutShape");
   }
   assert.deepEqual(harness.state.userData?.[CAROL]?.prefs, before);
+});
+
+test("PATCH /api/settings keeps existing filter ids and assigns server ids to new rows", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const existing = {
+    id: "existing01",
+    name: "Old row",
+    type: "movie",
+    libraries: ["lib_00000001"],
+    genres: ["comedy"],
+    watched: "any",
+    maxMinutes: 120,
+    yearFrom: 1990,
+    yearTo: 2020,
+    sort: "year",
+  };
+  const added = {
+    name: "  Unseen dramas  ",
+    type: "series",
+    libraries: [],
+    genres: ["drama", "comedy"],
+    watched: "unseen",
+    yearFrom: 2000,
+    sort: "random",
+  };
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { homeLayout: { order: [homeFilterRowId(existing.id)], hidden: [], feeds: [], filters: [existing, added] } },
+  });
+
+  assert.equal(response.status, 200);
+  const layout = harness.state.userData?.[CAROL]?.prefs.homeLayout as HomeLayout | undefined;
+  const filters = layout?.filters;
+  assert.equal(filters?.length, 2);
+  assert.deepEqual(filters?.[0], existing);
+  assert.match(filters?.[1]?.id ?? "", /^[a-z0-9]{12}$/);
+  assert.deepEqual(filters?.[1], {
+    id: filters?.[1]?.id,
+    name: "Unseen dramas",
+    type: "series",
+    libraries: [],
+    genres: ["comedy", "drama"],
+    watched: "unseen",
+    yearFrom: 2000,
+    sort: "random",
+  });
+  assert.deepEqual(layout?.order, [homeFilterRowId(existing.id)]);
+
+  const kept = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { homeLayout: { order: layout?.order, hidden: [], feeds: [] } },
+  });
+  assert.equal(kept.status, 200);
+  assert.deepEqual((harness.state.userData![CAROL]!.prefs.homeLayout as HomeLayout).filters, filters);
+});
+
+test("PATCH /api/settings refuses invalid or over-limit filters without writing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.userData![CAROL]!.prefs.homeLayout = { order: [], hidden: [], feeds: [], filters: [] };
+  const before = structuredClone(harness.state.userData![CAROL]!.prefs.homeLayout);
+  const valid = {
+    name: "Comedies",
+    type: "movie",
+    libraries: [],
+    genres: ["comedy"],
+    watched: "any",
+    sort: "added",
+  };
+  const bodies = [
+    { order: [], hidden: [], feeds: [], filters: {} },
+    { order: [], hidden: [], feeds: [], filters: [{ ...valid, name: "" }] },
+    { order: [], hidden: [], feeds: [], filters: Array.from({ length: HOME_FILTER_LIMIT + 1 }, (_, index) => ({ ...valid, name: `Row ${index}` })) },
+  ];
+
+  for (const homeLayout of bodies) {
+    const response = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { homeLayout } });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.homeFilterInvalid");
+  }
+  assert.deepEqual(harness.state.userData![CAROL]!.prefs.homeLayout, before);
 });
 
 test("settings export rechecks the captured administrator after flushing metadata", async (t) => {

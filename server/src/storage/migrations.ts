@@ -175,4 +175,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE INDEX list_shares_user ON list_shares(user_id)",
     ],
   },
+  {
+    version: 21,
+    statements: [
+      "CREATE TABLE title_facts (kind TEXT NOT NULL, tmdb_id INTEGER NOT NULL, genres TEXT NOT NULL, runtime INTEGER, checked_at INTEGER NOT NULL, PRIMARY KEY (kind, tmdb_id)) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

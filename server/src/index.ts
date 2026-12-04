@@ -46,12 +46,13 @@ import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, t
 import type { ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbGallery, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
 import { BecauseCache } from "./because.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
 import { FilmSeriesNames } from "./film-series-names.js";
+import { TitleFactsStore } from "./title-facts.js";
 import { ListStore } from "./lists.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
@@ -244,6 +245,7 @@ const signInPolicy = new SignInPolicy({
   trusted: () => installedClientAddressConfig().trusted,
 });
 const filmSeriesMembers = new FilmSeriesMembers();
+const titleFacts = new TitleFactsStore();
 const listStore = new ListStore();
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
@@ -252,6 +254,7 @@ try {
     store.attachDatabase(database);
     tmdbIds.attachDatabase(database);
     filmSeriesMembers.attachDatabase(database);
+    titleFacts.attachDatabase(database);
     listStore.attachDatabase(database);
     followStore.attachDatabase(database);
     metaStore.attachDatabase(database);
@@ -354,6 +357,8 @@ reportProgress();
 await tmdbIds.load(path.join(DATA_DIR, "tmdb-ids.json"));
 reportProgress();
 await filmSeriesMembers.load();
+reportProgress();
+await titleFacts.load();
 reportProgress();
 await attachTitleExtrasDisk(path.join(DATA_DIR, "title-extras"));
 reportProgress();
@@ -2327,6 +2332,7 @@ const PLAYBACK_IDLE_SECONDS = Number.isFinite(playbackIdleSeconds) && playbackId
 const playbackBusy = () => playback.diagnostics().sessions.some((session) => session.idleSeconds < PLAYBACK_IDLE_SECONDS);
 const filmSeriesBackfill = new FilmSeriesBackfill({
   members: filmSeriesMembers,
+  facts: titleFacts,
   // Jellyfin and Emby films are out of scope until their provider-id inventory is enumerated.
   candidates: () => [...ownedTitleKeys(
     Object.values(metaStore.qualifiedMeta()),
@@ -2335,10 +2341,18 @@ const filmSeriesBackfill = new FilmSeriesBackfill({
     const match = /^movie:(\d+)$/.exec(key);
     return match ? [Number(match[1])] : [];
   }),
+  seriesCandidates: () => [...ownedTitleKeys(
+    Object.values(metaStore.qualifiedMeta()),
+    (kind, imdb) => tmdbIds.tmdbOf(kind, imdb),
+  )].flatMap((key) => {
+    const match = /^series:(\d+)$/.exec(key);
+    return match ? [Number(match[1])] : [];
+  }),
   apiKey: () => store.settings().tmdbApiKey,
   // Playback wins, and a library scan already asks TMDB: the two must not compete for its limit.
   busy: () => playbackBusy() || ["running", "paused"].includes(libraryScan.snapshot().status),
   lookup: (tmdbId, apiKey, signal) => tmdbMovieCollection(tmdbId, { apiKey, language: "en" }, undefined, signal),
+  seriesLookup: (tmdbId, apiKey, signal) => tmdbSeriesFacts(tmdbId, { apiKey, language: "en" }, undefined, signal),
   now: Date.now,
   sleep: (ms, signal) => delay(ms, undefined, { signal }).then(() => undefined),
 });
@@ -3478,7 +3492,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows: curate.suggestionRows,
+registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {

@@ -18,6 +18,7 @@ const layout = (): HomeLayoutResponse => ({
     { id: trending, kind: "feed", label: "Extra · Trending", shown: false, position: 4, added: false },
   ],
   layout: { order: ["resume", "favorites", "completed", movie], hidden: ["completed"], feeds: [] },
+  filterOptions: { tmdb: true, libraries: [] },
 });
 
 let root: Root;
