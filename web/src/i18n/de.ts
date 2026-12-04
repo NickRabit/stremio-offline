@@ -1671,6 +1671,7 @@ export const de: Catalog = {
   "settings.homeFilterSeries": "Serien",
   "settings.homeFilterLibraries": "Mediatheken",
   "settings.homeFilterAllLibraries": "Alle Mediatheken",
+  "settings.homeFilterRemoveUnavailable": "Nicht verfügbare Mediatheken entfernen",
   "settings.homeFilterGenres": "Genres",
   "settings.homeFilterAnyGenre": "Beliebiges Genre",
   "settings.homeFilterNeedsTmdb": "Genres und Länge brauchen einen TMDB-Schlüssel in den Einstellungen.",

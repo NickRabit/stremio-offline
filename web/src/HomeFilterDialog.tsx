@@ -25,6 +25,8 @@ export function HomeFilterDialog(props: {
   useDialogViewport(overlay);
   const [draft, setDraft] = useState(() => homeFilterDraft(props.filter));
   const libraries = homeFilterLibraries(props.options.libraries, draft.type);
+  const offeredLibraryIds = new Set(libraries.map((library) => library.id));
+  const hasUnavailableLibraries = draft.libraries.some((id) => !offeredLibraryIds.has(id));
   const genres = homeFilterGenreOptions(draft.type);
   const valid = homeFilterIsValid(draft);
   const patch = (fields: Partial<typeof draft>) => setDraft((current) => ({ ...current, ...fields }));
@@ -73,6 +75,10 @@ export function HomeFilterDialog(props: {
               <span>{library.name}</span>
             </label>)}
           </div>
+          {hasUnavailableLibraries && <button type="button"
+            onClick={() => patch({ libraries: draft.libraries.filter((id) => offeredLibraryIds.has(id)) })}>
+            {t("settings.homeFilterRemoveUnavailable")}
+          </button>}
           {draft.libraries.length === 0 && <p className="identify-hint">{t("settings.homeFilterAllLibraries")}</p>}
         </div>
 
