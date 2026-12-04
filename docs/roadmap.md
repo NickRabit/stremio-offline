@@ -502,7 +502,10 @@ URL. [Samsung Stremio field report](https://github.com/Stremio/stremio-bugs/issu
 [Nuvio TV Smart](https://github.com/NuvioMedia/NuvioTVSmart).
 
 **First deliverable: sources on an existing title.** Serve a private manifest
-with a movie/series `stream` resource and an empty `catalogs` list. Resolve an
+with a movie/series `stream` resource restricted to the `tt` ID prefix and an
+empty `catalogs` list. The client sends the selected video's ID. Test a title
+opened from an IMDb-backed card and one from a TMDB-only card. Supporting the
+latter requires a confirmed ID mapping in a later milestone. Resolve an
 IMDb film or an exact series episode through the same account-visible local
 matches and source selection as [the catalogue routes](../server/src/routes/catalog.ts).
 Offer the local copy first. Return TV-reachable HTTPS URLs backed by
@@ -515,10 +518,17 @@ Resume and watched state belong to the TV client in this first release.
 Issue a revocable installation URL per profile after sign-in. Treat it as a
 credential that the client's account may sync. Give the player a separate,
 expiring read grant for one resource and its playlist children, usable without
-a browser session cookie. Recheck grants on reads, including artwork and
-subtitles. Cover revocation during playback and after library access changes.
+a browser session cookie. The current media resource owner includes a browser
+session ID. Introduce an installation-scoped owner for external reads and keep
+the normal session gate on the rest of the API. Recheck grants on reads,
+including artwork and subtitles. Cover revocation during playback and after library access changes.
 Redact both tokens from logs and keep private responses out of shared caches.
-Apply child-profile restrictions to direct requests as well as listings. Exclude
+Use the existing [AirPlay grants](../server/src/airplay-access.ts) as a reference
+for parent/child resource checks. Have an administrator issue a child's install
+for that child's TV profile. Allow granted libraries and gate upstream addons
+on the child's Catalogue browsing switch, including direct requests by IMDb
+ID. Anyone using a synced install acts as its issuing profile, regardless of
+the name shown by the TV. [Child accounts](users.md#child-accounts). Exclude
 this instance's own exported addon from upstream resolution to prevent loops.
 
 **Second deliverable: browse the library.** Start with one film row and one
@@ -535,6 +545,8 @@ per installation. Keep catalogue IDs stable across renames and rescans.
   Measure the actual payload, including accented labels, and test installation
   and refresh above and below that threshold in each client before setting a TV
   budget. Cache by installation and invalidate on grants or catalogue changes.
+  Nuvio also persists manifest data on the TV. Old row IDs must respect current
+  access immediately, even while their labels remain in the client's menu.
   [SDK builder](https://github.com/Stremio/stremio-addon-sdk/blob/master/src/builder.js).
 - **Genres.** Publish a deduplicated list of real genres actually available to
   the profile in the catalogue's optional `genre.options`. Nuvio builds its
@@ -545,6 +557,11 @@ per installation. Keep catalogue IDs stable across renames and rescans.
   when its genre is omitted. Test options with spaces, accents and ampersands.
   [Manifest contract](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/manifest.md),
   [Nuvio genre picker](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/ui/screens/search/discoverScreenMethods-01-clear-closing-picker.js).
+- **Home preview.** Nuvio defines Home row limits of 8, 10, 15 or 24 cards
+  for different devices and layouts. Increasing the response size cannot
+  guarantee a longer Home row. Put a known title beyond the preview and verify
+  it remains reachable through See All, Discover and search.
+  [Nuvio Home limits](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/ui/screens/home/homeConstants.js).
 - **Page size.** Advertise optional `skip` and `search`. Filter for visibility,
   genre and search, deduplicate by title, order with a stable ID tie-breaker,
   then take a bounded slice at the requested offset. Stremio Core sums returned
@@ -557,7 +574,13 @@ per installation. Keep catalogue IDs stable across renames and rescans.
 
 **Samsung acceptance.** Record the TV model, Tizen and app versions for both
 clients. Install from a fresh account, reopen after a cold start, and repeat
-after changing the catalogue selection. Exercise an empty library and a large
+after changing the catalogue selection. Start playback from a previously
+cached source list and seek after a long pause. Resume after an expired
+media grant through fresh stream resolution, then verify that revoking the
+installation blocks both cached reads and new grants. Bound advertised stream
+cache lifetime by the validity of the returned URLs. Nuvio can reuse completed source searches for 15 minutes.
+[Source-search cache](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/data/repository/streamSearchSessionCache.js).
+Exercise an empty library and a large
 mixed library across several pages, with duplicate titles and a restricted
 profile. Compare the returned IDs with the authorised library and record
 manifest bytes, first-row latency and D-pad responsiveness as rows and genres
