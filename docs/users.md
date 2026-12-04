@@ -466,6 +466,11 @@ accounts. Only the owner changes a list; the people it is shared with read it
 and decide whether to pin it to their own Home. A child account has no lists
 of its own and is never offered as someone to share with.
 
+On Android TV the rail has **Lists** too: it shows the account's own and
+shared lists, opens one, and pins or unpins it; the title detail of a
+catalogue film or series has **Add to list** for the account's own lists.
+Lists are made, renamed, shared and reordered on the web.
+
 Each reader sees only the titles it may see: a title added from a catalogue is
 visible to every adult reader; a title added from a library is visible only
 to a reader that is granted a library holding a copy. The count, the four
