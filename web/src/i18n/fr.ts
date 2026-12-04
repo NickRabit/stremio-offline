@@ -2098,6 +2098,7 @@ export const fr: Catalog = {
   "desktop.systemFfmpeg": "Utiliser le FFmpeg du système",
   "desktop.systemFfmpegText": "{path} peut convertir la vidéo sans carte graphique (libx264) ; le FFmpeg de l'application en a besoin. S'applique au redémarrage du serveur.",
   "tv.navSearch": "Rechercher",
+  "tv.listsCreateOnWeb": "Les listes se créent sur le web. Créez-en une là-bas et elle apparaîtra ici.",
   "tv.connectTitle": "Se connecter à votre serveur",
   "tv.serverAddress": "Adresse du serveur",
   "tv.serverFound": "Stremio Offline {version}",

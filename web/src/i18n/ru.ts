@@ -2100,6 +2100,7 @@ export const ru: Catalog = {
   "desktop.systemFfmpeg": "Использовать системный FFmpeg",
   "desktop.systemFfmpegText": "{path} может конвертировать видео без видеокарты (libx264); собственному FFmpeg приложения она нужна. Применяется после перезапуска сервера.",
   "tv.navSearch": "Поиск",
+  "tv.listsCreateOnWeb": "Списки создаются в веб-версии. Создайте список там, и он появится здесь.",
   "tv.connectTitle": "Подключитесь к своему серверу",
   "tv.serverAddress": "Адрес сервера",
   "tv.serverFound": "Stremio Offline {version}",

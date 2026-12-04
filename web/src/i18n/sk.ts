@@ -2100,6 +2100,7 @@ export const sk: Catalog = {
   "desktop.systemFfmpeg": "Použiť systémový FFmpeg",
   "desktop.systemFfmpegText": "{path} dokáže prevádzať video aj bez grafickej karty (libx264); vlastný FFmpeg aplikácie ju potrebuje. Prejaví sa po reštarte servera.",
   "tv.navSearch": "Hľadať",
+  "tv.listsCreateOnWeb": "Zoznamy sa vytvárajú na webe. Založte tam zoznam a objaví sa tu.",
   "tv.connectTitle": "Pripojte sa k svojmu serveru",
   "tv.serverAddress": "Adresa servera",
   "tv.serverFound": "Stremio Offline {version}",

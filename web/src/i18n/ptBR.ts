@@ -2098,6 +2098,7 @@ export const ptBR: Catalog = {
   "desktop.systemFfmpeg": "Usar o FFmpeg do sistema",
   "desktop.systemFfmpegText": "{path} converte vídeo sem placa de vídeo (libx264); o FFmpeg do próprio aplicativo precisa de uma. Vale após reiniciar o servidor.",
   "tv.navSearch": "Pesquisar",
+  "tv.listsCreateOnWeb": "As listas são criadas na web. Crie uma lá e ela aparece aqui.",
   "tv.connectTitle": "Conecte-se ao seu servidor",
   "tv.serverAddress": "Endereço do servidor",
   "tv.serverFound": "Stremio Offline {version}",

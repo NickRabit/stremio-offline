@@ -2195,6 +2195,7 @@ export const en = {
   "desktop.systemFfmpeg": "Use the system's FFmpeg",
   "desktop.systemFfmpegText": "{path} can convert video without a graphics card (libx264); the app's own FFmpeg needs one. Applies once the server restarts.",
   "tv.navSearch": "Search",
+  "tv.listsCreateOnWeb": "Lists are created on the web. Make one there and it shows up here.",
   "tv.connectTitle": "Connect to your server",
   "tv.serverAddress": "Server address",
   "tv.serverFound": "Stremio Offline {version}",

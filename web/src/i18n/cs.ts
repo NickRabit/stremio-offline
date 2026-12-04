@@ -2191,6 +2191,7 @@ export const cs: Catalog = {
   "desktop.systemFfmpeg": "Použít systémový FFmpeg",
   "desktop.systemFfmpegText": "{path} umí převádět video i bez grafické karty (libx264), vlastní FFmpeg aplikace ji potřebuje. Projeví se po restartu serveru.",
   "tv.navSearch": "Hledat",
+  "tv.listsCreateOnWeb": "Seznamy se vytvářejí na webu. Založte tam seznam a objeví se tady.",
   "tv.connectTitle": "Připojte se ke svému serveru",
   "tv.serverAddress": "Adresa serveru",
   "tv.serverFound": "Stremio Offline {version}",
