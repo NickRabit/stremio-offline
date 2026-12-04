@@ -109,6 +109,7 @@ fun HomeCard.heroMetaRef(): Pair<String, String>? = when (this) {
   is HomeCard.ResumeCatalogue -> type to id
   is HomeCard.Episode -> type to metaId
   is HomeCard.Discovery -> type to id
+  is HomeCard.ListTitle -> type to id
   is HomeCard.FavoriteCatalogue -> type to id
   is HomeCard.Tonight -> title?.let { it.type to it.id }
   is HomeCard.Favorite -> title?.let { it.type to it.id }
@@ -218,6 +219,36 @@ fun actionFor(card: HomeCard): HomeAction = when (card) {
       type = card.type,
     ),
   )
+  is HomeCard.ListTitle -> when {
+    card.local != null -> if (card.local.itemKind == "folder") {
+      HomeAction.OpenLibrary(card.local.path)
+    } else {
+      play(card.local.path, card.name)
+    }
+    card.remote != null -> {
+      val remote = card.remote
+      HomeAction.OpenRemote(
+        RemoteDetailData(
+          libraryId = remote.libraryId,
+          libraryName = "",
+          provider = remote.provider,
+          item = RemoteItemDto(
+            id = remote.itemId,
+            name = card.name,
+            type = remote.itemType,
+            poster = card.poster,
+          ),
+        ),
+      )
+    }
+    else -> HomeAction.OpenCatalog(
+      CatalogDetailArgs(
+        meta = MetaDto(id = card.id, type = card.type, name = card.name, poster = card.poster),
+        addonName = "",
+        type = card.type,
+      ),
+    )
+  }
   is HomeCard.FavoriteCatalogue -> HomeAction.OpenCatalog(
     CatalogDetailArgs(
       meta = MetaDto(id = card.id, type = card.type, name = card.name, poster = card.poster),

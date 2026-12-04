@@ -40,6 +40,7 @@ class DetailActionRowTest {
     "row_sources",
     "row_to_library",
     "row_favourite",
+    "row_add_to_list",
     "row_unwatched",
     "row_watched",
     "row_extra_a",
@@ -49,6 +50,7 @@ class DetailActionRowTest {
   private fun mount(
     startOver: DetailAction? = action("row_start_over"),
     toLibrary: DetailAction? = action("row_to_library"),
+    addToList: DetailAction? = action("row_add_to_list"),
     unwatched: DetailAction? = action("row_unwatched"),
     watched: DetailAction? = action("row_watched"),
     extras: List<DetailAction> = listOf(action("row_extra_a"), action("row_extra_b")),
@@ -66,6 +68,7 @@ class DetailActionRowTest {
           onClick = {},
           tag = "row_favourite",
         ),
+        addToList = addToList,
         unwatched = unwatched,
         watched = watched,
         caption = remember { ActionCaption() },
@@ -94,6 +97,7 @@ class DetailActionRowTest {
         "row_start_over",
         "row_to_library",
         "row_favourite",
+        "row_add_to_list",
         "row_unwatched",
         "row_watched",
         "row_extra_a",
@@ -108,7 +112,7 @@ class DetailActionRowTest {
     mount(startOver = null, unwatched = null, extras = emptyList())
 
     assertEquals(
-      listOf(primaryTag, "row_sources", "row_to_library", "row_favourite", "row_watched"),
+      listOf(primaryTag, "row_sources", "row_to_library", "row_favourite", "row_add_to_list", "row_watched"),
       drawnOrder(),
     )
   }
@@ -122,7 +126,7 @@ class DetailActionRowTest {
     assertEquals(1, heights.values.distinct().size)
 
     // The row's own slots take the web's short names; an extra keeps the name it was given.
-    listOf("From start", "To library", "Favourite", "Unwatched", "Watched", "row_extra_a", "row_extra_b")
+    listOf("From start", "To library", "Favourite", "Add to list", "Unwatched", "Watched", "row_extra_a", "row_extra_b")
       .forEach { compose.onNodeWithText(it).assertExists() }
   }
 

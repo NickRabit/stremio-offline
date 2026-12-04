@@ -80,6 +80,7 @@ class DownloadsNavigationTest {
     press(Key.DirectionLeft)
     compose.onNodeWithTag(railTag(Section.Favorites)).assertIsFocused()
     press(Key.DirectionDown)
+    press(Key.DirectionDown)
     compose.onNodeWithTag(railTag(Section.Downloads)).assertIsFocused()
     press(Key.DirectionCenter)
 
@@ -117,6 +118,7 @@ class DownloadsNavigationTest {
       ),
     )
     press(Key.DirectionLeft)
+    press(Key.DirectionDown)
     press(Key.DirectionDown)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(railTag(Section.Downloads)).assertIsFocused()

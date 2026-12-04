@@ -213,4 +213,36 @@ class HomeOrderTest {
     val content = viewModel.state.rows.first { it.id == "catalog:b" }.content
     assertEquals(listOf("b"), (content as RowContent.Cards).items.map { it.key })
   }
+
+  @Test
+  fun `a list row uses the order title and is requested with built-ins`() = runTest(dispatcher) {
+    val order = listOf(HomeOrderEntry("resume"), HomeOrderEntry("list:l1", "Family films"))
+    val api = FakeTvApi()
+    api.homeHandler = { rows ->
+      if (rows.isEmpty()) {
+        HomeResponseDto(order = order)
+      } else {
+        HomeResponseDto(
+          order = order,
+          rows = mapOf(
+            "resume" to row(resumeFile("resume")),
+            "list:l1" to row(
+              HomeCard.ListTitle(key = "list:l1:movie:tt1", id = "tt1", name = "Heat", title = "Heat"),
+            ),
+          ),
+        )
+      }
+    }
+
+    val viewModel = HomeViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+
+    assertEquals(listOf("resume", "list:l1"), api.homeRequests[1])
+    assertEquals(2, api.homeRequests.size)
+    val list = viewModel.state.rows.first { it.id == "list:l1" }
+    assertEquals("Family films", list.title)
+    assertEquals(false, list.catalog)
+    assertEquals(listOf("list:l1:movie:tt1"), (list.content as RowContent.Cards).items.map { it.key })
+  }
 }

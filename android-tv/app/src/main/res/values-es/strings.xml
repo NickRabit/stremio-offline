@@ -23,6 +23,7 @@
   <string name="nav_catalog">Catálogo</string>
   <string name="nav_library">Biblioteca</string>
   <string name="nav_favorites">Favoritos</string>
+  <string name="nav_lists">Listas</string>
   <string name="nav_downloads">Descargas</string>
   <string name="nav_resume">Seguir viendo</string>
   <string name="nav_settings">Configuración</string>
@@ -188,6 +189,22 @@
   <string name="favorites_empty_all_text">Marca una película o una serie con una estrella y aparecerá aquí.</string>
   <string name="favorites_empty_movies_text">Marca una película con una estrella y aparecerá aquí.</string>
   <string name="favorites_empty_series_text">Marca una serie con una estrella y aparecerá aquí.</string>
+  <string name="lists_own">Mis listas</string>
+  <string name="lists_shared">Compartidas conmigo</string>
+  <string name="lists_shared_by">De %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">1 título</item>
+    <item quantity="other">%1$s títulos</item>
+  </plurals>
+  <string name="lists_pin">Fijar en Inicio</string>
+  <string name="lists_unpin">Quitar de Inicio</string>
+  <string name="lists_pinned">En Inicio</string>
+  <string name="lists_add_to">Añadir a una lista</string>
+  <string name="lists_add_to_title">Añadir «%1$s» a una lista</string>
+  <string name="lists_empty">Aún no hay listas. Abre un título y elige Añadir a una lista.</string>
+  <string name="lists_empty_list">Esta lista está vacía.</string>
+  <string name="lists_unavailable">Ahora no se pueden guardar listas en este servidor.</string>
+  <string name="tv_lists_create_on_web">Las listas se crean en la web. Crea una allí y aparecerá aquí.</string>
   <string name="resume_title">Seguir viendo</string>
   <string name="resume_filter_all">Todo</string>
   <string name="resume_filter_movies">Películas</string>

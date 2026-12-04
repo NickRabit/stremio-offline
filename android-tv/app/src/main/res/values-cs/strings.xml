@@ -23,6 +23,7 @@
   <string name="nav_catalog">Katalog</string>
   <string name="nav_library">Knihovna</string>
   <string name="nav_favorites">Oblíbené</string>
+  <string name="nav_lists">Seznamy</string>
   <string name="nav_downloads">Stahování</string>
   <string name="nav_resume">Pokračovat ve sledování</string>
   <string name="nav_settings">Nastavení</string>
@@ -192,6 +193,24 @@
   <string name="favorites_empty_all_text">Označte film nebo seriál hvězdičkou a objeví se tady.</string>
   <string name="favorites_empty_movies_text">Označte film hvězdičkou a objeví se tady.</string>
   <string name="favorites_empty_series_text">Označte seriál hvězdičkou a objeví se tady.</string>
+  <string name="lists_own">Moje seznamy</string>
+  <string name="lists_shared">Sdílené se mnou</string>
+  <string name="lists_shared_by">Od %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">1 titul</item>
+    <item quantity="few">%1$s tituly</item>
+    <item quantity="many">%1$s titulů</item>
+    <item quantity="other">%1$s titulů</item>
+  </plurals>
+  <string name="lists_pin">Připnout na Domů</string>
+  <string name="lists_unpin">Odepnout z Domů</string>
+  <string name="lists_pinned">Na Domů</string>
+  <string name="lists_add_to">Přidat do seznamu</string>
+  <string name="lists_add_to_title">Přidat „%1$s“ do seznamu</string>
+  <string name="lists_empty">Zatím tu nejsou žádné seznamy. Otevřete titul a zvolte Přidat do seznamu.</string>
+  <string name="lists_empty_list">Seznam je prázdný.</string>
+  <string name="lists_unavailable">Seznamy teď na tomto serveru nelze ukládat.</string>
+  <string name="tv_lists_create_on_web">Seznamy se vytvářejí na webu. Založte tam seznam a objeví se tady.</string>
   <string name="resume_title">Pokračovat ve sledování</string>
   <string name="resume_filter_all">Vše</string>
   <string name="resume_filter_movies">Filmy</string>

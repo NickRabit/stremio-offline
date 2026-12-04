@@ -23,6 +23,7 @@
   <string name="nav_catalog">Catalog</string>
   <string name="nav_library">Library</string>
   <string name="nav_favorites">Favourites</string>
+  <string name="nav_lists">Lists</string>
   <string name="nav_downloads">Downloads</string>
   <string name="nav_resume">Continue watching</string>
   <string name="nav_settings">Settings</string>
@@ -188,6 +189,22 @@
   <string name="favorites_empty_all_text">Star a film or a series and it appears here.</string>
   <string name="favorites_empty_movies_text">Star a film and it appears here.</string>
   <string name="favorites_empty_series_text">Star a series and it appears here.</string>
+  <string name="lists_own">My lists</string>
+  <string name="lists_shared">Shared with me</string>
+  <string name="lists_shared_by">From %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">1 title</item>
+    <item quantity="other">%1$s titles</item>
+  </plurals>
+  <string name="lists_pin">Pin to Home</string>
+  <string name="lists_unpin">Unpin from Home</string>
+  <string name="lists_pinned">On Home</string>
+  <string name="lists_add_to">Add to list</string>
+  <string name="lists_add_to_title">Add “%1$s” to a list</string>
+  <string name="lists_empty">No lists yet. Open a title and choose Add to list.</string>
+  <string name="lists_empty_list">This list is empty.</string>
+  <string name="lists_unavailable">Lists cannot be stored on this server right now.</string>
+  <string name="tv_lists_create_on_web">Lists are created on the web. Make one there and it shows up here.</string>
   <string name="resume_title">Continue watching</string>
   <string name="resume_filter_all">All</string>
   <string name="resume_filter_movies">Films</string>

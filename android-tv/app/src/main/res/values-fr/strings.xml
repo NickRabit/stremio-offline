@@ -23,6 +23,7 @@
   <string name="nav_catalog">Catalogue</string>
   <string name="nav_library">Bibliothèque</string>
   <string name="nav_favorites">Favoris</string>
+  <string name="nav_lists">Listes</string>
   <string name="nav_downloads">Téléch.</string>
   <string name="nav_resume">Continuer à regarder</string>
   <string name="nav_settings">Paramètres</string>
@@ -188,6 +189,22 @@
   <string name="favorites_empty_all_text">Ajoutez une étoile à un film ou à une série et il apparaîtra ici.</string>
   <string name="favorites_empty_movies_text">Ajoutez une étoile à un film et il apparaîtra ici.</string>
   <string name="favorites_empty_series_text">Ajoutez une étoile à une série et elle apparaîtra ici.</string>
+  <string name="lists_own">Mes listes</string>
+  <string name="lists_shared">Partagées avec moi</string>
+  <string name="lists_shared_by">De %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">%1$s titre</item>
+    <item quantity="other">%1$s titres</item>
+  </plurals>
+  <string name="lists_pin">Épingler à l\'accueil</string>
+  <string name="lists_unpin">Retirer de l\'accueil</string>
+  <string name="lists_pinned">À l\'accueil</string>
+  <string name="lists_add_to">Ajouter à une liste</string>
+  <string name="lists_add_to_title">Ajouter « %1$s » à une liste</string>
+  <string name="lists_empty">Aucune liste pour l\'instant. Ouvrez un titre et choisissez Ajouter à une liste.</string>
+  <string name="lists_empty_list">Cette liste est vide.</string>
+  <string name="lists_unavailable">Les listes ne peuvent pas être enregistrées sur ce serveur pour le moment.</string>
+  <string name="tv_lists_create_on_web">Les listes se créent sur le web. Créez-en une là-bas et elle apparaîtra ici.</string>
   <string name="resume_title">Continuer à regarder</string>
   <string name="resume_filter_all">Tout</string>
   <string name="resume_filter_movies">Films</string>

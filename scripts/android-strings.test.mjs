@@ -42,6 +42,23 @@ test("renders a plural entry as <plurals>", () => {
   );
 });
 
+test("fills Android's required many form from other for Czech and Slovak", () => {
+  assert.equal(
+    renderEntry(
+      "lists_count",
+      { one: "1 title", other: "{count} titles" },
+      { one: "1 titul", few: "{count} tituly", other: "{count} titulů" },
+      "cs",
+    ),
+    "  <plurals name=\"lists_count\">\n"
+      + "    <item quantity=\"one\">1 titul</item>\n"
+      + "    <item quantity=\"few\">%1$s tituly</item>\n"
+      + "    <item quantity=\"many\">%1$s titulů</item>\n"
+      + "    <item quantity=\"other\">%1$s titulů</item>\n"
+      + "  </plurals>",
+  );
+});
+
 test("escapes apostrophes, quotes, entities and leading markers", () => {
   assert.equal(escapeAndroid("It's"), "It\\'s");
   assert.equal(escapeAndroid('say "hi"'), 'say \\"hi\\"');

@@ -93,7 +93,9 @@ internal fun typeTag(type: String): String = when (type) {
  *  (film/seriál)", told apart the way the catalogue picker tells its twin lists apart. */
 @Composable
 internal fun homeRowLabel(row: HomeLayoutRow): String =
-  if (row.kind == "builtin") {
+  if (row.kind == "list") {
+    row.label
+  } else if (row.kind == "builtin") {
     // An unknown built-in key still beats showing "home." at the viewer.
     BUILTIN_LABELS[row.label]?.let { stringResource(it) } ?: row.label.removePrefix("home.")
   } else {

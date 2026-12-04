@@ -30,6 +30,7 @@ fun PosterGrid(
   onOpen: (MetaDto) -> Unit,
   onNearEnd: () -> Unit,
   gridFocus: FocusRequester,
+  firstItemFocus: FocusRequester? = null,
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier) {
@@ -43,7 +44,8 @@ fun PosterGrid(
       verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
       itemsIndexed(items, key = { _, item -> "${item.type}:${item.id}" }) { index, item ->
-        val requester = remember(item.id) { FocusRequester() }
+        val fallback = remember(item.id) { FocusRequester() }
+        val requester = if (index == 0 && firstItemFocus != null) firstItemFocus else fallback
         PosterCard(
           name = item.name,
           imageUrl = imageUrl(item.poster ?: item.background),

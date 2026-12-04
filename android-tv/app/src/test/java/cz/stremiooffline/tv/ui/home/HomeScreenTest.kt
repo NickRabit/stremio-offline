@@ -125,6 +125,30 @@ class HomeScreenTest {
   }
 
   @Test
+  fun `a list row shows the order title and its cards`() {
+    val api = FakeTvApi()
+    val opened = mutableListOf<HomeAction>()
+    serve(
+      api,
+      listOf(HomeOrderEntry("list:l1", "Family films")),
+      mapOf(
+        "list:l1" to row(
+          HomeCard.ListTitle(key = "list:l1:movie:tt1", type = "movie", id = "tt1", name = "Heat", title = "Heat"),
+        ),
+      ),
+    )
+    mount(api, onAction = { opened += it })
+    compose.waitForIdle()
+
+    compose.onNodeWithText("Family films").assertExists()
+    compose.onNodeWithTag(homeCardTag("list:l1:movie:tt1")).assertIsFocused()
+    compose.onNodeWithTag(TagBackdropTitle).assertTextEquals("Heat")
+    compose.onNodeWithTag(homeCardTag("list:l1:movie:tt1")).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    assertEquals("tt1", (opened.single() as HomeAction.OpenCatalog).args.meta.id)
+  }
+
+  @Test
   fun `right moves within the row and the backdrop follows`() {
     val api = FakeTvApi()
     serve(api, order("resume"), mapOf("resume" to row(resumeFile("a", "First"), resumeFile("b", "Second"))))

@@ -20,6 +20,24 @@ interface FavoritesApi {
   suspend fun favorites(filter: FavoriteFilter = FavoriteFilter.All, limit: Int = 60, skip: Int = 0): FavoritesPage
 }
 
+interface ListsApi {
+  suspend fun lists(): ListsResponse = throw ApiError(ApiFailure.Generic)
+
+  suspend fun list(id: String, offset: Int = 0, limit: Int = 60): ListResponse =
+    throw ApiError(ApiFailure.Generic)
+
+  suspend fun pinList(id: String, pinned: Boolean): ListSummary = throw ApiError(ApiFailure.Generic)
+
+  suspend fun listsContaining(type: String, id: String): List<String> =
+    throw ApiError(ApiFailure.Generic)
+
+  suspend fun addToList(id: String, item: ListItemView): ListItemView =
+    throw ApiError(ApiFailure.Generic)
+
+  suspend fun removeFromList(id: String, type: String, titleId: String): Unit =
+    throw ApiError(ApiFailure.Generic)
+}
+
 /** The one merged Continue watching list: Home's resume row paged and filtered, plus the forget
  *  that drops every stored key one card stands for. */
 interface ResumeApi {
@@ -241,7 +259,7 @@ interface RemoteLibraryApi {
 }
 
 /** Everything a signed-in screen does: library, detail, catalogue, Home, images and playback. */
-interface TvApi : LibraryApi, FavoritesApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
+interface TvApi : LibraryApi, FavoritesApi, ListsApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
   val http: OkHttpClient
   /** The address as the user typed it, shown on the Settings screen. */
   val serverAddress: String

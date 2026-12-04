@@ -60,7 +60,7 @@ class SettingsRestoreTest {
     // The account item of the rail opens Settings.
     press(Key.DirectionLeft)
     var guard = 0
-    while (!isFocusedOn(railTag(Section.Account)) && guard++ < 5) press(Key.DirectionDown)
+    while (!isFocusedOn(railTag(Section.Account)) && guard++ < 8) press(Key.DirectionDown)
     compose.onNodeWithTag(railTag(Section.Account)).assertIsFocused()
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsRowServer).assertExists()

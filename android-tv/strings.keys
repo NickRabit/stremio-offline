@@ -22,6 +22,7 @@ nav.home
 nav.catalog
 nav.library
 nav.favorites
+nav.lists
 nav.downloads
 nav.resume
 nav.settings
@@ -181,6 +182,19 @@ favorites.filterSeries
 favorites.emptyAllText
 favorites.emptyMoviesText
 favorites.emptySeriesText
+lists.own
+lists.shared
+lists.sharedBy
+lists.count
+lists.pin
+lists.unpin
+lists.pinned
+lists.addTo
+lists.addToTitle
+lists.empty
+lists.emptyList
+lists.unavailable
+tv.listsCreateOnWeb
 resume.title
 resume.filterAll
 resume.filterMovies

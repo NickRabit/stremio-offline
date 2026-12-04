@@ -159,7 +159,7 @@ class CatalogDetailTest {
 
   /** Walk right until the tag holds focus, the way a viewer pages across the action row. */
   private fun focusFromLeft(tag: String) {
-    repeat(6) {
+    repeat(10) {
       if (focused(tag)) return
       press(Key.DirectionRight)
     }
