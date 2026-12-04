@@ -1,4 +1,5 @@
 import type { FetchLike } from "./debrid.js";
+import type { FilmSeriesMembers } from "./film-series-members.js";
 import { OutboundError } from "./outbound.js";
 import { keyFingerprint } from "./title-extras.js";
 import {
@@ -229,6 +230,7 @@ export interface FilmSeriesDeps {
   fetchImpl?: FetchLike;
   now?: () => number;
   signal?: AbortSignal;
+  members?: FilmSeriesMembers;
 }
 
 export async function filmSeries(
@@ -245,7 +247,19 @@ export async function filmSeries(
     membershipKey,
     now,
     resultTtl,
-    (signal) => tmdbMovieCollection(tmdbId, deps.tmdb, deps.fetchImpl, signal),
+    async (signal) => {
+      const result = await tmdbMovieCollection(tmdbId, deps.tmdb, deps.fetchImpl, signal);
+      // Not awaited: the row is in memory at once and a slow disk must never slow the detail.
+      // `record` logs and swallows its own write failure.
+      if (result.status === "found" || result.status === "none") {
+        void deps.members?.record(
+          tmdbId,
+          result.status === "found" ? result.collectionId : null,
+          deps.now?.() ?? Date.now(),
+        );
+      }
+      return result;
+    },
     deps.signal,
   );
   throwIfCancelled(deps.signal);

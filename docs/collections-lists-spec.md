@@ -188,14 +188,14 @@ series, More like this, and focus returning to the part that was opened.
 
 ### 1b. Membership for every film, and grouped tiles
 
-**Membership store.** A SQLite table, written only when a value changes:
+**Membership store.** A SQLite table, written once per successful membership check:
 
 ```sql
 CREATE TABLE film_series_members (
   tmdb_movie_id INTEGER PRIMARY KEY,
   series_id INTEGER,          -- NULL: checked, in no series
-  checked_at TEXT NOT NULL
-);
+  checked_at INTEGER NOT NULL -- epoch milliseconds
+) STRICT, WITHOUT ROWID;
 ```
 
 The series names and posters are not stored; they come from the memory cache
@@ -208,8 +208,7 @@ TMDB rate-limit answer until the time it names. Every successful check
 writes its `checked_at`, changed answer or not, so a restart does not make the
 films just checked look stale again; that is one row write per film every 90
 days. A failed request writes nothing. A film the detail opened updates its
-row at no extra cost. Jellyfin and Emby films are
-included when their provider ids carry a TMDB id.
+row at no extra cost. Jellyfin and Emby films are not backfilled yet.
 
 **Grouping.** A view option, **Group film series**, in the library view menu of
 film and mixed libraries, stored in the account's views. When on:

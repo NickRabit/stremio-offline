@@ -159,4 +159,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "INSERT INTO sign_in_burst_failures (id, source, at) SELECT id, source, at FROM sign_in_source_failures",
     ],
   },
+  {
+    version: 19,
+    statements: [
+      "CREATE TABLE film_series_members (tmdb_movie_id INTEGER PRIMARY KEY, series_id INTEGER, checked_at INTEGER NOT NULL) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

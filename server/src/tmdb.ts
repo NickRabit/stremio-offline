@@ -389,7 +389,7 @@ export async function tmdbPerson(
 export type TmdbMovieCollectionResult =
   | { status: "found"; collectionId: number }
   | { status: "none" }
-  | { status: "failed" };
+  | { status: "failed"; retryAfterMs?: number };
 
 interface TmdbMovieCollectionResponse {
   belongs_to_collection?: { id?: number } | null;
@@ -424,6 +424,9 @@ export async function tmdbMovieCollection(
   const { response } = reply;
   throwIfCancelled(signal);
   if (response.status === 404) return { status: "none" };
+  if (response.status === 429) {
+    return { status: "failed", retryAfterMs: tmdbRetryAfterMs(response) || 60_000 };
+  }
   if (!response.ok) {
     log("WARN", "TMDB movie collection lookup failed", {
       operation: "movie_collection",

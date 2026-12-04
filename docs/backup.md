@@ -20,7 +20,7 @@ hashes. Store them like passwords. The settings export is described in
 
 | Path | Holds | Back it up? |
 | --- | --- | --- |
-| `application.sqlite` (with `-wal`/`-shm`) | The image link registry, hourly picture and provider-call counts, activity history, traffic events, library match history and episode metadata, library file facts, `file_fingerprints`, artwork recency, first-seen library file dates, external id links, followed series and automatic-download decisions, the download queue and history, TMDB id mappings, and each account's favourites, resume positions, watchlist, watched-series markers and remote-media state | **Yes** — copy it with the rest of `DATA_PATH` while the server is stopped |
+| `application.sqlite` (with `-wal`/`-shm`) | The image link registry, hourly picture and provider-call counts, activity history, traffic events, library match history and episode metadata, library file facts, `file_fingerprints`, artwork recency, first-seen library file dates, external id links, film series membership, followed series and automatic-download decisions, the download queue and history, TMDB id mappings, and each account's favourites, resume positions, watchlist, watched-series markers and remote-media state | **Yes** — copy it with the rest of `DATA_PATH` while the server is stopped |
 | `state.json` | Accounts, grants, libraries, settings, addons, and each account's preferences, addon order, browse and search history, and follow defaults. When `application.sqlite` exists, the hot personal collections live in the database instead | **Yes** — cannot be rebuilt |
 | `media-server.key` | Key that decrypts saved Jellyfin and Emby logins. Present only when the server created it; a deployment that sets `MEDIA_SERVER_KEY_FILE` keeps the key at that path instead | **Yes** — without it those logins cannot be read |
 | `media-server-secrets/` | Encrypted provider tokens | **Yes** — together with the key and `state.json` |
@@ -63,14 +63,16 @@ memory. A graceful shutdown also flushes pending database-backed statistics;
 an abrupt termination can lose updates that had not yet been flushed.
 
 The picture and provider-call statistics, traffic events, activity history,
-library file facts, TMDB id mappings, artwork recency, first-seen library file
-dates, external id links and each account's hot personal collections live in
-`application.sqlite`. The first personal-data import leaves a copy of the
+library file facts, TMDB id mappings, film series membership, artwork recency,
+first-seen library file dates, external id links and each account's hot
+personal collections live in `application.sqlite`. The first personal-data
+import leaves a copy of the
 state file, with every personal collection still in it, in
 `migration-backup/state-*.json`. For an install from before accounts it is the
 file after its account was created, so putting it back keeps the account id the
 rows belong to. The file facts
-and TMDB id mappings are caches and safe to lose. Copy `application.sqlite` and
+and TMDB id mappings are caches and safe to lose, as are film series memberships,
+which the backfill rebuilds. Copy `application.sqlite` and
 its `-wal` or `-shm` files whenever they are present, together with the rest of
 `DATA_PATH`, while the server is stopped. The image files under `images/` remain
 optional to back up and can be left out to keep the backup small.

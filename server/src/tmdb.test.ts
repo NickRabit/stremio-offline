@@ -726,6 +726,13 @@ test("movie collection membership distinguishes found, none, missing and failed"
   assert.deepEqual(await tmdbMovieCollection(1, config, async () => json({})), { status: "none" });
   assert.deepEqual(await tmdbMovieCollection(2, config, async () => json({}, 404)), { status: "none" });
   assert.deepEqual(await tmdbMovieCollection(3, config, async () => json({}, 503)), { status: "failed" });
+  assert.deepEqual(await tmdbMovieCollection(5, config, async () => new Response("{}", {
+    status: 429,
+    headers: { "retry-after": "30" },
+  })), { status: "failed", retryAfterMs: 30_000 });
+  assert.deepEqual(await tmdbMovieCollection(6, config, async () => new Response("{}", {
+    status: 429,
+  })), { status: "failed", retryAfterMs: 60_000 });
   assert.deepEqual(await tmdbMovieCollection(4, config, async () => { throw new Error("offline"); }), { status: "failed" });
 });
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FetchLike } from "./debrid.js";
+import { FilmSeriesMembers } from "./film-series-members.js";
 import { clearFilmSeriesCache, composeFilmSeries, filmSeries } from "./film-series.js";
 import { clearTmdbCache } from "./tmdb.js";
 
@@ -75,6 +76,56 @@ test("concurrent film series requests share the membership and collection reads"
   assert.equal(movieCalls, 1);
   assert.equal(collectionCalls, 1);
   assert.equal(externalCalls, 2);
+});
+
+test("opening a series records membership once, while a cache hit records nothing", async () => {
+  clearFilmSeriesCache();
+  clearTmdbCache();
+  let now = 50_000;
+  let movieCalls = 0;
+  const fetchImpl: FetchLike = async (url) => {
+    if (new URL(url).pathname === "/3/movie/107") {
+      movieCalls += 1;
+      return json({ belongs_to_collection: { id: 317 } });
+    }
+    return json({ id: 317, name: "Collection", parts: [] });
+  };
+  const members = new FilmSeriesMembers();
+  const deps = {
+    tmdb: { apiKey: "test-key", language: "en" },
+    fetchImpl,
+    now: () => now,
+    members,
+  };
+
+  assert.equal((await filmSeries(107, "en", deps)).status, "found");
+  assert.deepEqual(members.get(107), { seriesId: 317, checkedAt: 50_000 });
+  now += 60_000;
+  assert.equal((await filmSeries(107, "en", deps)).status, "found");
+
+  assert.equal(movieCalls, 1);
+  assert.deepEqual(members.get(107), { seriesId: 317, checkedAt: 50_000 });
+});
+
+test("a slow membership write does not hold back the series answer", async () => {
+  clearFilmSeriesCache();
+  clearTmdbCache();
+  const fetchImpl: FetchLike = async (url) =>
+    new URL(url).pathname === "/3/movie/108"
+      ? json({ belongs_to_collection: { id: 318 } })
+      : json({ id: 318, name: "Collection", parts: [] });
+  const recorded: number[] = [];
+  const members = {
+    record: (tmdbMovieId: number) => {
+      recorded.push(tmdbMovieId);
+      return new Promise<void>(() => undefined);
+    },
+  } as unknown as FilmSeriesMembers;
+
+  const answer = await filmSeries(108, "en", { tmdb: { apiKey: "test-key", language: "en" }, fetchImpl, members });
+
+  assert.equal(answer.status, "found");
+  assert.deepEqual(recorded, [108]);
 });
 
 test("a film series TMDB failure is remembered for ten minutes and retried after", async () => {

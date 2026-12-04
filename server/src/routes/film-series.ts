@@ -1,6 +1,7 @@
 import type express from "express";
 import type { FetchLike } from "../debrid.js";
 import { composeFilmSeries, filmSeries, type FilmSeriesResponse } from "../film-series.js";
+import type { FilmSeriesMembers } from "../film-series-members.js";
 import { normalizeLanguage } from "../language.js";
 import type { Viewer } from "../libraries.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
@@ -25,6 +26,7 @@ export interface FilmSeriesRouteDeps {
   imageProxy: { rewriteFilmSeries(response: FilmSeriesResponse): FilmSeriesResponse };
   fetchImpl?: FetchLike;
   now?: () => number;
+  members?: FilmSeriesMembers;
 }
 
 const REMOTE_TTL_MS = 10 * 60_000;
@@ -88,6 +90,7 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
         tmdb: { apiKey, language },
         ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
         ...(deps.now ? { now: deps.now } : {}),
+        ...(deps.members ? { members: deps.members } : {}),
         signal: disconnect.signal,
       });
       if (disconnect.signal.aborted) return;
