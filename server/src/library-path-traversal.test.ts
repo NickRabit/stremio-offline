@@ -60,7 +60,7 @@ before(async () => {
     permissions: { downloadToLibrary: role === "admin", downloadToDevice: true },
     permissionsVersion: 0,
   });
-  const personal = () => ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} });
+  const personal = () => ({ prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} });
   await writeFile(path.join(dataDir, "state.json"), JSON.stringify({
     schemaVersion: 3,
     addons: [],

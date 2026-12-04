@@ -149,6 +149,7 @@ test("the cold state copy stays byte-identical without cloning the whole state",
         watchlist: { "movie:tt2": { type: "movie", id: "tt2", name: "Two", addedAt: "2026-01-02T00:00:00.000Z" } },
         progress: { "movie:tt2": { position: 20, duration: 100, title: "Two", updatedAt: "2026-01-02T00:00:00.000Z" } },
         watchedSeries: { "series:tt3": { name: "Three", season: 1, episode: 2, updatedAt: "2026-01-02T00:00:00.000Z" } },
+        watchedTitles: { "movie:tt2": { finishedAt: "2026-01-02T00:00:00.000Z" } },
         remoteMedia: { "remote:a": { position: 10 } },
       },
       usr_00000001: {
@@ -157,13 +158,14 @@ test("the cold state copy stays byte-identical without cloning the whole state",
         watchlist: {},
         progress: {},
         watchedSeries: {},
+        watchedTitles: {},
       },
     };
     internals.state.personalPending = [["usr_00000001", "progress", "movie:tt1", null]];
 
     const oracleState = structuredClone(internals.state);
     for (const data of Object.values(oracleState.userData as Record<string, Record<string, unknown>>)) {
-      for (const domain of ["progress", "watchedSeries", "watchlist", "remoteMedia", "favorites"]) delete data[domain];
+      for (const domain of ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia", "favorites"]) delete data[domain];
     }
     delete oracleState.personalPending;
     assert.equal(internals.coldJson(), JSON.stringify(oracleState, null, 2));
@@ -350,11 +352,11 @@ test("the Stage 3 catalogue migrates once to four rule presets", async () => {
       userData: {
         usr_00000001: {
           prefs: { downloadSourceProfile: SOURCE_PROFILE_IDS.travel },
-          favorites: [], watchlist: {}, progress: {}, watchedSeries: {},
+          favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {},
         },
         usr_00000002: {
           prefs: { downloadSourceProfile: SOURCE_PROFILE_IDS.providerPriority },
-          favorites: [], watchlist: {}, progress: {}, watchedSeries: {},
+          favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {},
         },
       },
       sourceProfiles: [
@@ -477,7 +479,7 @@ test("legacy variants migrate safely and a dropped variant clears every default 
             downloadSourceProfile: brokenVariant,
             followSourceProfile: brokenVariant,
           },
-          favorites: [], watchlist: {}, progress: {}, watchedSeries: {},
+          favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {},
         },
       },
       sourceProfiles: [
@@ -524,7 +526,7 @@ test("a stored language survives a reload", async () => {
     const first = new Store(directory); await first.load();
     await first.update((state) => {
       state.users = [{ id: "usr_00000001", username: "owner", passwordHash: "scrypt$aa$bb", secret: "tajemstvi", role: "admin", createdAt: "2026-01-01T00:00:00.000Z", permissions: { downloadToLibrary: true, downloadToDevice: true }, permissionsVersion: 0 }];
-      state.userData = { usr_00000001: { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} } };
+      state.userData = { usr_00000001: { prefs: {}, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} } };
     });
     await first.update((state) => { state.userData!.usr_00000001!.prefs.uiLanguage = "cs"; });
     const second = new Store(directory); await second.load();
@@ -620,7 +622,7 @@ test("page tile shapes are independent and old shared library shape seeds their 
   const user = { id: "usr_00000001", username: "person", role: "admin" as const, passwordHash: "", secret: "secret", createdAt: "", permissions: { downloadToLibrary: true, downloadToDevice: true }, permissionsVersion: 0 };
   await store.update((state) => {
     state.users = [user];
-    state.userData = { [user.id]: { prefs: { libraryTileShape: "wide" }, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} } };
+    state.userData = { [user.id]: { prefs: { libraryTileShape: "wide" }, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} } };
   });
   const migrated = store.prefs(user.id);
   assert.equal(migrated.favoritesTileShape, "wide");
@@ -678,6 +680,7 @@ test("a state from before the accounts shape migrates and the owner finds their 
     assert.deepEqual(store.userData(user.id).watchlist, beforeAccounts().watchlist);
     assert.deepEqual(store.userData(user.id).progress, beforeAccounts().progress);
     assert.deepEqual(store.userData(user.id).watchedSeries, beforeAccounts().watchedSeries);
+    assert.deepEqual(store.userData(user.id).watchedTitles, {});
     assert.equal(store.prefs(user.id).uiLanguage, "cs");
     assert.equal(store.prefs(user.id).audioLanguage, "cs");
     assert.equal(store.prefs(user.id).subtitleLanguage, "de");
@@ -862,6 +865,7 @@ test("an environment install keeps the history and the language it already had",
   assert.deepEqual(Object.keys(data.watchlist), ["movie:tt1"]);
   assert.deepEqual(Object.keys(data.progress), ["file:lib_1/Film.mkv"]);
   assert.deepEqual(Object.keys(data.watchedSeries), ["tt2"]);
+  assert.deepEqual(data.watchedTitles, {});
   assert.equal(store.prefs(adopted.id).uiLanguage, "cs");
   assert.equal(store.prefs(adopted.id).audioLanguage, "cs");
   // The personal half leaves the instance half behind, as it does in the other migration.

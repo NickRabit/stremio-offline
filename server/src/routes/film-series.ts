@@ -1,0 +1,188 @@
+import type express from "express";
+import type { FetchLike } from "../debrid.js";
+import { composeFilmSeries, filmSeries, type FilmSeriesResponse } from "../film-series.js";
+import { normalizeLanguage } from "../language.js";
+import type { Viewer } from "../libraries.js";
+import type { MediaServerAuthority } from "../media-server-manager.js";
+import type { PublicRemoteLibrary } from "../media-server-types.js";
+import type { Store, UserPrefs } from "../store.js";
+import { tmdbIdOf } from "../tmdb.js";
+import type { UserData, UserRecord } from "../users.js";
+import { asyncRoute, routeDisconnectSignal, viewerOf } from "./context.js";
+
+export interface FilmSeriesRouteDeps {
+  store: Store;
+  currentUser(req: express.Request): UserRecord | undefined;
+  requireAccess(req: express.Request): void;
+  prefsOf(req: express.Request): UserPrefs;
+  dataOf(req: express.Request): UserData;
+  ownedTitles(viewer: Viewer): ReadonlySet<string>;
+  authorityOf(req: express.Request): MediaServerAuthority;
+  remote: {
+    visibleLibraries(authority: MediaServerAuthority, signal?: AbortSignal): Promise<PublicRemoteLibrary[]>;
+    matchingItems(authority: MediaServerAuthority, libraryId: string, type: "movie", catalogId: string, signal?: AbortSignal): Promise<unknown[]>;
+  };
+  imageProxy: { rewriteFilmSeries(response: FilmSeriesResponse): FilmSeriesResponse };
+  fetchImpl?: FetchLike;
+  now?: () => number;
+}
+
+const REMOTE_TTL_MS = 10 * 60_000;
+const REMOTE_CACHE_LIMIT = 500;
+const REMOTE_CONCURRENCY = 2;
+
+interface RemoteCacheEntry {
+  at: number;
+  available: boolean;
+}
+
+const recordHasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+
+export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSeriesRouteDeps): void {
+  const remoteCache = new Map<string, RemoteCacheEntry>();
+  const nowOf = () => deps.now?.() ?? Date.now();
+
+  const cachedRemote = (key: string, now: number): boolean | undefined => {
+    const entry = remoteCache.get(key);
+    if (!entry) return undefined;
+    if (now - entry.at < REMOTE_TTL_MS) {
+      remoteCache.delete(key);
+      remoteCache.set(key, entry);
+      return entry.available;
+    }
+    remoteCache.delete(key);
+    return undefined;
+  };
+
+  const rememberRemote = (key: string, available: boolean, now: number) => {
+    remoteCache.delete(key);
+    remoteCache.set(key, { at: now, available });
+    if (remoteCache.size <= REMOTE_CACHE_LIMIT) return;
+    const oldest = remoteCache.keys().next().value;
+    if (oldest !== undefined) remoteCache.delete(oldest);
+  };
+
+  app.get("/api/meta/:type/:id/film-series", asyncRoute(async (req, res) => {
+    const type = String(req.params.type);
+    if (type !== "movie") {
+      res.json({ series: null } satisfies FilmSeriesResponse);
+      return;
+    }
+    const language = normalizeLanguage(String(req.query.language ?? "")) ?? deps.prefsOf(req).uiLanguage;
+    const disconnect = routeDisconnectSignal(req, res);
+    try {
+      if (disconnect.signal.aborted) return;
+      const apiKey = deps.store.settings().tmdbApiKey;
+      if (!apiKey) {
+        res.json({ series: null } satisfies FilmSeriesResponse);
+        return;
+      }
+      const id = String(req.params.id);
+      const tmdbId = await tmdbIdOf("movie", id, { apiKey, language }, deps.fetchImpl, disconnect.signal);
+      if (disconnect.signal.aborted) return;
+      if (tmdbId === null) {
+        res.json({ series: null } satisfies FilmSeriesResponse);
+        return;
+      }
+      const lookup = await filmSeries(tmdbId, language, {
+        tmdb: { apiKey, language },
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+        ...(deps.now ? { now: deps.now } : {}),
+        signal: disconnect.signal,
+      });
+      if (disconnect.signal.aborted) return;
+      deps.requireAccess(req);
+      if (lookup.status !== "found") {
+        res.json({ series: null } satisfies FilmSeriesResponse);
+        return;
+      }
+
+      const user = deps.currentUser(req);
+      const viewer = viewerOf(user);
+      const data = deps.dataOf(req);
+      const authority = deps.authorityOf(req);
+      const now = nowOf();
+      const remoteAvailable = new Map<number, Array<"jellyfin" | "emby">>();
+      const unknown = new Set<number>();
+      let libraries: PublicRemoteLibrary[] = [];
+      try {
+        libraries = (await deps.remote.visibleLibraries(authority, disconnect.signal))
+          .filter((library) => library.enabled && (library.type === "movie" || library.type === "mixed") && library.provider);
+      } catch (error) {
+        if (disconnect.signal.aborted) return;
+        for (const part of lookup.series.parts) if (part.id) unknown.add(part.tmdbId);
+      }
+      if (disconnect.signal.aborted) return;
+
+      const jobs = lookup.series.parts.flatMap((part) => part.id
+        ? libraries.map((library) => ({ part, library, provider: library.provider! }))
+        : []);
+      let next = 0;
+      const worker = async () => {
+        for (;;) {
+          const job = jobs[next++];
+          if (!job) return;
+          const cacheKey = `${viewer.id}\0${job.library.id}\0${job.part.id}`;
+          const hit = cachedRemote(cacheKey, now);
+          let available: boolean;
+          if (hit !== undefined) {
+            available = hit;
+          } else {
+            try {
+              const items = await deps.remote.matchingItems(
+                authority,
+                job.library.id,
+                "movie",
+                job.part.id!,
+                disconnect.signal,
+              );
+              if (disconnect.signal.aborted) return;
+              available = items.length > 0;
+              rememberRemote(cacheKey, available, now);
+            } catch (error) {
+              if (disconnect.signal.aborted) return;
+              unknown.add(job.part.tmdbId);
+              continue;
+            }
+          }
+          if (!available) continue;
+          const providers = remoteAvailable.get(job.part.tmdbId) ?? [];
+          if (!providers.includes(job.provider)) providers.push(job.provider);
+          remoteAvailable.set(job.part.tmdbId, providers);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(REMOTE_CONCURRENCY, jobs.length) }, worker));
+      if (disconnect.signal.aborted) return;
+
+      const remoteWatched = new Set<string>();
+      for (const value of Object.values(data.remoteMedia ?? {})) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+        const record = value as { title?: unknown; watched?: unknown };
+        if (record.watched !== true || !record.title || typeof record.title !== "object" || Array.isArray(record.title)) continue;
+        const title = record.title as { type?: unknown; id?: unknown };
+        if (title.type === "movie" && typeof title.id === "string" && /^tt\d+$/.test(title.id)) remoteWatched.add(title.id);
+      }
+      const watchedTitles = data.watchedTitles ?? {};
+      const watched = (imdb: string) =>
+        recordHasOwn(watchedTitles, `movie:${imdb}`) || remoteWatched.has(imdb);
+
+      const response: FilmSeriesResponse = {
+        series: composeFilmSeries(lookup.series, {
+          currentTmdbId: tmdbId,
+          now,
+          owned: deps.ownedTitles(viewer),
+          remoteAvailable,
+          availabilityUnknown: unknown,
+          watched,
+        }),
+      };
+      deps.requireAccess(req);
+      res.json(deps.imageProxy.rewriteFilmSeries(response));
+    } catch (error) {
+      if (disconnect.signal.aborted) return;
+      throw error;
+    } finally {
+      disconnect.dispose();
+    }
+  }));
+}

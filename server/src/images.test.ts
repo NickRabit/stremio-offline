@@ -268,6 +268,28 @@ test("extras artwork is proxied only while secure mode is on", async () => {
   assert.equal(rewritten.source, "tmdb");
 });
 
+test("film-series posters and backdrop are proxied while secure mode is on", async () => {
+  const { proxy } = await harness();
+  const response = {
+    series: {
+      tmdbId: 314,
+      name: "Collection",
+      poster: "https://images.example/collection.jpg",
+      backdrop: "https://images.example/backdrop.jpg",
+      parts: [
+        { tmdbId: 1, name: "One", poster: "https://images.example/one.jpg" },
+        { tmdbId: 2, name: "Two" },
+      ],
+    },
+  };
+
+  const rewritten = proxy.rewriteFilmSeries(response);
+  assert.match(String(rewritten.series.poster), /^\/api\/image\//);
+  assert.match(String(rewritten.series.backdrop), /^\/api\/image\//);
+  assert.match(String(rewritten.series.parts[0]?.poster), /^\/api\/image\//);
+  assert.equal("poster" in rewritten.series.parts[1]!, false);
+});
+
 test("the image is fetched once and then served from disk", async () => {
   const { proxy, calls, dir } = await harness();
   const id = proxy.proxied(REMOTE)!.split("/").pop()!;

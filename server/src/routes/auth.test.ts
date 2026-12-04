@@ -206,7 +206,7 @@ const seedUser = async (store: Store, options: SeedOptions = {}): Promise<UserRe
   };
   await store.update((state) => {
     state.users = [...(state.users ?? []), record];
-    state.userData = { ...(state.userData ?? {}), [record.id]: { prefs: { ...(options.prefs ?? {}) }, favorites: [], watchlist: {}, progress: {}, watchedSeries: {} } };
+    state.userData = { ...(state.userData ?? {}), [record.id]: { prefs: { ...(options.prefs ?? {}) }, favorites: [], watchlist: {}, progress: {}, watchedSeries: {}, watchedTitles: {} } };
   });
   return record;
 };

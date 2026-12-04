@@ -178,6 +178,7 @@ export interface PersonalApi {
 const LOOKUP_TIMEOUT = Symbol("home-lookup-timeout");
 /** One request repairs at most one full Resume page, however long its history is. */
 const TITLE_ARTWORK_LOOKUP_LIMIT = 120;
+type WatchedTitle = { finishedAt: string };
 
 const progressRecordsEqual = (left: StoredProgress, right: StoredProgress): boolean => {
   if (Math.abs(left.position - right.position) >= 1) return false;
@@ -207,6 +208,9 @@ const progressMapsEqual = (
   if (!isDeepStrictEqual(leftMarkerIds.sort(), rightMarkerIds.sort())) return false;
   return leftMarkerIds.every((id) => watchedMarkersEqual(leftMarkers[id]!, rightMarkers[id]!));
 };
+
+const watchedOf = (data: UserData): Record<string, WatchedTitle> =>
+  (data.watchedTitles ?? {}) as Record<string, WatchedTitle>;
 
 /** Races one promise against a deadline. `undefined` means there is no deadline. */
 async function withDeadline<T>(work: Promise<T>, ms?: number): Promise<T | typeof LOOKUP_TIMEOUT> {
@@ -766,6 +770,17 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           };
         }
       }
+      const movieImdb = resolved.title
+        ? resolved.title.type === "movie" && /^tt\d+$/.test(resolved.title.id) ? resolved.title.id : undefined
+        : /^movie:(tt\d+)$/.exec(key)?.[1];
+      if (finished && !shuffle && movieImdb) {
+        const newest = Object.entries({
+          ...watchedOf(data),
+          [`movie:${movieImdb}`]: { finishedAt: record.updatedAt },
+        }).sort(([leftKey, left], [rightKey, right]) =>
+          right.finishedAt.localeCompare(left.finishedAt) || leftKey.localeCompare(rightKey));
+        data.watchedTitles = Object.fromEntries(newest.slice(0, 2_000));
+      }
       // The list must not grow without bound.
       const keys = Object.keys(all).sort((a, b) => all[b]!.updatedAt.localeCompare(all[a]!.updatedAt));
       data.progress = Object.fromEntries(keys.slice(0, 60).map((item) => [item, all[item]!]));
@@ -773,7 +788,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       data.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((id) => [id, markers[id]!]));
     };
     const unchanged = (before: UserData, after: UserData) =>
-      progressMapsEqual(progressOf(before), progressOf(after), markersOf(before), markersOf(after));
+      progressMapsEqual(progressOf(before), progressOf(after), markersOf(before), markersOf(after))
+      && isDeepStrictEqual(watchedOf(before), watchedOf(after));
     // The last report of a playback is judged and written in the store's chain, so a concurrent
     // final whose write failed and rolled back cannot make this one skip its own change.
     if (req.body.final === true) {
@@ -788,7 +804,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     res.status(204).end();
   }));
   app.delete("/api/progress", asyncRoute(async (req, res) => {
-    await updateData(req, (data) => { data.progress = {}; data.watchedSeries = {}; });
+    await updateData(req, (data) => { data.progress = {}; data.watchedSeries = {}; data.watchedTitles = {}; });
     log("INFO", "Watch history cleared");
     res.status(204).end();
   }));

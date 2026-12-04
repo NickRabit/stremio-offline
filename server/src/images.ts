@@ -600,6 +600,28 @@ export class ImageProxy {
     };
   }
 
+  rewriteFilmSeries<T extends {
+    series: null | {
+      poster?: string;
+      backdrop?: string;
+      parts: Array<{ poster?: string }>;
+    };
+  }>(response: T): T {
+    if (!secureMode() || !response.series) return response;
+    return {
+      ...response,
+      series: {
+        ...response.series,
+        ...(typeof response.series.poster === "string" ? { poster: this.proxied(response.series.poster) } : {}),
+        ...(typeof response.series.backdrop === "string" ? { backdrop: this.proxied(response.series.backdrop) } : {}),
+        parts: response.series.parts.map((part) => ({
+          ...part,
+          ...(typeof part.poster === "string" ? { poster: this.proxied(part.poster) } : {}),
+        })),
+      },
+    };
+  }
+
   rewritePeople<T extends { people: Array<{ photo?: string }> }>(answer: T): T {
     if (!secureMode()) return answer;
     return {
