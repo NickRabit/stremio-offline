@@ -7,6 +7,7 @@ import type { FetchLike } from "../debrid.js";
 import { clearFilmSeriesCache } from "../film-series.js";
 import { messageKeyOf } from "../errors.js";
 import { defaultPrefs, type Store } from "../store.js";
+import { MediaServerError } from "../media-server-types.js";
 import { clearTmdbCache } from "../tmdb.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import { registerFilmSeriesRoutes, type FilmSeriesRouteDeps } from "./film-series.js";
@@ -270,6 +271,37 @@ test("a media server that fails is asked once per opening and not again for a mi
   clock += 2_000;
   await open();
   assert.ok(calls > afterFirst, "after a minute the server is asked again");
+});
+
+test("one film the media server cannot read does not pause the rest of its library", async (t) => {
+  clear();
+  t.after(clear);
+  const harness = await mount({
+    apiKey: "test-key",
+    fetchImpl: seriesFetch,
+    visible: async () => [{
+      id: "rlib_one_gone", connectionId: "conn", remoteId: "1", name: "Films", type: "movie",
+      enabled: true, order: 0, showOnHome: true, showInContinueWatching: true,
+      browseMode: "titles", mosaic: true, showInFavorites: true, showInSearch: true,
+      capabilities: { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false },
+      provider: "jellyfin",
+    }],
+    matching: async (_authority, _libraryId, _type, catalogId) => {
+      // The first film was deleted between the search and its detail; the server itself is fine.
+      if (catalogId === "tt0088763" || catalogId === "tmdb:105") throw new MediaServerError("not-found", "gone");
+      // The second film answers after the failure, so the third is taken up only once it landed.
+      if (catalogId === "tt0096874") await new Promise((resolve) => setTimeout(resolve, 20));
+      return [{}];
+    },
+  });
+  t.after(harness.close);
+
+  const body = await (await fetch(`${harness.base}/api/meta/movie/tt0088763/film-series`)).json() as SeriesBody;
+  assert.deepEqual(body.series?.parts.map((part) => ({ id: part.id, available: part.available, unknown: part.availabilityUnknown })), [
+    { id: "tt0088763", available: [], unknown: true },
+    { id: "tt0096874", available: ["jellyfin"], unknown: undefined },
+    { id: "tt0099088", available: ["jellyfin"], unknown: undefined },
+  ]);
 });
 
 test("a missing key, a series and a film without a collection answer series null", async (t) => {
