@@ -83,6 +83,7 @@ class RailTest {
     compose.onNodeWithTag(railTag(Section.Catalog)).assertContentDescriptionEquals(context.getString(R.string.nav_catalog))
     compose.onNodeWithTag(railTag(Section.Library)).assertContentDescriptionEquals(context.getString(R.string.nav_library))
     compose.onNodeWithTag(railTag(Section.Favorites)).assertContentDescriptionEquals(context.getString(R.string.nav_favorites))
+    compose.onNodeWithTag(railTag(Section.Lists)).assertContentDescriptionEquals(context.getString(R.string.nav_lists))
     compose.onNodeWithTag(railTag(Section.Downloads)).assertContentDescriptionEquals(context.getString(R.string.nav_downloads))
     // The account item shows the avatar alone; the username is only its spoken name.
     compose.onNodeWithTag(railTag(Section.Account)).assertContentDescriptionEquals("demo")
@@ -127,6 +128,7 @@ class RailTest {
     compose.onNodeWithTag(railTag(Section.Catalog)).assertDoesNotExist()
     compose.onNodeWithTag(railTag(Section.Resume)).assertDoesNotExist()
     compose.onNodeWithTag(railTag(Section.Favorites)).assertDoesNotExist()
+    compose.onNodeWithTag(railTag(Section.Lists)).assertDoesNotExist()
     compose.onNodeWithTag(railTag(Section.Downloads)).assertDoesNotExist()
   }
 
@@ -137,6 +139,7 @@ class RailTest {
     compose.onNodeWithTag(railTag(Section.Catalog)).assertExists()
     compose.onNodeWithTag(railTag(Section.Resume)).assertDoesNotExist()
     compose.onNodeWithTag(railTag(Section.Favorites)).assertDoesNotExist()
+    compose.onNodeWithTag(railTag(Section.Lists)).assertDoesNotExist()
     compose.onNodeWithTag(railTag(Section.Downloads)).assertDoesNotExist()
   }
 
@@ -147,6 +150,22 @@ class RailTest {
     Section.entries.forEach { section ->
       compose.onNodeWithTag(railTag(section)).assertExists()
     }
+  }
+
+  @Test
+  fun `Lists follows Favourites for an adult`() {
+    mount()
+    val favorites = compose.onNodeWithTag(railTag(Section.Favorites)).getUnclippedBoundsInRoot()
+    val lists = compose.onNodeWithTag(railTag(Section.Lists)).getUnclippedBoundsInRoot()
+    val downloads = compose.onNodeWithTag(railTag(Section.Downloads)).getUnclippedBoundsInRoot()
+    assertTrue(favorites.top < lists.top)
+    assertTrue(lists.top < downloads.top)
+  }
+
+  @Test
+  fun `Lists is absent for a child`() {
+    mount(child = true)
+    compose.onNodeWithTag(railTag(Section.Lists)).assertDoesNotExist()
   }
 
   @Test

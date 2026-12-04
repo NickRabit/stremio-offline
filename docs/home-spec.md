@@ -92,6 +92,16 @@ directly. The section is hidden when nothing is new.
 
 Tonight tops up from the account's unfinished favourites when fewer than 12 unstarted titles are eligible.
 
+**Lists.** A list the account pinned (its own, or one shared with it that it
+may still read) is a row `list:<listId>` titled with the list name, placed
+after the catalogue feeds and arranged and hidden like them; unpinning or
+losing the share removes it without touching the stored layout. Its cards are
+`list-title` cards of the titles this account may see, in the list's own
+order, at most 20. A child account gets no pinned rows; its administrator's
+**Home list** is its fourth row, after the three fixed ones, built only from
+titles available in the child's libraries (each card names the local copy or
+media-server item to open) and left out when empty.
+
 ## Rules that apply to every row
 
 - Per account, always. Home is personal even for an administrator: the queue row

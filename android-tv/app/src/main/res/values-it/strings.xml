@@ -23,6 +23,7 @@
   <string name="nav_catalog">Catalogo</string>
   <string name="nav_library">Libreria</string>
   <string name="nav_favorites">Preferiti</string>
+  <string name="nav_lists">Elenchi</string>
   <string name="nav_downloads">Download</string>
   <string name="nav_resume">Continua a guardare</string>
   <string name="nav_settings">Impostazioni</string>
@@ -188,6 +189,22 @@
   <string name="favorites_empty_all_text">Aggiungi una stella a un film o a una serie e comparirà qui.</string>
   <string name="favorites_empty_movies_text">Aggiungi una stella a un film e comparirà qui.</string>
   <string name="favorites_empty_series_text">Aggiungi una stella a una serie e comparirà qui.</string>
+  <string name="lists_own">I miei elenchi</string>
+  <string name="lists_shared">Condivisi con me</string>
+  <string name="lists_shared_by">Da %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">1 titolo</item>
+    <item quantity="other">%1$s titoli</item>
+  </plurals>
+  <string name="lists_pin">Fissa nella Home</string>
+  <string name="lists_unpin">Togli dalla Home</string>
+  <string name="lists_pinned">Nella Home</string>
+  <string name="lists_add_to">Aggiungi a un elenco</string>
+  <string name="lists_add_to_title">Aggiungi «%1$s» a un elenco</string>
+  <string name="lists_empty">Nessun elenco per ora. Apri un titolo e scegli Aggiungi a un elenco.</string>
+  <string name="lists_empty_list">Questo elenco è vuoto.</string>
+  <string name="lists_unavailable">Ora non è possibile salvare elenchi su questo server.</string>
+  <string name="tv_lists_create_on_web">Gli elenchi si creano sul web. Creane uno lì e comparirà qui.</string>
   <string name="resume_title">Continua a guardare</string>
   <string name="resume_filter_all">Tutti</string>
   <string name="resume_filter_movies">Film</string>

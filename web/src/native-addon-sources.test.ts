@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { addonMediaSubject, genericProgressKey, supplementaryIdentity } from "./native-addon-sources";
+import { addonMediaSubject, genericProgressKey, listTitleIdentity, supplementaryIdentity } from "./native-addon-sources";
 import type { RemoteItem } from "./types";
 
 const item = (over: Partial<RemoteItem> & Pick<RemoteItem, "type">): RemoteItem => ({
   id: "i1", name: "One", providerIds: {}, ...over,
+});
+
+describe("listTitleIdentity", () => {
+  it("names the film, the show itself, and the show of an episode -- never the episode", () => {
+    const series = item({ id: "s1", type: "series", providerIds: { imdb: "tt7000" } });
+    expect(listTitleIdentity(item({ type: "movie", providerIds: { imdb: "tt123" } }), null)).toEqual({ type: "movie", id: "tt123" });
+    expect(listTitleIdentity(series, null)).toEqual({ type: "series", id: "tt7000" });
+    expect(listTitleIdentity(item({ type: "episode", season: 1, episode: 2 }), series)).toEqual({ type: "series", id: "tt7000" });
+    expect(listTitleIdentity(item({ type: "movie" }), null)).toBeNull();
+  });
 });
 
 describe("supplementaryIdentity", () => {

@@ -28,6 +28,7 @@ import { registerUsersRoutes, type UsersDeps } from "./users.js";
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
 const CAROL = "usr_00000003";
+const DANA = "usr_00000004";
 const LIBRARY = "lib_d10ad10a";
 
 const factorRecord = (secret: string, lastStep: number, recovery: string[] = []): NonNullable<UserRecord["twoFactor"]> => ({
@@ -92,6 +93,7 @@ interface Harness {
   stoppedPlayback: string[];
   stoppedUsers: string[];
   permissionChanges: number;
+  lists: Map<string, { ownerId: string; name: string }>;
   /** How many writes are waiting for `releaseWrites`, so a test can interleave two of them. */
   pendingWrites(): number;
   holdWrites(): void;
@@ -116,6 +118,7 @@ const mount = async (options: {
   /** A real queue, so the file a cancelled job leaves behind can be looked at. */
   realQueue?: boolean;
   files?: (dir: string) => Promise<void>;
+  lists?: Record<string, { ownerId: string; name: string }>;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-users-"));
   const users = options.users ?? [admin];
@@ -133,6 +136,7 @@ const mount = async (options: {
   if (options.files) await options.files(dir);
   const store = new Store(dir, dir);
   await store.load();
+  const managedLists = new Map(Object.entries(options.lists ?? {}));
 
   // Mirrors the two status filters `DownloadQueue` applies: a pause reaches work that is
   // running, a cancel drops everything that is not finished.
@@ -238,6 +242,8 @@ const mount = async (options: {
       permissionChanges += 1;
       await revocations.permissionsChanged(before, after);
     },
+    listOwner: (listId) => managedLists.get(listId)?.ownerId,
+    listName: (listId) => managedLists.get(listId)?.name,
   };
 
   const app = express();
@@ -270,6 +276,7 @@ const mount = async (options: {
     store,
     jobs: () => (real ? real.list() : jobs),
     paused, removed, resources, activeMedia, deviceTickets, stoppedPlayback, stoppedUsers,
+    lists: managedLists,
     get permissionChanges() { return permissionChanges; },
     pendingWrites: () => held.length,
     holdWrites: () => { holding = true; },
@@ -612,6 +619,66 @@ test("clearing child clears catalogue in the same write", async (t) => {
   assert.equal(updated.catalogue, false);
   assert.equal(updated.permissionsVersion, 1);
   assert.equal(harness.permissionChanges, 1);
+});
+
+test("an administrator assigns only their own list as a child's Home list", async (t) => {
+  const dana = account({ id: DANA, username: "dana", role: "admin", permissions: { downloadToLibrary: true, downloadToDevice: true } });
+  const harness = await mount({
+    users: [admin, dana, { ...bob, child: true }, carol],
+    lists: {
+      lst_aaaaaaaaaaaa: { ownerId: ADA, name: "Family films" },
+      lst_bbbbbbbbbbbb: { ownerId: DANA, name: "Dana's films" },
+    },
+  });
+  t.after(harness.close);
+
+  const assigned = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    body: { homeList: "lst_aaaaaaaaaaaa" },
+  });
+  assert.equal(assigned.status, 200);
+  assert.deepEqual(await assigned.json() as unknown, {
+    ...publicUser(findUserById(harness.store.users(), BOB)!),
+    homeList: "lst_aaaaaaaaaaaa",
+    homeListName: "Family films",
+    libraries: 0,
+    addons: 0,
+    remoteLibraries: 0,
+  });
+  assert.equal(findUserById(harness.store.users(), BOB)?.permissionsVersion, 0);
+  assert.equal(harness.permissionChanges, 0);
+
+  for (const body of [
+    { homeList: "lst_bbbbbbbbbbbb" },
+    { homeList: "lst_cccccccccccc" },
+    { homeList: 7 },
+  ]) {
+    const refused = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body });
+    assert.equal(refused.status, 400);
+    assert.equal(await keyOf(refused), "err.homeListInvalid");
+  }
+
+  const adult = await api(harness.base, `/api/users/${CAROL}`, {
+    method: "PATCH",
+    body: { homeList: "lst_aaaaaaaaaaaa" },
+  });
+  assert.equal(adult.status, 400);
+  assert.equal(await keyOf(adult), "err.homeListInvalid");
+
+  const becomesChild = await api(harness.base, `/api/users/${CAROL}`, {
+    method: "PATCH",
+    body: { child: true, homeList: "lst_aaaaaaaaaaaa" },
+  });
+  assert.equal(becomesChild.status, 200);
+  assert.equal(findUserById(harness.store.users(), CAROL)?.homeList, "lst_aaaaaaaaaaaa");
+
+  const cleared = await api(harness.base, `/api/users/${BOB}`, {
+    method: "PATCH",
+    body: { homeList: null },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal("homeList" in (await cleared.json() as Record<string, unknown>), false);
+  assert.equal(findUserById(harness.store.users(), BOB)?.homeList, undefined);
 });
 
 test("promoting a child clears both child flags", async (t) => {

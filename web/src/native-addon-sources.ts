@@ -7,6 +7,15 @@ import type { RemoteItem, Stream } from "./types";
  * ids with its own numbering appended, so a supplementary addon answer belongs to the one episode
  * and not to its show. Anything else -- a folder, a season, an unmatched video -- has no identity.
  */
+/** The title a list holds for a media-server item: the film, or the show of a series or an episode. */
+export function listTitleIdentity(item: RemoteItem | null | undefined, series: RemoteItem | null | undefined): CatalogueRef | null {
+  if (!item) return null;
+  if (item.type === "movie") return catalogueRef("movie", item.providerIds);
+  if (item.type === "series") return catalogueRef("series", item.providerIds);
+  if (item.type === "episode") return catalogueRef("series", series?.providerIds);
+  return null;
+}
+
 export function supplementaryIdentity(item: RemoteItem | null | undefined, series: RemoteItem | null | undefined): CatalogueRef | null {
   if (!item) return null;
   if (item.type === "movie") return catalogueRef("movie", item.providerIds);

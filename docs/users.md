@@ -403,7 +403,13 @@ What a child account gets:
   Android TV. No Downloads, Addons, Settings, Statistics, Following,
   Favourites or Continue watching pages.
 - **Home with three rows:** Continue watching, favourites and recently added.
-  It cannot be rearranged, and no addon row appears on it.
+  It cannot be rearranged, and no addon row appears on it. An administrator
+  can add a fourth, **Home list**, under the child switch: one of that
+  administrator's own [lists](#lists). It shows only the titles of the list
+  the child can play from a library ticked for it, local, Jellyfin or Emby;
+  titles that exist only in a catalogue are left out. With none left, the row
+  is not shown. Deleting the list, or the account that owns it, clears the
+  choice.
 - **Only the libraries ticked for it**, local, Jellyfin or Emby, exactly as
   for any other account.
 - **A simpler title page:** play, the episodes and the favourite star. No
@@ -451,6 +457,30 @@ Limits worth knowing:
   adult profile.
 - **Files already saved to a device** before the account became a child
   account stay on that device.
+
+## Lists
+
+Every adult account can make named lists of titles on the web (**Lists**, and
+**Add to list** in a title's detail) and share a list with chosen adult
+accounts. Only the owner changes a list; the people it is shared with read it
+and decide whether to pin it to their own Home. A child account has no lists
+of its own and is never offered as someone to share with.
+
+On Android TV the rail has **Lists** too: it shows the account's own and
+shared lists, opens one, and pins or unpins it; the title detail of a
+catalogue film or series has **Add to list** for the account's own lists.
+Lists are made, renamed, shared and reordered on the web.
+
+Each reader sees only the titles it may see: a title added from a catalogue is
+visible to every adult reader; a title added from a library is visible only
+to a reader that is granted a library holding a copy. The count, the four
+preview posters and the Home row are built from that set alone, so a list
+never shows what is in a library the reader has not been granted. A list
+shared with an account that is later disabled or made a child account stops
+being readable by it; the share comes back when the switch is cleared.
+
+Deleting an account deletes its lists and removes it from the lists shared
+with it.
 
 ## Disabling and deleting
 

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListRestart, Play, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
 import { DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, LIBRARY_HERO_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
@@ -55,6 +55,7 @@ export interface LibraryTitleDetailProps {
   /** The favorite control, present wherever the owner of the title can toggle it. */
   favorite?: boolean;
   onToggleFavorite?: (favorite: boolean) => void;
+  onAddToList?: () => void;
   favoriteDisabled?: boolean;
   /** Replaces the favourite control's accessible name. The visible label stays Favourite. */
   favoriteAriaLabel?: string;
@@ -173,7 +174,7 @@ const videoLine = (facts: VideoFacts | undefined): { height: string; tags: Array
  *  two containers cannot drift apart and a future add-on stream joins the same selector. */
 const TECH_SKELETON_ROWS = ["detail.tech.source", "detail.tech.video", "detail.tech.audio", "detail.tech.file"] as const;
 
-export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, favorite, onToggleFavorite, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
   const backdrop = useBackdrop(backdrops ?? []);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
@@ -375,7 +376,7 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   // does a trailer not known yet: the row keeps its buttons where they will be.
   const deviceStandIn = sources === null && Boolean(onDownloadToDevice) && !canDownloadToDevice;
   const trailerStandIn = trailerPending && !trailer;
-  const hasSecondary = Boolean(trailer || trailerStandIn || savedPosition || progressPending || onToggleWatched || canDownloadToDevice || deviceStandIn || onToggleFavorite || onOpenFolder);
+  const hasSecondary = Boolean(trailer || trailerStandIn || savedPosition || progressPending || onToggleWatched || canDownloadToDevice || deviceStandIn || onToggleFavorite || onAddToList || onOpenFolder);
 
   // The chips are the hero's own row rather than the first line of the copy: the corner art sits
   // beside that row, and a row it narrows is a row that wraps on a phone. The star lives with the
@@ -468,6 +469,7 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
         {deviceStandIn && <DetailIcon icon={<Download/>} label={t("detail.action.device")} disabled aria-label={t("common.loading")}/>}
         {onToggleFavorite && <DetailFavoriteButton favorite={favorite} disabled={favoriteDisabled} onToggle={onToggleFavorite}
           {...(favoriteAriaLabel ? { ariaLabel: favoriteAriaLabel } : {})} {...(favoriteTitle ? { title: favoriteTitle } : {})}/>}
+        {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("lists.addTo")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
       </div>}
     </div>

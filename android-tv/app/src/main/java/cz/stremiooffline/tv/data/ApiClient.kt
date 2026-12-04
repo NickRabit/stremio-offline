@@ -513,6 +513,66 @@ class ApiClient(
     return FavoritesPage(favoriteItems(page), page.total, page.pending, page.partial)
   }
 
+  override suspend fun lists(): ListsResponse =
+    request(Request.Builder().url(address.resolve("/api/lists")).get().build())
+      .decode<ListsResponse>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun list(id: String, offset: Int, limit: Int): ListResponse =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/lists/" + encode(id) + "?offset=$offset&limit=$limit"))
+        .get()
+        .build(),
+    ).decode<ListResponse>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun pinList(id: String, pinned: Boolean): ListSummary {
+    val payload = buildJsonObject { put("pinned", pinned) }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/lists/" + encode(id) + "/pin"))
+        .put(payload.toString().toRequestBody(mediaType))
+        .build(),
+    ).decode<ListSummary>() ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  override suspend fun listsContaining(type: String, id: String): List<String> =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/lists/containing?type=" + encode(type) + "&id=" + encode(id)))
+        .get()
+        .build(),
+    ).decode<ListsContainingResponse>()?.lists ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun addToList(id: String, item: ListItemView): ListItemView {
+    val payload = buildJsonObject {
+      put("type", item.type)
+      put("id", item.id)
+      put("name", item.name)
+      item.year?.let { put("year", it) }
+      item.poster?.let { put("poster", it) }
+      put("origin", buildJsonObject { put("kind", "catalog") })
+    }
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/lists/" + encode(id) + "/items"))
+        .post(payload.toString().toRequestBody(mediaType))
+        .build(),
+    ).decode<ListItemView>() ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  override suspend fun removeFromList(id: String, type: String, titleId: String) {
+    request(
+      Request.Builder()
+        .url(
+          address.resolve(
+            "/api/lists/" + encode(id) + "/items/" + encode(type) + "/" + encode(titleId),
+          ),
+        )
+        .delete()
+        .build(),
+    )
+  }
+
   /** One page of the one merged Continue watching list, filtered by card kind. */
   override suspend fun resume(filter: ResumeFilter, limit: Int, skip: Int): ResumePage {
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"

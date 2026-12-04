@@ -100,6 +100,18 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/follows\/[^/]+\/episodes$/ },
   { method: "GET", pattern: /^\/follows\/[^/]+\/preview$/ },
   { method: "POST", pattern: /^\/follows\/[^/]+\/episodes\/[^/]+\/(skip|retry)$/ },
+  // Their own lists and those shared with them.
+  { method: "GET", pattern: /^\/lists$/ },
+  { method: "POST", pattern: /^\/lists$/ },
+  { method: "GET", pattern: /^\/lists\/containing$/ },
+  { method: "GET", pattern: /^\/lists\/[^/]+$/ },
+  { method: "PATCH", pattern: /^\/lists\/[^/]+$/ },
+  { method: "DELETE", pattern: /^\/lists\/[^/]+$/ },
+  { method: "POST", pattern: /^\/lists\/[^/]+\/items$/ },
+  { method: "DELETE", pattern: /^\/lists\/[^/]+\/items\/[^/]+\/[^/]+$/ },
+  { method: "PUT", pattern: /^\/lists\/[^/]+\/order$/ },
+  { method: "PUT", pattern: /^\/lists\/[^/]+\/pin$/ },
+  { method: "GET", pattern: /^\/share-targets$/ },
   // The account's own notification preferences and destinations.
   { method: "GET", pattern: /^\/notifications\/settings$/ },
   { method: "PATCH", pattern: /^\/notifications\/settings$/ },

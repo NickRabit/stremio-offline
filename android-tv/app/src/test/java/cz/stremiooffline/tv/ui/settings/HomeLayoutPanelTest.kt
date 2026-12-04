@@ -277,6 +277,20 @@ class HomeLayoutPanelTest {
   }
 
   @Test
+  fun `a list row shows its label as is`() {
+    val api = fake()
+    api.homeLayoutValue = HomeLayoutResponseDto(
+      rows = listOf(entry("list:l1", "list", "Family films")),
+      layout = HomeLayoutDto(order = listOf("list:l1")),
+    )
+    mount(api)
+    openPanel()
+
+    compose.onNodeWithTag(homeLayoutRowTag("list:l1")).assertIsFocused()
+    compose.onNodeWithText("Family films").assertExists()
+  }
+
+  @Test
   fun `confirm offers only the show and hide switch, with no move actions`() {
     val api = fake()
     api.homeLayoutValue = HomeLayoutResponseDto(

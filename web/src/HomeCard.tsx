@@ -25,7 +25,7 @@ function captionOf(card: HomeCardData, locale: string): string {
   if (card.kind === "recent") parts.push(relativeAge(card.addedAt, Date.now(), locale));
   if (card.kind === "tonight") parts.push(card.year);
   if (card.kind === "discovery") parts.push(card.year);
-  if (card.kind === "favorite-catalogue") parts.push(card.year);
+  if (card.kind === "favorite-catalogue" || card.kind === "list-title") parts.push(card.year);
   if (card.kind === "confirm") parts.push(t("home.confirmGuess", { name: card.candidate.year ? `${card.candidate.name} (${card.candidate.year})` : card.candidate.name }));
   return parts.filter(Boolean).join(" · ");
 }
@@ -33,7 +33,7 @@ function captionOf(card: HomeCardData, locale: string): string {
 const titleOf = (card: HomeCardData): string =>
   card.series ? card.series
   : card.kind === "favorite" || card.kind === "recent" || card.kind === "tonight" || card.kind === "confirm" ? card.label
-  : card.kind === "episode" || card.kind === "discovery" || card.kind === "favorite-catalogue" ? card.name
+  : card.kind === "episode" || card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title" ? card.name
   : card.title;
 
 /** Kinds that point at a library path the card or its menu can reveal. */
@@ -61,13 +61,13 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
   // or a starred catalogue title letterboxes only when the card really has no wide picture.
   const wide = card.wide;
   // A new episode and a suggestion are the whole card: nothing behind an overflow button.
-  const menu = card.kind !== "episode" && card.kind !== "discovery" && card.kind !== "confirm" && card.kind !== "favorite-catalogue";
+  const menu = card.kind !== "episode" && card.kind !== "discovery" && card.kind !== "confirm" && card.kind !== "favorite-catalogue" && card.kind !== "list-title";
 
   const primary = () => {
     // Continue watching opens the title's detail on the version it was played from; Play is the
     // first button there, and the card menu keeps it as a shortcut.
     if (card.kind === "remote" || card.kind === "resume-catalogue" || card.kind === "resume-file") { actions.open(card); return; }
-    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue") { actions.open(card); return; }
+    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue" || card.kind === "list-title") { actions.open(card); return; }
     // A favourite bound to a title is that title, whatever kind of copy it is.
     if (card.kind === "favorite" && card.title) { actions.open(card); return; }
     // A Tonight card the libraries bound to a title opens that title instead of its folder.

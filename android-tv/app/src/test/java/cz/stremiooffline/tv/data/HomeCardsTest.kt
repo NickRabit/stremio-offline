@@ -289,4 +289,63 @@ class HomeCardsTest {
     // A card the server could not split keeps the title it was written with.
     assertEquals("Heat", HomeCard.ResumeFile(key = "h", title = "Heat").displayTitle)
   }
+
+  @Test
+  fun `list title cards decode in adult and child forms`() {
+    val decoded = decodeHomeRow(
+      row(
+        """
+        {"status":"ok","items":[
+          {"kind":"list-title","key":"list:l1:movie:tt1","type":"movie","id":"tt1","name":"Heat","title":"Heat","poster":"p","year":"1995","available":["local","jellyfin"]},
+          {"kind":"list-title","key":"list:l2:movie:tt2","type":"movie","id":"tt2","name":"Alien","title":"Alien","poster":"a","available":["local"],"local":{"path":"Films/Alien","itemKind":"folder","libraryId":"lib"}},
+          {"kind":"list-title","key":"list:l2:movie:tt3","type":"movie","id":"tt3","name":"Arrival","title":"Arrival","available":["jellyfin"],"remote":{"provider":"jellyfin","libraryId":"remote","itemId":"r1","itemType":"movie"}}
+        ]}
+        """,
+      ),
+    )
+
+    assertEquals(3, decoded.items.size)
+    assertEquals("Heat", decoded.items[0].displayTitle)
+    assertEquals("1995", decoded.items[0].yearText)
+    assertEquals("Films/Alien", (decoded.items[1] as HomeCard.ListTitle).local?.path)
+    assertEquals("r1", (decoded.items[2] as HomeCard.ListTitle).remote?.itemId)
+  }
+
+  @Test
+  fun `list title actions depend on the form the card carries`() {
+    val adult = HomeCard.ListTitle(key = "list:l:movie:tt1", type = "movie", id = "tt1", name = "Heat")
+    val localFile = HomeCard.ListTitle(
+      key = "list:l:movie:tt2",
+      type = "movie",
+      id = "tt2",
+      name = "Alien",
+      local = ListTitleLocal(path = "Films/Alien.mkv", itemKind = "file"),
+    )
+    val localFolder = localFile.copy(
+      key = "list:l:movie:tt3",
+      id = "tt3",
+      name = "Arrival",
+      local = ListTitleLocal(path = "Films/Arrival", itemKind = "folder"),
+    )
+    val remote = HomeCard.ListTitle(
+      key = "list:l:movie:tt4",
+      type = "movie",
+      id = "tt4",
+      name = "Moon",
+      poster = "moon.jpg",
+      remote = ListTitleRemote(provider = "emby", libraryId = "lib", itemId = "item", itemType = "movie"),
+    )
+
+    val catalogue = actionFor(adult) as HomeAction.OpenCatalog
+    assertEquals("tt1", catalogue.args.meta.id)
+    val file = actionFor(localFile) as HomeAction.Play
+    assertEquals("Films/Alien.mkv", file.target.path)
+    assertEquals(HomeAction.OpenLibrary("Films/Arrival"), actionFor(localFolder))
+    val remoteDetail = (actionFor(remote) as HomeAction.OpenRemote).data
+    assertEquals("emby", remoteDetail.provider)
+    assertEquals("lib", remoteDetail.libraryId)
+    assertEquals("item", remoteDetail.item.id)
+    assertEquals("Moon", remoteDetail.item.name)
+    assertEquals("moon.jpg", remoteDetail.item.poster)
+  }
 }

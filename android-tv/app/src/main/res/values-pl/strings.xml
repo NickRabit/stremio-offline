@@ -23,6 +23,7 @@
   <string name="nav_catalog">Katalog</string>
   <string name="nav_library">Biblioteka</string>
   <string name="nav_favorites">Ulubione</string>
+  <string name="nav_lists">Listy</string>
   <string name="nav_downloads">Pobrane</string>
   <string name="nav_resume">Kontynuuj oglądanie</string>
   <string name="nav_settings">Ustawienia</string>
@@ -192,6 +193,24 @@
   <string name="favorites_empty_all_text">Dodaj gwiazdkę filmowi lub serialowi, a pojawi się tutaj.</string>
   <string name="favorites_empty_movies_text">Dodaj gwiazdkę filmowi, a pojawi się tutaj.</string>
   <string name="favorites_empty_series_text">Dodaj gwiazdkę serialowi, a pojawi się tutaj.</string>
+  <string name="lists_own">Moje listy</string>
+  <string name="lists_shared">Udostępnione mi</string>
+  <string name="lists_shared_by">Od %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">1 tytuł</item>
+    <item quantity="few">%1$s tytuły</item>
+    <item quantity="many">%1$s tytułów</item>
+    <item quantity="other">%1$s tytułu</item>
+  </plurals>
+  <string name="lists_pin">Przypnij do Startu</string>
+  <string name="lists_unpin">Odepnij od Startu</string>
+  <string name="lists_pinned">Na Starcie</string>
+  <string name="lists_add_to">Dodaj do listy</string>
+  <string name="lists_add_to_title">Dodaj „%1$s” do listy</string>
+  <string name="lists_empty">Nie ma jeszcze list. Otwórz tytuł i wybierz Dodaj do listy.</string>
+  <string name="lists_empty_list">Ta lista jest pusta.</string>
+  <string name="lists_unavailable">Na tym serwerze nie można teraz zapisywać list.</string>
+  <string name="tv_lists_create_on_web">Listy tworzy się w przeglądarce. Utwórz tam listę, a pojawi się tutaj.</string>
   <string name="resume_title">Kontynuuj oglądanie</string>
   <string name="resume_filter_all">Wszystko</string>
   <string name="resume_filter_movies">Filmy</string>

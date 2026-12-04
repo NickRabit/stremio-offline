@@ -14,6 +14,7 @@ import type { LibraryMetaStore } from "../library-meta-store.js";
 import { LibrarySeenStore } from "../library-seen.js";
 import type { TitleUnit } from "../library-match.js";
 import type { BrowseItem } from "../library.js";
+import { ListStore } from "../lists.js";
 import { ResourceError } from "../media-resources.js";
 import type { Store, UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
@@ -293,6 +294,11 @@ const mount = async (options: {
   const personal = registerPersonalRoutes(app, personalDeps);
   const homeDeps: HomeDeps = {
     ...personalDeps,
+    lists: new ListStore(),
+    listLocalTitles: () => new Map(Object.entries(records).flatMap(([key, record]) =>
+      record.id && (record.type === "movie" || record.type === "series") ? [[`${record.type}:${record.id}`, key]] : [])),
+    remoteLibraries: async () => [],
+    matchingItems: async () => [],
     personal,
     remotePersonal: personalDeps.remotePersonal,
     authorityOf: () => ({ actor: { id: "usr_00000001", secret: "unused" }, assertCurrent: () => undefined }),

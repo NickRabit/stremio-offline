@@ -52,6 +52,8 @@ export interface UserRecord {
   child?: boolean;
   /** Meaningful only for a child account. */
   catalogue?: boolean;
+  /** A list owned by the administrator who set the child's Home row. */
+  homeList?: string;
   createdAt: string;
   lastSeenAt?: string;
   /** Revoked sessions by identifier; the value is when they would have expired. */

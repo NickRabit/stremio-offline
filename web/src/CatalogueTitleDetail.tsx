@@ -72,6 +72,7 @@ export interface CatalogueTitleDetailProps {
   /** The catalogue watchlist, drawn as the Favourite action. Its accessible name stays the watchlist's. */
   favorite?: boolean;
   onToggleFavorite?: (favorite: boolean) => void;
+  onAddToList?: () => void;
   favoriteDisabled?: boolean;
   favoriteAriaLabel?: string;
   favoriteTitle?: string;
@@ -135,7 +136,7 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, trailer, onTrailer, secureMode, favorite, onToggleFavorite, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
@@ -527,6 +528,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       trailerPending={trailerPending}
       {...(chips ? { chips } : {})}
       {...(onToggleFavorite ? { favorite: favorite ?? false, onToggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
+      {...(onAddToList ? { onAddToList } : {})}
       sources={detailSources}
       keepOrder
       {...(addonPriority ? { addonPriority } : {})}

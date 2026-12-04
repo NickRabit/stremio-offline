@@ -23,6 +23,7 @@
   <string name="nav_catalog">Каталог</string>
   <string name="nav_library">Библиотека</string>
   <string name="nav_favorites">Избранное</string>
+  <string name="nav_lists">Списки</string>
   <string name="nav_downloads">Загрузки</string>
   <string name="nav_resume">Продолжить просмотр</string>
   <string name="nav_settings">Настройки</string>
@@ -192,6 +193,24 @@
   <string name="favorites_empty_all_text">Отметьте звёздочкой фильм или сериал, и он появится здесь.</string>
   <string name="favorites_empty_movies_text">Отметьте фильм звёздочкой, и он появится здесь.</string>
   <string name="favorites_empty_series_text">Отметьте сериал звёздочкой, и он появится здесь.</string>
+  <string name="lists_own">Мои списки</string>
+  <string name="lists_shared">Доступные мне</string>
+  <string name="lists_shared_by">От %1$s</string>
+  <plurals name="lists_count">
+    <item quantity="one">%1$s название</item>
+    <item quantity="few">%1$s названия</item>
+    <item quantity="many">%1$s названий</item>
+    <item quantity="other">%1$s названия</item>
+  </plurals>
+  <string name="lists_pin">Закрепить на главной</string>
+  <string name="lists_unpin">Открепить от главной</string>
+  <string name="lists_pinned">На главной</string>
+  <string name="lists_add_to">Добавить в список</string>
+  <string name="lists_add_to_title">Добавить «%1$s» в список</string>
+  <string name="lists_empty">Списков пока нет. Откройте название и выберите «Добавить в список».</string>
+  <string name="lists_empty_list">Этот список пуст.</string>
+  <string name="lists_unavailable">Сейчас на этом сервере нельзя сохранять списки.</string>
+  <string name="tv_lists_create_on_web">Списки создаются в веб-версии. Создайте список там, и он появится здесь.</string>
   <string name="resume_title">Продолжить просмотр</string>
   <string name="resume_filter_all">Все</string>
   <string name="resume_filter_movies">Фильмы</string>

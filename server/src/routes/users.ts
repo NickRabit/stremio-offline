@@ -16,6 +16,8 @@ import {
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface UsersDeps extends RouteContext {
+  listOwner(id: string): string | undefined;
+  listName(id: string): string | undefined;
   /** Everything one account holds, and its unfinished queue work with the partial files
    *  behind them. A deleted account has nothing to come back to, so its jobs are cancelled
    *  rather than paused. */
@@ -67,6 +69,10 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
    *  grants everything without them. */
   const view = (user: UserRecord) => ({
     ...publicUser(user),
+    ...(user.homeList ? {
+      homeList: user.homeList,
+      ...(deps.listName(user.homeList) ? { homeListName: deps.listName(user.homeList) } : {}),
+    } : {}),
     libraries: user.role === "admin" ? 0
       : store.libraries().filter((library) => (library.visibleTo ?? []).includes(user.id)).length,
     addons: user.role === "admin" ? 0
@@ -190,6 +196,11 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const switcher = req.body?.switcher === undefined ? undefined : flagOf(req.body.switcher, "switcher");
     const child = req.body?.child === undefined ? undefined : flagOf(req.body.child, "child");
     const catalogue = req.body?.catalogue === undefined ? undefined : flagOf(req.body.catalogue, "catalogue");
+    const homeListValue = req.body?.homeList;
+    if (homeListValue !== undefined && homeListValue !== null && typeof homeListValue !== "string") {
+      throw new AppError("Choose one of your own lists for a child account.", "err.homeListInvalid", 400);
+    }
+    const homeList = homeListValue as string | null | undefined;
     const sessionDays = req.body?.sessionDays === undefined
       ? undefined
       : isSessionDays(req.body.sessionDays)
@@ -240,6 +251,9 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         const nextRole = role ?? user.role;
         const requestedChild = child === undefined ? user.role === "user" && Boolean(user.child) : child;
         const nextChild = nextRole === "admin" ? false : requestedChild;
+        if (typeof homeList === "string" && (!nextChild || deps.listOwner(homeList) !== actor.id)) {
+          throw new AppError("Choose one of your own lists for a child account.", "err.homeListInvalid", 400);
+        }
         if (nextRole === "admin" && child === true) {
           throw new AppError("An administrator cannot be a child account.", "err.invalidRequest", 400);
         }
@@ -278,6 +292,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           ...(cutOff ? { secret: randomBytes(32).toString("hex"), revoked: {} } : {}),
           permissions,
         };
+        if (homeList === null) delete next.homeList;
+        else if (homeList !== undefined) next.homeList = homeList;
         if (nextChild || cutOff) delete next.desktopRecoveryKey;
         if (sessionDays === DEFAULT_SESSION_DAYS) delete next.sessionDays;
         else if (sessionDays !== undefined) next.sessionDays = sessionDays;

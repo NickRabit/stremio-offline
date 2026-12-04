@@ -9,7 +9,7 @@ import { allowedAddons } from "../addons.js";
 import { HomeCatalogCache, homeCatalogOfferings, homeCatalogTargets, type HomeCatalogTarget } from "../home-catalogs.js";
 import {
   HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
-  arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeRowOrder, mergeResume, parseHomeLayout,
+  arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeListRowId, homeRowOrder, mergeResume, parseHomeLayout,
   parseResumeFilter, resumePage, tmdbIdOfIdentity,
   type HomeCard, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
   withEpisodeNaming, type BuiltinHomeRowId, type RemoteHomeCard, type ResumeCard, type ResumeCatalogueItem, type ResumeFileItem, type ResumeIdentity, type ResumeSources,
@@ -19,12 +19,14 @@ import { isPathWithin, isVideo, type BrowseItem } from "../library.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { artworkBindingKey, knownTitleEntry } from "../library-match.js";
 import type { LibrarySeenStore } from "../library-seen.js";
+import { itemAvailability, itemVisible, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
+import type { PublicRemoteLibrary } from "../media-server-types.js";
 import type { StoredProgress, WatchedMarker } from "../store.js";
-import type { UserData } from "../users.js";
+import type { UserData, UserRecord } from "../users.js";
 import type { MetaItem } from "../types.js";
-import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
+import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
 import type { PersonalApi } from "./personal.js";
 
 /** One finished job as `completedJobs()` hands it out; the rest of the queue record is not
@@ -57,6 +59,9 @@ const TONIGHT_SPARES = 6;
 /** Favourites keeps both halves present: up to this many remote cards and this many local
  *  cards, with whatever is left over topping the row up to its bound. */
 const HOME_FAVORITE_SHARE = 10;
+const LIST_REMOTE_TTL_MS = 10 * 60_000;
+const LIST_REMOTE_CACHE_LIMIT = 500;
+const LIST_REMOTE_CONCURRENCY = 2;
 
 /** A card projection and the authority it was built for, re-checked before its JSON leaves. */
 interface RowProof { authority: MediaServerAuthority; cards: RemoteCards }
@@ -66,6 +71,16 @@ interface RowProof { authority: MediaServerAuthority; cards: RemoteCards }
 const PROGRESS_DONE = 0.94;
 
 export interface HomeDeps extends RouteContext {
+  lists: ListStore;
+  listLocalTitles(viewer: Viewer): ReadonlyMap<string, string>;
+  remoteLibraries(req: express.Request): Promise<PublicRemoteLibrary[]>;
+  matchingItems(
+    authority: MediaServerAuthority,
+    libraryId: string,
+    type: "movie" | "series",
+    catalogId: string,
+    signal?: AbortSignal,
+  ): Promise<Array<{ id: string }>>;
   personal: PersonalApi;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
   /** The account's own verified media-server cards, and the proof a projection re-checks. */
@@ -112,11 +127,19 @@ const ALL_ROWS: BuiltinHomeRowId[] = [...HOME_BUILTIN_ROWS];
  *  not shorten it, and it never reads the disk for more than this many keys. */
 const RECENT_CANDIDATES = 60;
 
-const requestedRows = (raw: unknown, catalogRows: Map<HomeRowId, HomeCatalogTarget>): HomeRowId[] => {
-  if (raw === undefined) return [...ALL_ROWS, ...catalogRows.keys()];
+const requestedRows = (
+  raw: unknown,
+  catalogRows: Map<HomeRowId, HomeCatalogTarget>,
+  listRows: ReadonlyMap<HomeRowId, StoredList>,
+): HomeRowId[] => {
+  if (raw === undefined) return [...ALL_ROWS, ...catalogRows.keys(), ...listRows.keys()];
   const value = Array.isArray(raw) ? raw.join(",") : String(raw);
   const wanted = new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean));
-  return [...ALL_ROWS.filter((id) => wanted.has(id)), ...[...catalogRows.keys()].filter((id) => wanted.has(id))];
+  return [
+    ...ALL_ROWS.filter((id) => wanted.has(id)),
+    ...[...catalogRows.keys()].filter((id) => wanted.has(id)),
+    ...[...listRows.keys()].filter((id) => wanted.has(id)),
+  ];
 };
 
 const rowError = (error: unknown): HomeRowError => ({
@@ -147,7 +170,7 @@ const shuffleOf = (raw: unknown): number => {
 };
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): void {
-  const { store, currentUser, requireAccess, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
 
   /** A key the caller may open now: its library is still configured, switched on and granted.
    *  `pathVisible` covers the removed and the lost-grant case; the enabled switch is Home's.
@@ -200,6 +223,254 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     };
     await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
     return results;
+  };
+
+  interface ListRemoteState {
+    libraries: PublicRemoteLibrary[];
+    enabled: ReadonlySet<string>;
+    providers: ReadonlyMap<string, "jellyfin" | "emby">;
+  }
+
+  const listRemoteStates = new WeakMap<express.Request, Promise<ListRemoteState>>();
+  const listRemoteState = (req: express.Request): Promise<ListRemoteState> => {
+    const remembered = listRemoteStates.get(req);
+    if (remembered) return remembered;
+    const loading = remoteLibraries(req).then((all) => {
+      const libraries = all
+        .filter((library) => library.enabled)
+        .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+      const providers = new Map<string, "jellyfin" | "emby">();
+      for (const library of libraries) {
+        if (library.provider === "jellyfin" || library.provider === "emby") {
+          providers.set(library.id, library.provider);
+        }
+      }
+      return { libraries, enabled: new Set(libraries.map((library) => library.id)), providers };
+    });
+    listRemoteStates.set(req, loading);
+    return loading;
+  };
+
+  interface ListRemoteCacheEntry {
+    at: number;
+    itemId?: string;
+  }
+
+  const listRemoteCache = new Map<string, ListRemoteCacheEntry>();
+  const cachedListRemote = (key: string): ListRemoteCacheEntry | undefined => {
+    const entry = listRemoteCache.get(key);
+    if (!entry) return undefined;
+    if (now() - entry.at < LIST_REMOTE_TTL_MS) {
+      listRemoteCache.delete(key);
+      listRemoteCache.set(key, entry);
+      return entry;
+    }
+    listRemoteCache.delete(key);
+    return undefined;
+  };
+  const rememberListRemote = (key: string, itemId: string | undefined): void => {
+    listRemoteCache.delete(key);
+    listRemoteCache.set(key, { at: now(), ...(itemId ? { itemId } : {}) });
+    if (listRemoteCache.size <= LIST_REMOTE_CACHE_LIMIT) return;
+    const oldest = listRemoteCache.keys().next().value;
+    if (oldest !== undefined) listRemoteCache.delete(oldest);
+  };
+
+  const listCardKey = (list: StoredList, item: StoredListItem) =>
+    `list:${list.id}:${item.type}:${item.titleId}`;
+
+  const listCardBase = (
+    list: StoredList,
+    item: StoredListItem,
+    available: Array<"local" | "jellyfin" | "emby">,
+  ) => ({
+    kind: "list-title" as const,
+    key: listCardKey(list, item),
+    type: item.type,
+    id: item.titleId,
+    name: item.name,
+    title: item.name,
+    ...(item.poster ? { poster: images.proxied(item.poster) } : {}),
+    ...(item.year ? { year: item.year } : {}),
+    available,
+  });
+
+  const childLocalCard = (
+    list: StoredList,
+    item: StoredListItem,
+    bindingKey: string,
+    remote: ListRemoteState,
+  ): HomeCard | undefined => {
+    const parsed = parseLibraryPath(bindingKey);
+    if (!parsed) return undefined;
+    const available = itemAvailability(item, new Map([[`${item.type}:${item.titleId}`, bindingKey]]), remote.providers);
+    return {
+      ...listCardBase(list, item, available),
+      local: {
+        path: wirePath(bindingKey),
+        itemKind: isVideo(posixBase(bindingKey)) ? "file" : "folder",
+        libraryId: parsed.libraryId,
+      },
+    };
+  };
+
+  const remoteCard = (
+    req: express.Request,
+    viewer: Viewer,
+    list: StoredList,
+    item: StoredListItem,
+    remote: ListRemoteState,
+    localTitles: ReadonlyMap<string, string>,
+    signal: AbortSignal,
+  ): Promise<HomeCard | undefined> => {
+    const authority = authorityOf(req);
+    const libraries = remote.libraries.filter((library) =>
+      (library.provider === "jellyfin" || library.provider === "emby") && item.origins.remote.includes(library.id));
+    const lookup = async (): Promise<HomeCard | undefined> => {
+      for (const library of libraries) {
+        const cacheKey = `${viewer.id}\0${library.id}\0${item.type}:${item.titleId}`;
+        const cached = cachedListRemote(cacheKey);
+        if (cached) {
+          if (cached.itemId) {
+            return {
+              ...listCardBase(list, item, itemAvailability(item, localTitles, remote.providers)),
+              remote: {
+                provider: library.provider as "jellyfin" | "emby",
+                libraryId: library.id,
+                itemId: cached.itemId,
+                itemType: item.type,
+              },
+            };
+          }
+          continue;
+        }
+        try {
+          const matched = await matchingItems(authority, library.id, item.type, item.titleId, signal);
+          if (signal.aborted) return undefined;
+          const itemId = matched[0]?.id;
+          rememberListRemote(cacheKey, itemId);
+          if (!itemId) continue;
+          return {
+            ...listCardBase(list, item, itemAvailability(item, localTitles, remote.providers)),
+            remote: {
+              provider: library.provider as "jellyfin" | "emby",
+              libraryId: library.id,
+              itemId,
+              itemType: item.type,
+            },
+          };
+        } catch {
+          if (signal.aborted) return undefined;
+          return undefined;
+        }
+      }
+      return undefined;
+    };
+    return lookup();
+  };
+
+  const localOnlyCards = (
+    list: StoredList,
+    items: StoredListItem[],
+    localTitles: ReadonlyMap<string, string>,
+  ): HomeCard[] => items.flatMap((item) => {
+    const bindingKey = localTitles.get(`${item.type}:${item.titleId}`);
+    if (!bindingKey) return [];
+    const parsed = parseLibraryPath(bindingKey);
+    if (!parsed) return [];
+    const available = itemAvailability(item, localTitles, new Map());
+    return [{
+      ...listCardBase(list, item, available),
+      local: {
+        path: wirePath(bindingKey),
+        itemKind: isVideo(posixBase(bindingKey)) ? "file" : "folder",
+        libraryId: parsed.libraryId,
+      },
+    }];
+  });
+
+  const listTitleRow = async (
+    req: express.Request,
+    res: express.Response,
+    viewer: Viewer,
+    list: StoredList,
+    child: boolean,
+  ): Promise<HomeRow> => {
+    const localTitles = listLocalTitles(viewer);
+    const items = sortItems(lists.items(list.id), list.sort);
+    if (!child) {
+      const remote = await listRemoteState(req);
+      const visible = items.filter((item) => itemVisible(item, { child: false }, localTitles, remote.enabled));
+      return {
+        status: "ok",
+        items: visible.slice(0, HOME_ROW_LIMIT).map((item): HomeCard =>
+          listCardBase(list, item, itemAvailability(item, localTitles, remote.providers))),
+        hasMore: visible.length > HOME_ROW_LIMIT,
+      };
+    }
+
+    const fallback = localOnlyCards(list, items, localTitles);
+    const disconnect = routeDisconnectSignal(req, res);
+    const deadlineController = new AbortController();
+    const signal = AbortSignal.any([disconnect.signal, deadlineController.signal]);
+    const started = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        deadlineController.abort();
+        resolve(undefined);
+      }, Math.max(0, homeLookupDeadlineMs - (Date.now() - started)));
+    });
+    const work = (async () => {
+      const remote = await listRemoteState(req);
+      const visible = items.filter((item) => itemVisible(item, { child: true }, localTitles, remote.enabled));
+      const cards = new Map<number, HomeCard>();
+      const misses: Array<{ index: number; item: StoredListItem }> = [];
+      visible.forEach((item, index) => {
+        const bindingKey = localTitles.get(`${item.type}:${item.titleId}`);
+        const local = bindingKey ? childLocalCard(list, item, bindingKey, remote) : undefined;
+        if (local) cards.set(index, local);
+        else misses.push({ index, item });
+      });
+      let next = 0;
+      const worker = async () => {
+        for (;;) {
+          if (signal.aborted || cards.size >= HOME_ROW_LIMIT) return;
+          const miss = misses[next++];
+          if (!miss) return;
+          const card = await remoteCard(req, viewer, list, miss.item, remote, localTitles, signal);
+          if (signal.aborted) return;
+          if (card) cards.set(miss.index, card);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(LIST_REMOTE_CONCURRENCY, misses.length) }, worker));
+      const cardsInOrder = [...cards.entries()].sort((left, right) => left[0] - right[0]).map(([, card]) => card);
+      const bounded = cardsInOrder.slice(0, HOME_ROW_LIMIT);
+      return {
+        status: "ok" as const,
+        items: bounded,
+        hasMore: cardsInOrder.length > HOME_ROW_LIMIT || next < misses.length,
+      };
+    })().catch(() => ({
+      status: "ok" as const,
+      items: fallback.slice(0, HOME_ROW_LIMIT),
+      hasMore: fallback.length > HOME_ROW_LIMIT,
+      partial: true,
+    }));
+    try {
+      const answer = await Promise.race([work, deadline]);
+      if (answer) return answer;
+      void work.catch(() => undefined);
+      return {
+        status: "ok",
+        items: fallback.slice(0, HOME_ROW_LIMIT),
+        hasMore: fallback.length > HOME_ROW_LIMIT || items.length > fallback.length,
+        partial: true,
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+      disconnect.dispose();
+    }
   };
 
   /** The two Continue watching sources, permission-filtered: the catalogue's stored progress
@@ -696,6 +967,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
   interface Arrangement {
     /** Every feed row the account currently has on Home, keyed by row id. */
     targets: Map<HomeRowId, HomeCatalogTarget>;
+    /** Every list row the account currently has on Home, keyed by row id. */
+    lists: Map<HomeRowId, StoredList>;
     /** Every catalogue the account's usable addons offer, keyed by row id. */
     offerings: Map<HomeRowId, HomeCatalogTarget>;
     /** The feed keys the account may name, in the order it stored them. */
@@ -709,8 +982,21 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
    *  the account arranged before it became a child. */
   const CHILD_ROWS: HomeRowId[] = ["resume", "favorites", "recent"];
 
-  const arrangementOf = (viewer: Viewer, layout: HomeLayout | undefined, child = false): Arrangement => {
-    if (child) return { targets: new Map(), offerings: new Map(), feedKeys: [], arranged: [...CHILD_ROWS], hidden: new Set() };
+  const arrangementOf = (viewer: Viewer, account: UserRecord | undefined, layout: HomeLayout | undefined): Arrangement => {
+    const child = Boolean(account?.child);
+    if (child) {
+      const homeList = account?.homeList ? lists.get(account.homeList) : undefined;
+      const listRows = new Map<HomeRowId, StoredList>();
+      if (homeList) listRows.set(homeListRowId(homeList.id), homeList);
+      return {
+        targets: new Map(),
+        lists: listRows,
+        offerings: new Map(),
+        feedKeys: [],
+        arranged: homeList ? [...CHILD_ROWS, homeListRowId(homeList.id)] : [...CHILD_ROWS],
+        hidden: new Set(),
+      };
+    }
     const usable = allowedAddons(store.addons(), viewer);
     const instance = new Map<HomeRowId, HomeCatalogTarget>();
     for (const target of homeCatalogTargets(usable)) {
@@ -736,10 +1022,25 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     }
     const targets = new Map(instance);
     for (const [id, target] of addedFeeds) targets.set(id, target);
-    const entries = [...targets.entries()].map(([id, target]) => ({ id, title: feedTitle(target) }));
+    const pinned = new Map<string, StoredList>();
+    if (account) {
+      for (const list of [...lists.ownedBy(account.id), ...lists.sharedWith(account.id).map((share) => share.list)]) {
+        if (!readableBy(list, account, lists)?.pinned) continue;
+        pinned.set(list.id, list);
+      }
+    }
+    const listRows = new Map<HomeRowId, StoredList>();
+    for (const list of [...pinned.values()].sort((left, right) =>
+      left.name.localeCompare(right.name, undefined, { sensitivity: "base" }) || left.id.localeCompare(right.id))) {
+      listRows.set(homeListRowId(list.id), list);
+    }
+    const entries = [
+      ...[...targets.entries()].map(([id, target]) => ({ id, title: feedTitle(target) })),
+      ...[...listRows].map(([id, list]) => ({ id, title: list.name })),
+    ];
     const defaultOrder = homeRowOrder(viewer.role === "admin", entries).map((entry) => entry.id);
     const { order, hidden } = arrangeHomeRows(defaultOrder, layout);
-    return { targets, offerings, feedKeys, arranged: order, hidden };
+    return { targets, lists: listRows, offerings, feedKeys, arranged: order, hidden };
   };
 
   /** A remembered answer is drawn at once and refreshed behind it when stale. Only a shelf
@@ -805,13 +1106,24 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     const account = currentUser(req);
     const viewer = viewerOf(account);
     res.set("Cache-Control", "private, no-store");
-    const arrangement = arrangementOf(viewer, parseHomeLayout(dataOf(req).prefs.homeLayout), Boolean(account?.child));
-    const visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
+    const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
+    let visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
+    const childRows = new Map<HomeRowId, HomeRow>();
+    if (account?.child) {
+      const homeRow = visible.find((id) => arrangement.lists.has(id));
+      const homeList = homeRow ? arrangement.lists.get(homeRow) : undefined;
+      if (homeRow && homeList) {
+        const row = await listTitleRow(req, res, viewer, homeList, true);
+        if (row.items.length) childRows.set(homeRow, row);
+        else visible = visible.filter((id) => id !== homeRow);
+      }
+    }
     // A hidden shelf is not built and not warmed: a row the account hid never reaches its addon.
     catalogs.visited(visible.flatMap((id) => { const target = arrangement.targets.get(id); return target ? [target] : []; }));
     const order = visible.map((id) => {
       const target = arrangement.targets.get(id);
-      return target ? { id, title: feedTitle(target) } : { id };
+      const list = arrangement.lists.get(id);
+      return target ? { id, title: feedTitle(target) } : list ? { id, title: list.name } : { id };
     });
     // Only the rows the order carries are built: a row an account never sees in `order` --
     // the administrator's `confirm` for anybody else, or any row it hid -- must not appear in
@@ -821,12 +1133,17 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     // Every remote projection a row carries, re-proved once all the rows have settled and
     // before any card leaves as JSON.
     const proofs: RowProof[] = [];
-    await Promise.all(requestedRows(req.query.rows, arrangement.targets).filter((id) => ordered.has(id)).map(async (id) => {
+    await Promise.all(requestedRows(req.query.rows, arrangement.targets, arrangement.lists).filter((id) => ordered.has(id)).map(async (id) => {
       try {
         const catalogRow = arrangement.targets.get(id);
-        rows[id] = catalogRow
-          ? await addonCatalogRow(req, viewer, id, catalogRow)
-          : await builders[id as BuiltinHomeRowId](req, viewer, proofs);
+        const listRow = arrangement.lists.get(id);
+        const prepared = childRows.get(id);
+        rows[id] = prepared
+          ?? (catalogRow
+            ? await addonCatalogRow(req, viewer, id, catalogRow)
+            : listRow
+              ? await listTitleRow(req, res, viewer, listRow, false)
+              : await builders[id as BuiltinHomeRowId](req, viewer, proofs));
       } catch (error) {
         rows[id] = { status: "error", error: rowError(error), items: [], hasMore: false };
       }
@@ -869,13 +1186,14 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     const viewer = viewerOf(account);
     res.set("Cache-Control", "private, no-store");
     const layout = parseHomeLayout(dataOf(req).prefs.homeLayout);
-    const arrangement = arrangementOf(viewer, layout, Boolean(account?.child));
+    const arrangement = arrangementOf(viewer, account, layout);
     const entry = (id: HomeRowId, position: number, added: boolean): HomeLayoutEntry => {
       const target = arrangement.targets.get(id) ?? arrangement.offerings.get(id);
+      const list = arrangement.lists.get(id);
       return {
         id,
-        kind: id.startsWith("catalog:") ? "feed" : "builtin",
-        label: id.startsWith("catalog:") ? feedTitle(target!) : HOME_BUILTIN_LABELS[id as BuiltinHomeRowId],
+        kind: list ? "list" : id.startsWith("catalog:") ? "feed" : "builtin",
+        label: list ? list.name : id.startsWith("catalog:") ? feedTitle(target!) : HOME_BUILTIN_LABELS[id as BuiltinHomeRowId],
         shown: added && !arrangement.hidden.has(id),
         position,
         added,

@@ -42,6 +42,10 @@ import cz.stremiooffline.tv.data.GlobalSearchStartResultDto
 import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.LibraryTitleDto
+import cz.stremiooffline.tv.data.ListItemView
+import cz.stremiooffline.tv.data.ListResponse
+import cz.stremiooffline.tv.data.ListSummary
+import cz.stremiooffline.tv.data.ListsResponse
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.NextFileDto
@@ -104,6 +108,23 @@ open class FakeTvApi : TvApi {
   var favoritesValue: FavoritesPage = FavoritesPage(emptyList(), 0, false)
   var favoritesRequests: MutableList<FavoriteFilter> = mutableListOf()
   var failFavorites = false
+  var listSummaries: MutableList<ListSummary> = mutableListOf()
+  var listItems: MutableMap<String, MutableList<ListItemView>> = mutableMapOf()
+  var listsAvailable = true
+  var listsCalls = 0
+  val listRequests: MutableList<Triple<String, Int, Int>> = mutableListOf()
+  val pinListRequests: MutableList<Pair<String, Boolean>> = mutableListOf()
+  val listsContainingRequests: MutableList<Pair<String, String>> = mutableListOf()
+  val addToListRequests: MutableList<Pair<String, ListItemView>> = mutableListOf()
+  val removeFromListRequests: MutableList<Triple<String, String, String>> = mutableListOf()
+  var listsFailure: ApiError? = null
+  var listFailure: ApiError? = null
+  var pinListFailure: ApiError? = null
+  var pinListGate: CompletableDeferred<Unit>? = null
+  var listsContainingFailure: ApiError? = null
+  var addToListFailure: ApiError? = null
+  var addToListGate: CompletableDeferred<Unit>? = null
+  var removeFromListFailure: ApiError? = null
   var resumeValue: ResumePage = ResumePage(emptyList(), 0, false)
   /** Per-skip answers; a skip not listed falls back to [resumeValue], so a test can page. */
   var resumePages: MutableMap<Int, ResumePage> = mutableMapOf()
@@ -393,6 +414,67 @@ open class FakeTvApi : TvApi {
     favoritesRequests += filter
     if (failFavorites) throw ApiError(ApiFailure.Generic)
     return favoritesValue
+  }
+
+  override suspend fun lists(): ListsResponse {
+    listsCalls += 1
+    listsFailure?.let { throw it }
+    return ListsResponse(listSummaries.toList(), listsAvailable)
+  }
+
+  override suspend fun list(id: String, offset: Int, limit: Int): ListResponse {
+    listRequests += Triple(id, offset, limit)
+    listFailure?.let { throw it }
+    val summary = listSummaries.firstOrNull { it.id == id } ?: throw ApiError(ApiFailure.NotFound)
+    val items = listItems[id].orEmpty()
+    return ListResponse(summary, items.drop(offset).take(limit), items.size)
+  }
+
+  override suspend fun pinList(id: String, pinned: Boolean): ListSummary {
+    pinListRequests += id to pinned
+    pinListGate?.await()
+    pinListFailure?.let { throw it }
+    val index = listSummaries.indexOfFirst { it.id == id }
+    if (index < 0) throw ApiError(ApiFailure.NotFound)
+    listSummaries[index] = listSummaries[index].copy(pinned = pinned)
+    return listSummaries[index]
+  }
+
+  override suspend fun listsContaining(type: String, id: String): List<String> {
+    listsContainingRequests += type to id
+    listsContainingFailure?.let { throw it }
+    return listSummaries
+      .filter { summary -> listItems[summary.id].orEmpty().any { it.type == type && it.id == id } }
+      .map { it.id }
+  }
+
+  override suspend fun addToList(id: String, item: ListItemView): ListItemView {
+    addToListRequests += id to item
+    addToListGate?.await()
+    addToListFailure?.let { throw it }
+    val items = listItems.getOrPut(id) { mutableListOf() }
+    val indexed = items.indexOfFirst { it.type == item.type && it.id == item.id }
+    val stored = item.copy(addedAt = item.addedAt.ifBlank { "now" })
+    if (indexed >= 0) items[indexed] = stored else items += stored
+    updateListCount(id, items)
+    return stored
+  }
+
+  override suspend fun removeFromList(id: String, type: String, titleId: String) {
+    removeFromListRequests += Triple(id, type, titleId)
+    removeFromListFailure?.let { throw it }
+    val items = listItems.getOrPut(id) { mutableListOf() }
+    items.removeAll { it.type == type && it.id == titleId }
+    updateListCount(id, items)
+  }
+
+  private fun updateListCount(id: String, items: List<ListItemView>) {
+    val index = listSummaries.indexOfFirst { it.id == id }
+    if (index < 0) return
+    listSummaries[index] = listSummaries[index].copy(
+      count = items.size,
+      posters = items.mapNotNull { it.poster }.take(4),
+    )
   }
 
   override suspend fun resume(filter: ResumeFilter, limit: Int, skip: Int): ResumePage {

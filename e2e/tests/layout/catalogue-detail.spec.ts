@@ -145,7 +145,7 @@ test("the full detail draws the title's own chips, watch star and follow", async
   // What the panel offered to add the title to the list with travels into the full detail: the star
   // writes the same watchlist entry (among the labelled actions), and the show can be followed from
   // either place.
-  await expect(main.locator(".detail-secondary").getByRole("button", { name: "Přidat do seznamu" })).toBeVisible();
+  await expect(main.locator(".detail-secondary").getByRole("button", { name: "Přidat do mého seznamu" })).toBeVisible();
   const follow = chips.getByRole("button", { name: /Sledovat/ });
   await expect(follow).toBeVisible();
   await follow.click();

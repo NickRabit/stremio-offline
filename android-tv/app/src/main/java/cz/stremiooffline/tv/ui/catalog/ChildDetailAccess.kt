@@ -5,6 +5,7 @@ internal data class DetailAccess(
   val extras: Boolean,
   val toLibrary: Boolean,
   val favourite: Boolean,
+  val addToList: Boolean,
   val follow: Boolean,
 )
 
@@ -19,6 +20,7 @@ internal fun detailAccess(
     extras = !child,
     toLibrary = !child,
     favourite = !child || childCatalogue || libraryBackend,
+    addToList = !child,
     follow = !child,
   )
 }

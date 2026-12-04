@@ -102,6 +102,7 @@ import cz.stremiooffline.tv.ui.favorites.FavoritesRoute
 import cz.stremiooffline.tv.ui.home.HomeAction
 import cz.stremiooffline.tv.ui.home.HomeScreen
 import cz.stremiooffline.tv.ui.library.LibraryRoute
+import cz.stremiooffline.tv.ui.lists.ListsRoute
 import cz.stremiooffline.tv.ui.player.LibraryPlaySources
 import cz.stremiooffline.tv.ui.player.PlayerScreen
 import cz.stremiooffline.tv.ui.resume.ResumeRoute
@@ -132,6 +133,7 @@ enum class Section(val route: String) {
   Library("library"),
   Resume("resume"),
   Favorites("favorites"),
+  Lists("lists"),
   Downloads("downloads"),
   Account("account"),
 }
@@ -151,6 +153,7 @@ private val Section.labelRes: Int
     Section.Library -> R.string.nav_library
     Section.Resume -> R.string.nav_resume
     Section.Favorites -> R.string.nav_favorites
+    Section.Lists -> R.string.nav_lists
     Section.Downloads -> R.string.nav_downloads
     Section.Account -> R.string.nav_settings
   }
@@ -317,6 +320,8 @@ fun Shell(
   // Bumped each time Favourites comes back into view, so a star removed elsewhere disappears.
   var favoritesRefreshToken by remember { mutableIntStateOf(0) }
   var favoritesSeen by remember { mutableStateOf(false) }
+  var listsRefreshToken by remember { mutableIntStateOf(0) }
+  var listsSeen by remember { mutableStateOf(false) }
   var resumeRefreshToken by remember { mutableIntStateOf(0) }
   var resumeSeen by remember { mutableStateOf(false) }
   // Where the flag-off catalogue search looks, kept across a rail switch.
@@ -534,6 +539,10 @@ fun Shell(
       if (favoritesSeen) favoritesRefreshToken++
       favoritesSeen = true
     }
+    if (current == Section.Lists) {
+      if (listsSeen) listsRefreshToken++
+      listsSeen = true
+    }
     if (current == Section.Resume) {
       if (resumeSeen) resumeRefreshToken++
       resumeSeen = true
@@ -623,6 +632,13 @@ fun Shell(
           },
           restoreToken = returnToken,
           refreshToken = favoritesRefreshToken,
+        )
+        Section.Lists -> ListsRoute(
+          api = api,
+          onOpenCatalog = ::openCatalog,
+          onHint = ::showHint,
+          restoreToken = returnToken,
+          refreshToken = listsRefreshToken,
         )
         Section.Downloads -> DownloadsScreen(api = api)
         Section.Catalog -> CatalogScreen(
@@ -1112,6 +1128,7 @@ private fun sectionsFor(child: Boolean, childCatalogue: Boolean): List<Pair<Sect
       Section.Library to LibraryIcon,
       Section.Resume to HistoryIcon,
       Section.Favorites to StarIcon,
+      Section.Lists to ListIcon,
       Section.Downloads to DownloadIcon,
     )
   }
@@ -1298,6 +1315,21 @@ private val StarIcon = outlineIcon("Star") {
   lineTo(3.4f, 9.9f)
   lineTo(9.4f, 9f)
   close()
+}
+
+private val ListIcon = outlineIcon("List") {
+  moveTo(5f, 7f)
+  lineTo(19f, 7f)
+  moveTo(5f, 12f)
+  lineTo(19f, 12f)
+  moveTo(5f, 17f)
+  lineTo(19f, 17f)
+  moveTo(3f, 7f)
+  lineTo(3.01f, 7f)
+  moveTo(3f, 12f)
+  lineTo(3.01f, 12f)
+  moveTo(3f, 17f)
+  lineTo(3.01f, 17f)
 }
 
 private val DownloadIcon = outlineIcon("Download") {

@@ -8,6 +8,7 @@ import type { SourcePolicyV1 } from "../../server/src/source-policy";
 import type { SubtitleStyle } from "./subtitle-style";
 export type { FavoriteCatalogItem, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem } from "../../server/src/favorites";
 export type { RemoteHomeCard, ResumeCard } from "../../server/src/home";
+export type { ListItemView, ListSort, ListSummary } from "../../server/src/lists";
 /** What the interface offers: the kind of title. The server keeps answering the card kinds an
  *  older TV build asks for, and the web app never sends them. */
 export type FavoriteFilter = "all" | "movies" | "series";
@@ -693,6 +694,7 @@ export interface UserPermissions {
 export interface UserAccount {
   id: string; username: string; role: UserRole; disabled: boolean; mustChangePassword: boolean;
   child?: boolean; catalogue?: boolean;
+  homeList?: string; homeListName?: string;
   avatar?: Avatar;
   createdAt: string; lastSeenAt?: string; permissions: UserPermissions;
   switcher: boolean; unlock: "none" | "pin" | "password"; hasPin: boolean;

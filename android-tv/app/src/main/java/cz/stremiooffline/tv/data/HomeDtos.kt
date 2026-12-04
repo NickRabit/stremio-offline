@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
-/** One entry of `HomeResponse.order`: the row id and, for a catalogue row, its own title. */
+/** One entry of `HomeResponse.order`: the row id and, for a catalogue or list row, its own title. */
 @Serializable
 data class HomeOrderEntry(val id: String = "", val title: String? = null) {
   val catalog: Boolean get() = id.startsWith("catalog:")
@@ -70,8 +70,8 @@ data class HomeProgress(val position: Double = 0.0, val duration: Double = 0.0)
 data class TitleRefDto(val type: String = "movie", val id: String = "")
 
 /**
- * One card of a Home row, the way `server/src/home.ts` shapes it. The twelve kinds the TV
- * knows; `confirm` and anything the app does not model decode to nothing and are skipped.
+ * One card of a Home row, the way `server/src/home.ts` shapes it. `confirm` and anything the app
+ * does not model decode to nothing and are skipped.
  */
 @Serializable
 sealed interface HomeCard {
@@ -207,6 +207,22 @@ sealed interface HomeCard {
   ) : HomeCard
 
   @Serializable
+  @SerialName("list-title")
+  data class ListTitle(
+    override val key: String,
+    val type: String = "movie",
+    val id: String = "",
+    val name: String = "",
+    val title: String = "",
+    override val poster: String? = null,
+    override val wide: String? = null,
+    val year: String? = null,
+    val available: List<String> = emptyList(),
+    val local: ListTitleLocal? = null,
+    val remote: ListTitleRemote? = null,
+  ) : HomeCard
+
+  @Serializable
   @SerialName("tonight")
   data class Tonight(
     override val key: String,
@@ -248,6 +264,21 @@ sealed interface HomeCard {
   ) : HomeCard
 }
 
+@Serializable
+data class ListTitleLocal(
+  val path: String = "",
+  val itemKind: String = "file",
+  val libraryId: String = "",
+)
+
+@Serializable
+data class ListTitleRemote(
+  val provider: String = "",
+  val libraryId: String = "",
+  val itemId: String = "",
+  val itemType: String = "movie",
+)
+
 /** True for the cards the server draws wide; the rest are posters. */
 val HomeCard.isWideKind: Boolean
   get() = this is HomeCard.ResumeFile || this is HomeCard.ResumeCatalogue || this is HomeCard.Episode ||
@@ -278,6 +309,7 @@ val HomeCard.displayTitle: String
     is HomeCard.Tonight -> label
     is HomeCard.Episode -> name
     is HomeCard.Discovery -> name
+    is HomeCard.ListTitle -> name
     is HomeCard.ResumeFile -> title
     is HomeCard.ResumeCatalogue -> title
     is HomeCard.Completed -> title
@@ -304,6 +336,7 @@ val HomeCard.episodeCodeText: String?
 val HomeCard.yearText: String?
   get() = when (this) {
     is HomeCard.Discovery -> year
+    is HomeCard.ListTitle -> year
     is HomeCard.Tonight -> year
     is HomeCard.FavoriteCatalogue -> year
     else -> null

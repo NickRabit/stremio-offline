@@ -131,6 +131,8 @@ fun PanelOption(
   modifier: Modifier = Modifier,
   selected: Boolean = false,
   supportingText: String? = null,
+  /** For a row in a multiple choice: draws a check mark that stays visible under focus. */
+  checked: Boolean? = null,
 ) {
   val shape = RoundedCornerShape(8.dp)
   Surface(
@@ -165,6 +167,9 @@ fun PanelOption(
             overflow = TextOverflow.Ellipsis,
           )
         }
+      }
+      if (checked == true) {
+        Text("✓", color = Tokens.Accent2, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
       }
     }
   }

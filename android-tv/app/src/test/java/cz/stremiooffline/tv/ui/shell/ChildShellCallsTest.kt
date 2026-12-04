@@ -42,5 +42,6 @@ class ChildShellCallsTest {
     assertEquals(0, api.personRequests.size)
     assertEquals(0, api.streamSourcesRequests.size)
     assertEquals(0, api.streamsRequests.size)
+    assertEquals(0, api.listsCalls)
   }
 }

@@ -23,6 +23,7 @@ const CARD_FIELDS: Record<HomeCard["kind"], Record<string, FieldType>> = {
   recent: { key: "str", path: "str", label: "str", addedAt: "str", libraryId: "str" },
   episode: { key: "str", followId: "str", type: "str", metaId: "str", name: "str", released: "str", season: "num", episode: "num" },
   discovery: { key: "str", type: "str", id: "str", name: "str", title: "str" },
+  "list-title": { key: "str", type: "str", id: "str", name: "str", title: "str", available: "arr" },
   tonight: { key: "str", path: "str", itemKind: "str", label: "str", libraryId: "str" },
   confirm: { key: "str", libraryId: "str", library: "str", label: "str", path: "str", candidate: "candidate" },
 };

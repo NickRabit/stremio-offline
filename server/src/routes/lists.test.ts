@@ -1,0 +1,490 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import express from "express";
+import { messageKeyOf } from "../errors.js";
+import { ListStore, type StoredList } from "../lists.js";
+import type { PublicRemoteLibrary } from "../media-server-types.js";
+import { roleMiddleware } from "../roles.js";
+import { openAppDatabase, type AppDatabase, type Statement } from "../storage/app-database.js";
+import type { Store } from "../store.js";
+import type { UserRecord } from "../users.js";
+import { registerListRoutes } from "./lists.js";
+
+const owner = { id: "usr_owner", username: "Owner", role: "user", permissions: {}, permissionsVersion: 1 } as UserRecord;
+const recipient = { id: "usr_recipient", username: "Recipient", role: "user", permissions: {}, permissionsVersion: 1 } as UserRecord;
+const stranger = { id: "usr_stranger", username: "Stranger", role: "user", permissions: {}, permissionsVersion: 1 } as UserRecord;
+const child = { id: "usr_child", username: "Child", role: "user", child: true, permissions: {}, permissionsVersion: 1 } as UserRecord;
+const disabled = { id: "usr_disabled", username: "Disabled", role: "user", disabled: true, permissions: {}, permissionsVersion: 1 } as UserRecord;
+const administrator = { id: "usr_admin", username: "Admin", role: "admin", permissions: {}, permissionsVersion: 1 } as UserRecord;
+
+const remoteLibrary = (id: string, provider: "jellyfin" | "emby", enabled = true): PublicRemoteLibrary => ({
+  id,
+  enabled,
+  provider,
+} as PublicRemoteLibrary);
+
+interface Harness {
+  base: string;
+  lists: ListStore;
+  database?: AppDatabase;
+  local: Map<string, ReadonlyMap<string, string>>;
+  remote: Map<string, PublicRemoteLibrary[]>;
+  homeListWrites: number;
+  homeListOf(userId: string): string | undefined;
+  setHomeList(userId: string, listId: string | undefined): void;
+  listsRemoved(ids: string[]): Promise<void>;
+  close(): Promise<void>;
+}
+
+async function mount(t: TestContext, options: { persistent: boolean } = { persistent: true }): Promise<Harness> {
+  const users = [owner, recipient, stranger, child, disabled, administrator];
+  const accounts = new Map(users.map((user) => [user.id, { ...user }]));
+  const currentUser = (req: express.Request) => accounts.get(String(req.headers["x-user"] ?? ""));
+  let clock = Date.parse("2026-01-01T00:00:00.000Z");
+  let nextId = 1;
+  let database: AppDatabase | undefined;
+  let dataDir: string | undefined;
+  if (options.persistent) {
+    dataDir = await mkdtemp(path.join(os.tmpdir(), "list-routes-"));
+    database = await openAppDatabase({ dataDir });
+  }
+  const lists = new ListStore();
+  if (database) lists.attachDatabase(database);
+  await lists.load();
+
+  const local = new Map<string, ReadonlyMap<string, string>>();
+  const remote = new Map<string, PublicRemoteLibrary[]>();
+  let homeListWrites = 0;
+  const listsRemoved = async (ids: string[]) => {
+    const removed = new Set(ids);
+    const pointed = [...accounts.values()].filter((user) =>
+      user.child && user.homeList !== undefined && removed.has(user.homeList));
+    if (!pointed.length) return;
+    homeListWrites += 1;
+    for (const user of pointed) delete user.homeList;
+  };
+  const store = { users: () => [...accounts.values()] } as unknown as Store;
+  const app = express();
+  app.use(express.json());
+  app.use("/api", roleMiddleware({
+    isOpen: () => false,
+    isInternal: () => false,
+    roleOf: (req) => currentUser(req)?.role,
+    childOf: (req) => {
+      const user = currentUser(req);
+      return user ? { child: Boolean(user.child), catalogue: Boolean(user.child && user.catalogue) } : undefined;
+    },
+  }));
+  registerListRoutes(app, {
+    store,
+    currentUser,
+    lists,
+    localTitles: (viewer) => local.get(viewer.id) ?? new Map(),
+    listsRemoved,
+    remoteLibraries: async (req) => remote.get(currentUser(req)?.id ?? "") ?? [],
+    posterOf: (value) => value === undefined || value === null ? undefined : String(value),
+    proxied: (value) => value === undefined ? undefined : `proxied:${value}`,
+    now: () => new Date(clock++),
+    newId: () => `lst_${(nextId++).toString(16).padStart(12, "0")}`,
+  });
+  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
+    res.status(status).json({ error: error instanceof Error ? error.message : String(error), messageKey: messageKeyOf(error) });
+  });
+
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    lists,
+    ...(database ? { database } : {}),
+    local,
+    remote,
+    get homeListWrites() { return homeListWrites; },
+    homeListOf: (userId) => accounts.get(userId)?.homeList,
+    setHomeList: (userId, listId) => {
+      const user = accounts.get(userId);
+      if (!user) return;
+      if (listId === undefined) delete user.homeList;
+      else user.homeList = listId;
+    },
+    listsRemoved,
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await database?.close();
+      if (dataDir) await rm(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+const call = async (
+  harness: Harness,
+  user: UserRecord | undefined,
+  method: string,
+  route: string,
+  body?: unknown,
+): Promise<{ status: number; body: unknown }> => {
+  const response = await fetch(`${harness.base}${route}`, {
+    method,
+    headers: {
+      ...(user ? { "x-user": user.id } : {}),
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text ? JSON.parse(text) as unknown : undefined,
+  };
+};
+
+const summary = (value: unknown) => value as {
+  id: string;
+  name: string;
+  count: number;
+  posters: string[];
+  pinned: boolean;
+  own: boolean;
+  shares?: Array<{ id: string; name: string }>;
+};
+
+const detail = (value: unknown) => value as {
+  list: ReturnType<typeof summary>;
+  items: Array<{ id: string; available: string[] }>;
+  total: number;
+};
+
+const createList = (lists: ListStore, id: string, name = "List", ownerId = owner.id): Promise<StoredList> =>
+  lists.create(ownerId, { name, sort: "manual" }, "2026-01-01T00:00:00.000Z", id);
+
+test("list access is denied like a missing list and recipients may only read and pin", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_aaaaaaaaaaaa");
+  await harness.lists.setShares(list.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+  const missing = "lst_ffffffffffff";
+
+  const ownerRoutes: Array<[string, string, unknown?]> = [
+    ["PATCH", `/api/lists/${list.id}`, {}],
+    ["DELETE", `/api/lists/${list.id}`],
+    ["POST", `/api/lists/${list.id}/items`, { type: "movie", id: "tt1", origin: { kind: "catalog" } }],
+    ["DELETE", `/api/lists/${list.id}/items/movie/tt1`],
+    ["PUT", `/api/lists/${list.id}/order`, { keys: [] }],
+  ];
+  for (const [method, route, body] of ownerRoutes) {
+    assert.equal((await call(harness, recipient, method, route, body)).status, 403, `${method} ${route}`);
+    const absent = await call(harness, owner, method, route.replace(list.id, missing), body);
+    const hidden = await call(harness, stranger, method, route, body);
+    assert.deepEqual(hidden, absent, `${method} ${route} leaks a stranger's answer`);
+    const disabledHidden = await call(harness, disabled, method, route, body);
+    assert.deepEqual(disabledHidden, absent, `${method} ${route} leaks a disabled recipient's answer`);
+  }
+
+  assert.equal((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).status, 200);
+  const strangerDetail = await call(harness, stranger, "GET", `/api/lists/${list.id}`);
+  assert.deepEqual(strangerDetail, await call(harness, owner, "GET", `/api/lists/${missing}`));
+  assert.equal((await call(harness, disabled, "GET", `/api/lists/${list.id}`)).status, 404);
+  assert.equal((await call(harness, recipient, "PUT", `/api/lists/${list.id}/pin`, { pinned: true })).status, 200);
+  assert.equal((await call(harness, stranger, "PUT", `/api/lists/${list.id}/pin`, { pinned: true })).status, 404);
+
+  const childRequests: Array<[string, string, unknown?]> = [
+    ["GET", "/api/lists"],
+    ["POST", "/api/lists", { name: "No" }],
+    ["GET", "/api/lists/containing?type=movie&id=tt1"],
+    ["GET", `/api/lists/${list.id}`],
+    ["PATCH", `/api/lists/${list.id}`, {}],
+    ["DELETE", `/api/lists/${list.id}`],
+    ["POST", `/api/lists/${list.id}/items`, { type: "movie", id: "tt1", origin: { kind: "catalog" } }],
+    ["DELETE", `/api/lists/${list.id}/items/movie/tt1`],
+    ["PUT", `/api/lists/${list.id}/order`, { keys: [] }],
+    ["PUT", `/api/lists/${list.id}/pin`, { pinned: true }],
+    ["GET", "/api/share-targets"],
+  ];
+  for (const [method, route, body] of childRequests) {
+    const answer = await call(harness, child, method, route, body);
+    assert.equal(answer.status, 403, `${method} ${route}`);
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.notAllowed");
+  }
+});
+
+test("remote and local visibility control items, totals, counts, posters and availability", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  harness.remote.set(owner.id, [
+    remoteLibrary("remote-emby", "emby"),
+    remoteLibrary("remote-jellyfin", "jellyfin"),
+  ]);
+  harness.local.set(owner.id, new Map([["movie:ttlocal", "lib_local"]]));
+  const list = await createList(harness.lists, "lst_bbbbbbbbbbbb");
+  await harness.lists.setShares(list.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttcat", name: "Catalogue", poster: "cat.jpg", origins: { catalog: true, remote: [] },
+  }, "2026-01-02T00:00:00.000Z");
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttlocal", name: "Local", poster: "local.jpg", origins: { catalog: false, remote: [] },
+  }, "2026-01-03T00:00:00.000Z");
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttremote", name: "Remote", poster: "remote.jpg",
+    origins: { catalog: false, remote: ["remote-jellyfin"] },
+  }, "2026-01-04T00:00:00.000Z");
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttboth", name: "Both", poster: "both.jpg",
+    origins: { catalog: true, remote: ["remote-emby", "remote-jellyfin"] },
+  }, "2026-01-05T00:00:00.000Z");
+
+  const ownerDetail = detail((await call(harness, owner, "GET", `/api/lists/${list.id}`)).body);
+  assert.equal(ownerDetail.total, 4);
+  assert.deepEqual(ownerDetail.list.posters, ["proxied:cat.jpg", "proxied:local.jpg", "proxied:remote.jpg", "proxied:both.jpg"]);
+  assert.deepEqual(ownerDetail.items.find((item) => item.id === "ttboth")?.available, ["jellyfin", "emby"]);
+  const ownerLists = (await call(harness, owner, "GET", "/api/lists")).body as { lists: ReturnType<typeof summary>[] };
+  assert.equal(ownerLists.lists[0]?.count, 4);
+
+  const recipientDetail = detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body);
+  assert.equal(recipientDetail.total, 2);
+  assert.equal(recipientDetail.list.count, 2);
+  assert.deepEqual(recipientDetail.list.posters, ["proxied:cat.jpg", "proxied:both.jpg"]);
+  assert.deepEqual(recipientDetail.items.map((item) => item.id), ["ttcat", "ttboth"]);
+  const recipientLists = (await call(harness, recipient, "GET", "/api/lists")).body as { lists: ReturnType<typeof summary>[] };
+  assert.equal(recipientLists.lists[0]?.count, 2);
+  assert.deepEqual(recipientLists.lists[0]?.posters, ["proxied:cat.jpg", "proxied:both.jpg"]);
+
+  harness.local.set(recipient.id, new Map([["movie:ttlocal", "lib_local"]]));
+  const withLocal = detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body);
+  assert.equal(withLocal.total, 3);
+  assert.deepEqual(withLocal.items.map((item) => item.id), ["ttcat", "ttlocal", "ttboth"]);
+
+  const addedRemote = await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
+    type: "movie", id: "ttadded", name: "Added remote", origin: { kind: "remote", libraryId: "remote-jellyfin" },
+  });
+  assert.equal(addedRemote.status, 201);
+  assert.deepEqual((addedRemote.body as { available: string[] }).available, ["jellyfin"]);
+  const mergedRemote = await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
+    type: "movie", id: "ttadded", name: "Added remote", origin: { kind: "remote", libraryId: "remote-emby" },
+  });
+  assert.equal(mergedRemote.status, 200);
+  assert.deepEqual((mergedRemote.body as { available: string[] }).available, ["jellyfin", "emby"]);
+  assert.equal(detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body).total, 3);
+
+  // Added from a library copy: a reader without a copy of its own never sees it.
+  const addedLocal = await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
+    type: "movie", id: "ttownercopy", name: "Owner's copy", origin: { kind: "local" },
+  });
+  assert.equal(addedLocal.status, 201);
+  assert.equal(detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body).total, 3);
+  harness.local.set(recipient.id, new Map([["movie:ttlocal", "lib_local"], ["movie:ttownercopy", "lib_local/copy.mkv"]]));
+  assert.equal(detail((await call(harness, recipient, "GET", `/api/lists/${list.id}`)).body).total, 4);
+});
+
+test("list summaries, containing and sorting follow each viewer's own data", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const first = await createList(harness.lists, "lst_cccccccccccc", "Zulu");
+  const second = await createList(harness.lists, "lst_dddddddddddd", "Alpha");
+  const ownRecipient = await createList(harness.lists, "lst_eeeeeeeeeeee", "Mine", recipient.id);
+  await harness.lists.addItem(first.id, {
+    type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] },
+  }, "2026-01-02T00:00:00.000Z");
+  await harness.lists.addItem(ownRecipient.id, {
+    type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] },
+  }, "2026-01-02T00:00:00.000Z");
+  await harness.lists.setShares(first.id, [recipient.id], "2026-01-03T00:00:00.000Z");
+
+  const ownerLists = (await call(harness, owner, "GET", "/api/lists")).body as { lists: ReturnType<typeof summary>[] };
+  assert.deepEqual(ownerLists.lists.map((list) => list.name), ["Zulu", "Alpha"]);
+  assert.deepEqual(ownerLists.lists[0]?.shares, [{ id: recipient.id, name: recipient.username }]);
+  assert.deepEqual((await call(harness, owner, "GET", `/api/lists/containing?type=movie&id=tt1`)).body, { lists: [first.id] });
+  assert.deepEqual((await call(harness, recipient, "GET", `/api/lists/containing?type=movie&id=tt1`)).body, { lists: [ownRecipient.id] });
+
+  const recipientLists = (await call(harness, recipient, "GET", "/api/lists")).body as { lists: ReturnType<typeof summary>[] };
+  assert.deepEqual(recipientLists.lists.map((list) => [list.name, list.own]), [["Mine", true], ["Zulu", false]]);
+  assert.equal(second.id !== first.id, true);
+});
+
+test("pagination pages visible items after the list sort", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_111111111111");
+  for (const [index, name] of ["D", "C", "B", "A"].entries()) {
+    await harness.lists.addItem(list.id, {
+      type: "movie", titleId: `tt${index}`, name, origins: { catalog: true, remote: [] },
+    }, `2026-01-0${index + 2}T00:00:00.000Z`);
+  }
+  const answer = await call(harness, owner, "GET", `/api/lists/${list.id}?offset=1&limit=2`);
+  assert.equal(answer.status, 200);
+  assert.deepEqual(detail(answer.body).items.map((item) => item.id), ["tt1", "tt2"]);
+  assert.equal(detail(answer.body).total, 4);
+});
+
+test("validation, item limits and invalid shares use the catalogue keys", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_222222222222");
+  const invalid = async (route: string, body: unknown) => {
+    const answer = await call(harness, owner, "POST", route, body);
+    return (answer.body as { messageKey?: string }).messageKey;
+  };
+  assert.equal(await invalid("/api/lists", { name: "x".repeat(101) }), "err.listName");
+  assert.equal(await invalid("/api/lists", { name: "x", description: "x".repeat(1001) }), "err.listDescription");
+  assert.equal(await invalid("/api/lists", { name: "x", sort: "random" }), "err.listSort");
+  assert.equal(await invalid(`/api/lists/${list.id}/items`, {
+    type: "movie", origin: { kind: "catalog" },
+  }), "err.missingTitleId");
+  assert.equal(await invalid(`/api/lists/${list.id}/items`, {
+    type: "show", id: "tt1", origin: { kind: "catalog" },
+  }), "err.listItemType");
+  assert.equal(await invalid(`/api/lists/${list.id}/items`, {
+    type: "movie", id: "tt1", origin: { kind: "remote", libraryId: "missing" },
+  }), "err.listItemOrigin");
+
+  for (const target of [owner.id, child.id, disabled.id, "usr_missing"]) {
+    const answer = await call(harness, owner, "PATCH", `/api/lists/${list.id}`, { shares: [target] });
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listShareTarget");
+  }
+  assert.equal((await call(harness, owner, "PATCH", `/api/lists/${list.id}`, { shares: [recipient.id] })).status, 200);
+  assert.deepEqual((await call(harness, owner, "GET", "/api/share-targets")).body, {
+    accounts: [
+      { id: administrator.id, name: administrator.username },
+      { id: recipient.id, name: recipient.username },
+      { id: stranger.id, name: stranger.username },
+    ],
+  });
+
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] },
+  }, "2026-01-02T00:00:00.000Z");
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "tt2", name: "Two", origins: { catalog: true, remote: [] },
+  }, "2026-01-03T00:00:00.000Z");
+  for (const keys of [["movie:tt1"], ["movie:tt1", "movie:tt2", "movie:tt3"], ["movie:tt1", "movie:tt1"]]) {
+    const answer = await call(harness, owner, "PUT", `/api/lists/${list.id}/order`, { keys });
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listOrder");
+  }
+  const colonItem = await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
+    type: "series", id: "kitsu:123", origin: { kind: "catalog" },
+  });
+  assert.equal(colonItem.status, 201);
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${list.id}/items/series/kitsu:123`)).status, 204);
+});
+
+test("the two-hundredth list and one-thousandth item may be written, the next may not", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const database = harness.database!;
+  const listRows: Statement[] = [];
+  for (let index = 0; index < 199; index += 1) {
+    listRows.push({
+      sql: "INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at) VALUES (?, ?, ?, NULL, 'manual', 0, ?, ?)",
+      params: [`lst_seed${String(index).padStart(8, "0")}`, owner.id, `Seed ${index}`, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"],
+    });
+  }
+  await database.batch(listRows);
+  await harness.lists.load();
+  assert.equal((await call(harness, owner, "POST", "/api/lists", { name: "Last allowed" })).status, 201);
+  const overLists = await call(harness, owner, "POST", "/api/lists", { name: "Too many" });
+  assert.equal(overLists.status, 400);
+  assert.equal((overLists.body as { messageKey?: string }).messageKey, "err.listLimit");
+
+  const itemList = await createList(harness.lists, "lst_333333333333");
+  const itemRows: Statement[] = [];
+  for (let index = 0; index < 1000; index += 1) {
+    itemRows.push({
+      sql: "INSERT INTO list_items (list_id, type, title_id, name, year, poster, origins, position, added_at) VALUES (?, 'movie', ?, ?, NULL, NULL, ?, ?, ?)",
+      params: [itemList.id, `tt${index}`, `Title ${index}`, JSON.stringify({ catalog: true, remote: [] }), index, "2026-01-01T00:00:00.000Z"],
+    });
+  }
+  await database.batch(itemRows);
+  await harness.lists.load();
+  const overItems = await call(harness, owner, "POST", `/api/lists/${itemList.id}/items`, {
+    type: "movie", id: "tt-over", origin: { kind: "catalog" },
+  });
+  assert.equal(overItems.status, 400);
+  assert.equal((overItems.body as { messageKey?: string }).messageKey, "err.listItemLimit");
+});
+
+test("deleting a list removes it and deleting its owner removes every shared copy", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const removedByRoute = await createList(harness.lists, "lst_444444444444");
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${removedByRoute.id}`)).status, 204);
+  assert.equal((await call(harness, owner, "GET", `/api/lists/${removedByRoute.id}`)).status, 404);
+
+  const removedWithOwner = await createList(harness.lists, "lst_555555555555");
+  await harness.lists.setShares(removedWithOwner.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+  await harness.lists.removeAccount(owner.id);
+  assert.equal((await call(harness, recipient, "GET", `/api/lists/${removedWithOwner.id}`)).status, 404);
+});
+
+test("administrators act on their own lists and read shared lists without owning them", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const ownerList = await createList(harness.lists, "lst_666666666666");
+  await harness.lists.setShares(ownerList.id, [administrator.id], "2026-01-02T00:00:00.000Z");
+  assert.equal((await call(harness, administrator, "GET", `/api/lists/${ownerList.id}`)).status, 200);
+  assert.equal((await call(harness, administrator, "PATCH", `/api/lists/${ownerList.id}`, { name: "No" })).status, 403);
+  const created = await call(harness, administrator, "POST", "/api/lists", { name: "Admin list" });
+  assert.equal(created.status, 201);
+  assert.equal((await call(harness, administrator, "PATCH", `/api/lists/${summary(created.body).id}`, { name: "Renamed" })).status, 200);
+});
+
+test("deleting a list clears children that named it and leaves untouched children alone", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const pointed = await createList(harness.lists, "lst_888888888888");
+  const unrelated = await createList(harness.lists, "lst_999999999999");
+  harness.setHomeList(child.id, pointed.id);
+  harness.setHomeList(recipient.id, unrelated.id);
+
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${pointed.id}`)).status, 204);
+  assert.equal(harness.homeListOf(child.id), undefined);
+  assert.equal(harness.homeListOf(recipient.id), unrelated.id);
+  assert.equal(harness.homeListWrites, 1);
+
+  assert.equal((await call(harness, owner, "DELETE", `/api/lists/${unrelated.id}`)).status, 204);
+  assert.equal(harness.homeListOf(recipient.id), unrelated.id, "a non-child keeps the stored value");
+  assert.equal(harness.homeListWrites, 1, "nothing is written when no child pointed at the list");
+});
+
+test("removing an owner account clears the child Home list after the list store succeeds", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_aaaaaaaaaaab");
+  harness.setHomeList(child.id, list.id);
+
+  const owned = harness.lists.ownedBy(owner.id).map((entry) => entry.id);
+  await harness.lists.removeAccount(owner.id);
+  await harness.listsRemoved(owned);
+
+  assert.equal(harness.homeListOf(child.id), undefined);
+  assert.equal(harness.homeListWrites, 1);
+});
+
+test("without a database reads are empty and every write is unavailable", async (t) => {
+  const harness = await mount(t, { persistent: false });
+  t.after(() => harness.close());
+  assert.deepEqual((await call(harness, owner, "GET", "/api/lists")).body, { lists: [], available: false });
+  assert.equal((await call(harness, owner, "GET", "/api/lists/lst_777777777777")).status, 404);
+  assert.deepEqual((await call(harness, owner, "GET", "/api/lists/containing?type=movie&id=tt1")).body, { lists: [] });
+
+  const writes: Array<[string, string, unknown?]> = [
+    ["POST", "/api/lists", { name: "No" }],
+    ["PATCH", "/api/lists/lst_777777777777", {}],
+    ["DELETE", "/api/lists/lst_777777777777"],
+    ["POST", "/api/lists/lst_777777777777/items", { type: "movie", id: "tt1", origin: { kind: "catalog" } }],
+    ["DELETE", "/api/lists/lst_777777777777/items/movie/tt1"],
+    ["PUT", "/api/lists/lst_777777777777/order", { keys: [] }],
+    ["PUT", "/api/lists/lst_777777777777/pin", { pinned: true }],
+  ];
+  for (const [method, route, body] of writes) {
+    const answer = await call(harness, owner, method, route, body);
+    assert.equal(answer.status, 503, `${method} ${route}`);
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listsUnavailable");
+  }
+});

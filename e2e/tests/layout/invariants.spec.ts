@@ -226,14 +226,14 @@ test.describe("layout invariants", () => {
     await openView(page, "Katalog");
     const more = page.locator("aside.sidebar nav").getByRole("button", { name: "Více", exact: true });
     if (!(await more.isVisible())) {
-      // Every destination is on screen: Following is the one VIEWS does not list.
-      await expect(page.locator("aside.sidebar nav button:visible")).toHaveCount(VIEWS.length + 1);
+      // Every destination is on screen: Following and Lists are the ones VIEWS does not list.
+      await expect(page.locator("aside.sidebar nav button:visible")).toHaveCount(VIEWS.length + 2);
       return;
     }
     await expect(page.locator("aside.sidebar nav button:visible")).toHaveCount(COMPACT.length);
     await more.click();
     await expect(more).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Oblíbené", "Pokračovat ve sledování", "Sledované", "Doplňky", "Nastavení", "Statistiky"]) {
+    for (const name of ["Oblíbené", "Seznamy", "Pokračovat ve sledování", "Sledované", "Doplňky", "Nastavení", "Statistiky"]) {
       await expect(menuItem(page, name), `${name} is in More`).toBeVisible();
     }
     await expect(menuItem(page, "Odhlásit")).toHaveCount(0);

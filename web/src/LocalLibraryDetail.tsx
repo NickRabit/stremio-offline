@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "./api";
+import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
 import { bytes } from "./settings-ui";
@@ -95,6 +96,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const [nonce, setNonce] = useState(0);
   const [identity, setIdentity] = useState<IdentityPreview | null>(null);
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [addToListOpen, setAddToListOpen] = useState(false);
   const [selected, setSelected] = useState<Stream | null>(null);
   /** The source list the detail has already reported a selection for. A null report only counts
    *  once that list is the one on screen, so a list still loading is not a refusal. */
@@ -336,8 +338,16 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // The corner counts what the opened gallery shows: the file's own artwork, the catalogue's
   // pictures and stills, and the pictures saved with the download.
   const gallery = mergeGallery(posterAndWide(item.poster, item.wide), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
+  const listTitle: AddToListTitle | null = !child && bound ? {
+    type: bound.type,
+    id: bound.id,
+    name: identity?.bound?.name || title,
+    ...(item.year ? { year: item.year } : {}),
+    ...(item.poster ? { poster: item.poster } : {}),
+    origin: { kind: "local" },
+  } : null;
 
-  return <div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
+  return <><div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
     identityKey={item.path}
     inspect={(stream, signal) => api.inspect(stream, signal)}
     preferLocalCopy
@@ -362,6 +372,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     chips={chips}
     favorite={favorite}
     onToggleFavorite={onToggleFavorite}
+    {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
     episodes={episodes}
     {...(onOpenFolder ? { onOpenFolder } : {})}
     sources={sources}
@@ -419,7 +430,9 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
         stream, title, ...(item.poster ? { poster: item.poster } : {}), catalogue, media: alternativeMedia(),
         kind: identity?.bound?.type === "series" ? "series" : "movie", ...(fromBeginning ? { fromBeginning: true } : {}),
       });
-    }}/></div>;
+    }}/></div>
+    {addToListOpen && listTitle && <AddToListDialog title={listTitle} onClose={() => setAddToListOpen(false)}/>}
+  </>;
 }
 
 /** The exact catalogue request an episode's extra sources are asked by: its parent show with its

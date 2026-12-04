@@ -51,6 +51,7 @@ import { tmdbIds } from "./tmdb-ids.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
 import { FilmSeriesNames } from "./film-series-names.js";
+import { ListStore } from "./lists.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
@@ -128,6 +129,7 @@ import { registerFilmSeriesRoutes } from "./routes/film-series.js";
 import { calendarFeedHandler, registerFollowRoutes } from "./routes/follows.js";
 import { registerIntroSegmentRoutes } from "./routes/intro-segments.js";
 import { registerLibrariesRoutes } from "./routes/libraries.js";
+import { registerListRoutes } from "./routes/lists.js";
 import { registerMediaServerRoutes } from "./routes/media-servers.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerPersonalRoutes } from "./routes/personal.js";
@@ -241,6 +243,7 @@ const signInPolicy = new SignInPolicy({
   trusted: () => installedClientAddressConfig().trusted,
 });
 const filmSeriesMembers = new FilmSeriesMembers();
+const listStore = new ListStore();
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
@@ -248,6 +251,7 @@ try {
     store.attachDatabase(database);
     tmdbIds.attachDatabase(database);
     filmSeriesMembers.attachDatabase(database);
+    listStore.attachDatabase(database);
     followStore.attachDatabase(database);
     metaStore.attachDatabase(database);
     artworks.attachDatabase(database);
@@ -273,6 +277,19 @@ const notifications = new NotificationStore({
   timeZone: serverTimeZone,
 });
 await store.load();
+await listStore.load();
+const listsRemoved = async (ids: string[]): Promise<void> => {
+  const removed = new Set(ids);
+  if (!removed.size || !store.users().some((user) =>
+    user.child && user.homeList !== undefined && removed.has(user.homeList))) return;
+  await store.update((state) => {
+    state.users = (state.users ?? []).map((user) => {
+      if (!user.child || user.homeList === undefined || !removed.has(user.homeList)) return user;
+      const { homeList: _removed, ...rest } = user;
+      return rest;
+    });
+  });
+};
 if (database) {
   await reconcilePendingSignIns({ store, policy: signInPolicy });
 }
@@ -909,12 +926,25 @@ const deleteNotificationAccount = (userId: string) => {
     });
   });
 };
+const deleteListAccount = async (userId: string) => {
+  const owned = listStore.ownedBy(userId).map((list) => list.id);
+  try {
+    await listStore.removeAccount(userId);
+    await listsRemoved(owned);
+  } catch (error) {
+    log("WARN", "List data could not be deleted", {
+      userId,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
 /** An account that is gone: what it holds open, its unfinished queue work and the partial
  *  files behind it. A finished file is library content and never leaves with the account. */
-const deleteUserAccess = (userId: string, avatar?: UserRecord["avatar"]) => {
+const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) => {
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
   deleteNotificationAccount(userId);
+  await deleteListAccount(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
@@ -1135,7 +1165,13 @@ registerNotificationRoutes(app, {
 registerSecurityRoutes(app, routeContext);
 registerAvatarRoutes(app, { ...routeContext, avatars: avatarStore });
 registerPairingRoutes(app, routeContext);
-registerUsersRoutes(app, { ...routeContext, deleteUserAccess, permissionsChanged });
+registerUsersRoutes(app, {
+  ...routeContext,
+  deleteUserAccess,
+  permissionsChanged,
+  listOwner: (id) => listStore.get(id)?.ownerId,
+  listName: (id) => listStore.get(id)?.name,
+});
 registerSourceProfilesRoutes(app, routeContext);
 registerAdminSourceProfilesRoutes(app, routeContext);
 
@@ -1807,6 +1843,32 @@ registerFilmSeriesRoutes(app, {
   },
   imageProxy: images,
   members: filmSeriesMembers,
+});
+const listLocalTitles = (viewer: Viewer): ReadonlyMap<string, string> => {
+  // One pass over the records: the binding in the first library by order wins, then the lowest key.
+  const visible = new Map(visibleLibraries(store.libraries(), viewer).map((library) => [library.id, library]));
+  const best = new Map<string, { key: string; order: number }>();
+  for (const [key, record] of Object.entries(metaStore.qualifiedMeta())) {
+    if (!record.id || (record.type !== "movie" && record.type !== "series")) continue;
+    const parsed = parseLibraryPath(key);
+    const library = parsed ? visible.get(parsed.libraryId) : undefined;
+    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) continue;
+    const titleKey = `${record.type}:${record.id}`;
+    const current = best.get(titleKey);
+    if (!current || library.order < current.order || (library.order === current.order && key < current.key)) {
+      best.set(titleKey, { key, order: library.order });
+    }
+  }
+  return new Map([...best].map(([titleKey, { key }]) => [titleKey, key]));
+};
+registerListRoutes(app, {
+  ...routeContext,
+  lists: listStore,
+  localTitles: listLocalTitles,
+  listsRemoved,
+  remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)),
+  posterOf,
+  proxied: (value) => images.proxied(value),
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */
@@ -3414,7 +3476,7 @@ registerShuffleRoutes(app, {
 // route exists.
 const homeCatalogs = new HomeCatalogCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-registerHomeRoutes(app, { ...routeContext, homeCatalogs, personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows: curate.suggestionRows,
+registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows: curate.suggestionRows,
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {
     const config = tmdbConfigOf(prefsOf().uiLanguage);

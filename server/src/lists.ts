@@ -1,0 +1,581 @@
+import { AppError } from "./errors.js";
+import type { AppDatabase, Statement } from "./storage/app-database.js";
+import type { UserRecord } from "./users.js";
+
+export type ListSort = "manual" | "added" | "year" | "name";
+export const LIST_SORTS: readonly ListSort[] = ["manual", "added", "year", "name"];
+export const LIST_LIMITS = { lists: 200, items: 1000, name: 100, description: 1000 } as const;
+
+export interface ListOrigins {
+  catalog: boolean;
+  remote: string[];
+}
+
+export interface StoredList {
+  id: string;
+  ownerId: string;
+  name: string;
+  description?: string;
+  sort: ListSort;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredListItem {
+  type: "movie" | "series";
+  titleId: string;
+  name: string;
+  year?: string;
+  poster?: string;
+  origins: ListOrigins;
+  position: number;
+  addedAt: string;
+}
+
+export interface ListSummary {
+  id: string;
+  name: string;
+  description?: string;
+  sort: ListSort;
+  own: boolean;
+  owner: { id: string; name: string };
+  pinned: boolean;
+  count: number;
+  posters: string[];
+  updatedAt: string;
+  shares?: Array<{ id: string; name: string }>;
+}
+
+export interface ListItemView {
+  type: "movie" | "series";
+  id: string;
+  name: string;
+  year?: string;
+  poster?: string;
+  addedAt: string;
+  available: Array<"local" | "jellyfin" | "emby">;
+}
+
+interface ListRow {
+  id: string;
+  owner_user_id: string;
+  name: string;
+  description: string | null;
+  sort: string;
+  pinned: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ItemRow {
+  list_id: string;
+  type: string;
+  title_id: string;
+  name: string;
+  year: string | null;
+  poster: string | null;
+  origins: string;
+  position: number;
+  added_at: string;
+}
+
+interface ShareRow {
+  list_id: string;
+  user_id: string;
+  pinned: number;
+}
+
+const LIST_INSERT = "INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+const LIST_UPDATE = "UPDATE lists SET name = ?, description = ?, sort = ?, updated_at = ? WHERE id = ?";
+const ITEM_UPSERT = "INSERT INTO list_items (list_id, type, title_id, name, year, poster, origins, position, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+const listNotFound = () => new AppError("This list does not exist.", "err.listNotFound", 404);
+
+const cloneOrigins = (origins: ListOrigins): ListOrigins => ({
+  catalog: origins.catalog,
+  remote: [...origins.remote],
+});
+
+const cloneList = (list: StoredList): StoredList => ({ ...list });
+const cloneItem = (item: StoredListItem): StoredListItem => ({ ...item, origins: cloneOrigins(item.origins) });
+const itemKey = (item: Pick<StoredListItem, "type" | "titleId">) => `${item.type}:${item.titleId}`;
+const sameOrigins = (left: ListOrigins, right: ListOrigins) =>
+  left.catalog === right.catalog
+  && left.remote.length === right.remote.length
+  && left.remote.every((id, index) => id === right.remote[index]);
+
+const parseOrigins = (value: string): ListOrigins => {
+  try {
+    const parsed = JSON.parse(value) as { catalog?: unknown; remote?: unknown } | null;
+    return {
+      catalog: parsed?.catalog === true,
+      remote: Array.isArray(parsed?.remote)
+        ? [...new Set(parsed.remote.filter((id): id is string => typeof id === "string" && id.length > 0))]
+        : [],
+    };
+  } catch {
+    return { catalog: false, remote: [] };
+  }
+};
+
+export function listName(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name || Array.from(name).length > LIST_LIMITS.name) {
+    throw new AppError("A list name needs 1 to 100 characters.", "err.listName");
+  }
+  return name;
+}
+
+export function listDescription(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new AppError("A list description can have at most 1,000 characters.", "err.listDescription");
+  }
+  const description = value.trim();
+  if (Array.from(description).length > LIST_LIMITS.description) {
+    throw new AppError("A list description can have at most 1,000 characters.", "err.listDescription");
+  }
+  return description || undefined;
+}
+
+export function listSort(value: unknown): ListSort {
+  if (typeof value === "string" && LIST_SORTS.includes(value as ListSort)) return value as ListSort;
+  throw new AppError("Unknown list order.", "err.listSort");
+}
+
+export function listYear(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const year = String(value);
+  return /^\d{4}$/.test(year) ? year : undefined;
+}
+
+export class ListStore {
+  private readonly listsById = new Map<string, StoredList>();
+  private readonly itemsByList = new Map<string, StoredListItem[]>();
+  private readonly sharesByList = new Map<string, Map<string, boolean>>();
+  private database?: AppDatabase;
+  private loaded = false;
+  private writeTail: Promise<void> = Promise.resolve();
+
+  get persistent(): boolean {
+    return this.database !== undefined;
+  }
+
+  attachDatabase(database: AppDatabase): void {
+    if (this.loaded) throw new Error("The lists database must be attached before load.");
+    this.database = database;
+  }
+
+  async load(): Promise<void> {
+    this.loaded = true;
+    this.listsById.clear();
+    this.itemsByList.clear();
+    this.sharesByList.clear();
+    if (!this.database) return;
+
+    const [listRows, itemRows, shareRows] = await Promise.all([
+      this.database.all<ListRow>("SELECT id, owner_user_id, name, description, sort, pinned, created_at, updated_at FROM lists"),
+      this.database.all<ItemRow>("SELECT list_id, type, title_id, name, year, poster, origins, position, added_at FROM list_items ORDER BY list_id, position"),
+      this.database.all<ShareRow>("SELECT list_id, user_id, pinned FROM list_shares"),
+    ]);
+
+    for (const row of listRows) {
+      const sort = LIST_SORTS.includes(row.sort as ListSort) ? row.sort as ListSort : "manual";
+      this.listsById.set(row.id, {
+        id: row.id,
+        ownerId: row.owner_user_id,
+        name: row.name,
+        ...(row.description === null ? {} : { description: row.description }),
+        sort,
+        pinned: row.pinned !== 0,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      });
+    }
+    for (const row of itemRows) {
+      if (row.type !== "movie" && row.type !== "series") continue;
+      const items = this.itemsByList.get(row.list_id) ?? [];
+      items.push({
+        type: row.type,
+        titleId: row.title_id,
+        name: row.name,
+        ...(row.year === null ? {} : { year: row.year }),
+        ...(row.poster === null ? {} : { poster: row.poster }),
+        origins: parseOrigins(row.origins),
+        position: row.position,
+        addedAt: row.added_at,
+      });
+      this.itemsByList.set(row.list_id, items);
+    }
+    for (const row of shareRows) {
+      const shares = this.sharesByList.get(row.list_id) ?? new Map<string, boolean>();
+      shares.set(row.user_id, row.pinned !== 0);
+      this.sharesByList.set(row.list_id, shares);
+    }
+  }
+
+  ownedBy(userId: string): StoredList[] {
+    return [...this.listsById.values()].filter((list) => list.ownerId === userId).map(cloneList);
+  }
+
+  sharedWith(userId: string): Array<{ list: StoredList; pinned: boolean }> {
+    const shared: Array<{ list: StoredList; pinned: boolean }> = [];
+    for (const list of this.listsById.values()) {
+      const pinned = this.sharesByList.get(list.id)?.get(userId);
+      if (pinned !== undefined) shared.push({ list: cloneList(list), pinned });
+    }
+    return shared;
+  }
+
+  get(listId: string): StoredList | undefined {
+    const list = this.listsById.get(listId);
+    return list ? cloneList(list) : undefined;
+  }
+
+  items(listId: string): StoredListItem[] {
+    return (this.itemsByList.get(listId) ?? [])
+      .slice()
+      .sort((left, right) => left.position - right.position)
+      .map(cloneItem);
+  }
+
+  /** Whether a list holds a title, without copying its items. */
+  has(listId: string, type: string, titleId: string): boolean {
+    return (this.itemsByList.get(listId) ?? []).some((item) => item.type === type && item.titleId === titleId);
+  }
+
+  shares(listId: string): Array<{ userId: string; pinned: boolean }> {
+    return [...(this.sharesByList.get(listId) ?? new Map<string, boolean>())]
+      .map(([userId, pinned]) => ({ userId, pinned }))
+      .sort((left, right) => left.userId.localeCompare(right.userId));
+  }
+
+  async create(
+    ownerId: string,
+    input: { name: string; description?: string; sort: ListSort },
+    now: string,
+    id: string,
+  ): Promise<StoredList> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const list: StoredList = {
+        id,
+        ownerId,
+        name: input.name,
+        ...(input.description === undefined ? {} : { description: input.description }),
+        sort: input.sort,
+        pinned: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.database!.batch([{
+        sql: LIST_INSERT,
+        params: [list.id, list.ownerId, list.name, list.description ?? null, list.sort, 0, list.createdAt, list.updatedAt],
+      }]);
+      this.listsById.set(list.id, list);
+      return cloneList(list);
+    });
+  }
+
+  async update(
+    listId: string,
+    patch: { name?: string; description?: string | null; sort?: ListSort },
+    now: string,
+  ): Promise<StoredList> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const current = this.listOrThrow(listId);
+      const name = patch.name === undefined ? current.name : patch.name;
+      const description = patch.description === undefined
+        ? current.description
+        : patch.description === null || patch.description === ""
+          ? undefined
+          : patch.description;
+      const sort = patch.sort ?? current.sort;
+      if (name === current.name && description === current.description && sort === current.sort) return cloneList(current);
+
+      const next: StoredList = {
+        id: current.id,
+        ownerId: current.ownerId,
+        name,
+        ...(description === undefined ? {} : { description }),
+        sort,
+        pinned: current.pinned,
+        createdAt: current.createdAt,
+        updatedAt: now,
+      };
+      await this.database!.batch([{
+        sql: LIST_UPDATE,
+        params: [next.name, next.description ?? null, next.sort, next.updatedAt, next.id],
+      }]);
+      this.listsById.set(next.id, next);
+      return cloneList(next);
+    });
+  }
+
+  async setShares(listId: string, userIds: string[], now: string): Promise<void> {
+    await this.serialized(async () => {
+      this.requireDatabase();
+      const current = this.listOrThrow(listId);
+      const wanted = new Set(userIds);
+      const existing = this.sharesByList.get(listId) ?? new Map<string, boolean>();
+      const removed = [...existing.keys()].filter((userId) => !wanted.has(userId));
+      const added = [...wanted].filter((userId) => !existing.has(userId));
+      if (!removed.length && !added.length) return;
+
+      const statements: Statement[] = [
+        ...removed.map((userId) => ({
+          sql: "DELETE FROM list_shares WHERE list_id = ? AND user_id = ?",
+          params: [listId, userId],
+        })),
+        ...added.map((userId) => ({
+          sql: "INSERT INTO list_shares (list_id, user_id, pinned) VALUES (?, ?, 0)",
+          params: [listId, userId],
+        })),
+        { sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] },
+      ];
+      await this.database!.batch(statements);
+
+      const next = new Map(existing);
+      for (const userId of removed) next.delete(userId);
+      for (const userId of added) next.set(userId, false);
+      this.sharesByList.set(listId, next);
+      this.listsById.set(listId, { ...current, updatedAt: now });
+    });
+  }
+
+  async remove(listId: string): Promise<void> {
+    await this.serialized(async () => {
+      this.requireDatabase();
+      this.listOrThrow(listId);
+      await this.database!.batch([
+        { sql: "DELETE FROM list_items WHERE list_id = ?", params: [listId] },
+        { sql: "DELETE FROM list_shares WHERE list_id = ?", params: [listId] },
+        { sql: "DELETE FROM lists WHERE id = ?", params: [listId] },
+      ]);
+      this.listsById.delete(listId);
+      this.itemsByList.delete(listId);
+      this.sharesByList.delete(listId);
+    });
+  }
+
+  async addItem(
+    listId: string,
+    item: Omit<StoredListItem, "position" | "addedAt">,
+    now: string,
+  ): Promise<StoredListItem> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const list = this.listOrThrow(listId);
+      const items = this.itemsByList.get(listId) ?? [];
+      const key = itemKey(item);
+      const existing = items.find((candidate) => itemKey(candidate) === key);
+      if (existing) {
+        const remote = [...new Set([...existing.origins.remote, ...item.origins.remote])];
+        const origins = { catalog: existing.origins.catalog || item.origins.catalog, remote };
+        if (sameOrigins(existing.origins, origins)) return cloneItem(existing);
+        const merged = { ...existing, origins };
+        await this.database!.batch([
+          { sql: "UPDATE list_items SET origins = ? WHERE list_id = ? AND type = ? AND title_id = ?", params: [JSON.stringify(origins), listId, item.type, item.titleId] },
+          { sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] },
+        ]);
+        this.itemsByList.set(listId, items.map((candidate) => itemKey(candidate) === key ? merged : candidate));
+        this.listsById.set(listId, { ...list, updatedAt: now });
+        return cloneItem(merged);
+      }
+
+      if (items.length >= LIST_LIMITS.items) {
+        throw new AppError("A list can hold at most 1,000 titles.", "err.listItemLimit");
+      }
+      const stored: StoredListItem = {
+        ...item,
+        origins: cloneOrigins(item.origins),
+        position: items.reduce((max, candidate) => Math.max(max, candidate.position), -1) + 1,
+        addedAt: now,
+      };
+      await this.database!.batch([
+        {
+          sql: ITEM_UPSERT,
+          params: [listId, stored.type, stored.titleId, stored.name, stored.year ?? null, stored.poster ?? null, JSON.stringify(stored.origins), stored.position, stored.addedAt],
+        },
+        { sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] },
+      ]);
+      this.itemsByList.set(listId, [...items, stored]);
+      this.listsById.set(listId, { ...list, updatedAt: now });
+      return cloneItem(stored);
+    });
+  }
+
+  async removeItem(listId: string, type: string, titleId: string, now: string): Promise<boolean> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const list = this.listOrThrow(listId);
+      const items = this.itemsByList.get(listId) ?? [];
+      const kept = items.filter((item) => item.type !== type || item.titleId !== titleId);
+      if (kept.length === items.length) return false;
+
+      await this.database!.batch([
+        { sql: "DELETE FROM list_items WHERE list_id = ? AND type = ? AND title_id = ?", params: [listId, type, titleId] },
+        { sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] },
+      ]);
+      this.itemsByList.set(listId, kept);
+      this.listsById.set(listId, { ...list, updatedAt: now });
+      return true;
+    });
+  }
+
+  async reorder(listId: string, keys: string[], now: string): Promise<void> {
+    await this.serialized(async () => {
+      this.requireDatabase();
+      const list = this.listOrThrow(listId);
+      const items = this.itemsByList.get(listId) ?? [];
+      const byKey = new Map(items.map((item) => [itemKey(item), item]));
+      const seen = new Set<string>();
+      for (const key of keys) {
+        if (!byKey.has(key) || seen.has(key)) {
+          throw new AppError("The order does not match the list.", "err.listOrder");
+        }
+        seen.add(key);
+      }
+      if (seen.size !== byKey.size) {
+        throw new AppError("The order does not match the list.", "err.listOrder");
+      }
+      const wanted = new Map(keys.map((key, position) => [key, position]));
+      if (items.every((item) => item.position === wanted.get(itemKey(item)))) return;
+
+      const statements: Statement[] = keys.map((key, position) => ({
+        sql: "UPDATE list_items SET position = ? WHERE list_id = ? AND type = ? AND title_id = ?",
+        params: [position, listId, byKey.get(key)!.type, byKey.get(key)!.titleId],
+      }));
+      statements.push({ sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] });
+      await this.database!.batch(statements);
+      this.itemsByList.set(listId, keys.map((key, position) => ({ ...byKey.get(key)!, position })));
+      this.listsById.set(listId, { ...list, updatedAt: now });
+    });
+  }
+
+  async setPinned(listId: string, userId: string, pinned: boolean): Promise<void> {
+    await this.serialized(async () => {
+      this.requireDatabase();
+      const list = this.listOrThrow(listId);
+      if (list.ownerId === userId) {
+        if (list.pinned === pinned) return;
+        await this.database!.batch([{
+          sql: "UPDATE lists SET pinned = ? WHERE id = ?",
+          params: [pinned ? 1 : 0, listId],
+        }]);
+        this.listsById.set(listId, { ...list, pinned });
+        return;
+      }
+
+      const shares = this.sharesByList.get(listId);
+      const current = shares?.get(userId);
+      if (current === undefined || current === pinned) return;
+      await this.database!.batch([{
+        sql: "UPDATE list_shares SET pinned = ? WHERE list_id = ? AND user_id = ?",
+        params: [pinned ? 1 : 0, listId, userId],
+      }]);
+      shares!.set(userId, pinned);
+    });
+  }
+
+  async removeAccount(userId: string): Promise<void> {
+    await this.serialized(async () => {
+      this.requireDatabase();
+      const owned = [...this.listsById.values()].filter((list) => list.ownerId === userId);
+      const ownedIds = new Set(owned.map((list) => list.id));
+      const shared = [...this.sharesByList.entries()]
+        .filter(([listId, shares]) => !ownedIds.has(listId) && shares.has(userId))
+        .map(([listId]) => listId);
+      if (!owned.length && !shared.length) return;
+
+      const statements: Statement[] = [];
+      for (const list of owned) {
+        statements.push(
+          { sql: "DELETE FROM list_items WHERE list_id = ?", params: [list.id] },
+          { sql: "DELETE FROM list_shares WHERE list_id = ?", params: [list.id] },
+          { sql: "DELETE FROM lists WHERE id = ?", params: [list.id] },
+        );
+      }
+      for (const listId of shared) {
+        statements.push({ sql: "DELETE FROM list_shares WHERE list_id = ? AND user_id = ?", params: [listId, userId] });
+      }
+      await this.database!.batch(statements);
+
+      for (const list of owned) {
+        this.listsById.delete(list.id);
+        this.itemsByList.delete(list.id);
+        this.sharesByList.delete(list.id);
+      }
+      for (const listId of shared) this.sharesByList.get(listId)?.delete(userId);
+    });
+  }
+
+  private serialized<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.writeTail.then(work);
+    this.writeTail = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  private requireDatabase(): AppDatabase {
+    if (this.database) return this.database;
+    throw new AppError("Lists cannot be stored right now.", "err.listsUnavailable", 503);
+  }
+
+  private listOrThrow(listId: string): StoredList {
+    const list = this.listsById.get(listId);
+    if (!list) throw listNotFound();
+    return list;
+  }
+}
+
+export function readableBy(
+  list: StoredList,
+  user: UserRecord | undefined,
+  store: ListStore,
+): { own: boolean; pinned: boolean } | undefined {
+  if (!user || user.disabled || user.child) return undefined;
+  if (list.ownerId === user.id) return { own: true, pinned: list.pinned };
+  const share = store.shares(list.id).find((candidate) => candidate.userId === user.id);
+  return share ? { own: false, pinned: share.pinned } : undefined;
+}
+
+export function sortItems(items: StoredListItem[], sort: ListSort): StoredListItem[] {
+  const byName = (left: StoredListItem, right: StoredListItem) =>
+    left.name.localeCompare(right.name, undefined, { sensitivity: "base" }) || left.position - right.position;
+  return items.slice().sort((left, right) => {
+    if (sort === "added") return right.addedAt.localeCompare(left.addedAt) || left.position - right.position;
+    if (sort === "year") {
+      if (left.year === undefined && right.year === undefined) return byName(left, right);
+      if (left.year === undefined) return 1;
+      if (right.year === undefined) return -1;
+      return right.year.localeCompare(left.year) || byName(left, right);
+    }
+    if (sort === "name") return byName(left, right);
+    return left.position - right.position;
+  });
+}
+
+export function itemVisible(
+  item: StoredListItem,
+  viewer: { child: boolean },
+  localTitles: { has(key: string): boolean },
+  remoteEnabled: ReadonlySet<string>,
+): boolean {
+  if (item.origins.catalog && !viewer.child) return true;
+  if (localTitles.has(itemKey(item))) return true;
+  return item.origins.remote.some((id) => remoteEnabled.has(id));
+}
+
+export function itemAvailability(
+  item: StoredListItem,
+  localTitles: { has(key: string): boolean },
+  remote: ReadonlyMap<string, "jellyfin" | "emby">,
+): Array<"local" | "jellyfin" | "emby"> {
+  const available: Array<"local" | "jellyfin" | "emby"> = [];
+  if (localTitles.has(itemKey(item))) available.push("local");
+  const providers = new Set(item.origins.remote.map((id) => remote.get(id)).filter((provider) => provider !== undefined));
+  if (providers.has("jellyfin")) available.push("jellyfin");
+  if (providers.has("emby")) available.push("emby");
+  return available;
+}

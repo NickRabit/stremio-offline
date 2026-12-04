@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
+import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
@@ -36,6 +36,8 @@ import { SeriesDownloadDialog, usableProfile } from "./SeriesDownloadDialog";
 import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import { FollowDialog, toEpisodes } from "./FollowDialog";
 import { FollowingPage } from "./FollowingPage";
+import { ListsPage } from "./ListsPage";
+import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { ResumeView } from "./ResumeView";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
@@ -83,7 +85,7 @@ import type { HomeCardActions } from "./HomeCard";
 import { useHome } from "./useHome";
 import type { ShowAllTarget } from "./home-cards";
 import type { HomeCard } from "../../server/src/home";
-import { parseHomeCatalogRowId } from "../../server/src/home";
+import { homeListRowId, parseHomeCatalogRowId } from "../../server/src/home";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { MediaGallery } from "./MediaGallery";
 import { catalogueGalleryImages, mergeGallery, localGalleryImage, type GalleryImage } from "./gallery-images";
@@ -174,8 +176,8 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 };
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
-export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "downloads" | "stats" | "addons" | "settings";
-const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "downloads", "stats", "addons", "settings"];
+export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "addons" | "settings";
+const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "addons", "settings"];
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
 let firstRenderResume: ReturnType<typeof takeUpdateResume> | undefined;
 let firstRenderResumeRead = false;
@@ -468,6 +470,7 @@ export function App() {
   /** The shared title detail, hosted over whichever page opened it, with the rows the catalogue
    *  panel already read for the selection it was opened on. */
   const [catalogueDetail, setCatalogueDetail] = useState<CatalogueDetailState | null>(null);
+  const [addToListTitle, setAddToListTitle] = useState<AddToListTitle | null>(null);
   const catalogueDetailScroll = useRef<HTMLDivElement | null>(null);
   const detailStack = useRef<DetailStackEntry[]>([]);
   const pendingCatalogueScroll = useRef<number | null>(null);
@@ -3299,7 +3302,7 @@ export function App() {
   // detail for another.
   const homePlay = (card: HomeCard) => {
     if (card.kind === "remote") { openRemoteCard(card, true); return; }
-    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue") return;
+    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue" || card.kind === "list-title") return;
     // A catalogue card written from a library file plays that file; without one it has nothing to
     // play and opens its detail instead.
     if (card.kind === "resume-catalogue") {
@@ -3324,6 +3327,12 @@ export function App() {
    *  card on its own only shows the detail. */
   const homeOpen = (card: HomeCard, autoplay = false) => {
     if (card.kind === "remote") { openRemoteCard(card); return; }
+    // A list title opens its detail; a child's card that only a media server holds opens there.
+    if (card.kind === "list-title") {
+      if (card.remote && !card.local) { openRemoteCard(card.remote); return; }
+      openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}) });
+      return;
+    }
     if ((card.kind === "resume-file" || card.kind === "completed" || card.kind === "recent") && card.seriesPath) {
       const name = card.seriesPath.slice(card.seriesPath.lastIndexOf("/") + 1);
       openLocalSeriesAt(card.seriesPath, name, {
@@ -4045,13 +4054,14 @@ export function App() {
   const personCoversNav = personLayer !== null;
   const moreItems: MoreItem[] = [
     { key: "favorites", icon: <Star/>, label: t("nav.favorites"), active: !personCoversNav && view === "favorites", onSelect: () => requestView("favorites") },
+    { key: "lists", icon: <ListVideo/>, label: t("nav.lists"), active: !personCoversNav && view === "lists", onSelect: () => requestView("lists") },
     { key: "resume", icon: <History/>, label: t("nav.resume"), active: !personCoversNav && view === "resume", onSelect: () => requestView("resume") },
     { key: "following", icon: <BellRing/>, label: t("nav.following"), badge: followingBadge, active: !personCoversNav && view === "following", onSelect: () => requestView("following") },
     { key: "addons", icon: <PackagePlus/>, label: t("nav.addons"), active: !personCoversNav && view === "addons", onSelect: () => requestView("addons") },
     { key: "settings", icon: <Settings/>, label: t("nav.settings"), active: !personCoversNav && view === "settings", onSelect: () => requestView("settings") },
     ...(session!.role === "admin" ? [{ key: "stats", icon: <BarChart3/>, label: t("nav.stats"), active: !personCoversNav && view === "stats", onSelect: () => requestView("stats") }] : []),
   ];
-  const moreActive = !personCoversNav && (view === "favorites" || view === "resume" || view === "following" || view === "addons" || view === "settings" || view === "stats");
+  const moreActive = !personCoversNav && (view === "favorites" || view === "lists" || view === "resume" || view === "following" || view === "addons" || view === "settings" || view === "stats");
 
   // The row the main player is on: the file of the library, the row the shared detail started, or
   // the row a catalogue tile played. It leads the player's chooser under its own class's name.
@@ -4094,6 +4104,7 @@ export function App() {
       <Nav icon={<Library/>} label={t("nav.catalog")} active={!personCoversNav && view === "catalog"} onClick={() => requestView("catalog")}/>
       <Nav icon={<HardDrive/>} label={t("nav.library")} active={!personCoversNav && view === "library"} onClick={() => requestView("library")}/>
       <Nav secondary icon={<Star/>} label={t("nav.favorites")} active={!personCoversNav && view === "favorites"} onClick={() => requestView("favorites")}/>
+      <Nav secondary icon={<ListVideo/>} label={t("nav.lists")} active={!personCoversNav && view === "lists"} onClick={() => requestView("lists")}/>
       <Nav secondary icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => requestView("resume")}/>
       <Nav secondary icon={<BellRing/>} label={t("nav.following")} active={!personCoversNav && view === "following"} badge={followingBadge} onClick={() => requestView("following")}/>
       <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length} onClick={() => requestView("downloads")}/>
@@ -4174,6 +4185,15 @@ export function App() {
             favorite={detailWatchlisted}
             favoriteAriaLabel={detailWatchTitle} favoriteTitle={detailWatchTitle}
             onToggleFavorite={() => void toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}
+            {...(!child ? { onAddToList: () => setAddToListTitle({
+              type: catalogueDetail.type,
+              id: catalogueDetail.id,
+              name: catalogueDetail.name,
+              ...(detailRead?.meta?.year ?? catalogueDetail.initialMeta?.year
+                ? { year: String(detailRead?.meta?.year ?? catalogueDetail.initialMeta?.year) } : {}),
+              ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}),
+              origin: { kind: "catalog" as const },
+            }) } : {})}
             onSourceChange={(stream, explicitlyPicked) => { setDetailSource(stream); setDetailSourcePicked(explicitlyPicked); }}
             {...(detailProgress ? { progress: detailProgress } : {})}
             progressPending={!detailProgress && resume.some((entry) => entry.key === `${catalogueDetail.type}:${catalogueStreamId(catalogueDetail)}`)}
@@ -4730,6 +4750,7 @@ export function App() {
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()}/>}
+      {view === "lists" && <ListsPage onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
       {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail} restricted={restricted}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
@@ -4889,6 +4910,7 @@ export function App() {
       follow={{ create: { metaId: followStart.id, name: followStart.name, poster: followStart.poster, ...(followStart.addonKey ? { addonKey: followStart.addonKey } : {}) }, onFollowed: (follow) => followed(followStart, follow) }} onClose={() => setFollowStart(null)}/>}
     {galleryIndex !== null && shownGallery[galleryIndex] && <MediaGallery images={shownGallery} index={galleryIndex} onIndex={setGalleryIndex} onClose={closeGallery}/>}
     {pairLink && !restricted && <PairDeviceDialog session={session!} initialCode={pairLink} onClose={() => setPairLink(null)} onNotify={notify}/>}
+    {addToListTitle && !child && <AddToListDialog title={addToListTitle} onClose={() => setAddToListTitle(null)}/>}
     {(message || error) && <div className={`toast ${error ? "error" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>

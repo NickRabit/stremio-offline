@@ -316,6 +316,12 @@ fun CatalogDetailScreen(
   val streamType = meta.type ?: args.type
   val isSeries = streamType == "series"
   val follow = rememberCatalogFollow(api, args.meta.id, access.follow && args.backend.catalogue && isSeries)
+  val addToList = rememberCatalogAddToList(
+    api,
+    args.type,
+    args.meta.id,
+    access.addToList && args.backend.catalogue && args.type in setOf("movie", "series"),
+  )
   // The libraries this account may save this kind of title to. A server too old to answer
   // /api/libraries leaves the list empty and the TV keeps the addon's own destination.
   val libraryCandidates = remember(save.libraries, streamType) {
@@ -1462,6 +1468,7 @@ fun CatalogDetailScreen(
             glyph = if (favourite) "★" else "☆",
           ) { toggleFavourite() }
         } else null,
+        addToList = addToListAction(addToList, stringResource(R.string.lists_add_to)),
         follow = followAction(
           follow,
           stringResource(R.string.follow_follow),
@@ -1871,6 +1878,16 @@ fun CatalogDetailScreen(
       videos = meta.videos.orEmpty(),
       settings = settings,
       libraries = save.libraries,
+      onNotice = { text, kind -> notice(text, kind) },
+    )
+    AddToListPanelHost(
+      state = addToList,
+      api = api,
+      type = args.type,
+      titleId = args.meta.id,
+      title = baseTitle,
+      year = meta.yearText,
+      poster = args.meta.poster ?: meta.poster,
       onNotice = { text, kind -> notice(text, kind) },
     )
   }

@@ -13,7 +13,8 @@ const feedKeyOf = (id: string): string | undefined => {
   return parsed ? homeFeedSelectionKey(parsed.addonKey, parsed.type, parsed.id) : undefined;
 };
 
-const labelOf = (row: HomeLayoutEntry): string => row.kind === "builtin" ? t(row.label as Key) : homeFeedTitle(row.id, row.label);
+const labelOf = (row: HomeLayoutEntry): string =>
+  row.kind === "builtin" ? t(row.label as Key) : row.kind === "list" ? row.label : homeFeedTitle(row.id, row.label);
 
 /** How long a change waits before it is written, so flipping two switches is one save. */
 export const HOME_LAYOUT_SAVE_MS = 300;

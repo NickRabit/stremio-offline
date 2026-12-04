@@ -29,7 +29,7 @@ metadata store, or scheduler for each platform.
 
 | Order | Current opportunity | What remains |
 | --- | --- | --- |
-| 1 | Collections, lists and smarter Home rows | Four steps in this order, set by the owner on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator; a "Because you watched" row; Home rows from a filter. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
+| 1 | Collections, lists and smarter Home rows | Four steps in this order, set by the owner on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row; Home rows from a filter. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
@@ -613,7 +613,12 @@ titles and share one with other adult accounts as read-only. Since 0.7.187 the
 title detail on the web and on the television shows the film series with each
 part's availability and watched state. Since 0.7.188 the web library can group
 the films of one series into one tile (**Group film series** in the library
-toolbar). Favourites stay what they are. Decisions, routes and storage are in the
+toolbar). Since 0.7.189 an adult makes lists on the web (**Lists** in the
+navigation, **Add to list** in every title detail), shares one read-only with
+other adult accounts and pins lists to Home; on the television it opens its own
+and shared lists, pins them and adds catalogue titles to its own lists. An
+administrator can give a child account one of its own lists as a fourth Home
+row. Favourites stay what they are. Decisions, routes and storage are in the
 [specification](collections-lists-spec.md).
 
 ### NFO files
