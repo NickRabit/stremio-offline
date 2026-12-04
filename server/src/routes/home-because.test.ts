@@ -246,3 +246,25 @@ test("an account stored without watchedTitles gets an empty because row, not an 
   const body = await (await get(harness, "/api/home?rows=because")).json() as { rows: Record<string, HomeRow> };
   assert.deepEqual(body.rows.because, { status: "ok", items: [], hasMore: false });
 });
+
+test("a film marked watched only on a Jellyfin or Emby copy is not recommended", async (t) => {
+  const harness = await mount({
+    watched: ["tt00100"],
+    cache: {
+      get: async () => ({
+        sourceName: "Dune",
+        items: [
+          { type: "movie", id: "tt00201", name: "Seen on Jellyfin" },
+          { type: "movie", id: "tt00202", name: "Unseen" },
+        ],
+      }),
+    },
+  });
+  t.after(harness.close);
+  harness.data.get(ADULT)!.remoteMedia = {
+    "jellyfin:lib:item-1": { title: { type: "movie", id: "tt00201" }, watched: true },
+    "jellyfin:lib:item-2": { title: { type: "movie", id: "tt00202" }, watched: false },
+  };
+  const body = await (await get(harness, "/api/home?rows=because")).json() as { rows: Record<string, HomeRow> };
+  assert.deepEqual(body.rows.because?.items.map((item) => (item as { id: string }).id), ["tt00202"]);
+});

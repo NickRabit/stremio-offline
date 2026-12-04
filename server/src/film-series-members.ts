@@ -15,6 +15,8 @@ export class FilmSeriesMembers {
   private readonly members = new Map<number, FilmSeriesMember>();
   /** series id -> its films, kept beside the rows so grouping never scans every film. */
   private readonly bySeries = new Map<number, Set<number>>();
+  /** Rows held in memory whose last write failed: never skipped as already saved. */
+  private readonly unsaved = new Set<number>();
   private database?: AppDatabase;
   private loaded = false;
 
@@ -27,6 +29,7 @@ export class FilmSeriesMembers {
     this.loaded = true;
     this.members.clear();
     this.bySeries.clear();
+    this.unsaved.clear();
     if (!this.database) return;
     const rows = await this.database.all<{
       tmdb_movie_id: number;
@@ -62,12 +65,18 @@ export class FilmSeriesMembers {
   async record(tmdbMovieId: number, seriesId: number | null, now: number): Promise<void> {
     // The title detail asks TMDB again after a restart or a cache eviction; an answer that
     // changes nothing is not written until the row is due, so the NAS disk stays idle.
-    if (this.members.get(tmdbMovieId)?.seriesId === seriesId && !this.due(tmdbMovieId, now)) return;
+    if (
+      !this.unsaved.has(tmdbMovieId)
+      && this.members.get(tmdbMovieId)?.seriesId === seriesId
+      && !this.due(tmdbMovieId, now)
+    ) return;
     this.remember(tmdbMovieId, { seriesId, checkedAt: now });
     if (!this.database) return;
     try {
       await this.database.run(UPSERT, [tmdbMovieId, seriesId, now]);
+      this.unsaved.delete(tmdbMovieId);
     } catch (error) {
+      this.unsaved.add(tmdbMovieId);
       log("WARN", "Film series membership could not be saved", {
         tmdbMovieId,
         reason: reasonOf(error),

@@ -2,6 +2,7 @@ import type express from "express";
 import { remoteArtworkPath } from "../media-server-types.js";
 import type { ArtShape } from "../artwork.js";
 import { BecauseCache, becauseCards, becauseSources } from "../because.js";
+import { watchedFilmIds } from "../watched-films.js";
 import { messageKeyOf } from "../errors.js";
 import type { FavoriteCatalogItem, FavoriteLibraryItem } from "../favorites.js";
 import type { Follow, NewEpisode } from "../follows.js";
@@ -987,7 +988,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     if (result === timeout) return { status: "ok", items: [], hasMore: false, partial: true };
     if (!result) return { status: "ok", items: [], hasMore: false };
     const cards = becauseCards(result, source, {
-      watched: new Set(Object.keys(watchedTitles)),
+      watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data)].map((id) => `movie:${id}`)]),
       series: new Set(Object.keys(markersOf(data))),
       progress: new Set(Object.keys(progressOf(data))),
     }, listLocalTitles(viewer), HOME_ROW_LIMIT).map((card) => ({

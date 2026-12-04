@@ -1,4 +1,5 @@
 import type express from "express";
+import { watchedFilmIds } from "../watched-films.js";
 import type { FetchLike } from "../debrid.js";
 import { composeFilmSeries, filmSeries, type FilmSeriesResponse } from "../film-series.js";
 import type { FilmSeriesMembers } from "../film-series-members.js";
@@ -56,7 +57,6 @@ interface RemoteCacheEntry {
   available: boolean;
 }
 
-const recordHasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
 export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSeriesRouteDeps): void {
   const remoteCache = new Map<string, RemoteCacheEntry>();
@@ -212,17 +212,8 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
       await Promise.all(Array.from({ length: Math.min(REMOTE_CONCURRENCY, jobs.length) }, worker));
       if (disconnect.signal.aborted) return;
 
-      const remoteWatched = new Set<string>();
-      for (const value of Object.values(data.remoteMedia ?? {})) {
-        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-        const record = value as { title?: unknown; watched?: unknown };
-        if (record.watched !== true || !record.title || typeof record.title !== "object" || Array.isArray(record.title)) continue;
-        const title = record.title as { type?: unknown; id?: unknown };
-        if (title.type === "movie" && typeof title.id === "string" && /^tt\d+$/.test(title.id)) remoteWatched.add(title.id);
-      }
-      const watchedTitles = data.watchedTitles ?? {};
-      const watched = (imdb: string) =>
-        recordHasOwn(watchedTitles, `movie:${imdb}`) || remoteWatched.has(imdb);
+      const watchedFilms = watchedFilmIds(data);
+      const watched = (imdb: string) => watchedFilms.has(imdb);
 
       const response: FilmSeriesResponse = {
         series: composeFilmSeries(lookup.series, {
