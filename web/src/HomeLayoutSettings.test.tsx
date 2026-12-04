@@ -62,7 +62,7 @@ describe("HomeLayoutSettings", () => {
   it("tells two catalogues of the same name apart by their type", async () => {
     const movieTop = homeCatalogRowId("cinemeta", "movie", "top");
     const seriesTop = homeCatalogRowId("cinemeta", "series", "top");
-    homeLayout.mockResolvedValueOnce({
+    homeLayout.mockResolvedValue({
       rows: [
         { id: movieTop, kind: "feed", label: "Cinemeta · Popular", shown: true, position: 0, added: true },
         { id: seriesTop, kind: "feed", label: "Cinemeta · Popular", shown: true, position: 1, added: true },
@@ -71,6 +71,41 @@ describe("HomeLayoutSettings", () => {
     });
     await render();
     expect(labels()).toEqual(["Cinemeta · Popular (movie)", "Cinemeta · Popular (series)"]);
+  });
+
+  it("treats a pinned list as a built-in row and never offers it as a catalogue", async () => {
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id: "list:lst_weekend", kind: "list", label: "Weekend", shown: true, position: 1, added: true },
+        { id: trending, kind: "feed", label: "Extra · Trending", shown: false, position: 2, added: false },
+      ],
+      layout: { order: ["resume", "list:lst_weekend"], hidden: [], feeds: [] },
+    });
+    await render();
+    expect(labels()).toEqual(["Continue watching", "Weekend"]);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Move Weekend up"]')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Move Weekend down"]')!.disabled).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Show Weekend"]')!.checked).toBe(true);
+    expect([...host.querySelectorAll(".home-layout-add li span")].map((element) => element.textContent)).toEqual(["Extra · Trending (movie)"]);
+  });
+
+  it("saves a pinned list's new position and hidden state", async () => {
+    const update = vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    homeLayout.mockResolvedValue({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id: "list:lst_weekend", kind: "list", label: "Weekend", shown: true, position: 1, added: true },
+      ],
+      layout: { order: ["resume", "list:lst_weekend"], hidden: [], feeds: [] },
+    });
+    await render();
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Move Weekend up"]')!.click(); });
+    await flushSave();
+    expect(update).toHaveBeenCalledWith({ homeLayout: { order: ["list:lst_weekend", "resume"], hidden: [], feeds: [] } });
+    await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Show Weekend"]')!.click(); });
+    await flushSave();
+    expect(update).toHaveBeenLastCalledWith({ homeLayout: { order: ["resume", "list:lst_weekend"], hidden: ["list:lst_weekend"], feeds: [] } });
   });
 
   it("hides a row when its switch is turned off", async () => {

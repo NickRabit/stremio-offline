@@ -471,6 +471,19 @@ describe("LibraryTitleDetail favourite and action row", () => {
   const versions = () => [remote("s1", "720p", 1_000_000_000), remote("s2", "1080p", 3_000_000_000)];
   const saved = { position: 120, duration: 3600, sourceKey: key("s2") };
 
+  it("draws Add to list only when the caller supplies its action", () => {
+    const onAddToList = vi.fn();
+    render({ onToggleFavorite: vi.fn(), onAddToList });
+    const add = host.querySelector<HTMLButtonElement>('.detail-secondary button[aria-label="Add to list"]')!;
+    expect(add.textContent).toContain("Add to list");
+    expect(add.title).toBe("Add to list");
+    click(add);
+    expect(onAddToList).toHaveBeenCalledTimes(1);
+
+    rerender({ onToggleFavorite: vi.fn() });
+    expect(host.querySelector('.detail-secondary button[aria-label="Add to list"]')).toBeNull();
+  });
+
   it("keeps the favourite out of the chip row, and keeps its own semantics", () => {
     const onToggleFavorite = vi.fn();
     render({ chips: titleChips("One film"), favorite: true, onToggleFavorite });

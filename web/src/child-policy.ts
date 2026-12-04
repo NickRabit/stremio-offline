@@ -69,5 +69,6 @@ export function childRefuses(method: string, path: string, catalogue: boolean): 
 
 /** The views a child may open. */
 export function childViewAllowed(view: string, catalogue: boolean): boolean {
+  if (view === "lists") return false;
   return view === "home" || view === "library" || view === "search" || (view === "catalog" && catalogue);
 }

@@ -260,6 +260,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
   const [avatarPicker, setAvatarPicker] = useState(false);
+  const [homeLists, setHomeLists] = useState<Array<{ id: string; name: string }> | null>(null);
   /** What a new account will be granted the moment it exists. Everything switched on is
    *  ticked to begin with, because an account that can see nothing is a support call rather
    *  than a safe default -- but the ticks are shown and can be cleared, so the grant is the
@@ -289,6 +290,17 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     return () => window.removeEventListener("keydown", onKey);
   }, [avatarPicker, busy, onClose]);
 
+  useEffect(() => {
+    if (!account?.child) return;
+    let live = true;
+    api.lists()
+      .then((answer) => {
+        if (live) setHomeLists((answer.lists ?? []).filter((list) => list.own).map((list) => ({ id: list.id, name: list.name })));
+      })
+      .catch((failure) => { if (live) onError(failure); });
+    return () => { live = false; };
+  }, [account?.id, account?.child]);
+
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     try { await action(); }
@@ -308,7 +320,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; sessionDays?: number }) => {
+  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; switcher?: boolean; unlock?: "none" | "pin" | "password"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -510,6 +522,16 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
             {switchFor(t("users.child"), t("users.childHint"), Boolean(account.child), false, (value) => void patch({ child: value }))}
             {account.child && switchFor(t("users.catalogue"), t("users.catalogueHint"), Boolean(account.catalogue), false,
               (value) => void patch({ catalogue: value }))}
+            {account.child && <label className="user-edit-field">
+              <span>{t("users.homeList")}</span>
+              <select aria-label={t("users.homeList")} value={account.homeList ?? ""} disabled={busy}
+                onChange={(event) => void patch({ homeList: event.target.value || null })}>
+                <option value="">{t("users.homeListNone")}</option>
+                {account.homeList && !homeLists?.some((list) => list.id === account.homeList) && <option value={account.homeList}>{account.homeListName ?? account.homeList}</option>}
+                {homeLists?.map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}
+              </select>
+              <small>{t("users.homeListHint")}</small>
+            </label>}
           </>}
           {account && <>
             <label className="user-edit-field">

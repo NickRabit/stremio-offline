@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { ListsPage } from "./ListsPage";
+import { api } from "./api";
+import { setLocale } from "./i18n";
+import type { ListItemView, ListSummary } from "./types";
+
+const list = (over: Partial<ListSummary> = {}): ListSummary => ({
+  id: "lst_own", name: "Weekend", sort: "manual", own: true, owner: { id: "me", name: "Ada" },
+  pinned: false, count: 3, posters: [], updatedAt: "2026-01-01T00:00:00.000Z", shares: [], ...over,
+});
+
+const item = (type: "movie" | "series", id: string, name: string): ListItemView => ({
+  type, id, name, addedAt: "2026-01-01T00:00:00.000Z", available: ["local"],
+});
+
+let root: Root;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setLocale("en");
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  vi.spyOn(api, "pinList").mockResolvedValue({ pinned: true });
+  vi.spyOn(api, "updateList").mockImplementation(async (id, patch) => list({
+    id,
+    ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(typeof patch.description === "string" ? { description: patch.description } : {}),
+    ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
+    ...(patch.shares !== undefined ? { shares: patch.shares.map((shareId) => ({ id: shareId, name: shareId })) } : {}),
+  }));
+  vi.spyOn(api, "reorderList").mockResolvedValue();
+  vi.spyOn(api, "removeFromList").mockResolvedValue();
+  vi.spyOn(api, "deleteList").mockResolvedValue();
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const flush = async () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+const render = async (onPinned = () => undefined) => {
+  await act(async () => { root.render(<ListsPage onOpenTitle={() => undefined} onPinned={onPinned}/>); });
+  await flush();
+};
+const tile = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".list-tile")]
+  .find((button) => button.querySelector("strong")?.textContent === name);
+const open = async (name: string) => {
+  await act(async () => { tile(name)!.click(); });
+  await flush();
+};
+const titleTile = (name: string) => [...host.querySelectorAll<HTMLElement>(".list-title-tile")]
+  .find((element) => element.querySelector("strong")?.textContent === name)!;
+const menuAction = async (name: string, action: string) => {
+  const article = titleTile(name);
+  await act(async () => { article.querySelector<HTMLButtonElement>(".browse-menu")!.click(); });
+  const button = [...article.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+    .find((candidate) => candidate.textContent?.includes(action))!;
+  await act(async () => { button.click(); await Promise.resolve(); await Promise.resolve(); });
+};
+
+describe("ListsPage", () => {
+  it("groups own and shared lists with counts and owner names", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({
+      available: true,
+      lists: [
+        list({ id: "a", name: "Mine", count: 2 }),
+        list({ id: "b", name: "Friends", own: false, count: 4, owner: { id: "other", name: "Bob" }, shares: undefined }),
+      ],
+    });
+    await render();
+    const sections = host.querySelectorAll(".lists-section");
+    expect(sections[0]!.querySelector("h3")!.textContent).toBe("My lists");
+    expect(sections[0]!.textContent).toContain("2 titles");
+    expect(sections[1]!.querySelector("h3")!.textContent).toBe("Shared with me");
+    expect(sections[1]!.textContent).toContain("4 titles");
+    expect(sections[1]!.textContent).toContain("From Bob");
+  });
+
+  it("shows empty and unavailable states", async () => {
+    vi.spyOn(api, "lists").mockResolvedValueOnce({ available: true, lists: [] });
+    await render();
+    expect(host.textContent).toContain("No lists yet.");
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(api.lists).mockResolvedValueOnce({ available: false, lists: [] });
+    await render();
+    expect(host.textContent).toContain("Lists cannot be stored on this server right now.");
+    expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("New list"))).toBe(false);
+  });
+
+  it("keeps owner controls off a shared list", async () => {
+    const onPinned = vi.fn();
+    const shared = list({ id: "shared", name: "Friends", own: false, owner: { id: "other", name: "Bob" }, shares: undefined });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [shared] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: shared, items: [item("movie", "tt1", "Heat")], total: 1 });
+    await render(onPinned);
+    await open("Friends");
+    expect(host.querySelector(".list-detail-actions")!.textContent).toContain("Pin to Home");
+    expect(host.querySelector(".list-detail-actions")!.textContent).not.toContain("Edit");
+    expect(host.querySelector(".list-detail-actions")!.textContent).not.toContain("Share");
+    expect(host.querySelector(".list-detail-actions")!.textContent).not.toContain("Delete list");
+    expect(host.querySelector(".list-title-tile .browse-menu")).toBeNull();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".list-detail-actions button")!.click(); await Promise.resolve(); });
+    expect(api.pinList).toHaveBeenCalledWith("shared", true);
+    expect(onPinned).toHaveBeenCalledWith("shared");
+    expect(host.querySelector(".list-detail-actions")!.textContent).toContain("Unpin from Home");
+  });
+
+  it("moves a title down with the full reordered key list and updates the grid", async () => {
+    const own = list({ count: 3 });
+    const items = [item("movie", "a", "Alpha"), item("series", "b", "Beta"), item("series", "c", "Gamma")];
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [own] });
+    vi.spyOn(api, "list").mockImplementation(async (_id, offset = 0) => ({ list: own, items: offset ? [] : items, total: items.length }));
+    await render();
+    await open("Weekend");
+    await menuAction("Alpha", "Move down");
+    expect(api.reorderList).toHaveBeenCalledWith("lst_own", ["series:b", "movie:a", "series:c"]);
+    expect([...host.querySelectorAll(".list-title-tile strong")].map((node) => node.textContent)).toEqual(["Beta", "Alpha", "Gamma"]);
+  });
+
+  it("removes a title and takes its tile away", async () => {
+    const own = list({ count: 1 });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [own] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [item("movie", "tt1", "Heat")], total: 1 });
+    await render();
+    await open("Weekend");
+    await menuAction("Heat", "Remove from list");
+    expect(api.removeFromList).toHaveBeenCalledWith("lst_own", "movie", "tt1");
+    expect(titleTile("Heat")).toBeUndefined();
+    expect(host.textContent).toContain("This list is empty.");
+  });
+
+  it("confirms deletion and returns to the overview", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const own = list({ count: 0 });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [own] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [], total: 0 });
+    await render();
+    await open("Weekend");
+    const remove = [...host.querySelectorAll<HTMLButtonElement>(".list-detail-actions button")]
+      .find((button) => button.textContent?.includes("Delete list"))!;
+    await act(async () => { remove.click(); await Promise.resolve(); });
+    expect(confirm).toHaveBeenCalledWith("Delete the list “Weekend”? The titles themselves stay where they are.");
+    expect(api.deleteList).toHaveBeenCalledWith("lst_own");
+    expect(host.querySelector(".list-page-heading")).not.toBeNull();
+    expect(host.querySelector(".list-detail-page")).toBeNull();
+  });
+});

@@ -3,6 +3,7 @@ import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star } from "lucide-react";
 import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
+import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
 import { relativeAge } from "./home-cards";
 import { formatRuntime } from "./runtime-format";
@@ -19,7 +20,7 @@ import { Player } from "./Player";
 import { streamGroupLabel } from "./source-rows";
 import { SaveTargetDialog } from "./SaveTargetDialog";
 import { alternativeSaveRequest } from "./alternative-save";
-import { addonMediaSubject, genericProgressKey, supplementaryIdentity } from "./native-addon-sources";
+import { addonMediaSubject, genericProgressKey, listTitleIdentity, supplementaryIdentity } from "./native-addon-sources";
 import { sourceProgressOwner, versionSavedRow, type SourceProgressOwner } from "./source-progress";
 import { canQueue, isLocalStream, isRemoteStream } from "./streams";
 import { sourceTargetRule } from "./save-target";
@@ -336,6 +337,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [alternativeProgress, setAlternativeProgress] = useState<{ sourceKey: string; position: number; duration: number } | null>(null);
   /** Whether the source chooser is open: the one intent that reads every extra source group. */
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [addToListOpen, setAddToListOpen] = useState(false);
   /** Whether the player's own Sources panel is open: the same intent, from the play on screen. */
   const [playerSourcesOpen, setPlayerSourcesOpen] = useState(false);
   const listEpoch = useRef(0);
@@ -1303,6 +1305,16 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // The supplementary identity of the title on screen: the exact key its addons, the viewer's own
   // copies of it and the other libraries are asked by. Nothing is read until the chooser opens.
   const addonIdentity = supplementaryIdentity(detail, series);
+  const listIdentity = listTitleIdentity(detail, series);
+  const listTitle: AddToListTitle | null = !child && detail && selected && listIdentity
+    && (listIdentity.type === "movie" || listIdentity.type === "series") ? {
+    type: listIdentity.type,
+    id: listIdentity.id,
+    name: (detail.type === "episode" ? series?.name : heroItem?.name) ?? detail.name,
+    ...(heroItem?.year != null ? { year: String(heroItem.year) } : {}),
+    ...(heroItem?.poster ?? detail.poster ? { poster: heroItem?.poster ?? detail.poster } : {}),
+    origin: { kind: "remote", libraryId: selected.id },
+  } : null;
   const addonKey = addonIdentity ? `${addonIdentity.type}:${addonIdentity.id}` : "";
   // Which store the selected row's position lives in, read from the row itself: the title's own key
   // for every version when the catalogue can name it, this item's own remote state while its library
@@ -2064,6 +2076,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             favorite={state?.favorite ?? false}
             favoriteDisabled={!state}
             onToggleFavorite={(next) => void toggleState({ favorite: next })}
+            {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
             watched={state?.watched ?? false}
             watchedDisabled={!state}
             onToggleWatched={() => void toggleWatched()}
@@ -2202,6 +2215,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       ruleUnavailable={addonSave.ruleUnavailable ?? false}
       onClose={() => setAddonSave(null)}
       onSubmit={(target) => submitAddonSave(addonSave, target)}/>}
+    {addToListOpen && listTitle && <AddToListDialog title={listTitle} onClose={() => setAddToListOpen(false)}/>}
     {saveRequest && <NativeLibrarySaveDialog
       key={`${saveRequest.item.id}:${saveRequest.knownSources ? "known" : "lazy"}`}
       library={saveRequest.library}

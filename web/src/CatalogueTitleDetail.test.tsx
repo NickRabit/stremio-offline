@@ -158,6 +158,17 @@ describe("catalogueStreamId", () => {
 });
 
 describe("CatalogueTitleDetail metadata", () => {
+  it("passes Add to list to the shared detail only when supplied", async () => {
+    const onAddToList = vi.fn();
+    await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() }, onAddToList });
+    const add = host.querySelector<HTMLButtonElement>('button[aria-label="Add to list"]')!;
+    expect(add.textContent).toContain("Add to list");
+    await click(add);
+    expect(onAddToList).toHaveBeenCalledTimes(1);
+    await rerender({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() } });
+    expect(host.querySelector('button[aria-label="Add to list"]')).toBeNull();
+  });
+
   it("keeps play and the catalogue rows for a child, without extras, downloads or bulk copy", async () => {
     await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() }, onGallery: vi.fn() }, true);
     expect(host.querySelector(".library-title-detail h2")!.textContent).toBe("A film");

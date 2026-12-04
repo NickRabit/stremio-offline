@@ -55,9 +55,9 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], locks = [], failLocks = false, failRemote = false, restricted = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
   { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
-    locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean;
+    lists?: Array<{ id: string; name: string; own?: boolean }>; locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean;
     onWrite?: (url: string, body: Record<string, unknown>) => unknown; onNotify?: (message: string) => void;
     onError?: (error: unknown) => void }) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -68,6 +68,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
       return answered === undefined ? json({}) : json(answered);
     }
     if (url === "/api/users") return json(users);
+    if (url === "/api/lists") return json({ lists, available: true });
     if (url === "/api/media-servers") return json({ connections: remoteLibraries.map((row) => ({ id: row.connectionId, name: row.connectionId })), keyConfigured: true });
     if (url === "/api/libraries") return json(libraries);
     if (url === "/api/addons") return json(addons);
@@ -397,6 +398,37 @@ it("does not offer a child account to an administrator", async () => {
   await mount({ session: admin, users: [account()] });
   await clickText("Edit");
   expect(host.textContent).not.toContain("Child account");
+});
+
+it("sets and clears the Home list of a child account", async () => {
+  const writes: Array<Record<string, unknown>> = [];
+  let row = account({
+    id: "usr_00000002", username: "bob", role: "user", child: true,
+    homeList: "lst_old", homeListName: "Old list",
+  });
+  await mount({
+    session: admin,
+    users: [row, account()],
+    lists: [{ id: "lst_new", name: "New list", own: true }],
+    onWrite: (_url, body) => {
+      writes.push(body);
+      row = { ...row, ...body } as UserAccount;
+      if (body.homeList === null) {
+        delete row.homeList;
+        delete row.homeListName;
+      } else if (body.homeList === "lst_new") row.homeListName = "New list";
+      return row;
+    },
+  });
+  await clickText("Edit");
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Home list"]')!;
+  expect(select.value).toBe("lst_old");
+  expect(select.selectedOptions[0]!.textContent).toBe("Old list");
+  await choose("Home list", "lst_new");
+  expect(writes).toContainEqual({ homeList: "lst_new" });
+  await flush();
+  await choose("Home list", "");
+  expect(writes).toContainEqual({ homeList: null });
 });
 
 it("does not offer Nothing to an administrator", async () => {

@@ -3035,6 +3035,53 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 .remote-root-placeholder .library-copy :is(strong,small){display:block;width:70%;border-radius:4px;background:#ffffff0d;color:transparent}
 .remote-root-placeholder .library-copy small{width:45%;margin-top:4px}
 @media(prefers-reduced-motion:no-preference){.remote-root-placeholder .browse-art{animation:remote-root-pulse 1.4s ease-in-out infinite}}
+
+/* Lists */
+.lists-page{padding:22px;max-width:1500px;margin:0 auto}
+.list-page-bar,.list-detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.list-page-heading{margin:0 0 18px}
+.lists-section{margin-top:24px}
+.lists-section h3{margin:0 0 12px;font-size:15px}
+.lists-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:18px 14px}
+.list-tile{display:flex;flex-direction:column;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--panel)}
+.list-tile:hover{border-color:var(--accent)}
+.list-tile-art{aspect-ratio:2/3;background:linear-gradient(145deg,#30384b,#171d29)}
+.list-tile-art>svg{width:44px;height:44px;opacity:.7}
+.list-tile-art .library-preview-collage{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;background:#0d1117}
+.list-tile-art .library-preview-collage img{position:relative;inset:auto;width:100%;height:100%;object-fit:cover;border:0;border-radius:0;box-shadow:none;transform:none}
+.list-tile-art .library-preview-collage img:first-child:nth-last-child(2),.list-tile-art .library-preview-collage img:first-child:nth-last-child(2)+img{grid-row:span 2}
+.list-tile-art .library-preview-collage img:first-child:nth-last-child(3){grid-row:span 2}
+.list-tile>small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+.lists-pinned{align-self:flex-start;margin-top:8px;padding:3px 7px;border-radius:99px;background:#1f684e;color:var(--green);font-size:10px;font-weight:700}
+.lists-back{display:inline-flex;align-items:center;gap:6px;margin-bottom:16px}
+.lists-back svg{width:16px}
+.list-detail-head{padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);margin-bottom:20px}
+.list-detail-head h2{margin:0}
+.list-detail-head p{max-width:720px;color:var(--muted);line-height:1.55}
+.list-detail-head>div>small{color:var(--muted)}
+.list-detail-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.list-sort{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px}
+.list-sort select{width:auto;min-width:130px}
+.lists-items-grid{margin-top:4px}
+.list-title-tile .browse-art{aspect-ratio:2/3;background:linear-gradient(145deg,#30384b,#171d29)}
+.list-title-tile .browse-art>svg{width:40px;height:40px;opacity:.7}
+.move-up{transform:rotate(180deg)}
+.add-to-list-card,.list-edit-card,.list-share-card{width:min(560px,100%)}
+.add-to-list-options{display:grid;gap:6px}
+.add-to-list-option{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.add-to-list-option span{min-width:0;overflow-wrap:anywhere}
+.add-to-list-new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:14px}
+.list-edit-card textarea{min-height:120px;resize:vertical}
+@media(max-width:700px){
+  .lists-page{padding:14px}
+  .list-page-bar{align-items:stretch}
+  .list-page-bar>button{justify-content:center}
+  .list-detail-actions{justify-content:flex-start}
+  .list-detail-actions>button{flex:1 1 auto}
+  .list-sort{flex:1 1 100%}
+  .list-sort select{flex:1}
+  .lists-grid{grid-template-columns:repeat(auto-fill,minmax(min(46%,190px),1fr));gap:12px 9px}
+}
 @keyframes remote-root-pulse{50%{opacity:.55}}
 .subtitle-preview{position:relative;width:100%;max-width:480px;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:linear-gradient(160deg,#18202b,#030507 72%)}.subtitle-preview{container-type:inline-size}.subtitle-preview .player-subtitles{left:5%;right:5%;bottom:calc(var(--player-bottom-height,0px) + 12px + var(--sub-lift,0px));font-size:calc(clamp(12px,4cqw,28px) * var(--sub-scale,1))}
 .two-factor-card{width:min(480px,100%)}
