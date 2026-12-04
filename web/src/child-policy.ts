@@ -16,6 +16,7 @@ const REFUSED_FOR_CHILD: readonly Rule[] = [
   rule("", /^\/api\/trailer\/[^/]+\/[^/]+$/),
   rule("", /^\/api\/library\/trailer$/),
   rule("", /^\/api\/meta\/[^/]+\/[^/]+\/extras$/),
+  rule("", /^\/api\/meta\/[^/]+\/[^/]+\/film-series$/),
   rule("", /^\/api\/person(?:\/|$)/),
   rule("GET", /^\/api\/follows\/calendar-feed$/),
   rule("POST", /^\/api\/follows\/calendar-feed$/),

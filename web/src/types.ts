@@ -112,6 +112,27 @@ export interface TitleExtras {
   videos?: TitleVideo[];
   source: "tmdb" | "addon";
 }
+export interface FilmSeriesPart {
+  tmdbId: number;
+  id?: string;
+  name: string;
+  year?: string;
+  poster?: string;
+  released: boolean;
+  current: boolean;
+  available: Array<"local" | "jellyfin" | "emby">;
+  availabilityUnknown?: true;
+  watched: boolean;
+}
+export interface FilmSeries {
+  tmdbId: number;
+  name: string;
+  poster?: string;
+  backdrop?: string;
+  partial?: true;
+  parts: FilmSeriesPart[];
+}
+export interface FilmSeriesResponse { series: FilmSeries | null }
 export interface SearchResult { items: Meta[]; cursor: string; hasMore: boolean; sources: number }
 export interface CatalogSearchRequest {
   query: string;

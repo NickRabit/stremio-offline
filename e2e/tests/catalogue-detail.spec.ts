@@ -153,6 +153,41 @@ test("the full detail settles in one step while its extras and sources are still
   expect(shift).toBeLessThan(0.03);
 });
 
+test("the full detail shows every film series part and opens a part's detail", async ({ page }) => {
+  await page.route("**/api/meta/movie/*/film-series*", (route) => route.fulfill({ json: {
+    series: {
+      tmdbId: 100,
+      name: "Test Series",
+      parts: [
+        {
+          tmdbId: 101, id: "tt-e2e-series-current", name: "Current Film", year: "2024",
+          released: true, current: true, available: [], availabilityUnknown: true, watched: false,
+        },
+        {
+          tmdbId: 102, id: "tt-e2e-series-local", name: "Local Film", year: "2025",
+          released: true, current: false, available: ["local"], watched: false,
+        },
+        {
+          tmdbId: 103, id: "tt-e2e-series-upcoming", name: "Upcoming Film", year: "2027",
+          released: false, current: false, available: [], watched: false,
+        },
+      ],
+    },
+  } }));
+  await openCatalogue(page, /Filmy/);
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  await info(page).click();
+  const main = page.locator("main.view-title-detail");
+  const tiles = main.locator(".film-series .film-series-part");
+  await expect(tiles).toHaveCount(3);
+  await expect(tiles.nth(0).locator(".state.unknown")).toHaveText(/.+/);
+  await expect(tiles.nth(1).locator(".state.available")).toHaveText(/.+/);
+  await expect(tiles.nth(2).locator(".state")).not.toHaveClass(/\b(?:available|unknown|watched)\b/);
+  await expect(tiles.nth(2).locator(".state")).toHaveText(/.+/);
+  await tiles.nth(1).click();
+  await expect(main.locator(".library-title-detail h2")).toHaveText("Local Film");
+});
+
 test("the browse panel's corner counts every picture its gallery opens with", async ({ page }) => {
   await page.route("**/api/meta/**", async (route) => {
     if (new URL(route.request().url()).searchParams.get("gallery") !== "1") return route.fallback();

@@ -89,6 +89,7 @@ beforeEach(() => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname;
     if (path.endsWith("/extras")) { calls.extras.push(url); return Promise.resolve(extrasReply(url)); }
+    if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
     if (path.startsWith("/api/meta/") && url.searchParams.get("gallery") === "1") { calls.gallery.push(url); return Promise.resolve(galleryReply(url)); }
     if (path.startsWith("/api/meta/")) { calls.meta.push(url); return Promise.resolve(metaReply(url)); }
     if (path.startsWith("/api/stream-sources/")) { calls.providers.push(url); return Promise.resolve(providerReply(url)); }

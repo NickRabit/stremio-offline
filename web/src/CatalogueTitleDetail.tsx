@@ -11,6 +11,7 @@ import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { galleryPayload, gridArt } from "./meta";
 import { synopsisOf, TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
+import { useFilmSeries } from "./film-series";
 import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { titleLanguage } from "./languages";
@@ -139,6 +140,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const { child } = useChildMode();
   const { type, id, name } = target;
   const titleExtras = useTitleExtras(type, id);
+  const filmSeries = useFilmSeries(type, id);
   const incomingId = catalogueStreamId(target);
   const [snapshot, setSnapshot] = useState<Meta | null>(target.initialMeta ?? null);
   const [metaError, setMetaError] = useState("");
@@ -518,7 +520,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       trailer={trailer ?? trailerFromExtras(titleExtras.extras, locale)}
       onTrailer={onTrailer}
       secureMode={secureMode}
-      extras={<TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} secureMode={secureMode} onTrailer={onTrailer} {...(name ? { titleName: name } : {})}/>}
+      extras={<TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(name ? { titleName: name } : {})}/>}
       {...(synopsisOf(snapshot?.description, titleExtras.extras) ? { description: synopsisOf(snapshot?.description, titleExtras.extras) } : {})}
       descriptionLoading={snapshot === null && !metaError}
       copyPending={copyPending}

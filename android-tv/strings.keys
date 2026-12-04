@@ -476,6 +476,15 @@ tv.globalSearch.episodeRange
 detail.people
 detail.peopleHintTv
 detail.related
+filmSeries.title
+filmSeries.current
+filmSeries.local
+filmSeries.jellyfin
+filmSeries.emby
+filmSeries.watched
+filmSeries.unreleased
+filmSeries.unknown
+filmSeries.missing
 detail.role.director
 detail.role.creator
 detail.role.writer

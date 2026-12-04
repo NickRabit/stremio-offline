@@ -15,6 +15,7 @@ import { canQueue, isLocalStream } from "./streams";
 import { useCatalogueStills, useTitleEnrichment, type CatalogueRef } from "./title-enrichment";
 import { synopsisOf, TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
+import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
@@ -284,6 +285,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // film itself. Its metadata supplies a backdrop and never replaces the file's own synopsis.
   const enrichment = useTitleEnrichment({ kind: "local", path: item.path }, bound, uiLanguage);
   const titleExtras = useTitleExtras(bound?.type, bound?.id);
+  const filmSeries = useFilmSeries(bound?.type, bound?.id);
   // The binding and the title's extras arrive one after the other; the lines under the title wait
   // for both, never longer than the shared wait.
   const copyPending = useCopyPending(item.path, identity === null || titleExtras.loading);
@@ -352,7 +354,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
     {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}
     secureMode={secureMode}
-    {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} secureMode={secureMode} onTrailer={onTrailer} {...(title ? { titleName: title } : {})}/> } : {})}
+    {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(title ? { titleName: title } : {})}/> } : {})}
     copyPending={copyPending}
     progressPending={Boolean(progress && progress.position > 0) && saved === null}
     trailerPending={trailerPending}

@@ -5,6 +5,8 @@ package cz.stremiooffline.tv.ui.detail
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +16,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.FilmSeriesDto
+import cz.stremiooffline.tv.data.FilmSeriesPartDto
 import cz.stremiooffline.tv.data.NextEpisodeDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.RemoteItemContext
@@ -55,6 +59,18 @@ class TitleExtrasTest {
         inLibrary = true,
       ),
     ),
+  )
+
+  private fun filmSeries(vararg parts: FilmSeriesPartDto) = FilmSeriesDto(
+    tmdbId = 119,
+    name = "A Film Series",
+    parts = parts.toList(),
+  )
+
+  private fun focusableSeries() = filmSeries(
+    FilmSeriesPartDto(tmdbId = 1, id = "tt1", name = "Current", released = true, current = true),
+    FilmSeriesPartDto(tmdbId = 2, id = "tt2", name = "Second", released = true),
+    FilmSeriesPartDto(tmdbId = 3, id = "tt3", name = "Third", released = true),
   )
 
   private fun mount(
@@ -415,6 +431,149 @@ class TitleExtrasTest {
     compose.waitForIdle()
 
     assertEquals("abcdefghijk", opened?.key)
+  }
+
+  @Test
+  fun `a film series row needs at least two parts`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto()
+      filmSeries = filmSeries(
+        FilmSeriesPartDto(tmdbId = 1, id = "tt1", name = "One", released = true),
+        FilmSeriesPartDto(tmdbId = 2, id = "tt2", name = "Two", released = true),
+      )
+    }
+    mount(state)
+    compose.onNodeWithTag(TagTitleExtrasFilmSeries).assertExists()
+
+    compose.runOnIdle {
+      state.filmSeries = filmSeries(
+        FilmSeriesPartDto(tmdbId = 1, id = "tt1", name = "One", released = true),
+      )
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagTitleExtrasFilmSeries).assertDoesNotExist()
+  }
+
+  @Test
+  fun `videos are above the film series which is above related`() {
+    val state = TitleExtrasState().apply {
+      extras = extras().copy(videos = listOf(TitleVideoDto(key = "abcdefghijk", name = "Trailer")))
+      filmSeries = focusableSeries()
+    }
+    mount(state, videoResolver = { true })
+
+    // Positions, not bounds: the related row lies below the test window, where its clipped bounds are empty.
+    val videos = compose.onNodeWithTag(TagTitleExtrasVideos).fetchSemanticsNode().positionInRoot.y
+    val series = compose.onNodeWithTag(TagTitleExtrasFilmSeries).fetchSemanticsNode().positionInRoot.y
+    val related = compose.onNodeWithTag(TagTitleExtrasRelated).fetchSemanticsNode().positionInRoot.y
+    assertTrue("videos at $videos are above the series at $series", videos < series)
+    assertTrue("the series at $series is above related at $related", series < related)
+  }
+
+  @Test
+  fun `the current and unidentified film series parts are not focusable`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto()
+      filmSeries = filmSeries(
+        FilmSeriesPartDto(tmdbId = 1, id = "tt1", name = "Current", released = true, current = true),
+        FilmSeriesPartDto(tmdbId = 2, id = null, name = "Unidentified", released = true),
+        FilmSeriesPartDto(tmdbId = 3, id = "tt3", name = "Openable", released = true),
+      )
+    }
+    mount(state)
+
+    assertTrue(
+      compose.onAllNodes(hasTestTag(filmSeriesPartTag(1)) and isFocusable()).fetchSemanticsNodes().isEmpty(),
+    )
+    assertTrue(
+      compose.onAllNodes(hasTestTag(filmSeriesPartTag(2)) and isFocusable()).fetchSemanticsNodes().isEmpty(),
+    )
+  }
+
+  @Test
+  fun `D-pad walks cast videos film series and related in both directions`() {
+    val state = TitleExtrasState().apply {
+      extras = extras().copy(videos = listOf(TitleVideoDto(key = "abcdefghijk", name = "Trailer")))
+      filmSeries = focusableSeries()
+    }
+    mount(state, videoResolver = { true })
+    compose.runOnIdle { assertTrue(state.focusFirst()) }
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(videoCardTag("abcdefghijk")).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(filmSeriesPartTag(2)).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(relatedTitleTag("tt2")).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(filmSeriesPartTag(2)).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(videoCardTag("abcdefghijk")).assertIsFocused()
+  }
+
+  @Test
+  fun `down from cast reaches the series when there are no videos`() {
+    val state = TitleExtrasState().apply {
+      extras = extras()
+      filmSeries = focusableSeries()
+    }
+    mount(state, videoResolver = { false })
+    compose.runOnIdle { assertTrue(state.focusFirst()) }
+    compose.onNodeWithTag(titlePersonTag("Jane Doe")).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(filmSeriesPartTag(2)).assertIsFocused()
+  }
+
+  @Test
+  fun `OK on a series part opens it as a movie`() {
+    var opened: RelatedTitleDto? = null
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto()
+      filmSeries = filmSeries(
+        FilmSeriesPartDto(tmdbId = 1, id = "tt1", name = "Current", year = "2001", released = true, current = true),
+        FilmSeriesPartDto(tmdbId = 2, id = "tt2", name = "Second", year = "2002", poster = "/api/p2", released = true),
+      )
+    }
+    mount(state, onRelated = { opened = it })
+
+    compose.onNodeWithTag(filmSeriesPartTag(2))
+      .performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    assertEquals("movie", opened?.type)
+    assertEquals("tt2", opened?.id)
+    assertEquals("Second", opened?.name)
+    assertEquals("2002", opened?.year)
+    assertEquals("/api/p2", opened?.poster)
+    assertEquals("tt2", state.restoreSeriesId)
+  }
+
+  @Test
+  fun `returning from a part restores its series card even when related has the same id`() {
+    val state = TitleExtrasState().apply {
+      extras = extras()
+      filmSeries = focusableSeries()
+      restoreSeriesId = "tt2"
+      restoreRelatedId = "tt2"
+    }
+    mount(state)
+
+    compose.waitForIdle()
+    compose.onNodeWithTag(filmSeriesPartTag(2)).assertIsFocused()
+    assertNull(state.restoreSeriesId)
+    assertNull(state.restoreRelatedId)
   }
 
   @Test

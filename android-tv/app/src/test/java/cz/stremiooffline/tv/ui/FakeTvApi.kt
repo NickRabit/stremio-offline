@@ -27,6 +27,7 @@ import cz.stremiooffline.tv.data.DownloadsResponseDto
 import cz.stremiooffline.tv.data.FavoriteFilter
 import cz.stremiooffline.tv.data.FavoriteToggleDto
 import cz.stremiooffline.tv.data.FavoritesPage
+import cz.stremiooffline.tv.data.FilmSeriesResponseDto
 import cz.stremiooffline.tv.data.FollowDto
 import cz.stremiooffline.tv.data.HomeResponseDto
 import cz.stremiooffline.tv.data.HomeLayoutDto
@@ -140,6 +141,11 @@ open class FakeTvApi : TvApi {
   var titleExtrasValue: TitleExtrasDto = TitleExtrasDto()
   var titleExtrasFailure: ApiError? = null
   val titleExtrasRequests: MutableList<Triple<String, String, String?>> = mutableListOf()
+  var filmSeriesValue: FilmSeriesResponseDto = FilmSeriesResponseDto()
+  var filmSeriesFailure: ApiError? = null
+  var filmSeriesAnswer: (String, String, String?) -> FilmSeriesResponseDto = { _, _, _ -> filmSeriesValue }
+  var filmSeriesGates: MutableMap<String, CompletableDeferred<Unit>> = mutableMapOf()
+  val filmSeriesRequests: MutableList<Triple<String, String, String?>> = mutableListOf()
   var personValue: PersonFilmographyDto = PersonFilmographyDto()
   var personFailure: ApiError? = null
   val personRequests: MutableList<Pair<Long, String?>> = mutableListOf()
@@ -567,6 +573,13 @@ open class FakeTvApi : TvApi {
     titleExtrasRequests += Triple(type, id, language)
     titleExtrasFailure?.let { throw it }
     return titleExtrasValue
+  }
+
+  override suspend fun filmSeries(type: String, id: String, language: String?): FilmSeriesResponseDto {
+    filmSeriesRequests += Triple(type, id, language)
+    filmSeriesGates["$type:$id"]?.await()
+    filmSeriesFailure?.let { throw it }
+    return filmSeriesAnswer(type, id, language)
   }
 
   override suspend fun person(tmdbId: Long, language: String?): PersonFilmographyDto {

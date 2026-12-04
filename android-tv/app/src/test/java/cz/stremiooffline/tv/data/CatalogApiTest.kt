@@ -205,6 +205,30 @@ class CatalogApiTest {
   }
 
   @Test
+  fun `film series asks the route with the interface language and decodes both shapes`() = runTest {
+    server.enqueue(
+      MockResponse().setBody(
+        """{"series":{"tmdbId":119,"name":"The Lord of the Rings Collection","poster":"/api/p", "partial":true,""" +
+          """"parts":[{"tmdbId":120,"id":"tt0120737","name":"The Fellowship of the Ring","year":"2001",""" +
+          """"poster":"/api/p1","released":true,"current":true,"available":["local","jellyfin"],""" +
+          """"availabilityUnknown":true,"watched":false,"unknown":"ignored"}]},"unknown":"ignored"}""",
+      ),
+    )
+    server.enqueue(MockResponse().setBody("""{"series":null}"""))
+
+    val loaded = client(start()).filmSeries("movie", "tt0120737", "cs")
+    val empty = client(start()).filmSeries("movie", "tt0120737", "cs")
+
+    assertEquals("/api/meta/movie/tt0120737/film-series?language=cs", server.takeRequest().path)
+    assertEquals("/api/meta/movie/tt0120737/film-series?language=cs", server.takeRequest().path)
+    assertEquals(119L, loaded.series?.tmdbId)
+    assertEquals(true, loaded.series?.partial)
+    assertEquals(listOf("local", "jellyfin"), loaded.series?.parts?.single()?.available)
+    assertTrue(loaded.series?.parts?.single()?.availabilityUnknown == true)
+    assertNull(empty.series)
+  }
+
+  @Test
   fun `a person asks the filmography route with the interface language`() = runTest {
     server.enqueue(
       MockResponse().setBody(

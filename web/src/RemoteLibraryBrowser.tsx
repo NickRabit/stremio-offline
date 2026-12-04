@@ -40,6 +40,7 @@ import { toCssPx } from "./ui-scale";
 import { catalogueRef, useCatalogueStills, useTitleEnrichment, type CatalogueRef } from "./title-enrichment";
 import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtras";
 import { useTitleExtras } from "./title-extras";
+import { useFilmSeries } from "./film-series";
 import type { SaveTarget } from "./save-target";
 import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, MediaServerProvider, RemoteBrowseMode, RemoteBulkRequest, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
 
@@ -1288,6 +1289,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const playbackPoster = (item: RemoteItem): string | undefined =>
     enrichment.meta?.poster ?? (item.type === "episode" ? series?.poster ?? item.poster : item.poster);
   const titleExtras = useTitleExtras(catalogue?.type, catalogue?.id);
+  const filmSeries = useFilmSeries(catalogue?.type, catalogue?.id);
   const copyPending = useCopyPending(`${detail?.id ?? ""}`, titleExtras.loading);
   const heroItem = detail?.type === "episode" && series ? series : detail;
   const detailDescription = detail?.overview || (detail?.type === "episode" ? series?.overview : undefined);
@@ -2054,7 +2056,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
             {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}
             secureMode={secureMode}
-            {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} secureMode={secureMode} onTrailer={onTrailer} remoteFirst {...(heroItem?.name ? { titleName: heroItem.name } : {})}/> } : {})}
+            {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} remoteFirst {...(heroItem?.name ? { titleName: heroItem.name } : {})}/> } : {})}
             copyPending={copyPending}
             trailerPending={copyPending}
             {...(detailDescription ? { description: detailDescription } : {})}

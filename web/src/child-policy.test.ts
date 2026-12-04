@@ -17,6 +17,7 @@ const alwaysRefused = [
   ["GET", "/api/trailer/movie/tt1"],
   ["GET", "/api/library/trailer"],
   ["GET", "/api/meta/movie/tt1/extras"],
+  ["GET", "/api/meta/movie/tt1/film-series"],
   ["GET", "/api/person/123"],
   ["GET", "/api/follows/calendar-feed"],
   ["POST", "/api/follows/calendar-feed"],

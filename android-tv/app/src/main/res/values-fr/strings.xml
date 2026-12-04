@@ -519,6 +519,15 @@
   <string name="detail_people">Distribution et équipe</string>
   <string name="detail_people_hint_tv">OK recherche le nom</string>
   <string name="detail_related">Titres similaires</string>
+  <string name="film_series_title">Saga de films</string>
+  <string name="film_series_current">Ce film</string>
+  <string name="film_series_local">Dans la bibliothèque</string>
+  <string name="film_series_jellyfin">Dans Jellyfin</string>
+  <string name="film_series_emby">Dans Emby</string>
+  <string name="film_series_watched">Vu</string>
+  <string name="film_series_unreleased">Pas encore sorti</string>
+  <string name="film_series_unknown">Impossible de vérifier la disponibilité</string>
+  <string name="film_series_missing">Non disponible</string>
   <string name="detail_role_director">Réalisation</string>
   <string name="detail_role_creator">Créé par</string>
   <string name="detail_role_writer">Scénario</string>

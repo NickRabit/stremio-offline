@@ -229,6 +229,7 @@ beforeEach(() => {
     }
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+$/.test(path)) { calls.item.push(url); return Promise.resolve(item(url, init)); }
     if (path.endsWith("/extras")) return Promise.resolve(extrasReply(url, init));
+    if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
     if (path.startsWith("/api/meta/") && url.searchParams.get("gallery") === "1") return Promise.resolve(json({ images: [
       { url: "/catalogue-still-1.jpg", kind: "still", shape: "wide" },
       { url: "/catalogue-still-2.jpg", kind: "still", shape: "wide" },

@@ -86,6 +86,7 @@ beforeEach(() => {
     if (path === "/api/library/trailer") { calls.trailer.push(url); return Promise.resolve(trailer(url, init)); }
     if (path === "/api/library/gallery") { calls.gallery.push(url); return Promise.resolve(gallery(url, init)); }
     if (path.endsWith("/extras")) { calls.extras.push(url); return Promise.resolve(extras(url, init)); }
+    if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
     if (path.startsWith("/api/meta/") && url.searchParams.get("gallery") === "1") { calls.catalogueGallery.push(url); return Promise.resolve(catalogueGallery(url, init)); }
     if (path.startsWith("/api/meta/")) { calls.meta.push(url); return Promise.resolve(meta(url, init)); }
     if (/^\/api\/local-streams\/[^/]+\/[^/]+$/.test(path)) { calls.localStreams.push(url); return Promise.resolve(copies(url, init)); }
