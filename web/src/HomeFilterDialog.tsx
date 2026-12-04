@@ -58,7 +58,7 @@ export function HomeFilterDialog(props: {
             {(["movie", "series"] as const).map((type) =>
               <button type="button" role="radio" aria-checked={draft.type === type} key={type}
                 className={draft.type === type ? "selected" : undefined}
-                onClick={() => setDraft((current) => homeFilterWithType(current, type))}>
+                onClick={() => setDraft((current) => homeFilterWithType(current, type, props.options.libraries))}>
                 {t(type === "movie" ? "settings.homeFilterMovies" : "settings.homeFilterSeries")}
               </button>)}
           </div>
