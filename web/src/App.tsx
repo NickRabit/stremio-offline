@@ -2303,13 +2303,22 @@ export function App() {
   useEffect(() => {
     const wanted = pendingSeriesFocus.current;
     if (!wanted || view !== "library" || localDetail || openSeries || !browse || browse.path !== browsePath || browse.series !== undefined) return;
-    if (!browse.items.some((item) => item.path === wanted)) return;
+    // The listing reloads from its first page; the tile may sit further down, so pages load until
+    // it turns up or the listing ends, as a jump to one title does.
+    if (!browse.items.some((item) => item.path === wanted)) {
+      if (browseBusy) return;
+      if (browse.items.length < browse.total) void loadBrowse(browsePath, browse.items.length);
+      else pendingSeriesFocus.current = null;
+      return;
+    }
     pendingSeriesFocus.current = null;
     const frame = window.requestAnimationFrame(() => {
-      document.querySelector<HTMLButtonElement>(`[data-path="${CSS.escape(wanted)}"] .library-open`)?.focus({ preventScroll: true });
+      const tile = document.querySelector<HTMLButtonElement>(`[data-path="${CSS.escape(wanted)}"] .library-open`);
+      tile?.focus({ preventScroll: true });
+      tile?.scrollIntoView({ block: "center" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [browse, view, localDetail, openSeries, browsePath]);
+  }, [browse, browseBusy, view, localDetail, openSeries, browsePath]);
   // A remote library or another view owns the page: the local detail must not linger behind it.
   useEffect(() => {
     if (!remoteOpen) return;

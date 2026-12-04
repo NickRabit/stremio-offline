@@ -25,6 +25,8 @@ interface PrepareOptions {
   twoLibraries?: boolean;
   /** Holds the answer for the opened group until the test releases it. */
   holdSeries?: Promise<void>;
+  /** Films listed ahead of the group, so its tile sits past the first page. */
+  fillerBefore?: number;
 }
 
 async function prepare(page: Page, type: "movie" | "series", options: PrepareOptions = {}) {
@@ -60,17 +62,23 @@ async function prepare(page: Page, type: "movie" | "series", options: PrepareOpt
     if (series === String(seriesId) && options.holdSeries) await options.holdSeries;
     // An unrelated film sorts first in the library itself, so a stale listing would offer it.
     const ungrouped = [file(`${prefix}${unrelated}`, "Aardvark"), file(`${prefix}${firstPart}`, "Part One"), file(`${prefix}${secondPart}`, "Part Two")];
-    const items = series === String(seriesId)
+    const filler = Array.from({ length: options.fillerBefore ?? 0 }, (_, index) =>
+      file(`${prefix}Filler ${String(index).padStart(3, "0")}.mkv`, `Filler ${String(index).padStart(3, "0")}`));
+    const all = series === String(seriesId)
       ? [file(`${prefix}${firstPart}`, "Part One"), file(`${prefix}${secondPart}`, "Part Two")]
       : grouped
-        ? [{
+        // The unrelated film comes first, so a stale listing would hand it to Whole series.
+        ? [...filler, file(`${prefix}${unrelated}`, "Aardvark"), {
           kind: "series", seriesId, path: `${prefix}series:${seriesId}`, name: "Test Saga", filmCount: 2,
           size: 2_000_000_000, modified: "2026-09-01", parts: [`${prefix}${firstPart}`, `${prefix}${secondPart}`],
           posters: ["/poster-one.jpg", "/poster-two.jpg"],
-        }, file(`${prefix}${unrelated}`, "Aardvark")]
-        : ungrouped;
+        }]
+        : [...filler, ...ungrouped];
+    const skip = Number(url.searchParams.get("skip") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? 60);
+    const items = all.slice(skip, skip + limit);
     await route.fulfill({ json: {
-      path: options.twoLibraries ? libraryId : "", items, total: items.length, pending: false,
+      path: options.twoLibraries ? libraryId : "", items, total: all.length, pending: false,
       ...(series ? { series: Number(series) } : {}),
     } });
   });
@@ -190,5 +198,22 @@ test("closing a group returns focus to its tile on a server with several librari
   await expect(page.locator(".browse-item", { hasText: "Part Two" })).toBeVisible();
 
   await page.locator(".crumbs").getByRole("button", { name: "Films", exact: true }).click();
+  await expect(tile).toBeFocused();
+});
+
+test("closing a group from a later page loads pages until its tile can take focus again", async ({ page }) => {
+  await prepare(page, "movie", { fillerBefore: 70 });
+  await page.getByRole("button", { name: "Group film series", exact: true }).click();
+  const tile = page.locator(`[data-path="series:${seriesId}"] .library-open`);
+  await expect(page.locator(".browse-item", { hasText: "Filler 000" })).toBeVisible();
+  await expect(tile).toHaveCount(0);
+  await page.getByRole("button", { name: /Load more/ }).click();
+
+  await tile.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".browse-item", { hasText: "Part Two" })).toBeVisible();
+
+  // The listing comes back from its first page, where the tile is not.
+  await page.locator(".crumbs").getByRole("button", { name: "Library", exact: true }).click();
   await expect(tile).toBeFocused();
 });
