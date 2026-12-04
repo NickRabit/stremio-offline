@@ -140,6 +140,8 @@
   <string name="err_download_library_not_allowed">Ce compte ne peut pas être téléchargé vers la bibliothèque.</string>
   <string name="home_continue">Reprendre</string>
   <string name="home_favorites">Favoris</string>
+  <string name="home_because">Parce que vous avez regardé %1$s</string>
+  <string name="home_because_row">Parce que vous avez regardé</string>
   <string name="home_tonight">Ce soir</string>
   <string name="home_new_episodes">Nouveaux épisodes</string>
   <string name="home_ready_to_play">Prêt à lire</string>

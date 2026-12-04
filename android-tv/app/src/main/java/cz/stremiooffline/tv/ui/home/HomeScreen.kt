@@ -233,9 +233,15 @@ private fun HomeBody(
   onRetry: (String) -> Unit,
   onHeroMeta: (String, String) -> Unit,
 ) {
-  val slots = state.rows.filter { drawnContent(it.content) }
+  val slots = state.rows.filter(::drawnContent)
   val allEmpty = state.rows.isNotEmpty() &&
-    state.rows.all { slot -> (slot.content as? RowContent.Cards)?.let { it.items.isEmpty() && !it.partial } == true }
+    state.rows.all { slot ->
+      if (slot.id == "because") {
+        !drawnContent(slot)
+      } else {
+        (slot.content as? RowContent.Cards)?.let { it.items.isEmpty() && !it.partial } == true
+      }
+    }
 
   if (allEmpty) {
     HomeEmptyPanel()
@@ -542,6 +548,14 @@ private fun HeroMetaPlaceholder() {
 
 @Composable
 private fun rowTitle(slot: HomeRowSlot): String {
+  if (slot.id == "because") {
+    val source = (slot.content as? RowContent.Cards)?.rowTitle?.takeIf { it.isNotBlank() }
+    return if (source == null) {
+      stringResource(R.string.home_because_row)
+    } else {
+      stringResource(R.string.home_because, source)
+    }
+  }
   val builtin = builtinRowTitle(slot.id)
   if (builtin != null) return stringResource(builtin)
   val title = slot.title.orEmpty()

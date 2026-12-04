@@ -140,6 +140,8 @@
   <string name="err_download_library_not_allowed">Эта учетная запись не может загружать файлы в библиотеку.</string>
   <string name="home_continue">Продолжить просмотр</string>
   <string name="home_favorites">Избранное</string>
+  <string name="home_because">Потому что вы смотрели «%1$s»</string>
+  <string name="home_because_row">Потому что вы смотрели</string>
   <string name="home_tonight">На сегодня</string>
   <string name="home_new_episodes">Новые эпизоды</string>
   <string name="home_ready_to_play">Готово к воспроизведению</string>

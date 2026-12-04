@@ -140,6 +140,8 @@
   <string name="err_download_library_not_allowed">Z tego konta nie można pobrać plików do biblioteki.</string>
   <string name="home_continue">Kontynuuj oglądanie</string>
   <string name="home_favorites">Ulubione</string>
+  <string name="home_because">Ponieważ obejrzano %1$s</string>
+  <string name="home_because_row">Ponieważ obejrzano</string>
   <string name="home_tonight">Na dziś wieczór</string>
   <string name="home_new_episodes">Nowe odcinki</string>
   <string name="home_ready_to_play">Gotowe do odtworzenia</string>

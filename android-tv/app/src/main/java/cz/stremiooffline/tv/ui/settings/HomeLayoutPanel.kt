@@ -68,6 +68,7 @@ private const val ConfirmRow = "confirm"
 private val BUILTIN_LABELS: Map<String, Int> = mapOf(
   "home.continue" to R.string.home_continue,
   "home.favorites" to R.string.home_favorites,
+  "home.becauseRow" to R.string.home_because_row,
   "home.tonight" to R.string.home_tonight,
   "home.newEpisodes" to R.string.home_new_episodes,
   "home.readyToPlay" to R.string.home_ready_to_play,

@@ -140,6 +140,8 @@
   <string name="err_download_library_not_allowed">Questo account potrebbe non essere scaricato nella libreria.</string>
   <string name="home_continue">Continua a guardare</string>
   <string name="home_favorites">Preferiti</string>
+  <string name="home_because">Perché hai guardato %1$s</string>
+  <string name="home_because_row">Perché hai guardato</string>
   <string name="home_tonight">Stasera</string>
   <string name="home_new_episodes">Nuovi episodi</string>
   <string name="home_ready_to_play">Pronto per la riproduzione</string>
