@@ -52,6 +52,7 @@ interface Harness {
   facts: TitleFactsStore;
   tmdb: Map<string, number>;
   tmdbKey: boolean;
+  missing: Set<string>;
   close(): Promise<void>;
 }
 
@@ -113,6 +114,7 @@ async function mount(t: TestContext, options: { libraries?: LibraryRecord[]; now
     completedJobs: () => [],
     newEpisodes: () => [],
     describeLibraryPath: async (key: string) => {
+      if (harness.missing.has(key)) return undefined;
       const relative = key.slice(key.indexOf("/") + 1);
       return { kind: "file", path: relative, label: records[key]?.name ?? relative, season: null, episode: null, size: 0, modified: "" };
     },
@@ -147,6 +149,7 @@ async function mount(t: TestContext, options: { libraries?: LibraryRecord[]; now
     facts,
     tmdb,
     tmdbKey: true,
+    missing: new Set<string>(),
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -221,6 +224,36 @@ test("genre and movie length conditions use cached facts and omit facts-less tit
   selected.genres = [];
   selected.maxMinutes = 100;
   assert.deepEqual(labels(await row(harness, selected)), ["Comedy"]);
+});
+
+test("genre and length conditions read facts of a title identified directly by its TMDB id", async (t) => {
+  const harness = await mount(t);
+  harness.records[recordKey(LIBRARY, "Direct")] = { type: "movie", id: "tmdb:11", name: "Direct" };
+  harness.records[recordKey(LIBRARY, "Other")] = { type: "movie", id: "tmdb:12", name: "Other" };
+  await harness.facts.record("movie", 11, { genres: ["comedy"], runtime: 90 }, 1);
+  await harness.facts.record("movie", 12, { genres: ["action"], runtime: 130 }, 1);
+  const selected = filter({ genres: ["comedy"] });
+  setFilter(harness, selected);
+
+  assert.deepEqual(labels(await row(harness, selected)), ["Direct"]);
+  selected.genres = [];
+  selected.maxMinutes = 100;
+  assert.deepEqual(labels(await row(harness, selected)), ["Direct"]);
+});
+
+test("a missing first copy of a title falls back to the next copy that exists", async (t) => {
+  const harness = await mount(t);
+  harness.records[recordKey(LIBRARY, "A Missing")] = { type: "movie", id: "tt1", name: "A Missing" };
+  harness.records[recordKey(LIBRARY, "B Present")] = { type: "movie", id: "tt1", name: "B Present" };
+  harness.missing.add(recordKey(LIBRARY, "A Missing"));
+  const selected = filter();
+  setFilter(harness, selected);
+
+  assert.deepEqual(labels(await row(harness, selected)), ["B Present"]);
+  selected.sort = "random";
+  assert.deepEqual(labels(await row(harness, selected)), ["B Present"]);
+  selected.sort = "year";
+  assert.deepEqual(labels(await row(harness, selected)), ["B Present"]);
 });
 
 test("watched filters include local, Jellyfin and progress state", async (t) => {

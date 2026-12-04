@@ -244,13 +244,17 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
 
   const titleCards = async (
     req: express.Request,
-    ordered: string[],
+    // An entry may list several copies of one title: the first that exists makes the card.
+    ordered: ReadonlyArray<string | readonly string[]>,
     records: ReturnType<LibraryMetaStore["qualifiedMeta"]>,
     limit: number,
   ): Promise<HomeCard[]> => {
-    const described = await Promise.all(ordered.map(async (key) => {
-      const item = await describeLibraryPath(key);
-      return item && item.kind !== "series" ? { key, item } : undefined;
+    const described = await Promise.all(ordered.map(async (entry) => {
+      for (const key of typeof entry === "string" ? [entry] : entry) {
+        const item = await describeLibraryPath(key);
+        if (item && item.kind !== "series") return { key, item };
+      }
+      return undefined;
     }));
     const present = described
       .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
@@ -965,7 +969,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     const started = (key: string, id: string): boolean => progress.some(([progressKey, value]) =>
       value.series?.id === id || progressKey === `movie:${id}` || Boolean(value.path && isPathWithin(value.path, key)));
 
-    type RecordWithIdentity = { key: string; record: LibraryMetaRecord & { type: "movie" | "series" } };
+    // `key` is the first copy in path order and names the title for sorting; `keys` keeps every
+    // copy, so one that is missing on disk does not hide the next.
+    type RecordWithIdentity = { key: string; keys: string[]; record: LibraryMetaRecord & { type: "movie" | "series" } };
     const byIdentity = new Map<string, RecordWithIdentity>();
     for (const [key, record] of Object.entries(records).sort(([left], [right]) => left.localeCompare(right))) {
       if (record.type !== "movie" && record.type !== "series") continue;
@@ -979,13 +985,15 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       if (!showsOnHome(key, libraries)) continue;
       if (filter.libraries.length && !filter.libraries.includes(library.id)) continue;
       const identity = `${record.type}:${record.id}`;
-      if (!byIdentity.has(identity)) byIdentity.set(identity, { key, record: { ...record, type: record.type } });
+      const known = byIdentity.get(identity);
+      if (known) known.keys.push(key);
+      else byIdentity.set(identity, { key, keys: [key], record: { ...record, type: record.type } });
     }
 
     const needsFacts = filter.genres.length > 0 || (filter.type === "movie" && filter.maxMinutes !== undefined);
     const chosenGenres = new Set(filter.genres);
     const candidates: Array<RecordWithIdentity & { year?: number }> = [];
-    for (const { key, record } of byIdentity.values()) {
+    for (const { key, keys, record } of byIdentity.values()) {
       const year = record.year !== undefined && record.year !== "" && Number.isFinite(Number(record.year))
         ? Number(record.year)
         : undefined;
@@ -994,7 +1002,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       if (year !== undefined && filter.yearTo !== undefined && year > filter.yearTo) continue;
 
       if (needsFacts) {
-        const tmdbId = tmdbOf?.(record.type, record.id);
+        // A title matched straight to TMDB carries its id, as the background pass reads it.
+        const direct = /^tmdb:([1-9]\d*)$/.exec(record.id);
+        const tmdbId = direct ? Number(direct[1]) : /^tt\d+$/.test(record.id) ? tmdbOf?.(record.type, record.id) : undefined;
         const titleFacts = tmdbId && Number.isInteger(tmdbId) && tmdbId > 0 ? facts?.get(record.type, tmdbId) : undefined;
         if (!titleFacts) continue;
         if (filter.genres.length && !titleFacts.genres.some((genre) => chosenGenres.has(genre))) continue;
@@ -1003,11 +1013,11 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       }
 
       const seen = filter.type === "movie"
-        ? seenFilms.has(record.id) || started(key, record.id)
-        : started(key, record.id) || Boolean(markers[record.id]);
+        ? seenFilms.has(record.id) || keys.some((copy) => started(copy, record.id))
+        : keys.some((copy) => started(copy, record.id)) || Boolean(markers[record.id]);
       if (filter.watched === "unseen" && seen) continue;
       if (filter.watched === "seen" && !seen) continue;
-      candidates.push({ key, record, ...(year !== undefined ? { year } : {}) });
+      candidates.push({ key, keys, record, ...(year !== undefined ? { year } : {}) });
     }
 
     let ordered: string[];
@@ -1037,7 +1047,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       ordered = hashTop(seed, candidates.map((entry) => entry.key), HOME_ROW_LIMIT + TONIGHT_SPARES);
     }
 
-    const cards = await titleCards(req, ordered.slice(0, HOME_ROW_LIMIT + TONIGHT_SPARES), records, HOME_ROW_LIMIT);
+    const copies = new Map(candidates.map((entry) => [entry.key, entry.keys]));
+    const cards = await titleCards(
+      req,
+      ordered.slice(0, HOME_ROW_LIMIT + TONIGHT_SPARES).map((key) => copies.get(key) ?? key),
+      records,
+      HOME_ROW_LIMIT,
+    );
     return { status: "ok", items: cards, hasMore: candidates.length > HOME_ROW_LIMIT };
   };
 
