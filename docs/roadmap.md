@@ -490,6 +490,8 @@ Still open on the television:
 
 ### Samsung TV addon
 
+[Implementation specification and per-user access contract](samsung-addon-spec.md).
+
 Proposed for households using Stremio or Nuvio on Samsung Tizen. Install one
 private addon in the TV client's account and select Stremio Offline on a film
 or episode. The NAS resolves the sources enabled for that user and serves the
