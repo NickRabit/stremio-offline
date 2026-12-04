@@ -40,6 +40,7 @@ import cz.stremiooffline.tv.data.HomeResponseDto
 import cz.stremiooffline.tv.data.HomeRowDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.TitleRefDto
 import cz.stremiooffline.tv.data.episodeCodeText
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.LocalSessionImageLoader
@@ -122,6 +123,35 @@ class HomeScreenTest {
 
     compose.onNodeWithTag(homeCardTag("a")).assertIsFocused()
     compose.onNodeWithTag(TagBackdropTitle).assertTextEquals("First")
+  }
+
+  @Test
+  fun `a filtered row shows its name, is asked with the built-in rows and opens a title`() {
+    val api = FakeTvApi()
+    val opened = mutableListOf<HomeAction>()
+    serve(
+      api,
+      listOf(HomeOrderEntry("resume"), HomeOrderEntry("filter:abc12345", "Unwatched comedies")),
+      mapOf(
+        "resume" to row(resumeFile("a", "First")),
+        "filter:abc12345" to row(
+          HomeCard.Tonight(
+            key = "lib:Films/Heat", path = "browse/Films/Heat", itemKind = "folder", label = "Heat", year = "1995",
+            title = TitleRefDto(type = "movie", id = "tt0113277"),
+          ),
+        ),
+      ),
+    )
+    mount(api, onAction = { opened += it })
+    compose.waitForIdle()
+
+    compose.onNodeWithText("Unwatched comedies").assertExists()
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("lib:Films/Heat")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("lib:Films/Heat")).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    assertEquals("tt0113277", (opened.single() as HomeAction.OpenCatalog).args.meta.id)
   }
 
   @Test
