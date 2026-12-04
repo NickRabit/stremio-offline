@@ -53,12 +53,20 @@ export function homeFilterGenreOptions(
     .sort((left, right) => left.label.localeCompare(right.label, localeTag()));
 }
 
-export function homeFilterWithType(draft: HomeFilterDraft, type: HomeFilterRow["type"]): HomeFilterDraft {
+/** Switching the type also unticks the libraries the new type is not offered in: the dialog
+ *  no longer lists them, so a hidden tick would narrow the row to a library with no titles. */
+export function homeFilterWithType(
+  draft: HomeFilterDraft,
+  type: HomeFilterRow["type"],
+  libraries: HomeLayoutResponse["filterOptions"]["libraries"],
+): HomeFilterDraft {
   if (draft.type === type) return draft;
   const offered = new Set<string>(HOME_FILTER_GENRES[type]);
+  const shown = new Set(homeFilterLibraries(libraries, type).map((library) => library.id));
   return {
     ...draft,
     type,
+    libraries: draft.libraries.filter((id) => shown.has(id)),
     genres: draft.genres.filter((genre) => offered.has(genre)),
     ...(type === "series" ? { maxMinutes: "" } : {}),
   };

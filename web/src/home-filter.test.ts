@@ -46,11 +46,22 @@ describe("home filters", () => {
       genres: ["action", "animation", "western"],
       maxMinutes: "90",
     };
-    const series = homeFilterWithType(draft, "series");
+    const series = homeFilterWithType(draft, "series", []);
     expect(series.type).toBe("series");
     expect(series.genres).toEqual(["animation", "western"]);
     expect(series.maxMinutes).toBe("");
-    expect(homeFilterWithType(series, "series")).toBe(series);
+    expect(homeFilterWithType(series, "series", [])).toBe(series);
+  });
+
+  it("unticks libraries the other type does not offer, so a series filter never keeps a films library", () => {
+    const libraries = [
+      { id: "films", name: "Films", type: "movie" },
+      { id: "shows", name: "Shows", type: "series" },
+      { id: "mixed", name: "Mixed", type: "mixed" },
+    ];
+    const draft = { ...homeFilterDraft(), type: "movie" as const, libraries: ["films", "mixed"] };
+    expect(homeFilterWithType(draft, "series", libraries).libraries).toEqual(["mixed"]);
+    expect(homeFilterWithType({ ...draft, libraries: ["films"] }, "series", libraries).libraries).toEqual([]);
   });
 
   it("rejects a blank name, out-of-range numbers and a reversed year range", () => {
