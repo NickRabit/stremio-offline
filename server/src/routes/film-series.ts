@@ -5,7 +5,7 @@ import type { FilmSeriesMembers } from "../film-series-members.js";
 import { normalizeLanguage } from "../language.js";
 import type { Viewer } from "../libraries.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
-import type { PublicRemoteLibrary } from "../media-server-types.js";
+import { isMediaServerError, type MediaServerErrorCode, type PublicRemoteLibrary } from "../media-server-types.js";
 import type { Store, UserPrefs } from "../store.js";
 import { tmdbIdOf } from "../tmdb.js";
 import type { UserData, UserRecord } from "../users.js";
@@ -34,6 +34,22 @@ const REMOTE_CACHE_LIMIT = 500;
 const REMOTE_CONCURRENCY = 2;
 /** A media server that just failed is not asked again for this long, by any opening. */
 const REMOTE_FAILURE_TTL_MS = 60_000;
+/** Failures of the server itself (connection, sign-in, overload). Only these pause the library
+ *  for a minute; anything else -- an item deleted between the search and its detail, one odd
+ *  row -- belongs to that one part, and the next part is still asked. */
+const SERVICE_FAILURES: ReadonlySet<MediaServerErrorCode> = new Set<MediaServerErrorCode>([
+  "timeout",
+  "busy",
+  "closed",
+  "authentication-required",
+  "forbidden",
+  "rate-limited",
+  "unavailable",
+  "unsafe-address",
+  "secret-key-unavailable",
+  "secret-unavailable",
+]);
+const isServiceFailure = (error: unknown) => !isMediaServerError(error) || SERVICE_FAILURES.has(error.code);
 
 interface RemoteCacheEntry {
   at: number;
@@ -161,16 +177,28 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
             }
             available = true;
           } else {
-            try {
-              for (const target of targets) {
+            let failed = false;
+            let serviceDown = false;
+            for (const target of targets) {
+              try {
                 available = await isAvailable(job.library.id, target);
+              } catch (error) {
                 if (disconnect.signal.aborted) return;
-                if (available) break;
+                failed = true;
+                if (isServiceFailure(error)) {
+                  serviceDown = true;
+                  break;
+                }
+                continue;
               }
-            } catch (error) {
               if (disconnect.signal.aborted) return;
+              if (available) break;
+            }
+            if (serviceDown) {
               remoteDown.set(downKey(job.library.id), now);
               if (remoteDown.size > REMOTE_CACHE_LIMIT) remoteDown.delete(remoteDown.keys().next().value!);
+            }
+            if (!available && failed) {
               unknown.add(job.part.tmdbId);
               continue;
             }
