@@ -80,8 +80,10 @@ nothing about a series is stored as something a person could delete.
    opened.
 7. **Every adult account can make lists** and share each with chosen adult
    accounts. A recipient decides whether to pin a shared list to its Home.
-8. **The owner edits, recipients read.** On Android TV an adult adds titles to
-   its own lists; lists are created and renamed on the web.
+8. **The owner edits, recipients read.** Every reader, adult or child, sees
+   only the items it may see. On Android TV an adult opens its own and shared
+   lists, pins them and adds titles to its own; lists are created and renamed
+   on the web.
 9. **Favourites do not change.** The star stays its own action; a title can be
    a favourite and in several lists at once.
 10. **A child's fourth Home row is chosen by an administrator**, one optional
@@ -112,7 +114,7 @@ interface FilmSeriesResponse {
     poster?: string;      // proxied
     backdrop?: string;    // proxied
     parts: FilmSeriesPart[];   // by release date, undated last
-    partial?: true;       // some availability could not be checked
+    partial?: true;       // at least one part's availability could not be checked
   };
 }
 interface FilmSeriesPart {
@@ -124,6 +126,7 @@ interface FilmSeriesPart {
   poster?: string;
   released: boolean;
   current: boolean;       // the film whose detail asked
+  availabilityUnknown?: true;   // a granted remote library did not answer for this part
   playable: Array<
     | { kind: "local"; path: string }
     | { kind: "remote"; provider: "jellyfin" | "emby"; libraryId: string; itemId: string }
@@ -155,8 +158,10 @@ interface FilmSeriesPart {
   provider request for all the parts' TMDB ids where the provider accepts a
   list of ids, otherwise one bounded lookup per part through the existing
   media-server matching. Results are kept in memory for ten minutes per
-  library and TMDB id. A provider that fails sets `partial` and is left out;
-  it never fails the whole answer. Which of the two the providers support is
+  library and TMDB id. A provider that fails marks every part it could not
+  answer for with `availabilityUnknown` and sets `partial`; it never fails the
+  whole answer. An empty `playable` on such a part does not mean the film is
+  missing: the interface says "availability could not be checked" for it. Which of the two the providers support is
   the first thing to check when implementing.
 - *Watched:* from the viewer's own progress and the remote-media state, the
   same facts that mark a title watched in the library.
@@ -164,8 +169,13 @@ interface FilmSeriesPart {
 **Interface.** Web and desktop: a **Film series** section in the title detail,
 below the episodes and above Similar titles, as a row of posters with a marker
 for each state, the current film outlined. Selecting a part opens its detail.
-A part that is neither playable nor watched, is released and has an IMDb id
-shows **To library** when the account may download to the library. Android TV:
+A part shows **To library** when all of these hold: it is released, it has an
+IMDb id for the source choice, `playable` is empty and its availability is
+known (no `availabilityUnknown`), and the account may download to the library.
+Watched does not count: a film seen long ago that this account cannot play
+any more is exactly one someone may want to save again. The watched marker
+stays a separate fact on the card. A part whose availability is unknown shows
+"availability could not be checked" and no To library. Android TV:
 the same row in the catalogue detail, in a composable of its own: the
 catalogue detail composable is already close to ART's register limit, which
 fails with a `VerifyError` that only a device shows.
@@ -188,19 +198,22 @@ or a `/collection/{id}` request when a grouped tile needs them.
 **Backfill.** A background task walks the library films that have a TMDB id
 and no row, or a row older than 90 days, and asks `/movie/{id}` without
 appended data, one request at a time with a pause between them, stopping on a
-TMDB rate-limit answer until the time it names. A row whose answer did not
-change keeps its `checked_at` in memory only and is not rewritten. A film the
-detail opened updates its row at no extra cost. Jellyfin and Emby films are
+TMDB rate-limit answer until the time it names. Every successful check
+writes its `checked_at`, changed answer or not, so a restart does not make the
+films just checked look stale again; that is one row write per film every 90
+days. A failed request writes nothing. A film the detail opened updates its
+row at no extra cost. Jellyfin and Emby films are
 included when their provider ids carry a TMDB id.
 
 **Grouping.** A view option, **Group film series**, in the library view menu of
 film and mixed libraries, stored in the account's views. When on:
 
-- the server folds the items of the current page's query that belong to one
-  series into one tile when at least two distinct films (by TMDB id) remain
-  after the view's filters; copies of one film count once;
-- the tile shows the series name and a mosaic of the parts present, takes the
-  place of its newest part under a date sort and its name under a name sort;
+- the server works in this order over the whole library view, never inside one
+  page: grants and the view's filters, then folding the films of one series
+  into one tile when at least two distinct films (by TMDB id) remain, copies of
+  one film counting once, then sorting the resulting tiles, then paging;
+- the tile shows the series name and a mosaic of the parts present, and sorts
+  by its newest part under a date sort and by its name under a name sort;
 - opening it shows the parts present in this view, and a link to the full
   series in the detail of the first one.
 
@@ -249,15 +262,24 @@ Letterboxd simple.
 
 ### Who sees what
 
-- Only the owner reads and changes its lists' content, name, sort and shares.
+- Only the owner changes a list's content, name, sort and shares.
 - A list shared with an account is readable by it while that account is an
   enabled adult. Sharing with a child or a disabled account is refused; an
   account that later becomes a child stops seeing lists shared with it, and
   the share rows stay for when the switch is cleared.
 - Anything else answers exactly as a list that does not exist, as every
   per-account route does ([users.md](users.md#what-an-administrator-grants)).
-- Where a title can be played is computed per viewer, as for film series:
-  a list never tells a recipient what is in a library it has not been granted.
+- **Visibility first, for every reader.** The server first picks the items
+  this viewer may see, then builds everything else from that set alone: the
+  list detail, the item count, the four preview posters, the Home row and its
+  count. An item the viewer may see is one with a catalogue identity it can
+  open, or one available in a library granted to it; an item the owner added
+  only from a library the viewer has not been granted is left out entirely,
+  not shown as unavailable. The child's Home row below applies the same rule
+  with the narrower child grants.
+- Where a visible title can be played is computed per viewer, as for film
+  series: a list never tells a recipient what is in a library it has not been
+  granted.
 - Deleting an account deletes its lists and its shares, and clears any child
   Home row that pointed at one of its lists.
 
@@ -303,9 +325,12 @@ All in `USER_ALLOWED`; none in the child lists.
   to list…** in every title detail beside the star, opening a dialog of the
   account's own lists with checkboxes and **New list**. Dialogs follow
   [ui-conventions.md](ui-conventions.md).
-- **Android TV:** pinned lists as Home rows; **Add to list** in the title
-  detail, choosing among the account's own lists. No creating, renaming or
-  sharing on the television.
+- **Android TV:** a **Lists** screen in the rail that opens the account's own
+  lists and those shared with it, each list as a grid of its visible items,
+  with **Pin to Home** and **Unpin**; pinned lists as Home rows; **Add to
+  list** in the title detail, choosing among the account's own lists. So
+  pinning stays optional for someone who only uses the television. No
+  creating, renaming or sharing on the television.
 
 ## Step 3: Because you watched
 
@@ -349,20 +374,28 @@ guard before the fix, not only unit tests.
 
 - **Step 1a:** series parts in release order with unreleased last; local,
   remote and watched states for one viewer and their absence for a viewer
-  without the grant; `partial` when one provider fails; no section without a
-  TMDB key; a child gets 403 on the route and no section; **To library** only
-  with the download permission. Web Playwright test of the section; Android TV
+  without the grant; a failing provider gives `availabilityUnknown` on its
+  parts, "availability could not be checked" in the interface and no To
+  library; no section without a TMDB key; a child gets 403 on the route and no
+  section; **To library** only with the download permission, and shown for a
+  watched part that is not playable. Web Playwright test of the section; Android TV
   test of the row with D-pad focus and opening a part.
-- **Step 1b:** the backfill writes nothing for an unchanged answer, stops on a
-  rate limit, and resumes; grouping needs two distinct films after filters;
-  two copies of one film give no group; option off by default.
+- **Step 1b:** the backfill records `checked_at` for an unchanged answer and,
+  after a restart, does not ask again about a film checked within 90 days;
+  writes nothing for a failed request; stops on a rate limit and resumes;
+  grouping needs two distinct films after filters; two copies of one film give
+  no group; two parts that would fall on either side of a page boundary still
+  make one tile; option off by default.
 - **Step 2:** every route through the real middleware for owner, recipient,
   stranger, child and disabled account; a stranger gets the same answer as for
-  a missing list; availability does not leak an ungranted library; limits;
+  a missing list; an item the owner has only in a library the recipient is not
+  granted is absent from the recipient's list detail, count, preview posters
+  and Home row; limits;
   pin and unpin change the Home offer; deleting an account; the child row
   filtered to granted libraries, disappearing when the last visible title
   goes. Web tests for the Lists page and the add dialog; Android TV tests for
-  a pinned row and adding to a list with the remote.
+  the Lists screen, pinning and unpinning, a pinned row and adding to a list
+  with the remote.
 - **Step 3:** the source rotation, exclusions, local first, the row requested
   alone, and Home answering without it when TMDB fails.
 
