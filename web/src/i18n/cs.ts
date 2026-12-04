@@ -663,10 +663,10 @@ export const cs: Catalog = {
   "gallery.show": "Zobrazit: {label}",
 
   // Můj seznam.
-  "watchlist.add": "Přidat do seznamu",
-  "watchlist.remove": "Odebrat ze seznamu",
-  "watchlist.added": "Přidáno do seznamu.",
-  "watchlist.removed": "Odebráno ze seznamu.",
+  "watchlist.add": "Přidat do mého seznamu",
+  "watchlist.remove": "Odebrat z mého seznamu",
+  "watchlist.added": "Přidáno do mého seznamu.",
+  "watchlist.removed": "Odebráno z mého seznamu.",
 
   // Sledované seriály.
   "follow.follow": "Sledovat",
