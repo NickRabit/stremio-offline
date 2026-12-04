@@ -29,7 +29,7 @@ The app mirrors the web navigation, so a person who knows one knows the other.
 
 | Section | v1 contents | Server source |
 | --- | --- | --- |
-| **Home** | The rows the web Home shows, in the web's order: Continue watching, Favourites, Tonight, the addon catalog carousels, New episodes, Ready to play, Recently added, then the Downloads summary. | `GET /api/home` and its typed `HomeCard` kinds (`server/src/home.ts`); the summary from `GET /api/downloads` |
+| **Home** | The rows the web Home shows, in the web's order: Continue watching, Favourites, Tonight, Because you watched (asked on its own after the rest, drawn only with cards), the addon catalog carousels, New episodes, Ready to play, Recently added, then the Downloads summary. | `GET /api/home` and its typed `HomeCard` kinds (`server/src/home.ts`); the summary from `GET /api/downloads` |
 | **Catalog** | Addon catalogs with the type and genre choice the web has, paged with `skip`; search across searchable catalogs; title detail. | `/api/catalogs`, `/api/catalog`, `/api/search`, `/api/searchable`, `/api/meta/:type/:id` |
 | **Library** | Granted libraries, their folders and titles, title detail with seasons and episodes, favourites. | `/api/libraries`, `/api/library/browse`, `/api/library/resume`, `/api/library/favorites`, `/api/library/favorite` |
 | **Lists** | The account's own and shared lists, one list's titles, pin to Home; **Add to list** in the catalogue title detail. Adults only; lists are made on the web. | `/api/lists`, `/api/lists/:id`, `/api/lists/:id/pin`, `/api/lists/containing`, `/api/lists/:id/items` |

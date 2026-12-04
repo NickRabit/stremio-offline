@@ -636,7 +636,7 @@ test("Home loads each selected addon catalog feed into its own seeded carousel",
   assert.equal(harness.catalogCalls.filter((call) => call.catalogId === "featured").every((call) => call.extras.genre === "Drama"), true);
 });
 
-test("GET /api/home states the display order, addon carousels between tonight and episodes", async (t) => {
+test("GET /api/home states the display order, addon carousels between because and episodes", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   harness.addons.push({ key: "cinemeta", manifestUrl: "https://cinemeta/manifest.json", role: "catalog", enabled: true,
@@ -650,7 +650,7 @@ test("GET /api/home states the display order, addon carousels between tonight an
 
   const admin = await (await api(harness.base, "/api/home", ADMIN)).json() as { order: Array<{ id: string; title?: string }> };
   assert.deepEqual(admin.order, [
-    { id: "resume" }, { id: "favorites" }, { id: "tonight" },
+    { id: "resume" }, { id: "favorites" }, { id: "tonight" }, { id: "because" },
     { id: movie, title: "Cinemeta · top" },
     { id: series, title: "Cinemeta · Top series" },
     { id: "episodes" }, { id: "completed" }, { id: "recent" }, { id: "confirm" },
@@ -658,10 +658,10 @@ test("GET /api/home states the display order, addon carousels between tonight an
 
   const alice = await (await api(harness.base, "/api/home", ALICE)).json() as { order: Array<{ id: string }> };
   assert.deepEqual(alice.order.map((entry) => entry.id),
-    ["resume", "favorites", "tonight", movie, series, "episodes", "completed", "recent"]);
+    ["resume", "favorites", "tonight", "because", movie, series, "episodes", "completed", "recent"]);
 
   const bob = await (await api(harness.base, "/api/home", BOB)).json() as { order: Array<{ id: string }> };
-  assert.deepEqual(bob.order.map((entry) => entry.id), ["resume", "favorites", "tonight", "episodes", "completed", "recent"],
+  assert.deepEqual(bob.order.map((entry) => entry.id), ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent"],
     "an addon the account may not use contributes no entry");
 });
 
@@ -670,7 +670,7 @@ test("?rows= still carries the whole order", async (t) => {
   t.after(harness.close);
   const body = await (await api(harness.base, "/api/home?rows=resume", ALICE)).json() as { order: Array<{ id: string }>; rows: Record<string, unknown> };
   assert.deepEqual(Object.keys(body.rows), ["resume"]);
-  assert.deepEqual(body.order.map((entry) => entry.id), ["resume", "favorites", "tonight", "episodes", "completed", "recent"]);
+  assert.deepEqual(body.order.map((entry) => entry.id), ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent"]);
 });
 
 test("a catalogue that misses the deadline comes back partial and the next request draws it from memory", async (t) => {
@@ -2021,7 +2021,7 @@ test("a Home with no layout keeps today's order and builds the default rows", as
 
   const body = await (await api(harness.base, "/api/home", ALICE)).json() as { order: Array<{ id: string }>; rows: Record<string, unknown> };
   assert.deepEqual(body.order.map((entry) => entry.id),
-    ["resume", "favorites", "tonight", movie, series, "episodes", "completed", "recent"]);
+    ["resume", "favorites", "tonight", "because", movie, series, "episodes", "completed", "recent"]);
   assert.deepEqual(Object.keys(body.rows).sort(),
     ["completed", "episodes", "favorites", movie, "recent", "resume", series, "tonight"].sort());
 });
@@ -2032,7 +2032,7 @@ test("Home draws the account's saved row order", async (t) => {
   harness.addons.push(cinemeta());
   const movie = homeCatalogRowId("cinemeta", "movie", "top");
   const series = homeCatalogRowId("cinemeta", "series", "top");
-  const defaultOrder = ["resume", "favorites", "tonight", movie, series, "episodes", "completed", "recent"];
+  const defaultOrder = ["resume", "favorites", "tonight", "because", movie, series, "episodes", "completed", "recent"];
   harness.data(ALICE).prefs.homeLayout = { order: [...defaultOrder].reverse(), hidden: [], feeds: [] };
 
   const body = await (await api(harness.base, "/api/home", ALICE)).json() as { order: Array<{ id: string }> };
@@ -2047,8 +2047,8 @@ test("a built-in row the account never placed keeps its default place", async (t
 
   const body = await (await api(harness.base, "/api/home", ALICE)).json() as { order: Array<{ id: string }> };
   assert.deepEqual(body.order.map((entry) => entry.id),
-    ["tonight", "resume", "favorites", "episodes", "completed", "recent"],
-    "recent slots in after the rows it normally follows");
+    ["tonight", "because", "resume", "favorites", "episodes", "completed", "recent"],
+    "the rows the layout never named slot in beside their default neighbours");
 });
 
 test("a hidden row is neither built nor asked of its addon", async (t) => {
@@ -2123,7 +2123,7 @@ test("one account's layout leaves the other's Home alone", async (t) => {
   assert.deepEqual(alice.order.map((entry) => entry.id)[0], "recent");
   assert.equal(alice.order.some((entry) => entry.id === "favorites"), false);
   assert.deepEqual(bob.order.map((entry) => entry.id),
-    ["resume", "favorites", "tonight", "episodes", "completed", "recent"]);
+    ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent"]);
   assert.deepEqual(layoutOf(harness, BOB), { order: [], hidden: [], feeds: [] });
 });
 

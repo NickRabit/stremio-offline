@@ -1,6 +1,8 @@
 import type express from "express";
 import { remoteArtworkPath } from "../media-server-types.js";
 import type { ArtShape } from "../artwork.js";
+import { BecauseCache, becauseCards, becauseSources } from "../because.js";
+import { watchedFilmIds } from "../watched-films.js";
 import { messageKeyOf } from "../errors.js";
 import type { FavoriteCatalogItem, FavoriteLibraryItem } from "../favorites.js";
 import type { Follow, NewEpisode } from "../follows.js";
@@ -8,7 +10,7 @@ import { images } from "../images.js";
 import { allowedAddons } from "../addons.js";
 import { HomeCatalogCache, homeCatalogOfferings, homeCatalogTargets, type HomeCatalogTarget } from "../home-catalogs.js";
 import {
-  HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
+  HOME_BECAUSE_DEADLINE_MS, HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
   arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeListRowId, homeRowOrder, mergeResume, parseHomeLayout,
   parseResumeFilter, resumePage, tmdbIdOfIdentity,
   type HomeCard, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
@@ -23,7 +25,8 @@ import { itemAvailability, itemVisible, readableBy, sortItems, type ListStore, t
 import type { MediaServerAuthority } from "../media-server-manager.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
 import type { PublicRemoteLibrary } from "../media-server-types.js";
-import type { StoredProgress, WatchedMarker } from "../store.js";
+import type { StoredProgress, UserPrefs, WatchedMarker } from "../store.js";
+import type { TmdbConfig } from "../tmdb.js";
 import type { UserData, UserRecord } from "../users.js";
 import type { MetaItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
@@ -97,6 +100,7 @@ export interface HomeDeps extends RouteContext {
   scheduleFileArtwork(key: string, shape?: ArtShape): void;
   scheduleFolderArtwork(key: string, shape?: ArtShape): void;
   wirePath(key: string): string;
+  prefsOf(req: express.Request): UserPrefs;
   /** Qualifies a wire path: a row's `path` travels relative while one library is configured. */
   libraryKey(value: string): string;
   dataOf(req: express.Request): UserData;
@@ -119,6 +123,9 @@ export interface HomeDeps extends RouteContext {
   /** Asks TMDB once for the IMDb id behind a TMDB id the map does not know yet; the answer lands
    *  in the same map. */
   learnImdbOfTmdb?: (type: "movie" | "series", tmdbId: number) => Promise<unknown>;
+  because?: { cache: BecauseCache; config(language: string): TmdbConfig | undefined };
+  /** Tests inject a few milliseconds instead of waiting the real deadline out. */
+  becauseDeadlineMs?: number;
 }
 
 const ALL_ROWS: BuiltinHomeRowId[] = [...HOME_BUILTIN_ROWS];
@@ -132,7 +139,7 @@ const requestedRows = (
   catalogRows: Map<HomeRowId, HomeCatalogTarget>,
   listRows: ReadonlyMap<HomeRowId, StoredList>,
 ): HomeRowId[] => {
-  if (raw === undefined) return [...ALL_ROWS, ...catalogRows.keys(), ...listRows.keys()];
+  if (raw === undefined) return [...ALL_ROWS.filter((id) => id !== "because"), ...catalogRows.keys(), ...listRows.keys()];
   const value = Array.isArray(raw) ? raw.join(",") : String(raw);
   const wanted = new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean));
   return [
@@ -170,7 +177,7 @@ const shuffleOf = (raw: unknown): number => {
 };
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): void {
-  const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
 
   /** A key the caller may open now: its library is still configured, switched on and granted.
    *  `pathVisible` covers the removed and the lost-grant case; the enabled switch is Home's.
@@ -955,6 +962,42 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     return { status: "ok", items: cards, hasMore: rows.length > HOME_ROW_LIMIT, total: rows.length };
   };
 
+  const becauseRotation = new Map<string, number>();
+  const becauseRow = async (req: express.Request, viewer: Viewer): Promise<HomeRow> => {
+    if (!deps.because) return { status: "ok", items: [], hasMore: false };
+    const data = dataOf(req);
+    // An account kept in JSON storage from before watchedTitles existed has no such map.
+    const watchedTitles = data.watchedTitles ?? {};
+    const sources = becauseSources(watchedTitles, markersOf(data), now());
+    if (!sources.length) return { status: "ok", items: [], hasMore: false };
+    const counter = becauseRotation.get(viewer.id) ?? 0;
+    const source = sources[counter % sources.length]!;
+    becauseRotation.set(viewer.id, counter + 1);
+    const config = deps.because.config(prefsOf(req).uiLanguage);
+    if (!config) return { status: "ok", items: [], hasMore: false };
+
+    const timeout = Symbol("because-timeout");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const build = deps.because.cache.get(source, config).catch(() => null);
+    const result = await Promise.race([
+      build,
+      new Promise<typeof timeout>((resolve) => {
+        timer = setTimeout(() => resolve(timeout), Math.max(0, becauseDeadlineMs));
+      }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+    if (result === timeout) return { status: "ok", items: [], hasMore: false, partial: true };
+    if (!result) return { status: "ok", items: [], hasMore: false };
+    const cards = becauseCards(result, source, {
+      watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data)].map((id) => `movie:${id}`)]),
+      series: new Set(Object.keys(markersOf(data))),
+      progress: new Set(Object.keys(progressOf(data))),
+    }, listLocalTitles(viewer), HOME_ROW_LIMIT).map((card) => ({
+      ...card,
+      ...(card.poster ? { poster: images.proxied(card.poster) } : {}),
+    }));
+    return { status: "ok", title: result.sourceName, items: cards, hasMore: false };
+  };
+
   const catalogs = deps.homeCatalogs ?? new HomeCatalogCache(deps.homeCatalog);
 
   const feedRowId = (target: HomeCatalogTarget): HomeRowId => homeCatalogRowId(target.addon.key, target.definition.type, target.definition.id);
@@ -1097,6 +1140,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     recent: (req, viewer) => recentRow(req, viewer),
     episodes: (req, viewer) => episodesRow(req, viewer),
     tonight: (req, viewer) => tonightRow(req, viewer),
+    because: (req, viewer) => becauseRow(req, viewer),
     confirm: (_req, viewer) => Promise.resolve(confirmRow(viewer)),
   };
 
@@ -1108,11 +1152,15 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     res.set("Cache-Control", "private, no-store");
     const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
     let visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
+    const requested = requestedRows(req.query.rows, arrangement.targets, arrangement.lists);
     const childRows = new Map<HomeRowId, HomeRow>();
     if (account?.child) {
       const homeRow = visible.find((id) => arrangement.lists.has(id));
       const homeList = homeRow ? arrangement.lists.get(homeRow) : undefined;
-      if (homeRow && homeList) {
+      // Built only by the request that asks for it: its media-server lookups must not hold up
+      // Continue watching. A request that does not ask keeps it in `order`; the clients draw
+      // no empty row, and the request that asks leaves it out when it has nothing.
+      if (homeRow && homeList && requested.includes(homeRow)) {
         const row = await listTitleRow(req, res, viewer, homeList, true);
         if (row.items.length) childRows.set(homeRow, row);
         else visible = visible.filter((id) => id !== homeRow);
@@ -1133,7 +1181,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     // Every remote projection a row carries, re-proved once all the rows have settled and
     // before any card leaves as JSON.
     const proofs: RowProof[] = [];
-    await Promise.all(requestedRows(req.query.rows, arrangement.targets, arrangement.lists).filter((id) => ordered.has(id)).map(async (id) => {
+    await Promise.all(requested.filter((id) => ordered.has(id)).map(async (id) => {
       try {
         const catalogRow = arrangement.targets.get(id);
         const listRow = arrangement.lists.get(id);

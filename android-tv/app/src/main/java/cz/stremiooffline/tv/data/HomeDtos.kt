@@ -18,6 +18,7 @@ data class HomeRowDto(
   val status: String = "ok",
   val items: List<JsonObject> = emptyList(),
   val hasMore: Boolean = false,
+  val title: String? = null,
   val total: Int? = null,
   val partial: Boolean = false,
 )

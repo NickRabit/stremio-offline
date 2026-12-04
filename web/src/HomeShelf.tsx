@@ -13,7 +13,7 @@ import { useOmission } from "./home-omit";
 
 const TITLE: Record<BuiltinHomeRowId, Key> = {
   resume: "home.continue", episodes: "home.newEpisodes", completed: "home.readyToPlay",
-  recent: "home.recent", tonight: "home.tonight", favorites: "home.favorites", confirm: "home.toConfirm",
+  recent: "home.recent", tonight: "home.tonight", because: "home.becauseRow", favorites: "home.favorites", confirm: "home.toConfirm",
 };
 const SHOW_ALL: Partial<Record<HomeRowId, Key>> = { episodes: "home.openFollowing" };
 const SKELETON = [0, 1, 2, 3];
@@ -64,6 +64,8 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   // Measured before paint, so a strip wider than EAGER_CARDS cards never shows a gap filling in.
   const [shown, setShown] = useState(EAGER_CARDS);
   const [moved, setMoved] = useState(false);
+  const dynamicTitle = row === "because" && state?.title ? t("home.because", { name: state.title }) : undefined;
+  const rowTitle = title ?? dynamicTitle ?? (row in TITLE ? t(TITLE[row as BuiltinHomeRowId]) : row);
   useLayoutEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -97,17 +99,18 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
     ? <h3><button className="home-catalog-link" title={t("home.openCatalog")} onClick={onOpenCatalog}><span>{text}</span><ChevronRight aria-hidden="true"/></button></h3>
     : <h3>{text}</h3>;
 
+  if (row === "because" && (!state || state.status === "idle" || ((state.status === "loading" || state.status === "ok") && state.items.length === 0))) return null;
   if (waiting) return <section className="home-row" data-row={row} ref={placeholder}>
     <div className="subhead"><div className="home-head">{heading(title ?? row)}</div></div>
     {skeleton}
   </section>;
   if ((!state || state.status === "idle") && row in TITLE) return <section className="home-row" data-row={row}>
-    <div className="subhead"><div className="home-head">{heading(title ?? t(TITLE[row as BuiltinHomeRowId]))}</div></div>
+    <div className="subhead"><div className="home-head">{heading(rowTitle)}</div></div>
     {skeleton}
   </section>;
   if (!state || state.status === "idle") return null;
   if (omit) return gone ? null : <section className="home-row" data-row={row} ref={held} aria-hidden="true">
-    <div className="subhead"><div className="home-head">{heading(title ?? (row in TITLE ? t(TITLE[row as BuiltinHomeRowId]) : row))}</div></div>
+    <div className="subhead"><div className="home-head">{heading(rowTitle)}</div></div>
     {skeleton}
   </section>;
   const target = showAllTarget(row, state.hasMore);
@@ -115,7 +118,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
 
   return <section className="home-row" data-row={row}>
     <div className="subhead">
-      <div className="home-head">{heading(title ?? (row in TITLE ? t(TITLE[row as BuiltinHomeRowId]) : row))}{row === "confirm" && state.total != null && <span className="count">{state.total}</span>}{partial && <button type="button" className="home-partial" title={t("home.partial")} aria-label={t("home.partial")} aria-expanded={explained} aria-controls={`home-partial-${row}`} onClick={() => setExplained((open) => !open)}><TriangleAlert aria-hidden="true"/></button>}</div>
+      <div className="home-head">{heading(rowTitle)}{row === "confirm" && state.total != null && <span className="count">{state.total}</span>}{partial && <button type="button" className="home-partial" title={t("home.partial")} aria-label={t("home.partial")} aria-expanded={explained} aria-controls={`home-partial-${row}`} onClick={() => setExplained((open) => !open)}><TriangleAlert aria-hidden="true"/></button>}</div>
       {(row === "tonight" || row.startsWith("catalog:") ) && onShuffle && <button className="home-shuffle" aria-label={t("home.shuffle")} title={t("home.shuffle")} onClick={onShuffle}><Shuffle/></button>}
       {target && (!child || childViewAllowed(target, catalogue)) && <button className="resume-show-all" onClick={() => onShowAll(target)}>{t(SHOW_ALL[row] ?? "library.showAll")}<ChevronRight/></button>}
     </div>

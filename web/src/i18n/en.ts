@@ -325,6 +325,8 @@ export const en = {
   "home.menu": "Actions for {title}",
   "home.newEpisodes": "New episodes",
   "home.recent": "Recently added",
+  "home.because": "Because you watched {name}",
+  "home.becauseRow": "Because you watched",
   "home.tonight": "Tonight",
   "home.cinemeta": "Cinemeta",
   "home.toConfirm": "To confirm",

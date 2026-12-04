@@ -374,9 +374,9 @@ test("a catalogue row id names its addon, type and catalogue back, even with col
   assert.equal(parseHomeCatalogRowId("catalog:%E0:movie:top"), undefined);
 });
 
-test("homeRowOrder lists the seven built-ins in display order for an administrator", () => {
+test("homeRowOrder lists the built-ins in display order for an administrator", () => {
   assert.deepEqual(homeRowOrder(true, []), [
-    { id: "resume" }, { id: "favorites" }, { id: "tonight" },
+    { id: "resume" }, { id: "favorites" }, { id: "tonight" }, { id: "because" },
     { id: "episodes" }, { id: "completed" }, { id: "recent" }, { id: "confirm" },
   ]);
   assert.deepEqual(homeRowOrder(true, []).map((entry) => entry.id), [...HOME_ROWS]);
@@ -384,22 +384,22 @@ test("homeRowOrder lists the seven built-ins in display order for an administrat
 
 test("homeRowOrder leaves confirm out for an ordinary account", () => {
   const ids = homeRowOrder(false, []).map((entry) => entry.id);
-  assert.deepEqual(ids, ["resume", "favorites", "tonight", "episodes", "completed", "recent"]);
+  assert.deepEqual(ids, ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent"]);
   assert.equal(ids.includes("confirm"), false);
 });
 
-test("homeRowOrder copies catalogue entries between tonight and episodes, titles included", () => {
+test("homeRowOrder copies catalogue entries between because and episodes, titles included", () => {
   const shelves = [
     { id: homeCatalogRowId("cinemeta", "movie", "top"), title: "Cinemeta · Top" },
     { id: homeCatalogRowId("cinemeta", "series", "top"), title: "Cinemeta · Top series" },
   ];
   const order = homeRowOrder(true, shelves);
   assert.deepEqual(order.map((entry) => entry.id), [
-    "resume", "favorites", "tonight",
+    "resume", "favorites", "tonight", "because",
     ...shelves.map((entry) => entry.id),
     "episodes", "completed", "recent", "confirm",
   ]);
-  assert.deepEqual(order.slice(3, 5), shelves);
+  assert.deepEqual(order.slice(4, 6), shelves);
   assert.equal("title" in order[0]!, false, "a built-in entry carries no title");
 });
 

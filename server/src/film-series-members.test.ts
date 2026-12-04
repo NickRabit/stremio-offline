@@ -62,18 +62,27 @@ test("membership is due only after ninety days", async () => {
   assert.equal(members.due(8, now), true);
 });
 
-test("an unchanged answer refreshes checked_at in the database", async (t) => {
+test("an unchanged answer is not written again until the row is due", async (t) => {
   const { database } = await fixture(t);
   const members = new FilmSeriesMembers();
   members.attachDatabase(database);
   await members.load();
 
   await members.record(21, 99, 1_000);
-  await members.record(21, 99, 2_000);
-
+  // A title detail opened again the next day: same series, nothing to write.
+  await members.record(21, 99, 1_000 + DAY_MS);
   assert.deepEqual(
     await database.get("SELECT tmdb_movie_id, series_id, checked_at FROM film_series_members WHERE tmdb_movie_id = 21"),
-    { tmdb_movie_id: 21, series_id: 99, checked_at: 2_000 },
+    { tmdb_movie_id: 21, series_id: 99, checked_at: 1_000 },
+  );
+  assert.equal(members.get(21)?.checkedAt, 1_000);
+
+  // Past ninety days the check is renewed, so the backfill does not ask again at once.
+  const later = 1_000 + 91 * DAY_MS;
+  await members.record(21, 99, later);
+  assert.deepEqual(
+    await database.get("SELECT tmdb_movie_id, series_id, checked_at FROM film_series_members WHERE tmdb_movie_id = 21"),
+    { tmdb_movie_id: 21, series_id: 99, checked_at: later },
   );
 });
 
@@ -113,4 +122,40 @@ test("a failed database write is swallowed and the memory row is kept", async (t
 
   assert.deepEqual(members.get(41), { seriesId: 8, checkedAt: 5_000 });
   assert.equal(await database.get("SELECT 1 AS one FROM film_series_members WHERE tmdb_movie_id = 41"), undefined);
+});
+
+test("after a failed write the same answer is written again, not skipped as saved", async (t) => {
+  const { database } = await fixture(t);
+  let fail = true;
+  const flaky = new Proxy(database, {
+    get(target, property) {
+      if (property === "run") {
+        return async (...args: Parameters<AppDatabase["run"]>) => {
+          if (fail) throw new Error("write failed");
+          return target.run(...args);
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as AppDatabase;
+  const members = new FilmSeriesMembers();
+  members.attachDatabase(flaky);
+  await members.load();
+
+  await members.record(51, 9, 1_000);
+  assert.equal(await database.get("SELECT 1 AS one FROM film_series_members WHERE tmdb_movie_id = 51"), undefined);
+
+  fail = false;
+  await members.record(51, 9, 2_000);
+  assert.deepEqual(
+    await database.get("SELECT tmdb_movie_id, series_id, checked_at FROM film_series_members WHERE tmdb_movie_id = 51"),
+    { tmdb_movie_id: 51, series_id: 9, checked_at: 2_000 },
+  );
+  // Once saved, an identical answer inside ninety days is skipped again.
+  await members.record(51, 9, 3_000);
+  assert.deepEqual(
+    await database.get("SELECT checked_at FROM film_series_members WHERE tmdb_movie_id = 51"),
+    { checked_at: 2_000 },
+  );
 });

@@ -277,6 +277,8 @@ export const sk: Catalog = {
   "home.menu": "Akcie pre {title}",
   "home.newEpisodes": "Nové epizódy",
   "home.recent": "Nedávno pridané",
+  "home.because": "Pretože ste videli {name}",
+  "home.becauseRow": "Pretože ste videli",
   "home.tonight": "Čo dnes večer",
   "home.cinemeta": "Cinemeta",
   "home.toConfirm": "Na potvrdenie",

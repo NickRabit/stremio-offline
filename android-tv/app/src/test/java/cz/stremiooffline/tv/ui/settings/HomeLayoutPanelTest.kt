@@ -291,6 +291,20 @@ class HomeLayoutPanelTest {
   }
 
   @Test
+  fun `a because row uses the built-in label`() {
+    val api = fake()
+    api.homeLayoutValue = HomeLayoutResponseDto(
+      rows = listOf(entry("because", "builtin", "home.becauseRow")),
+      layout = HomeLayoutDto(order = listOf("because")),
+    )
+    mount(api)
+    openPanel()
+
+    compose.onNodeWithTag(homeLayoutRowTag("because")).assertIsFocused()
+    compose.onNodeWithText("Because you watched").assertExists()
+  }
+
+  @Test
   fun `confirm offers only the show and hide switch, with no move actions`() {
     val api = fake()
     api.homeLayoutValue = HomeLayoutResponseDto(

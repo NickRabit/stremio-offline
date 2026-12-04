@@ -32,7 +32,12 @@ sealed interface RowContent {
 
   data object Loading : RowContent
 
-  data class Cards(val items: List<HomeCard>, val hasMore: Boolean, val partial: Boolean) : RowContent
+  data class Cards(
+    val items: List<HomeCard>,
+    val hasMore: Boolean,
+    val partial: Boolean,
+    val rowTitle: String? = null,
+  ) : RowContent
 
   data object Error : RowContent
 }
@@ -67,14 +72,18 @@ data class HomeState(
  *  [loading] is true between the ask and its answer, success or failure. */
 data class HeroMeta(val key: String, val meta: MetaDto?, val loading: Boolean = false)
 
-/** True when a row has something to draw: an empty, complete row is the only one left out. */
-fun drawnContent(content: RowContent): Boolean = when (content) {
-  is RowContent.Cards -> content.items.isNotEmpty() || content.partial
-  else -> true
+/** True when a row has something to draw. `because` has no placeholder or empty state. */
+fun drawnContent(slot: HomeRowSlot): Boolean {
+  val content = slot.content
+  if (slot.id == "because") return content is RowContent.Cards && content.items.isNotEmpty()
+  return when (content) {
+    is RowContent.Cards -> content.items.isNotEmpty() || content.partial
+    else -> true
+  }
 }
 
 /** The rows a page draws, in the server's order. */
-fun drawnRowIds(rows: List<HomeRowSlot>): List<String> = rows.filter { drawnContent(it.content) }.map { it.id }
+fun drawnRowIds(rows: List<HomeRowSlot>): List<String> = rows.filter(::drawnContent).map { it.id }
 
 /**
  * The Home rows: the `order` probe, the built-in request and the lazy catalogue carousels. Rows
@@ -96,6 +105,7 @@ class HomeViewModel(
   private val pendingReveal = mutableSetOf<String>()
   private var revealJob: Job? = null
   private var loadJob: Job? = null
+  private var becauseJob: Job? = null
   private var requestCounter = 0
   /** Answers already received, keyed by `type:id`; a second visit asks nothing again. Only the
    *  most recent [HERO_CACHE_SIZE] titles are kept, and a failed ask is never stored. */
@@ -162,6 +172,7 @@ class HomeViewModel(
 
   private fun load() {
     loadJob?.cancel()
+    becauseJob?.cancel()
     loadJob = viewModelScope.launch {
       val existing = state.rows.associateBy { it.id }
       state = state.copy(loading = existing.isEmpty(), failed = false, failure = null)
@@ -178,7 +189,7 @@ class HomeViewModel(
       }
       state = state.copy(rows = slots)
 
-      val builtin = slots.filter { !it.catalog }.map { it.id }
+      val builtin = slots.filter { !it.catalog && it.id != "because" }.map { it.id }
       if (builtin.isNotEmpty()) {
         val claims = begin(builtin)
         val answer = ask(builtin)
@@ -187,6 +198,9 @@ class HomeViewModel(
           return@launch
         }
         apply(builtin, (answer as RowAnswer.Ok).response, catalog = false, claims = claims)
+      }
+      if (slots.any { it.id == "because" }) {
+        becauseJob = viewModelScope.launch { loadBecause() }
       }
       state = state.copy(loading = false)
 
@@ -200,6 +214,24 @@ class HomeViewModel(
         val claims = begin(asked)
         val answer = ask(asked)
         if (answer is RowAnswer.Ok) apply(asked, answer.response, catalog = true, claims = claims)
+      }
+    }
+  }
+
+  private suspend fun loadBecause() {
+    val claims = begin(listOf("because"))
+    when (val answer = ask(listOf("because"))) {
+      is RowAnswer.Failed -> update("because") {
+        it.copy(content = RowContent.Cards(emptyList(), false, false), answerSeq = it.answerSeq + 1)
+      }
+      is RowAnswer.Ok -> {
+        if (answer.response.rows["because"]?.status == "error") {
+          update("because") {
+            it.copy(content = RowContent.Cards(emptyList(), false, false), answerSeq = it.answerSeq + 1)
+          }
+        } else {
+          apply(listOf("because"), answer.response, catalog = false, claims = claims)
+        }
       }
     }
   }
@@ -248,7 +280,7 @@ class HomeViewModel(
   /** The automatic partial retry, fired by the screen after [PARTIAL_RETRY_MS]. */
   fun autoRetry(rowId: String) {
     val slot = state.rows.firstOrNull { it.id == rowId } ?: return
-    if (!slot.catalog || slot.attempts >= PARTIAL_RETRIES) return
+    if (rowId == "because" || !slot.catalog || slot.attempts >= PARTIAL_RETRIES) return
     update(rowId) { it.copy(attempts = it.attempts + 1) }
     retry(rowId)
   }
@@ -297,7 +329,7 @@ class HomeViewModel(
           } else {
             val decoded = decodeHomeRow(row)
             if (decoded.status == HomeRowStatus.Error) RowContent.Error
-            else RowContent.Cards(decoded.items, decoded.hasMore, decoded.partial)
+            else RowContent.Cards(decoded.items, decoded.hasMore, decoded.partial, row.title)
           }
           val attempts = if (catalog && content is RowContent.Cards && !content.partial) 0 else slot.attempts
           slot.copy(content = content, attempts = attempts, answerSeq = slot.answerSeq + 1)

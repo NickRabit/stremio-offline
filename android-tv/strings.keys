@@ -139,6 +139,8 @@ err.torrentNotPlayable
 err.downloadLibraryNotAllowed
 home.continue
 home.favorites
+home.because
+home.becauseRow
 home.tonight
 home.newEpisodes
 home.readyToPlay

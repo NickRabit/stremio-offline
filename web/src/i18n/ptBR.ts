@@ -277,6 +277,8 @@ export const ptBR: Catalog = {
   "home.menu": "Ações para {title}",
   "home.newEpisodes": "Novos episódios",
   "home.recent": "Adicionado recentemente",
+  "home.because": "Porque você assistiu {name}",
+  "home.becauseRow": "Porque você assistiu",
   "home.tonight": "Hoje à noite",
   "home.cinemeta": "Cinemeta",
   "home.toConfirm": "Para confirmar",

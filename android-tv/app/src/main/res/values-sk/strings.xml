@@ -140,6 +140,8 @@
   <string name="err_download_library_not_allowed">Tento účet sa nemusí stiahnuť do knižnice.</string>
   <string name="home_continue">Pokračovať v sledovaní</string>
   <string name="home_favorites">Obľúbené</string>
+  <string name="home_because">Pretože ste videli %1$s</string>
+  <string name="home_because_row">Pretože ste videli</string>
   <string name="home_tonight">Čo dnes večer</string>
   <string name="home_new_episodes">Nové epizódy</string>
   <string name="home_ready_to_play">Pripravené na prehratie</string>

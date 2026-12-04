@@ -6,6 +6,7 @@ export const HOME_ROW_LIMIT = 20;
 export const HOME_CANDIDATES = 30;
 export const HOME_MARKER_LIMIT = 20;
 export const HOME_LOOKUP_DEADLINE_MS = 1500;
+export const HOME_BECAUSE_DEADLINE_MS = 8000;
 export const HOME_FORGET_LIMIT = 50;
 /** How many unknown TMDB-to-IMDb pairs one Continue watching read asks TMDB for. */
 export const HOME_TITLE_PAIR_LOOKUPS = 20;
@@ -16,11 +17,11 @@ export const HOME_RESUME_FILE_LIMIT = 2000;
 export const HOME_LAYOUT_ROW_LIMIT = 200;
 export const HOME_LAYOUT_FEED_LIMIT = 50;
 
-export type BuiltinHomeRowId = "resume" | "completed" | "favorites" | "recent" | "episodes" | "tonight" | "confirm";
+export type BuiltinHomeRowId = "resume" | "completed" | "favorites" | "recent" | "episodes" | "tonight" | "because" | "confirm";
 export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string}` | `list:${string}`;
 
 /** Every shelf the page draws, in the page's order. `confirm` is a count in the heading, not a shelf. */
-export const HOME_ROWS = ["resume", "favorites", "tonight", "episodes", "completed", "recent", "confirm"] as const satisfies readonly BuiltinHomeRowId[];
+export const HOME_ROWS = ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent", "confirm"] as const satisfies readonly BuiltinHomeRowId[];
 
 export interface HomeOrderEntry { id: HomeRowId; title?: string }
 
@@ -36,7 +37,7 @@ export function homeRowOrder(admin: boolean, catalogRows: readonly HomeOrderEntr
   ];
 }
 
-export const HOME_BUILTIN_ROWS: readonly BuiltinHomeRowId[] = ["resume", "completed", "favorites", "recent", "episodes", "tonight", "confirm"];
+export const HOME_BUILTIN_ROWS: readonly BuiltinHomeRowId[] = ["resume", "completed", "favorites", "recent", "episodes", "tonight", "because", "confirm"];
 export const homeCatalogSelectionKey = (type: string, id: string) => `${encodeURIComponent(type)}:${encodeURIComponent(id)}`;
 export const homeCatalogRowId = (addonKey: string, type: string, id: string): HomeRowId =>
   `catalog:${encodeURIComponent(addonKey)}:${encodeURIComponent(type)}:${encodeURIComponent(id)}`;
@@ -52,6 +53,7 @@ export const HOME_BUILTIN_LABELS: Record<BuiltinHomeRowId, string> = {
   resume: "home.continue",
   favorites: "home.favorites",
   tonight: "home.tonight",
+  because: "home.becauseRow",
   episodes: "home.newEpisodes",
   completed: "home.readyToPlay",
   recent: "home.recent",
@@ -209,6 +211,8 @@ export interface HomeRow {
   error?: HomeRowError;
   items: HomeCard[];
   hasMore: boolean;
+  /** Only `because` sets it: the name of the title the recommendations are for. */
+  title?: string;
   /** Only `confirm` computes this: its list is built in memory, so the count is exact. */
   total?: number;
   /** True when an addon lookup timed out and a card may be missing. */

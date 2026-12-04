@@ -143,6 +143,7 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
     },
     libraryKey: (value: string) => libraryPath(LIBRARY, value),
     dataOf,
+    prefsOf: () => ({ uiLanguage: "en" }),
     markersOf: () => ({}),
     progressOf: () => ({}),
     suggestionRows: async () => [],
@@ -356,4 +357,27 @@ test("a failed remote lookup drops one card and successful answers are cached", 
   const second = await home(harness, CHILD, rowId);
   assert.deepEqual(listCards(second.body.rows[rowId]).map((card) => card.id), ["ttok"]);
   assert.deepEqual(harness.matchCalls.map((call) => call.titleId).sort(), ["ttfail", "ttfail", "ttok"]);
+});
+
+test("a child's Home list is built only by the request that asks for it", async (t) => {
+  const harness = await mount(t);
+  harness.remoteLibraries = [remoteLibrary()];
+  let lookups = 0;
+  harness.setMatching(async () => { lookups += 1; return [{ id: "remote-item" }]; });
+  harness.users.get(CHILD)!.homeList = "lst_gggggggggggg";
+  const list = await createList(harness.lists, "lst_gggggggggggg", "Remote", ADMIN);
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttremote", name: "Remote", origins: { catalog: false, remote: [REMOTE] },
+  }, "2026-01-01T00:00:00.000Z");
+  const rowId = homeListRowId(list.id);
+
+  // Continue watching must not wait for the list's media-server lookups.
+  const resume = await home(harness, CHILD, "resume");
+  assert.equal(lookups, 0);
+  assert.deepEqual(resume.body.order.map((entry) => entry.id), ["resume", "favorites", "recent", rowId]);
+  assert.deepEqual(Object.keys(resume.body.rows), ["resume"]);
+
+  const asked = await home(harness, CHILD, rowId);
+  assert.equal(lookups, 1);
+  assert.deepEqual(listCards(asked.body.rows[rowId]).map((card) => card.id), ["ttremote"]);
 });

@@ -149,6 +149,71 @@ class HomeScreenTest {
   }
 
   @Test
+  fun `because shows its source title and opens its first card`() {
+    val api = FakeTvApi()
+    val opened = mutableListOf<HomeAction>()
+    serve(
+      api,
+      order("resume", "because", "favorites"),
+      mapOf(
+        "resume" to row(resumeFile("a", "First")),
+        "because" to HomeRowDto(
+          title = "Dune",
+          items = listOf(
+            HomeCard.ListTitle(key = "movie:tt1", type = "movie", id = "tt1", name = "Heat", title = "Heat"),
+            HomeCard.ListTitle(key = "movie:tt2", type = "movie", id = "tt2", name = "Alien", title = "Alien"),
+          ).map { HomeCardsJson.encodeToJsonElement(HomeCard.serializer(), it) as JsonObject },
+        ),
+        "favorites" to row(resumeFile("f", "Favourite")),
+      ),
+    )
+    mount(api, onAction = { opened += it })
+    compose.waitForIdle()
+
+    compose.onAllNodesWithText("Because you watched Dune").onFirst().assertExists()
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    val args = (opened.single() as HomeAction.OpenCatalog).args
+    assertEquals("movie", args.type)
+    assertEquals("tt1", args.meta.id)
+  }
+
+  @Test
+  fun `because is hidden while pending and when empty`() {
+    val api = FakeTvApi()
+    val becauseGate = CompletableDeferred<Unit>()
+    serve(
+      api,
+      order("resume", "because", "favorites"),
+      mapOf(
+        "resume" to row(resumeFile("a", "First")),
+        "because" to HomeRowDto(),
+        "favorites" to row(resumeFile("f", "Favourite")),
+      ),
+    )
+    api.homeGates[listOf("because")] = becauseGate
+    mount(api)
+    compose.waitForIdle()
+
+    compose.onAllNodesWithText("Because you watched").assertCountEquals(0)
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("f")).assertIsFocused()
+
+    becauseGate.complete(Unit)
+    compose.waitForIdle()
+
+    compose.onAllNodesWithText("Because you watched").assertCountEquals(0)
+    compose.onNodeWithTag(homeCardTag("f")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("f")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("f")).assertIsFocused()
+  }
+
+  @Test
   fun `right moves within the row and the backdrop follows`() {
     val api = FakeTvApi()
     serve(api, order("resume"), mapOf("resume" to row(resumeFile("a", "First"), resumeFile("b", "Second"))))

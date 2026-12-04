@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -244,5 +245,53 @@ class HomeOrderTest {
     assertEquals("Family films", list.title)
     assertEquals(false, list.catalog)
     assertEquals(listOf("list:l1:movie:tt1"), (list.content as RowContent.Cards).items.map { it.key })
+  }
+
+  @Test
+  fun `because is asked separately without holding the built-in rows`() = runTest(dispatcher) {
+    val order = listOf(HomeOrderEntry("resume"), HomeOrderEntry("because"))
+    val becauseGate = CompletableDeferred<Unit>()
+    val api = FakeTvApi().apply {
+      homeHandler = { rows ->
+        HomeResponseDto(
+          order = order,
+          rows = when (rows) {
+            emptyList<String>() -> emptyMap()
+            listOf("because") -> mapOf(
+              "because" to HomeRowDto(
+                title = "Dune",
+                items = listOf(
+                  HomeCardsJson.encodeToJsonElement(
+                    HomeCard.serializer(),
+                    HomeCard.ListTitle(key = "movie:tt1", type = "movie", id = "tt1", name = "Heat", title = "Heat"),
+                  ) as JsonObject,
+                ),
+              ),
+            )
+            else -> mapOf("resume" to row(resumeFile("resume")))
+          },
+        )
+      }
+      homeGates[listOf("because")] = becauseGate
+    }
+
+    val viewModel = HomeViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+
+    val firstBuiltin = api.homeRequests.first { it.isNotEmpty() && it != listOf("because") }
+    assertFalse("because" in firstBuiltin)
+    assertEquals(listOf("because"), api.homeRequests.single { it == listOf("because") })
+    assertFalse(viewModel.state.loading)
+    assertTrue(viewModel.state.rows.first { it.id == "resume" }.content is RowContent.Cards)
+    val pendingBecause = viewModel.state.rows.first { it.id == "because" }
+    assertFalse(drawnContent(pendingBecause))
+
+    becauseGate.complete(Unit)
+    advanceUntilIdle()
+
+    val because = viewModel.state.rows.first { it.id == "because" }.content as RowContent.Cards
+    assertEquals("Dune", because.rowTitle)
+    assertEquals(listOf("movie:tt1"), because.items.map { it.key })
   }
 }

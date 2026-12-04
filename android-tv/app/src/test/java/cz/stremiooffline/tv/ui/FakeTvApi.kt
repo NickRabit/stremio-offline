@@ -325,6 +325,7 @@ open class FakeTvApi : TvApi {
 
   var homeHandler: (List<String>) -> HomeResponseDto = { HomeResponseDto() }
   var homeRequests: MutableList<List<String>> = mutableListOf()
+  var homeGates: MutableMap<List<String>, CompletableDeferred<Unit>> = mutableMapOf()
   var failHome = false
   var homeFailure: ApiFailure? = null
   var homeLayoutValue: HomeLayoutResponseDto = HomeLayoutResponseDto()
@@ -902,6 +903,7 @@ open class FakeTvApi : TvApi {
 
   override suspend fun home(rows: List<String>): HomeResponseDto {
     homeRequests += rows
+    homeGates[rows]?.await()
     if (failHome) throw ApiError(ApiFailure.Generic)
     homeFailure?.let { throw ApiError(it) }
     return homeHandler(rows)

@@ -6,7 +6,7 @@ export interface CachedHome { order: HomeOrderEntry[]; rows: HomeRows }
 export const HOME_CACHE_PREFIX = "home-cache:";
 export const HOME_CACHE_MAX_BYTES = 600_000;
 // Raise it by hand whenever the stored shape (the JSON written by `writeHomeCache` or the `HomeCard` fields the page reads) changes.
-export const HOME_CACHE_FORMAT = 1;
+export const HOME_CACHE_FORMAT = 2;
 
 const keyFor = (account: string) => `${HOME_CACHE_PREFIX}${account}`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -80,6 +80,7 @@ export function readHomeCache(account: string): CachedHome | null {
         status: "ok",
         items: row.items as HomeCard[],
         hasMore: row.hasMore === true,
+        ...(typeof row.title === "string" ? { title: row.title } : {}),
         ...(typeof row.total === "number" ? { total: row.total } : {}),
         partial: row.partial === true,
         request: 0,
@@ -100,6 +101,7 @@ export function writeHomeCache(account: string, order: HomeOrderEntry[], rows: H
         ? [[id, {
             items: row.items,
             hasMore: row.hasMore,
+            ...(row.title ? { title: row.title } : {}),
             ...(row.total !== undefined ? { total: row.total } : {}),
             partial: row.partial,
           }]]

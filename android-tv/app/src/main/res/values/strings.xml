@@ -140,6 +140,8 @@
   <string name="err_download_library_not_allowed">This account may not download to the library.</string>
   <string name="home_continue">Continue watching</string>
   <string name="home_favorites">Favourites</string>
+  <string name="home_because">Because you watched %1$s</string>
+  <string name="home_because_row">Because you watched</string>
   <string name="home_tonight">Tonight</string>
   <string name="home_new_episodes">New episodes</string>
   <string name="home_ready_to_play">Ready to play</string>

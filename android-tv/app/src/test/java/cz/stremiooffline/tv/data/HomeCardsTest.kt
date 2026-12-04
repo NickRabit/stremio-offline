@@ -100,6 +100,13 @@ class HomeCardsTest {
   }
 
   @Test
+  fun `a row title decodes`() {
+    val decoded = row("""{"status":"ok","title":"Dune","items":[]}""")
+
+    assertEquals("Dune", decoded.title)
+  }
+
+  @Test
   fun `a remembered film or series carries no label under Continue watching, a pending next episode does`() {
     fun card(type: String, pending: Boolean = false) = HomeCard.ResumeCatalogue(
       key = "$type:tt1",

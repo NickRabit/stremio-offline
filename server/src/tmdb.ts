@@ -461,6 +461,107 @@ export async function tmdbMovieCollection(
     : { status: "none" };
 }
 
+interface TmdbRecommendationsResponse {
+  title?: string;
+  name?: string;
+  recommendations?: {
+    results?: Array<{
+      id?: number;
+      title?: string;
+      name?: string;
+      release_date?: string;
+      first_air_date?: string;
+      poster_path?: string | null;
+    }>;
+  };
+}
+
+export type TmdbRecommendationsResult =
+  | {
+      status: "ok";
+      name: string;
+      items: Array<{ tmdbId: number; name: string; date?: string; posterPath?: string }>;
+    }
+  | { status: "none" }
+  | { status: "failed" };
+
+/** A title and TMDB's recommendations for it, in one localized detail request. */
+export async function tmdbRecommendations(
+  type: "movie" | "series",
+  tmdbId: number,
+  config: TmdbConfig,
+  fetchImpl?: FetchLike,
+  signal?: AbortSignal,
+): Promise<TmdbRecommendationsResult> {
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) return { status: "failed" };
+  throwIfCancelled(signal);
+  let reply: TmdbReply<TmdbRecommendationsResponse>;
+  try {
+    reply = await tmdbReply<TmdbRecommendationsResponse>(
+      `/${mediaType(type)}/${tmdbId}`,
+      { api_key: config.apiKey, language: config.language, append_to_response: "recommendations" },
+      fetchImpl,
+      signal,
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB recommendations lookup failed", {
+      operation: "recommendations",
+      type,
+      id: tmdbId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const { response } = reply;
+  throwIfCancelled(signal);
+  if (response.status === 404) return { status: "none" };
+  if (!response.ok) {
+    log("WARN", "TMDB recommendations lookup failed", {
+      operation: "recommendations",
+      type,
+      id: tmdbId,
+      status: response.status,
+      retryAfterMs: tmdbRetryAfterMs(response),
+    });
+    return { status: "failed" };
+  }
+  let body: TmdbRecommendationsResponse;
+  try {
+    if (reply.parseError) throw reply.parseError;
+    body = reply.body ?? await readTmdbJson<TmdbRecommendationsResponse>(response, signal);
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("TMDB title response is not an object.");
+    throwIfCancelled(signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    log("WARN", "TMDB answered with malformed recommendation JSON", {
+      operation: "recommendations",
+      type,
+      id: tmdbId,
+      reason: reasonOf(error, config.apiKey),
+    });
+    return { status: "failed" };
+  }
+  const ownName = type === "movie" ? body.title : body.name;
+  const name = typeof ownName === "string" ? ownName.trim() : "";
+  if (!name) return { status: "failed" };
+  const items = (Array.isArray(body.recommendations?.results) ? body.recommendations.results : []).flatMap((item) => {
+    if (typeof item?.id !== "number" || !Number.isInteger(item.id) || item.id <= 0) return [];
+    const ownItemName = type === "movie" ? item.title : item.name;
+    const itemName = typeof ownItemName === "string" ? ownItemName.trim() : "";
+    if (!itemName) return [];
+    const date = type === "movie" ? item.release_date : item.first_air_date;
+    const posterPath = typeof item.poster_path === "string" && item.poster_path ? item.poster_path : undefined;
+    return [{
+      tmdbId: item.id,
+      name: itemName,
+      ...(tmdbReleaseDate(date) ? { date } : {}),
+      ...(posterPath ? { posterPath } : {}),
+    }];
+  });
+  return { status: "ok", name, items };
+}
+
 /** A collection's localized name without loading its parts or external ids. */
 export async function tmdbCollectionName(
   collectionId: number,
