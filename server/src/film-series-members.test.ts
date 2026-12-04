@@ -62,18 +62,27 @@ test("membership is due only after ninety days", async () => {
   assert.equal(members.due(8, now), true);
 });
 
-test("an unchanged answer refreshes checked_at in the database", async (t) => {
+test("an unchanged answer is not written again until the row is due", async (t) => {
   const { database } = await fixture(t);
   const members = new FilmSeriesMembers();
   members.attachDatabase(database);
   await members.load();
 
   await members.record(21, 99, 1_000);
-  await members.record(21, 99, 2_000);
-
+  // A title detail opened again the next day: same series, nothing to write.
+  await members.record(21, 99, 1_000 + DAY_MS);
   assert.deepEqual(
     await database.get("SELECT tmdb_movie_id, series_id, checked_at FROM film_series_members WHERE tmdb_movie_id = 21"),
-    { tmdb_movie_id: 21, series_id: 99, checked_at: 2_000 },
+    { tmdb_movie_id: 21, series_id: 99, checked_at: 1_000 },
+  );
+  assert.equal(members.get(21)?.checkedAt, 1_000);
+
+  // Past ninety days the check is renewed, so the backfill does not ask again at once.
+  const later = 1_000 + 91 * DAY_MS;
+  await members.record(21, 99, later);
+  assert.deepEqual(
+    await database.get("SELECT tmdb_movie_id, series_id, checked_at FROM film_series_members WHERE tmdb_movie_id = 21"),
+    { tmdb_movie_id: 21, series_id: 99, checked_at: later },
   );
 });
 

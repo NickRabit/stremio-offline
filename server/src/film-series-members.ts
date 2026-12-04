@@ -60,6 +60,9 @@ export class FilmSeriesMembers {
   }
 
   async record(tmdbMovieId: number, seriesId: number | null, now: number): Promise<void> {
+    // The title detail asks TMDB again after a restart or a cache eviction; an answer that
+    // changes nothing is not written until the row is due, so the NAS disk stays idle.
+    if (this.members.get(tmdbMovieId)?.seriesId === seriesId && !this.due(tmdbMovieId, now)) return;
     this.remember(tmdbMovieId, { seriesId, checkedAt: now });
     if (!this.database) return;
     try {

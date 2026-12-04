@@ -129,6 +129,29 @@ describe("useHome", () => {
     expect(hook.rows[movie]?.status).toBe("ok");
   });
 
+  it("asks for the pinned list rows the server's order names, once per Home visit", async () => {
+    const list = "list:lst_aaaaaaaaaaaa" as HomeRowId;
+    const home = vi.spyOn(api, "home").mockImplementation(async (rows) => ({
+      ...answer(rows ?? [], new Set(), { [list]: [card] }),
+      order: [{ id: "resume" }, { id: list, title: "Friday films" }],
+    }));
+    // A fresh browser: no cached order, so only the server's answer names the list.
+    await act(async () => { root.render(<Probe/>); await vi.runAllTimersAsync(); });
+    const asked = () => home.mock.calls.filter(([rows]) => rows?.includes(list));
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]![0]).toEqual([list]);
+    expect(hook.rows[list]?.status).toBe("ok");
+    expect(hook.rows[list]?.items).toEqual([card]);
+  });
+
+  it("asks for a cached pinned list row with the rest of Home", async () => {
+    const list = "list:lst_bbbbbbbbbbbb" as HomeRowId;
+    writeHomeCache("alice", [{ id: "resume" }, { id: list, title: "Friday films" }], { resume: ok([card]), [list]: ok([card]) });
+    const home = vi.spyOn(api, "home").mockImplementation(() => new Promise(() => {}));
+    await act(async () => { root.render(<Probe/>); });
+    expect(home.mock.calls.some(([rows]) => rows?.length === 1 && rows[0] === list)).toBe(true);
+  });
+
   it("waits for an account and splits its first Home load around resume", async () => {
     account = null;
     const home = vi.spyOn(api, "home").mockImplementation(() => new Promise(() => {}));

@@ -237,3 +237,12 @@ test("an adult's Home layout lists because with its row label", async (t) => {
     shown: layout.rows.find((row) => row.id === "because")!.shown,
   }, { kind: "builtin", label: "home.becauseRow", shown: true });
 });
+
+test("an account stored without watchedTitles gets an empty because row, not an error", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  // JSON storage of an account made before watchedTitles existed has no such map.
+  delete (harness.data.get(ADULT) as Partial<UserData>).watchedTitles;
+  const body = await (await get(harness, "/api/home?rows=because")).json() as { rows: Record<string, HomeRow> };
+  assert.deepEqual(body.rows.because, { status: "ok", items: [], hasMore: false });
+});

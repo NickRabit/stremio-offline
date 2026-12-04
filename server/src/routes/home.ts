@@ -965,7 +965,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
   const becauseRow = async (req: express.Request, viewer: Viewer): Promise<HomeRow> => {
     if (!deps.because) return { status: "ok", items: [], hasMore: false };
     const data = dataOf(req);
-    const sources = becauseSources(data.watchedTitles, markersOf(data), now());
+    // An account kept in JSON storage from before watchedTitles existed has no such map.
+    const watchedTitles = data.watchedTitles ?? {};
+    const sources = becauseSources(watchedTitles, markersOf(data), now());
     if (!sources.length) return { status: "ok", items: [], hasMore: false };
     const counter = becauseRotation.get(viewer.id) ?? 0;
     const source = sources[counter % sources.length]!;
@@ -985,7 +987,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     if (result === timeout) return { status: "ok", items: [], hasMore: false, partial: true };
     if (!result) return { status: "ok", items: [], hasMore: false };
     const cards = becauseCards(result, source, {
-      watched: new Set(Object.keys(data.watchedTitles)),
+      watched: new Set(Object.keys(watchedTitles)),
       series: new Set(Object.keys(markersOf(data))),
       progress: new Set(Object.keys(progressOf(data))),
     }, listLocalTitles(viewer), HOME_ROW_LIMIT).map((card) => ({
@@ -1149,11 +1151,15 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     res.set("Cache-Control", "private, no-store");
     const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
     let visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
+    const requested = requestedRows(req.query.rows, arrangement.targets, arrangement.lists);
     const childRows = new Map<HomeRowId, HomeRow>();
     if (account?.child) {
       const homeRow = visible.find((id) => arrangement.lists.has(id));
       const homeList = homeRow ? arrangement.lists.get(homeRow) : undefined;
-      if (homeRow && homeList) {
+      // Built only by the request that asks for it: its media-server lookups must not hold up
+      // Continue watching. A request that does not ask keeps it in `order`; the clients draw
+      // no empty row, and the request that asks leaves it out when it has nothing.
+      if (homeRow && homeList && requested.includes(homeRow)) {
         const row = await listTitleRow(req, res, viewer, homeList, true);
         if (row.items.length) childRows.set(homeRow, row);
         else visible = visible.filter((id) => id !== homeRow);
@@ -1174,7 +1180,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     // Every remote projection a row carries, re-proved once all the rows have settled and
     // before any card leaves as JSON.
     const proofs: RowProof[] = [];
-    await Promise.all(requestedRows(req.query.rows, arrangement.targets, arrangement.lists).filter((id) => ordered.has(id)).map(async (id) => {
+    await Promise.all(requested.filter((id) => ordered.has(id)).map(async (id) => {
       try {
         const catalogRow = arrangement.targets.get(id);
         const listRow = arrangement.lists.get(id);
