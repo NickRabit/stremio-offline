@@ -248,7 +248,7 @@ const mergeDetailMeta = (base: RemoteItem, full: RemoteItem): RemoteItem => {
 const sortFor = (sort: LibraryViewPrefs["sort"]): RemoteItemSort =>
   sort === "added" || sort === "size" ? sort : "name";
 type RemoteItemSort = "name" | "added" | "size";
-const defaultPrefs = (): LibraryViewPrefs => ({ sort: "name", order: "asc", favoritesOnly: false, view: "grid" });
+const defaultPrefs = (): LibraryViewPrefs => ({ sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
 
 /** Carry-over key: the provider's version name alone, so a title or a library label can never match. */
 const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
@@ -563,7 +563,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     else pendingRootFocus.current = null;
   }, [selected, detail, listing.items, episodes.items]);
 
-  const prefsOf = (libraryId: string): LibraryViewPrefs => views.libraries[libraryId] ?? defaultPrefs();
+  const prefsOf = (libraryId: string): LibraryViewPrefs => ({ ...(views.libraries[libraryId] ?? defaultPrefs()), groupSeries: false });
   const mosaicOn = (library: RemoteLibrary | null) => Boolean(library) && library!.mosaic !== false;
   const mode: RemoteBrowseMode = selected && stack.length ? "folders" : selected ? effectiveMode(selected) : "folders";
   const parentId = stack.length ? stack[stack.length - 1]!.id : undefined;
@@ -1091,7 +1091,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const persistPrefs = (patch: Partial<LibraryViewPrefs>) => {
     const library = selectedRef.current;
     if (!library) return;
-    onPersistPrefs(library.id, { sort, order: desc ? "desc" : "asc", favoritesOnly: false, view, ...patch });
+    onPersistPrefs(library.id, { sort, order: desc ? "desc" : "asc", favoritesOnly: false, view, ...patch, groupSeries: false });
   };
   const changeSort = (next: RemoteItemSort) => {
     setSort(next);

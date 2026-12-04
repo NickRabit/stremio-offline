@@ -1321,7 +1321,7 @@ describe("RemoteLibraryBrowser automatic pagination and navigation", () => {
 describe("RemoteLibraryBrowser preferences and detail", () => {
   it("starts from the library's stored sort, order and layout and stores a change", async () => {
     const views = emptyViews();
-    views.libraries["rlib_a"] = { sort: "size", order: "desc", favoritesOnly: false, view: "list" };
+    views.libraries["rlib_a"] = { sort: "size", order: "desc", favoritesOnly: false, groupSeries: false, view: "list" };
     browse = () => json(page([movie("m1", "One")]));
     const { onPersistPrefs } = await render({ views });
     await click(host.querySelector(".remote-libraries button.library-open")!);
@@ -1329,7 +1329,7 @@ describe("RemoteLibraryBrowser preferences and detail", () => {
     expect(calls.browse[0]!.searchParams.get("order")).toBe("desc");
     expect(host.querySelector(".browse-panel .browse-rows")).not.toBeNull();
     await click(host.querySelector('[title="Show as tiles"]')!);
-    expect(onPersistPrefs).toHaveBeenCalledWith("rlib_a", { sort: "size", order: "desc", favoritesOnly: false, view: "grid" });
+    expect(onPersistPrefs).toHaveBeenCalledWith("rlib_a", { sort: "size", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" });
   });
 
   it("opens a film's detail with its versions and toggles its favourite", async () => {

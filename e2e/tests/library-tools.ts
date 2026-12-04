@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-const libraryViewDefaults = { sort: "name", order: "asc", favoritesOnly: false, view: "grid" };
+const libraryViewDefaults = { sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" };
 const downloadsViewDefaults = { sort: "order", direction: "asc", status: "", dateField: "createdAt", pageSize: 20 };
 
 /** Layout projects share one account. A queue left at 50 rows or a library left in
@@ -12,7 +12,7 @@ export async function resetViews(request: APIRequestContext) {
     libraries: Object.fromEntries(libraries.map((library) => [library.id, libraryViewDefaults])),
     extras: {
       ":favorites": libraryViewDefaults,
-      ":resume": { sort: "added", order: "desc", favoritesOnly: false, view: "grid" },
+      ":resume": { sort: "added", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" },
     },
     downloads: downloadsViewDefaults,
   } });

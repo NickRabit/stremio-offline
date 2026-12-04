@@ -17,7 +17,7 @@ export function posterUrls(items: BrowseItem[], limit = PRELOAD_POSTER_LIMIT): s
   };
   for (const item of items) {
     if (item.kind !== "file") for (const poster of item.posters ?? []) add(poster);
-    add(item.poster);
+    if (item.kind !== "series") add(item.poster);
   }
   return urls;
 }

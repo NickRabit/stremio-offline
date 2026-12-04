@@ -831,6 +831,10 @@ export interface BrowseLibrary {
   enabled: boolean; fileCount: number; titles: number; size: number;
   unreachable: boolean; readOnly: boolean; path: string; poster?: string; posters?: string[]; mosaic?: string;
 }
+export interface BrowseSeries {
+  kind: "series"; seriesId: number; path: string; name: string; filmCount: number; size: number;
+  modified: string; parts: string[]; posters: string[];
+}
 /** One library in `GET /api/libraries`. `root` is absent in restricted mode. */
 export interface LibraryView {
   id: string; name: string; type: LibraryType; root?: string; enabled: boolean; order: number;
@@ -865,6 +869,7 @@ export interface SplitPlan {
 export type BrowseItem =
   | ({ kind: "folder"; favorite?: boolean } & BrowseFolder)
   | ({ kind: "file"; favorite?: boolean } & BrowseFile)
+  | BrowseSeries
   | BrowseLibrary;
 /** One entry of the settings backup: ids do not travel, roots do. */
 export interface LibraryGrant { path: string; source: "env" | "user"; grantedAt: string; writable: boolean }
@@ -938,7 +943,7 @@ export type DownloadDateField = "createdAt" | "startedAt" | "completedAt";
 export type DownloadPageSize = 20 | 50 | 100;
 /** The browsing chrome one library or one extra folder was left in. Mirrors `LibraryViewPrefs`
  *  in `server/src/views.ts`; the two workspaces cannot share a module. */
-export interface LibraryViewPrefs { sort: LibrarySort; order: LibraryOrder; favoritesOnly: boolean; view: LibraryLayout }
+export interface LibraryViewPrefs { sort: LibrarySort; order: LibraryOrder; favoritesOnly: boolean; groupSeries: boolean; view: LibraryLayout }
 export interface DownloadsViewPrefs {
   sort: DownloadSort; direction: LibraryOrder; status: DownloadStatusFilter;
   dateField: DownloadDateField; pageSize: DownloadPageSize;

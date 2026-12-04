@@ -552,7 +552,7 @@ export const api = {
   browseGrants: (path = "") => request<GrantBrowse>(`/api/libraries/browse?${q({ path: path || undefined })}`),
   previewLibrary: (body: { root: string; type: LibraryType }) =>
     request<LibraryEstimate>("/api/libraries/preview", { method: "POST", body: JSON.stringify(body) }),
-  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; prewarm?: boolean }) =>
+  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; prewarm?: boolean; groupSeries?: boolean; series?: number }) =>
     request<BrowseResult>(`/api/library/browse?${q({
       path: options.path || undefined, query: options.query || undefined,
       skip: options.skip || undefined, limit: options.limit ?? 60,
@@ -560,6 +560,8 @@ export const api = {
       favorites: options.favorites ? 1 : undefined,
       unconfirmed: options.unconfirmed ? 1 : undefined,
       prewarm: options.prewarm ? 1 : undefined,
+      groupSeries: options.groupSeries ? 1 : undefined,
+      series: options.series,
     })}`),
   status: () => request<BuildInfo>("/api/status"),
   me: () => request<AuthStatus>("/api/auth/me"),

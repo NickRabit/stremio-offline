@@ -11,6 +11,8 @@ export interface LibraryBrowseOptions {
   sort: LibrarySort;
   desc: boolean;
   unconfirmed: boolean;
+  groupSeries: boolean;
+  series?: number;
   scanEpoch: number;
   fail(error: unknown): void;
 }
@@ -24,7 +26,7 @@ export interface LibraryBrowse {
 }
 
 export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
-  const { ready, active, applied, path, query, sort, desc, unconfirmed, scanEpoch, fail } = options;
+  const { ready, active, applied, path, query, sort, desc, unconfirmed, groupSeries, series, scanEpoch, fail } = options;
   const [browse, setBrowse] = useState<BrowseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const browseRequest = useRef(0);
@@ -34,27 +36,27 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   loaded.current = browse?.items.length ?? 0;
   const browseLocation = useRef("");
   const browseSeed = useRef(String(Date.now()));
-  browseLocation.current = JSON.stringify([path, query, sort, desc, unconfirmed]);
+  browseLocation.current = JSON.stringify([path, query, sort, desc, unconfirmed, groupSeries, series]);
 
   const load = useCallback(async (target = path, skip = 0) => {
     const request = ++browseRequest.current;
-    const wanted = JSON.stringify([target, query, sort, desc, unconfirmed]);
+    const wanted = JSON.stringify([target, query, sort, desc, unconfirmed, groupSeries, series]);
     setBusy(true);
     try {
       const options = { skip, limit: 60, sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
       // Favorites include entries from the entire library tree.
       const page = target === ":favorites"
         ? await api.favorites(options)
-        : await api.browse({ ...options, path: target, query, unconfirmed });
+        : await api.browse({ ...options, path: target, query, unconfirmed, ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
       if (request !== browseRequest.current || wanted !== browseLocation.current) return;
       browseApplied.current += 1;
       setBrowse((previous) => skip && previous ? { ...page, items: [...previous.items, ...page.items] } : page);
     } catch (error) { if (request === browseRequest.current && wanted === browseLocation.current) fail(error); }
     finally { if (request === browseRequest.current) setBusy(false); }
-  }, [path, query, sort, desc, unconfirmed, fail]);
+  }, [path, query, sort, desc, unconfirmed, groupSeries, series, fail]);
 
   const refresh = useCallback(async (limit: number) => {
-    const location = JSON.stringify([path, query, sort, desc, unconfirmed]);
+    const location = JSON.stringify([path, query, sort, desc, unconfirmed, groupSeries, series]);
     if (location !== browseLocation.current) return;
     const request = browseRequest.current;
     const landed = browseApplied.current;
@@ -62,11 +64,11 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
       const options = { limit: Math.max(60, limit, loaded.current), sort, order: desc ? "desc" : "asc", seed: browseSeed.current };
       const page = path === ":favorites"
         ? await api.favorites(options)
-        : await api.browse({ ...options, path, query, unconfirmed });
+        : await api.browse({ ...options, path, query, unconfirmed, ...(groupSeries ? { groupSeries } : {}), ...(series === undefined ? {} : { series }) });
       if (location === browseLocation.current && request === browseRequest.current
         && landed === browseApplied.current) setBrowse(page);
     } catch { /* Artwork refresh is optional. */ }
-  }, [path, query, sort, desc, unconfirmed]);
+  }, [path, query, sort, desc, unconfirmed, groupSeries, series]);
 
   const location = useCallback(() => browseLocation.current, []);
 
@@ -75,7 +77,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   useEffect(() => {
     if (!ready || !active || !applied) return;
     void load(path);
-  }, [ready, active, applied, path, query, sort, desc, unconfirmed, scanEpoch]);
+  }, [ready, active, applied, path, query, sort, desc, unconfirmed, groupSeries, series, scanEpoch]);
 
   // Artwork is finished in the background; once it is ready the page refreshes itself.
   // Asking once was not enough: a poster fetched from a catalogue takes longer than a
@@ -83,7 +85,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
   // reloaded the page. The wait doubles instead, and gives up rather than polling forever
   // over a file that will never produce a thumbnail.
   const artworkPolls = useRef(0);
-  useEffect(() => { artworkPolls.current = 0; }, [path, query, sort, desc, unconfirmed, scanEpoch]);
+  useEffect(() => { artworkPolls.current = 0; }, [path, query, sort, desc, unconfirmed, groupSeries, series, scanEpoch]);
   useEffect(() => {
     if (!active || !browse?.pending) return;
     const attempt = artworkPolls.current;
@@ -92,7 +94,7 @@ export function useLibraryBrowse(options: LibraryBrowseOptions): LibraryBrowse {
     const loaded = browse.items.length;
     const timer = setTimeout(() => { artworkPolls.current = attempt + 1; void refresh(loaded); }, Math.min(8000, 1000 * 2 ** attempt));
     return () => clearTimeout(timer);
-  }, [active, browse, path, query, sort, desc, unconfirmed]);
+  }, [active, browse, path, query, sort, desc, unconfirmed, groupSeries, series]);
 
   return { browse, busy, load, refresh, location };
 }

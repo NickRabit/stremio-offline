@@ -302,7 +302,7 @@ describe("library browsing", () => {
     viewsReply = {
       ...emptyViews(),
       libraries: {
-        [libraryId]: { sort: "size", order: "desc", favoritesOnly: false, view: "grid" },
+        [libraryId]: { sort: "size", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" },
       },
     };
     const releaseViews = hold((url) => url.pathname === "/api/views");
