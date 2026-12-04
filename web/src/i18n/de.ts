@@ -277,6 +277,8 @@ export const de: Catalog = {
   "home.menu": "Aktionen für {title}",
   "home.newEpisodes": "Neue Folgen",
   "home.recent": "Kürzlich hinzugefügt",
+  "home.because": "Weil du {name} gesehen hast",
+  "home.becauseRow": "Weil du es gesehen hast",
   "home.tonight": "Heute Abend",
   "home.cinemeta": "Cinemeta",
   "home.toConfirm": "Zu bestätigen",

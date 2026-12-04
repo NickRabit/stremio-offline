@@ -320,6 +320,8 @@ export const cs: Catalog = {
   "home.menu": "Akce pro {title}",
   "home.newEpisodes": "Nové epizody",
   "home.recent": "Nedávno přidané",
+  "home.because": "Protože jste viděli {name}",
+  "home.becauseRow": "Protože jste viděli",
   "home.tonight": "Co dnes večer",
   "home.cinemeta": "Cinemeta",
   "home.toConfirm": "K potvrzení",
