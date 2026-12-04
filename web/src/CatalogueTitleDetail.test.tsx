@@ -162,7 +162,7 @@ describe("CatalogueTitleDetail metadata", () => {
     const onAddToList = vi.fn();
     await render({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() }, onAddToList });
     const add = host.querySelector<HTMLButtonElement>('button[aria-label="Add to list"]')!;
-    expect(add.textContent).toContain("Add to list");
+    expect(add.textContent).toContain("To list");
     await click(add);
     expect(onAddToList).toHaveBeenCalledTimes(1);
     await rerender({ target: { type: "movie", id: "tt-film", name: "A film", initialMeta: film() } });

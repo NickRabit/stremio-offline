@@ -475,7 +475,7 @@ describe("LibraryTitleDetail favourite and action row", () => {
     const onAddToList = vi.fn();
     render({ onToggleFavorite: vi.fn(), onAddToList });
     const add = host.querySelector<HTMLButtonElement>('.detail-secondary button[aria-label="Add to list"]')!;
-    expect(add.textContent).toContain("Add to list");
+    expect(add.textContent).toContain("To list");
     expect(add.title).toBe("Add to list");
     click(add);
     expect(onAddToList).toHaveBeenCalledTimes(1);
