@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
-import { addonInstallationSid } from "../addon-installation.js";
+import { addonInstallationSid, readAddonInstallation } from "../addon-installation.js";
 import { build } from "../build.js";
 import { messageKeyOf } from "../errors.js";
-import { libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
+import { homeCatalogRowId, homeListRowId, type HomeCard, type HomeRow, type HomeRowId } from "../home.js";
+import { libraryPath, libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import { ResourceError, type ResourceOwner } from "../media-resources.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
@@ -26,6 +27,7 @@ import {
   type AddonLibraryTitle,
   type TvAddonDeps,
 } from "./tv-addon.js";
+import type { HomeBuilder, HomeOrderEntry } from "./home.js";
 
 const ADMIN = "usr_00000001";
 const ADULT = "usr_00000002";
@@ -116,6 +118,9 @@ interface Harness {
   mediaGets: Array<{ resourceId: string; sid: string | undefined; scope: string }>;
   grants: GrantCall[];
   validResources: Set<string>;
+  homeOrderCalls: express.Request[];
+  homeRowCalls: Array<{ req: express.Request; id: HomeRowId; options: { remote: boolean } }>;
+  actAsInstallationCalls: Array<{ req: express.Request; bearer: string; user?: UserRecord }>;
   close(): Promise<void>;
 }
 
@@ -216,6 +221,8 @@ const mount = async (options: {
   tickets?: (now: () => number) => AddonMediaTickets;
   titlesGate?: () => Promise<void>;
   filesGate?: () => Promise<void>;
+  homeOrder?: HomeOrderEntry[] | ((req: express.Request) => HomeOrderEntry[]);
+  homeRow?: (req: express.Request, id: HomeRowId, options: { remote: boolean }) => Promise<HomeRow | undefined>;
 } = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
@@ -319,6 +326,9 @@ const mount = async (options: {
   const mediaGets: Harness["mediaGets"] = [];
   const grants: GrantCall[] = [];
   const validResources = new Set<string>();
+  const homeOrderCalls: express.Request[] = [];
+  const homeRowCalls: Harness["homeRowCalls"] = [];
+  const actAsInstallationCalls: Harness["actAsInstallationCalls"] = [];
   const addonOrder = new Map<string, string[]>();
   const addonCatalogCalls: AddonCatalogCall[] = [];
   const titleMetaCalls: TitleMetaCall[] = [];
@@ -431,6 +441,9 @@ const mount = async (options: {
     mediaGets,
     grants,
     validResources,
+    homeOrderCalls,
+    homeRowCalls,
+    actAsInstallationCalls,
     close: async () => undefined,
   };
   registerTvAddonRoutes(app, {
@@ -476,6 +489,11 @@ const mount = async (options: {
       return titleFiles.get(key) ?? [];
     },
     titleArtwork: async (key, role) => artwork.get(`${key}\0${role}`),
+    libraryKey: (value) => {
+      const parsed = parseLibraryPath(value);
+      if (parsed) return libraryPath(parsed.libraryId, parsed.relative);
+      return libraries.length === 1 ? libraryPath(libraries[0]!.id, value) : value;
+    },
     imdbOfTmdb: (kind, tmdb) => imdbPairs.get(`${kind}:${tmdb}`),
     remoteStreams: async (addons, type, id, signal) => {
       remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
@@ -493,6 +511,21 @@ const mount = async (options: {
       languageCalls.push(id);
       return uiLanguages.get(id) ?? "en";
     },
+    actAsInstallation: (req, bearer) => {
+      const user = readAddonInstallation(store, bearer);
+      actAsInstallationCalls.push({ req, bearer, ...(user ? { user } : {}) });
+      return user;
+    },
+    home: {
+      order: (req) => {
+        homeOrderCalls.push(req);
+        return typeof options.homeOrder === "function" ? options.homeOrder(req) : [...(options.homeOrder ?? [])];
+      },
+      row: async (req, _res, id, rowOptions) => {
+        homeRowCalls.push({ req, id, options: rowOptions });
+        return options.homeRow ? options.homeRow(req, id, rowOptions) : undefined;
+      },
+    } satisfies HomeBuilder,
     images: {
       rewriteMeta: <T extends MetaItem>(item: T, _detail = false, always = false): T => {
         if (!always && result.secureOff) return item;
@@ -622,11 +655,13 @@ const bearerOf = (manifestUrl: string) => {
 };
 const addonCatalogueId = (addonKey: string, catalogueId: string) =>
   `ad.${Buffer.from(addonKey).toString("base64url")}.${Buffer.from(catalogueId).toString("base64url")}`;
-const artSignatureFor = (user: UserRecord, imageId: string, addonKey = "sosac") =>
+const artSignatureFor = (user: UserRecord, imageId: string, source = "sosac") =>
   createHmac("sha256", user.secret)
-    .update(`${addonInstallationSid(user)}\0art\0${addonKey}\0${imageId}`)
+    .update(`${addonInstallationSid(user)}\0art\0${source}\0${imageId}`)
     .digest("base64url")
     .slice(0, 32);
+const homeCatalogId = (rowId: HomeRowId) => `home.${Buffer.from(rowId).toString("base64url")}`;
+const soffIdFor = (key: string) => `soff:${createHash("sha256").update(`stremio-offline/tv-title\0${key}`).digest("base64url").slice(0, 22)}`;
 const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id: string) => {
   const bearer = bearerOf(manifestUrl);
   const response = await fetch(`${harness.base}/tv-addon/${bearer}/stream/${type}/${id}.json`);
@@ -797,6 +832,10 @@ test("manifest, streams and media preflight are cookie-free and media URLs conta
     `lib.${LIBRARY}.series`,
     `lib.${NESTED}.movie`,
     `lib.${NESTED}.series`,
+    `find.lib.${LIBRARY}.movie`,
+    `find.lib.${LIBRARY}.series`,
+    `find.lib.${NESTED}.movie`,
+    `find.lib.${NESTED}.series`,
   ]);
   assert.deepEqual(addon.resources, [
     "catalog",
@@ -852,9 +891,16 @@ test("the manifest lists each visible library in library order and only its cata
     `lib.${LIBRARY}.series`,
     `lib.${NESTED}.movie`,
     `lib.${NESTED}.series`,
+    `find.lib.${LIBRARY}.movie`,
+    `find.lib.${LIBRARY}.series`,
+    `find.lib.${NESTED}.movie`,
+    `find.lib.${NESTED}.series`,
   ]);
   assert.equal(adultManifest.catalogs.some((catalog) => catalog.id.startsWith(`lib.${ungranted.id}.`)), false);
-  assert.deepEqual(adultManifest.catalogs[0]!.extra, [{ name: "search" }, { name: "skip" }]);
+  assert.deepEqual(adultManifest.catalogs[0]!.extra, [
+    { name: "genre", isRequired: true, options: ["All"] },
+    { name: "skip" },
+  ]);
   assert.deepEqual(adultManifest.idPrefixes, ["tt", "soff:"]);
   assert.deepEqual(adultManifest.behaviorHints, { configurable: false });
 
@@ -863,6 +909,8 @@ test("the manifest lists each visible library in library order and only its cata
   assert.deepEqual(childManifest.catalogs.map((catalog) => catalog.id), [
     `lib.${LIBRARY}.movie`,
     `lib.${LIBRARY}.series`,
+    `find.lib.${LIBRARY}.movie`,
+    `find.lib.${LIBRARY}.series`,
   ]);
 });
 
@@ -890,12 +938,17 @@ test("the TV manifest mirrors every granted catalogue addon as its own row", asy
     `lib.${NESTED}.movie`,
     `lib.${NESTED}.series`,
     mirrorId,
+    `find.lib.${LIBRARY}.movie`,
+    `find.lib.${LIBRARY}.series`,
+    `find.lib.${NESTED}.movie`,
+    `find.lib.${NESTED}.series`,
+    `find.${mirrorId}`,
   ]);
-  assert.equal(manifest.catalogs.at(-1)!.name, "Sosáč – Populární");
-  assert.deepEqual(manifest.catalogs.at(-1)!.extra, [
-    { name: "genre", options: ["Akční", "Komedie"] },
+  const mirrored = manifest.catalogs.find((entry) => entry.id === mirrorId)!;
+  assert.equal(mirrored.name, "Sosáč – Populární");
+  assert.deepEqual(mirrored.extra, [
+    { name: "genre", isRequired: true, options: ["All", "Akční", "Komedie"] },
     { name: "skip" },
-    { name: "search" },
   ]);
   const meta = manifest.resources.find((entry): entry is { name: string; idPrefixes: string[] } =>
     typeof entry !== "string" && entry.name === "meta")!;
@@ -913,6 +966,247 @@ test("the TV manifest mirrors every granted catalogue addon as its own row", asy
   };
   assert.equal(childManifest.catalogs.some((entry) => entry.name?.startsWith("Child only – ")), false);
   assert.equal(childManifest.catalogs.some((entry) => entry.id.startsWith("ad.")), false);
+});
+
+test("the manifest puts the account's Home rows first and keeps the rest for Discover", async (t) => {
+  const feedId = homeCatalogRowId("feed", "movie", "popular");
+  const listId = homeListRowId("favourites");
+  const harness = await mount({
+    homeOrder: [
+      { id: "resume", kind: "builtin" },
+      { id: "favorites", kind: "builtin" },
+      { id: feedId, kind: "feed", title: "Feed · Popular", feed: { addonKey: "feed", type: "movie", catalogId: "popular" } },
+      { id: listId, kind: "list", title: "Family list" },
+      { id: "recent", kind: "builtin" },
+    ],
+  });
+  t.after(harness.close);
+  harness.uiLanguages.set(ADULT, "cs");
+  harness.addons.push(
+    catalogueAddon("feed", "Feed", [ADULT]),
+    catalogueAddon("other", "Other", [ADULT]),
+  );
+
+  const manifestUrl = await issue(harness, ADULT);
+  const response = await fetch(manifestUrl);
+  const manifest = await response.json() as {
+    catalogs: Array<{ id: string; name: string; extra: Array<{ name: string; isRequired?: boolean; options?: string[] }> }>;
+  };
+  const feed = addonCatalogueId("feed", "popular");
+  const other = addonCatalogueId("other", "popular");
+  assert.deepEqual(manifest.catalogs.map((entry) => entry.id), [
+    homeCatalogId("favorites"),
+    feed,
+    homeCatalogId(listId),
+    homeCatalogId("recent"),
+    `lib.${LIBRARY}.movie`,
+    `lib.${LIBRARY}.series`,
+    `lib.${NESTED}.movie`,
+    `lib.${NESTED}.series`,
+    other,
+    `find.lib.${LIBRARY}.movie`,
+    `find.lib.${LIBRARY}.series`,
+    `find.lib.${NESTED}.movie`,
+    `find.lib.${NESTED}.series`,
+    `find.${other}`,
+  ]);
+  assert.equal(manifest.catalogs[0]!.name, "Oblíbené");
+  assert.equal(manifest.catalogs.find((entry) => entry.id === homeCatalogId(listId))!.name, "Family list");
+  assert.deepEqual(manifest.catalogs[0]!.extra, [{ name: "skip" }]);
+  assert.equal(manifest.catalogs.some((entry) => entry.id === homeCatalogId("resume")), false);
+  assert.equal(manifest.catalogs.some((entry) => entry.id === `find.${feed}`), false, "a Home feed is not searched twice");
+  assert.deepEqual(manifest.catalogs.find((entry) => entry.id === other)!.extra, [
+    { name: "genre", isRequired: true, options: ["Vše", "Akční", "Komedie"] },
+    { name: "skip" },
+  ]);
+  assert.equal(harness.actAsInstallationCalls.length, 1);
+  assert.equal(harness.homeOrderCalls.length, 1);
+  assert.equal(harness.actAsInstallationCalls[0]!.req, harness.homeOrderCalls[0]);
+});
+
+test("a discover-only addon catalogue that requires genre keeps its extras unchanged", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const addon = catalogueAddon("required", "Required", [ADULT]);
+  addon.manifest.catalogs = [{
+    type: "movie",
+    id: "genre",
+    name: "Genre",
+    extra: [
+      { name: "genre", isRequired: true, options: ["Drama", "Comedy"] },
+      { name: "skip" },
+      { name: "search" },
+    ],
+  }];
+  harness.addons.push(addon);
+
+  const manifest = await (await fetch(await issue(harness, ADULT))).json() as {
+    catalogs: Array<{ id: string; extra: Array<{ name: string; isRequired?: boolean; options?: string[] }> }>;
+  };
+  const catalogId = addonCatalogueId("required", "genre");
+  const row = manifest.catalogs.find((entry) => entry.id === catalogId)!;
+  assert.deepEqual(row.extra, [
+    { name: "genre", isRequired: true, options: ["Drama", "Comedy"] },
+    { name: "skip" },
+    { name: "search" },
+  ]);
+  assert.equal(JSON.stringify(row).includes("All"), false);
+  assert.ok(manifest.catalogs.some((entry) => entry.id === `find.${catalogId}`));
+});
+
+test("a Home catalogue maps cards to safe metas and applies library ancestry", async (t) => {
+  const imageId = "a".repeat(32);
+  const row: HomeRow = {
+    status: "ok",
+    hasMore: false,
+    items: [
+      { kind: "discovery", key: "movie:tt100", type: "movie", id: "tt100", name: "Discovery", title: "Discovery", poster: `/api/image/${imageId}` },
+      { kind: "favorite-catalogue", key: "favorite", type: "movie", id: "sosac:1", name: "Catalogue favourite" },
+      { kind: "list-title", key: "list", type: "movie", id: "tt101", name: "List title", title: "List title", available: [] },
+      { kind: "episode", key: "episode", followId: "f1", type: "series", metaId: "tt102", name: "Episode", season: 1, episode: 2, released: "2026-01-01" },
+      { kind: "favorite", key: "favorite-title", path: "unused", itemKind: "folder", label: "Favourite label", title: { type: "movie", id: "tt103" } },
+      { kind: "favorite", key: "favorite-bound", path: `${LIBRARY}/Tom & Jerry`, itemKind: "folder", label: "Bound", title: { type: "movie", id: "tt777" } },
+      { kind: "favorite", key: "favorite-file", path: `${LIBRARY}/Heat/Heat.mkv`, itemKind: "file", label: "Heat" },
+      { kind: "tonight", key: "tonight-title", path: "unused", itemKind: "folder", label: "Tonight label", libraryId: LIBRARY, title: { type: "movie", id: "tt105" } },
+      { kind: "tonight", key: "tonight-file", path: `${LIBRARY}/Tom & Jerry/Tom.mkv`, itemKind: "file", label: "Tom", libraryId: LIBRARY },
+      { kind: "recent", key: "recent", path: `${LIBRARY}/Show/Season 1/Show.S01E02.mkv`, label: "Show", addedAt: "2026-01-01", libraryId: LIBRARY },
+      { kind: "completed", key: "completed", title: "Mapped", path: `${LIBRARY}/Mapped/file.mkv`, completedAt: "2026-01-01" },
+      { kind: "resume-file", key: "resume", title: "Heat", path: `${LIBRARY}/Heat/Heat.mkv`, progress: { position: 1, duration: 2 }, updatedAt: "2026-01-01", forgetKeys: [] },
+      { kind: "favorite", key: "hidden", path: `${LIBRARY}/Jak nas vidi svet/file.mkv`, itemKind: "file", label: "Hidden" },
+      { kind: "remote", key: "remote", title: "Remote", provider: "jellyfin", libraryId: "remote", libraryName: "Remote", itemId: "r1", itemType: "movie", updatedAt: "2026-01-01" },
+      { kind: "confirm", key: "confirm", libraryId: LIBRARY, library: "Media", label: "Confirm", path: "Confirm", candidate: { name: "Confirm" } },
+      { kind: "discovery", key: "movie:foreign", type: "movie", id: "foreign:1", name: "Foreign", title: "Foreign" },
+      { kind: "discovery", key: "movie:tt100", type: "movie", id: "tt100", name: "Duplicate", title: "Duplicate" },
+    ] as HomeCard[],
+  };
+  const harness = await mount({
+    homeRow: async () => row,
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  harness.hidden.add(`${LIBRARY}/Jak nas vidi svet`);
+
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.deepEqual(listing.metas.map((entry) => `${entry.type}:${entry.id}`), [
+    "movie:tt100",
+    "movie:sosac:1",
+    "movie:tt101",
+    "series:tt102",
+    "movie:tt103",
+    // A favourite bound to a catalogue id still draws as its library title, poster included.
+    `movie:${soffIdFor(`${LIBRARY}/Tom & Jerry`)}`,
+    "movie:tt1",
+    "movie:tt105",
+    "series:tt2",
+    "movie:tt42",
+  ]);
+  assert.equal(listing.metas.find((entry) => entry.id === "tt1")?.name, "Heat");
+  assert.match(listing.metas.find((entry) => entry.id === "tt1")!.poster, /\/tv-addon\/image\//);
+  assert.match(listing.metas[0]!.poster, /\/tv-addon\/art\//);
+  assert.equal(listing.metas.filter((entry) => entry.id === "tt100").length, 1);
+  assert.equal(harness.homeRowCalls.length, 1);
+  assert.equal(harness.homeRowCalls[0]!.options.remote, false);
+  assert.equal(harness.homeRowCalls[0]!.req, harness.actAsInstallationCalls.at(-1)!.req);
+
+  const skipped = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"), "skip=100");
+  assert.deepEqual(skipped.metas, []);
+  assert.equal(harness.homeRowCalls.length, 1);
+});
+
+test("a Home row rechecks the installation after the builder returns", async (t) => {
+  const release = deferred();
+  const harness = await mount({
+    homeRow: async () => {
+      await release.promise;
+      return { status: "ok", items: [], hasMore: false };
+    },
+  });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const pending = fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/catalog/movie/${homeCatalogId("favorites")}.json`);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await issue(harness, ADULT);
+  release.resolve();
+  const response = await pending;
+  assert.equal(response.status, 404);
+});
+
+test("a library genre of all is unfiltered while any other genre is empty", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.uiLanguages.set(ADULT, "cs");
+  const manifestUrl = await issue(harness, ADULT);
+  const catalogId = `lib.${LIBRARY}.movie`;
+  const all = await catalogOf(harness, manifestUrl, "movie", catalogId);
+  const selected = await catalogOf(harness, manifestUrl, "movie", catalogId, `genre=${encodeURIComponent("Vše")}`);
+  assert.deepEqual(selected, all);
+  assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", catalogId, `genre=${encodeURIComponent("Akční")}`)).metas, []);
+});
+
+test("a remote Home poster goes through the NAS even with secure mode off", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [{ kind: "discovery", key: "movie:tt1", type: "movie", id: "tt1", name: "Heat", title: "Heat", poster: "https://art.example/heat.jpg" }],
+    }),
+  });
+  t.after(harness.close);
+  harness.secureOff = true;
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.match(listing.metas[0]!.poster, new RegExp(`/tv-addon/art/${ADULT}/home/`));
+});
+
+test("the all-genres option of an earlier interface language still means no filter", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.uiLanguages.set(ADULT, "cs");
+  const manifestUrl = await issue(harness, ADULT);
+  const catalogId = `lib.${LIBRARY}.movie`;
+  const all = await catalogOf(harness, manifestUrl, "movie", catalogId);
+  assert.ok(all.metas.length > 0);
+  assert.deepEqual(await catalogOf(harness, manifestUrl, "movie", catalogId, "genre=All"), all);
+});
+
+test("a find row searches only when it has a search value", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const catalogId = `find.lib.${LIBRARY}.movie`;
+  const missing = await catalogOf(harness, manifestUrl, "movie", catalogId);
+  assert.deepEqual(missing.metas, []);
+  const found = await catalogOf(harness, manifestUrl, "movie", catalogId, `search=${encodeURIComponent("jak nas")}`);
+  assert.deepEqual(found.metas.map((entry) => entry.name), ["Jak nás vidí svět"]);
+});
+
+test("Home catalogue artwork is signed for its source and dies with the installation", async (t) => {
+  const imageId = "b".repeat(32);
+  const bytes = Buffer.from("home-poster");
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [{ kind: "discovery", key: "movie:tt1", type: "movie", id: "tt1", name: "Heat", title: "Heat", poster: `/api/image/${imageId}` }],
+    }),
+  });
+  t.after(harness.close);
+  harness.imageSources.set(imageId, { url: "https://art.example/home.jpg", type: "image/jpeg", bytes });
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  const poster = listing.metas[0]!.poster;
+  assert.match(poster, new RegExp(`/tv-addon/art/${ADULT}/home/${imageId}/`));
+  assert.equal(await (await fetch(poster)).text(), bytes.toString());
+
+  const adult = harness.users.find((entry) => entry.id === ADULT)!;
+  const wrong = `${harness.base}/tv-addon/art/${ADULT}/home/${imageId}/${artSignatureFor(adult, imageId)}`;
+  assert.equal((await fetch(wrong)).status, 404);
+  // An addon whose key is "home" signs its art under its own key, never as Home's.
+  const asAddon = `${harness.base}/tv-addon/art/${ADULT}/home/${imageId}/${artSignatureFor(adult, imageId, "home")}`;
+  assert.equal((await fetch(asAddon)).status, 404);
+  await issue(harness, ADULT);
+  assert.equal((await fetch(poster)).status, 404);
 });
 
 test("an addon catalogue row passes its extras and returns only TV-safe metadata", async (t) => {
@@ -1166,8 +1460,17 @@ test("older manifests keep their required search and their missing paging", asyn
   harness.addons.push(legacy);
   const manifest = await (await fetch(await issue(harness, ADULT))).json() as { catalogs: Array<{ id: string; extra: Array<{ name: string; isRequired?: boolean; options?: string[] }> }> };
   const row = (id: string) => manifest.catalogs.find((entry) => entry.id === addonCatalogueId("old", id));
-  assert.deepEqual(row("search-only")?.extra, [{ name: "search", isRequired: true }]);
-  assert.deepEqual(row("top")?.extra, [{ name: "genre", options: ["Drama"] }], "no paging the addon never offered");
+  assert.deepEqual(row("search-only")?.extra, [
+    { name: "genre", isRequired: true, options: ["All"] },
+    { name: "skip" },
+  ]);
+  assert.deepEqual(row("top")?.extra, [
+    { name: "genre", isRequired: true, options: ["All", "Drama"] },
+    { name: "skip" },
+  ], "no paging the addon never offered");
+  assert.deepEqual(manifest.catalogs.find((entry) => entry.id === `find.${addonCatalogueId("old", "search-only")}`)?.extra, [
+    { name: "search", isRequired: true },
+  ]);
   assert.equal(row("by-imdb"), undefined, "a row that needs an extra a TV cannot send is left out");
 });
 

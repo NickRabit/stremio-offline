@@ -9,6 +9,18 @@ const OUTPUT = path.join(ROOT, "server", "src", "notifications", "strings.genera
 const LANGUAGE_MODULE = path.join(ROOT, "server", "src", "language.ts");
 const { UI_LANGUAGES } = await import(pathToFileURL(LANGUAGE_MODULE).href);
 
+export const INTERFACE_STRING_KEYS = [
+  "home.continue",
+  "home.favorites",
+  "home.tonight",
+  "home.becauseRow",
+  "home.newEpisodes",
+  "home.readyToPlay",
+  "home.recent",
+  "home.toConfirm",
+  "tvAddon.allGenres",
+];
+
 const isPlural = (value) =>
   typeof value === "object"
   && value !== null
@@ -34,7 +46,7 @@ const build = async () => {
 
   const english = catalogues.get("en");
   if (!english) throw new Error("en: catalogue not found");
-  const keys = Object.keys(english).filter((key) => key.startsWith("notify.")).sort();
+  const keys = [...new Set([...Object.keys(english).filter((key) => key.startsWith("notify.")), ...INTERFACE_STRING_KEYS])].sort();
   const languages = {};
 
   for (const language of UI_LANGUAGES) {

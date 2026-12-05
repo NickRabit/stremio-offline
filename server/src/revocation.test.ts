@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addonIdentity } from "./addon-identity.js";
+import { addonInstallationSid, issueAddonInstallation, revokeAddonInstallation } from "./addon-installation.js";
 import { AirPlayAccess } from "./airplay-access.js";
 import { createSession } from "./auth.js";
 import type { DownloadJob, DownloadSelection } from "./downloads.js";
@@ -382,6 +383,57 @@ const remoteSource = (over: { user?: UserRecord; connection?: MediaConnectionRec
   libraries: () => [],
   mediaConnections: () => [over.connection ?? remoteConnection()],
   remoteLibraries: () => [over.library ?? remoteLibrary()],
+});
+
+test("an installation claim follows the live installation without a browser token", () => {
+  const source = (current: UserRecord): AccessSource => ({
+    ...remoteSource({ user: current }),
+    users: () => [current],
+  });
+  const claimFor = (user: UserRecord) => ({
+    userId: user.id,
+    sid: addonInstallationSid(user)!,
+    token: "",
+    permissionsVersion: user.permissionsVersion,
+    installation: true as const,
+  });
+
+  const live = remoteUser();
+  issueAddonInstallation(live);
+  assert.equal(accessLost(source(live), claimFor(live)), false);
+
+  const rotated = remoteUser();
+  issueAddonInstallation(rotated);
+  const rotatedClaim = claimFor(rotated);
+  issueAddonInstallation(rotated);
+  assert.equal(accessLost(source(rotated), rotatedClaim), true, "rotation ends the old claim");
+
+  const revoked = remoteUser();
+  issueAddonInstallation(revoked);
+  const revokedClaim = claimFor(revoked);
+  revokeAddonInstallation(revoked);
+  assert.equal(accessLost(source(revoked), revokedClaim), true);
+
+  const password = remoteUser();
+  issueAddonInstallation(password);
+  const passwordClaim = claimFor(password);
+  password.mustChangePassword = true;
+  assert.equal(accessLost(source(password), passwordClaim), true);
+
+  const secret = remoteUser();
+  issueAddonInstallation(secret);
+  const secretClaim = claimFor(secret);
+  secret.secret = "rotated-secret";
+  assert.equal(accessLost(source(secret), secretClaim), true);
+
+  const normal = remoteUser();
+  const token = createSession(normal.secret, normal.id, Date.now() + 3_600_000, "normal-session");
+  assert.equal(accessLost(source(normal), {
+    userId: normal.id,
+    sid: "normal-session",
+    token,
+    permissionsVersion: normal.permissionsVersion,
+  }), false);
 });
 
 const sealedRemote = (who: ResourceOwner, over: { connectionId?: string; secretStamp?: string; expiresAt?: number } = {}) => sealRemoteContent({

@@ -16,18 +16,24 @@ import { AppError } from "../errors.js";
 import type { ImageProxy } from "../images.js";
 import {
   libraryFor,
+  libraryPath,
   libraryVisible,
   parseLibraryPath,
   posixBase,
+  posixDir,
   visibleLibraries,
   type LibraryRecord,
   type Viewer,
 } from "../libraries.js";
 import { ResourceError, safeSourceText, type MediaResources, type ResourceOwner } from "../media-resources.js";
 import { ForbiddenError } from "../roles.js";
+import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHomeRowId, type HomeRowId } from "../home.js";
+import { uiText } from "../notifications/render.js";
+import { UI_LANGUAGES } from "../language.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
+import type { HomeBuilder } from "./home.js";
 
 const ADDON_MOVIE_ID = /^tt\d{1,10}$/;
 const ADDON_SERIES_ID = /^(tt\d{1,10}):(\d{1,4}):(\d{1,4})$/;
@@ -222,6 +228,8 @@ export class AddonLookupLimiter {
 }
 
 export interface TvAddonDeps extends RouteContext {
+  home: HomeBuilder;
+  actAsInstallation(req: express.Request, bearer: string): UserRecord | undefined;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
   /** `nestedHidden` for one library with the carve-outs worked out once, for whole listings. */
@@ -252,6 +260,7 @@ export interface TvAddonDeps extends RouteContext {
   titleMeta(type: string, id: string, language: string, viewer: Viewer, signal: AbortSignal): Promise<MetaItem | null>;
   /** The account's interface language (`store.prefs(id).uiLanguage`). */
   languageOf(userId: string): string;
+  libraryKey(path: string): string | undefined;
   /** The app's image proxy: rewrite a meta's artwork to `/api/image/<id>`, and read an id back. */
   images: Pick<ImageProxy, "rewriteMeta" | "fetch" | "readCached" | "source">;
 }
@@ -416,19 +425,35 @@ const safeName = (value: string | undefined, key: string): string | undefined =>
   });
 };
 
+const ALL_GENRE_TEXTS: ReadonlySet<string> = new Set(UI_LANGUAGES.map((language) => uiText("tvAddon.allGenres", language)));
+
 const ADDON_DESCRIPTION = "Local films and episodes, and the sources of your addons, from Stremio Offline.";
 
-const manifestCatalogs = (libraries: LibraryRecord[]) => libraries.flatMap((library) => {
+interface TvManifestCatalog {
+  type: string;
+  id: string;
+  name: string;
+  extra: TvCatalogExtra[];
+}
+
+const manifestCatalogs = (libraries: LibraryRecord[], allGenres: string): TvManifestCatalog[] => libraries.flatMap((library) => {
   const types = library.type === "mixed" ? ["movie", "series"] as const : [library.type] as const;
   return types.map((type) => ({
     type,
     id: `lib.${library.id}.${type}`,
     name: library.name,
-    extra: [{ name: "search" }, { name: "skip" }],
+    extra: [
+      { name: "genre", isRequired: true, options: [allGenres] },
+      { name: "skip" },
+    ],
   }));
 });
 
 const b64 = (value: string) => Buffer.from(value).toString("base64url");
+/** Home artwork's path segment and signing key. No addon key encodes to "home" (those bytes
+ *  are not UTF-8), and no addon key contains a NUL, so neither can stand in for an addon. */
+const HOME_ART_SOURCE = "home";
+const HOME_ART_KEY = "\0home";
 
 interface TvCatalogExtra {
   name: string;
@@ -467,6 +492,16 @@ const mirroredCatalogue = (addon: AddonRecord, definition: CatalogDefinition) =>
   } : undefined;
 };
 
+const discoverExtras = (definition: CatalogDefinition, extras: TvCatalogExtra[], allGenres: string): TvCatalogExtra[] => {
+  if (requiredExtras(definition).includes("genre")) return extras;
+  const options = extras.find((entry) => entry.name === "genre")?.options ?? [];
+  const genreOptions = [allGenres, ...options.filter((option) => !ALL_GENRE_TEXTS.has(option))].slice(0, 400);
+  return [
+    { name: "genre", isRequired: true, options: genreOptions },
+    { name: "skip" },
+  ];
+};
+
 const collectMetaPrefixes = (addon: AddonRecord, prefixes: Set<string>) => {
   for (const resource of addon.manifest.resources ?? []) {
     // A meta resource without its own prefixes inherits the manifest's, as `supports` reads it.
@@ -479,10 +514,17 @@ const collectMetaPrefixes = (addon: AddonRecord, prefixes: Set<string>) => {
   }
 };
 
-const mirrorFacts = (addons: AddonRecord[]) => {
-  const catalogs: Array<{ type: string; id: string; name: string; extra: TvCatalogExtra[] }> = [];
+const mirrorMetadata = (addons: AddonRecord[]) => {
   const types = new Set(["movie", "series"]);
   const prefixes = new Set<string>();
+  for (const addon of addons) collectMetaPrefixes(addon, prefixes);
+  return { types: [...types], prefixes: [...prefixes].sort() };
+};
+
+const mirrorFacts = (addons: AddonRecord[]) => {
+  const catalogs: Array<{ type: string; id: string; name: string; extra: TvCatalogExtra[] }> = [];
+  const metadata = mirrorMetadata(addons);
+  const types = new Set(metadata.types);
   for (const addon of addons) {
     for (const definition of addon.manifest.catalogs ?? []) {
       const row = mirroredCatalogue(addon, definition);
@@ -490,9 +532,8 @@ const mirrorFacts = (addons: AddonRecord[]) => {
       catalogs.push(row);
       types.add(definition.type);
     }
-    collectMetaPrefixes(addon, prefixes);
   }
-  return { catalogs, types: [...types], prefixes: [...prefixes].sort() };
+  return { catalogs, types: [...types], prefixes: metadata.prefixes };
 };
 
 const metaPrefixesOf = (addons: AddonRecord[]): string[] => {
@@ -506,8 +547,8 @@ const metaPrefixesOf = (addons: AddonRecord[]): string[] => {
  * cannot drift apart. The logo is the app's PNG icon (some clients fetch it server-side and do
  * not draw an SVG), addressed through the URL the TV actually reached us on.
  */
-const manifestFor = (libraries: LibraryRecord[], addons: AddonRecord[], base: string | undefined) => {
-  const mirror = mirrorFacts(addons);
+const manifestFor = (catalogs: TvManifestCatalog[], addons: AddonRecord[], base: string | undefined) => {
+  const mirror = mirrorMetadata(addons);
   const metaIdPrefixes = [...new Set(["soff:", ...mirror.prefixes])];
   const idPrefixes = [...new Set(["tt", ...metaIdPrefixes])];
   return {
@@ -522,7 +563,7 @@ const manifestFor = (libraries: LibraryRecord[], addons: AddonRecord[], base: st
       { name: "stream", types: ["movie", "series"], idPrefixes: idPrefixes },
     ],
     types: mirror.types,
-    catalogs: [...manifestCatalogs(libraries), ...mirror.catalogs],
+    catalogs,
     idPrefixes,
     behaviorHints: { configurable: false },
   };
@@ -556,7 +597,7 @@ const foldSearch = (value: string) =>
 export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDeps): void {
   const {
     store, currentUser, libraryTarget, localCopies, libraryTitles, titleFiles, titleArtwork, imdbOfTmdb,
-    trackMedia, tickets, stopOwnedPlayback,
+    trackMedia, tickets, stopOwnedPlayback, libraryKey,
   } = deps;
   const lookups = deps.lookups ?? new AddonLookupLimiter();
   const loadRemoteStreams = deps.remoteStreams
@@ -752,6 +793,165 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   const catalogLibraries = (viewer: Viewer) => visibleLibraries(store.libraries(), viewer)
     .filter((library) => library.enabled);
 
+  const catalogsForInstall = (req: express.Request, install: UserRecord): TvManifestCatalog[] => {
+    const homeOrder = deps.home.order(req);
+    const language = deps.languageOf(install.id);
+    const allGenres = uiText("tvAddon.allGenres", language);
+    const addons = mirroredAddons(install);
+    const mirrorRows: Array<{ addon: AddonRecord; definition: CatalogDefinition; catalog: TvManifestCatalog }> = [];
+    for (const addon of addons) {
+      for (const definition of addon.manifest.catalogs ?? []) {
+        const catalog = mirroredCatalogue(addon, definition);
+        if (catalog) mirrorRows.push({ addon, definition, catalog });
+      }
+    }
+    const byFeed = new Map(mirrorRows.map((entry) => [
+      `${entry.addon.key}\0${entry.definition.type}\0${entry.definition.id}`,
+      entry.catalog,
+    ]));
+    const published = new Set<string>();
+    const homeRows: TvManifestCatalog[] = [];
+    for (const entry of homeOrder) {
+      if (entry.id === "resume" || entry.id === "confirm") continue;
+      if (entry.kind === "feed") {
+        const feed = entry.feed;
+        const catalog = feed ? byFeed.get(`${feed.addonKey}\0${feed.type}\0${feed.catalogId}`) : undefined;
+        if (!catalog) continue;
+        homeRows.push(catalog);
+        published.add(catalog.id);
+        continue;
+      }
+      const name = entry.kind === "builtin"
+        ? uiText(HOME_BUILTIN_LABELS[entry.id as BuiltinHomeRowId], language)
+        : entry.title;
+      if (!name) continue;
+      homeRows.push({
+        type: "movie",
+        id: `home.${b64(entry.id)}`,
+        name,
+        extra: [{ name: "skip" }],
+      });
+    }
+
+    const discover: Array<{ catalog: TvManifestCatalog; searchable: boolean }> = [
+      ...manifestCatalogs(catalogLibraries({ id: install.id, role: install.role }), allGenres)
+        .filter((catalog) => !published.has(catalog.id))
+        .map((catalog) => ({ catalog, searchable: true })),
+      ...mirrorRows.flatMap(({ definition, catalog }) => {
+        if (published.has(catalog.id)) return [];
+        return [{
+          catalog: { ...catalog, extra: discoverExtras(definition, catalog.extra, allGenres) },
+          searchable: catalogueExtras(definition)?.some((extra) => extra.name === "search") === true,
+        }];
+      }),
+    ];
+    return [
+      ...homeRows,
+      ...discover.map((entry) => entry.catalog),
+      ...discover.filter((entry) => entry.searchable).map(({ catalog }) => ({
+        ...catalog,
+        id: `find.${catalog.id}`,
+        extra: [{ name: "search", isRequired: true }],
+      })),
+    ];
+  };
+
+  const homeRowMetas = async (
+    req: express.Request,
+    install: UserRecord,
+    base: string,
+    cards: HomeCard[],
+  ): Promise<MetaItem[]> => {
+    const viewer: Viewer = { id: install.id, role: install.role };
+    // Only a row with library cards needs the listing.
+    const needsTitles = cards.some((card) => card.kind === "favorite" || card.kind === "tonight"
+      || card.kind === "recent" || card.kind === "completed" || card.kind === "resume-file");
+    const titles = needsTitles ? prepared(await titlesFor(viewer).catch((): AddonLibraryTitle[] => [])) : [];
+    const titleByKey = new Map(titles.map((title) => [title.title.key, title]));
+    const visible = visibility(viewer);
+    const prefixes = metaPrefixes(install);
+    const idAllowed = (id: string): boolean =>
+      /^tt\d+$/.test(id)
+      || (id.startsWith("soff:") && id.length <= 300 && !id.includes("/"))
+      || isAddonMetaId(id, prefixes);
+    const titleForPath = (path: string): PreparedTitle | undefined => {
+      let key: string | undefined;
+      try {
+        key = libraryKey(path);
+      } catch {
+        return undefined;
+      }
+      const parsed = key ? parseLibraryPath(key) : undefined;
+      if (!key || !parsed) return undefined;
+      let relative = parsed.relative;
+      for (;;) {
+        const title = titleByKey.get(libraryPath(parsed.libraryId, relative));
+        if (title) return title;
+        if (!relative) return undefined;
+        relative = posixDir(relative);
+      }
+    };
+    const posterForCard = (card: HomeCard): string | undefined => {
+      const raw = "poster" in card ? card.poster : undefined;
+      // Home leaves a remote poster as it is when secure mode is off; a TV talks only to the NAS.
+      const poster = typeof raw === "string" && /^https?:\/\//i.test(raw)
+        ? deps.images.rewriteMeta({ id: "home", type: "movie", name: "home", poster: raw }, false, true).poster
+        : raw;
+      const match = typeof poster === "string" ? /^\/api\/image\/([^/?#]+)$/.exec(poster) : null;
+      if (!match) return undefined;
+      const id = match[1]!;
+      const signature = artSignature(install, HOME_ART_KEY, id);
+      return signature ? `${base}/tv-addon/art/${install.id}/${HOME_ART_SOURCE}/${id}/${signature}` : undefined;
+    };
+    const libraryMeta = (title: PreparedTitle): MetaItem => {
+      const poster = imageUrl(base, install, title.title, "poster");
+      return {
+        id: title.id,
+        type: title.title.kind,
+        name: title.title.name,
+        ...(poster ? { poster, posterShape: "poster" } : {}),
+        ...(title.title.year ? { releaseInfo: title.title.year } : {}),
+        ...(title.title.description ? { description: title.title.description } : {}),
+      };
+    };
+    const seen = new Set<string>();
+    const metas: MetaItem[] = [];
+    for (const card of cards) {
+      let meta: MetaItem | undefined;
+      if (card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title") {
+        const poster = posterForCard(card);
+        meta = {
+          id: card.id,
+          type: card.type,
+          name: card.name,
+          ...(poster ? { poster } : {}),
+        };
+      } else if (card.kind === "episode") {
+        const poster = posterForCard(card);
+        meta = {
+          id: card.metaId,
+          type: card.type,
+          name: card.name,
+          ...(poster ? { poster } : {}),
+        };
+      } else if (card.kind === "favorite" || card.kind === "tonight"
+        || card.kind === "recent" || card.kind === "completed" || card.kind === "resume-file") {
+        // The library title draws its own poster; a bound catalogue id without one is the fallback.
+        const title = titleForPath(card.path);
+        if (title && visible(title.title)) meta = libraryMeta(title);
+        else if ((card.kind === "favorite" || card.kind === "tonight") && card.title) {
+          meta = { id: card.title.id, type: card.title.type, name: card.label };
+        }
+      }
+      if (!meta || !idAllowed(meta.id)) continue;
+      const key = `${meta.type}:${meta.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      metas.push(meta);
+    }
+    return metas;
+  };
+
   const sendState = (res: express.Response, active: boolean, manifestUrl?: string) =>
     res.json(manifestUrl ? { active, manifestUrl } : { active });
 
@@ -833,9 +1033,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   app.get("/tv-addon/:bearer/manifest.json", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const bearer = String(req.params.bearer);
-    const install = ADDON_BEARER.test(bearer) ? readAddonInstallation(store, bearer) : undefined;
+    const install = ADDON_BEARER.test(bearer) ? deps.actAsInstallation(req, bearer) : undefined;
     if (!install) return notFound(res);
-    res.json(manifestFor(catalogLibraries({ id: install.id, role: install.role }), mirroredAddons(install), addonBaseUrl(req)));
+    const catalogs = catalogsForInstall(req, install);
+    res.json(manifestFor(catalogs, mirroredAddons(install), addonBaseUrl(req)));
   }));
 
   const catalogRoute = asyncRoute(async (req, res) => {
@@ -847,7 +1048,53 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const rawLast = req.path.slice(req.path.lastIndexOf("/") + 1);
     if (!rawLast.endsWith(".json")) return res.json({ metas: [] });
     const catalogId = String(req.params.catalog ?? "");
-    const addonCatalog = ADDON_CATALOGUE_ID.exec(catalogId);
+    const find = catalogId.startsWith("find.");
+    const targetCatalogId = find ? catalogId.slice("find.".length) : catalogId;
+    const rawExtra = req.params.extra === undefined ? "" : rawLast.slice(0, -5);
+    const query = new URLSearchParams(rawExtra);
+    const searchValue = query.get("search");
+    if (find && searchValue === null) return res.json({ metas: [] });
+    const rawSkip = query.get("skip") ?? "";
+    const skip = /^\d+$/.test(rawSkip) && Number(rawSkip) <= 100_000 ? Number(rawSkip) : 0;
+    const search = searchValue === null ? undefined : searchValue.slice(0, 200);
+    const genreValue = query.get("genre");
+    // A TV keeps the manifest it read, so the "all" option written in an earlier interface
+    // language still means no filter.
+    const genre = genreValue === null || ALL_GENRE_TEXTS.has(genreValue) ? undefined : genreValue.slice(0, 200);
+    const homeCatalog = /^home\.([A-Za-z0-9_-]+)$/.exec(targetCatalogId);
+    if (homeCatalog) {
+      const installationSid = addonInstallationSid(install);
+      if (!installationSid) return notFound(res);
+      if (!lookups.allow(installationSid)) {
+        res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
+        return res.status(429).json({ metas: [] });
+      }
+      if (skip > 0) return res.json({ metas: [] });
+      const base = addonBaseUrl(req);
+      if (!base) return res.json({ metas: [] });
+      let rowId: string;
+      try {
+        rowId = Buffer.from(homeCatalog[1]!, "base64url").toString();
+      } catch {
+        return res.json({ metas: [] });
+      }
+      const account = deps.actAsInstallation(req, bearer);
+      if (!account) return notFound(res);
+      const row = await deps.home.row(req, res, rowId as HomeRowId, { remote: false }).catch(() => undefined);
+      if (!row) return res.json({ metas: [] });
+      const currentInstall = readAddonInstallation(store, bearer);
+      if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid) {
+        return notFound(res);
+      }
+      const metas = await homeRowMetas(req, currentInstall, base, row.items);
+      const finalInstall = readAddonInstallation(store, bearer);
+      if (!finalInstall || finalInstall.id !== install.id || addonInstallationSid(finalInstall) !== installationSid) {
+        return notFound(res);
+      }
+      return res.json({ metas });
+    }
+
+    const addonCatalog = ADDON_CATALOGUE_ID.exec(targetCatalogId);
     if (addonCatalog) {
       const addonKey = Buffer.from(addonCatalog[1]!, "base64url").toString();
       const sourceCatalogId = Buffer.from(addonCatalog[2]!, "base64url").toString();
@@ -863,14 +1110,6 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       const base = addonBaseUrl(req);
       if (!base) return res.json({ metas: [] });
-      const rawExtra = req.params.extra === undefined ? "" : rawLast.slice(0, -5);
-      const query = new URLSearchParams(rawExtra);
-      const rawSkip = query.get("skip") ?? "";
-      const skip = /^\d+$/.test(rawSkip) && Number(rawSkip) <= 100_000 ? Number(rawSkip) : 0;
-      const searchValue = query.get("search");
-      const genreValue = query.get("genre");
-      const search = searchValue === null ? undefined : searchValue.slice(0, 200);
-      const genre = genreValue === null ? undefined : genreValue.slice(0, 200);
       const declared = catalogueExtras(definition);
       if (!declared) return res.json({ metas: [] });
       const declaredGenre = declared.find((entry) => entry.name === "genre");
@@ -898,7 +1137,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       return res.json({ metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
     }
-    const catalog = /^lib\.(lib_[0-9a-f]{8})\.(movie|series)$/.exec(catalogId);
+    const catalog = /^lib\.(lib_[0-9a-f]{8})\.(movie|series)$/.exec(targetCatalogId);
     if (!catalog || (type !== "movie" && type !== "series") || catalog[2] !== type) return res.json({ metas: [] });
     const installationSid = addonInstallationSid(install);
     if (!installationSid) return notFound(res);
@@ -910,12 +1149,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (!base) return res.json({ metas: [] });
     const libraryId = catalog[1]!;
     const viewer: Viewer = { id: install.id, role: install.role };
-    const rawExtra = req.params.extra === undefined ? "" : rawLast.slice(0, -5);
-    const extra = new URLSearchParams(rawExtra);
-    const rawSkip = extra.get("skip") ?? "";
-    const skip = /^\d+$/.test(rawSkip) && Number(rawSkip) <= 100_000 ? Number(rawSkip) : 0;
-    const search = extra.get("search") ?? "";
-    const foldedQuery = foldSearch(search.trim());
+    if (genre !== undefined) return res.json({ metas: [] });
+    const foldedQuery = foldSearch((search ?? "").trim());
     const words = foldedQuery.split(/\s+/).filter(Boolean);
 
     const titles = await titlesFor(viewer).catch((): AddonLibraryTitle[] => []);
@@ -1064,12 +1299,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const signature = String(req.params.sig);
     if (!/^[A-Za-z0-9_-]{1,200}$/.test(rawSource) || !ADDON_IMAGE_SIGNATURE.test(imageId)
       || !ADDON_IMAGE_SIGNATURE.test(signature)) return notFound(res);
-    const addonKey = Buffer.from(rawSource, "base64url").toString();
-    // The picture lives as long as the account may still use the addon it came from.
-    const allowed = (user: UserRecord | undefined): user is UserRecord => Boolean(user
-      && readAddonInstallationAccount(store, user, { addonKey })
-      && mirroredAddons(user).some((addon) => addon.key === addonKey)
-      && sameSignature(signature, artSignature(user, addonKey, imageId)));
+    const source = rawSource === HOME_ART_SOURCE ? HOME_ART_SOURCE : Buffer.from(rawSource, "base64url").toString();
+    // The picture lives as long as the account may still use the Home row or addon it came from.
+    const allowed = (user: UserRecord | undefined): user is UserRecord => {
+      if (!user || !readAddonInstallationAccount(store, user)) return false;
+      if (source === HOME_ART_SOURCE) return sameSignature(signature, artSignature(user, HOME_ART_KEY, imageId));
+      return Boolean(mirroredAddons(user).some((addon) => addon.key === source)
+        && sameSignature(signature, artSignature(user, source, imageId)));
+    };
     const user = findUserById(store.users(), userId);
     if (!allowed(user) || !deps.images.source(imageId)) return notFound(res);
     const disconnect = new AbortController();

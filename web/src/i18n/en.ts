@@ -1527,6 +1527,7 @@ export const en = {
   "settings.tab.services": "Services",
   "settings.tab.account": "Account",
   "tvAddon.title": "TV add-on link",
+  "tvAddon.allGenres": "All",
   "tvAddon.hint": "Create a private link to your local films and episodes.",
   "tvAddon.account": "Library profile",
   "tvAddon.accountHint": "Create a link for yourself or for a child account you manage.",

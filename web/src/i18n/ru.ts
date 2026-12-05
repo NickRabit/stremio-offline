@@ -1450,6 +1450,7 @@ export const ru: Catalog = {
   "settings.tab.services": "Сервисы",
   "settings.tab.account": "Учётная запись",
   "tvAddon.title": "Ссылка на ТВ-дополнение",
+  "tvAddon.allGenres": "Все",
   "tvAddon.hint": "Создайте приватную ссылку на локальные фильмы и эпизоды.",
   "tvAddon.account": "Профиль библиотеки",
   "tvAddon.accountHint": "Создайте ссылку для себя или для управляемой детской учётной записи.",
