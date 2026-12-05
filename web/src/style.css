@@ -3349,5 +3349,6 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   main.view-catalog .catalog-view .fold.suggesting>*{overflow:visible}
 }
 /* A library menu that carries the trailer and link chips is wide enough to keep them on one row,
-   even when the tile is narrower; in the leftmost column it opens rightwards instead. */
-@media(min-width:701px){.library-page .browse-grid .browse-actions:has(>.title-chips){min-width:max(100%,272px)}.library-page .browse-grid .browse-actions.browse-actions-start{right:auto;left:0}}
+   even when the tile is narrower, on a phone too; in the leftmost column it opens rightwards. */
+.library-page .browse-grid .browse-actions:has(>.title-chips){min-width:min(max(100%,272px),calc(100vw / var(--ui-scale, 1) - 32px))}
+.library-page .browse-grid .browse-actions.browse-actions-start{right:auto;left:0}
