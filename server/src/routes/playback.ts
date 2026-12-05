@@ -359,7 +359,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       }
       const sourceId = String(req.body?.sourceId ?? "");
       playbackOwners.set(started.id, { owner, resourceId: prepared.resourceId, sourceId });
-      mediaResources.keep(sourceId, owner.sid);
+      mediaResources.keepListed(owner.sid);
       if (req.body.capabilities?.airplay === true) airplayAccess.create(started.id, owner, prepared.resourceId);
     } catch (error) {
       try { if (started) await playback.stop(started.id, controller.signal.aborted ? "failed" : "revoked"); }
@@ -411,7 +411,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const id = String(req.params.id);
     guardOwned(id);
     const owned = playbackOwners.get(id);
-    if (owned?.sourceId) mediaResources.keep(owned.sourceId, owned.owner.sid);
+    if (owned) mediaResources.keepListed(owned.owner.sid);
     const paused = req.body?.paused;
     playback.ping(id, typeof paused === "boolean" ? paused : undefined);
     const waitingFor = req.body?.waitingFor;
