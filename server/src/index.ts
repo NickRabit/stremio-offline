@@ -1013,6 +1013,18 @@ const inFlight = new InFlight();
 app.use(inFlight.middleware());
 app.use(loopbackHostCheck());
 app.use(securityHeaders());
+// A TV addon's player is a page or an app on another origin, so a read carrying a live TV
+// addon grant may be read cross-origin, preflight included. No other media read changes.
+app.use("/api/media", (req, res, next) => {
+  if (!airplayAccess.isAddonGrant(req.query.airplay)) return next();
+  res.setHeader("access-control-allow-origin", "*");
+  res.setHeader("access-control-allow-methods", "GET, HEAD, OPTIONS");
+  res.setHeader("access-control-allow-headers", "Range");
+  res.setHeader("access-control-expose-headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type");
+  res.setHeader("cross-origin-resource-policy", "cross-origin");
+  if (req.method === "OPTIONS") return void res.status(204).end();
+  next();
+});
 
 // Every request gets a short tag, so an error reported from the browser and its cause
 // on the server can be tied together without hunting through the log by timestamp. It is

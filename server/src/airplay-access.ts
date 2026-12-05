@@ -39,6 +39,22 @@ export class AirPlayAccess {
     this.sessions.set(playbackId, token);
   }
 
+  /** Keeps a still valid grant for the playback, so a second device opening the same source
+   *  shares it instead of cutting off the first; otherwise creates one. */
+  keep(playbackId: string, owner: ResourceOwner, resourceId: string, live?: () => boolean) {
+    const token = this.sessions.get(playbackId);
+    const grant = token ? this.grants.get(token) : undefined;
+    if (grant && grant.resourceId === resourceId && grant.owner.sid === owner.sid && grant.expiresAt > this.now()) return;
+    this.create(playbackId, owner, resourceId, live);
+  }
+
+  /** Whether a token names a live TV addon grant; such reads come from another origin. */
+  isAddonGrant(token: unknown): boolean {
+    if (typeof token !== "string") return false;
+    const grant = this.grants.get(token);
+    return Boolean(grant && grant.playbackId.startsWith("addon-") && grant.expiresAt > this.now());
+  }
+
   remove(playbackId: string) {
     const token = this.sessions.get(playbackId);
     if (token) this.grants.delete(token);

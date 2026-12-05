@@ -1,5 +1,5 @@
 import type express from "express";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { stat } from "node:fs/promises";
 import {
   addonInstallationSid,
@@ -87,7 +87,9 @@ export class AddonMediaTickets {
   private fileKey(ticket: AddonTicketInput | AddonMediaTicket): string {
     return ticket.kind === "local"
       ? `${ticket.owner.sid}\0${ticket.libraryId}\0${ticket.key}`
-      : `${ticket.owner.sid}\0addon:${ticket.addonKey}\0${ticket.stream.url}`;
+      : `${ticket.owner.sid}\0addon:${ticket.addonKey}\0${createHash("sha256")
+        .update(JSON.stringify([ticket.stream.url, ticket.stream.behaviorHints?.proxyHeaders ?? null]))
+        .digest("base64url")}`;
   }
 
   private remove(id: string): void {
@@ -108,7 +110,9 @@ export class AddonMediaTickets {
     for (const [id, ticket] of this.entries) if (ticket.expiresAt <= now) this.remove(id);
   }
 
-  issue(ticket: AddonTicketInput): { id: string; ticket: AddonMediaTicket } {
+  /** Undefined when the shared cap is full and this installation has nothing of its own to
+   *  give up: another installation's live links are never evicted for it. */
+  issue(ticket: AddonTicketInput): { id: string; ticket: AddonMediaTicket } | undefined {
     this.prune();
     const now = this.now();
     const fileKey = this.fileKey(ticket);
@@ -120,8 +124,10 @@ export class AddonMediaTickets {
     const own = this.perInstallation.get(ticket.owner.sid) ?? new Set<string>();
     while (own.size >= this.installationLimit) this.remove(own.values().next().value!);
     // Under global pressure an installation gives up its own oldest ticket before anyone else's.
+    if (this.entries.size >= this.limit && !own.size) this.prune(true);
     while (this.entries.size >= this.limit) {
-      this.remove(own.size ? own.values().next().value! : this.entries.keys().next().value!);
+      if (!own.size) return undefined;
+      this.remove(own.values().next().value!);
     }
     const id = randomBytes(32).toString("base64url");
     const stored = { ...ticket, issuedAt: now, expiresAt: now + this.ttlMs } as AddonMediaTicket;
@@ -182,7 +188,7 @@ export interface TvAddonDeps extends RouteContext {
   tickets: AddonMediaTickets;
   remoteStreams?(addons: AddonRecord[], type: string, id: string, signal?: AbortSignal): Promise<StreamItem[]>;
   mediaResources: Pick<MediaResources, "mediaStream" | "get">;
-  airplayAccess: Pick<AirPlayAccess, "create" | "url">;
+  airplayAccess: Pick<AirPlayAccess, "create" | "keep" | "url">;
   lookups?: AddonLookupLimiter;
   transferCheckMs?: number;
 }
@@ -462,31 +468,58 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       return res.status(429).json({ streams: [] });
     }
     const viewer: Viewer = { id: install.id, role: install.role };
-    const copies = await localCopies(type, id, viewer).catch(() => []);
     const base = addonBaseUrl(req);
     if (!base) return res.json({ streams: [] });
-
     const owner: ResourceOwner = { userId: install.id, sid: installationSid, expiresAt: Date.now() + ADDON_TICKET_TTL_MS };
-    // Copies are checked side by side: a slow NAS disk would otherwise add up per copy.
-    const checked = await Promise.all(copies.map(async (copy) => {
-      if (!readableCopy(deps, owner, copy.key, copy.libraryId)) return undefined;
-      const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
-      const info = target ? await stat(target).catch(() => undefined) : undefined;
-      return target && info?.isFile() ? { copy, size: info.size } : undefined;
-    }));
-    const candidates = checked.filter((item): item is { copy: AddonLocalCopy; size: number } => item !== undefined);
+    const disconnect = new AbortController();
+    res.once("close", () => disconnect.abort());
 
-    // An earlier copy can lose its grant while a later file is being inspected.
+    // The local copies and the addons are asked side by side: a slow addon must not add up
+    // with a slow NAS disk, and copies are checked on disk in parallel for the same reason.
+    const localLookup = (async () => {
+      const copies = await localCopies(type, id, viewer).catch((): AddonLocalCopy[] => []);
+      const checked = await Promise.all(copies.map(async (copy) => {
+        if (!readableCopy(deps, owner, copy.key, copy.libraryId)) return undefined;
+        const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
+        const info = target ? await stat(target).catch(() => undefined) : undefined;
+        return target && info?.isFile() ? { copy, size: info.size } : undefined;
+      }));
+      return checked.filter((item): item is { copy: AddonLocalCopy; size: number } => item !== undefined);
+    })();
+    const remoteLookup = install.child && !install.catalogue
+      ? Promise.resolve([])
+      : loadRemoteStreams(
+        orderedForUser(
+          allowedAddons(store.addons(), viewer),
+          orderFor(install, (userId) => store.userData(userId).addonOrder),
+        ).filter((addon) => !addon.manifestUrl.includes("/tv-addon/")),
+        type,
+        id,
+        disconnect.signal,
+      ).catch((): StreamItem[] => []);
+    const [candidates, items] = await Promise.all([localLookup, remoteLookup]);
+    if (disconnect.signal.aborted) return;
+    const usable = items.filter((item): item is StreamItem & { addonKey: string; url: string } => {
+      if (typeof item.addonKey !== "string" || typeof item.url !== "string") return false;
+      try {
+        const url = new URL(item.url);
+        return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password;
+      } catch {
+        return false;
+      }
+    }).slice(0, 50);
+
+    // Everything below runs after the last await, so every listed source is authorized
+    // against the installation and the grants as they are now, not as they were asked.
+    const currentInstall = readAddonInstallation(store, bearer);
+    if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid) {
+      return notFound(res);
+    }
     const listed = [];
     for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
-      const issued = tickets.issue({
-        kind: "local",
-        owner,
-        libraryId: copy.libraryId,
-        key: copy.key,
-        scope: type,
-      });
+      const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type });
+      if (!issued) continue;
       const url = `${base}/tv-addon/media/${issued.id}`;
       const filename = safeName(posixBase(copy.key), copy.key) ?? "Local media";
       const notWebReady = !url.startsWith("https://") || !/\.(?:mp4|m4v)$/i.test(filename);
@@ -501,41 +534,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         },
       });
     }
-
-    if (install.child && !install.catalogue) return res.json({ streams: listed });
-
-    const disconnect = new AbortController();
-    res.once("close", () => disconnect.abort());
-    const addons = orderedForUser(
-      allowedAddons(store.addons(), viewer),
-      orderFor(install, (id) => store.userData(id).addonOrder),
-    ).filter((addon) => !addon.manifestUrl.includes("/tv-addon/"));
-    const items = await loadRemoteStreams(addons, type, id, disconnect.signal).catch((): StreamItem[] => []);
-    const usable = items.filter((item): item is StreamItem & { addonKey: string; url: string } => {
-      if (typeof item.addonKey !== "string" || typeof item.url !== "string") return false;
-      try {
-        const url = new URL(item.url);
-        return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password;
-      } catch {
-        return false;
-      }
-    }).slice(0, 50);
-
-    const currentInstall = readAddonInstallation(store, bearer);
-    const currentSid = currentInstall ? addonInstallationSid(currentInstall) : undefined;
-    if (disconnect.signal.aborted || !currentInstall || currentInstall.id !== install.id || currentSid !== installationSid) {
-      return res.json({ streams: listed });
-    }
-
     for (const item of usable) {
       if (!readAddonInstallationAccount(store, currentInstall, { addonKey: item.addonKey })) continue;
-      const issued = tickets.issue({
-        kind: "remote",
-        owner,
-        addonKey: item.addonKey,
-        stream: item,
-        scope: type,
-      });
+      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: item, scope: type });
+      if (!issued) continue;
       const filename = safeSourceText(item.behaviorHints?.filename, item);
       listed.push({
         name: safeSourceText(item.addonName, item) ?? "Stremio Offline",
@@ -577,7 +579,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           delete ticket.opened;
         }
         if (resourceIsLive) {
-          deps.airplayAccess.create(opened.playbackId, owner, opened.resourceId, live);
+          deps.airplayAccess.keep(opened.playbackId, owner, opened.resourceId, live);
           res.setHeader("cache-control", "private, no-store");
           res.status(302).setHeader("location", deps.airplayAccess.url(
             opened.playbackId,

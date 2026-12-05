@@ -126,6 +126,30 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   assert.equal(segment.status, 200, `${await segment.clone().text()}\n${server.log()}`);
   assert.equal(await segment.text(), SEGMENT);
 
+  const reopened = await fetch(streams[1]!.url, { redirect: "manual" });
+  assert.equal(reopened.status, 302);
+  const stillPlaying = await fetch(new URL(child, playlist.url));
+  assert.equal(stillPlaying.status, 200, "a second device opening the same source keeps the first one playing");
+  assert.equal(await stillPlaying.text(), SEGMENT);
+
+  const tvOrigin = "http://tv.example";
+  const preflight = await fetch(new URL(child, playlist.url), {
+    method: "OPTIONS",
+    headers: { origin: tvOrigin, "access-control-request-method": "GET", "access-control-request-headers": "range" },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+  assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /range/i);
+  for (const url of [playlist.url, new URL(child, playlist.url).toString(), location]) {
+    const crossOrigin = await fetch(url, { headers: { origin: tvOrigin, range: "bytes=0-1" } });
+    assert.ok(crossOrigin.status < 400, `${url} answered ${crossOrigin.status}`);
+    assert.equal(crossOrigin.headers.get("access-control-allow-origin"), "*", `${url} needs CORS for a web player`);
+    await crossOrigin.body?.cancel();
+  }
+  const browserSession = await fetch(`${base}/api/media/${new URL(location).pathname.split("/").at(-1)}`, { headers: { origin: tvOrigin, cookie } });
+  assert.equal(browserSession.headers.get("access-control-allow-origin"), null, "a cookie request without an addon grant gets no CORS");
+  await browserSession.body?.cancel();
+
   const revoked = await api("/api/tv-addon/installation", { method: "DELETE", body: {} });
   assert.equal(revoked.status, 200);
   assert.equal((await fetch(location, { headers: { range: "bytes=0-1" } })).status >= 400, true, "revocation reaches an issued proxy URL");
