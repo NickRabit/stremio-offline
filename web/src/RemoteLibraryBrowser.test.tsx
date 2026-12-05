@@ -1956,6 +1956,29 @@ describe("RemoteLibraryBrowser native copy", () => {
     expect(card()).not.toBeNull();
   });
 
+  it("offers To list on an identified title's menu and opens the list dialog for it", async () => {
+    const unknown: RemoteItem = { id: "m2", name: "Home video", type: "movie", providerIds: {} };
+    const known: RemoteItem = { ...movie("m1", "One"), providerIds: { imdb: "tt0000001" } };
+    browse = () => json(page([known, unknown]));
+    await render();
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    await click(host.querySelectorAll<HTMLButtonElement>(".browse-menu")[1]!);
+    // A title the catalogue cannot name has nothing a list could hold.
+    expect(actionLabels().some((text) => text.includes("To list"))).toBe(false);
+    await click(host.querySelectorAll<HTMLButtonElement>(".browse-menu")[1]!);
+    await click(host.querySelectorAll<HTMLButtonElement>(".browse-menu")[0]!);
+    await click(byText(".browse-actions button", "To list")!);
+    expect(document.querySelector('[role="dialog"][aria-label="Add “One” to a list"]')).not.toBeNull();
+  });
+
+  it("offers no To list to a child", async () => {
+    browse = () => json(page([{ ...movie("m1", "One"), providerIds: { imdb: "tt0000001" } }]));
+    await render({}, true);
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    await click(host.querySelector(".browse-menu")!);
+    expect(actionLabels().some((text) => text.includes("To list"))).toBe(false);
+  });
+
   it("offers no copy for a series, a season or a folder", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     browse = () => json(page([show]));

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star } from "lucide-react";
 import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
@@ -338,6 +338,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   /** Whether the source chooser is open: the one intent that reads every extra source group. */
   const [chooserOpen, setChooserOpen] = useState(false);
   const [addToListOpen, setAddToListOpen] = useState(false);
+  /** The title a row's own menu offers to a list: the same dialog as the detail's, for that row. */
+  const [rowListTitle, setRowListTitle] = useState<AddToListTitle | null>(null);
   /** Whether the player's own Sources panel is open: the same intent, from the play on screen. */
   const [playerSourcesOpen, setPlayerSourcesOpen] = useState(false);
   const listEpoch = useRef(0);
@@ -1896,6 +1898,23 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     } catch { /* the panel keeps the position it had */ }
   };
 
+  /** A row's catalogue title, the way the detail names it: an episode stands for its show. */
+  const rowListRef = (item: RemoteItem) => {
+    const ref = listTitleIdentity(item, item.type === "episode" ? series : null);
+    return ref && (ref.type === "movie" || ref.type === "series") ? { type: ref.type, id: ref.id } as const : null;
+  };
+  const rowListEntry = (item: RemoteItem, libraryId: string): AddToListTitle | null => {
+    const ref = rowListRef(item);
+    if (!ref) return null;
+    const shown = item.type === "episode" && series ? series : item;
+    return {
+      ...ref,
+      name: shown.name,
+      ...(shown.year != null ? { year: String(shown.year) } : {}),
+      ...(shown.poster ? { poster: shown.poster } : {}),
+      origin: { kind: "remote", libraryId },
+    };
+  };
   const renderTile = (item: RemoteItem, onOpen: (item: RemoteItem) => void, preview: PreviewInput): ReactNode => {
     const key = `${preview.parentId ?? "root"}:${item.id}`;
     if (item.type === "folder" || item.type === "season") {
@@ -1933,6 +1952,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         </button>}
         {/* Only a playable original can be copied; a folder, a series or a season never is. The
             versions are read once when this is pressed, never while the tile merely draws. */}
+        {!child && selected && rowListRef(item) && <button onClick={() => { closeMenu(); setRowListTitle(rowListEntry(item, selected.id)); }}><ListPlus/> {t("detail.action.list")}</button>}
         {!child && playable && <button onClick={() => { closeMenu(); if (selectedRef.current) setSaveRequest({ library: saveLibrary(selectedRef.current), item, knownSources: null }); }}><HardDrive/> {t("save.toLibrary")}</button>}
         <button onClick={() => { closeMenu(); onOpen(item); }}>{item.type === "series" ? <><FolderOpen/> {t("library.openFolder")}</> : <><CirclePlay/> {t("mediaServer.versions")}</>}</button>
       </LibraryItemMenu>
@@ -2216,6 +2236,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       onClose={() => setAddonSave(null)}
       onSubmit={(target) => submitAddonSave(addonSave, target)}/>}
     {addToListOpen && listTitle && <AddToListDialog title={listTitle} onClose={() => setAddToListOpen(false)}/>}
+    {rowListTitle && <AddToListDialog title={rowListTitle} onClose={() => setRowListTitle(null)}/>}
     {saveRequest && <NativeLibrarySaveDialog
       key={`${saveRequest.item.id}:${saveRequest.knownSources ? "known" : "lazy"}`}
       library={saveRequest.library}
