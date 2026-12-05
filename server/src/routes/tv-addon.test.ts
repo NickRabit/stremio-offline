@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -14,7 +15,7 @@ import { ResourceError, type ResourceOwner } from "../media-resources.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
-import type { AddonRecord, StreamItem } from "../types.js";
+import type { AddonRecord, MetaItem, StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
 import {
   AddonLookupLimiter,
@@ -63,10 +64,31 @@ interface GrantCall {
   live?: () => boolean;
 }
 
+interface AddonCatalogCall {
+  addon: AddonRecord;
+  type: string;
+  id: string;
+  extra: { search?: string; skip: number; genre?: string };
+  signal: AbortSignal;
+}
+
+interface TitleMetaCall {
+  type: string;
+  id: string;
+  language: string;
+  viewer: { id: string; role: "admin" | "user" };
+}
+
 interface Harness {
   base: string;
   users: UserRecord[];
   addons: AddonRecord[];
+  addonCatalogCalls: AddonCatalogCall[];
+  titleMetaCalls: TitleMetaCall[];
+  languageCalls: string[];
+  imageFetches: string[];
+  imageSources: Map<string, { url: string; type: string; bytes: Buffer }>;
+  uiLanguages: Map<string, string>;
   addonOrder: Map<string, string[]>;
   libraries: LibraryRecord[];
   settings: Record<string, unknown>;
@@ -139,6 +161,40 @@ const addon = (key: string, name: string, allowedUsers: string[], manifestUrl = 
   },
 });
 
+const catalogueAddon = (
+  key: string,
+  name: string,
+  allowedUsers: string[],
+  over: Partial<AddonRecord> = {},
+): AddonRecord => ({
+  ...addon(key, name, allowedUsers),
+  role: "both",
+  manifest: {
+    id: `id.${key}`,
+    name,
+    version: "1.0.0",
+    resources: [
+      "catalog",
+      { name: "meta", types: ["movie"], idPrefixes: [`${key}:`] },
+      { name: "stream", types: ["movie", "series"], idPrefixes: ["tt", `${key}:`] },
+    ],
+    types: ["movie"],
+    idPrefixes: ["tt", `${key}:`],
+    catalogs: [{
+      type: "movie",
+      id: "popular",
+      name: "Populární",
+      extra: [
+        { name: "genre", options: ["Akční", "Komedie"] },
+        { name: "skip" },
+        { name: "search" },
+      ],
+    }],
+    ...over.manifest,
+  },
+  ...over,
+});
+
 const deferred = () => {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });
@@ -153,6 +209,8 @@ const mount = async (options: {
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
   remoteStreams?: TvAddonDeps["remoteStreams"];
+  addonCatalog?: TvAddonDeps["addonCatalog"];
+  titleMeta?: TvAddonDeps["titleMeta"];
   tickets?: (now: () => number) => AddonMediaTickets;
   titlesGate?: () => Promise<void>;
   filesGate?: () => Promise<void>;
@@ -260,6 +318,26 @@ const mount = async (options: {
   const grants: GrantCall[] = [];
   const validResources = new Set<string>();
   const addonOrder = new Map<string, string[]>();
+  const addonCatalogCalls: AddonCatalogCall[] = [];
+  const titleMetaCalls: TitleMetaCall[] = [];
+  const languageCalls: string[] = [];
+  const imageFetches: string[] = [];
+  const imageSources = new Map<string, { url: string; type: string; bytes: Buffer }>();
+  const uiLanguages = new Map<string, string>();
+  const imageIds = new Map<string, string>();
+  let imageSequence = 0;
+  const proxied = (value: string) => {
+    const known = imageIds.get(value);
+    if (known) return `/api/image/${known}`;
+    const id = (++imageSequence).toString(36).padStart(32, "0");
+    imageIds.set(value, id);
+    imageSources.set(id, {
+      url: value,
+      type: /\.svg(?:$|\?)/i.test(value) ? "image/svg+xml" : "image/jpeg",
+      bytes: Buffer.from(`image:${value}`),
+    });
+    return `/api/image/${id}`;
+  };
   let resourceSequence = 0;
   let now = Date.now();
   const tickets = options.tickets ? options.tickets(() => now) : new AddonMediaTickets(() => now);
@@ -281,6 +359,7 @@ const mount = async (options: {
     libraries: () => state.libraries,
     settings: () => state.settings,
     userData: (id: string) => ({ addonOrder: addonOrder.get(id) }),
+    prefs: (id: string) => ({ uiLanguage: uiLanguages.get(id) ?? "en" }),
     mediaConnections: () => state.mediaConnections,
     remoteLibraries: () => state.remoteLibraries,
     update: async (mutator: (state: FakeState) => unknown) => {
@@ -320,6 +399,12 @@ const mount = async (options: {
     base: "",
     users,
     addons: state.addons,
+    addonCatalogCalls,
+    titleMetaCalls,
+    languageCalls,
+    imageFetches,
+    imageSources,
+    uiLanguages,
     addonOrder,
     libraries,
     settings,
@@ -393,6 +478,42 @@ const mount = async (options: {
     remoteStreams: async (addons, type, id, signal) => {
       remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
       return options.remoteStreams ? options.remoteStreams(addons, type, id, signal) : [];
+    },
+    addonCatalog: async (addon, type, id, extra, signal) => {
+      addonCatalogCalls.push({ addon, type, id, extra, signal });
+      return options.addonCatalog ? options.addonCatalog(addon, type, id, extra, signal) : [];
+    },
+    titleMeta: async (type, id, language, viewer, signal) => {
+      titleMetaCalls.push({ type, id, language, viewer });
+      return options.titleMeta ? options.titleMeta(type, id, language, viewer, signal) : null;
+    },
+    languageOf: (id) => {
+      languageCalls.push(id);
+      return uiLanguages.get(id) ?? "en";
+    },
+    images: {
+      rewriteMeta: <T extends MetaItem>(item: T): T => {
+        const next = { ...item } as Record<string, unknown>;
+        for (const key of ["poster", "background", "logo"]) {
+          if (typeof next[key] === "string") next[key] = proxied(next[key] as string);
+        }
+        if (Array.isArray(next.videos)) {
+          next.videos = next.videos.map((video) => {
+            const copy = { ...video };
+            if (typeof copy.thumbnail === "string") copy.thumbnail = proxied(copy.thumbnail);
+            return copy;
+          });
+        }
+        return next as T;
+      },
+      fetch: async (id, signal) => {
+        imageFetches.push(id);
+        if (signal?.aborted) return undefined;
+        const source = imageSources.get(id);
+        return source ? { file: source.url, type: source.type, etag: `"${id}"` } : undefined;
+      },
+      readCached: async (id, signal) => signal?.aborted ? undefined : imageSources.get(id)?.bytes,
+      source: (id) => imageSources.get(id)?.url,
     },
     mediaResources: {
       mediaStream: (stream, owner) => {
@@ -496,6 +617,13 @@ const bearerOf = (manifestUrl: string) => {
   const parts = new URL(manifestUrl).pathname.split("/").filter(Boolean);
   return parts[parts.indexOf("tv-addon") + 1]!;
 };
+const addonCatalogueId = (addonKey: string, catalogueId: string) =>
+  `ad.${Buffer.from(addonKey).toString("base64url")}.${Buffer.from(catalogueId).toString("base64url")}`;
+const artSignatureFor = (user: UserRecord, imageId: string) =>
+  createHmac("sha256", user.secret)
+    .update(`${addonInstallationSid(user)}\0art\0${imageId}`)
+    .digest("base64url")
+    .slice(0, 32);
 const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id: string) => {
   const bearer = bearerOf(manifestUrl);
   const response = await fetch(`${harness.base}/tv-addon/${bearer}/stream/${type}/${id}.json`);
@@ -733,6 +861,257 @@ test("the manifest lists each visible library in library order and only its cata
     `lib.${LIBRARY}.movie`,
     `lib.${LIBRARY}.series`,
   ]);
+});
+
+test("the TV manifest mirrors every granted catalogue addon as its own row", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const sosac = catalogueAddon("sosac", "Sosáč", [ADULT]);
+  harness.addons.push(
+    sosac,
+    catalogueAddon("ungranted", "Not granted", [OTHER]),
+    catalogueAddon("sources-only", "Sources only", [ADULT], { role: "source" }),
+    catalogueAddon("child-only", "Child only", [CHILD]),
+  );
+
+  const manifest = await (await fetch(await issue(harness, ADULT))).json() as {
+    catalogs: Array<{ id: string; name: string; extra: unknown[] }>;
+    resources: Array<string | { name: string; idPrefixes: string[] }>;
+    idPrefixes: string[];
+    types: string[];
+  };
+  const mirrorId = addonCatalogueId("sosac", "popular");
+  assert.deepEqual(manifest.catalogs.map((entry) => entry.id), [
+    `lib.${LIBRARY}.movie`,
+    `lib.${LIBRARY}.series`,
+    `lib.${NESTED}.movie`,
+    `lib.${NESTED}.series`,
+    mirrorId,
+  ]);
+  assert.equal(manifest.catalogs.at(-1)!.name, "Sosáč – Populární");
+  assert.deepEqual(manifest.catalogs.at(-1)!.extra, [
+    { name: "genre", options: ["Akční", "Komedie"] },
+    { name: "skip" },
+    { name: "search" },
+  ]);
+  const meta = manifest.resources.find((entry): entry is { name: string; idPrefixes: string[] } =>
+    typeof entry !== "string" && entry.name === "meta")!;
+  const stream = manifest.resources.find((entry): entry is { name: string; idPrefixes: string[] } =>
+    typeof entry !== "string" && entry.name === "stream")!;
+  assert.deepEqual(meta.idPrefixes, ["soff:", "sosac:"]);
+  assert.deepEqual(stream.idPrefixes, ["tt", "soff:", "sosac:"]);
+  assert.deepEqual(manifest.idPrefixes, ["tt", "soff:", "sosac:"]);
+  assert.equal(meta.idPrefixes.filter((prefix) => prefix === "tt").length, 0);
+
+  const child = harness.users.find((entry) => entry.id === CHILD)!;
+  child.catalogue = false;
+  const childManifest = await (await fetch(await issue(harness, ADMIN, CHILD))).json() as {
+    catalogs: Array<{ id: string; name: string }>;
+  };
+  assert.equal(childManifest.catalogs.some((entry) => entry.name?.startsWith("Child only – ")), false);
+  assert.equal(childManifest.catalogs.some((entry) => entry.id.startsWith("ad.")), false);
+});
+
+test("an addon catalogue row passes its extras and returns only TV-safe metadata", async (t) => {
+  const harness = await mount({
+    addonCatalog: async () => [{
+      id: "sosac:1",
+      type: "movie",
+      name: "Sosáč film",
+      poster: "https://art.example/poster.jpg",
+      background: "https://art.example/background.jpg",
+      logo: "https://art.example/logo.png",
+      description: "Description",
+      cast: [{ name: "Object cast" }, "Actor"],
+      links: [{ category: "private" }],
+      website: "https://private.example",
+      videos: [{
+        id: "sosac:1:1:1",
+        title: "Episode",
+        season: 1,
+        episode: 1,
+        thumbnail: "https://art.example/episode.jpg",
+        overview: "Episode overview",
+        links: ["private"],
+      }],
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(
+    harness,
+    manifestUrl,
+    "movie",
+    addonCatalogueId("sosac", "popular"),
+    "genre=Ak%C4%8Dn%C3%AD&skip=20&search=film",
+  );
+  assert.equal(harness.addonCatalogCalls.length, 1);
+  assert.equal(harness.addonCatalogCalls[0]!.addon.key, "sosac");
+  assert.equal(harness.addonCatalogCalls[0]!.type, "movie");
+  assert.equal(harness.addonCatalogCalls[0]!.id, "popular");
+  assert.deepEqual(harness.addonCatalogCalls[0]!.extra, { search: "film", skip: 20, genre: "Akční" });
+  const meta = listing.metas[0] as unknown as Record<string, unknown>;
+  assert.match(String(meta.poster), new RegExp(`^${harness.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/tv-addon/art/${ADULT}/[A-Za-z0-9_-]{32}/[A-Za-z0-9_-]{32}$`));
+  assert.match(String(meta.background), /\/tv-addon\/art\//);
+  assert.match(String(meta.logo), /\/tv-addon\/art\//);
+  assert.deepEqual(meta.cast, ["Actor"]);
+  assert.deepEqual(meta.videos, [{
+    id: "sosac:1:1:1",
+    title: "Episode",
+    season: 1,
+    episode: 1,
+    overview: "Episode overview",
+    thumbnail: (meta.videos as Array<{ thumbnail: string }>)[0]!.thumbnail,
+  }]);
+  for (const field of ["links", "website", "behaviorHints", "trailers", "streams"]) assert.equal(field in meta, false);
+});
+
+test("an addon catalogue page is dropped if its grant is lost while it is pending", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    addonCatalog: async () => {
+      started.resolve();
+      await release.promise;
+      return [{ id: "sosac:1", type: "movie", name: "Leaked title" }];
+    },
+  });
+  t.after(harness.close);
+  const granted = catalogueAddon("sosac", "Sosáč", [ADULT]);
+  harness.addons.push(granted);
+  const manifestUrl = await issue(harness, ADULT);
+  const path = `${harness.base}/tv-addon/${bearerOf(manifestUrl)}/catalog/movie/${addonCatalogueId("sosac", "popular")}.json`;
+  const pending = fetch(path);
+  await started.promise;
+  granted.allowedUsers = [];
+  release.resolve();
+  const response = await pending;
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { metas: [] });
+});
+
+test("an addon catalogue page is refused when the installation rotates while pending", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    addonCatalog: async () => {
+      started.resolve();
+      await release.promise;
+      return [{ id: "sosac:1", type: "movie", name: "Old installation title" }];
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const pending = fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/catalog/movie/${addonCatalogueId("sosac", "popular")}.json`);
+  await started.promise;
+  await issue(harness, ADULT);
+  release.resolve();
+  const response = await pending;
+  assert.equal(response.status, 404);
+});
+
+test("addon metadata uses the account language and ignores unknown or unadvertised prefixes", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({
+      id,
+      type,
+      name: "Sosáč detail",
+      background: "https://art.example/detail.jpg",
+      streams: [{ url: "https://private.example" }],
+    }),
+  });
+  t.after(harness.close);
+  harness.uiLanguages.set(ADULT, "cs");
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+
+  const detail = await metaOf(harness, manifestUrl, "movie", "sosac:1");
+  assert.equal(detail.meta?.name, "Sosáč detail");
+  assert.equal(harness.titleMetaCalls.length, 1);
+  assert.equal(harness.titleMetaCalls[0]!.language, "cs");
+  assert.equal(harness.titleMetaCalls[0]!.viewer.id, ADULT);
+  assert.match(detail.meta!.background, /\/tv-addon\/art\//);
+  assert.equal("streams" in detail.meta!, false);
+
+  const unknown = await metaOf(harness, manifestUrl, "movie", "unknown:1");
+  assert.equal(unknown.meta, null);
+  assert.equal(harness.titleMetaCalls.length, 1);
+});
+
+test("signed addon artwork is cookie-free, installation-bound and rejects SVG", async (t) => {
+  const harness = await mount({
+    addonCatalog: async () => [{
+      id: "sosac:1",
+      type: "movie",
+      name: "Sosáč film",
+      poster: "https://art.example/poster.jpg",
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT, OTHER]));
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", addonCatalogueId("sosac", "popular"));
+  const artUrl = listing.metas[0]!.poster;
+  const valid = await fetch(artUrl);
+  assert.equal(valid.status, 200);
+  assert.equal(valid.headers.get("content-type"), "image/jpeg");
+  assert.equal(valid.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(await valid.text(), "image:https://art.example/poster.jpg");
+
+  const tampered = new URL(artUrl);
+  tampered.pathname = `${tampered.pathname.slice(0, -1)}${tampered.pathname.endsWith("A") ? "B" : "A"}`;
+  assert.equal((await fetch(tampered)).status, 404);
+
+  await issue(harness, OTHER);
+  const otherUser = new URL(artUrl);
+  const parts = otherUser.pathname.split("/");
+  parts[3] = OTHER;
+  otherUser.pathname = parts.join("/");
+  assert.equal((await fetch(otherUser)).status, 404);
+
+  await issue(harness, ADULT);
+  assert.equal((await fetch(artUrl)).status, 404);
+
+  const unknownId = "u".repeat(32);
+  const adult = harness.users.find((entry) => entry.id === ADULT)!;
+  assert.equal((await fetch(`${harness.base}/tv-addon/art/${ADULT}/${unknownId}/${artSignatureFor(adult, unknownId)}`)).status, 404);
+
+  const svgId = "s".repeat(32);
+  harness.imageSources.set(svgId, { url: "https://art.example/poster.svg", type: "image/svg+xml", bytes: Buffer.from("<svg/>") });
+  assert.equal((await fetch(`${harness.base}/tv-addon/art/${ADULT}/${svgId}/${artSignatureFor(adult, svgId)}`)).status, 404);
+});
+
+test("addon ids use the stream route's remote lookup like IMDb ids", async (t) => {
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://source.example/video.mp4",
+      addonKey: "sosac",
+      addonName: "Sosáč",
+      title: "Sosáč source",
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+
+  const listing = await streamsOf(harness, manifestUrl, "movie", "sosac:1");
+  assert.deepEqual(harness.remoteCalls.at(-1), { addons: ["sosac"], type: "movie", id: "sosac:1" });
+  assert.deepEqual(listing.streams.map((stream) => stream.name), ["Sosáč"]);
+});
+
+test("addon catalogue, meta and stream requests share one installation lookup budget", async (t) => {
+  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 3) });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const bearer = bearerOf(manifestUrl);
+  const row = addonCatalogueId("sosac", "popular");
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/${row}.json`)).status, 200);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/meta/movie/sosac:1.json`)).status, 200);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/sosac:1.json`)).status, 200);
+  assert.equal((await fetch(`${harness.base}/tv-addon/${bearer}/catalog/movie/${row}.json`)).status, 429);
 });
 
 test("catalogue search folds case and diacritics, requires every word and keeps an encoded ampersand", async (t) => {
