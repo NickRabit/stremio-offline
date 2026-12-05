@@ -25,11 +25,16 @@ import {
   type LibraryRecord,
   type Viewer,
 } from "../libraries.js";
+import { localCopySummary } from "../library-file-facts.js";
+import { listedLocalCopyEvidence } from "../local-copy-admission.js";
 import { ResourceError, safeSourceText, type MediaResources, type ResourceOwner } from "../media-resources.js";
+import type { MediaInfo } from "../probe.js";
 import { ForbiddenError } from "../roles.js";
 import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHomeRowId, type HomeRowId } from "../home.js";
 import { uiText } from "../notifications/render.js";
 import { UI_LANGUAGES } from "../language.js";
+import { sourceVideoFacts } from "../source-rule-verdict.js";
+import { heightLabel, sourceFactsLine, sourceLanguagesLine } from "../tv-source-label.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
@@ -60,6 +65,11 @@ export interface AddonLocalCopy {
   libraryId: string;
   size: number;
   modified: string;
+}
+
+export interface AddonLocalCopyFacts {
+  info: MediaInfo;
+  subtitleSidecars: readonly (string | undefined)[];
 }
 
 export interface AddonLibraryTitle {
@@ -235,6 +245,7 @@ export interface TvAddonDeps extends RouteContext {
   /** `nestedHidden` for one library with the carve-outs worked out once, for whole listings. */
   nestedHiddenTest?(library: LibraryRecord, viewer: Viewer): (relative: string) => boolean;
   localCopies(type: string, id: string, viewer: Viewer): Promise<AddonLocalCopy[]>;
+  localCopyFacts?(copies: AddonLocalCopy[]): Promise<Map<string, AddonLocalCopyFacts>>;
   libraryTitles(viewer: Viewer): Promise<AddonLibraryTitle[]>;
   titleFiles(key: string, viewer: Viewer): Promise<Array<AddonLocalCopy & { season?: number; episode?: number }>>;
   titleArtwork(key: string, role: "poster" | "background"): Promise<string | undefined>;
@@ -1417,6 +1428,19 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }));
       return checked.filter((item): item is { copy: AddonLocalCopy; size: number } => item !== undefined);
     };
+    const withFacts = async (candidates: Array<{ copy: AddonLocalCopy; size: number }>) => {
+      const facts = deps.localCopyFacts
+        ? Promise.resolve()
+          .then(() => deps.localCopyFacts!(candidates.map(({ copy, size }) => ({
+            key: copy.key,
+            libraryId: copy.libraryId,
+            size,
+            modified: copy.modified,
+          }))))
+          .catch((): Map<string, AddonLocalCopyFacts> => new Map())
+        : Promise.resolve(new Map<string, AddonLocalCopyFacts>());
+      return { candidates, facts };
+    };
 
     // The local copies and the addons are asked side by side: a slow addon must not add up
     // with a slow NAS disk, and copies are checked on disk in parallel for the same reason.
@@ -1424,15 +1448,17 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       ? (async () => {
         const match = soffEpisode ?? /^soff:(.*)$/.exec(id)!;
         const title = await resolveSoff(viewer, match[1]!, type).catch(() => undefined);
-        if (!title) return [];
+        if (!title) return withFacts([]);
         const files = await titleFiles(title.key, viewer)
           .catch((): Array<AddonLocalCopy & { season?: number; episode?: number }> => []);
         const selected = soffEpisode
           ? files.filter((copy) => copy.season === Number(soffEpisode[2]) && copy.episode === Number(soffEpisode[3]))
           : files;
-        return checkedCopies(selected);
+        return withFacts(await checkedCopies(selected));
       })()
-      : (async () => checkedCopies(await localCopies(type, id, viewer).catch((): AddonLocalCopy[] => [])))();
+      : (async () => withFacts(await checkedCopies(
+        await localCopies(type, id, viewer).catch((): AddonLocalCopy[] => []),
+      )))();
     const streamAddons = soffMovie || soffEpisode || (install.child && !install.catalogue)
       ? []
       : orderedForUser(
@@ -1445,7 +1471,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const remoteLookup = streamAddons.length
       ? loadRemoteStreams(streamAddons, type, id, disconnect.signal).catch((): StreamItem[] => [])
       : Promise.resolve([]);
-    const [candidates, items] = await Promise.all([localLookup, remoteLookup]);
+    const [{ candidates, facts: factsLookup }, items] = await Promise.all([localLookup, remoteLookup]);
+    const facts = await factsLookup;
     if (disconnect.signal.aborted) return;
     const usable = items.filter((item): item is StreamItem & { addonKey: string; url: string } => {
       if (typeof item.addonKey !== "string" || typeof item.url !== "string") return false;
@@ -1474,9 +1501,36 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const url = `${base}/tv-addon/media/${issued.id}`;
       const filename = safeName(posixBase(copy.key), copy.key) ?? "Local media";
       const notWebReady = !url.startsWith("https://") || !/\.(?:mp4|m4v)$/i.test(filename);
+      let name = "Stremio Offline";
+      let title = filename;
+      let description = filename;
+      const read = facts.get(copy.key);
+      if (read) {
+        const videoFacts = sourceVideoFacts(listedLocalCopyEvidence(
+          { key: copy.key, size },
+          0,
+          filename,
+          read,
+        ));
+        const summary = localCopySummary(read.info, read.subtitleSidecars);
+        const height = heightLabel(videoFacts?.heightPixels);
+        if (height) name += `\n${height}`;
+        const languages = sourceLanguagesLine(
+          summary.audioLanguages,
+          summary.subtitleLanguages,
+          summary.subtitleLanguages.length ? uiText("player.subtitles", deps.languageOf(install.id)) : "",
+        );
+        title = description = [
+          filename,
+          sourceFactsLine({ size, video: videoFacts, audio: summary.audioFacts }),
+          ...(languages ? [languages] : []),
+        ].join("\n");
+      }
+      const safeText = (value: string) => safeSourceText(value, { url, behaviorHints: { filename } }) ?? "";
       listed.push({
-        name: "Stremio Offline",
-        title: filename,
+        name: safeText(name),
+        title: safeText(title),
+        description: safeText(description),
         url,
         behaviorHints: {
           filename,

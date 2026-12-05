@@ -80,7 +80,7 @@ import { starredPath, titleOfPath } from "./favorite-identity.js";
 import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
 import { LibraryScan } from "./library-scan.js";
 import { probe } from "./probe.js";
-import { createLibraryFileFacts } from "./library-file-facts.js";
+import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
 import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
 import { LibraryAutoScan } from "./library-autoscan.js";
 import { watchLibrary } from "./library-watch.js";
@@ -1530,6 +1530,15 @@ const libraryFileFacts = createLibraryFileFacts({
   database,
   probe: (key, signal) => probe(mediaPath(key), signal),
 });
+const TV_SOURCE_FACTS_WAIT_MS = 1_000;
+const localCopyFacts = async (copies: readonly LibraryFileStamp[], waitMs?: number) => {
+  const read = await libraryFileFacts.read(copies, waitMs === undefined ? undefined : { waitMs });
+  return new Map(await Promise.all([...read].map(async ([key, info]) => {
+    const sidecars = await Promise.resolve().then(() => subtitleSidecars(mediaPath(key)))
+      .catch(() => ({ names: [] as string[] }));
+    return [key, { info, subtitleSidecars: sidecars.names.map(sidecarLanguage) }] as const;
+  })));
+};
 
 const libraryProbe = createLibraryProbe();
 const libraryHealth = new Map<string, LibraryHealth>();
@@ -1955,13 +1964,7 @@ registerCatalogRoutes(app, {
       .map(([, record]) => record);
     return ownedTitleKeys(records, (kind, imdb) => tmdbIds.tmdbOf(kind, imdb));
   },
-  localCopyFacts: async (copies) => {
-    const read = await libraryFileFacts.read(copies);
-    return new Map(await Promise.all([...read].map(async ([key, info]) => {
-      const sidecars = await Promise.resolve().then(() => subtitleSidecars(mediaPath(key))).catch(() => ({ names: [] as string[] }));
-      return [key, { info, subtitleSidecars: sidecars.names.map(sidecarLanguage) }] as const;
-    })));
-  },
+  localCopyFacts,
   // The same two reads, and for the same reason: only the last walk of a library is needed to
   // name the episode a bound file holds.
   libraryUnits: () => libraryUnits({ stale: true }),
@@ -3674,6 +3677,7 @@ registerTvAddonRoutes(app, {
   nestedHidden,
   nestedHiddenTest,
   localCopies: localCopiesForViewer,
+  localCopyFacts: (copies) => localCopyFacts(copies, TV_SOURCE_FACTS_WAIT_MS),
   libraryTitles: tvAddonLibraryTitles,
   titleFiles: tvAddonTitleFiles,
   titleArtwork: tvAddonTitleArtwork,
