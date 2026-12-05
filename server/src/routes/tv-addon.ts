@@ -8,7 +8,7 @@ import {
   readAddonInstallationAccount,
   revokeAddonInstallation,
 } from "../addon-installation.js";
-import { allowedAddons, orderedForUser, orderFor, streams as addonStreams } from "../addons.js";
+import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, streams as addonStreams, supports } from "../addons.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { build } from "../build.js";
 import { AppError } from "../errors.js";
@@ -435,34 +435,36 @@ interface TvCatalogExtra {
   options?: string[];
 }
 
-const catalogueExtras = (definition: CatalogDefinition): TvCatalogExtra[] => {
-  const wanted = new Set(["search", "genre", "skip"]);
-  if (Array.isArray(definition.extra)) {
-    return definition.extra.filter((entry) => wanted.has(entry.name)).map((entry) => ({
-      name: entry.name,
-      ...(entry.isRequired !== undefined ? { isRequired: entry.isRequired } : {}),
-      ...(entry.name === "genre" && Array.isArray(entry.options)
-        ? { options: entry.options.filter((option): option is string => typeof option === "string").slice(0, 400) }
-        : {}),
-    }));
-  }
+const TV_EXTRAS = ["search", "genre", "skip"] as const;
 
-  const extras: TvCatalogExtra[] = (definition.extraSupported ?? [])
-    .filter((name): name is "search" | "skip" => name === "search" || name === "skip")
-    .map((name) => ({ name }));
-  if (Array.isArray(definition.genres)) {
-    extras.push({ name: "genre", options: definition.genres.filter((genre): genre is string => typeof genre === "string").slice(0, 400) });
-  }
-  if (!extras.some((entry) => entry.name === "skip")) extras.push({ name: "skip" });
-  return extras;
+/** The extras a TV row offers, read the way the rest of the server reads a catalogue: the
+ *  current `extra` list and the older `extraSupported` / `extraRequired` / `genres` spelling.
+ *  A catalogue that requires anything a TV cannot send is no row at all (`undefined`). */
+const catalogueExtras = (definition: CatalogDefinition): TvCatalogExtra[] | undefined => {
+  const required = new Set(requiredExtras(definition));
+  if ([...required].some((name) => !(TV_EXTRAS as readonly string[]).includes(name))) return undefined;
+  const genreOptions = (definition.extra?.find((entry) => entry.name === "genre")?.options ?? definition.genres ?? [])
+    .filter((option): option is string => typeof option === "string").slice(0, 400);
+  // In the addon's own order where it lists them; the older spelling has no order to keep.
+  const declaredOrder = [...(definition.extra ?? []).map((entry) => entry.name), ...TV_EXTRAS];
+  return TV_EXTRAS.filter((name) => declaresExtra(definition, name) || (name === "genre" && Array.isArray(definition.genres)))
+    .sort((left, right) => declaredOrder.indexOf(left) - declaredOrder.indexOf(right))
+    .map((name) => ({
+      name,
+      ...(required.has(name) ? { isRequired: true } : {}),
+      ...(name === "genre" && genreOptions.length ? { options: genreOptions } : {}),
+    }));
 };
 
-const mirroredCatalogue = (addon: AddonRecord, definition: CatalogDefinition) => ({
-  type: definition.type,
-  id: `ad.${b64(addon.key)}.${b64(definition.id)}`,
-  name: `${addon.manifest.name} – ${definition.name ?? definition.id}`,
-  extra: catalogueExtras(definition),
-});
+const mirroredCatalogue = (addon: AddonRecord, definition: CatalogDefinition) => {
+  const extra = catalogueExtras(definition);
+  return extra ? {
+    type: definition.type,
+    id: `ad.${b64(addon.key)}.${b64(definition.id)}`,
+    name: `${addon.manifest.name} – ${definition.name ?? definition.id}`,
+    extra,
+  } : undefined;
+};
 
 const collectMetaPrefixes = (addon: AddonRecord, prefixes: Set<string>) => {
   for (const resource of addon.manifest.resources ?? []) {
@@ -481,7 +483,9 @@ const mirrorFacts = (addons: AddonRecord[]) => {
   const prefixes = new Set<string>();
   for (const addon of addons) {
     for (const definition of addon.manifest.catalogs ?? []) {
-      catalogs.push(mirroredCatalogue(addon, definition));
+      const row = mirroredCatalogue(addon, definition);
+      if (!row) continue;
+      catalogs.push(row);
       types.add(definition.type);
     }
     collectMetaPrefixes(addon, prefixes);
@@ -531,10 +535,12 @@ const imageSignature = (user: UserRecord, h: string, role: "poster" | "backgroun
   return createHmac("sha256", user.secret).update(`${sid}\0${h}\0${role}`).digest("base64url").slice(0, 32);
 };
 
-const artSignature = (user: UserRecord, id: string): string | undefined => {
+/** Bound to the installation, the picture and the addon it came from: losing that addon ends
+ *  the picture too. */
+const artSignature = (user: UserRecord, addonKey: string, id: string): string | undefined => {
   const sid = addonInstallationSid(user);
   if (!sid) return undefined;
-  return createHmac("sha256", user.secret).update(`${sid}\0art\0${id}`).digest("base64url").slice(0, 32);
+  return createHmac("sha256", user.secret).update(`${sid}\0art\0${addonKey}\0${id}`).digest("base64url").slice(0, 32);
 };
 
 const sameSignature = (actual: string, expected: string | undefined): boolean => {
@@ -571,24 +577,32 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
   const metaPrefixes = (install: UserRecord) => metaPrefixesOf(mirroredAddons(install));
 
-  const metaPrefix = (id: string): string | undefined => {
-    const colon = id.indexOf(":");
-    return colon < 0 ? undefined : id.slice(0, colon + 1);
-  };
-
+  // Matched the way the rest of the server matches an addon's ids: by `startsWith`, so a
+  // prefix `abc` covers `abc123` and `abc:123` alike.
   const isAddonMetaId = (id: string, prefixes: string[]): boolean =>
-    id.length <= 300 && !id.includes("/") && prefixes.includes(metaPrefix(id) ?? "");
+    id.length <= 300 && !id.includes("/") && prefixes.some((prefix) => id.startsWith(prefix));
 
-  const tvMeta = (item: MetaItem, base: string, user: UserRecord, detail: boolean): MetaItem => {
-    const source = deps.images.rewriteMeta(item, detail) as MetaItem & Record<string, unknown>;
+  /** The mirrored addon a title's id belongs to: the first, in the account's order, whose meta
+   *  resource serves it. Its artwork is tied to that addon. */
+  const ownerOfId = (addons: AddonRecord[], type: string, id: string): AddonRecord | undefined =>
+    addons.find((addon) => supports(addon, "meta", type, id) && metaPrefixesOf([addon]).some((prefix) => id.startsWith(prefix)));
+
+  /** Who the merged metadata is read from: any change while it is read voids the answer. */
+  const providerSet = (install: UserRecord): string => [
+    install.child && !install.catalogue ? "child" : "",
+    ...allowedAddons(store.addons(), { id: install.id, role: install.role }).map((addon) => addon.key),
+    "|",
+    ...mirroredAddons(install).map((addon) => addon.key),
+  ].join(",");
+
+  const tvMeta = (item: MetaItem, base: string, user: UserRecord, addonKey: string | undefined, detail: boolean): MetaItem => {
+    // Always through the NAS: a TV talks to nobody else, whatever the web's secure mode says.
+    const source = deps.images.rewriteMeta(item, detail, true) as MetaItem & Record<string, unknown>;
     const artwork = (value: unknown): string | undefined => {
-      if (typeof value !== "string") return undefined;
-      if (value.startsWith("/api/image/")) {
-        const id = value.slice("/api/image/".length).split("?", 1)[0]!;
-        const signature = artSignature(user, id);
-        return signature ? `${base}/tv-addon/art/${user.id}/${id}/${signature}` : undefined;
-      }
-      return /^https?:\/\//i.test(value) ? value : undefined;
+      if (typeof value !== "string" || addonKey === undefined || !value.startsWith("/api/image/")) return undefined;
+      const id = value.slice("/api/image/".length).split("?", 1)[0]!;
+      const signature = artSignature(user, addonKey, id);
+      return signature ? `${base}/tv-addon/art/${user.id}/${b64(addonKey)}/${id}/${signature}` : undefined;
     };
     const result: Record<string, unknown> = {
       id: source.id,
@@ -802,7 +816,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     "/tv-addon/:bearer/catalog/:type/:catalog/:extra.json",
     "/tv-addon/:bearer/meta/:type/:file",
     "/tv-addon/:bearer/stream/:type/:file",
-    "/tv-addon/art/:userId/:imageId/:sig",
+    "/tv-addon/art/:userId/:source/:imageId/:sig",
     "/tv-addon/image/:userId/:title/:role/:file",
     "/tv-addon/media/:ticket",
   ], (_req, res) => {
@@ -851,7 +865,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const genreValue = query.get("genre");
       const search = searchValue === null ? undefined : searchValue.slice(0, 200);
       const genre = genreValue === null ? undefined : genreValue.slice(0, 200);
-      const declaredGenre = catalogueExtras(definition).find((entry) => entry.name === "genre");
+      const declared = catalogueExtras(definition);
+      if (!declared) return res.json({ metas: [] });
+      const declaredGenre = declared.find((entry) => entry.name === "genre");
       if (genre !== undefined && declaredGenre?.options?.length && !declaredGenre.options.includes(genre)) {
         return res.json({ metas: [] });
       }
@@ -874,7 +890,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         || !readAddonInstallationAccount(store, currentInstall, { addonKey })) {
         return res.json({ metas: [] });
       }
-      return res.json({ metas: items.map((item) => tvMeta(item, base, currentInstall, false)) });
+      return res.json({ metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
     }
     const catalog = /^lib\.(lib_[0-9a-f]{8})\.(movie|series)$/.exec(catalogId);
     if (!catalog || (type !== "movie" && type !== "series") || catalog[2] !== type) return res.json({ metas: [] });
@@ -969,16 +985,21 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const viewer: Viewer = { id: install.id, role: install.role };
       const disconnect = new AbortController();
       res.once("close", () => disconnect.abort());
+      const providers = providerSet(install);
       const meta = await deps.titleMeta(type, id, deps.languageOf(install.id), viewer, disconnect.signal).catch(() => null);
       if (disconnect.signal.aborted) return;
       const currentInstall = readAddonInstallation(store, bearer);
       if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid) {
         return notFound(res);
       }
-      if (!readAddonInstallationAccount(store, currentInstall) || !isAddonMetaId(id, metaPrefixes(currentInstall))) {
+      // The answer is merged from the providers allowed when it was asked; one lost meanwhile
+      // may still be in it, so a changed set voids the answer rather than filtering it.
+      if (!readAddonInstallationAccount(store, currentInstall) || providerSet(currentInstall) !== providers
+        || !isAddonMetaId(id, metaPrefixes(currentInstall))) {
         return res.json({ meta: null });
       }
-      return res.json({ meta: meta ? tvMeta(meta, base, currentInstall, true) : null });
+      const owner = ownerOfId(mirroredAddons(currentInstall), type, id);
+      return res.json({ meta: meta ? tvMeta(meta, base, currentInstall, owner?.key, true) : null });
     }
     const viewer: Viewer = { id: install.id, role: install.role };
     const title = await resolveSoff(viewer, id.slice(5), type as "movie" | "series").catch(() => undefined);
@@ -1029,27 +1050,32 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     } });
   }));
 
-  app.get("/tv-addon/art/:userId/:imageId/:sig", asyncRoute(async (req, res) => {
+  app.get("/tv-addon/art/:userId/:source/:imageId/:sig", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const userId = String(req.params.userId);
+    const rawSource = String(req.params.source);
     const imageId = String(req.params.imageId);
     const signature = String(req.params.sig);
-    if (!ADDON_IMAGE_SIGNATURE.test(imageId) || !ADDON_IMAGE_SIGNATURE.test(signature)) return notFound(res);
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(rawSource) || !ADDON_IMAGE_SIGNATURE.test(imageId)
+      || !ADDON_IMAGE_SIGNATURE.test(signature)) return notFound(res);
+    const addonKey = Buffer.from(rawSource, "base64url").toString();
+    // The picture lives as long as the account may still use the addon it came from.
+    const allowed = (user: UserRecord | undefined): user is UserRecord => Boolean(user
+      && readAddonInstallationAccount(store, user, { addonKey })
+      && mirroredAddons(user).some((addon) => addon.key === addonKey)
+      && sameSignature(signature, artSignature(user, addonKey, imageId)));
     const user = findUserById(store.users(), userId);
-    if (!user || !readAddonInstallationAccount(store, user)
-      || !sameSignature(signature, artSignature(user, imageId)) || !deps.images.source(imageId)) return notFound(res);
+    if (!allowed(user) || !deps.images.source(imageId)) return notFound(res);
     const disconnect = new AbortController();
     res.once("close", () => disconnect.abort());
     const cached = await deps.images.fetch(imageId, disconnect.signal);
     const bytes = await deps.images.readCached(imageId, disconnect.signal);
     if (disconnect.signal.aborted) return;
     const current = findUserById(store.users(), userId);
-    if (!cached || !bytes || !current || !readAddonInstallationAccount(store, current)
-      || addonInstallationSid(current) !== addonInstallationSid(user)
-      || !sameSignature(signature, artSignature(current, imageId))) return notFound(res);
+    if (!cached || !bytes || !allowed(current)
+      || addonInstallationSid(current) !== addonInstallationSid(user)) return notFound(res);
     if (cached.type.toLowerCase().startsWith("image/svg+xml")) return notFound(res);
     res.setHeader("content-type", cached.type);
-    addonHeaders(res);
     res.setHeader("cache-control", "private, max-age=86400");
     res.end(bytes);
   }));

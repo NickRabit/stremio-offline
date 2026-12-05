@@ -115,7 +115,7 @@ function resourceUrl(addon: AddonRecord, resource: string, type: string, id: str
   return new URL(`${parts.join("/")}.json`, base).toString();
 }
 
-function supports(addon: AddonRecord, resource: string, type: string, id?: string): boolean {
+export function supports(addon: AddonRecord, resource: string, type: string, id?: string): boolean {
   const declared = addon.manifest.resources ?? [];
   const match = declared.find((entry) => typeof entry === "string" ? entry === resource : entry.name === resource);
   if (!match) return false;
@@ -154,7 +154,7 @@ export async function catalog(
 }
 
 /** Addons declare extras support in three different ways; the protocol changed over time. */
-function declaresExtra(definition: CatalogDefinition, name: string): boolean {
+export function declaresExtra(definition: CatalogDefinition, name: string): boolean {
   if (definition.extra?.some((item) => item.name === name)) return true;
   return Array.isArray(definition.extraSupported) && definition.extraSupported.includes(name);
 }
@@ -163,7 +163,7 @@ export function supportsSkip(definition: CatalogDefinition): boolean {
   return declaresExtra(definition, "skip");
 }
 
-function requiredExtras(definition: CatalogDefinition): string[] {
+export function requiredExtras(definition: CatalogDefinition): string[] {
   const fromExtra = (definition.extra ?? []).filter((item) => item.isRequired).map((item) => item.name);
   return [...new Set([...fromExtra, ...(definition.extraRequired ?? [])])];
 }
