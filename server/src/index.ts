@@ -1941,6 +1941,16 @@ const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
     }];
   });
 };
+/** Roots resolved for the TV's artwork guard, kept a minute: a grid asks for dozens at once. */
+const realRoots = new Map<string, { real: string | undefined; at: number }>();
+const realRoot = async (root: string): Promise<string | undefined> => {
+  const held = realRoots.get(root);
+  if (held && Date.now() - held.at < 60_000) return held.real;
+  const real = await realpath(root).catch(() => undefined);
+  if (realRoots.size > 1_000) realRoots.clear();
+  realRoots.set(root, { real, at: Date.now() });
+  return real;
+};
 const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") => {
   const located = isVideo(posixBase(key))
     ? await locateFileArtwork(key, role === "poster" ? "poster" : "wide")
@@ -1948,15 +1958,12 @@ const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") =
   const parsed = parseLibraryPath(key);
   const library = parsed ? libraryFor(store.libraries(), parsed.libraryId) : undefined;
   if (!located || !parsed || !library) return undefined;
-  const [file, libraryRoot, generatedRoot] = await Promise.all([
-    realpath(located).catch(() => undefined),
-    realpath(library.root).catch(() => undefined),
-    realpath(artworks.dirOf(parsed.libraryId)).catch(() => undefined),
-  ]);
-  if (!file || !((libraryRoot && isInside(file, libraryRoot)) || (generatedRoot && isInside(file, generatedRoot)))) {
-    return undefined;
-  }
-  return file;
+  const file = await realpath(located).catch(() => undefined);
+  if (!file) return undefined;
+  const libraryRoot = await realRoot(library.root);
+  if (libraryRoot && isInside(file, libraryRoot)) return file;
+  const generatedRoot = await realRoot(artworks.dirOf(parsed.libraryId));
+  return generatedRoot && isInside(file, generatedRoot) ? file : undefined;
 };
 const catalogPages = new CatalogPageCache();
 registerCatalogRoutes(app, {
@@ -3778,7 +3785,10 @@ app.use(express.static(webRoot, {
 }));
 app.get("/{*path}", pageLimit, sendPage);
 app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  const addonPath = /^\/tv-addon(?:\/|$)/i.test(req.path);
+  const firstSegment = req.path.split("/")[1] ?? "";
+  let firstName = firstSegment;
+  try { firstName = decodeURIComponent(firstSegment); } catch { /* the raw spelling is compared */ }
+  const addonPath = firstName.toLowerCase() === "tv-addon";
   const logPath = addonPath ? "/tv-addon/[redacted]" : req.path;
   // The 400 default is deliberate: the interface treats anything but a 401 the same way,
   // and changing that now would be a behaviour change, not a diagnostic one.

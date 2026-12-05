@@ -3495,6 +3495,26 @@ test("a remote ticket bounds every field retained for playback", async (t) => {
   });
 });
 
+test("a remote source too large to keep whole is left out, never shortened", async (t) => {
+  const longUrl = `https://debrid.example/${"a".repeat(2_100)}.mp4`;
+  const harness = await mount({
+    remoteStreams: async () => [
+      { url: longUrl, addonKey: "debrid", addonName: "Debrid", name: "Long", title: "Long" },
+      { url: `https://debrid.example/${"b".repeat(9_000)}.mp4`, addonKey: "debrid", addonName: "Debrid", name: "Huge", title: "Huge" },
+      {
+        url: "https://debrid.example/header.mp4", addonKey: "debrid", addonName: "Debrid", name: "Header", title: "Header",
+        behaviorHints: { proxyHeaders: { request: { authorization: "x".repeat(5_000) } } },
+      },
+    ],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const streams = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams;
+  assert.deepEqual(streams.slice(1).map((stream) => stream.title), ["Long"]);
+  assert.equal((await fetch(streams[1]!.url, { redirect: "manual" })).status, 302);
+  assert.equal(harness.mediaStreams.at(-1)!.stream.url, longUrl);
+});
+
 test("management reports an installation inactive after its secret rotates", async (t) => {
   const harness = await mount();
   t.after(harness.close);

@@ -133,24 +133,32 @@ const ticketLanguages = (value: unknown): string[] | undefined => {
   return languages.length ? languages : undefined;
 };
 
-const ticketHeaders = (value: unknown): Record<string, string> | undefined => {
+/** Null when the headers cannot be kept whole; dropping one would change what is played. */
+const ticketHeaders = (value: unknown): Record<string, string> | undefined | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const headers: Record<string, string> = {};
   let count = 0;
   for (const key in value) {
     if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
     const header = (value as Record<string, unknown>)[key];
-    if (typeof header !== "string" || key.length > 256 || header.length > 4_096) continue;
+    if (typeof header !== "string") continue;
+    if (key.length > 256 || header.length > 4_096 || ++count > 32) return null;
     headers[key] = header;
-    count += 1;
-    if (count === 32) break;
   }
   return headers;
 };
 
-function ticketStream(item: StreamItem): StreamItem {
+/** Undefined when an identity-bearing value (the url, a proxy header) is too large to keep
+ *  whole: a shortened one would play, and be reused as, a different source. */
+function ticketStream(item: StreamItem): StreamItem | undefined {
   const stream: StreamItem = {};
-  for (const key of ["url", "infoHash", "name", "title", "description", "addonKey", "addonName", "externalUrl"] as const) {
+  for (const key of ["url", "infoHash", "externalUrl"] as const) {
+    const value = item[key];
+    if (typeof value !== "string") continue;
+    if (value.length > 8_192) return undefined;
+    stream[key] = value;
+  }
+  for (const key of ["name", "title", "description", "addonKey", "addonName"] as const) {
     const value = ticketString(item[key]);
     if (value !== undefined) stream[key] = value;
   }
@@ -185,6 +193,7 @@ function ticketStream(item: StreamItem): StreamItem {
     if (typeof hints.videoSize === "number" && Number.isFinite(hints.videoSize)) behaviorHints.videoSize = hints.videoSize;
     const request = ticketHeaders(hints.proxyHeaders?.request);
     const response = ticketHeaders(hints.proxyHeaders?.response);
+    if (request === null || response === null) return undefined;
     if (request || response) behaviorHints.proxyHeaders = { ...(request ? { request } : {}), ...(response ? { response } : {}) };
     if (Object.keys(behaviorHints).length) stream.behaviorHints = behaviorHints;
   }
@@ -2627,7 +2636,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const provider = currentProviders.get(item.addonKey);
       if (!provider || !provider.enabled || provider.role === "catalog"
         || askedProviders.get(item.addonKey) !== providerPrint(provider)) continue;
-      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: ticketStream(item), scope: type }, handedOut);
+      const stream = ticketStream(item);
+      if (!stream) continue;
+      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream, scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
       const filename = safeSourceText(item.behaviorHints?.filename, item);

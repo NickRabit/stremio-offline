@@ -238,9 +238,11 @@ test("a malformed uppercase addon path never logs its bearer", async () => {
   const { manifestUrl } = await installed.json() as { manifestUrl: string };
   const bearer = new URL(manifestUrl).pathname.split("/")[3]!;
   const token = bearer.slice(bearer.indexOf(".") + 1);
-  const malformed = await fetch(`${base}/TV-ADDON/${bearer}/meta/movie/%ZZ.json`);
-  assert.equal(malformed.status, 400);
-  await malformed.arrayBuffer();
+  for (const prefix of ["TV-ADDON", "%74v-addon"]) {
+    const malformed = await fetch(`${base}/${prefix}/${bearer}/meta/movie/%ZZ.json`);
+    assert.equal(malformed.status, 400);
+    await malformed.arrayBuffer();
+  }
   const logs = server.log();
   assert.match(logs, /\[redacted\]/);
   assert.equal(logs.includes(bearer), false);
