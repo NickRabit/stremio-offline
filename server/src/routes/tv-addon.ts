@@ -359,17 +359,22 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const base = addonBaseUrl(req);
     if (!base) return res.json({ streams: [] });
 
-    const streams = [];
+    const owner: ResourceOwner = { userId: install.id, sid: installationSid, expiresAt: Date.now() + ADDON_TICKET_TTL_MS };
+    const candidates: { copy: AddonLocalCopy; size: number }[] = [];
     for (const copy of copies) {
-      const owner: ResourceOwner = { userId: install.id, sid: installationSid, expiresAt: Date.now() + ADDON_TICKET_TTL_MS };
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
       const info = target ? await stat(target).catch(() => undefined) : undefined;
       if (!target || !info?.isFile()) continue;
-      const live = readableCopy(deps, owner, copy.key, copy.libraryId);
-      if (!live) continue;
+      candidates.push({ copy, size: info.size });
+    }
+
+    // An earlier copy can lose its grant while a later file is being inspected.
+    const streams = [];
+    for (const { copy, size } of candidates) {
+      if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({
-        owner: { ...owner, userId: live.id, expiresAt: Date.now() + ADDON_TICKET_TTL_MS },
+        owner,
         libraryId: copy.libraryId,
         key: copy.key,
         scope: type,
@@ -383,7 +388,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         url,
         behaviorHints: {
           filename,
-          videoSize: info.size,
+          videoSize: size,
           ...(notWebReady ? { notWebReady: true } : {}),
         },
       });
