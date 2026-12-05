@@ -181,9 +181,12 @@ data class PlaybackState(
   val trackKept: Int = 0,
   /** A switch onto another source is being started while the running session stays. */
   val switching: Boolean = false,
-  /** Bumped when a switch could not start and the running session stayed; [switchRefused] says why. */
+  /** The token ([PlaybackController.lastSwitch]) of a switch that could not start while the running
+   *  session stayed; [switchRefused] says why. 0 while none was refused. */
   val switchKept: Int = 0,
   val switchRefused: PlaybackError? = null,
+  /** A switch was accepted and the outgoing session is being closed: what plays next is the new one. */
+  val handover: Boolean = false,
   val lastPingAt: Long? = null,
   val error: PlaybackError? = null,
 ) {
@@ -303,6 +306,9 @@ class PlaybackController(
   private var generation = 0
   /** Bumped by every switch and every start, so only the latest switch replaces the session. */
   private var switchToken = 0
+
+  /** The token of the latest switch or start; a refusal names the one it belongs to. */
+  val lastSwitch: Int get() = switchToken
   /** The absolute position a restart began at, kept until a descriptor lands so a failed restart
    *  is recovered there rather than at the new session's zero. */
   private var restartAt: Double? = null
@@ -531,7 +537,7 @@ class PlaybackController(
       }
       if (descriptor == null) {
         val refused = answer?.exceptionOrNull()?.let(::startErrorOf) ?: PlaybackError.Network
-        _state.update { it.copy(switching = false, switchKept = it.switchKept + 1, switchRefused = refused) }
+        _state.update { it.copy(switching = false, switchKept = token, switchRefused = refused) }
         return@launch
       }
       begin(next.copy(sourceId = resolved, mint = null), prepared = descriptor)
@@ -586,7 +592,9 @@ class PlaybackController(
     audioTracks = emptyList()
     subtitleTracks = emptyList()
     subtitle = SubtitleChoice.Off
-    _state.value = PlaybackState(loading = true, startedAt = clock(), switchKept = _state.value.switchKept)
+    // An accepted switch stands where it was asked for, so a sleep before it lands resumes it there.
+    if (prepared != null) lastPosition = next.explicitTime ?: 0.0
+    _state.value = PlaybackState(loading = true, startedAt = clock(), switchKept = _state.value.switchKept, handover = prepared != null)
     scope.launch {
       // The outgoing stop reaches the server before the new start is asked for.
       if (outgoingReported != null) sendReport(ReportEvent.Stop, outgoingReported, outgoingPosition, outgoingPaused)

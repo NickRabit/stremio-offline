@@ -145,4 +145,42 @@ class PlayerScreenNextTest {
     compose.onNodeWithTag(TAG_OSD_SEEK_FORWARD).performSemanticsAction(SemanticsActions.OnClick) { it() }
     compose.waitUntil(5_000) { api.progressSaves.any { it.key == "file:Films/B.mkv" } }
   }
+
+  @Test
+  fun `a source chosen for the episode that ended never starts over the next one`() {
+    val addonRow = cz.stremiooffline.tv.data.StreamDto(sourceId = "srcX", kind = "remote", playable = true, name = "Addon", title = "Czech", addonKey = "alpha", addonName = "Alpha")
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(
+          key = Progress.libraryKey("Films/A.mkv"),
+          title = "A \u00b7 S1 \u00b7 E1",
+          resume = false,
+          path = "Films/A.mkv",
+        ),
+        onExit = {},
+        sources = listOf(addonRow),
+      )
+    }
+    compose.waitForIdle()
+    compose.waitUntil(5_000) { api.libraryNextRequests.isNotEmpty() && api.startedSources.size == 1 }
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    compose.onNodeWithTag(TAG_OSD_SOURCES).requestFocus()
+    compose.onNodeWithTag(TAG_OSD_SOURCES).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSourcesPanel).assertExists()
+    compose.onNodeWithTag(sourceRowTag(0)).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TAG_OSD_NEXT).requestFocus()
+    compose.onNodeWithTag(TAG_OSD_NEXT).performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+    gate.complete(Unit)
+    compose.waitForIdle()
+
+    assertEquals(false, "srcX" in api.startedSources)
+    compose.onNodeWithText("B \u00b7 S1 \u00b7 E2").assertExists()
+  }
 }

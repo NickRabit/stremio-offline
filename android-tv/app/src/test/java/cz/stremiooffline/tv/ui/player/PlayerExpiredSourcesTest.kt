@@ -432,4 +432,43 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 2 }
     assertEquals(listOf("srcB", "srcB"), api.startedSources)
   }
+
+  /** Alpha's start is held and then succeeds. */
+  private class HeldAlphaSuccessApi : RelistingApi() {
+    val alphaAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    override suspend fun startPlayback(
+      sourceId: String,
+      capabilities: ClientCapabilitiesDto,
+      time: Double,
+      subtitleIds: List<String>,
+      audioLanguage: String?,
+      subtitleLanguage: String?,
+      subtitleOff: Boolean,
+      quality: Int?,
+    ): PlaybackDescriptorDto {
+      startedSources += sourceId
+      if (sourceId == "srcA") alphaAnswer.await()
+      return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
+    }
+  }
+
+  @Test
+  fun `choosing the playing row again gives up a switch still on its way`() {
+    val api = HeldAlphaSuccessApi()
+    mount(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { "srcA" in api.startedSources }
+    reopenSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    press(Key.DirectionCenter)
+    api.alphaAnswer.complete(Unit)
+    compose.waitUntil(5_000) { "psrcA" in api.deletedIds }
+    compose.waitForIdle()
+
+    assertEquals(listOf("psrcA"), api.deletedIds)
+    assertEquals(listOf("srcB", "srcA"), api.startedSources)
+  }
 }

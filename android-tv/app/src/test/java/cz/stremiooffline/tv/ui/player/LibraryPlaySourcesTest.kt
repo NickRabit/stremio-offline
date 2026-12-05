@@ -451,6 +451,27 @@ class LibraryPlaySourcesTest {
   }
 
   @Test
+  fun `a renewal of an unidentified remote play reads the item's own versions again`() = runTest {
+    val context = cz.stremiooffline.tv.data.RemoteItemContext("rlibA", "iA", "ms1", "remote:rlibA:iA")
+    val api = FakeTvApi().apply {
+      remoteSourcesValue = listOf(
+        StreamDto(sourceId = "fresh1", kind = "remote", playable = true, name = "Version ms1", remoteItem = context),
+        StreamDto(sourceId = "fresh2", kind = "remote", playable = true, name = "Version ms2", remoteItem = context.copy(mediaSourceId = "ms2")),
+      )
+    }
+    val reports = mutableListOf<OfferedSources>()
+
+    LibraryPlaySources(api).load(
+      PlayTarget(key = "remote:rlibA:iA", title = "Heat", resume = false, sourceId = "ms1", remoteItem = context),
+      renew = true,
+    ) { reports += it }
+
+    assertEquals(listOf("fresh1", "fresh2"), reports.last().streams.map { it.sourceId })
+    assertFalse(reports.last().loading)
+    assertEquals(listOf("rlibA" to "iA"), api.remoteSourcesRequests)
+  }
+
+  @Test
   fun `an identified remote episode discovers under the parent series and episode suffix`() = runTest {
     val api = FakeTvApi()
     api.settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en")

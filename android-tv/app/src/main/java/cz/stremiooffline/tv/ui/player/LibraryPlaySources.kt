@@ -70,7 +70,15 @@ class LibraryPlaySources(private val api: TvApi, private val catalogue: Boolean 
       LibraryTitleDto(type = identityType, id = identityId, name = target.subtitleName ?: target.title)
     } else if (target.remoteItem != null) {
       deadline(REMOTE_METADATA_TIMEOUT_MS) { resolveRemoteTitle(target) } ?: run {
-        reportSnapshot(loading = false)
+        // An item no title names has no addon to ask, but its own versions expire like any row:
+        // a renewal reads them again from the item itself.
+        val remote = target.remoteItem
+        val versions = if (renew) {
+          deadline(REMOTE_MATCH_TIMEOUT_MS) { api.remoteSources(remote.libraryId, remote.itemId) }.orEmpty()
+        } else {
+          emptyList()
+        }
+        if (versions.isNotEmpty()) report(OfferedSources(Streams.deduped(versions), false)) else reportSnapshot(loading = false)
         return
       }
     } else {

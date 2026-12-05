@@ -172,9 +172,13 @@ class PlaybackControllerTest {
     var pingFailure: Throwable? = null
     var statusFailure: Throwable? = null
 
+    /** Holds every delete until it completes, the way a slow server would. */
+    var deleteGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun deletePlayback(id: String) {
       calls += "delete"
       deleted += id
+      deleteGate?.await()
     }
 
     override suspend fun reportRemotePlayback(libraryId: String, itemId: String, report: RemotePlaybackReport) {
@@ -1622,6 +1626,50 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a refused switch names its own token, which a newer switch no longer has`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+
+    api.failStart = true
+    controller.switchSource("srcB")
+    val refused = controller.lastSwitch
+    runCurrent()
+    assertEquals(refused, controller.state.value.switchKept)
+
+    controller.switchSource("srcC")
+    assertTrue(controller.lastSwitch != refused)
+  }
+
+  @Test
+  fun `an accepted switch interrupted by sleep resumes the new source where it was chosen`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.deleteGate = gate
+
+    controller.switchSource("srcB")
+    runCurrent()
+    // The new session exists; the old one is still being closed when the TV sleeps.
+    assertTrue(controller.state.value.handover)
+    controller.stop()
+    gate.complete(Unit)
+    runCurrent()
+    api.deleteGate = null
+
+    controller.retry()
+    runCurrent()
+
+    assertEquals("srcB", api.started.last().first)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
   fun `a playback that reaches its end saves as the final report`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
@@ -1855,7 +1903,7 @@ class PlaybackControllerTest {
     runCurrent()
     val kept = controller.state.value
     assertEquals(null, kept.error)
-    assertEquals(1, kept.switchKept)
+    assertTrue(kept.switchKept != 0)
     assertEquals(PlaybackError.Network, kept.switchRefused)
     assertEquals(false, kept.switching)
     assertEquals(true, kept.started)

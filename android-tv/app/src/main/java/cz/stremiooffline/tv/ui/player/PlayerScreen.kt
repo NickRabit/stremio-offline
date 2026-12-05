@@ -255,6 +255,8 @@ fun PlayerScreen(
   // Bumped when a switch could not start and the running source stayed; the OSD says so.
   var sourceKept by remember { mutableIntStateOf(0) }
   var resumeAfterSwitch by remember { mutableStateOf(false) }
+  // The controller's token of the switch this screen is waiting on; -1 while it is still preparing.
+  var pendingSwitch by remember { mutableIntStateOf(-1) }
   // The row the session last played. A start that fails names no source, and a renewed list no
   // longer carries the old id, so the row itself is what a fresh list is searched for.
   var playedStream by remember { mutableStateOf<StreamDto?>(null) }
@@ -385,6 +387,13 @@ fun PlayerScreen(
    *  card or the OSD button that started the next one goes away, so the remote is handed back. */
   fun forgetEpisode() {
     dropRenewal()
+    // A source chosen for the episode that ended never starts over the next one.
+    switchAttempt++
+    pendingSwitch = -1
+    controller.cancelSwitch()
+    switchTarget = null
+    previousTarget = null
+    switchStream = null
     nextCard = false
     ended = false
     delaySeconds = 0.0
@@ -664,6 +673,7 @@ fun PlayerScreen(
    *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
     val attempt = ++switchAttempt
+    pendingSwitch = -1
     // Whatever is still starting gives way to this choice, its refusal included.
     controller.cancelSwitch()
     // The position is decided against what is playing: a retried or renewed switch already made
@@ -698,6 +708,26 @@ fun PlayerScreen(
         shuffle = target.shuffle != null && target.remoteItem == null,
         keepRunning = true,
       )
+      pendingSwitch = controller.lastSwitch
+    }
+  }
+
+  /** Gives up a switch that has not landed. With [restore] the screen goes back to the target that
+   *  is playing, unless the controller already accepted the new one and is closing the old. */
+  fun dropPendingSwitch(restore: Boolean) {
+    val back = previousTarget
+    val pending = switchTarget != null
+    switchAttempt++
+    pendingSwitch = -1
+    controller.cancelSwitch()
+    switchTarget = null
+    previousTarget = null
+    switchStream = null
+    expiredRetried = false
+    if (restore && pending && back != null && !controller.state.value.handover) {
+      title = back.title
+      currentTarget = back
+      playedStream?.let(onSourceChosen)
     }
   }
 
@@ -705,17 +735,8 @@ fun PlayerScreen(
    *  stays on what is playing and says so, and the next choice is looked up afresh. */
   fun abandonSwitch() {
     val back = previousTarget
-    switchAttempt++
-    switchTarget = null
-    previousTarget = null
-    switchStream = null
-    expiredRetried = false
-    if (back != null) {
-      title = back.title
-      currentTarget = back
-      playedStream?.let(onSourceChosen)
-      scope.launch { readAccount(back) }
-    }
+    dropPendingSwitch(restore = true)
+    if (back != null) scope.launch { readAccount(back) }
     sourceKept++
   }
 
@@ -723,7 +744,11 @@ fun PlayerScreen(
   fun chooseSource(stream: StreamDto) {
     sourcesOpen = false
     restoreFocus = sourcesFocus
-    if (playingSource === stream) return
+    // The row that plays: a switch still on its way to another one is given up.
+    if (playingSource === stream) {
+      if (switchTarget != null) dropPendingSwitch(restore = true)
+      return
+    }
     onSourceChosen(stream)
     val target = switchedTarget(currentTarget, stream)
     // A choice made while another is still starting goes back to what is playing, not to it.
@@ -798,7 +823,9 @@ fun PlayerScreen(
   // A switch the server refused while the running session stayed: an expired id is looked up in a
   // fresh list once, anything else leaves the viewer on what is playing.
   LaunchedEffect(state.switchKept) {
-    if (state.switchKept == 0) return@LaunchedEffect
+    // Only the refusal of the switch this screen still waits on counts; an older one that was
+    // already superseded by a newer choice is not this one's to undo.
+    if (state.switchKept == 0 || state.switchKept != pendingSwitch) return@LaunchedEffect
     if (state.switchRefused == PlaybackError.Expired && !expiredRetried && switchStream != null) {
       expiredRetried = true
       renewSwitch()
@@ -1057,15 +1084,8 @@ fun PlayerScreen(
     parked = true
     AppLog.info("Playback parked")
     // A switch still on its way is given up with the session: nothing starts while the TV sleeps,
-    // and the wake resumes what was playing.
-    switchAttempt++
-    previousTarget?.takeIf { switchTarget != null }?.let { back ->
-      title = back.title
-      currentTarget = back
-    }
-    switchTarget = null
-    previousTarget = null
-    switchStream = null
+    // and the wake resumes what was playing -- or the new source, once it had been accepted.
+    dropPendingSwitch(restore = true)
     resumed = false
     exoPlayer.pause()
     loadedUrl = null
