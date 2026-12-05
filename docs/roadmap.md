@@ -533,12 +533,18 @@ ID. Anyone using a synced install acts as its issuing profile, regardless of
 the name shown by the TV. [Child accounts](users.md#child-accounts). Exclude
 this instance's own exported addon from upstream resolution to prevent loops.
 
-**Second deliverable: browse the library.** Start with one film row and one
-series row for the selected libraries. A series gets one card, with playable
+**Second deliverable: browse like the app.** The TV client's Home and
+Discover show the account's own rows, each kept separate: the account's Home
+layout in its order, one film row and one series row per library, and every
+catalogue of the addons the account may use as its own row (for example
+`Sosáč – Populární`) with that addon's genres, paging and search. Titles from
+an addon row open their detail and sources through the NAS, so the addon need
+not be installed on the TV. A series gets one card, with playable
 episode IDs in its metadata. Use shared IMDb IDs for confirmed matches and
 stable namespaced IDs with our own metadata for unmatched titles. Paths and
-upstream credentials stay private. Offer additional rows by explicit choice
-per installation. Keep catalogue IDs stable across renames and rescans.
+upstream credentials stay private. Keep catalogue IDs stable across renames
+and rescans. Deliver the library and Home rows first, then the mirrored addon
+catalogues. [Catalogue contract](samsung-addon-spec.md#catalogues-the-apps-rows-on-the-tv).
 
 - **Manifest size.** The JavaScript SDK builder rejects serialized manifests
   above 8,192 UTF-8 bytes for addon collection compatibility. That check measures

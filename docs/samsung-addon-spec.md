@@ -36,6 +36,48 @@ browser session, write settings, enqueue downloads or request an arbitrary remot
 URL. Log routes without bearer credentials. Keep private responses out of shared
 HTTP caches. Shared internal image bytes may be reused after authorization.
 
+## Catalogues: the app's rows on the TV
+
+Browsing in Stremio or Nuvio should feel like the account's own Home and
+catalogue in this app, with every row kept apart. The manifest publishes one
+catalogue per row; nothing is merged across sources.
+
+- **Home.** The account's [Home layout](home-spec.md) decides the rows shown on
+  the TV client's Home, in the same order and with the same names, in the
+  account's interface language: Favourites, Recently added, New episodes, Ready
+  to play and every addon catalogue feed the account placed there. Hidden rows
+  stay off. Continue watching is the TV client's own; the app's row reflects
+  playback in the app only, because the addon protocol has no way to report
+  progress back.
+- **Libraries.** One film row and one series row per library the account sees,
+  named after the library, as the app's library view separates them.
+- **Addon catalogues.** Every catalogue of every addon the account may use is
+  its own row named `<Addon> – <Catalogue>`, for example `Sosáč – Populární`,
+  with that addon's genre options, paging and search. Rows not on the account's
+  Home stay reachable in Discover only; in Stremio that needs a required extra,
+  to be verified on the device. Requests go through the app's existing
+  catalogue page cache, so a TV browsing a row costs the addon no more than the
+  web does.
+- **Titles and details.** A title from an addon row opens our `meta` resource,
+  answered from that addon through the NAS, so its detail and episodes work
+  without the addon installed on the TV. Its streams come from our `stream`
+  resource: local copies first, then the account's addon sources. Titles keep
+  the addon's IDs, so the manifest's `idPrefixes` grow with the prefixes of the
+  addons it mirrors; a non-IMDb ID is resolved only by the addon that owns its
+  prefix. Every artwork field points to the NAS (see the table above).
+- **Access.** A child sees addon rows only with Catalogue browsing and only
+  from granted addons. The manifest is derived per installation from the
+  current Home layout, grants and addons; a client that still shows an old row
+  gets an empty answer the moment the account lost it. Stremio and Nuvio
+  refresh a stored manifest at different times; record when each picks up a
+  change of layout on the device.
+- **Duplicates.** An addon installed directly in the TV client still shows its
+  own rows beside ours. The installation dialog says so and suggests removing
+  it from the TV, since ours carries the same rows through the NAS.
+- **Size.** Every row, name and genre list counts toward the manifest budget
+  (see the roadmap). If the account's rows exceed it, the Home rows win and
+  the remaining Discover rows are chosen per installation in settings.
+
 ## Delivery sequence
 
 1. Implement installation credentials and share the existing content visibility
@@ -47,12 +89,18 @@ HTTP caches. Shared internal image bytes may be reused after authorization.
    production app, including permission withdrawal while a file is playing.
 3. Add approved remote sources, HLS playlists, segments, keys and subtitles.
    Verify a cached source can be selected and playback can resume after expiry.
-4. Add catalogue and metadata resources together with protected image delivery.
+4. Add library rows and the account's Home rows with metadata resources and
+   protected image delivery, as described in [Catalogues](#catalogues-the-apps-rows-on-the-tv).
    Verify all emitted image fields, including nested episode stills, from a
    cold and warm cache with two accounts, distinct grants and a restricted child.
    A copied image URL must stop working after its issuing installation loses
    access. Capture a TV network trace using an upstream request log for
    comparison. A previously downloaded image may remain in the client's cache.
+5. Mirror every addon catalogue the account may use as its own row, with genre
+   options, paging, search and `meta` answered through the NAS. Verify on the
+   device that the TV's Home matches the account's Home layout, that a change of
+   layout or of a child's grants reaches the TV, and that addon rows stay
+   separate from library rows and from each other.
 
 Follow the [Samsung TV roadmap](roadmap.md#samsung-tv-addon) for catalogue
 paging, genre selection and device acceptance. Record which Stremio and Nuvio
