@@ -359,8 +359,9 @@ export class MediaResources {
       if (record && record.scope !== "media" && !record.parent) {
         // A renewed sign-in lists the row under the same id; the record follows the renewed owner,
         // or the next keep would pull it back to the old deadline.
-        record.owner = { ...owner };
-        record.expiresAt = this.expiryOf(owner, scope, parent, stream);
+        // Two listings can finish out of order, so the later deadline wins.
+        if (owner.expiresAt >= record.owner.expiresAt) record.owner = { ...owner };
+        record.expiresAt = this.expiryOf(record.owner, scope, parent, stream);
       }
       return existing;
     }
