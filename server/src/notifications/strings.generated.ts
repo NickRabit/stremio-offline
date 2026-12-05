@@ -2,6 +2,14 @@
 export type NotifyText = string | { one: string; few?: string; many?: string; other: string };
 export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, NotifyText>>>> = {
   "en": {
+      "home.becauseRow": "Because you watched",
+      "home.continue": "Continue watching",
+      "home.favorites": "Favourites",
+      "home.newEpisodes": "New episodes",
+      "home.readyToPlay": "Ready to play",
+      "home.recent": "Recently added",
+      "home.toConfirm": "To confirm",
+      "home.tonight": "Tonight",
       "notify.andMore": {"one":"and 1 more","other":"and {count} more"},
       "notify.downloadCompleted.many": {"one":"{count} download finished: {list}","other":"{count} downloads finished: {list}"},
       "notify.downloadCompleted.one": "{title} is downloaded",
@@ -49,9 +57,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "An administrator turned off two-factor sign-in on their own account.",
       "notify.signInBan": {"one":"{count} sign-in source was banned. Open Statistics for details.","other":"{count} sign-in sources were banned. Open Statistics for details."},
       "notify.signInBurst": {"one":"Repeated sign-in failures from {count} source. Open Statistics for details.","other":"Repeated sign-in failures from {count} sources. Open Statistics for details."},
-      "notify.test": "This is a test notification from Stremio Offline."
+      "notify.test": "This is a test notification from Stremio Offline.",
+      "player.subtitles": "Subtitles",
+      "tvAddon.allGenres": "All"
   },
   "cs": {
+      "home.becauseRow": "Protože jste viděli",
+      "home.continue": "Pokračovat ve sledování",
+      "home.favorites": "Oblíbené",
+      "home.newEpisodes": "Nové epizody",
+      "home.readyToPlay": "Připraveno k přehrání",
+      "home.recent": "Nedávno přidané",
+      "home.toConfirm": "K potvrzení",
+      "home.tonight": "Co dnes večer",
       "notify.andMore": {"one":"a 1 další","few":"a {count} další","other":"a {count} dalších"},
       "notify.downloadCompleted.many": {"one":"Dokončeno {count} stahování: {list}","few":"Dokončena {count} stahování: {list}","other":"Dokončeno {count} stahování: {list}"},
       "notify.downloadCompleted.one": "Staženo: {title}",
@@ -99,9 +117,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Správce si na svém účtu vypnul dvoufázové přihlášení.",
       "notify.signInBan": {"one":"{count} zdroj přihlášení byl zablokován. Podrobnosti najdete ve Statistikách.","few":"{count} zdroje přihlášení byly zablokovány. Podrobnosti najdete ve Statistikách.","other":"{count} zdrojů přihlášení bylo zablokováno. Podrobnosti najdete ve Statistikách."},
       "notify.signInBurst": {"one":"Opakované neúspěšné přihlášení z {count} zdroje. Podrobnosti najdete ve Statistikách.","few":"Opakované neúspěšné přihlášení z {count} zdrojů. Podrobnosti najdete ve Statistikách.","other":"Opakované neúspěšné přihlášení z {count} zdrojů. Podrobnosti najdete ve Statistikách."},
-      "notify.test": "Toto je zkušební notifikace ze Stremio Offline."
+      "notify.test": "Toto je zkušební notifikace ze Stremio Offline.",
+      "player.subtitles": "Titulky",
+      "tvAddon.allGenres": "Vše"
   },
   "sk": {
+      "home.becauseRow": "Pretože ste videli",
+      "home.continue": "Pokračovať v sledovaní",
+      "home.favorites": "Obľúbené",
+      "home.newEpisodes": "Nové epizódy",
+      "home.readyToPlay": "Pripravené na prehratie",
+      "home.recent": "Nedávno pridané",
+      "home.toConfirm": "Na potvrdenie",
+      "home.tonight": "Čo dnes večer",
       "notify.andMore": {"one":"a 1 ďalší","few":"a {count} ďalšie","other":"a {count} ďalších"},
       "notify.downloadCompleted.many": {"one":"Dokončené {count} sťahovanie: {list}","few":"Dokončené {count} sťahovania: {list}","other":"Dokončených {count} sťahovaní: {list}"},
       "notify.downloadCompleted.one": "Stiahnuté: {title}",
@@ -149,9 +177,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Správca si na svojom účte vypol dvojfázové prihlásenie.",
       "notify.signInBan": {"one":"{count} zdroj prihlásenia bol zablokovaný. Podrobnosti nájdete v Štatistikách.","few":"{count} zdroje prihlásenia boli zablokované. Podrobnosti nájdete v Štatistikách.","other":"{count} zdrojov prihlásenia bolo zablokovaných. Podrobnosti nájdete v Štatistikách."},
       "notify.signInBurst": {"one":"Opakované neúspešné prihlásenie z {count} zdroja. Podrobnosti nájdete v Štatistikách.","few":"Opakované neúspešné prihlásenie z {count} zdrojov. Podrobnosti nájdete v Štatistikách.","other":"Opakované neúspešné prihlásenie z {count} zdrojov. Podrobnosti nájdete v Štatistikách."},
-      "notify.test": "Toto je skúšobná notifikácia zo Stremio Offline."
+      "notify.test": "Toto je skúšobná notifikácia zo Stremio Offline.",
+      "player.subtitles": "titulky",
+      "tvAddon.allGenres": "Všetko"
   },
   "de": {
+      "home.becauseRow": "Weil du es gesehen hast",
+      "home.continue": "Weiterschauen",
+      "home.favorites": "Favoriten",
+      "home.newEpisodes": "Neue Folgen",
+      "home.readyToPlay": "Bereit zum Abspielen",
+      "home.recent": "Kürzlich hinzugefügt",
+      "home.toConfirm": "Zu bestätigen",
+      "home.tonight": "Heute Abend",
       "notify.andMore": {"one":"und 1 weiterer","other":"und {count} weitere"},
       "notify.downloadCompleted.many": {"one":"{count} Download abgeschlossen: {list}","other":"{count} Downloads abgeschlossen: {list}"},
       "notify.downloadCompleted.one": "{title} ist heruntergeladen",
@@ -199,9 +237,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Ein Administrator hat die Zwei-Faktor-Anmeldung für sein eigenes Konto ausgeschaltet.",
       "notify.signInBan": {"one":"{count} Anmeldequelle wurde gesperrt. Details finden Sie in der Statistik.","other":"{count} Anmeldequellen wurden gesperrt. Details finden Sie in der Statistik."},
       "notify.signInBurst": {"one":"Wiederholte fehlgeschlagene Anmeldungen von {count} Quelle. Details finden Sie in der Statistik.","other":"Wiederholte fehlgeschlagene Anmeldungen von {count} Quellen. Details finden Sie in der Statistik."},
-      "notify.test": "Dies ist eine Testbenachrichtigung von Stremio Offline."
+      "notify.test": "Dies ist eine Testbenachrichtigung von Stremio Offline.",
+      "player.subtitles": "Untertitel",
+      "tvAddon.allGenres": "Alle"
   },
   "es": {
+      "home.becauseRow": "Porque viste",
+      "home.continue": "Seguir viendo",
+      "home.favorites": "Favoritos",
+      "home.newEpisodes": "Nuevos episodios",
+      "home.readyToPlay": "Listo para reproducir",
+      "home.recent": "Añadido recientemente",
+      "home.toConfirm": "Para confirmar",
+      "home.tonight": "Esta noche",
       "notify.andMore": {"one":"y 1 más","other":"y {count} más"},
       "notify.downloadCompleted.many": {"one":"Ha terminado {count} descarga: {list}","other":"Han terminado {count} descargas: {list}"},
       "notify.downloadCompleted.one": "{title} se ha descargado",
@@ -249,9 +297,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Un administrador ha desactivado el inicio de sesión en dos pasos en su propia cuenta.",
       "notify.signInBan": {"one":"Se bloqueó {count} origen de inicio de sesión. Consulta las estadísticas para ver los detalles.","other":"Se bloquearon {count} orígenes de inicio de sesión. Consulta las estadísticas para ver los detalles."},
       "notify.signInBurst": {"one":"Inicios de sesión fallidos repetidos desde {count} origen. Consulta las estadísticas para ver los detalles.","other":"Inicios de sesión fallidos repetidos desde {count} orígenes. Consulta las estadísticas para ver los detalles."},
-      "notify.test": "Esta es una notificación de prueba de Stremio Offline."
+      "notify.test": "Esta es una notificación de prueba de Stremio Offline.",
+      "player.subtitles": "Subtítulos",
+      "tvAddon.allGenres": "Todos"
   },
   "fr": {
+      "home.becauseRow": "Parce que vous avez regardé",
+      "home.continue": "Reprendre",
+      "home.favorites": "Favoris",
+      "home.newEpisodes": "Nouveaux épisodes",
+      "home.readyToPlay": "Prêt à lire",
+      "home.recent": "Ajouté récemment",
+      "home.toConfirm": "À confirmer",
+      "home.tonight": "Ce soir",
       "notify.andMore": {"one":"et {count} autre","other":"et {count} autres"},
       "notify.downloadCompleted.many": {"one":"{count} téléchargement terminé : {list}","other":"{count} téléchargements terminés : {list}"},
       "notify.downloadCompleted.one": "{title} est téléchargé",
@@ -299,9 +357,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Un administrateur a désactivé la connexion en deux étapes sur son propre compte.",
       "notify.signInBan": {"one":"{count} source de connexion a été bloquée. Consultez les statistiques pour plus de détails.","other":"{count} sources de connexion ont été bloquées. Consultez les statistiques pour plus de détails."},
       "notify.signInBurst": {"one":"Échecs de connexion répétés depuis {count} source. Consultez les statistiques pour plus de détails.","other":"Échecs de connexion répétés depuis {count} sources. Consultez les statistiques pour plus de détails."},
-      "notify.test": "Ceci est une notification de test de Stremio Offline."
+      "notify.test": "Ceci est une notification de test de Stremio Offline.",
+      "player.subtitles": "Sous-titres",
+      "tvAddon.allGenres": "Tous"
   },
   "it": {
+      "home.becauseRow": "Perché hai guardato",
+      "home.continue": "Continua a guardare",
+      "home.favorites": "Preferiti",
+      "home.newEpisodes": "Nuovi episodi",
+      "home.readyToPlay": "Pronto per la riproduzione",
+      "home.recent": "Aggiunto di recente",
+      "home.toConfirm": "Da confermare",
+      "home.tonight": "Stasera",
       "notify.andMore": {"one":"e 1 altro","other":"e altri {count}"},
       "notify.downloadCompleted.many": {"one":"{count} download completato: {list}","other":"{count} download completati: {list}"},
       "notify.downloadCompleted.one": "{title} è stato scaricato",
@@ -349,9 +417,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Un amministratore ha disattivato l'accesso in due passaggi sul proprio account.",
       "notify.signInBan": {"one":"{count} origine di accesso è stata bloccata. Apri le statistiche per i dettagli.","other":"{count} origini di accesso sono state bloccate. Apri le statistiche per i dettagli."},
       "notify.signInBurst": {"one":"Accessi non riusciti ripetuti da {count} origine. Apri le statistiche per i dettagli.","other":"Accessi non riusciti ripetuti da {count} origini. Apri le statistiche per i dettagli."},
-      "notify.test": "Questa è una notifica di prova da Stremio Offline."
+      "notify.test": "Questa è una notifica di prova da Stremio Offline.",
+      "player.subtitles": "Sottotitoli",
+      "tvAddon.allGenres": "Tutti"
   },
   "pl": {
+      "home.becauseRow": "Ponieważ obejrzano",
+      "home.continue": "Kontynuuj oglądanie",
+      "home.favorites": "Ulubione",
+      "home.newEpisodes": "Nowe odcinki",
+      "home.readyToPlay": "Gotowe do odtworzenia",
+      "home.recent": "Ostatnio dodane",
+      "home.toConfirm": "Do potwierdzenia",
+      "home.tonight": "Na dziś wieczór",
       "notify.andMore": {"one":"i 1 inny","few":"i {count} inne","many":"i {count} innych","other":"i {count} innego"},
       "notify.downloadCompleted.many": {"one":"Zakończono {count} pobieranie: {list}","few":"Zakończono {count} pobierania: {list}","many":"Zakończono {count} pobierań: {list}","other":"Zakończono {count} pobierania: {list}"},
       "notify.downloadCompleted.one": "Pobrano: {title}",
@@ -399,9 +477,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Administrator wyłączył logowanie dwuetapowe na własnym koncie.",
       "notify.signInBan": {"one":"Zablokowano {count} źródło logowania. Szczegóły znajdziesz w Statystykach.","few":"Zablokowano {count} źródła logowania. Szczegóły znajdziesz w Statystykach.","many":"Zablokowano {count} źródeł logowania. Szczegóły znajdziesz w Statystykach.","other":"Zablokowano {count} źródła logowania. Szczegóły znajdziesz w Statystykach."},
       "notify.signInBurst": {"one":"Powtarzające się nieudane logowania z {count} źródła. Szczegóły znajdziesz w Statystykach.","few":"Powtarzające się nieudane logowania z {count} źródeł. Szczegóły znajdziesz w Statystykach.","many":"Powtarzające się nieudane logowania z {count} źródeł. Szczegóły znajdziesz w Statystykach.","other":"Powtarzające się nieudane logowania z {count} źródła. Szczegóły znajdziesz w Statystykach."},
-      "notify.test": "To jest powiadomienie testowe ze Stremio Offline."
+      "notify.test": "To jest powiadomienie testowe ze Stremio Offline.",
+      "player.subtitles": "Napisy",
+      "tvAddon.allGenres": "Wszystkie"
   },
   "pt-BR": {
+      "home.becauseRow": "Porque você assistiu",
+      "home.continue": "Continuar assistindo",
+      "home.favorites": "Favoritos",
+      "home.newEpisodes": "Novos episódios",
+      "home.readyToPlay": "Pronto para reproduzir",
+      "home.recent": "Adicionado recentemente",
+      "home.toConfirm": "Para confirmar",
+      "home.tonight": "Hoje à noite",
       "notify.andMore": {"one":"e mais {count}","other":"e mais {count}"},
       "notify.downloadCompleted.many": {"one":"{count} download concluído: {list}","other":"{count} downloads concluídos: {list}"},
       "notify.downloadCompleted.one": "{title} foi baixado",
@@ -449,9 +537,19 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Um administrador desativou o login em duas etapas na própria conta.",
       "notify.signInBan": {"one":"{count} origem de login foi bloqueada. Abra as Estatísticas para ver os detalhes.","other":"{count} origens de login foram bloqueadas. Abra as Estatísticas para ver os detalhes."},
       "notify.signInBurst": {"one":"Falhas de login repetidas a partir de {count} origem. Abra as Estatísticas para ver os detalhes.","other":"Falhas de login repetidas a partir de {count} origens. Abra as Estatísticas para ver os detalhes."},
-      "notify.test": "Esta é uma notificação de teste do Stremio Offline."
+      "notify.test": "Esta é uma notificação de teste do Stremio Offline.",
+      "player.subtitles": "Legendas",
+      "tvAddon.allGenres": "Todos"
   },
   "ru": {
+      "home.becauseRow": "Потому что вы смотрели",
+      "home.continue": "Продолжить просмотр",
+      "home.favorites": "Избранное",
+      "home.newEpisodes": "Новые эпизоды",
+      "home.readyToPlay": "Готово к воспроизведению",
+      "home.recent": "Недавно добавленные",
+      "home.toConfirm": "Подтвердить",
+      "home.tonight": "На сегодня",
       "notify.andMore": {"one":"и ещё {count}","other":"и ещё {count}"},
       "notify.downloadCompleted.many": {"one":"Завершена {count} загрузка: {list}","few":"Завершены {count} загрузки: {list}","many":"Завершено {count} загрузок: {list}","other":"Завершено {count} загрузки: {list}"},
       "notify.downloadCompleted.one": "Скачано: {title}",
@@ -499,6 +597,8 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.security.twoFactorSelfOff": "Администратор отключил двухэтапный вход в своей учётной записи.",
       "notify.signInBan": {"one":"Заблокирован {count} источник входа. Подробности — в статистике.","few":"Заблокировано {count} источника входа. Подробности — в статистике.","many":"Заблокировано {count} источников входа. Подробности — в статистике.","other":"Заблокировано {count} источника входа. Подробности — в статистике."},
       "notify.signInBurst": {"one":"Повторные неудачные попытки входа с {count} источника. Подробности — в статистике.","few":"Повторные неудачные попытки входа с {count} источников. Подробности — в статистике.","many":"Повторные неудачные попытки входа с {count} источников. Подробности — в статистике.","other":"Повторные неудачные попытки входа с {count} источника. Подробности — в статистике."},
-      "notify.test": "Это тестовое уведомление от Stremio Offline."
+      "notify.test": "Это тестовое уведомление от Stremio Offline.",
+      "player.subtitles": "Субтитры",
+      "tvAddon.allGenres": "Все"
   }
 };

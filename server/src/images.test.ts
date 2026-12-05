@@ -230,6 +230,20 @@ test("secure mode off leaves the payload as it came", async () => {
   } finally { configureSecureMode(() => true); }
 });
 
+test("a TV addon reader proxies artwork even with secure mode off", async () => {
+  const { proxy } = await harness();
+  configureSecureMode(() => false);
+  try {
+    const meta = proxy.rewriteMeta({
+      id: "tt1", type: "series", name: "Show", poster: REMOTE, background: "https://cdn.example/back.jpg",
+      logo: "https://cdn.example/logo.png", videos: [{ thumbnail: "https://cdn.example/still.jpg" }],
+    }, true, true);
+    for (const value of [meta.poster, meta.background, meta.logo, meta.videos?.[0]?.thumbnail]) {
+      assert.match(String(value), /^\/api\/image\//);
+    }
+  } finally { configureSecureMode(() => true); }
+});
+
 test("extras artwork is proxied only while secure mode is on", async () => {
   const { proxy } = await harness();
   const extras = {

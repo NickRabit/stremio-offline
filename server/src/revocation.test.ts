@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addonIdentity } from "./addon-identity.js";
+import { addonInstallationSid, issueAddonInstallation, revokeAddonInstallation } from "./addon-installation.js";
 import { AirPlayAccess } from "./airplay-access.js";
 import { createSession } from "./auth.js";
 import type { DownloadJob, DownloadSelection } from "./downloads.js";
@@ -8,7 +9,7 @@ import { MediaResources, type ResourceOwner } from "./media-resources.js";
 import { remoteSecretStamp, sealRemoteContent } from "./media-server-reference.js";
 import type { RemoteDownloadReference } from "./media-server-download.js";
 import type { MediaConnectionRecord, RemoteLibraryRecord } from "./media-server-types.js";
-import { accessLost, contentOf, Revocations, type AccessSource, type ActiveTransfer, type RevocationDeps } from "./revocation.js";
+import { accessLost, contentOf, contentReadable, Revocations, type AccessSource, type ActiveTransfer, type RevocationDeps } from "./revocation.js";
 import type { DeviceDownloadTicket } from "./media-resources.js";
 import type { AddonRecord } from "./types.js";
 import type { UserRecord } from "./users.js";
@@ -196,6 +197,23 @@ test("a sweep for one account does not touch another", async () => {
   assert.deepEqual(h.paused, ["one"]);
 });
 
+test("an external installation session and its library subject are both revocable", async () => {
+  const h = harness();
+  const mine = owner("usr_a", "addon-generation-a");
+  const other = owner("usr_b", "addon-generation-b");
+  const duringRotation = h.track(transfer(mine, { libraryId: "lib_films" }));
+  const untouched = h.track(transfer(other, { libraryId: "lib_films" }));
+
+  await h.revocations.stopSession(mine.sid);
+  assert.equal((duringRotation as unknown as { destroyed: boolean }).destroyed, true);
+  assert.equal((untouched as unknown as { destroyed: boolean }).destroyed, false);
+
+  const duringContentRevocation = h.track(transfer(mine, { libraryId: "lib_films" }));
+  await h.revocations.stopContent({ userId: mine.userId, libraryId: "lib_films" });
+  assert.equal((duringContentRevocation as unknown as { destroyed: boolean }).destroyed, true);
+  assert.equal((untouched as unknown as { destroyed: boolean }).destroyed, false);
+});
+
 test("a library revocation reaches a lazy job that names the library only in its target settings", async () => {
   const selection: DownloadSelection = {
     addonKeys: ["stream-addon"], sourceStrategy: "priority", audioLanguage: "en", subtitleMode: "off",
@@ -367,6 +385,57 @@ const remoteSource = (over: { user?: UserRecord; connection?: MediaConnectionRec
   remoteLibraries: () => [over.library ?? remoteLibrary()],
 });
 
+test("an installation claim follows the live installation without a browser token", () => {
+  const source = (current: UserRecord): AccessSource => ({
+    ...remoteSource({ user: current }),
+    users: () => [current],
+  });
+  const claimFor = (user: UserRecord) => ({
+    userId: user.id,
+    sid: addonInstallationSid(user)!,
+    token: "",
+    permissionsVersion: user.permissionsVersion,
+    installation: true as const,
+  });
+
+  const live = remoteUser();
+  issueAddonInstallation(live);
+  assert.equal(accessLost(source(live), claimFor(live)), false);
+
+  const rotated = remoteUser();
+  issueAddonInstallation(rotated);
+  const rotatedClaim = claimFor(rotated);
+  issueAddonInstallation(rotated);
+  assert.equal(accessLost(source(rotated), rotatedClaim), true, "rotation ends the old claim");
+
+  const revoked = remoteUser();
+  issueAddonInstallation(revoked);
+  const revokedClaim = claimFor(revoked);
+  revokeAddonInstallation(revoked);
+  assert.equal(accessLost(source(revoked), revokedClaim), true);
+
+  const password = remoteUser();
+  issueAddonInstallation(password);
+  const passwordClaim = claimFor(password);
+  password.mustChangePassword = true;
+  assert.equal(accessLost(source(password), passwordClaim), true);
+
+  const secret = remoteUser();
+  issueAddonInstallation(secret);
+  const secretClaim = claimFor(secret);
+  secret.secret = "rotated-secret";
+  assert.equal(accessLost(source(secret), secretClaim), true);
+
+  const normal = remoteUser();
+  const token = createSession(normal.secret, normal.id, Date.now() + 3_600_000, "normal-session");
+  assert.equal(accessLost(source(normal), {
+    userId: normal.id,
+    sid: "normal-session",
+    token,
+    permissionsVersion: normal.permissionsVersion,
+  }), false);
+});
+
 const sealedRemote = (who: ResourceOwner, over: { connectionId?: string; secretStamp?: string; expiresAt?: number } = {}) => sealRemoteContent({
   provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
   connectionId: over.connectionId ?? CONNECTION_A, libraryId: REMOTE_LIBRARY, generation: 2, mediaSourceId: "v1",
@@ -437,6 +506,63 @@ test("a child without catalogue browsing loses addon resources but keeps library
   assert.equal(accessLost(source(remoteUser({ child: true })), claim, { addonKey: addon.key }), true);
   assert.equal(accessLost(source(remoteUser({ child: true, catalogue: true })), claim, { addonKey: addon.key }), false);
   assert.equal(accessLost(source(remoteUser({ child: true })), claim, { libraryId: library.id }), false);
+});
+
+test("the shared content decision keeps accounts, grants, child browsing and roles disjoint", () => {
+  const ada = remoteUser();
+  const bob = remoteUser({ id: "usr_00000002", username: "bob" });
+  const addons = [
+    { key: "ada-addon", enabled: true, allowedUsers: [ada.id] },
+    { key: "bob-addon", enabled: true, allowedUsers: [bob.id] },
+  ] as AddonRecord[];
+  const libraries: LibraryRecord[] = [
+    {
+      id: "lib_00000001", name: "Ada", type: "mixed", root: "/media/ada", enabled: true,
+      order: 0, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: false, visibleTo: [ada.id],
+    },
+    {
+      id: "lib_00000002", name: "Bob", type: "mixed", root: "/media/bob", enabled: true,
+      order: 1, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: false, visibleTo: [bob.id],
+    },
+  ];
+  const live = (users = [ada, bob]): AccessSource => ({
+    users: () => users,
+    addons: () => addons,
+    libraries: () => libraries,
+    mediaConnections: () => [],
+    remoteLibraries: () => [],
+  });
+
+  assert.equal(contentReadable(ada, live(), { addonKey: "ada-addon" }), true);
+  assert.equal(contentReadable(ada, live(), { addonKey: "bob-addon" }), false);
+  assert.equal(contentReadable(ada, live(), { libraryId: "lib_00000001" }), true);
+  assert.equal(contentReadable(ada, live(), { libraryId: "lib_00000002" }), false);
+  assert.equal(contentReadable(bob, live(), { libraryId: "lib_00000002" }), true);
+
+  addons[0] = { ...addons[0]!, enabled: false };
+  libraries[0] = { ...libraries[0]!, enabled: false };
+  assert.equal(contentReadable(ada, live(), { addonKey: "ada-addon" }), false);
+  assert.equal(contentReadable(ada, live(), { libraryId: "lib_00000001" }), false);
+
+  addons[0] = { ...addons[0]!, enabled: true, allowedUsers: [bob.id] };
+  libraries[0] = { ...libraries[0]!, enabled: true, visibleTo: [bob.id] };
+  assert.equal(contentReadable(ada, live(), { addonKey: "ada-addon" }), false);
+  assert.equal(contentReadable(ada, live(), { libraryId: "lib_00000001" }), false);
+
+  const child = remoteUser({ child: true });
+  assert.equal(contentReadable(child, live([child, bob]), { addonKey: "ada-addon" }), false);
+  addons[0] = { ...addons[0]!, allowedUsers: [child.id] };
+  libraries[0] = { ...libraries[0]!, visibleTo: [child.id] };
+  assert.equal(contentReadable(child, live([child, bob]), { addonKey: "ada-addon" }), false);
+  assert.equal(contentReadable({ ...child, catalogue: true }, live([child, bob]), { addonKey: "ada-addon" }), true);
+  assert.equal(contentReadable({ ...child, catalogue: false }, live([child, bob]), { addonKey: "ada-addon" }), false);
+
+  const admin = remoteUser({ role: "admin" });
+  assert.equal(contentReadable(admin, live([admin, bob]), { addonKey: "bob-addon" }), true);
+  assert.equal(contentReadable(admin, live([admin, bob]), { libraryId: "lib_00000002" }), true);
+  const demoted = { ...admin, role: "user" as const };
+  assert.equal(contentReadable(demoted, live([demoted, bob]), { addonKey: "bob-addon" }), false);
+  assert.equal(contentReadable(demoted, live([demoted, bob]), { libraryId: "lib_00000002" }), false);
 });
 
 test("a connection sweep stops remote resources, playback and AirPlay without the records", async () => {

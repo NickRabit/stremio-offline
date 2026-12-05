@@ -8,12 +8,14 @@ import { constants } from "node:fs";
 import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { addonAllowed, allowedAddons, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
+import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
+import { addonInstallationSid, readAddonInstallation } from "./addon-installation.js";
+import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
 import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
-import { applyAddonManifestRefreshes } from "./addon-identity.js";
+import { addonIdentity, applyAddonManifestRefreshes } from "./addon-identity.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
 import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
@@ -78,7 +80,7 @@ import { starredPath, titleOfPath } from "./favorite-identity.js";
 import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
 import { LibraryScan } from "./library-scan.js";
 import { probe } from "./probe.js";
-import { createLibraryFileFacts } from "./library-file-facts.js";
+import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
 import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
 import { LibraryAutoScan } from "./library-autoscan.js";
 import { watchLibrary } from "./library-watch.js";
@@ -125,6 +127,7 @@ import { asyncRoute, viewerOf, type RouteContext } from "./routes/context.js";
 import { registerCurateRoutes } from "./routes/curate.js";
 import { registerDeviceRoutes } from "./routes/device.js";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics.js";
+import { AddonPlaybacks } from "./addon-playback.js";
 import { EventLoopDelay } from "./process-io.js";
 import { registerDownloadRoutes } from "./routes/downloads.js";
 import { registerFilmSeriesRoutes } from "./routes/film-series.js";
@@ -141,6 +144,7 @@ import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
+import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
 import { registerUsersRoutes } from "./routes/users.js";
 import { registerSearchEverywhereRoutes, searchEverywhereEnabled } from "./routes/search-everywhere.js";
 import { registerShuffleRoutes } from "./routes/shuffle.js";
@@ -628,6 +632,14 @@ const pathReservations = new PathReservations();
 const libraryWritingNow = () => libraryWriting(libraryOpsWriting, pathReservations.keys());
 /** How fast each running playback is transferring right now. */
 const throughput = new Throughput();
+/** What the TV addon is playing: a TV player has no playback session of its own. */
+const addonPlaybacks = new AddonPlaybacks({
+  onForget: (key) => throughput.forget(key),
+  onStart: ({ meta, userId, username }) => {
+    void stats.complete(meta);
+    stats.activity.record({ kind: "playback", title: meta.title, userId, username });
+  },
+});
 
 /** The provider comes from the source address; an addon may use a different one per stream. */
 const providerOf = (url?: string) => { try { return url ? new URL(url).hostname : "unknown"; } catch { return "unknown"; } };
@@ -688,10 +700,33 @@ reportProgress();
 const needsSetup = () => !store.users().length && !envCredentials();
 
 const isSecure = (req: express.Request) => req.headers["x-forwarded-proto"] === "https" || req.protocol === "https";
+const installationRequests = new WeakMap<express.Request, string>();
 /** What each request held when it resolved its account, captured once and compared again
  *  before anything is handed over. Keyed by the request, so it lives no longer than it does. */
 const accessClaims = new WeakMap<express.Request, AccessClaim>();
 const currentSession = (req: express.Request): SessionInfo | undefined => {
+  if (installationRequests.has(req)) {
+    const user = readAddonInstallation(store, installationRequests.get(req)!);
+    if (!user) return undefined;
+    const sid = addonInstallationSid(user);
+    if (!sid) return undefined;
+    if (!accessClaims.has(req)) {
+      accessClaims.set(req, {
+        userId: user.id,
+        sid,
+        token: "",
+        installation: true,
+        permissionsVersion: user.permissionsVersion,
+      });
+    }
+    return {
+      userId: user.id,
+      sid,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      maxExpiresAt: Number.MAX_SAFE_INTEGER,
+      remember: false,
+    };
+  }
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   // The token names a user, and the secret that checks it belongs to that user: an id that
   // resolves to nobody, or to an account that may not sign in, is not a session.
@@ -709,6 +744,11 @@ const currentSession = (req: express.Request): SessionInfo | undefined => {
     accessClaims.set(req, { userId: user.id, sid: info.sid, token, permissionsVersion: user.permissionsVersion });
   }
   return info;
+};
+const actAsInstallation = (req: express.Request, bearer: string): UserRecord | undefined => {
+  const user = readAddonInstallation(store, bearer);
+  if (user) installationRequests.set(req, bearer);
+  return user;
 };
 const currentUser = (req: express.Request) => {
   const session = currentSession(req);
@@ -854,6 +894,7 @@ const trackMedia = (owner: ResourceOwner, res: express.Response, resourceId?: st
   activeMedia.add(active);
   res.once("close", () => activeMedia.delete(active));
 };
+const addonTickets = new AddonMediaTickets();
 /** The one guard every library file read goes through: it refuses a dot segment, a
  *  traversal and a symlink that leaves the root, whether the client sent a relative
  *  path or a qualified key. It also refuses a path in a library the viewer may not see,
@@ -1011,6 +1052,18 @@ const inFlight = new InFlight();
 app.use(inFlight.middleware());
 app.use(loopbackHostCheck());
 app.use(securityHeaders());
+// A TV addon's player is a page or an app on another origin, so a read carrying a live TV
+// addon grant may be read cross-origin, preflight included. No other media read changes.
+app.use("/api/media", (req, res, next) => {
+  if (!airplayAccess.isAddonGrant(req.query.airplay)) return next();
+  res.setHeader("access-control-allow-origin", "*");
+  res.setHeader("access-control-allow-methods", "GET, HEAD, OPTIONS");
+  res.setHeader("access-control-allow-headers", "Range");
+  res.setHeader("access-control-expose-headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type");
+  res.setHeader("cross-origin-resource-policy", "cross-origin");
+  if (req.method === "OPTIONS") return void res.status(204).end();
+  next();
+});
 
 // Every request gets a short tag, so an error reported from the browser and its cause
 // on the server can be tied together without hunting through the log by timestamp. It is
@@ -1068,6 +1121,22 @@ const playbackMeta = (stream: StreamItem): TrafficMeta => {
   return stream.url?.startsWith("file://")
     ? { source: "library", provider: "knihovna", title: path.basename(stream.url.slice(7)), kind: "other" }
     : statMeta({ source: "catalog", url: stream.url, title: sourceTitle(stream) || providerOf(stream.url), addonKey: stream.addonKey, addonName: stream.addonName });
+};
+
+/** A TV viewing counts once in the history and the completed total, like a playback the app
+ *  starts, when its first media bytes leave; the bytes the NAS sends from its own disk are
+ *  counted here, a proxied source's where it is proxied. */
+const countAddonPlayback = (id: string, user: UserRecord, what: { file: string } | { stream: StreamItem }, res?: express.Response) => {
+  // An addon's title may carry its upstream address or a token: only the redacted form is kept.
+  const meta: TrafficMeta = "file" in what
+    ? { source: "library", provider: "knihovna", title: path.basename(what.file), kind: "other" }
+    : { ...playbackMeta(what.stream), title: safeSourceText(sourceTitle(what.stream), what.stream) || playbackMeta(what.stream).title };
+  const addonName = "stream" in what ? safeSourceText(what.stream.addonName, what.stream) : undefined;
+  addonPlaybacks.prepare(id, { meta, addonName, userId: user.id, username: user.username });
+  if (res) {
+    addonPlaybacks.attach(id, res);
+    countBytes(res, meta, id);
+  }
 };
 
 const unauthorized = new RepeatFilter();
@@ -1371,22 +1440,28 @@ const carveOutsOf = (library: LibraryRecord) => {
 };
 /** True when `relative` lies in a library nested inside `library` that this viewer may not
  *  see. No viewer is the server's own work, which sees every library. */
-const nestedHidden = (library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean => {
-  if (!viewer || !relative) return false;
+/** Whether a path inside `library` falls in another library the viewer may not see. The
+ *  carve-outs are worked out once, so a listing can test every title against them. */
+const nestedHiddenTest = (library: LibraryRecord, viewer: Viewer | undefined): ((relative: string) => boolean) => {
+  if (!viewer) return () => false;
   const spelled = (entry: LibraryRecord) => ({ id: entry.id, root: path.resolve(entry.root) });
   const resolved = (entry: LibraryRecord) => ({ id: entry.id, root: realRootOf(entry) });
   const parentSpelled = spelled(library);
   const parentResolved = resolved(library);
+  const hidden: Array<Set<string>> = [];
   for (const other of store.libraries()) {
     if (other.id === library.id || libraryVisible(other, viewer)) continue;
-    const paths = new Set([
+    hidden.push(new Set([
       ...carveOuts([spelled(other)], parentSpelled),
       ...carveOuts([resolved(other)], parentResolved),
-    ]);
-    if (withinLibraryRoot(paths, relative, healthOf(library).caseInsensitive)) return true;
+    ]));
   }
-  return false;
+  if (!hidden.length) return () => false;
+  const caseInsensitive = healthOf(library).caseInsensitive;
+  return (relative) => Boolean(relative) && hidden.some((paths) => withinLibraryRoot(paths, relative, caseInsensitive));
 };
+const nestedHidden = (library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean =>
+  nestedHiddenTest(library, viewer)(relative);
 /** The library a key names, with the key's part below it. A key without a library id is
  *  the single-library pass-through; `singleLibrary` throws if there is no such library.
  *
@@ -1455,6 +1530,14 @@ const libraryFileFacts = createLibraryFileFacts({
   database,
   probe: (key, signal) => probe(mediaPath(key), signal),
 });
+const localCopyFacts = async (copies: readonly LibraryFileStamp[], waitMs?: number) => {
+  const read = await libraryFileFacts.read(copies, waitMs === undefined ? undefined : { waitMs });
+  return new Map(await Promise.all([...read].map(async ([key, info]) => {
+    const sidecars = await Promise.resolve().then(() => subtitleSidecars(mediaPath(key)))
+      .catch(() => ({ names: [] as string[] }));
+    return [key, { info, subtitleSidecars: sidecars.names.map(sidecarLanguage) }] as const;
+  })));
+};
 
 const libraryProbe = createLibraryProbe();
 const libraryHealth = new Map<string, LibraryHealth>();
@@ -1508,7 +1591,9 @@ const cachedMeta = async (
   const sources = viewer ? allowedAddons(store.addons(), viewer) : store.addons();
   // The detail reading asks for the pictures as well, and its answer differs, so the two
   // never share a cache entry.
-  const key = `${type}:${id}:${language}:${opts.artwork ? "artwork:" : ""}${viewer ? sources.map((addon) => addon.key).join(",") : "*"}`;
+  // Each provider by what it is now, not only its key: one switched off, given another role or
+  // refreshed must not keep answering from an entry it filled before.
+  const key = `${type}:${id}:${language}:${opts.artwork ? "artwork:" : ""}${viewer ? sources.map((addon) => `${addon.key}@${addon.enabled ? "" : "off:"}${addonIdentity(addon)}`).join(",") : "*"}`;
   // `fresh` reads past the cache but still records its answer, so a scheduled check sees
   // what the providers say now without leaving the next reader to ask again.
   const hit = opts.fresh ? undefined : metaCache.get(key);
@@ -1779,28 +1864,94 @@ const maintenance = createMaintenance({
     },
   ],
 });
+const localCopiesForViewer = async (type: string, id: string, viewer: Viewer) => {
+  const visible = visibleLibraries(store.libraries(), viewer);
+  const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const records = Object.fromEntries(Object.entries(metaStore.qualifiedMeta())
+    .filter(([key]) => {
+      const parsed = parseLibraryPath(key);
+      const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
+      return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
+    }));
+  const apiKey = store.settings().tmdbApiKey;
+  const titleIds = await localTitleIds(type, id, records, apiKey ? { apiKey, language: "en" } : undefined);
+  const copies = localCopies({ type, id, titleIds, files, units, records, libraries: visible });
+  const names = new Map(visible.map((library) => [library.id, library.name]));
+  return copies.map((copy) => ({
+    key: copy.key, libraryId: copy.libraryId, libraryName: names.get(copy.libraryId) ?? "",
+    path: wirePath(copy.key), size: copy.size, modified: copy.modified,
+  }));
+};
+const tvAddonLibraryTitles = async (viewer: Viewer) => {
+  const visible = visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled);
+  const byId = new Map(visible.map((library) => [library.id, library]));
+  const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const records = metaStore.qualifiedMeta();
+  const newest = new Map<string, string>();
+  for (const file of files) {
+    const parsed = parseLibraryPath(file.relative);
+    const library = parsed ? byId.get(parsed.libraryId) : undefined;
+    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) continue;
+    const unit = unitFor(file.relative, units);
+    if (!unit || !isPathWithin(file.relative, unit.key)) continue;
+    const current = newest.get(unit.key);
+    if (!current || file.modified > current) newest.set(unit.key, file.modified);
+  }
+  return units.flatMap((unit) => {
+    const parsed = parseLibraryPath(unit.key);
+    const library = parsed ? byId.get(parsed.libraryId) : undefined;
+    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) return [];
+    const record = knownTitleForUnit(unit, records);
+    const filename = posixBase(unit.relative);
+    const label = isVideo(filename) ? filename.replace(/\.[^.]+$/, "") : filename;
+    return [{
+      key: unit.key,
+      libraryId: library.id,
+      kind: unit.kind,
+      name: record?.name || label,
+      label,
+      ...(record?.year ? { year: record.year } : {}),
+      ...(record?.description ? { description: record.description } : {}),
+      ...(record?.id && /^(?:tt\d+|tmdb:\d+)$/.test(record.id) ? { catalogId: record.id } : {}),
+      added: newest.get(unit.key) ?? "",
+    }];
+  });
+};
+const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
+  const parsed = parseLibraryPath(key);
+  const library = parsed ? libraryFor(visibleLibraries(store.libraries(), viewer), parsed.libraryId) : undefined;
+  if (!parsed || !library || !library.enabled || nestedHidden(library, parsed.relative, viewer)) return [];
+  const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const records = metaStore.qualifiedMeta();
+  const unit = unitFor(key, units);
+  const known = knownTitleForUnit(unit, records);
+  const series = known?.type === "series" || unit?.kind === "series";
+  return files.flatMap((file) => {
+    const own = parseLibraryPath(file.relative);
+    if (!own || own.libraryId !== library.id || !isVideo(posixBase(file.relative))
+      || !isPathWithin(file.relative, key) || nestedHidden(library, own.relative, viewer)) return [];
+    const record = records[file.relative]?.id ? records[file.relative] : undefined;
+    const numbers = series ? episodeNumberOf(file.relative, record, { loose: true }) : undefined;
+    return [{
+      key: file.relative,
+      libraryId: library.id,
+      size: file.size,
+      modified: file.modified,
+      ...(numbers ? { season: numbers.season, episode: numbers.episode } : {}),
+    }];
+  });
+};
+const tvAddonTitleArtwork = (key: string, role: "poster" | "background") =>
+  isVideo(posixBase(key))
+    ? locateFileArtwork(key, role === "poster" ? "poster" : "wide")
+    : locateFolderArtwork(key, role === "poster" ? "poster" : "wide");
+const catalogPages = new CatalogPageCache();
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
+  catalogPages,
   // The walk caches are declared below this call, so they are read inside the body rather
   // than captured here: a direct reference would throw in the temporal dead zone at start-up.
-  localCopies: async (type, id, viewer) => {
-    const visible = visibleLibraries(store.libraries(), viewer);
-    const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
-    const records = Object.fromEntries(Object.entries(metaStore.qualifiedMeta())
-      .filter(([key]) => {
-        const parsed = parseLibraryPath(key);
-        const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
-        return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
-      }));
-    const apiKey = store.settings().tmdbApiKey;
-    const titleIds = await localTitleIds(type, id, records, apiKey ? { apiKey, language: "en" } : undefined);
-    const copies = localCopies({ type, id, titleIds, files, units, records, libraries: visible });
-    const names = new Map(visible.map((library) => [library.id, library.name]));
-    return copies.map((copy) => ({
-      key: copy.key, libraryId: copy.libraryId, libraryName: names.get(copy.libraryId) ?? "",
-      path: wirePath(copy.key), size: copy.size, modified: copy.modified,
-    }));
-  },
+  localCopies: localCopiesForViewer,
   ownedTitles: (viewer) => {
     const visible = visibleLibraries(store.libraries(), viewer);
     const records = Object.entries(metaStore.qualifiedMeta())
@@ -1812,13 +1963,7 @@ registerCatalogRoutes(app, {
       .map(([, record]) => record);
     return ownedTitleKeys(records, (kind, imdb) => tmdbIds.tmdbOf(kind, imdb));
   },
-  localCopyFacts: async (copies) => {
-    const read = await libraryFileFacts.read(copies);
-    return new Map(await Promise.all([...read].map(async ([key, info]) => {
-      const sidecars = await Promise.resolve().then(() => subtitleSidecars(mediaPath(key))).catch(() => ({ names: [] as string[] }));
-      return [key, { info, subtitleSidecars: sidecars.names.map(sidecarLanguage) }] as const;
-    })));
-  },
+  localCopyFacts,
   // The same two reads, and for the same reason: only the last walk of a library is needed to
   // name the episode a bound file holds.
   libraryUnits: () => libraryUnits({ stale: true }),
@@ -3494,7 +3639,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {
@@ -3509,7 +3654,7 @@ const freeSpace = async (target: string) => {
   try { const info = await statfs(target); return { path: target, freeBytes: info.bavail * info.bsize, totalBytes: info.blocks * info.bsize }; }
   catch { return { path: target }; }
 };
-registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
+registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, prefsOf, queue, streamCache, publicAddonView });
 const introSegments = new IntroSegmentsCache();
 registerIntroSegmentRoutes(app, { ...routeContext, introSegments });
@@ -3524,7 +3669,50 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerTvAddonRoutes(app, {
+  ...routeContext,
+  libraryTarget,
+  nestedHidden,
+  nestedHiddenTest,
+  localCopies: localCopiesForViewer,
+  // A TV takes the facts already in hand and never waits for ffprobe: an unread file is
+  // read behind the answer (bounded by the facts' own concurrency) and described next time.
+  localCopyFacts: (copies) => localCopyFacts(copies, 0),
+  libraryTitles: tvAddonLibraryTitles,
+  titleFiles: tvAddonTitleFiles,
+  titleArtwork: tvAddonTitleArtwork,
+  imdbOfTmdb: (kind, tmdb) => tmdbIds.imdbOf(kind, tmdb) ?? undefined,
+  trackMedia,
+  countPlayback: countAddonPlayback,
+  tickets: addonTickets,
+  mediaResources,
+  airplayAccess,
+  addonCatalog: async (addon, type, id, extra, signal) => {
+    const key = extra.search ? undefined : catalogPages.key(addon, {
+      type,
+      id,
+      skip: extra.skip,
+      genre: extra.genre,
+    });
+    const held = key ? catalogPages.get(key) : undefined;
+    const items = held ?? await catalog(addon, type, id, extra.search, extra.skip, extra.genre, true, signal);
+    if (key && !held && items.length) catalogPages.set(key, items);
+    return items;
+  },
+  titleMeta: (type, id, language, viewer, signal) =>
+    cachedMeta(type, id, language, viewer, { artwork: true, signal }),
+  languageOf: (id) => store.prefs(id).uiLanguage,
+  images,
+  home: homeBuilder,
+  actAsInstallation,
+  libraryKey,
+  authorityOf,
+  mediaServerTv: {
+    manager: mediaServers,
+    sources: mediaServerSources,
+  },
+});
 if (searchSessions !== undefined && catalogSearchSessions !== undefined) {
   registerSearchEverywhereRoutes(app, {
     manager: searchSessions,
@@ -3577,10 +3765,12 @@ app.use(express.static(webRoot, {
 }));
 app.get("/{*path}", pageLimit, sendPage);
 app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const addonPath = req.path.startsWith("/tv-addon/");
+  const logPath = addonPath ? "/tv-addon/[redacted]" : req.path;
   // The 400 default is deliberate: the interface treats anything but a 401 the same way,
   // and changing that now would be a behaviour change, not a diagnostic one.
   const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
-  const message = error instanceof Error ? error.message : String(error);
+  const message = addonPath ? "Media resource expired or unavailable." : error instanceof Error ? error.message : String(error);
   const { category, retry } = classifyError(error);
   // An unknown exception is not a sentence the interface can render, so it carries a tag the
   // person can quote. RestrictedError and GuardRejection extend AppError, so this covers them.
@@ -3599,13 +3789,13 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   } else {
     const cause = (error as { cause?: unknown }).cause;
     log("ERROR", "Request failed", {
-      req: req.id, method: req.method, path: req.path, status,
+      req: req.id, method: req.method, path: logPath, status,
       user: currentUser(req)?.username, category, reason: message,
-      stack: error instanceof Error ? error.stack : undefined,
+      stack: addonPath ? undefined : error instanceof Error ? error.stack : undefined,
       ...(isMediaServerError(cause) ? { upstream: cause.code } : {}),
     });
   }
-  const mediaRoute = /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
+  const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.
   const hideDetails = mediaRoute && !(error instanceof ResourceError) && !(error instanceof GuardRejection) && status >= 500;

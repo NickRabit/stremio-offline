@@ -334,6 +334,29 @@ test("a child's Home list contains only titles available in granted libraries", 
   assert.deepEqual(absent.body.rows, {});
 });
 
+test("an adult list title only a media server holds names the libraries it stands on", async (t) => {
+  const harness = await mount(t);
+  harness.remoteLibraries = [remoteLibrary()];
+  harness.localTitles.set(ALICE, new Map([["movie:ttlocal", `${LIBRARY}/Films/Heat.mkv`]]));
+  const list = await createList(harness.lists, "lst_ffffffffffff", "Mine", ALICE);
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttremote", name: "Remote", origins: { catalog: false, remote: [REMOTE] },
+  }, "2026-01-01T00:00:00.000Z");
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttlocal", name: "Local", origins: { catalog: false, remote: [REMOTE] },
+  }, "2026-01-01T00:00:00.000Z");
+  await addCatalogItem(harness.lists, list.id, "ttcatalog", "Catalogue");
+  await harness.lists.setPinned(list.id, ALICE, true);
+  const rowId = homeListRowId(list.id);
+
+  const cards = (await home(harness, ALICE, rowId)).body.rows[rowId]?.items as unknown as Array<{ id: string; remoteOrigins?: string[] }>;
+  assert.deepEqual(cards.map((card) => [card.id, card.remoteOrigins]), [
+    ["ttremote", [REMOTE]],
+    ["ttlocal", undefined],
+    ["ttcatalog", undefined],
+  ]);
+});
+
 test("a failed remote lookup drops one card and successful answers are cached", async (t) => {
   const harness = await mount(t);
   harness.remoteLibraries = [remoteLibrary()];
