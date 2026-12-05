@@ -9,12 +9,20 @@ import express from "express";
 import { addonInstallationSid } from "../addon-installation.js";
 import { messageKeyOf } from "../errors.js";
 import { libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
-import type { ResourceOwner } from "../media-resources.js";
+import { ResourceError, type ResourceOwner } from "../media-resources.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
+import type { AddonRecord, StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
-import { AddonLookupLimiter, AddonMediaTickets, addonBaseUrl, registerTvAddonRoutes, type AddonLocalCopy } from "./tv-addon.js";
+import {
+  AddonLookupLimiter,
+  AddonMediaTickets,
+  addonBaseUrl,
+  registerTvAddonRoutes,
+  type AddonLocalCopy,
+  type TvAddonDeps,
+} from "./tv-addon.js";
 
 const ADMIN = "usr_00000001";
 const ADULT = "usr_00000002";
@@ -32,16 +40,30 @@ interface Active {
 
 interface FakeState {
   users: UserRecord[];
-  addons: unknown[];
+  addons: AddonRecord[];
   libraries: LibraryRecord[];
   settings: Record<string, unknown>;
   mediaConnections: unknown[];
   remoteLibraries: unknown[];
 }
 
+interface MediaStreamCall {
+  stream: StreamItem;
+  owner: ResourceOwner;
+}
+
+interface GrantCall {
+  playbackId: string;
+  owner: ResourceOwner;
+  resourceId: string;
+  live?: () => boolean;
+}
+
 interface Harness {
   base: string;
   users: UserRecord[];
+  addons: AddonRecord[];
+  addonOrder: Map<string, string[]>;
   libraries: LibraryRecord[];
   settings: Record<string, unknown>;
   copies: Map<string, AddonLocalCopy[]>;
@@ -56,6 +78,11 @@ interface Harness {
   requireAccessFailureAfter?: number;
   afterPersist?: () => Promise<void>;
   tickets: AddonMediaTickets;
+  remoteCalls: Array<{ addons: string[]; type: string; id: string }>;
+  mediaStreams: MediaStreamCall[];
+  mediaGets: Array<{ resourceId: string; sid: string | undefined; scope: string }>;
+  grants: GrantCall[];
+  validResources: Set<string>;
   close(): Promise<void>;
 }
 
@@ -83,6 +110,26 @@ const library = (id: string, visibleTo: string[] = []): LibraryRecord => ({
   ...(visibleTo.length ? { visibleTo } : {}),
 });
 
+const addon = (key: string, name: string, allowedUsers: string[], manifestUrl = `https://${key}.example/manifest.json`): AddonRecord => ({
+  key,
+  manifestUrl,
+  role: "source",
+  enabled: true,
+  globalSearch: true,
+  allowedUsers,
+  addedAt: "2026-01-01T00:00:00.000Z",
+  manifest: {
+    id: `id.${key}`,
+    name,
+    version: "1.0.0",
+    resources: [{ name: "stream", types: ["movie", "series"], idPrefixes: ["tt"] }],
+  },
+  downloadSettings: {
+    movie: { subfolder: "", layout: "flat" },
+    series: { subfolder: "", layout: "flat" },
+  },
+});
+
 const deferred = () => {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });
@@ -96,6 +143,7 @@ const mount = async (options: {
   onDestroyed?: (sid: string) => void;
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
+  remoteStreams?: TvAddonDeps["remoteStreams"];
 } = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
@@ -138,6 +186,13 @@ const mount = async (options: {
   const active = new Set<Active>();
   const destroyed: string[] = [];
   const stoppedSessions: string[] = [];
+  const remoteCalls: Harness["remoteCalls"] = [];
+  const mediaStreams: MediaStreamCall[] = [];
+  const mediaGets: Harness["mediaGets"] = [];
+  const grants: GrantCall[] = [];
+  const validResources = new Set<string>();
+  const addonOrder = new Map<string, string[]>();
+  let resourceSequence = 0;
   let now = Date.now();
   const tickets = new AddonMediaTickets(() => now);
   const state: FakeState = {
@@ -157,6 +212,7 @@ const mount = async (options: {
     addons: () => state.addons,
     libraries: () => state.libraries,
     settings: () => state.settings,
+    userData: (id: string) => ({ addonOrder: addonOrder.get(id) }),
     mediaConnections: () => state.mediaConnections,
     remoteLibraries: () => state.remoteLibraries,
     update: async (mutator: (state: FakeState) => unknown) => {
@@ -195,6 +251,8 @@ const mount = async (options: {
   const result: Harness = {
     base: "",
     users,
+    addons: state.addons,
+    addonOrder,
     libraries,
     settings,
     copies,
@@ -208,6 +266,11 @@ const mount = async (options: {
     set afterPersist(hook) { harness.afterPersist = hook; },
     get afterPersist() { return harness.afterPersist; },
     tickets,
+    remoteCalls,
+    mediaStreams,
+    mediaGets,
+    grants,
+    validResources,
     close: async () => undefined,
   };
   registerTvAddonRoutes(app, {
@@ -243,6 +306,29 @@ const mount = async (options: {
     },
     nestedHidden: (owner, relative, viewer) => Boolean(viewer && hidden.has(`${owner.id}/${relative}`)),
     localCopies: async (type, id) => copies.get(`${type}:${id}`) ?? [],
+    remoteStreams: async (addons, type, id, signal) => {
+      remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
+      return options.remoteStreams ? options.remoteStreams(addons, type, id, signal) : [];
+    },
+    mediaResources: {
+      mediaStream: (stream, owner) => {
+        mediaStreams.push({ stream, owner });
+        const resourceId = `media_${++resourceSequence}`;
+        validResources.add(resourceId);
+        return { stream, resourceId };
+      },
+      get: (resourceId, sid, scope) => {
+        mediaGets.push({ resourceId, sid, scope });
+        if (!validResources.has(resourceId)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+        return { id: resourceId } as never;
+      },
+    },
+    airplayAccess: {
+      create: (playbackId, owner, resourceId, live) => {
+        grants.push({ playbackId, owner, resourceId, live });
+      },
+      url: (playbackId, url) => `${url}${url.includes("?") ? "&" : "?"}airplay=token-${playbackId}`,
+    },
     trackMedia: (owner: ResourceOwner, res: express.Response) => {
       const entry: Active = { sid: owner.sid, destroyed: false, res };
       const original = res.destroy.bind(res);
@@ -644,11 +730,214 @@ test("the digest never escapes and unknown public paths cannot reach the SPA fal
   assert.deepEqual(await unknown.json(), { error: "Not found." });
 });
 
+test("local copies come first and remote sources follow the account's addon order", async (t) => {
+  const harness = await mount({
+    remoteStreams: async (addons) => addons.map((entry) => ({
+      url: `https://${entry.key}.example/video.mkv`,
+      addonKey: entry.key,
+      addonName: entry.manifest.name,
+      title: `${entry.manifest.name} source`,
+      behaviorHints: { filename: `${entry.key}.mkv`, videoSize: 42 },
+    })),
+  });
+  t.after(harness.close);
+  harness.addons.push(
+    addon("beta", "Beta", [ADULT]),
+    addon("alpha", "Alpha", [ADULT]),
+  );
+  harness.addonOrder.set(ADULT, ["alpha", "beta"]);
+  const manifestUrl = await issue(harness, ADULT);
+
+  const listing = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  assert.deepEqual(listing.streams.map((stream) => stream.name), ["Stremio Offline", "Alpha", "Beta"]);
+  assert.deepEqual(harness.remoteCalls.at(-1)?.addons, ["alpha", "beta"]);
+  const again = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  assert.equal(again.streams[1]!.url, listing.streams[1]!.url, "the same remote source reuses its ticket");
+});
+
+test("a child needs Catalogue browsing and sees only addons granted to the child", async (t) => {
+  const asked: string[][] = [];
+  const harness = await mount({
+    remoteStreams: async (addons) => {
+      asked.push(addons.map((entry) => entry.key));
+      return addons.map((entry) => ({
+        url: `https://${entry.key}.example/${entry.key}.mp4`,
+        addonKey: entry.key,
+        addonName: entry.manifest.name,
+      }));
+    },
+  });
+  t.after(harness.close);
+  const child = harness.users.find((entry) => entry.id === CHILD)!;
+  child.catalogue = false;
+  harness.addons.push(
+    addon("child-addon", "Child addon", [CHILD]),
+    addon("adult-addon", "Adult addon", [ADULT]),
+  );
+
+  const withoutBrowsing = await issue(harness, ADMIN, CHILD);
+  const localOnly = await streamsOf(harness, withoutBrowsing, "movie", "tt1");
+  assert.deepEqual(localOnly.streams.map((stream) => stream.name), ["Stremio Offline"]);
+  assert.deepEqual(asked, []);
+
+  child.catalogue = true;
+  const withBrowsing = await issue(harness, ADMIN, CHILD);
+  const granted = await streamsOf(harness, withBrowsing, "movie", "tt1");
+  assert.deepEqual(granted.streams.map((stream) => stream.name), ["Stremio Offline", "Child addon"]);
+  assert.deepEqual(asked, [["child-addon"]]);
+});
+
+test("the private TV addon installed back into the server is never asked", async (t) => {
+  const harness = await mount({
+    remoteStreams: async (addons) => addons.map((entry) => ({
+      url: `https://${entry.key}.example/video.mp4`,
+      addonKey: entry.key,
+      addonName: entry.manifest.name,
+    })),
+  });
+  t.after(harness.close);
+  harness.addons.push(
+    addon("public", "Public", [ADULT]),
+    addon("loop", "Loop", [ADULT], "https://offline.example/tv-addon/usr_00000002.abc/manifest.json"),
+  );
+
+  const listing = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  assert.deepEqual(harness.remoteCalls.at(-1)?.addons, ["public"]);
+  assert.deepEqual(listing.streams.map((stream) => stream.name), ["Stremio Offline", "Public"]);
+});
+
+test("remote stream JSON contains no upstream address, headers or torrent identity", async (t) => {
+  const infoHash = "a".repeat(40);
+  const harness = await mount({
+    remoteStreams: async () => [
+      {
+        url: "https://upstream.example/private/play?token=upstream-secret",
+        externalUrl: "https://external.example/private",
+        infoHash,
+        sources: ["tracker-secret"],
+        addonKey: "debrid",
+        addonName: "Debrid",
+        title: "Debrid source",
+        behaviorHints: {
+          filename: "Film.mkv",
+          videoSize: 123,
+          proxyHeaders: { request: { authorization: "Bearer header-secret" } },
+        },
+      },
+      {
+        url: "https://user:password@upstream.example/private.mp4",
+        addonKey: "debrid",
+        addonName: "Debrid",
+      },
+      { infoHash, addonKey: "debrid" },
+    ],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+
+  const listing = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  assert.equal(listing.streams.length, 2, "the local copy and one valid remote source remain");
+  const body = JSON.stringify(listing);
+  for (const secret of ["upstream.example", "upstream-secret", "header-secret", infoHash, "tracker-secret", "external.example"]) {
+    assert.equal(body.includes(secret), false, `${secret} must not reach the TV`);
+  }
+  for (const field of ["proxyHeaders", "infoHash", "externalUrl", "sources"]) {
+    assert.equal(body.includes(`"${field}"`), false);
+  }
+});
+
+test("an addon ungranted while its streams are pending contributes nothing", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    remoteStreams: async () => {
+      started.resolve();
+      await release.promise;
+      return [{ url: "https://debrid.example/video.mp4", addonKey: "debrid", addonName: "Debrid" }];
+    },
+  });
+  t.after(harness.close);
+  const granted = addon("debrid", "Debrid", [ADULT]);
+  harness.addons.push(granted);
+  const manifestUrl = await issue(harness, ADULT);
+
+  const pending = streamsOf(harness, manifestUrl, "movie", "tt1");
+  await started.promise;
+  granted.allowedUsers = [];
+  release.resolve();
+  const listing = await pending;
+  assert.deepEqual(listing.streams.map((stream) => stream.name), ["Stremio Offline"]);
+});
+
+test("opening a remote ticket redirects through a reusable resource and replaces a stale one", async (t) => {
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://debrid.example/video.mp4",
+      addonKey: "debrid",
+      addonName: "Debrid",
+      behaviorHints: { filename: "Film.mp4" },
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const remote = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[1]!;
+  assert.equal(harness.mediaStreams.length, 0, "listing creates no media resource");
+  assert.equal(harness.grants.length, 0, "listing creates no playback grant");
+
+  const first = await fetch(remote.url, { redirect: "manual" });
+  assert.equal(first.status, 302);
+  assert.match(first.headers.get("cache-control") ?? "", /private/);
+  assert.match(first.headers.get("cache-control") ?? "", /no-store/);
+  assert.equal(first.headers.get("location"), `${harness.base}/api/media/media_1?airplay=token-addon-media_1`);
+  assert.equal(harness.mediaStreams.length, 1);
+  const sid = addonInstallationSid(harness.users.find((entry) => entry.id === ADULT)!)!;
+  assert.equal(harness.mediaStreams[0]!.owner.userId, ADULT);
+  assert.equal(harness.mediaStreams[0]!.owner.sid, sid);
+
+  const second = await fetch(remote.url, { redirect: "manual" });
+  assert.equal(second.status, 302);
+  assert.equal(second.headers.get("location"), first.headers.get("location"));
+  assert.equal(harness.mediaStreams.length, 1, "the ticket reuses its live resource");
+  assert.equal(harness.grants.at(-1)?.playbackId, "addon-media_1");
+
+  harness.validResources.delete("media_1");
+  const third = await fetch(remote.url, { redirect: "manual" });
+  assert.equal(third.status, 302);
+  assert.equal(third.headers.get("location"), `${harness.base}/api/media/media_2?airplay=token-addon-media_2`);
+  assert.equal(harness.mediaStreams.length, 2, "an expired resource is replaced");
+});
+
+test("an ungranted addon or rotated installation cannot open a remote ticket", async (t) => {
+  const ungranted = await mount({
+    remoteStreams: async () => [{ url: "https://debrid.example/video.mp4", addonKey: "debrid", addonName: "Debrid" }],
+  });
+  t.after(ungranted.close);
+  const ungrantedAddon = addon("debrid", "Debrid", [ADULT]);
+  ungranted.addons.push(ungrantedAddon);
+  const firstManifest = await issue(ungranted, ADULT);
+  const firstRemote = (await streamsOf(ungranted, firstManifest, "movie", "tt1")).streams[1]!;
+  ungrantedAddon.allowedUsers = [];
+  assert.equal((await fetch(firstRemote.url)).status, 404);
+  assert.equal(ungranted.mediaStreams.length, 0);
+
+  const rotated = await mount({
+    remoteStreams: async () => [{ url: "https://debrid.example/video.mp4", addonKey: "debrid", addonName: "Debrid" }],
+  });
+  t.after(rotated.close);
+  rotated.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const oldManifest = await issue(rotated, ADULT);
+  const oldRemote = (await streamsOf(rotated, oldManifest, "movie", "tt1")).streams[1]!;
+  await issue(rotated, ADULT);
+  assert.equal((await fetch(oldRemote.url)).status, 404);
+  assert.equal(rotated.mediaStreams.length, 0);
+});
+
 test("a repeated lookup reuses a fresh ticket and one installation cannot evict another's", () => {
   let now = 1_000;
   const tickets = new AddonMediaTickets(() => now, 10, 12 * 60 * 60_000, 2);
   const owner = (sid: string): ResourceOwner => ({ userId: ADULT, sid, expiresAt: now + 12 * 60 * 60_000 });
-  const file = (sid: string, key: string) => ({ owner: owner(sid), libraryId: LIBRARY, key, scope: "movie" as const });
+  const file = (sid: string, key: string) => ({ kind: "local" as const, owner: owner(sid), libraryId: LIBRARY, key, scope: "movie" as const });
 
   const first = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
   assert.equal(tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id, first, "the same file reuses its ticket");
@@ -711,7 +1000,7 @@ test("stream lookups are limited per installation and another installation is un
 test("under the global cap an installation evicts its own ticket before another's", () => {
   const tickets = new AddonMediaTickets(() => 1_000, 2, 12 * 60 * 60_000, 2);
   const file = (sid: string, key: string) => ({
-    owner: { userId: ADULT, sid, expiresAt: 1_000 + 12 * 60 * 60_000 }, libraryId: LIBRARY, key, scope: "movie" as const,
+    kind: "local" as const, owner: { userId: ADULT, sid, expiresAt: 1_000 + 12 * 60 * 60_000 }, libraryId: LIBRARY, key, scope: "movie" as const,
   });
   const foreign = tickets.issue(file("addon-b", "lib_00000001:b.mp4")).id;
   const own = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;

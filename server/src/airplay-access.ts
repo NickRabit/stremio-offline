@@ -3,18 +3,39 @@ import { type MediaResources, type ResourceOwner } from "./media-resources.js";
 import { RepeatFilter } from "./access-log.js";
 import { log } from "./logger.js";
 
-interface Grant { playbackId: string; owner: ResourceOwner; resourceId: string; token: string; expiresAt: number }
+interface Grant {
+  playbackId: string; owner: ResourceOwner; resourceId: string; token: string; expiresAt: number;
+  live?: () => boolean;
+}
 
 export class AirPlayAccess {
   private grants = new Map<string, Grant>();
   private sessions = new Map<string, string>();
   private refusals = new RepeatFilter();
+  private prunedAt = Number.NEGATIVE_INFINITY;
   constructor(private resources: MediaResources, private now = Date.now) {}
 
-  create(playbackId: string, owner: ResourceOwner, resourceId: string) {
+  /** A grant is otherwise dropped only when it is used after expiry, and a TV addon makes one
+   *  per opened source. */
+  private prune() {
+    const now = this.now();
+    if (now - this.prunedAt < 60_000) return;
+    this.prunedAt = now;
+    for (const grant of [...this.grants.values()]) if (grant.expiresAt <= now) this.remove(grant.playbackId);
+  }
+
+  create(playbackId: string, owner: ResourceOwner, resourceId: string, live?: () => boolean) {
+    this.prune();
     this.remove(playbackId);
     const token = randomBytes(32).toString("base64url");
-    this.grants.set(token, { playbackId, owner, resourceId, token, expiresAt: Math.min(owner.expiresAt, this.now() + 12 * 60 * 60_000) });
+    this.grants.set(token, {
+      playbackId,
+      owner,
+      resourceId,
+      token,
+      expiresAt: Math.min(owner.expiresAt, this.now() + 12 * 60 * 60_000),
+      live,
+    });
     this.sessions.set(playbackId, token);
   }
 
@@ -62,6 +83,10 @@ export class AirPlayAccess {
     if (grant.expiresAt <= this.now()) {
       this.remove(grant.playbackId);
       return this.refuse("the grant expired", pathname, grant.playbackId);
+    }
+    if (grant.live && !grant.live()) {
+      this.remove(grant.playbackId);
+      return this.refuse("access was withdrawn", pathname, grant.playbackId);
     }
     try {
       this.resources.get(grant.resourceId, grant.owner.sid, "media");

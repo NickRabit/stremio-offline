@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { spawnServer, type SpawnedServer } from "./test-server.js";
+
+const FILM = "remote-film-bytes";
+const SEGMENT = "segment-bytes";
+let workDir: string;
+let server: SpawnedServer;
+let upstream: Server;
+let upstreamBase = "";
+let base = "";
+let cookie = "";
+const upstreamPaths: string[] = [];
+
+const api = (pathname: string, init: { method?: string; body?: unknown } = {}) =>
+  fetch(`${base}${pathname}`, {
+    method: init.method ?? "GET",
+    headers: { cookie, ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+
+before(async () => {
+  upstream = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://upstream");
+    upstreamPaths.push(url.pathname);
+    const json = (value: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
+    if (url.pathname === "/manifest.json") {
+      return json({ id: "test.remote", version: "1.0.0", name: "Remote", resources: ["stream"], types: ["movie"], idPrefixes: ["tt"], catalogs: [] });
+    }
+    if (url.pathname === "/stream/movie/tt9.json") {
+      return json({ streams: [
+        { name: "Remote", title: "Remote film", url: `${upstreamBase}/secret-token/film.mp4`, behaviorHints: { filename: "film.mp4", proxyHeaders: { request: { "x-upstream-key": "do-not-leak" } } } },
+        { name: "Remote", title: "Remote HLS", url: `${upstreamBase}/secret-token/hls/master.m3u8` },
+        { name: "Torrent", title: "Hash only", infoHash: "0123456789abcdef0123456789abcdef01234567" },
+      ] });
+    }
+    if (url.pathname === "/secret-token/film.mp4") {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ""));
+      if (range) {
+        const start = Number(range[1]);
+        const end = range[2] ? Number(range[2]) : FILM.length - 1;
+        return res.writeHead(206, {
+          "content-type": "video/mp4", "accept-ranges": "bytes",
+          "content-range": `bytes ${start}-${end}/${FILM.length}`, "content-length": String(end - start + 1),
+        }).end(FILM.slice(start, end + 1));
+      }
+      return res.writeHead(200, { "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": String(FILM.length) }).end(FILM);
+    }
+    if (url.pathname === "/secret-token/hls/master.m3u8") {
+      return res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
+        .end("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.ts\n#EXT-X-ENDLIST\n");
+    }
+    if (url.pathname === "/secret-token/hls/seg0.ts") return res.writeHead(200, { "content-type": "video/mp2t" }).end(SEGMENT);
+    res.writeHead(404).end();
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  upstreamBase = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+  workDir = await mkdtemp(path.join(tmpdir(), "stremio-tv-addon-remote-"));
+  const dataDir = path.join(workDir, "data");
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(path.join(dataDir, "state.json"), JSON.stringify({ addons: [], defaultsInstalled: true }, null, 2));
+  server = await spawnServer({
+    DATA_DIR: dataDir,
+    DOWNLOAD_DIR: path.join(workDir, "downloads"),
+    LIBRARY_AUTO_SCAN: "0",
+    ADDON_AUTO_REFRESH: "0",
+    ALLOW_PRIVATE_ADDONS: "1",
+  });
+  base = server.base;
+  const setup = await fetch(`${base}/api/auth/setup`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "viewer", password: "viewer-password" }),
+  });
+  assert.equal(setup.status, 201, `${await setup.text()}\n${server.log()}`);
+  cookie = setup.headers.getSetCookie()[0]!.split(";")[0]!;
+  const added = await api("/api/addons", { method: "POST", body: { url: `${upstreamBase}/manifest.json`, role: "source" } });
+  assert.equal(added.status, 201, `${await added.clone().text()}\n${server.log()}`);
+});
+
+after(async () => {
+  await server?.stop();
+  upstream?.closeAllConnections();
+  await new Promise<void>((resolve) => upstream ? upstream.close(() => resolve()) : resolve());
+  if (workDir) await rm(workDir, { recursive: true, force: true });
+});
+
+test("a cookie-free TV plays an addon's file and HLS source through the NAS without seeing upstream", async () => {
+  const installed = await api("/api/tv-addon/installation", { method: "POST", body: {} });
+  assert.equal(installed.status, 200, `${await installed.clone().text()}\n${server.log()}`);
+  const { manifestUrl } = await installed.json() as { manifestUrl: string };
+  const bearer = new URL(manifestUrl).pathname.split("/")[2]!;
+
+  const listing = await fetch(`${base}/tv-addon/${bearer}/stream/movie/tt9.json`);
+  const text = await listing.text();
+  for (const secret of ["secret-token", "do-not-leak", "x-upstream-key", "infoHash", upstreamBase]) {
+    assert.equal(text.includes(secret), false, `the listing leaks ${secret}`);
+  }
+  const { streams } = JSON.parse(text) as { streams: Array<{ title: string; url: string }> };
+  assert.deepEqual(streams.map((stream) => stream.title), ["Remote film", "Remote HLS"]);
+
+  const redirect = await fetch(streams[0]!.url, { redirect: "manual" });
+  assert.equal(redirect.status, 302);
+  const location = redirect.headers.get("location")!;
+  assert.match(location, new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/media/[A-Za-z0-9_-]{43}\\?airplay=`));
+  const range = await fetch(streams[0]!.url, { headers: { range: "bytes=0-5" } });
+  assert.equal(range.status, 206, `${await range.clone().text()}\n${server.log()}`);
+  assert.equal(await range.text(), FILM.slice(0, 6));
+  const again = await fetch(streams[0]!.url, { redirect: "manual" });
+  assert.equal(new URL(again.headers.get("location")!).pathname, new URL(location).pathname, "a reopened ticket reuses its resource");
+
+  const playlist = await fetch(streams[1]!.url);
+  assert.equal(playlist.status, 200, `${await playlist.clone().text()}\n${server.log()}`);
+  const body = await playlist.text();
+  assert.equal(body.includes("secret-token"), false);
+  const child = body.split("\n").find((line) => line && !line.startsWith("#"))!;
+  assert.match(child, /airplay=/);
+  const segment = await fetch(new URL(child, playlist.url));
+  assert.equal(segment.status, 200, `${await segment.clone().text()}\n${server.log()}`);
+  assert.equal(await segment.text(), SEGMENT);
+
+  const revoked = await api("/api/tv-addon/installation", { method: "DELETE", body: {} });
+  assert.equal(revoked.status, 200);
+  assert.equal((await fetch(location, { headers: { range: "bytes=0-1" } })).status >= 400, true, "revocation reaches an issued proxy URL");
+  assert.equal((await fetch(new URL(child, playlist.url))).status >= 400, true, "revocation reaches a playlist child");
+  assert.ok(upstreamPaths.includes("/secret-token/hls/seg0.ts"), "the NAS, not the TV, fetched the segment");
+});

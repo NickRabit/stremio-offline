@@ -45,6 +45,20 @@ test("AirPlay grants expire and are revoked by stop and logout", () => {
   }
 });
 
+test("a withdrawn AirPlay grant is refused and removed while existing grants still work", () => {
+  const f = fixture();
+  let allowed = true;
+  f.access.create("withdrawn", f.owner, f.root, () => allowed);
+  const withdrawn = new URL(f.access.url("withdrawn", `/api/media/${f.root}`), "http://test").searchParams.get("airplay");
+  allowed = false;
+  assert.equal(f.access.authorize("GET", `/api/media/${f.root}`, withdrawn), undefined);
+  allowed = true;
+  assert.equal(f.access.authorize("GET", `/api/media/${f.root}`, withdrawn), undefined, "the withdrawn grant was removed");
+
+  const ordinary = new URL(f.access.url("playback-1", `/api/media/${f.root}`), "http://test").searchParams.get("airplay");
+  assert.equal(f.access.authorize("GET", `/api/media/${f.root}`, ordinary)?.owner.sid, f.owner.sid);
+});
+
 test("AirPlay grants never extend the login lifetime", () => {
   const f = fixture();
   const shortOwner = { userId: "user", sid: "short", expiresAt: 2000 };
