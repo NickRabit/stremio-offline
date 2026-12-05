@@ -107,6 +107,8 @@ interface Harness {
   requireAccessCalls: number;
   requireAccessFailure?: Error;
   requireAccessFailureAfter?: number;
+  /** The web runs with secure mode off: the app image proxy leaves remote addresses alone. */
+  secureOff?: boolean;
   afterPersist?: () => Promise<void>;
   tickets: AddonMediaTickets;
   remoteCalls: Array<{ addons: string[]; type: string; id: string }>;
@@ -492,7 +494,8 @@ const mount = async (options: {
       return uiLanguages.get(id) ?? "en";
     },
     images: {
-      rewriteMeta: <T extends MetaItem>(item: T): T => {
+      rewriteMeta: <T extends MetaItem>(item: T, _detail = false, always = false): T => {
+        if (!always && result.secureOff) return item;
         const next = { ...item } as Record<string, unknown>;
         for (const key of ["poster", "background", "logo"]) {
           if (typeof next[key] === "string") next[key] = proxied(next[key] as string);
@@ -619,9 +622,9 @@ const bearerOf = (manifestUrl: string) => {
 };
 const addonCatalogueId = (addonKey: string, catalogueId: string) =>
   `ad.${Buffer.from(addonKey).toString("base64url")}.${Buffer.from(catalogueId).toString("base64url")}`;
-const artSignatureFor = (user: UserRecord, imageId: string) =>
+const artSignatureFor = (user: UserRecord, imageId: string, addonKey = "sosac") =>
   createHmac("sha256", user.secret)
-    .update(`${addonInstallationSid(user)}\0art\0${imageId}`)
+    .update(`${addonInstallationSid(user)}\0art\0${addonKey}\0${imageId}`)
     .digest("base64url")
     .slice(0, 32);
 const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id: string) => {
@@ -952,7 +955,7 @@ test("an addon catalogue row passes its extras and returns only TV-safe metadata
   assert.equal(harness.addonCatalogCalls[0]!.id, "popular");
   assert.deepEqual(harness.addonCatalogCalls[0]!.extra, { search: "film", skip: 20, genre: "Akční" });
   const meta = listing.metas[0] as unknown as Record<string, unknown>;
-  assert.match(String(meta.poster), new RegExp(`^${harness.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/tv-addon/art/${ADULT}/[A-Za-z0-9_-]{32}/[A-Za-z0-9_-]{32}$`));
+  assert.match(String(meta.poster), new RegExp(`^${harness.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/tv-addon/art/${ADULT}/${Buffer.from("sosac").toString("base64url")}/[A-Za-z0-9_-]{32}/[A-Za-z0-9_-]{32}$`));
   assert.match(String(meta.background), /\/tv-addon\/art\//);
   assert.match(String(meta.logo), /\/tv-addon\/art\//);
   assert.deepEqual(meta.cast, ["Actor"]);
@@ -1076,11 +1079,96 @@ test("signed addon artwork is cookie-free, installation-bound and rejects SVG", 
 
   const unknownId = "u".repeat(32);
   const adult = harness.users.find((entry) => entry.id === ADULT)!;
-  assert.equal((await fetch(`${harness.base}/tv-addon/art/${ADULT}/${unknownId}/${artSignatureFor(adult, unknownId)}`)).status, 404);
+  assert.equal((await fetch(`${harness.base}/tv-addon/art/${ADULT}/c29zYWM/${unknownId}/${artSignatureFor(adult, unknownId)}`)).status, 404);
 
   const svgId = "s".repeat(32);
   harness.imageSources.set(svgId, { url: "https://art.example/poster.svg", type: "image/svg+xml", bytes: Buffer.from("<svg/>") });
-  assert.equal((await fetch(`${harness.base}/tv-addon/art/${ADULT}/${svgId}/${artSignatureFor(adult, svgId)}`)).status, 404);
+  assert.equal((await fetch(`${harness.base}/tv-addon/art/${ADULT}/c29zYWM/${svgId}/${artSignatureFor(adult, svgId)}`)).status, 404);
+});
+
+test("a picture signed for an addon row ends when the account loses that addon", async (t) => {
+  const harness = await mount({
+    addonCatalog: async () => [{ id: "sosac:1", type: "movie", name: "Film", poster: "https://art.example/poster.jpg" }],
+  });
+  t.after(harness.close);
+  const sosac = catalogueAddon("sosac", "Sosáč", [ADULT]);
+  harness.addons.push(sosac);
+  const manifestUrl = await issue(harness, ADULT);
+  const artUrl = (await catalogOf(harness, manifestUrl, "movie", addonCatalogueId("sosac", "popular"))).metas[0]!.poster;
+  assert.equal((await fetch(artUrl)).status, 200);
+  sosac.allowedUsers = [];
+  assert.equal((await fetch(artUrl)).status, 404, "a revoked addon's poster is no longer served");
+  sosac.allowedUsers = [ADULT];
+  assert.equal((await fetch(artUrl)).status, 200);
+  const forged = artUrl.replace(`/${Buffer.from("sosac").toString("base64url")}/`, `/${Buffer.from("other").toString("base64url")}/`);
+  assert.equal((await fetch(forged)).status, 404, "the signature names the addon");
+});
+
+test("addon metadata is voided when the account's providers change while it is read", async (t) => {
+  const pending = deferred();
+  const harness = await mount({
+    titleMeta: async () => {
+      await pending.promise;
+      return { id: "sosac:1", type: "movie", name: "Film", description: "from both providers" };
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const second = catalogueAddon("sosac2", "Sosáč 2", [ADULT]);
+  second.manifest.resources = ["catalog", { name: "meta", types: ["movie"], idPrefixes: ["sosac:"] }];
+  harness.addons.push(second);
+  const manifestUrl = await issue(harness, ADULT);
+  const answer = metaOf(harness, manifestUrl, "movie", "sosac:1");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  second.allowedUsers = [];
+  pending.resolve();
+  assert.equal((await answer).meta, null, "the same prefix still served by another addon does not save the answer");
+});
+
+test("addon ids match their declared prefix by startsWith, as elsewhere in the server", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({ id, type, name: "Film" }),
+  });
+  t.after(harness.close);
+  const plain = catalogueAddon("abc", "Abc", [ADULT]);
+  plain.manifest.resources = ["catalog", { name: "meta", types: ["movie"], idPrefixes: ["abc"] }];
+  harness.addons.push(plain);
+  const manifestUrl = await issue(harness, ADULT);
+  for (const id of ["abc123", "abc:123"]) {
+    assert.equal((await metaOf(harness, manifestUrl, "movie", id)).meta?.id, id);
+    await streamsOf(harness, manifestUrl, "movie", id);
+  }
+  assert.deepEqual(harness.remoteCalls.map((call) => call.id), ["abc123", "abc:123"], "both reach the stream lookup");
+});
+
+test("with the web's secure mode off a TV still receives only NAS artwork", async (t) => {
+  const harness = await mount({
+    addonCatalog: async () => [{ id: "sosac:1", type: "movie", name: "Film", poster: "https://art.example/poster.jpg", background: "https://art.example/back.jpg" }],
+  });
+  t.after(harness.close);
+  harness.secureOff = true;
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", addonCatalogueId("sosac", "popular"));
+  assert.equal(JSON.stringify(listing).includes("art.example"), false, JSON.stringify(listing));
+  assert.match(listing.metas[0]!.poster, /\/tv-addon\/art\//);
+});
+
+test("older manifests keep their required search and their missing paging", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const legacy = catalogueAddon("old", "Old", [ADULT]);
+  legacy.manifest.catalogs = [
+    { type: "movie", id: "search-only", name: "Hledání", extraSupported: ["search"], extraRequired: ["search"] },
+    { type: "movie", id: "top", name: "Top", extraSupported: ["genre"], genres: ["Drama"] },
+    { type: "movie", id: "by-imdb", name: "By IMDb", extraSupported: ["imdb"], extraRequired: ["imdb"] },
+  ];
+  harness.addons.push(legacy);
+  const manifest = await (await fetch(await issue(harness, ADULT))).json() as { catalogs: Array<{ id: string; extra: Array<{ name: string; isRequired?: boolean; options?: string[] }> }> };
+  const row = (id: string) => manifest.catalogs.find((entry) => entry.id === addonCatalogueId("old", id));
+  assert.deepEqual(row("search-only")?.extra, [{ name: "search", isRequired: true }]);
+  assert.deepEqual(row("top")?.extra, [{ name: "genre", options: ["Drama"] }], "no paging the addon never offered");
+  assert.equal(row("by-imdb"), undefined, "a row that needs an extra a TV cannot send is left out");
 });
 
 test("addon ids use the stream route's remote lookup like IMDb ids", async (t) => {
