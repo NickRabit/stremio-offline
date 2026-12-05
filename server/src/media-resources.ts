@@ -356,7 +356,13 @@ export class MediaResources {
     if (existing) {
       // Listing the same row again is the viewer still wanting it, so it lives as long as a new one.
       const record = this.entries.get(existing);
-      if (record && record.scope !== "media" && !record.parent) record.expiresAt = this.expiryOf(owner, scope, parent, stream);
+      if (record && record.scope !== "media" && !record.parent) {
+        // A renewed sign-in lists the row under the same id; the record follows the renewed owner,
+        // or the next keep would pull it back to the old deadline.
+        // Two listings can finish out of order, so the later deadline wins.
+        if (owner.expiresAt >= record.owner.expiresAt) record.owner = { ...owner };
+        record.expiresAt = this.expiryOf(record.owner, scope, parent, stream);
+      }
       return existing;
     }
     if (scope === "source" && bill) this.charge(owner.sid);
@@ -386,12 +392,16 @@ export class MediaResources {
     return record;
   }
 
-  /** A source that is being played is still wanted, so it lives as long as a new listing of it
-   *  would: a session that has to be opened again late in a long play finds its source. */
-  keep(id: string, sid: string) {
-    const record = this.entries.get(id);
-    if (!record || record.owner.sid !== sid || record.scope !== "source" || record.expiresAt <= this.now()) return;
-    record.expiresAt = this.expiryOf(record.owner, record.scope, record.parent, record.stream);
+  /** A session that is playing still wants what it listed: the viewer may switch to another
+   *  source or restart late in a long play, with ids and subtitles listed when the play began.
+   *  Every ping keeps them as long as a new listing would, so they live 30 minutes past the
+   *  last sign of the player rather than past the listing. A dropped id is never revived. */
+  keepListed(sid: string) {
+    const now = this.now();
+    for (const record of this.entries.values()) {
+      if (record.owner.sid !== sid || record.parent || record.scope === "media" || record.expiresAt <= now) continue;
+      record.expiresAt = this.expiryOf(record.owner, record.scope, record.parent, record.stream);
+    }
   }
 
   remove(id: string, expired = false) {

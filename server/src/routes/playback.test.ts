@@ -374,15 +374,15 @@ test("a retired sidecar revision answers 410 with the current URL", async (t) =>
   });
 });
 
-test("the ping keeps the source the session plays alive", async (t) => {
+test("the ping keeps everything the playing session listed alive, not only the source it plays", async (t) => {
   const harness = await mount();
   t.after(harness.close);
-  const kept = t.mock.method(registry, "keep");
+  const kept = t.mock.method(registry, "keepListed");
   harness.playbackOwners.set(ID, { owner: ADA, resourceId: RESOURCE, sourceId: "listed-source" });
 
   const response = await api(harness.base, `/api/playback/${ID}/ping`, { method: "POST", user: "ada" });
   assert.equal(response.status, 204);
-  assert.deepEqual(kept.mock.calls.map((call) => call.arguments), [["listed-source", ADA.sid]]);
+  assert.deepEqual(kept.mock.calls.map((call) => call.arguments), [[ADA.sid]]);
 });
 
 test("the ping ignores waiting positions that are not finite non-negative numbers", async (t) => {
