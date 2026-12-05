@@ -76,7 +76,7 @@ test.describe("accounts", () => {
       await page.getByRole("button", { name: "Přidat účet" }).click();
       const dialog = page.getByRole("dialog", { name: "Upravit účet" });
       await dialog.getByLabel("Uživatelské jméno").fill(guest.name);
-      await dialog.getByLabel("Heslo").fill(guest.password);
+      await dialog.getByLabel("Heslo", { exact: true }).fill(guest.password);
 
       // Everything switched on is offered ticked, so an account is usable the moment it
       // exists rather than blind until somebody remembers to grant it something. The ticks
