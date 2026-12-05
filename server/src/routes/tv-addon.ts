@@ -62,6 +62,10 @@ const ADDON_LOOKUP_WINDOW_MS = 60_000;
 const ADDON_LOOKUP_LIMIT = 120;
 /** At most this many pages of one series' episodes (100 each) are read for one detail. */
 const REMOTE_EPISODE_PAGE_LIMIT = 50;
+/** Remote titles remembered by IMDb id for the source lookup that follows a row. */
+const REMOTE_TITLE_HINT_LIMIT = 20_000;
+/** The longest title the provider lookup accepts as a search term. */
+const REMOTE_TITLE_HINT_MAX = 256;
 const REMOTE_EPISODES_DEADLINE_MS = 20_000;
 /** Remote posters a TV may fetch per installation and minute: a board page is up to a hundred
  *  of them, and they must not spend the budget the rows and sources need. */
@@ -120,10 +124,19 @@ export interface AddonRemoteTicket extends AddonTicketBase {
   opened?: { resourceId: string; playbackId: string };
 }
 
+/** How a media-server source was found, so a ticket whose listed source has expired can find
+ *  the same version again under the account's current permissions. */
+export type MediaServerSourceLookup =
+  | { item: string }
+  | { match: string; type: "movie" | "series"; hint?: string };
+
 export interface AddonMediaServerTicket extends AddonTicketBase {
   kind: "media-server";
   sourceId: string;
   libraryId: string;
+  /** The version's own identity, the same in every listing. */
+  stableKey?: string;
+  lookup?: MediaServerSourceLookup;
   opened?: { resourceId: string; playbackId: string };
 }
 
@@ -301,7 +314,7 @@ export class RemotePageCursors {
   }
 }
 
-type TvMediaServerManager = Pick<MediaServerManager, "browseItems" | "itemDetail" | "itemEpisodes" | "readArtwork">;
+type TvMediaServerManager = Pick<MediaServerManager, "browseDirectory" | "itemDetail" | "itemEpisodes" | "readArtwork">;
 type TvMediaServerSources = Pick<MediaServerSources, "list" | "matched" | "assertCurrent">;
 
 export interface TvMediaServerDeps {
@@ -337,6 +350,11 @@ export interface TvAddonDeps extends RouteContext {
   lookups?: AddonLookupLimiter;
   /** The remote poster budget, separate from `lookups` (tests pass their own). */
   remoteArtLookups?: AddonLookupLimiter;
+  /** Titles a remote row showed under an IMDb id, so the source lookup for that id can ask
+   *  the provider by name instead of starting from scratch. */
+  remoteTitleHints?: RemotePageCursors;
+  /** How long one series detail may spend reading its episodes; tests shorten it. */
+  remoteEpisodesDeadlineMs?: number;
   transferCheckMs?: number;
   /** One page of an addon catalogue: the app's own fetch, through the shared page cache. */
   addonCatalog(addon: AddonRecord, type: string, id: string, extra: { search?: string; skip: number; genre?: string },
@@ -830,6 +848,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   const lookups = deps.lookups ?? new AddonLookupLimiter();
   const remoteArtLookups = deps.remoteArtLookups ?? new AddonLookupLimiter(Date.now, REMOTE_ART_LIMIT);
   const remotePageCursors = deps.remotePageCursors ?? new RemotePageCursors();
+  const remoteTitleHints = deps.remoteTitleHints
+    ?? new RemotePageCursors(Date.now, REMOTE_TITLE_HINT_LIMIT, ADDON_TICKET_TTL_MS);
+  const titleHintKey = (sid: string, libraryId: string, type: string, imdb: string) =>
+    `${sid}\0${libraryId}\0${type}\0${imdb}`;
   const mediaServerTv = deps.mediaServerTv;
   const loadRemoteStreams = deps.remoteStreams
     ?? ((addons, type, id, signal) => addonStreams(addons, type, id, undefined, true, signal));
@@ -1477,7 +1499,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       res.once("close", () => disconnect.abort());
       let page: MediaServerBrowsePage;
       try {
-        page = await mediaServerTv.manager.browseItems(authority, library.id, {
+        // A TV row is a flat list of titles whatever the library's own browse setting: a mixed
+        // library is a folder tree on the web, and its root alone holds no films.
+        page = await mediaServerTv.manager.browseDirectory(authority, library.id, {
+          mode: "titles",
           limit: "100",
           type,
           ...(search === undefined ? {} : { search }),
@@ -1503,6 +1528,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         const meta = remoteCatalogueMeta(base, currentInstall, library, item, type);
         if (!meta || seen.has(`${meta.type}:${meta.id}`)) return [];
         seen.add(`${meta.type}:${meta.id}`);
+        // The row found this title; its sources are looked up by id later, and a provider
+        // that cannot search by id alone needs the title to find it again.
+        if (meta.id.startsWith("tt") && item.name && item.name.length <= REMOTE_TITLE_HINT_MAX) {
+          remoteTitleHints.remember(titleHintKey(installationSid, library.id, type, meta.id), item.name);
+        }
         return [meta];
       });
       if (page.cursor !== undefined) {
@@ -1689,10 +1719,12 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         let cursor: string | undefined;
         const seen = new Set<string>();
         const cursors = new Set<string>();
-        // A long series is a few pages; a provider that never ends, repeats its cursor or
-        // answers slowly is cut off rather than followed.
-        const episodesDeadline = Date.now() + REMOTE_EPISODES_DEADLINE_MS;
-        for (let pages = 0; pages < REMOTE_EPISODE_PAGE_LIMIT && Date.now() < episodesDeadline; pages += 1) {
+        // A long series is a few pages; a provider that never ends, repeats itself or answers
+        // slowly is cut off rather than followed. The deadline aborts a page still in flight,
+        // and the episodes read by then are the answer.
+        const deadline = AbortSignal.timeout(Math.max(0, deps.remoteEpisodesDeadlineMs ?? REMOTE_EPISODES_DEADLINE_MS));
+        const episodesSignal = AbortSignal.any([disconnect.signal, deadline]);
+        for (let pages = 0; pages < REMOTE_EPISODE_PAGE_LIMIT && !deadline.aborted; pages += 1) {
           let page: MediaServerBrowsePage;
           try {
             page = await mediaServerTv.manager.itemEpisodes(
@@ -1700,9 +1732,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
               library.id,
               remote.itemId,
               { limit: "100", ...(cursor === undefined ? {} : { cursor }) },
-              disconnect.signal,
+              episodesSignal,
             );
           } catch {
+            if (disconnect.signal.aborted) return;
+            if (deadline.aborted) break;
             return res.json({ meta: null });
           }
           if (disconnect.signal.aborted) return;
@@ -1713,6 +1747,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           }
           current = remoteAccessCurrent(deps, snapshot);
           if (!current) return res.json({ meta: null });
+          const before = seen.size;
           for (const episode of page.items) {
             if (episode.type !== "episode" || episode.season === undefined || episode.episode === undefined) continue;
             let episodeId: string;
@@ -1732,7 +1767,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
             });
             if (videos.length >= 5_000) break;
           }
-          if (videos.length >= 5_000 || page.cursor === undefined || cursors.has(page.cursor)) break;
+          // A page that adds no new episode is the provider going round in circles.
+          if (videos.length >= 5_000 || page.cursor === undefined || cursors.has(page.cursor) || seen.size === before) break;
           cursors.add(page.cursor);
           cursor = page.cursor;
         }
@@ -1955,6 +1991,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     stream: PublicStream;
     libraryId: string;
     snapshot: RemoteAccessSnapshot;
+    lookup: MediaServerSourceLookup;
   }
 
   const boundedConcurrent = async <T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> => {
@@ -1995,18 +2032,30 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const snapshot = remoteAccessSnapshot(deps, user, library.id);
       if (!snapshot) return;
       try {
-        const streams = await mediaServerTv.sources.matched(
+        const hint = remoteTitleHints.get(titleHintKey(owner.sid, library.id, type, id.split(":")[0]!));
+        let streams = await mediaServerTv.sources.matched(
           authority,
           owner,
           library.id,
           type,
           id,
           controller.signal,
+          hint,
         );
         if (controller.signal.aborted) return;
+        // A title renamed since the row was read is still found by id alone.
+        if (hint !== undefined && !streams.length) {
+          streams = await mediaServerTv.sources.matched(authority, owner, library.id, type, id, controller.signal);
+          if (controller.signal.aborted) return;
+        }
         for (const stream of streams) {
           if (stream.kind !== "remote") continue;
-          matched.push({ stream, libraryId: stream.libraryId ?? library.id, snapshot });
+          matched.push({
+            stream,
+            libraryId: stream.libraryId ?? library.id,
+            snapshot,
+            lookup: { match: id, type, ...(hint === undefined ? {} : { hint }) },
+          });
         }
       } catch {
         // A failed library is absent from this source list.
@@ -2040,7 +2089,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     try {
       const streams = await mediaServerTv.sources.list(authority, owner, library.id, item.itemId, parentSignal);
       return streams.flatMap((stream) => stream.kind === "remote"
-        ? [{ stream, libraryId: stream.libraryId ?? library.id, snapshot }]
+        ? [{ stream, libraryId: stream.libraryId ?? library.id, snapshot, lookup: { item: item.itemId } }]
         : []);
     } catch {
       return [];
@@ -2053,12 +2102,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     filename: string | undefined;
   } => {
     const source = entry.stream;
-    const filename = source.behaviorHints.filename;
     const record = store.remoteLibraries().find((candidate) => candidate.id === entry.libraryId);
+    // Every provider string, the version label behind the file name included, passes the
+    // connection-aware filter: the playback address alone does not know the server's name.
+    const clean = (line: string | undefined) => record ? providerText(line, record) : line;
+    const filename = clean(source.behaviorHints.filename);
     const own = [source.title, source.description]
-      .map((line) => record ? providerText(line, record) : line)
+      .map(clean)
       .filter((line): line is string => Boolean(line));
-    const lines = own.length ? [...new Set(own)] : [source.name ?? filename ?? "Media server"];
+    const lines = own.length ? [...new Set(own)] : [clean(source.name) ?? filename ?? "Media server"];
     const library = entry.stream.libraryName ?? record?.name;
     if (library) {
       const connection = record ? store.mediaConnections().find((candidate) => candidate.id === record.connectionId) : undefined;
@@ -2269,6 +2321,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         owner,
         sourceId: entry.stream.sourceId,
         libraryId: entry.libraryId,
+        stableKey: entry.stream.stableKey,
+        lookup: entry.lookup,
         scope: type,
       }, handedOut);
       if (!issued) continue;
@@ -2318,6 +2372,32 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     return res.json({ streams: listed });
   }));
 
+  const relistedSource = async (
+    ticket: AddonMediaServerTicket,
+    user: UserRecord,
+    owner: ResourceOwner,
+    snapshot: RemoteAccessSnapshot,
+  ): Promise<StreamItem | undefined> => {
+    if (!mediaServerTv || !ticket.lookup || !ticket.stableKey) return undefined;
+    const secret = user.secret;
+    const authority: MediaServerAuthority = {
+      actor: { id: user.id, secret },
+      assertCurrent: () => {
+        const current = eligibleInstallationAccount(deps, ticket.owner);
+        if (!current || current.id !== user.id || current.secret !== secret || !remoteAccessCurrent(deps, snapshot)) {
+          throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+        }
+      },
+    };
+    const lookup = ticket.lookup;
+    const streams = "item" in lookup
+      ? await mediaServerTv.sources.list(authority, owner, ticket.libraryId, lookup.item)
+      : await mediaServerTv.sources.matched(authority, owner, ticket.libraryId, lookup.type, lookup.match, undefined, lookup.hint);
+    authority.assertCurrent();
+    const found = streams.find((stream) => stream.kind === "remote" && stream.stableKey === ticket.stableKey);
+    return found ? deps.mediaResources.get(found.sourceId, owner.sid, "source").stream : undefined;
+  };
+
   app.get("/tv-addon/media/:ticket", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const ticketId = String(req.params.ticket);
@@ -2362,12 +2442,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           delete ticket.opened;
         }
       }
-      let source: StreamItem;
+      let source: StreamItem | undefined;
       try {
         source = deps.mediaResources.get(ticket.sourceId, ticket.owner.sid, "source").stream;
       } catch {
-        return notFound(res);
+        // The listed source lives half an hour and the ticket twelve: a chooser left open
+        // finds the same version again, asked for as the account stands now.
+        source = await relistedSource(ticket, user, owner, snapshot).catch(() => undefined);
       }
+      if (!source) return notFound(res);
       const live = liveFor(source);
       if (!live()) return notFound(res);
       const { resourceId } = deps.mediaResources.mediaStream(source, owner);
