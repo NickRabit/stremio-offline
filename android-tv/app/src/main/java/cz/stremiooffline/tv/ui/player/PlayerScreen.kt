@@ -835,6 +835,19 @@ fun PlayerScreen(
     }
   }
 
+  // The error panel takes the remote while it is up. A retry that clears it takes the panel and
+  // its focus away together, so the player claims the remote back -- otherwise the D-pad drives
+  // the screen the player was opened from, still composed underneath.
+  var errorShown by remember { mutableStateOf(false) }
+  LaunchedEffect(state.error) {
+    if (state.error != null) {
+      errorShown = true
+    } else if (errorShown) {
+      errorShown = false
+      reclaimFocus++
+    }
+  }
+
   // A switch the server refused while the running session stayed: an expired id is looked up in a
   // fresh list once, anything else leaves the viewer on what is playing.
   LaunchedEffect(state.switchKept) {

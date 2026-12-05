@@ -3,6 +3,12 @@
 package cz.stremiooffline.tv.ui.player
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.Key
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.assertIsFocused
@@ -622,4 +628,70 @@ class PlayerExpiredSourcesTest {
     assertEquals(listOf("movie:tt1"), api.streamSourcesRequests)
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
+
+  /** The screen the player was opened from stays composed under it, with focusable controls. */
+  private fun mountOver(api: FakeTvApi, target: PlayTarget, sources: List<StreamDto>) {
+    compose.setContent {
+      androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+        androidx.compose.foundation.layout.Box(
+          androidx.compose.ui.Modifier.size(40.dp).testTag(TAG_BEHIND).focusable(),
+        )
+        PlayerScreen(api = api, target = target, onExit = {}, sources = sources, clock = { now })
+      }
+    }
+    compose.waitForIdle()
+  }
+
+  /** After the wake the remote drives the player again, not the screen left under it. */
+  private fun assertRemoteOnPlayer() {
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(TAG_BEHIND).assertIsNotFocused()
+    compose.onNodeWithTag(TAG_OSD_PLAY).assertIsFocused()
+  }
+
+  @Test
+  fun `the remote drives the player again once a wake found the expired library file again`() {
+    val path = "Filmy/It.mkv"
+    val api = object : RelistingApi() {
+      var minted = 0
+      /** The file's new id is asked over the network: the error panel is up while it is on its way. */
+      val renewal = kotlinx.coroutines.CompletableDeferred<Unit>()
+      override suspend fun librarySource(path: String): cz.stremiooffline.tv.data.SourceDto {
+        if (++minted > 1) renewal.await()
+        return cz.stremiooffline.tv.data.SourceDto(sourceId = "file$minted")
+      }
+
+      override suspend fun startPlayback(
+        sourceId: String,
+        capabilities: ClientCapabilitiesDto,
+        time: Double,
+        subtitleIds: List<String>,
+        audioLanguage: String?,
+        subtitleLanguage: String?,
+        subtitleOff: Boolean,
+        quality: Int?,
+      ): PlaybackDescriptorDto {
+        startedSources += sourceId
+        // A long standby: the id the file was minted under before the sleep is gone.
+        if (sourceId == "file1" && startedSources.size > 1) throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = 410)
+        return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
+      }
+    }
+    mountOver(api, PlayTarget(key = cz.stremiooffline.tv.playback.Progress.libraryKey(path), title = "It.mkv", resume = false, path = path), emptyList())
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.minted == 2 }
+    compose.waitForIdle()
+    compose.onNodeWithText("Try again").assertIsFocused()
+    api.renewal.complete(Unit)
+    compose.waitUntil(5_000) { "file2" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals(listOf("file1", "file1", "file2"), api.startedSources)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    assertRemoteOnPlayer()
+  }
 }
+
+private const val TAG_BEHIND = "behind"
