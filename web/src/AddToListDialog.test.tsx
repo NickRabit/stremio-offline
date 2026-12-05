@@ -93,6 +93,45 @@ describe("AddToListDialog", () => {
     expect(checkbox("New list")?.checked).toBe(true);
   });
 
+  it("stays open while a change or a new list is still saving, so a failure is still shown", async () => {
+    const onClose = vi.fn();
+    let finishAdd!: () => void;
+    vi.mocked(api.addToList).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finishAdd = () => reject(new ApiError("gone", 404, undefined, "err.listNotFound"));
+    }));
+    await act(async () => { root.render(<AddToListDialog title={title} onClose={onClose}/>); });
+    await flush();
+    await act(async () => { checkbox("Weekend")!.click(); await Promise.resolve(); });
+
+    const overlay = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    const tryToClose = () => act(() => {
+      overlay.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      overlay.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      host.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"], .dialog-foot button').forEach((button) => button.click());
+    });
+    tryToClose();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { finishAdd(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This list does not exist.");
+
+    let finishCreate!: () => void;
+    vi.mocked(api.createList).mockImplementationOnce(() => new Promise((resolve) => { finishCreate = () => resolve(list("new", "New list")); }));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="New list"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Late night");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLFormElement>(".add-to-list-new")!.requestSubmit(); await Promise.resolve(); });
+    tryToClose();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { finishCreate(); });
+    await flush();
+    act(() => { overlay.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the unavailable state without list controls", async () => {
     vi.mocked(api.lists).mockResolvedValueOnce({ lists: [], available: false });
     await render();

@@ -18,7 +18,6 @@ export interface AddToListTitle {
 export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onClose: () => void }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
-  useDialogFocus(overlay, onClose);
   useDialogViewport(overlay);
   const [lists, setLists] = useState<ListSummary[]>([]);
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -27,6 +26,10 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  // A write still in flight can fail; closing now would hide the error that says so.
+  const saving = busy.size > 0 || creating;
+  const close = () => { if (!saving) onClose(); };
+  useDialogFocus(overlay, close);
 
   useEffect(() => {
     let live = true;
@@ -100,11 +103,11 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
 
   return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true"
     aria-label={t("lists.addToTitle", { name: title.name })}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="panel identify-card dialog-split add-to-list-card">
       <div className="identify-head">
         <h2>{t("lists.addToTitle", { name: title.name })}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} title={t("common.close")} disabled={saving} onClick={close}><X/></button>
       </div>
       <div className="dialog-body">
         {available === false ? <p className="identify-hint">{t("lists.unavailable")}</p>
@@ -125,7 +128,7 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
           </>}
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
-      <footer className="dialog-foot"><button type="button" onClick={onClose}>{t("common.close")}</button></footer>
+      <footer className="dialog-foot"><button type="button" disabled={saving} onClick={close}>{t("common.close")}</button></footer>
     </div>
   </div>;
 }
