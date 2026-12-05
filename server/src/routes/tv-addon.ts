@@ -1215,7 +1215,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     install: UserRecord,
     base: string,
     cards: HomeCard[],
-  ): Promise<Array<{ meta: MetaItem; libraryKey?: string; remoteLibraryId?: string }>> => {
+  ): Promise<Array<{ meta: MetaItem; libraryKey?: string; remoteLibraryIds?: string[] }>> => {
     const installationSid = addonInstallationSid(install);
     const viewer: Viewer = { id: install.id, role: install.role };
     // Only a row with library cards needs the listing.
@@ -1281,22 +1281,37 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       if (!installationSid || !id.startsWith("tt") || !name || name.length > REMOTE_TITLE_HINT_MAX) return;
       remoteTitleHints.remember(titleHintKey(installationSid, libraryId, type, id), name);
     };
-    const metas: Array<{ meta: MetaItem; libraryKey?: string; remoteLibraryId?: string }> = [];
+    // A list title's name was written from whatever screen added it, a media-server one
+    // included, so it passes every connection's address filter.
+    const connections = store.mediaConnections();
+    const withoutServerAddresses = (value: string): string => connections.reduce(
+      (text, connection) => safeSourceText(text, { url: connection.baseUrl, behaviorHints: { filename: "" } }) ?? "",
+      value,
+    );
+    const metas: Array<{ meta: MetaItem; libraryKey?: string; remoteLibraryIds?: string[] }> = [];
     for (const card of cards) {
       let meta: MetaItem | undefined;
       let cardKey: string | undefined;
-      let remoteLibraryId: string | undefined;
+      let remoteLibraryIds: string[] | undefined;
       if (card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title") {
-        if (card.kind === "list-title" && card.remote) {
-          if (!remoteAccessSnapshot(deps, install, card.remote.libraryId)) continue;
-          remoteLibraryId = card.remote.libraryId;
-          rememberTitleHint(card.remote.libraryId, card.type, card.id, card.name);
+        let name = card.name;
+        if (card.kind === "list-title") {
+          name = withoutServerAddresses(card.name);
+          if (!name) continue;
+          if (card.remote) {
+            if (!remoteAccessSnapshot(deps, install, card.remote.libraryId)) continue;
+            remoteLibraryIds = [card.remote.libraryId];
+            rememberTitleHint(card.remote.libraryId, card.type, card.id, card.name);
+          } else if (card.remoteOrigins) {
+            remoteLibraryIds = card.remoteOrigins.filter((id) => remoteAccessSnapshot(deps, install, id) !== undefined);
+            if (!remoteLibraryIds.length) continue;
+          }
         }
         const poster = posterForCard(card);
         meta = {
           id: card.id,
           type: card.type,
-          name: card.name,
+          name,
           ...(poster ? { poster } : {}),
         };
       } else if (card.kind === "remote") {
@@ -1332,7 +1347,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           name,
           ...(poster ? { poster, posterShape: "poster" } : {}),
         };
-        remoteLibraryId = card.libraryId;
+        remoteLibraryIds = [card.libraryId];
         rememberTitleHint(card.libraryId, type, id, rawName);
       } else if (card.kind === "episode") {
         const poster = posterForCard(card);
@@ -1365,7 +1380,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       metas.push({
         meta,
         ...(cardKey ? { libraryKey: cardKey } : {}),
-        ...(remoteLibraryId ? { remoteLibraryId } : {}),
+        ...(remoteLibraryIds ? { remoteLibraryIds } : {}),
       });
     }
     return metas;
@@ -1529,8 +1544,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       };
       return res.json({ metas: metas
         .filter((entry) => (entry.libraryKey === undefined || stillVisible(entry.libraryKey))
-          && (entry.remoteLibraryId === undefined
-            || remoteAccessSnapshot(deps, finalInstall, entry.remoteLibraryId) !== undefined))
+          // A media-server title needs one of its libraries still visible.
+          && (entry.remoteLibraryIds === undefined
+            || entry.remoteLibraryIds.some((id) => remoteAccessSnapshot(deps, finalInstall, id) !== undefined)))
         .map((entry) => entry.meta) });
     }
 
