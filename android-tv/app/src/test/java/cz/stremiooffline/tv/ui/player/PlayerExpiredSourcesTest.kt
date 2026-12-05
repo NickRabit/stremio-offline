@@ -559,4 +559,25 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 3 }
     assertEquals(listOf("srcB", "src:Filmy/Heat.mkv", "src:Filmy/Heat.mkv"), api.startedSources)
   }
+
+  @Test
+  fun `a playing row still being looked up when the TV sleeps again starts nothing until the wake`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2"); relistBeta("srcB2") }
+    mount(api)
+    api.expired += "srcB"
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+    compose.waitForIdle()
+    // Home while the playing row is still looked up again.
+    PlayerLeave.requested = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcB"), api.startedSources)
+  }
 }

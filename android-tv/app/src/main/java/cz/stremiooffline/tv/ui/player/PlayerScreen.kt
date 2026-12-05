@@ -811,7 +811,7 @@ fun PlayerScreen(
         freshRow = fresh
         fresh?.sourceId
       }
-      if (sourceId.isNullOrBlank() || currentTarget !== from || switchTarget != null) return@launch
+      if (sourceId.isNullOrBlank() || currentTarget !== from || switchTarget != null || parked) return@launch
       // A media-server version read again carries the subtitle ids minted with it; the old ones
       // expired with the old id and would refuse the whole start.
       val row = freshRow
@@ -822,6 +822,8 @@ fun PlayerScreen(
       } else {
         readAccount()
       }
+      // The TV went back to sleep while the row was looked up: the wake starts it, not this.
+      if (parked) return@launch
       controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage, sourceId = sourceId)
     }
   }
