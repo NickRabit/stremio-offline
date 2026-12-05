@@ -37,7 +37,18 @@ before(async () => {
     upstreamPaths.push(url.pathname);
     const json = (value: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value));
     if (url.pathname === "/manifest.json") {
-      return json({ id: "test.remote", version: "1.0.0", name: "Remote", resources: ["stream"], types: ["movie"], idPrefixes: ["tt"], catalogs: [] });
+      return json({
+        id: "test.remote",
+        version: "1.0.0",
+        name: "Remote",
+        resources: ["catalog", "meta", "stream"],
+        types: ["movie"],
+        idPrefixes: ["tt", "rem:"],
+        catalogs: [{ type: "movie", id: "top", name: "Top", extra: [{ name: "skip" }, { name: "search" }] }],
+      });
+    }
+    if (url.pathname === "/catalog/movie/top.json") {
+      return json({ metas: [{ id: "rem:1", type: "movie", name: "Remote item" }] });
     }
     if (url.pathname === "/stream/movie/tt9.json") {
       return json({ streams: [
@@ -88,7 +99,7 @@ before(async () => {
   });
   assert.equal(setup.status, 201, `${await setup.text()}\n${server.log()}`);
   cookie = setup.headers.getSetCookie()[0]!.split(";")[0]!;
-  const added = await api("/api/addons", { method: "POST", body: { url: `${upstreamBase}/manifest.json`, role: "source" } });
+  const added = await api("/api/addons", { method: "POST", body: { url: `${upstreamBase}/manifest.json`, role: "both" } });
   assert.equal(added.status, 201, `${await added.clone().text()}\n${server.log()}`);
 });
 
@@ -104,6 +115,34 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   assert.equal(installed.status, 200, `${await installed.clone().text()}\n${server.log()}`);
   const { manifestUrl } = await installed.json() as { manifestUrl: string };
   const bearer = new URL(manifestUrl).pathname.split("/")[3]!;
+
+  const manifest = await fetch(viaProxy(manifestUrl));
+  assert.equal(manifest.status, 200);
+  const tvManifest = await manifest.json() as {
+    catalogs: Array<{ id: string; name: string }>;
+    resources: Array<string | { name: string; idPrefixes: string[] }>;
+  };
+  const mirrored = tvManifest.catalogs.find((entry) => entry.name === "Remote – Top");
+  assert.ok(mirrored, JSON.stringify(tvManifest.catalogs));
+  const streamResource = tvManifest.resources.find((entry): entry is { name: string; idPrefixes: string[] } =>
+    typeof entry !== "string" && entry.name === "stream")!;
+  assert.deepEqual(streamResource.idPrefixes, ["tt", "soff:", "rem:"]);
+
+  const addons = await (await api("/api/addons")).json() as Array<{ key: string; manifest: { id: string } }>;
+  const remoteKey = addons.find((entry) => entry.manifest.id === "test.remote")!.key;
+  const webCatalog = await api(`/api/catalog?addon=${encodeURIComponent(remoteKey)}&type=movie&id=top`);
+  assert.equal(webCatalog.status, 200, `${await webCatalog.clone().text()}\n${server.log()}`);
+  assert.deepEqual(await webCatalog.json(), [{ id: "rem:1", type: "movie", name: "Remote item" }]);
+  const upstreamCatalog = "/catalog/movie/top.json";
+  const upstreamBefore = upstreamPaths.filter((entry) => entry === upstreamCatalog).length;
+  assert.equal(upstreamBefore, 1, "the web catalogue fetched the page once");
+  const firstTvCatalog = await fetch(`${base}/tv-addon/${bearer}/catalog/movie/${mirrored.id}.json`);
+  assert.equal(firstTvCatalog.status, 200, `${await firstTvCatalog.clone().text()}\n${server.log()}`);
+  assert.deepEqual((await firstTvCatalog.json() as { metas: Array<{ name: string }> }).metas.map((entry) => entry.name), ["Remote item"]);
+  const secondTvCatalog = await fetch(`${base}/tv-addon/${bearer}/catalog/movie/${mirrored.id}.json`);
+  assert.equal(secondTvCatalog.status, 200);
+  assert.deepEqual((await secondTvCatalog.json() as { metas: Array<{ name: string }> }).metas.map((entry) => entry.name), ["Remote item"]);
+  assert.equal(upstreamPaths.filter((entry) => entry === upstreamCatalog).length, upstreamBefore, "the TV reuses the web page cache");
 
   const listing = await fetch(`${base}/tv-addon/${bearer}/stream/movie/tt9.json`);
   const text = await listing.text();

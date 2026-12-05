@@ -8,7 +8,8 @@ import { constants } from "node:fs";
 import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { addonAllowed, allowedAddons, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
+import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
+import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
 import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
@@ -1905,8 +1906,10 @@ const tvAddonTitleArtwork = (key: string, role: "poster" | "background") =>
   isVideo(posixBase(key))
     ? locateFileArtwork(key, role === "poster" ? "poster" : "wide")
     : locateFolderArtwork(key, role === "poster" ? "poster" : "wide");
+const catalogPages = new CatalogPageCache();
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
+  catalogPages,
   // The walk caches are declared below this call, so they are read inside the body rather
   // than captured here: a direct reference would throw in the temporal dead zone at start-up.
   localCopies: localCopiesForViewer,
@@ -3649,6 +3652,22 @@ registerTvAddonRoutes(app, {
   tickets: addonTickets,
   mediaResources,
   airplayAccess,
+  addonCatalog: async (addon, type, id, extra, signal) => {
+    const key = extra.search ? undefined : catalogPages.key(addon, {
+      type,
+      id,
+      skip: extra.skip,
+      genre: extra.genre,
+    });
+    const held = key ? catalogPages.get(key) : undefined;
+    const items = held ?? await catalog(addon, type, id, extra.search, extra.skip, extra.genre, true, signal);
+    if (key && !held && items.length) catalogPages.set(key, items);
+    return items;
+  },
+  titleMeta: (type, id, language, viewer, signal) =>
+    cachedMeta(type, id, language, viewer, { artwork: true, signal }),
+  languageOf: (id) => store.prefs(id).uiLanguage,
+  images,
 });
 if (searchSessions !== undefined && catalogSearchSessions !== undefined) {
   registerSearchEverywhereRoutes(app, {
