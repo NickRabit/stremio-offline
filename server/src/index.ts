@@ -1091,13 +1091,14 @@ const playbackMeta = (stream: StreamItem): TrafficMeta => {
  *  starts; the bytes the NAS sends from its own disk are counted here, a proxied source's
  *  where it is proxied. */
 const countAddonPlayback = (id: string, user: UserRecord, what: { file: string } | { stream: StreamItem }, res?: express.Response) => {
+  // An addon's title may carry its upstream address or a token: only the redacted form is kept.
   const meta: TrafficMeta = "file" in what
     ? { source: "library", provider: "knihovna", title: path.basename(what.file), kind: "other" }
-    : playbackMeta(what.stream);
+    : { ...playbackMeta(what.stream), title: safeSourceText(sourceTitle(what.stream), what.stream) || playbackMeta(what.stream).title };
   const addonName = "stream" in what ? safeSourceText(what.stream.addonName, what.stream) : undefined;
   if (addonPlaybacks.begin(id, { meta, addonName, userId: user.id })) {
     void stats.complete(meta);
-    stats.activity.record({ kind: "playback", title: "stream" in what ? safeSourceText(meta.title, what.stream) ?? "" : meta.title, userId: user.id, username: user.username });
+    stats.activity.record({ kind: "playback", title: meta.title, userId: user.id, username: user.username });
   }
   if (res) {
     addonPlaybacks.attach(id, res);
@@ -1406,22 +1407,28 @@ const carveOutsOf = (library: LibraryRecord) => {
 };
 /** True when `relative` lies in a library nested inside `library` that this viewer may not
  *  see. No viewer is the server's own work, which sees every library. */
-const nestedHidden = (library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean => {
-  if (!viewer || !relative) return false;
+/** Whether a path inside `library` falls in another library the viewer may not see. The
+ *  carve-outs are worked out once, so a listing can test every title against them. */
+const nestedHiddenTest = (library: LibraryRecord, viewer: Viewer | undefined): ((relative: string) => boolean) => {
+  if (!viewer) return () => false;
   const spelled = (entry: LibraryRecord) => ({ id: entry.id, root: path.resolve(entry.root) });
   const resolved = (entry: LibraryRecord) => ({ id: entry.id, root: realRootOf(entry) });
   const parentSpelled = spelled(library);
   const parentResolved = resolved(library);
+  const hidden: Array<Set<string>> = [];
   for (const other of store.libraries()) {
     if (other.id === library.id || libraryVisible(other, viewer)) continue;
-    const paths = new Set([
+    hidden.push(new Set([
       ...carveOuts([spelled(other)], parentSpelled),
       ...carveOuts([resolved(other)], parentResolved),
-    ]);
-    if (withinLibraryRoot(paths, relative, healthOf(library).caseInsensitive)) return true;
+    ]));
   }
-  return false;
+  if (!hidden.length) return () => false;
+  const caseInsensitive = healthOf(library).caseInsensitive;
+  return (relative) => Boolean(relative) && hidden.some((paths) => withinLibraryRoot(paths, relative, caseInsensitive));
 };
+const nestedHidden = (library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean =>
+  nestedHiddenTest(library, viewer)(relative);
 /** The library a key names, with the key's part below it. A key without a library id is
  *  the single-library pass-through; `singleLibrary` throws if there is no such library.
  *
@@ -3628,6 +3635,7 @@ registerTvAddonRoutes(app, {
   ...routeContext,
   libraryTarget,
   nestedHidden,
+  nestedHiddenTest,
   localCopies: localCopiesForViewer,
   libraryTitles: tvAddonLibraryTitles,
   titleFiles: tvAddonTitleFiles,
