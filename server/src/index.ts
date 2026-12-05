@@ -631,7 +631,13 @@ const libraryWritingNow = () => libraryWriting(libraryOpsWriting, pathReservatio
 /** How fast each running playback is transferring right now. */
 const throughput = new Throughput();
 /** What the TV addon is playing: a TV player has no playback session of its own. */
-const addonPlaybacks = new AddonPlaybacks((id) => throughput.forget(id));
+const addonPlaybacks = new AddonPlaybacks({
+  onForget: (key) => throughput.forget(key),
+  onStart: ({ meta, userId, username }) => {
+    void stats.complete(meta);
+    stats.activity.record({ kind: "playback", title: meta.title, userId, username });
+  },
+});
 
 /** The provider comes from the source address; an addon may use a different one per stream. */
 const providerOf = (url?: string) => { try { return url ? new URL(url).hostname : "unknown"; } catch { return "unknown"; } };
@@ -1088,18 +1094,15 @@ const playbackMeta = (stream: StreamItem): TrafficMeta => {
 };
 
 /** A TV viewing counts once in the history and the completed total, like a playback the app
- *  starts; the bytes the NAS sends from its own disk are counted here, a proxied source's
- *  where it is proxied. */
+ *  starts, when its first media bytes leave; the bytes the NAS sends from its own disk are
+ *  counted here, a proxied source's where it is proxied. */
 const countAddonPlayback = (id: string, user: UserRecord, what: { file: string } | { stream: StreamItem }, res?: express.Response) => {
   // An addon's title may carry its upstream address or a token: only the redacted form is kept.
   const meta: TrafficMeta = "file" in what
     ? { source: "library", provider: "knihovna", title: path.basename(what.file), kind: "other" }
     : { ...playbackMeta(what.stream), title: safeSourceText(sourceTitle(what.stream), what.stream) || playbackMeta(what.stream).title };
   const addonName = "stream" in what ? safeSourceText(what.stream.addonName, what.stream) : undefined;
-  if (addonPlaybacks.begin(id, { meta, addonName, userId: user.id })) {
-    void stats.complete(meta);
-    stats.activity.record({ kind: "playback", title: meta.title, userId: user.id, username: user.username });
-  }
+  addonPlaybacks.prepare(id, { meta, addonName, userId: user.id, username: user.username });
   if (res) {
     addonPlaybacks.attach(id, res);
     countBytes(res, meta, id);

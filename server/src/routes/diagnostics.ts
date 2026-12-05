@@ -115,7 +115,7 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
       bytes, rate,
     };
   }).concat((addonPlaybacks?.active() ?? []).map((entry) => {
-    const { bytes, rate } = throughput.read(entry.id);
+    const { bytes, rate } = throughput.read(entry.key);
     return {
       id: entry.id,
       title: entry.meta.title,

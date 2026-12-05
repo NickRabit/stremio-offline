@@ -498,14 +498,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   const visibility = (viewer: Viewer) => {
     const libraries = store.libraries();
     const perLibrary = new Map<string, ((relative: string) => boolean) | undefined>();
-    return (title: AddonLibraryTitle): boolean => {
-      const parsed = parseLibraryPath(title.key);
-      if (!parsed || parsed.libraryId !== title.libraryId) return false;
-      let hidden = perLibrary.get(title.libraryId);
-      if (!perLibrary.has(title.libraryId)) {
-        const library = libraryFor(libraries, title.libraryId);
+    return (entry: { key: string; libraryId: string }): boolean => {
+      const parsed = parseLibraryPath(entry.key);
+      if (!parsed || parsed.libraryId !== entry.libraryId) return false;
+      let hidden = perLibrary.get(entry.libraryId);
+      if (!perLibrary.has(entry.libraryId)) {
+        const library = libraryFor(libraries, entry.libraryId);
         hidden = library && library.enabled && libraryVisible(library, viewer) ? hiddenTest(library, viewer) : undefined;
-        perLibrary.set(title.libraryId, hidden);
+        perLibrary.set(entry.libraryId, hidden);
       }
       return Boolean(hidden && !hidden(parsed.relative));
     };
@@ -770,6 +770,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const poster = imageUrl(base, currentInstall, title, "poster");
     const background = imageUrl(base, currentInstall, title, "background");
     if (!poster || !background) return res.json({ meta: null });
+    // The episode files were listed with the account as it was; a season folder it has lost
+    // since then must not show, even while the series itself stays visible.
+    const episodeVisible = visibility({ id: currentInstall.id, role: currentInstall.role });
+    files = files.filter((copy) => episodeVisible(copy)
+      && readAddonInstallationAccount(store, currentInstall, { libraryId: copy.libraryId }) !== undefined);
     const videos = new Map<string, {
       id: string;
       title: string;

@@ -85,6 +85,8 @@ test("production wiring installs the addon and serves the real local movie and e
   const head = await fetch(movie.streams[0]!.url, { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-length"), "16");
+  const afterHead = await (await api("/api/stats/streams", { cookie })).json() as Array<{ id: string }>;
+  assert.deepEqual(afterHead.filter((row) => row.id.startsWith("addon-")), [], "a HEAD check is no viewing");
   const range = await fetch(movie.streams[0]!.url, { headers: { range: "bytes=0-3" } });
   assert.equal(range.status, 206);
   assert.equal(await range.text(), "0123");
@@ -119,6 +121,10 @@ test("production wiring installs the addon and serves the real local movie and e
   assert.ok(tvRows.every((row) => row.source === "library" && row.mode === "direct"));
   const sent = tvRows.reduce((sum, row) => sum + row.bytes, 0);
   assert.equal(sent, "0123".length + "episode-data".length + "jak-".length, "a HEAD sends no body; every byte sent counts");
+  for (const url of [movie.streams[0]!.url, episode.streams[0]!.url, sources[0]!.url]) {
+    const ticket = new URL(url).pathname.split("/").at(-1)!;
+    assert.equal(JSON.stringify(running).includes(ticket), false, "the statistics must not carry a media ticket");
+  }
   assert.equal(JSON.stringify(running).includes(bearer), false);
   const history = await (await api("/api/stats/activity?kind=playback", { cookie })).json() as { items: Array<{ title: string; username?: string }> };
   assert.equal(history.items.length, 3, JSON.stringify(history));
