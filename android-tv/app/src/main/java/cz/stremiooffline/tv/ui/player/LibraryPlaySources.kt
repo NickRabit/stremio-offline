@@ -82,7 +82,8 @@ class LibraryPlaySources(private val api: TvApi, private val catalogue: Boolean 
         return
       }
     } else {
-      val path = target.path ?: run {
+      // An addon row switched to from a library file is listed again for the file's binding.
+      val path = target.path ?: target.originPath ?: run {
         reportSnapshot(loading = false)
         return
       }

@@ -861,8 +861,9 @@ fun PlayerScreen(
     }
   }
 
-  // Once a session has landed, the switch it came from is no longer something to go back from.
-  LaunchedEffect(state.started) {
+  // Once a session has landed, the switch it came from is no longer something to go back from. A
+  // switch can land without a frame ever seeing it unstarted, so the source it landed on counts too.
+  LaunchedEffect(state.started, state.sourceId) {
     if (state.started) {
       expiredRetried = false
       switchTarget = null
@@ -1648,6 +1649,7 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
         .let { versions -> withVersion(versions, stream) },
       initialSources = current.initialSources,
       shuffle = current.shuffle,
+      originPath = current.path ?: current.originPath,
     )
   }
   val path = stream.localPath
@@ -1686,6 +1688,7 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
     catalogue = current.catalogue,
     initialSources = current.initialSources,
     shuffle = current.shuffle,
+    originPath = current.path ?: current.originPath,
   )
 }
 
