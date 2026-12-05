@@ -14,7 +14,7 @@ import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
 import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
-import { applyAddonManifestRefreshes } from "./addon-identity.js";
+import { addonIdentity, applyAddonManifestRefreshes } from "./addon-identity.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
 import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
@@ -1554,7 +1554,9 @@ const cachedMeta = async (
   const sources = viewer ? allowedAddons(store.addons(), viewer) : store.addons();
   // The detail reading asks for the pictures as well, and its answer differs, so the two
   // never share a cache entry.
-  const key = `${type}:${id}:${language}:${opts.artwork ? "artwork:" : ""}${viewer ? sources.map((addon) => addon.key).join(",") : "*"}`;
+  // Each provider by what it is now, not only its key: one switched off, given another role or
+  // refreshed must not keep answering from an entry it filled before.
+  const key = `${type}:${id}:${language}:${opts.artwork ? "artwork:" : ""}${viewer ? sources.map((addon) => `${addon.key}@${addon.enabled ? "" : "off:"}${addonIdentity(addon)}`).join(",") : "*"}`;
   // `fresh` reads past the cache but still records its answer, so a scheduled check sees
   // what the providers say now without leaving the next reader to ask again.
   const hit = opts.fresh ? undefined : metaCache.get(key);

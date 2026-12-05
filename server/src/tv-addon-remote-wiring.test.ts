@@ -47,6 +47,13 @@ before(async () => {
         catalogs: [{ type: "movie", id: "top", name: "Top", extra: [{ name: "skip" }, { name: "search" }] }],
       });
     }
+    if (decodeURIComponent(url.pathname) === "/meta/movie/rem:7.json") {
+      return json({ meta: { id: "rem:7", type: "movie", name: "A private", description: "only from the first addon" } });
+    }
+    if (url.pathname === "/b/manifest.json") {
+      return json({ id: "test.second", version: "1.0.0", name: "Second", resources: [{ name: "meta", types: ["movie"], idPrefixes: ["rem:"] }], types: ["movie"], catalogs: [] });
+    }
+    if (decodeURIComponent(url.pathname) === "/b/meta/movie/rem:7.json") return json({ meta: null });
     if (url.pathname === "/catalog/movie/top.json") {
       return json({ metas: [{ id: "rem:1", type: "movie", name: "Remote item" }] });
     }
@@ -224,4 +231,22 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   assert.equal((await fetch(viaProxy(location), { headers: { range: "bytes=0-1" } })).status >= 400, true, "revocation reaches an issued proxy URL");
   assert.equal((await fetch(child)).status >= 400, true, "revocation reaches a playlist child");
   assert.ok(upstreamPaths.includes("/secret-token/hls/seg0.ts"), "the NAS, not the TV, fetched the segment");
+});
+
+test("a TV detail stops showing a provider's metadata once that provider is switched off", async () => {
+  const second = await api("/api/addons", { method: "POST", body: { url: `${upstreamBase}/b/manifest.json`, role: "catalog" } });
+  assert.equal(second.status, 201, `${await second.clone().text()}\n${server.log()}`);
+  const installed = await api("/api/tv-addon/installation", { method: "POST", body: {} });
+  const { manifestUrl } = await installed.json() as { manifestUrl: string };
+  const bearer = new URL(manifestUrl).pathname.split("/")[3]!;
+  const metaUrl = `${base}/tv-addon/${bearer}/meta/movie/rem:7.json`;
+  const first = await (await fetch(metaUrl)).json() as { meta: { name: string } | null };
+  assert.equal(first.meta?.name, "A private", JSON.stringify(first));
+
+  const addons = await (await api("/api/addons")).json() as Array<{ key: string; manifest: { id: string } }>;
+  const remoteKey = addons.find((entry) => entry.manifest.id === "test.remote")!.key;
+  const off = await api(`/api/addons/${encodeURIComponent(remoteKey)}`, { method: "PATCH", body: { enabled: false } });
+  assert.equal(off.status, 200, `${await off.clone().text()}\n${server.log()}`);
+  const after = await (await fetch(metaUrl)).json() as { meta: { name: string } | null };
+  assert.notEqual(after.meta?.name, "A private", "a switched-off provider must not keep answering from the cache");
 });
