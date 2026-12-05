@@ -11,6 +11,7 @@ import { meIdentity } from "./push-subscription";
 import { Avatar } from "./Avatar";
 import type { ProfileEntry } from "./types";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
+import { PasswordInput } from "./PasswordInput";
 
 type Step = "confirm" | "choose" | "unlock";
 type UnlockMode = "pin" | "password";
@@ -248,10 +249,9 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
               <span>{mode === "pin"
                 ? t("profiles.pinFor", { name: selected.username })
                 : t("profiles.passwordFor", { name: selected.username })}</span>
-              <input
+              <PasswordInput
                 ref={field}
                 className={mode === "pin" ? "profile-pin" : "profile-password"}
-                type="password"
                 value={secret}
                 disabled={busy}
                 autoComplete={mode === "pin" ? "off" : "current-password"}

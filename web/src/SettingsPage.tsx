@@ -1,3 +1,4 @@
+import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Captions, Check, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Languages, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { api } from "./api";
@@ -61,7 +62,7 @@ export function TmdbSettings({ configured, onSave, onError, restricted = false }
       : <p className="credentials-status muted">{t("tmdb.missing")}</p>}
     {!restricted && <div className="credentials-row"><label className="credentials-field">
       <span>{t(configured ? "tmdb.replaceKey" : "tmdb.apiKey")}</span>
-      <input type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => setApiKey(event.target.value)}
+      <PasswordInput autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => setApiKey(event.target.value)}
         aria-label={t("tmdb.keyLabel")} placeholder={configured ? "••••••••" : t("tmdb.keyPlaceholder")}/>
     </label>
     <div className="setting-actions">
@@ -97,7 +98,7 @@ export function RealDebridSettings({ configured, onSave, onError, restricted = f
       : <p className="credentials-status muted">{t("debrid.missing")}</p>}
     {!restricted && <div className="credentials-row"><label className="credentials-field">
       <span>{t(configured ? "debrid.replaceToken" : "debrid.apiToken")}</span>
-      <input type="password" autoComplete="off" spellCheck={false} value={token} onChange={(event) => setToken(event.target.value)}
+      <PasswordInput autoComplete="off" spellCheck={false} value={token} onChange={(event) => setToken(event.target.value)}
         aria-label={t("debrid.tokenLabel")} placeholder={configured ? "••••••••" : t("debrid.tokenPlaceholder")}/>
     </label>
     <div className="setting-actions">

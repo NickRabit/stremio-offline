@@ -8,6 +8,7 @@ import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
 import type { Session, TwoFactorApp, TwoFactorAppSetup, TwoFactorSetup as SetupSecret } from "./types";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
+import { PasswordInput } from "./PasswordInput";
 
 const groupSecret = (secret: string) => (secret.match(/.{1,4}/g) ?? []).join(" ");
 
@@ -168,7 +169,7 @@ function SetupBody({ session, flow }: { session: Session; flow: SetupFlow }) {
     </>;
   }
   return <label><span>{t("twoFactor.setupPassword")}</span>
-    <input type="password" value={flow.password} onChange={(event) => flow.setPassword(event.target.value)}
+    <PasswordInput value={flow.password} onChange={(event) => flow.setPassword(event.target.value)}
       autoComplete="current-password" autoFocus required/></label>;
 }
 
@@ -274,7 +275,7 @@ export function TwoFactorAddAppDialog({ session, nextNumber, onClose, onDone }: 
       ? <>
           <p className="identify-hint">{t("twoFactor.addAppHint")}</p>
           <label><span>{t("auth.currentPassword")}</span>
-            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+            <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
               autoComplete="current-password" autoFocus required/>
           </label>
           <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>
@@ -331,7 +332,7 @@ export function TwoFactorRemoveAppDialog({ app, onClose, onDone }: {
     </>}>
     <p className="identify-hint">{t("twoFactor.removeAppHint", { name: app.name || t("twoFactor.appUnnamed") })}</p>
     <label><span>{t("auth.currentPassword")}</span>
-      <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+      <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
         autoComplete="current-password" autoFocus required/>
     </label>
     <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>
@@ -371,7 +372,7 @@ export function TwoFactorDisableDialog({ onClose, onDone }: { onClose: () => voi
   </>}>
     <p className="identify-hint">{t("twoFactor.turnOffHint")}</p>
     <label><span>{t("auth.currentPassword")}</span>
-      <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+      <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
         autoComplete="current-password" autoFocus required/></label>
     <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>
   </TwoFactorDialog>;

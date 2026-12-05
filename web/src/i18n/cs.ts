@@ -243,6 +243,8 @@ export const cs: Catalog = {
   "common.loadMore": "Načíst další",
   "common.cancel": "Zrušit",
   "common.close": "Zavřít",
+  "common.showPassword": "Zobrazit heslo",
+  "common.hidePassword": "Skrýt heslo",
   "common.delete": "Smazat",
   "common.remove": "Odebrat",
   "common.save": "Uložit",
