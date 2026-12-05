@@ -3535,6 +3535,8 @@ registerTvAddonRoutes(app, {
   localCopies: localCopiesForViewer,
   trackMedia,
   tickets: addonTickets,
+  mediaResources,
+  airplayAccess,
 });
 if (searchSessions !== undefined && catalogSearchSessions !== undefined) {
   registerSearchEverywhereRoutes(app, {
