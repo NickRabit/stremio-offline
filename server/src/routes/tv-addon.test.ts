@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { addonInstallationSid } from "../addon-installation.js";
+import { build } from "../build.js";
 import { messageKeyOf } from "../errors.js";
 import { libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import { ResourceError, type ResourceOwner } from "../media-resources.js";
@@ -21,6 +22,7 @@ import {
   addonBaseUrl,
   registerTvAddonRoutes,
   type AddonLocalCopy,
+  type AddonLibraryTitle,
   type TvAddonDeps,
 } from "./tv-addon.js";
 
@@ -31,6 +33,8 @@ const OTHER = "usr_00000004";
 const LIBRARY = "lib_00000001";
 const NESTED = "lib_00000002";
 const MOVIE_BYTES = "0123456789abcdef".repeat(2_097_152);
+const POSTER_BYTES = Buffer.from("poster-bytes");
+const BACKGROUND_BYTES = Buffer.from("background-bytes");
 
 interface Active {
   sid: string;
@@ -67,6 +71,10 @@ interface Harness {
   libraries: LibraryRecord[];
   settings: Record<string, unknown>;
   copies: Map<string, AddonLocalCopy[]>;
+  titles: AddonLibraryTitle[];
+  titleFiles: Map<string, Array<AddonLocalCopy & { season?: number; episode?: number }>>;
+  artwork: Map<string, string>;
+  imdbPairs: Map<string, string>;
   files: Map<string, string>;
   hidden: Set<string>;
   viewers: Array<string | undefined>;
@@ -150,13 +158,21 @@ const mount = async (options: {
   const movie = path.join(root, "Heat.mkv");
   const alternate = path.join(root, "Heat.1080p.mkv");
   const mp4 = path.join(root, "Heat.mp4");
+  const episodeOne = path.join(root, "Show.S01E01.mkv");
   const episode = path.join(root, "Show.S01E02.mkv");
   const secret = path.join(root, "Secret.mkv");
+  const poster = path.join(root, "poster.jpg");
+  const background = path.join(root, "background.jpg");
+  const nestedPoster = path.join(root, "nested-poster.jpg");
   await writeFile(movie, MOVIE_BYTES);
   await writeFile(alternate, "alternate");
   await writeFile(mp4, "mp4!");
+  await writeFile(episodeOne, "episode-one");
   await writeFile(episode, "episode-data");
   await writeFile(secret, "secret");
+  await writeFile(poster, POSTER_BYTES);
+  await writeFile(background, BACKGROUND_BYTES);
+  await writeFile(nestedPoster, POSTER_BYTES);
   const users = [
     user(ADMIN, "ada", "admin"),
     user(ADULT, "bob", "user"),
@@ -175,11 +191,57 @@ const mount = async (options: {
     ]],
     ["movie:tt5", [{ key: `${LIBRARY}/Heat.mp4`, libraryId: LIBRARY, size: 4, modified: "2026-01-01" }]],
   ]);
+  const titles: AddonLibraryTitle[] = [
+    {
+      key: `${LIBRARY}/Heat`, libraryId: LIBRARY, kind: "movie", name: "Heat", label: "Heat",
+      year: "1995", description: "A crew plans a robbery.", catalogId: "tt1", added: "2026-01-03T00:00:00.000Z",
+    },
+    {
+      key: `${LIBRARY}/Show`, libraryId: LIBRARY, kind: "series", name: "The Show", label: "Show",
+      year: "2020", catalogId: "tt2", added: "2026-01-02T00:00:00.000Z",
+    },
+    {
+      key: `${LIBRARY}/Jak nas vidi svet`, libraryId: LIBRARY, kind: "movie",
+      name: "Jak nás vidí svět", label: "Jak nás vidí svět", year: "2024", added: "2026-01-04T00:00:00.000Z",
+    },
+    {
+      key: `${LIBRARY}/Tom & Jerry`, libraryId: LIBRARY, kind: "movie",
+      name: "Tom & Jerry", label: "Tom & Jerry", added: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      key: `${LIBRARY}/Mapped`, libraryId: LIBRARY, kind: "movie",
+      name: "Mapped Film", label: "Mapped", catalogId: "tmdb:42", added: "2026-01-01T00:00:00.000Z",
+    },
+    {
+      key: `${NESTED}/Secret`, libraryId: NESTED, kind: "movie", name: "Secret", label: "Secret",
+      catalogId: "tt8", added: "2026-01-05T00:00:00.000Z",
+    },
+  ];
+  const titleFiles = new Map<string, Array<AddonLocalCopy & { season?: number; episode?: number }>>([
+    [`${LIBRARY}/Heat`, [{ key: `${LIBRARY}/Heat.mkv`, libraryId: LIBRARY, size: 1, modified: "2026-01-01T00:00:00.000Z" }]],
+    [`${LIBRARY}/Show`, [
+      { key: `${LIBRARY}/Show.S01E02.mkv`, libraryId: LIBRARY, size: 12, modified: "2026-01-02T00:00:00.000Z", season: 1, episode: 2 },
+      { key: `${LIBRARY}/Show.S01E01.mkv`, libraryId: LIBRARY, size: 11, modified: "2026-01-01T00:00:00.000Z", season: 1, episode: 1 },
+    ]],
+    [`${LIBRARY}/Jak nas vidi svet`, [{
+      key: `${LIBRARY}/Jak nas vidi svet/Jak.nas.vidi.svet.mkv`, libraryId: LIBRARY, size: 12,
+      modified: "2026-01-04T00:00:00.000Z",
+    }]],
+    [`${NESTED}/Secret`, [{ key: `${NESTED}/Secret.mkv`, libraryId: NESTED, size: 6, modified: "2026-01-05T00:00:00.000Z" }]],
+  ]);
+  const artwork = new Map<string, string>([
+    [`${LIBRARY}/Heat\0poster`, poster],
+    [`${LIBRARY}/Heat\0background`, background],
+    [`${NESTED}/Secret\0poster`, nestedPoster],
+  ]);
+  const imdbPairs = new Map<string, string>([["movie:42", "tt42"]]);
   const files = new Map([
     [`${LIBRARY}/Heat.mkv`, movie],
     [`${LIBRARY}/Heat.1080p.mkv`, alternate],
     [`${LIBRARY}/Heat.mp4`, mp4],
+    [`${LIBRARY}/Show.S01E01.mkv`, episodeOne],
     [`${LIBRARY}/Show.S01E02.mkv`, episode],
+    [`${LIBRARY}/Jak nas vidi svet/Jak.nas.vidi.svet.mkv`, alternate],
     [`${NESTED}/Secret.mkv`, secret],
   ]);
   const hidden = new Set<string>();
@@ -257,6 +319,10 @@ const mount = async (options: {
     libraries,
     settings,
     copies,
+    titles,
+    titleFiles,
+    artwork,
+    imdbPairs,
     files,
     hidden,
     viewers,
@@ -307,6 +373,10 @@ const mount = async (options: {
     },
     nestedHidden: (owner, relative, viewer) => Boolean(viewer && hidden.has(`${owner.id}/${relative}`)),
     localCopies: async (type, id) => copies.get(`${type}:${id}`) ?? [],
+    libraryTitles: async () => titles,
+    titleFiles: async (key) => titleFiles.get(key) ?? [],
+    titleArtwork: async (key, role) => artwork.get(`${key}\0${role}`),
+    imdbOfTmdb: (kind, tmdb) => imdbPairs.get(`${kind}:${tmdb}`),
     remoteStreams: async (addons, type, id, signal) => {
       remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
       return options.remoteStreams ? options.remoteStreams(addons, type, id, signal) : [];
@@ -419,6 +489,45 @@ const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id
   assert.equal(response.status, 200);
   return response.json() as Promise<{ streams: Array<{ name: string; title: string; url: string; behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean } }> }>;
 };
+interface CatalogMeta {
+  id: string;
+  type: string;
+  name: string;
+  poster: string;
+  posterShape: string;
+  releaseInfo?: string;
+  description?: string;
+}
+const catalogOf = async (
+  harness: Harness,
+  manifestUrl: string,
+  type: "movie" | "series",
+  catalogId: string,
+  extra = "",
+) => {
+  const bearer = bearerOf(manifestUrl);
+  const suffix = extra ? `/${extra}` : "";
+  const response = await fetch(`${harness.base}/tv-addon/${bearer}/catalog/${type}/${catalogId}${suffix}.json`);
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json() as Promise<{ metas: CatalogMeta[] }>;
+};
+const metaOf = async (harness: Harness, manifestUrl: string, type: "movie" | "series", id: string) => {
+  const bearer = bearerOf(manifestUrl);
+  const response = await fetch(`${harness.base}/tv-addon/${bearer}/meta/${type}/${id}.json`);
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json() as Promise<{
+    meta: null | {
+      id: string;
+      type: string;
+      name: string;
+      poster: string;
+      background: string;
+      description?: string;
+      releaseInfo?: string;
+      videos?: Array<{ id: string; title: string; season: number; episode: number; released: string }>;
+    };
+  }>;
+};
 
 test("management is adult-self only, with an administrator's explicit child target", async (t) => {
   const harness = await mount();
@@ -438,6 +547,16 @@ test("management is adult-self only, with an administrator's explicit child targ
 
   harness.users.find((entry) => entry.id === ADULT)!.disabled = true;
   assert.equal((await manager(harness, ADULT, undefined, { method: "POST", body: {} })).status, 403);
+});
+
+test("the manifest carries the app's version and a PNG logo on the address the TV used", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { version: string; logo?: string };
+  assert.equal(manifest.version, build.version);
+  assert.notEqual(manifest.version, "1.0.0");
+  assert.equal(manifest.logo, `${harness.base}/icon-512.png`);
 });
 
 test("mutations require same-origin browser intent and JSON or an explicit intent header", async (t) => {
@@ -528,9 +647,18 @@ test("manifest, streams and media preflight are cookie-free and media URLs conta
   assert.equal(manifest.headers.get("access-control-allow-credentials"), null);
   assert.match(manifest.headers.get("cache-control") ?? "", /private/);
   assert.match(manifest.headers.get("cache-control") ?? "", /no-store/);
-  const addon = await manifest.json() as { catalogs: unknown[]; resources: unknown[]; types: string[] };
-  assert.deepEqual(addon.catalogs, []);
-  assert.deepEqual(addon.resources, [{ name: "stream", types: ["movie", "series"], idPrefixes: ["tt"] }]);
+  const addon = await manifest.json() as { catalogs: Array<{ id: string }>; resources: unknown[]; types: string[] };
+  assert.deepEqual(addon.catalogs.map((catalog) => catalog.id), [
+    `lib.${LIBRARY}.movie`,
+    `lib.${LIBRARY}.series`,
+    `lib.${NESTED}.movie`,
+    `lib.${NESTED}.series`,
+  ]);
+  assert.deepEqual(addon.resources, [
+    "catalog",
+    { name: "meta", types: ["movie", "series"], idPrefixes: ["soff:"] },
+    { name: "stream", types: ["movie", "series"], idPrefixes: ["tt", "soff:"] },
+  ]);
   const manifestHead = await fetch(manifestUrl, { method: "HEAD" });
   assert.equal(manifestHead.status, 200);
   assert.equal(await manifestHead.text(), "");
@@ -561,6 +689,194 @@ test("manifest, streams and media preflight are cookie-free and media URLs conta
     assert.match(options.headers.get("access-control-allow-methods") ?? "", /OPTIONS/);
     assert.match(options.headers.get("access-control-allow-headers") ?? "", /Range/);
   }
+});
+
+test("the manifest lists each visible library in library order and only its catalogue types", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const ungranted = { ...library("lib_00000003", [OTHER]), type: "movie" as const };
+  harness.libraries.push(ungranted);
+
+  const adult = await fetch(await issue(harness, ADULT));
+  const adultManifest = await adult.json() as {
+    catalogs: Array<{ id: string; type: string; name: string; extra: Array<{ name: string }> }>;
+    behaviorHints: { configurable: boolean };
+    idPrefixes: string[];
+  };
+  assert.deepEqual(adultManifest.catalogs.map((catalog) => catalog.id), [
+    `lib.${LIBRARY}.movie`,
+    `lib.${LIBRARY}.series`,
+    `lib.${NESTED}.movie`,
+    `lib.${NESTED}.series`,
+  ]);
+  assert.equal(adultManifest.catalogs.some((catalog) => catalog.id.startsWith(`lib.${ungranted.id}.`)), false);
+  assert.deepEqual(adultManifest.catalogs[0]!.extra, [{ name: "search" }, { name: "skip" }]);
+  assert.deepEqual(adultManifest.idPrefixes, ["tt", "soff:"]);
+  assert.deepEqual(adultManifest.behaviorHints, { configurable: false });
+
+  const child = await fetch(await issue(harness, ADMIN, CHILD));
+  const childManifest = await child.json() as { catalogs: Array<{ id: string }> };
+  assert.deepEqual(childManifest.catalogs.map((catalog) => catalog.id), [
+    `lib.${LIBRARY}.movie`,
+    `lib.${LIBRARY}.series`,
+  ]);
+});
+
+test("catalogue search folds case and diacritics, requires every word and keeps an encoded ampersand", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const catalogId = `lib.${LIBRARY}.movie`;
+
+  const folded = await catalogOf(harness, manifestUrl, "movie", catalogId, "search=jak%20nas");
+  assert.deepEqual(folded.metas.map((meta) => meta.name), ["Jak nás vidí svět"]);
+  const upper = await catalogOf(harness, manifestUrl, "movie", catalogId, "search=JAK%20N%C3%81S");
+  assert.deepEqual(upper.metas.map((meta) => meta.name), ["Jak nás vidí svět"]);
+  const ampersand = await catalogOf(harness, manifestUrl, "movie", catalogId, "search=Tom%20%26%20Jerry");
+  assert.deepEqual(ampersand.metas.map((meta) => meta.name), ["Tom & Jerry"]);
+  assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", catalogId, "search=jak%20tom")).metas, []);
+});
+
+test("catalogue paging uses 100-title pages, arbitrary skips and a stable sorted order", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const pagedLibrary = { ...library("lib_00000003", [ADULT]), type: "movie" as const };
+  harness.libraries.push(pagedLibrary);
+  for (let index = 1; index <= 205; index += 1) {
+    const number = String(index).padStart(3, "0");
+    harness.titles.push({
+      key: `${pagedLibrary.id}/Paged ${number}`,
+      libraryId: pagedLibrary.id,
+      kind: "movie",
+      name: `Paged ${number}`,
+      label: `Paged ${number}`,
+      added: "2026-01-01T00:00:00.000Z",
+    });
+  }
+  const manifestUrl = await issue(harness, ADULT);
+  const catalogId = `lib.${pagedLibrary.id}.movie`;
+  const first = await catalogOf(harness, manifestUrl, "movie", catalogId);
+  const second = await catalogOf(harness, manifestUrl, "movie", catalogId, "skip=100");
+  const third = await catalogOf(harness, manifestUrl, "movie", catalogId, "skip=200");
+  const arbitrary = await catalogOf(harness, manifestUrl, "movie", catalogId, "skip=17");
+  assert.equal(first.metas.length, 100);
+  assert.equal(second.metas.length, 100);
+  assert.equal(third.metas.length, 5);
+  assert.equal(arbitrary.metas.length, 100);
+  assert.deepEqual(first.metas.map((meta) => meta.name), Array.from({ length: 100 }, (_, index) => `Paged ${String(index + 1).padStart(3, "0")}`));
+  assert.deepEqual(arbitrary.metas.slice(0, 2).map((meta) => meta.name), ["Paged 018", "Paged 019"]);
+  assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", catalogId, "skip=205")).metas, []);
+  assert.deepEqual(
+    (await catalogOf(harness, manifestUrl, "movie", catalogId)).metas.map((meta) => meta.id),
+    first.metas.map((meta) => meta.id),
+  );
+  assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", catalogId, "skip=-1")).metas.slice(0, 1), first.metas.slice(0, 1));
+});
+
+test("catalogue ids expose tt, verified tmdb and opaque soff identities without a library key", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const catalog = await catalogOf(harness, await issue(harness, ADULT), "movie", `lib.${LIBRARY}.movie`);
+  const byName = new Map(catalog.metas.map((meta) => [meta.name, meta]));
+  assert.equal(byName.get("Heat")?.id, "tt1");
+  assert.equal(byName.get("Mapped Film")?.id, "tt42");
+  assert.match(byName.get("Jak nás vidí svět")?.id ?? "", /^soff:[A-Za-z0-9_-]{22}$/);
+  for (const meta of catalog.metas) {
+    assert.equal(JSON.stringify(meta).includes(LIBRARY), false);
+    assert.equal(JSON.stringify(meta).includes(`${LIBRARY}/`), false);
+    assert.equal(meta.posterShape, "poster");
+    assert.match(meta.poster, /\/tv-addon\/image\/usr_00000002\/[A-Za-z0-9_-]{22}\/poster\/[A-Za-z0-9_-]{32}\.jpg$/);
+  }
+});
+
+test("soff series metadata lists sorted distinct episodes and hides unknown or invisible titles", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const seriesCatalog = await catalogOf(harness, manifestUrl, "series", `lib.${LIBRARY}.series`);
+  const show = seriesCatalog.metas.find((meta) => meta.name === "The Show")!;
+  const files = harness.titleFiles.get(`${LIBRARY}/Show`)!;
+  harness.titleFiles.set(`${LIBRARY}/Show`, [
+    files[0]!,
+    files[1]!,
+    { ...files[0]!, modified: "2026-01-03T00:00:00.000Z" },
+  ]);
+  const showH = /\/image\/usr_00000002\/([A-Za-z0-9_-]{22})\/poster\//.exec(show.poster)![1]!;
+  const showSoff = `soff:${showH}`;
+  const meta = await metaOf(harness, manifestUrl, "series", showSoff);
+  assert.deepEqual(meta.meta?.videos?.map((video) => [video.season, video.episode]), [[1, 1], [1, 2]]);
+  assert.deepEqual(meta.meta?.videos?.map((video) => video.title), ["S01E01", "S01E02"]);
+  assert.equal(meta.meta?.videos?.[1]?.id, `${showSoff}:1:2`);
+  assert.equal(meta.meta?.videos?.[1]?.released, "2026-01-02T00:00:00.000Z");
+  assert.match(meta.meta?.poster ?? "", /\/poster\//);
+  assert.match(meta.meta?.background ?? "", /\/background\//);
+  assert.deepEqual((await metaOf(harness, manifestUrl, "series", `soff:${"A".repeat(22)}`)).meta, null);
+
+  const nestedCatalog = await catalogOf(harness, manifestUrl, "movie", `lib.${NESTED}.movie`);
+  const secret = nestedCatalog.metas.find((meta) => meta.name === "Secret")!;
+  const h = /\/image\/usr_00000002\/([A-Za-z0-9_-]{22})\/poster\//.exec(secret.poster)![1]!;
+  harness.hidden.add(`${NESTED}/Secret`);
+  assert.deepEqual((await metaOf(harness, manifestUrl, "movie", `soff:${h}`)).meta, null);
+});
+
+test("soff movie and exact episode streams issue playable local tickets without remote lookups", async (t) => {
+  const harness = await mount({ remoteStreams: async () => [{ url: "https://remote.example/film.mp4", addonKey: "remote" }] });
+  t.after(harness.close);
+  harness.addons.push(addon("remote", "Remote", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const movie = (await catalogOf(harness, manifestUrl, "movie", `lib.${LIBRARY}.movie`))
+    .metas.find((meta) => meta.name === "Jak nás vidí svět")!;
+  const movieStreams = await streamsOf(harness, manifestUrl, "movie", movie.id);
+  assert.equal(movieStreams.streams.length, 1);
+  const range = await fetch(movieStreams.streams[0]!.url, { headers: { range: "bytes=0-3" } });
+  assert.equal(range.status, 206);
+  assert.equal(await range.text(), "alte");
+
+  const show = (await catalogOf(harness, manifestUrl, "series", `lib.${LIBRARY}.series`))
+    .metas.find((meta) => meta.name === "The Show")!;
+  const showH = /\/image\/usr_00000002\/([A-Za-z0-9_-]{22})\/poster\//.exec(show.poster)![1]!;
+  const episodeStreams = await streamsOf(harness, manifestUrl, "series", `soff:${showH}:1:2`);
+  assert.equal(episodeStreams.streams.length, 1);
+  assert.equal(await (await fetch(episodeStreams.streams[0]!.url)).text(), "episode-data");
+  assert.deepEqual(harness.remoteCalls, []);
+
+  const otherManifest = await issue(harness, OTHER);
+  const nested = (await catalogOf(harness, otherManifest, "movie", `lib.${NESTED}.movie`))
+    .metas.find((meta) => meta.name === "Secret")!;
+  const h = /\/image\/usr_00000004\/([A-Za-z0-9_-]{22})\/poster\//.exec(nested.poster)![1]!;
+  const childManifest = await issue(harness, ADMIN, CHILD);
+  assert.deepEqual((await streamsOf(harness, childManifest, "movie", `soff:${h}`)).streams, []);
+});
+
+test("signed title artwork survives review only while its installation and visibility are live", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const adultManifest = await issue(harness, ADULT);
+  const heat = (await catalogOf(harness, adultManifest, "movie", `lib.${LIBRARY}.movie`))
+    .metas.find((meta) => meta.name === "Heat")!;
+  const valid = await fetch(heat.poster);
+  assert.equal(valid.status, 200);
+  assert.deepEqual(Buffer.from(await valid.arrayBuffer()), POSTER_BYTES);
+  assert.equal(valid.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(valid.headers.get("access-control-allow-origin"), "*");
+
+  const tampered = heat.poster.replace(/([A-Za-z0-9_-])\.jpg$/, (_match, character: string) =>
+    `${character === "A" ? "B" : "A"}.jpg`);
+  assert.equal((await fetch(tampered)).status, 404);
+
+  const otherManifest = await issue(harness, OTHER);
+  const otherHeat = (await catalogOf(harness, otherManifest, "movie", `lib.${LIBRARY}.movie`))
+    .metas.find((meta) => meta.name === "Heat")!;
+  const borrowed = otherHeat.poster.replace("/image/usr_00000004/", "/image/usr_00000002/");
+  assert.equal((await fetch(borrowed)).status, 404);
+
+  const secret = (await catalogOf(harness, adultManifest, "movie", `lib.${NESTED}.movie`))
+    .metas.find((meta) => meta.name === "Secret")!;
+  harness.hidden.add(`${NESTED}/Secret`);
+  assert.equal((await fetch(secret.poster)).status, 404);
+
+  await issue(harness, ADULT);
+  assert.equal((await fetch(heat.poster)).status, 404);
 });
 
 test("movie and exact episode play with HEAD, Range and bytes */size on 416", async (t) => {

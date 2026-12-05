@@ -33,6 +33,7 @@ import type { UserPrefs } from "../store.js";
 import type { StreamItem } from "../types.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import { addonBaseUrl } from "./tv-addon.js";
+import type { AddonPlaybacks } from "../addon-playback.js";
 import { toHttpError } from "./media-servers.js";
 
 /** Inspection, the playback sessions and the media reader. */
@@ -43,6 +44,8 @@ export interface PlaybackDeps extends RouteContext {
   airplayRequest(req: express.Request): ReturnType<AirPlayAccess["authorize"]>;
   answerHeaders(upstream: Response): Record<string, string>;
   countBytes(res: express.Response, meta: TrafficMeta, session?: string | (() => string | undefined)): void;
+  /** Viewings of the TV addon, so a proxied addon source shows among running playback. */
+  addonPlaybacks?: Pick<AddonPlaybacks, "attach">;
   httpSourceOf(req: express.Request): Promise<StreamItem>;
   internalMediaRequest(req: express.Request): boolean;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
@@ -562,6 +565,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const internal = internalMediaRequest(req);
     const grant = airplayRequest(req);
     const resource = mediaResources.get(String(req.params.resourceId), grant?.owner.sid ?? currentSession(req)?.sid, "media", internal);
+    // A TV addon's player has no playback session; its grant names the viewing instead.
+    const addonPlayback = grant?.playbackId.startsWith("addon-") ? grant.playbackId : undefined;
+    if (addonPlayback) deps.addonPlaybacks?.attach(addonPlayback, res);
     trackMedia(grant ? { ...resource.owner, expiresAt: grant.expiresAt } : resource.owner, res, resource.parent ?? resource.id);
     if (isRemoteMediaStream(resource.stream)) {
       // A media-server original is a single file, never a playlist, and it leaves only through
@@ -570,7 +576,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const owner = grant ? { ...resource.owner, expiresAt: grant.expiresAt } : resource.owner;
       const findOwner = () => [...playbackOwners].find(([, value]) => value.resourceId === (resource.parent ?? resource.id))?.[0];
       let ownedSession = findOwner();
-      const ownerNow = () => ownedSession ??= findOwner();
+      const ownerNow = () => (ownedSession ??= findOwner()) ?? addonPlayback;
       if (ownedSession) {
         playback.touch(ownedSession);
         const heartbeat = setInterval(() => playback.touch(ownedSession!), 30_000);
@@ -705,7 +711,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // A conversion's read is opened before the route that started it has registered the session,
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
-    const ownerNow = () => owner ??= findOwner();
+    const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
     if (ownedSession) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);

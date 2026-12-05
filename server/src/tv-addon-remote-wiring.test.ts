@@ -123,6 +123,16 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   const again = await fetch(viaProxy(streams[0]!.url), { redirect: "manual" });
   assert.equal(new URL(again.headers.get("location")!).pathname, new URL(location).pathname, "a reopened ticket reuses its resource");
 
+  const running = await (await api("/api/stats/streams")).json() as Array<{ id: string; source: string; addonName?: string; bytes: number }>;
+  const tv = running.filter((row) => row.id.startsWith("addon-"));
+  assert.equal(tv.length, 1, JSON.stringify(running));
+  assert.equal(tv[0]!.source, "catalog");
+  assert.equal(tv[0]!.addonName, "Remote");
+  assert.equal(tv[0]!.bytes, 6, "the proxied bytes are credited to the TV viewing");
+  assert.equal(JSON.stringify(running).includes("secret-token"), false);
+  const history = await (await api("/api/stats/activity?kind=playback")).json() as { items: unknown[] };
+  assert.equal(history.items.length, 1, "a reopened source is one viewing");
+
   const playlistRedirect = await fetch(viaProxy(streams[1]!.url), { redirect: "manual" });
   const playlistUrl = viaProxy(playlistRedirect.headers.get("location")!);
   const playlist = await fetch(playlistUrl);
