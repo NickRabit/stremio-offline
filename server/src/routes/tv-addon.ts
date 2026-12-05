@@ -8,7 +8,7 @@ import {
   readAddonInstallationAccount,
   revokeAddonInstallation,
 } from "../addon-installation.js";
-import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, streams as addonStreams, supports } from "../addons.js";
+import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, STREAM_TIMEOUT_MS, streams as addonStreams, supports } from "../addons.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { addonIdentity } from "../addon-identity.js";
 import { build } from "../build.js";
@@ -27,6 +27,9 @@ import {
 } from "../libraries.js";
 import { localCopySummary } from "../library-file-facts.js";
 import { listedLocalCopyEvidence } from "../local-copy-admission.js";
+import { requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
+import type { MediaServerSources } from "../media-server-sources.js";
+import type { MediaConnectionRecord, PublicRemoteItem, RemoteLibraryRecord, RemoteLibraryType } from "../media-server-types.js";
 import { ResourceError, safeSourceText, type MediaResources, type ResourceOwner } from "../media-resources.js";
 import type { MediaInfo } from "../probe.js";
 import { ForbiddenError } from "../roles.js";
@@ -35,8 +38,8 @@ import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
 import { UI_LANGUAGES } from "../language.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
-import { heightLabel, sourceFactsLine, sourceLanguagesLine } from "../tv-source-label.js";
-import type { AddonRecord, CatalogDefinition, MetaItem, StreamItem } from "../types.js";
+import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
+import type { AddonRecord, CatalogDefinition, MetaItem, PublicStream, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import type { HomeBuilder } from "./home.js";
@@ -45,6 +48,7 @@ const ADDON_MOVIE_ID = /^tt\d{1,10}$/;
 const ADDON_SERIES_ID = /^(tt\d{1,10}):(\d{1,4}):(\d{1,4})$/;
 const ADDON_SOFF_MOVIE = /^soff:[A-Za-z0-9_-]{22}$/;
 const ADDON_SOFF_EPISODE = /^soff:([A-Za-z0-9_-]{22}):(\d{1,4}):(\d{1,4})$/;
+const ADDON_REMOTE_ITEM = /^soffr:([A-Za-z0-9_-]+)\.(.+)$/;
 const ADDON_IMAGE_TITLE = /^[A-Za-z0-9_-]{22}$/;
 const ADDON_IMAGE_SIGNATURE = /^[A-Za-z0-9_-]{32}$/;
 const ADDON_CATALOGUE_ID = /^ad\.([A-Za-z0-9_-]{1,200})\.([A-Za-z0-9_-]{1,400})$/;
@@ -59,6 +63,9 @@ const ADDON_LOOKUP_LIMIT = 120;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
+const REMOTE_PAGE_TTL_MS = 30 * 60_000;
+const REMOTE_PAGE_LIMIT = 2_000;
+const REMOTE_ART_MAX_BYTES = 5 * 1024 * 1024;
 const ADDON_TITLE_CACHE_MS = 30_000;
 const ADDON_TITLE_CACHE_LIMIT = 200;
 const ADDON_HOST = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?$/i;
@@ -107,10 +114,18 @@ export interface AddonRemoteTicket extends AddonTicketBase {
   opened?: { resourceId: string; playbackId: string };
 }
 
-export type AddonMediaTicket = AddonLocalTicket | AddonRemoteTicket;
+export interface AddonMediaServerTicket extends AddonTicketBase {
+  kind: "media-server";
+  sourceId: string;
+  libraryId: string;
+  opened?: { resourceId: string; playbackId: string };
+}
+
+export type AddonMediaTicket = AddonLocalTicket | AddonRemoteTicket | AddonMediaServerTicket;
 type AddonTicketInput =
   | Omit<AddonLocalTicket, "issuedAt" | "expiresAt">
-  | Omit<AddonRemoteTicket, "issuedAt" | "expiresAt">;
+  | Omit<AddonRemoteTicket, "issuedAt" | "expiresAt">
+  | Omit<AddonMediaServerTicket, "issuedAt" | "expiresAt">;
 
 /** Opaque media URLs with a bounded in-memory lifetime. A repeated stream lookup reuses
  *  a fresh ticket for the same source, and one installation can only evict its own tickets. */
@@ -130,9 +145,11 @@ export class AddonMediaTickets {
   private fileKey(ticket: AddonTicketInput | AddonMediaTicket): string {
     return ticket.kind === "local"
       ? `${ticket.owner.sid}\0${ticket.libraryId}\0${ticket.key}`
-      : `${ticket.owner.sid}\0addon:${ticket.addonKey}\0${createHash("sha256")
-        .update(JSON.stringify([ticket.stream.url, ticket.stream.behaviorHints?.proxyHeaders ?? null]))
-        .digest("base64url")}`;
+      : ticket.kind === "remote"
+        ? `${ticket.owner.sid}\0addon:${ticket.addonKey}\0${createHash("sha256")
+          .update(JSON.stringify([ticket.stream.url, ticket.stream.behaviorHints?.proxyHeaders ?? null]))
+          .digest("base64url")}`
+        : `${ticket.owner.sid}\0media-server:${ticket.sourceId}`;
   }
 
   private remove(id: string): void {
@@ -240,6 +257,52 @@ export class AddonLookupLimiter {
   }
 }
 
+interface RemotePageCursor {
+  cursor: string;
+  at: number;
+}
+
+/** Opaque provider cursors addressed by the numeric skip a TV sends. */
+export class RemotePageCursors {
+  private entries = new Map<string, RemotePageCursor>();
+
+  constructor(
+    private now = Date.now,
+    private limit = REMOTE_PAGE_LIMIT,
+    private ttlMs = REMOTE_PAGE_TTL_MS,
+  ) {}
+
+  get(key: string): string | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (this.now() - entry.at > this.ttlMs) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry.cursor;
+  }
+
+  remember(key: string, cursor: string): void {
+    this.entries.delete(key);
+    this.entries.set(key, { cursor, at: this.now() });
+    while (this.entries.size > this.limit) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+}
+
+type TvMediaServerManager = Pick<MediaServerManager, "browseItems" | "itemDetail" | "itemEpisodes" | "readArtwork">;
+type TvMediaServerSources = Pick<MediaServerSources, "list" | "matched" | "assertCurrent">;
+
+export interface TvMediaServerDeps {
+  manager: TvMediaServerManager;
+  sources: TvMediaServerSources;
+}
+
 export interface TvAddonDeps extends RouteContext {
   home: HomeBuilder;
   actAsInstallation(req: express.Request, bearer: string): UserRecord | undefined;
@@ -277,6 +340,10 @@ export interface TvAddonDeps extends RouteContext {
   libraryKey(path: string): string | undefined;
   /** The app's image proxy: rewrite a meta's artwork to `/api/image/<id>`, and read an id back. */
   images: Pick<ImageProxy, "rewriteMeta" | "fetch" | "readCached" | "source">;
+  authorityOf(req: express.Request): MediaServerAuthority;
+  mediaServerTv?: TvMediaServerDeps;
+  remoteLookupTimeoutMs?: number;
+  remotePageCursors?: RemotePageCursors;
 }
 
 const addonHeaders = (res: express.Response) => {
@@ -396,6 +463,11 @@ const installationUser = (
   return user;
 };
 
+const eligibleInstallationAccount = (deps: TvAddonDeps, owner: ResourceOwner): UserRecord | undefined => {
+  const user = installationUser(deps, owner);
+  return readAddonInstallationAccount(deps.store, user);
+};
+
 const installationAccount = (
   deps: TvAddonDeps,
   owner: ResourceOwner,
@@ -462,6 +534,37 @@ const manifestCatalogs = (libraries: LibraryRecord[], allGenres: string): TvMani
     ],
   }));
 });
+
+const REMOTE_LIBRARY_TYPES: Record<RemoteLibraryType, readonly ("movie" | "series")[]> = {
+  movie: ["movie"],
+  series: ["series"],
+  mixed: ["movie", "series"],
+};
+
+const remoteManifestCatalogs = (
+  libraries: RemoteLibraryRecord[],
+  connections: MediaConnectionRecord[],
+  viewer: Viewer,
+  allGenres: string,
+): TvManifestCatalog[] => libraries
+  .filter((library) => remoteLibraryVisibleTo(connections, library, viewer))
+  .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
+  .flatMap((library) => {
+    const connection = connections.find((candidate) => candidate.id === library.connectionId);
+    const name = safeSourceText(library.name, {
+      url: connection?.baseUrl,
+      behaviorHints: { filename: library.name },
+    }) ?? library.name;
+    return REMOTE_LIBRARY_TYPES[library.type].map((type) => ({
+      type,
+      id: `rem.${library.id}.${type}`,
+      name,
+      extra: [
+        { name: "genre", isRequired: true, options: [allGenres] },
+        { name: "skip" },
+      ],
+    }));
+  });
 
 const b64 = (value: string) => Buffer.from(value).toString("base64url");
 /** Home artwork's path segment and signing key. No addon key encodes to "home" (those bytes
@@ -574,7 +677,7 @@ const metaPrefixesOf = (addons: AddonRecord[]): string[] => {
  */
 const manifestFor = (catalogs: TvManifestCatalog[], addons: AddonRecord[], base: string | undefined) => {
   const mirror = mirrorMetadata(addons);
-  const metaIdPrefixes = [...new Set(["soff:", ...mirror.prefixes])];
+  const metaIdPrefixes = [...new Set(["soff:", "soffr:", ...mirror.prefixes])];
   const idPrefixes = [...new Set(["tt", ...metaIdPrefixes])];
   return {
     id: "community.stremio-offline.local",
@@ -611,6 +714,98 @@ const artSignature = (user: UserRecord, addonKey: string, id: string): string | 
   return createHmac("sha256", user.secret).update(`${sid}\0art\0${addonKey}\0${id}`).digest("base64url").slice(0, 32);
 };
 
+const remoteArtSignature = (
+  user: UserRecord,
+  libraryId: string,
+  itemId: string,
+  role: "poster" | "background",
+): string | undefined => {
+  const sid = addonInstallationSid(user);
+  if (!sid) return undefined;
+  return createHmac("sha256", user.secret)
+    .update(`${sid}\0rart\0${libraryId}\0${itemId}\0${role}`)
+    .digest("base64url")
+    .slice(0, 32);
+};
+
+const remoteArtUrl = (
+  base: string,
+  user: UserRecord,
+  libraryId: string,
+  itemId: string,
+  role: "poster" | "background",
+): string | undefined => {
+  const signature = remoteArtSignature(user, libraryId, itemId, role);
+  return signature
+    ? `${base}/tv-addon/rart/${user.id}/${b64(libraryId)}/${encodeURIComponent(itemId)}/${role}/${signature}`
+    : undefined;
+};
+
+interface RemoteItemId {
+  libraryId: string;
+  itemId: string;
+}
+
+const parseRemoteItemId = (value: string): RemoteItemId | undefined => {
+  const match = ADDON_REMOTE_ITEM.exec(value);
+  if (!match) return undefined;
+  try {
+    const libraryId = Buffer.from(match[1]!, "base64url").toString();
+    if (!/^rlib_[0-9a-f]{32}$/.test(libraryId)) return undefined;
+    return { libraryId, itemId: requestItemId(match[2]) };
+  } catch {
+    return undefined;
+  }
+};
+
+const remoteItemId = (libraryId: string, itemId: string): string => `soffr:${b64(libraryId)}.${itemId}`;
+
+interface RemoteAccessSnapshot {
+  userId: string;
+  installationSid: string;
+  permissionsVersion: number;
+  libraryId: string;
+  connectionId: string;
+  generation: number;
+  secretRef: string;
+}
+
+const remoteAccessSnapshot = (
+  deps: TvAddonDeps,
+  user: UserRecord,
+  libraryId: string,
+): RemoteAccessSnapshot | undefined => {
+  const installationSid = addonInstallationSid(user);
+  const connections = deps.store.mediaConnections();
+  const library = deps.store.remoteLibraries().find((candidate) => candidate.id === libraryId);
+  if (!installationSid || !library || !remoteLibraryVisibleTo(connections, library, { id: user.id, role: user.role })) return undefined;
+  const connection = connections.find((candidate) => candidate.id === library.connectionId);
+  if (!connection?.secretRef) return undefined;
+  return {
+    userId: user.id,
+    installationSid,
+    permissionsVersion: user.permissionsVersion,
+    libraryId,
+    connectionId: connection.id,
+    generation: connection.generation,
+    secretRef: connection.secretRef,
+  };
+};
+
+const remoteAccessCurrent = (deps: TvAddonDeps, snapshot: RemoteAccessSnapshot): UserRecord | undefined => {
+  const user = findUserById(deps.store.users(), snapshot.userId);
+  if (!user || addonInstallationSid(user) !== snapshot.installationSid
+    || user.permissionsVersion !== snapshot.permissionsVersion
+    || !readAddonInstallationAccount(deps.store, user)) return undefined;
+  const connections = deps.store.mediaConnections();
+  const library = deps.store.remoteLibraries().find((candidate) => candidate.id === snapshot.libraryId);
+  const connection = library ? connections.find((candidate) => candidate.id === library.connectionId) : undefined;
+  if (!library || !connection || connection.id !== snapshot.connectionId
+    || connection.generation !== snapshot.generation || connection.secretRef !== snapshot.secretRef
+    || !remoteLibraryVisibleTo(connections, library, { id: user.id, role: user.role })) return undefined;
+  return user;
+};
+
 const sameSignature = (actual: string, expected: string | undefined): boolean => {
   if (!expected || actual.length !== expected.length) return false;
   return timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
@@ -622,9 +817,11 @@ const foldSearch = (value: string) =>
 export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDeps): void {
   const {
     store, currentUser, libraryTarget, localCopies, libraryTitles, titleFiles, titleArtwork, imdbOfTmdb,
-    trackMedia, tickets, stopOwnedPlayback, libraryKey,
+    trackMedia, tickets, stopOwnedPlayback, libraryKey, authorityOf,
   } = deps;
   const lookups = deps.lookups ?? new AddonLookupLimiter();
+  const remotePageCursors = deps.remotePageCursors ?? new RemotePageCursors();
+  const mediaServerTv = deps.mediaServerTv;
   const loadRemoteStreams = deps.remoteStreams
     ?? ((addons, type, id, signal) => addonStreams(addons, type, id, undefined, true, signal));
   const titleCache = new Map<string, {
@@ -837,6 +1034,55 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   const catalogLibraries = (viewer: Viewer) => visibleLibraries(store.libraries(), viewer)
     .filter((library) => library.enabled);
 
+  const remoteCatalogueMeta = (
+    base: string,
+    user: UserRecord,
+    library: RemoteLibraryRecord,
+    item: PublicRemoteItem,
+    type: "movie" | "series",
+  ): MetaItem | undefined => {
+    if (item.type !== type) return undefined;
+    let itemId: string;
+    try {
+      itemId = requestItemId(item.id);
+    } catch {
+      return undefined;
+    }
+    const imdb = item.providerIds.imdb;
+    const id = typeof imdb === "string" && /^tt\d{1,10}$/.test(imdb) ? imdb : remoteItemId(library.id, itemId);
+    const poster = item.poster === undefined ? undefined : remoteArtUrl(base, user, library.id, itemId, "poster");
+    return {
+      id,
+      type,
+      name: item.name,
+      ...(poster ? { poster, posterShape: "poster" } : {}),
+      ...(item.year === undefined ? {} : { releaseInfo: String(item.year) }),
+      ...(item.overview ? { description: item.overview } : {}),
+    };
+  };
+
+  const remoteDetailMeta = (
+    base: string,
+    user: UserRecord,
+    library: RemoteLibraryRecord,
+    item: PublicRemoteItem,
+    type: "movie" | "series",
+    videos: Array<{ id: string; title: string; season: number; episode: number; released?: string }>,
+  ): MetaItem => {
+    const poster = remoteArtUrl(base, user, library.id, item.id, "poster");
+    const background = remoteArtUrl(base, user, library.id, item.id, "background");
+    return {
+      id: remoteItemId(library.id, item.id),
+      type,
+      name: item.name,
+      ...(poster ? { poster, posterShape: "poster" } : {}),
+      ...(background ? { background } : {}),
+      ...(item.year === undefined ? {} : { releaseInfo: String(item.year) }),
+      ...(item.overview ? { description: item.overview } : {}),
+      ...(type === "series" ? { videos } : {}),
+    };
+  };
+
   const catalogsForInstall = (req: express.Request, install: UserRecord): TvManifestCatalog[] => {
     const homeOrder = deps.home.order(req);
     const language = deps.languageOf(install.id);
@@ -880,8 +1126,17 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       });
     }
 
+    const libraryCatalogs = [
+      ...manifestCatalogs(catalogLibraries({ id: install.id, role: install.role }), allGenres),
+      ...remoteManifestCatalogs(
+        store.remoteLibraries(),
+        store.mediaConnections(),
+        { id: install.id, role: install.role },
+        allGenres,
+      ),
+    ];
     const discover: Array<{ catalog: TvManifestCatalog; searchable: boolean; discover?: false }> = [
-      ...manifestCatalogs(catalogLibraries({ id: install.id, role: install.role }), allGenres)
+      ...libraryCatalogs
         .filter((catalog) => !published.has(catalog.id))
         .map((catalog) => ({ catalog, searchable: true })),
       ...mirrorRows.flatMap(({ definition, catalog }) => {
@@ -1085,6 +1340,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     "/tv-addon/:bearer/meta/:type/:file",
     "/tv-addon/:bearer/stream/:type/:file",
     "/tv-addon/art/:userId/:source/:imageId/:sig",
+    "/tv-addon/rart/:userId/:library/:itemId/:role/:sig",
     "/tv-addon/image/:userId/:title/:role/:file",
     "/tv-addon/media/:ticket",
   ], (_req, res) => {
@@ -1171,6 +1427,63 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       return res.json({ metas: metas
         .filter((entry) => entry.libraryKey === undefined || stillVisible(entry.libraryKey))
         .map((entry) => entry.meta) });
+    }
+
+    const remoteCatalog = /^rem\.(rlib_[0-9a-f]{32})\.(movie|series)$/.exec(targetCatalogId);
+    if (remoteCatalog) {
+      if (!mediaServerTv || (type !== "movie" && type !== "series") || remoteCatalog[2] !== type) return res.json({ metas: [] });
+      const installationSid = addonInstallationSid(install);
+      if (!installationSid) return notFound(res);
+      if (!lookups.allow(installationSid)) {
+        res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
+        return res.status(429).json({ metas: [] });
+      }
+      const base = addonBaseUrl(req);
+      if (!base || genre !== undefined) return res.json({ metas: [] });
+      const active = deps.actAsInstallation(req, bearer);
+      if (!active || active.id !== install.id || addonInstallationSid(active) !== installationSid) return notFound(res);
+      const library = store.remoteLibraries().find((candidate) => candidate.id === remoteCatalog[1]);
+      const snapshot = library ? remoteAccessSnapshot(deps, active, library.id) : undefined;
+      if (!library || !snapshot || !REMOTE_LIBRARY_TYPES[library.type].includes(type)) return res.json({ metas: [] });
+      const cursorKey = `${installationSid}\0${library.id}\0${type}\0${search ?? ""}\0${skip}`;
+      const cursor = skip === 0 ? undefined : remotePageCursors.get(cursorKey);
+      if (skip > 0 && cursor === undefined) return res.json({ metas: [] });
+      const authority = authorityOf(req);
+      const disconnect = new AbortController();
+      res.once("close", () => disconnect.abort());
+      let page: MediaServerBrowsePage;
+      try {
+        page = await mediaServerTv.manager.browseItems(authority, library.id, {
+          limit: "100",
+          type,
+          ...(search === undefined ? {} : { search }),
+          ...(cursor === undefined ? {} : { cursor }),
+        }, disconnect.signal);
+      } catch {
+        return res.json({ metas: [] });
+      }
+      if (disconnect.signal.aborted) return;
+      try {
+        authority.assertCurrent();
+      } catch {
+        return notFound(res);
+      }
+      const currentInstall = readAddonInstallation(store, bearer);
+      if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid) {
+        return notFound(res);
+      }
+      if (!remoteAccessCurrent(deps, snapshot)) return res.json({ metas: [] });
+      if (page.cursor !== undefined) {
+        remotePageCursors.remember(
+          `${installationSid}\0${library.id}\0${type}\0${search ?? ""}\0${skip + page.items.length}`,
+          page.cursor,
+        );
+      }
+      const metas = page.items.flatMap((item) => {
+        const meta = remoteCatalogueMeta(base, currentInstall, library, item, type);
+        return meta ? [meta] : [];
+      });
+      return res.json({ metas });
     }
 
     const addonCatalog = ADDON_CATALOGUE_ID.exec(targetCatalogId);
@@ -1296,9 +1609,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (!file.endsWith(".json")) return res.json({ meta: null });
     const id = file.slice(0, -5);
     const soff = (type === "movie" || type === "series") && ADDON_SOFF_MOVIE.test(id);
-    const addonPrefixes = soff ? [] : metaPrefixes(install);
-    const addonMeta = !soff && isAddonMetaId(id, addonPrefixes);
-    if (!soff && !addonMeta) return res.json({ meta: null });
+    const remote = type === "movie" || type === "series" ? parseRemoteItemId(id) : undefined;
+    const addonPrefixes = soff || remote ? [] : metaPrefixes(install);
+    const addonMeta = !soff && !remote && isAddonMetaId(id, addonPrefixes);
+    if (!soff && !remote && !addonMeta) return res.json({ meta: null });
     const installationSid = addonInstallationSid(install);
     if (!installationSid) return notFound(res);
     if (!lookups.allow(installationSid)) {
@@ -1307,6 +1621,89 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }
     const base = addonBaseUrl(req);
     if (!base) return res.json({ meta: null });
+    if (remote && !mediaServerTv) return res.json({ meta: null });
+    if (remote && mediaServerTv) {
+      const active = deps.actAsInstallation(req, bearer);
+      if (!active || active.id !== install.id || addonInstallationSid(active) !== installationSid) return notFound(res);
+      const library = store.remoteLibraries().find((candidate) => candidate.id === remote.libraryId);
+      const snapshot = library ? remoteAccessSnapshot(deps, active, library.id) : undefined;
+      if (!library || !snapshot || !REMOTE_LIBRARY_TYPES[library.type].includes(type as "movie" | "series")) {
+        return res.json({ meta: null });
+      }
+      const authority = authorityOf(req);
+      const disconnect = new AbortController();
+      res.once("close", () => disconnect.abort());
+      let detail: MediaServerDetail;
+      try {
+        detail = await mediaServerTv.manager.itemDetail(authority, library.id, remote.itemId, disconnect.signal);
+      } catch {
+        return res.json({ meta: null });
+      }
+      if (disconnect.signal.aborted) return;
+      try {
+        authority.assertCurrent();
+      } catch {
+        return notFound(res);
+      }
+      let current = remoteAccessCurrent(deps, snapshot);
+      if (!current) return res.json({ meta: null });
+      try {
+        if (detail.item.type !== type || requestItemId(detail.item.id) !== remote.itemId) return res.json({ meta: null });
+      } catch {
+        return res.json({ meta: null });
+      }
+      const videos: Array<{ id: string; title: string; season: number; episode: number; released?: string }> = [];
+      if (type === "series") {
+        let cursor: string | undefined;
+        const seen = new Set<string>();
+        for (;;) {
+          let page: MediaServerBrowsePage;
+          try {
+            page = await mediaServerTv.manager.itemEpisodes(
+              authority,
+              library.id,
+              remote.itemId,
+              { limit: "100", ...(cursor === undefined ? {} : { cursor }) },
+              disconnect.signal,
+            );
+          } catch {
+            return res.json({ meta: null });
+          }
+          if (disconnect.signal.aborted) return;
+          try {
+            authority.assertCurrent();
+          } catch {
+            return notFound(res);
+          }
+          current = remoteAccessCurrent(deps, snapshot);
+          if (!current) return res.json({ meta: null });
+          for (const episode of page.items) {
+            if (episode.type !== "episode" || episode.season === undefined || episode.episode === undefined) continue;
+            let episodeId: string;
+            try {
+              episodeId = requestItemId(episode.id);
+            } catch {
+              continue;
+            }
+            if (seen.has(episodeId)) continue;
+            seen.add(episodeId);
+            videos.push({
+              id: remoteItemId(library.id, episodeId),
+              title: episode.name,
+              season: episode.season,
+              episode: episode.episode,
+              ...(episode.premiereDate === undefined ? {} : { released: episode.premiereDate }),
+            });
+            if (videos.length >= 5_000) break;
+          }
+          if (videos.length >= 5_000 || page.cursor === undefined) break;
+          cursor = page.cursor;
+        }
+      }
+      current = remoteAccessCurrent(deps, snapshot);
+      if (!current) return res.json({ meta: null });
+      return res.json({ meta: remoteDetailMeta(base, current, library, detail.item, type as "movie" | "series", videos) });
+    }
     if (addonMeta) {
       const viewer: Viewer = { id: install.id, role: install.role };
       const disconnect = new AbortController();
@@ -1376,6 +1773,84 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     } });
   }));
 
+  app.get("/tv-addon/rart/:userId/:library/:itemId/:role/:sig", asyncRoute(async (req, res) => {
+    addonHeaders(res);
+    if (!mediaServerTv) return notFound(res);
+    const userId = String(req.params.userId);
+    const role = String(req.params.role);
+    const signature = String(req.params.sig);
+    if ((role !== "poster" && role !== "background") || !ADDON_IMAGE_SIGNATURE.test(signature)) return notFound(res);
+    let libraryId: string;
+    let itemId: string;
+    try {
+      libraryId = Buffer.from(String(req.params.library), "base64url").toString();
+      itemId = requestItemId(String(req.params.itemId));
+    } catch {
+      return notFound(res);
+    }
+    if (!/^rlib_[0-9a-f]{32}$/.test(libraryId)) return notFound(res);
+    const user = findUserById(store.users(), userId);
+    const snapshot = user ? remoteAccessSnapshot(deps, user, libraryId) : undefined;
+    if (!user || !snapshot || !sameSignature(signature, remoteArtSignature(user, libraryId, itemId, role))) return notFound(res);
+    const authority: MediaServerAuthority = {
+      actor: { id: user.id, secret: user.secret },
+      assertCurrent: () => {
+        const current = remoteAccessCurrent(deps, snapshot);
+        if (!current || !sameSignature(signature, remoteArtSignature(current, libraryId, itemId, role))) {
+          throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+        }
+      },
+    };
+    const disconnect = new AbortController();
+    res.once("close", () => disconnect.abort());
+    let response: Response;
+    try {
+      response = await mediaServerTv.manager.readArtwork(
+        authority,
+        libraryId,
+        itemId,
+        role === "poster" ? "Primary" : "Backdrop",
+        disconnect.signal,
+        { size: role === "poster" ? "tile" : "detail" },
+      );
+    } catch {
+      return notFound(res);
+    }
+    if (disconnect.signal.aborted) return;
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      return notFound(res);
+    }
+    const type = response.headers.get("content-type") ?? "application/octet-stream";
+    if (type.toLowerCase().startsWith("image/svg+xml")) {
+      await response.body.cancel().catch(() => undefined);
+      return notFound(res);
+    }
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const bytes = Buffer.from(chunk.value);
+        total += bytes.length;
+        if (total > REMOTE_ART_MAX_BYTES) throw new Error("Too large");
+        chunks.push(bytes);
+      }
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return notFound(res);
+    }
+    if (disconnect.signal.aborted) return;
+    const current = remoteAccessCurrent(deps, snapshot);
+    if (!current || !sameSignature(signature, remoteArtSignature(current, libraryId, itemId, role))) return notFound(res);
+    res.setHeader("content-type", type);
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("cache-control", "private, max-age=86400");
+    res.end(Buffer.concat(chunks, total));
+  }));
+
   app.get("/tv-addon/art/:userId/:source/:imageId/:sig", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const userId = String(req.params.userId);
@@ -1435,6 +1910,139 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     });
   }));
 
+  interface MediaServerSourceEntry {
+    stream: PublicStream;
+    libraryId: string;
+    snapshot: RemoteAccessSnapshot;
+  }
+
+  const boundedConcurrent = async <T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> => {
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+      for (;;) {
+        const index = next++;
+        if (index >= items.length) return;
+        await work(items[index]!);
+      }
+    }));
+  };
+
+  const mediaServerMatchEntries = async (
+    user: UserRecord,
+    authority: MediaServerAuthority,
+    owner: ResourceOwner,
+    type: "movie" | "series",
+    id: string,
+    parentSignal: AbortSignal,
+  ): Promise<MediaServerSourceEntry[]> => {
+    if (!mediaServerTv) return [];
+    const connections = store.mediaConnections();
+    const libraries = store.remoteLibraries()
+      .filter((library) => remoteLibraryVisibleTo(connections, library, { id: user.id, role: user.role }))
+      .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
+    if (!libraries.length) return [];
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    parentSignal.addEventListener("abort", abort, { once: true });
+    if (parentSignal.aborted) controller.abort();
+    const deadlineMs = Math.max(0, deps.remoteLookupTimeoutMs ?? STREAM_TIMEOUT_MS);
+    const timer = setTimeout(abort, deadlineMs);
+    timer.unref();
+    const matched: MediaServerSourceEntry[] = [];
+    const work = boundedConcurrent(libraries, 2, async (library) => {
+      if (controller.signal.aborted) return;
+      const snapshot = remoteAccessSnapshot(deps, user, library.id);
+      if (!snapshot) return;
+      try {
+        const streams = await mediaServerTv.sources.matched(
+          authority,
+          owner,
+          library.id,
+          type,
+          id,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        for (const stream of streams) {
+          if (stream.kind !== "remote") continue;
+          matched.push({ stream, libraryId: stream.libraryId ?? library.id, snapshot });
+        }
+      } catch {
+        // A failed library is absent from this source list.
+      }
+    }).catch(() => undefined);
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        if (controller.signal.aborted) return resolve();
+        controller.signal.addEventListener("abort", () => resolve(), { once: true });
+      }),
+    ]);
+    clearTimeout(timer);
+    controller.abort();
+    parentSignal.removeEventListener("abort", abort);
+    return [...matched];
+  };
+
+  const mediaServerItemEntries = async (
+    user: UserRecord,
+    authority: MediaServerAuthority,
+    owner: ResourceOwner,
+    type: "movie" | "series",
+    item: RemoteItemId,
+    parentSignal: AbortSignal,
+  ): Promise<MediaServerSourceEntry[]> => {
+    if (!mediaServerTv) return [];
+    const library = store.remoteLibraries().find((candidate) => candidate.id === item.libraryId);
+    const snapshot = library ? remoteAccessSnapshot(deps, user, library.id) : undefined;
+    if (!library || !snapshot || !REMOTE_LIBRARY_TYPES[library.type].includes(type)) return [];
+    try {
+      const streams = await mediaServerTv.sources.list(authority, owner, library.id, item.itemId, parentSignal);
+      return streams.flatMap((stream) => stream.kind === "remote"
+        ? [{ stream, libraryId: stream.libraryId ?? library.id, snapshot }]
+        : []);
+    } catch {
+      return [];
+    }
+  };
+
+  const mediaServerSourceText = (entry: MediaServerSourceEntry, user: UserRecord): {
+    name: string;
+    title: string;
+    filename: string | undefined;
+  } => {
+    const source = entry.stream;
+    const filename = source.behaviorHints.filename;
+    const own = [source.title, source.description].filter((line): line is string => Boolean(line));
+    const lines = own.length ? [...new Set(own)] : [source.name ?? filename ?? "Media server"];
+    const record = store.remoteLibraries().find((candidate) => candidate.id === entry.libraryId);
+    const library = entry.stream.libraryName ?? record?.name;
+    if (library) {
+      const connection = record ? store.mediaConnections().find((candidate) => candidate.id === record.connectionId) : undefined;
+      lines.push(safeSourceText(library, {
+        url: connection?.baseUrl,
+        behaviorHints: { filename: library },
+      }) ?? library);
+    }
+    const size = source.behaviorHints.videoSize;
+    const facts = size === undefined
+      ? [videoCodecLabel(source.videoFacts?.codec), rangeLabel(source.videoFacts?.range), audioLabel(source.audioFacts)].filter(Boolean).join(" · ")
+      : sourceFactsLine({ size, video: source.videoFacts, audio: source.audioFacts });
+    if (facts) lines.push(facts);
+    const languages = sourceLanguagesLine(
+      source.audioLanguages ?? [],
+      source.subtitleLanguages ?? [],
+      (source.subtitleLanguages?.length ?? 0) > 0 ? uiText("player.subtitles", deps.languageOf(user.id)) : "",
+    );
+    if (languages) lines.push(languages);
+    const height = heightLabel(source.videoFacts?.heightPixels);
+    return {
+      name: height ? `Stremio Offline\n${height}` : "Stremio Offline",
+      title: lines.join("\n"),
+      filename,
+    };
+  };
+
   app.get("/tv-addon/:bearer/stream/:type/:file", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const bearer = String(req.params.bearer);
@@ -1442,16 +2050,20 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const file = String(req.params.file);
     const install = ADDON_BEARER.test(bearer) ? readAddonInstallation(store, bearer) : undefined;
     if (!install) return notFound(res);
+    const active = deps.actAsInstallation(req, bearer);
+    if (!active || active.id !== install.id) return notFound(res);
     if (!file.endsWith(".json")) return res.json({ streams: [] });
     const id = file.slice(0, -5);
     if (type !== "movie" && type !== "series") return res.json({ streams: [] });
     const soffMovie = type === "movie" ? ADDON_SOFF_MOVIE.test(id) : false;
     const soffEpisode = type === "series" ? ADDON_SOFF_EPISODE.exec(id) : null;
-    const addonId = !soffMovie && !soffEpisode && ADDON_CATALOGUE_SOURCE.test(id)
+    const remoteItem = parseRemoteItemId(id);
+    const remoteSoff = remoteItem !== undefined;
+    const addonId = !soffMovie && !soffEpisode && !remoteSoff && ADDON_CATALOGUE_SOURCE.test(id)
       && isAddonMetaId(id, metaPrefixes(install));
     if (type === "movie"
-      ? !ADDON_MOVIE_ID.test(id) && !soffMovie && !addonId
-      : !ADDON_SERIES_ID.test(id) && !soffEpisode && !addonId) {
+      ? !ADDON_MOVIE_ID.test(id) && !soffMovie && !remoteSoff && !addonId
+      : !ADDON_SERIES_ID.test(id) && !soffEpisode && !remoteSoff && !addonId) {
       return res.json({ streams: [] });
     }
     const installationSid = addonInstallationSid(install);
@@ -1493,8 +2105,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
     // The local copies and the addons are asked side by side: a slow addon must not add up
     // with a slow NAS disk, and copies are checked on disk in parallel for the same reason.
-    const localLookup = soffMovie || soffEpisode
+    const localLookup = soffMovie || soffEpisode || remoteSoff
       ? (async () => {
+        if (remoteSoff) return withFacts([]);
         const match = soffEpisode ?? /^soff:(.*)$/.exec(id)!;
         const title = await resolveSoff(viewer, match[1]!, type).catch(() => undefined);
         if (!title) return withFacts([]);
@@ -1508,7 +2121,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       : (async () => withFacts(await checkedCopies(
         await localCopies(type, id, viewer).catch((): AddonLocalCopy[] => []),
       )))();
-    const streamAddons = soffMovie || soffEpisode || (install.child && !install.catalogue)
+    const streamAddons = soffMovie || soffEpisode || remoteSoff || (install.child && !install.catalogue)
       ? []
       : orderedForUser(
         allowedAddons(store.addons(), viewer),
@@ -1520,7 +2133,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const remoteLookup = streamAddons.length
       ? loadRemoteStreams(streamAddons, type, id, disconnect.signal).catch((): StreamItem[] => [])
       : Promise.resolve([]);
-    const [{ candidates, facts: factsLookup }, items] = await Promise.all([localLookup, remoteLookup]);
+    const mediaServerLookup = mediaServerTv
+      ? remoteItem
+        ? mediaServerItemEntries(active, authorityOf(req), owner, type, remoteItem, disconnect.signal)
+        : (type === "movie" && ADDON_MOVIE_ID.test(id)) || (type === "series" && ADDON_SERIES_ID.test(id))
+          ? mediaServerMatchEntries(active, authorityOf(req), owner, type, id, disconnect.signal)
+          : Promise.resolve([])
+      : Promise.resolve([]);
+    const [{ candidates, facts: factsLookup }, items, mediaEntries] = await Promise.all([localLookup, remoteLookup, mediaServerLookup]);
     // One deadline for the descriptions, counted from the request: the sources never wait
     // longer for them, whatever the disk (subtitle folders included) is doing.
     let factsTimer: NodeJS.Timeout | undefined;
@@ -1597,6 +2217,40 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         },
       });
     }
+    const seenMediaSources = new Set<string>();
+    for (const entry of mediaEntries) {
+      if (seenMediaSources.has(entry.stream.sourceId) || !remoteAccessCurrent(deps, entry.snapshot)) continue;
+      seenMediaSources.add(entry.stream.sourceId);
+      const issued = tickets.issue({
+        kind: "media-server",
+        owner,
+        sourceId: entry.stream.sourceId,
+        libraryId: entry.libraryId,
+        scope: type,
+      }, handedOut);
+      if (!issued) continue;
+      handedOut.add(issued.id);
+      const text = mediaServerSourceText(entry, currentInstall);
+      const url = `${base}/tv-addon/media/${issued.id}`;
+      const safeText = (value: string) => safeSourceText(value, { url, behaviorHints: { filename: text.filename } }) ?? "";
+      listed.push({
+        name: safeText(text.name),
+        title: safeText(text.title),
+        description: safeText(text.title),
+        url,
+        behaviorHints: {
+          filename: safeSourceText(text.filename, {
+            url,
+            behaviorHints: {
+              filename: text.filename,
+              ...(entry.stream.behaviorHints.videoSize === undefined ? {} : { videoSize: entry.stream.behaviorHints.videoSize }),
+            },
+          }) ?? text.filename,
+          videoSize: entry.stream.behaviorHints.videoSize,
+          notWebReady: true,
+        },
+      });
+    }
     const currentProviders = new Map(store.addons().map((addon) => [addon.key, addon]));
     for (const item of usable) {
       if (!readAddonInstallationAccount(store, currentInstall, { addonKey: item.addonKey })) continue;
@@ -1626,6 +2280,60 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const ticketId = String(req.params.ticket);
     const ticket = tickets.get(ticketId);
     if (!ticket) return notFound(res);
+    if (ticket.kind === "media-server") {
+      if (!mediaServerTv) return notFound(res);
+      const user = eligibleInstallationAccount(deps, ticket.owner);
+      const snapshot = user ? remoteAccessSnapshot(deps, user, ticket.libraryId) : undefined;
+      if (!user || !snapshot) return notFound(res);
+      const base = addonBaseUrl(req);
+      if (!base) return notFound(res);
+      const owner: ResourceOwner = {
+        userId: user.id,
+        sid: ticket.owner.sid,
+        expiresAt: Math.min(ticket.expiresAt, Date.now() + ADDON_TICKET_TTL_MS),
+      };
+      const liveFor = (stream: StreamItem) => (): boolean => {
+        if (!remoteAccessCurrent(deps, snapshot)) return false;
+        try {
+          mediaServerTv.sources.assertCurrent(stream, owner);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const opened = ticket.opened;
+      if (opened) {
+        try {
+          const resource = deps.mediaResources.get(opened.resourceId, ticket.owner.sid, "media");
+          if (!liveFor(resource.stream)()) return notFound(res);
+          deps.airplayAccess.keep(opened.playbackId, owner, opened.resourceId, liveFor(resource.stream));
+          res.setHeader("cache-control", "private, no-store");
+          res.status(302).setHeader("location", deps.airplayAccess.url(
+            opened.playbackId,
+            `${base}/api/media/${opened.resourceId}`,
+          )).end();
+          return;
+        } catch {
+          delete ticket.opened;
+        }
+      }
+      let source: StreamItem;
+      try {
+        source = deps.mediaResources.get(ticket.sourceId, ticket.owner.sid, "source").stream;
+      } catch {
+        return notFound(res);
+      }
+      const live = liveFor(source);
+      if (!live()) return notFound(res);
+      const { resourceId } = deps.mediaResources.mediaStream(source, owner);
+      const playbackId = `addon-${resourceId}`;
+      ticket.opened = { resourceId, playbackId };
+      deps.airplayAccess.create(playbackId, owner, resourceId, live);
+      deps.countPlayback?.(playbackId, user, { stream: source });
+      res.setHeader("cache-control", "private, no-store");
+      res.status(302).setHeader("location", deps.airplayAccess.url(playbackId, `${base}/api/media/${resourceId}`)).end();
+      return;
+    }
     if (ticket.kind === "remote") {
       const user = remoteAccount(deps, ticket.owner, ticket.addonKey);
       if (!user) return notFound(res);

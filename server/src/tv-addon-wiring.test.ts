@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { hashPassword } from "./auth.js";
 import { spawnServer, type SpawnedServer } from "./test-server.js";
 
 let workDir: string;
@@ -10,6 +11,10 @@ let server: SpawnedServer;
 let base = "";
 let cookie = "";
 let libraryId = "";
+const USER = "usr_00000001";
+const CONNECTION = "mconn_00000000000000000000000000000001";
+const REMOTE = "rlib_00000000000000000000000000000001";
+const SECRET = "msecret_00000000000000000000000000000001";
 
 const api = (pathname: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
   fetch(`${base}${pathname}`, {
@@ -25,7 +30,9 @@ before(async () => {
   workDir = await mkdtemp(path.join(tmpdir(), "stremio-tv-addon-"));
   const dataDir = path.join(workDir, "data");
   const roots = path.join(workDir, "roots");
+  const secretDir = path.join(dataDir, "media-server-secrets");
   await mkdir(dataDir, { recursive: true });
+  await mkdir(secretDir, { recursive: true, mode: 0o700 });
   await mkdir(path.join(roots, "Heat"), { recursive: true });
   await mkdir(path.join(roots, "Show", "Season 1"), { recursive: true });
   await mkdir(path.join(roots, "Jak nás vidí svět"), { recursive: true });
@@ -34,7 +41,48 @@ before(async () => {
   await writeFile(path.join(roots, "Show", "Season 1", "Show.S01E02.mkv"), "episode-data");
   await writeFile(path.join(roots, "Jak nás vidí svět", "Jak.nas.vidi.svet.mkv"), "jak-nas-data");
   await writeFile(path.join(roots, "Jak nás vidí svět", "poster.jpg"), "jak-poster");
-  await writeFile(path.join(dataDir, "state.json"), JSON.stringify({ addons: [], defaultsInstalled: true }, null, 2));
+  await writeFile(path.join(secretDir, SECRET), "");
+  await writeFile(path.join(dataDir, "state.json"), JSON.stringify({
+    schemaVersion: 3,
+    defaultsInstalled: true,
+    addons: [],
+    users: [{
+      id: USER,
+      username: "viewer",
+      passwordHash: await hashPassword("viewer-password"),
+      secret: "viewer-account-secret",
+      role: "admin",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      permissions: { downloadToLibrary: true, downloadToDevice: true },
+      permissionsVersion: 0,
+    }],
+    mediaConnections: [{
+      id: CONNECTION,
+      provider: "jellyfin",
+      name: "Quota server",
+      baseUrl: "http://127.0.0.1:1",
+      allowLan: false,
+      allowLoopback: true,
+      serverId: "server-wiring",
+      accountId: "account-wiring",
+      enabled: true,
+      generation: 1,
+      secretRef: SECRET,
+      addedAt: "2026-01-01T00:00:00.000Z",
+    }],
+    remoteLibraries: [{
+      id: REMOTE,
+      connectionId: CONNECTION,
+      remoteId: "remote-wiring",
+      name: "Remote Films",
+      type: "movie",
+      enabled: true,
+      order: 0,
+      allowedUsers: [USER],
+      showOnHome: true,
+      showInContinueWatching: true,
+    }],
+  }, null, 2));
   server = await spawnServer({
     DATA_DIR: dataDir,
     DOWNLOAD_DIR: path.join(workDir, "downloads"),
@@ -43,9 +91,9 @@ before(async () => {
     ADDON_AUTO_REFRESH: "0",
   });
   base = server.base;
-  const setup = await api("/api/auth/setup", { method: "POST", body: { username: "viewer", password: "viewer-password" } });
-  assert.equal(setup.status, 201, `${await setup.text()}\n${server.log()}`);
-  cookie = setup.headers.getSetCookie()[0]!.split(";")[0]!;
+  const login = await api("/api/auth/login", { method: "POST", body: { username: "viewer", password: "viewer-password" } });
+  assert.equal(login.status, 200, `${await login.text()}\n${server.log()}`);
+  cookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
   const created = await api("/api/libraries", { method: "POST", cookie, body: { name: "Media", type: "mixed", root: roots } });
   assert.equal(created.status, 201, `${await created.clone().text()}\n${server.log()}`);
   libraryId = ((await created.json()) as { id: string }).id;
@@ -76,6 +124,11 @@ test("production wiring installs the addon and serves the real local movie and e
 
   const manifest = await fetch(manifestUrl);
   assert.equal(manifest.status, 200);
+  const manifestBody = await manifest.clone().json() as { catalogs: Array<{ id: string; name: string }> };
+  assert.ok(
+    manifestBody.catalogs.some((catalog) => catalog.id === `rem.${REMOTE}.movie` && catalog.name === "Remote Films"),
+    JSON.stringify(manifestBody.catalogs),
+  );
   const bearer = new URL(manifestUrl).pathname.split("/")[2]!;
   const movie = await (await fetch(`${base}/tv-addon/${bearer}/stream/movie/tt1.json`)).json() as {
     streams: Array<{ url: string; title: string; description: string }>;
@@ -84,6 +137,7 @@ test("production wiring installs the addon and serves the real local movie and e
     streams: Array<{ url: string; title: string; description: string }>;
   };
   assert.equal(movie.streams.length, 1);
+  assert.equal(movie.streams[0]!.title, "Heat.mkv", "a failed media-server lookup leaves local playback intact");
   assert.equal(episode.streams.length, 1);
   assert.equal(movie.streams[0]!.title, "Heat.mkv");
   assert.equal(movie.streams[0]!.description, "Heat.mkv");

@@ -133,7 +133,7 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   assert.ok(mirrored, JSON.stringify(tvManifest.catalogs));
   const streamResource = tvManifest.resources.find((entry): entry is { name: string; idPrefixes: string[] } =>
     typeof entry !== "string" && entry.name === "stream")!;
-  assert.deepEqual(streamResource.idPrefixes, ["tt", "soff:", "rem:"]);
+  assert.deepEqual(streamResource.idPrefixes, ["tt", "soff:", "soffr:", "rem:"]);
 
   const addons = await (await api("/api/addons")).json() as Array<{ key: string; manifest: { id: string } }>;
   const remoteKey = addons.find((entry) => entry.manifest.id === "test.remote")!.key;
