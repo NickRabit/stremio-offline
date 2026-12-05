@@ -48,7 +48,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Night audio on the television | Dynamic range compression and a centre-channel boost inside the Android TV player, so a quiet evening needs no server transcode. See [Night audio on the television](#night-audio-on-the-television). |
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Proposed | Private addon for Samsung TV | Play local copies and approved remote sources through the NAS in Stremio or Nuvio. See [Samsung TV addon](#samsung-tv-addon). |
+| Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | What a Continue watching card opens | Per account: play at once or open the title detail, like the catalogue's **Panel \| Detail** choice; Nuvio added it on mobile and TV. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -491,6 +491,17 @@ Still open on the television:
 ### Samsung TV addon
 
 [Implementation specification and per-user access contract](samsung-addon-spec.md).
+
+**Status.** Both deliverables below are built (PR #977). On the TV the
+account sees its Home rows in its order, a film row and a series row per
+library and per Jellyfin or Emby library, and every catalogue of its addons
+as its own row, with genres, paging and search. Titles open their detail and
+sources through the NAS: local copies first, then Jellyfin and Emby versions,
+then the account's addon sources. Subtitle files beside a library video and
+the external subtitles of a Jellyfin or Emby version reach the TV as WebVTT,
+converted to UTF-8. Continue watching stays the TV client's own. What remains
+is the Samsung acceptance run at the end of this section on a real TV, with
+both clients. The text below is the plan the work followed.
 
 Proposed for households using Stremio or Nuvio on Samsung Tizen. Install one
 private addon in the TV client's account and select Stremio Offline on a film
