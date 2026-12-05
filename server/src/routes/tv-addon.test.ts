@@ -1171,6 +1171,36 @@ test("older manifests keep their required search and their missing paging", asyn
   assert.equal(row("by-imdb"), undefined, "a row that needs an extra a TV cannot send is left out");
 });
 
+test("a meta resource without its own prefixes inherits the manifest's", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const plain = catalogueAddon("plain", "Plain", [ADULT]);
+  plain.manifest.resources = ["catalog", { name: "meta", types: ["movie"] }];
+  plain.manifest.idPrefixes = ["plain:"];
+  harness.addons.push(plain);
+  const manifest = await (await fetch(await issue(harness, ADULT))).json() as { idPrefixes: string[] };
+  assert.ok(manifest.idPrefixes.includes("plain:"), JSON.stringify(manifest.idPrefixes));
+});
+
+test("a stream provider switched to another role while it was asked is not listed", async (t) => {
+  const pending = deferred();
+  const harness = await mount({
+    remoteStreams: async () => {
+      await pending.promise;
+      return [{ url: "https://source.example/video.mp4", addonKey: "sosac", addonName: "Sosáč", title: "Film" }];
+    },
+  });
+  t.after(harness.close);
+  const sosac = catalogueAddon("sosac", "Sosáč", [ADULT]);
+  harness.addons.push(sosac);
+  const manifestUrl = await issue(harness, ADULT);
+  const answer = streamsOf(harness, manifestUrl, "movie", "tt1");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  sosac.role = "catalog";
+  pending.resolve();
+  assert.deepEqual((await answer).streams.filter((stream) => stream.name === "Sosáč"), []);
+});
+
 test("addon ids use the stream route's remote lookup like IMDb ids", async (t) => {
   const harness = await mount({
     remoteStreams: async () => [{

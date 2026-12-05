@@ -10,6 +10,7 @@ import {
 } from "../addon-installation.js";
 import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, streams as addonStreams, supports } from "../addons.js";
 import type { AirPlayAccess } from "../airplay-access.js";
+import { addonIdentity } from "../addon-identity.js";
 import { build } from "../build.js";
 import { AppError } from "../errors.js";
 import type { ImageProxy } from "../images.js";
@@ -468,9 +469,10 @@ const mirroredCatalogue = (addon: AddonRecord, definition: CatalogDefinition) =>
 
 const collectMetaPrefixes = (addon: AddonRecord, prefixes: Set<string>) => {
   for (const resource of addon.manifest.resources ?? []) {
+    // A meta resource without its own prefixes inherits the manifest's, as `supports` reads it.
     const declared = resource === "meta"
       ? addon.manifest.idPrefixes
-      : typeof resource !== "string" && resource.name === "meta" ? resource.idPrefixes : undefined;
+      : typeof resource !== "string" && resource.name === "meta" ? resource.idPrefixes ?? addon.manifest.idPrefixes : undefined;
     for (const prefix of declared ?? []) {
       if (prefix !== "tt" && /^[a-z][a-z0-9_-]{0,30}:?$/i.test(prefix)) prefixes.add(prefix);
     }
@@ -587,10 +589,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   const ownerOfId = (addons: AddonRecord[], type: string, id: string): AddonRecord | undefined =>
     addons.find((addon) => supports(addon, "meta", type, id) && metaPrefixesOf([addon]).some((prefix) => id.startsWith(prefix)));
 
+  /** One provider as the answer depends on it: switching it off, changing its role or
+   *  refreshing its manifest makes it a different provider. */
+  const providerPrint = (addon: AddonRecord) => `${addon.key}@${addon.enabled ? "" : "off:"}${addonIdentity(addon)}`;
+
   /** Who the merged metadata is read from: any change while it is read voids the answer. */
   const providerSet = (install: UserRecord): string => [
     install.child && !install.catalogue ? "child" : "",
-    ...allowedAddons(store.addons(), { id: install.id, role: install.role }).map((addon) => addon.key),
+    ...allowedAddons(store.addons(), { id: install.id, role: install.role }).map(providerPrint),
     "|",
     ...mirroredAddons(install).map((addon) => addon.key),
   ].join(",");
@@ -1164,19 +1170,18 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         return checkedCopies(selected);
       })()
       : (async () => checkedCopies(await localCopies(type, id, viewer).catch((): AddonLocalCopy[] => [])))();
-    const remoteLookup = soffMovie || soffEpisode
-      ? Promise.resolve([])
-      : install.child && !install.catalogue
-        ? Promise.resolve([])
-        : loadRemoteStreams(
-          orderedForUser(
-            allowedAddons(store.addons(), viewer),
-            orderFor(install, (userId) => store.userData(userId).addonOrder),
-          ).filter((addon) => !addon.manifestUrl.includes("/tv-addon/")),
-          type,
-          id,
-          disconnect.signal,
-        ).catch((): StreamItem[] => []);
+    const streamAddons = soffMovie || soffEpisode || (install.child && !install.catalogue)
+      ? []
+      : orderedForUser(
+        allowedAddons(store.addons(), viewer),
+        orderFor(install, (userId) => store.userData(userId).addonOrder),
+      ).filter((addon) => !addon.manifestUrl.includes("/tv-addon/"));
+    // What each provider was when it was asked: one switched off, given another role or
+    // refreshed meanwhile is not the provider whose answer came back.
+    const askedProviders = new Map(streamAddons.map((addon) => [addon.key, providerPrint(addon)]));
+    const remoteLookup = streamAddons.length
+      ? loadRemoteStreams(streamAddons, type, id, disconnect.signal).catch((): StreamItem[] => [])
+      : Promise.resolve([]);
     const [candidates, items] = await Promise.all([localLookup, remoteLookup]);
     if (disconnect.signal.aborted) return;
     const usable = items.filter((item): item is StreamItem & { addonKey: string; url: string } => {
@@ -1217,8 +1222,12 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         },
       });
     }
+    const currentProviders = new Map(store.addons().map((addon) => [addon.key, addon]));
     for (const item of usable) {
       if (!readAddonInstallationAccount(store, currentInstall, { addonKey: item.addonKey })) continue;
+      const provider = currentProviders.get(item.addonKey);
+      if (!provider || !provider.enabled || provider.role === "catalog"
+        || askedProviders.get(item.addonKey) !== providerPrint(provider)) continue;
       const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: item, scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
