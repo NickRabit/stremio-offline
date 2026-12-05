@@ -48,6 +48,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Night audio on the television | Dynamic range compression and a centre-channel boost inside the Android TV player, so a quiet evening needs no server transcode. See [Night audio on the television](#night-audio-on-the-television). |
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Proposed | Private addon for Samsung TV | Play local copies and approved remote sources through the NAS in Stremio or Nuvio. See [Samsung TV addon](#samsung-tv-addon). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | What a Continue watching card opens | Per account: play at once or open the title detail, like the catalogue's **Panel \| Detail** choice; Nuvio added it on mobile and TV. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -486,6 +487,115 @@ Still open on the television:
 
 - **Playback speed and subtitle styling** on the TV, reading the account's
   styles set on the web (see [Player extras](#player-extras)).
+
+### Samsung TV addon
+
+[Implementation specification and per-user access contract](samsung-addon-spec.md).
+
+Proposed for households using Stremio or Nuvio on Samsung Tizen. Install one
+private addon in the TV client's account and select Stremio Offline on a film
+or episode. The NAS resolves the sources enabled for that user and serves the
+media. Other addons installed directly in the TV client keep their own network
+path. A replacement Stremio Service would address a different use case:
+proxying playback selected from those other addons. Samsung Stremio users
+report connecting an external service. Nuvio TV Smart documents a bundled
+service for torrents. Neither is needed for an addon returning an HTTPS video
+URL. [Samsung Stremio field report](https://github.com/Stremio/stremio-bugs/issues/2860),
+[Nuvio TV Smart](https://github.com/NuvioMedia/NuvioTVSmart).
+
+**First deliverable: sources on an existing title.** Serve a private manifest
+with a movie/series `stream` resource restricted to the `tt` ID prefix and an
+empty `catalogs` list. The client sends the selected video's ID. Test a title
+opened from an IMDb-backed card and one from a TMDB-only card. Supporting the
+latter requires a confirmed ID mapping in a later milestone. Resolve an
+IMDb film or an exact series episode through the same account-visible local
+matches and source selection as [the catalogue routes](../server/src/routes/catalog.ts).
+Offer the local copy first. Return TV-reachable HTTPS URLs backed by
+[the media routes](../server/src/routes/playback.ts). Keep upstream headers,
+redirects, debrid credentials and HLS child requests on the NAS. Resolve only
+sources the NAS can deliver. Listing sources should never start an FFmpeg job.
+Start with direct play, then verify remux needs against actual TV formats.
+Resume and watched state belong to the TV client in this first release.
+
+Issue a revocable installation URL per profile after sign-in. Treat it as a
+credential that the client's account may sync. Give the player a separate,
+expiring read grant for one resource and its playlist children, usable without
+a browser session cookie. The current media resource owner includes a browser
+session ID. Introduce an installation-scoped owner for external reads and keep
+the normal session gate on the rest of the API. Recheck grants on reads,
+including artwork and subtitles. Cover revocation during playback and after library access changes.
+Redact both tokens from logs and keep private responses out of shared caches.
+Use the existing [AirPlay grants](../server/src/airplay-access.ts) as a reference
+for parent/child resource checks. Have an administrator issue a child's install
+for that child's TV profile. Allow granted libraries and gate upstream addons
+on the child's Catalogue browsing switch, including direct requests by IMDb
+ID. Anyone using a synced install acts as its issuing profile, regardless of
+the name shown by the TV. [Child accounts](users.md#child-accounts). Exclude
+this instance's own exported addon from upstream resolution to prevent loops.
+
+**Second deliverable: browse like the app.** The TV client's Home and
+Discover show the account's own rows, each kept separate: the account's Home
+layout in its order, one film row and one series row per library, and every
+catalogue of the addons the account may use as its own row (for example
+`Sosáč – Populární`) with that addon's genres, paging and search. Titles from
+an addon row open their detail and sources through the NAS, so the addon need
+not be installed on the TV. A series gets one card, with playable
+episode IDs in its metadata. Use shared IMDb IDs for confirmed matches and
+stable namespaced IDs with our own metadata for unmatched titles. Paths and
+upstream credentials stay private. Keep catalogue IDs stable across renames
+and rescans. Deliver the library and Home rows first, then the mirrored addon
+catalogues, then the rows and playback of Jellyfin and Emby libraries. [Catalogue contract](samsung-addon-spec.md#catalogues-the-apps-rows-on-the-tv).
+
+- **Manifest size.** The JavaScript SDK builder rejects serialized manifests
+  above 8,192 UTF-8 bytes for addon collection compatibility. That check measures
+  row definitions and filter options, independently of how many films are on
+  disk. Serve the private manifest and resource routes directly from Express.
+  Measure the actual payload, including accented labels, and test installation
+  and refresh above and below that threshold in each client before setting a TV
+  budget. Cache by installation and invalidate on grants or catalogue changes.
+  Nuvio also persists manifest data on the TV. Old row IDs must respect current
+  access immediately, even while their labels remain in the client's menu.
+  [SDK builder](https://github.com/Stremio/stremio-addon-sdk/blob/master/src/builder.js).
+- **Genres.** Publish a deduplicated list of real genres actually available to
+  the profile in the catalogue's optional `genre.options`. Nuvio builds its
+  picker from those strings and supplies its own default. Omit duplicate legacy
+  genre lists. `optionsLimit` controls how many values can be *selected*.
+  Keep the remote-control picker short through a per-installation selection if
+  needed. Leave every authorised title reachable by browsing and search, even
+  when its genre is omitted. Test options with spaces, accents and ampersands.
+  [Manifest contract](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/api/responses/manifest.md),
+  [Nuvio genre picker](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/ui/screens/search/discoverScreenMethods-01-clear-closing-picker.js).
+- **Home preview.** Nuvio defines Home row limits of 8, 10, 15 or 24 cards
+  for different devices and layouts. Increasing the response size cannot
+  guarantee a longer Home row. Put a known title beyond the preview and verify
+  it remains reachable through See All, Discover and search.
+  [Nuvio Home limits](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/ui/screens/home/homeConstants.js).
+- **Page size.** Advertise optional `skip` and `search`. Filter for visibility,
+  genre and search, deduplicate by title, order with a stable ID tie-breaker,
+  then take a bounded slice at the requested offset. Stremio Core sums returned
+  page lengths. Nuvio advances by the raw number returned. Both can ask again
+  after a short final page, so return an empty `metas` array past the end.
+  Check arbitrary offsets and exact page boundaries. A bounded page should
+  cost one indexed query without an entire library scan per scroll.
+  [Stremio catalogue paging](https://github.com/Stremio/stremio-core/blob/feff147bc1be9585ecde5a902065704b8d7414d7/src/models/catalog_with_filters.rs),
+  [Nuvio catalogue paging](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/data/repository/catalogRepository.js).
+
+**Samsung acceptance.** Record the TV model, Tizen and app versions for both
+clients. Install from a fresh account, reopen after a cold start, and repeat
+after changing the catalogue selection. Start playback from a previously
+cached source list and seek after a long pause. Resume after an expired
+media grant through fresh stream resolution, then verify that revoking the
+installation blocks both cached reads and new grants. Bound advertised stream
+cache lifetime by the validity of the returned URLs. Nuvio can reuse completed source searches for 15 minutes.
+[Source-search cache](https://github.com/NuvioMedia/NuvioTVSmart/blob/b4f31ba48603d206cebad73e7f7fc9c3cb7ecd8e/js/data/repository/streamSearchSessionCache.js).
+Exercise an empty library and a large
+mixed library across several pages, with duplicate titles and a restricted
+profile. Compare the returned IDs with the authorised library and record
+manifest bytes, first-row latency and D-pad responsiveness as rows and genres
+grow. Play a local file, the correct episode and a remote HLS stream. Seek near
+the end and switch subtitles. Check the request trace for media, segments,
+keys and subtitles to confirm the NAS handles upstream traffic. Verify HTTPS,
+CORS, HEAD and byte-range responses on the address the TV actually uses.
 
 ### Desktop
 
