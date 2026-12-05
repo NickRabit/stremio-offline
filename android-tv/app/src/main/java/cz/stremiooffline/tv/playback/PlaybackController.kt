@@ -1308,6 +1308,7 @@ class PlaybackController(
       it.copy(
         loading = false,
         started = true,
+        handover = false,
         url = descriptor.url,
         playlist = playlist,
         offset = offset,

@@ -647,6 +647,8 @@ fun PlayerScreen(
   // because an addon source chosen over a library file leaves that file's path on the session.
   val playingSource = offeredSources.firstOrNull { it.sourceId.isNotBlank() && it.sourceId == state.sourceId }
     ?: offeredSources.firstOrNull { Streams.isLocalStream(it) && it.localPath != null && it.localPath == currentTarget.path }
+    // A list read again names the playing row under a new id; it is still the row that plays.
+    ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
   val filters = sourceFilters.filters(settings.streamSort)
   val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem) {
@@ -1621,8 +1623,13 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
       catalogue = current.catalogue,
       remoteItem = incomingRemote,
       // Only the same item's versions: another library or item never lends its list.
+      // The chosen row stands in for its own version: a row read again under a new id carries
+      // the subtitle ids minted with it, which the start looks up by that id.
       remoteSources = Streams.remoteVersionsOf(incomingRemote, current.remoteSources + current.initialSources.orEmpty())
-        .ifEmpty { listOf(stream) },
+        .let { versions ->
+          val replaced = versions.map { if (sameSource(it, stream)) stream else it }
+          if (replaced.any { it === stream }) replaced else replaced + stream
+        },
       initialSources = current.initialSources,
       shuffle = current.shuffle,
     )

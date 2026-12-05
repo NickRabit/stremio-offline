@@ -1670,6 +1670,26 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a landed switch ends its handover, so a later refused one is rolled back`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+
+    controller.switchSource("srcB")
+    runCurrent()
+    assertEquals(true, controller.state.value.started)
+    assertEquals(false, controller.state.value.handover)
+
+    api.failStart = true
+    controller.switchSource("srcC")
+    runCurrent()
+    assertEquals(false, controller.state.value.handover)
+    assertTrue(controller.state.value.switchKept != 0)
+  }
+
+  @Test
   fun `a playback that reaches its end saves as the final report`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)

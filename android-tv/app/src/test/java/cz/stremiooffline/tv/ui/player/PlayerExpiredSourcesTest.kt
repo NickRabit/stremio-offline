@@ -471,4 +471,21 @@ class PlayerExpiredSourcesTest {
     assertEquals(listOf("psrcA"), api.deletedIds)
     assertEquals(listOf("srcB", "srcA"), api.startedSources)
   }
+
+  @Test
+  fun `the playing row read again under a new id is still the one that plays`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2"); relistBeta("srcB2") }
+    mount(api)
+    now += 21 * 60_000L
+
+    openSources()
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 2 }
+    compose.waitForIdle()
+    // The playing beta row still leads the panel; choosing it only closes the panel.
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB"), api.startedSources)
+  }
 }
