@@ -61,9 +61,10 @@ const val TAG_OVERLAY_BUBBLE = "overlay_bubble"
 const val TAG_OVERLAY_ROOT = "overlay_root"
 const val TAG_OVERLAY_SEEK_KEPT = "overlay_seek_kept"
 const val TAG_OVERLAY_TRACK_KEPT = "overlay_track_kept"
+const val TAG_OVERLAY_SOURCE_KEPT = "overlay_source_kept"
 const val TAG_PLAYER_SKIP = "player_skip"
 
-private enum class KeptNotice { Seek, Track }
+private enum class KeptNotice { Seek, Track, Source }
 
 /**
  * The player overlay without an ExoPlayer: it owns the OSD visibility state, the 5 s auto-hide,
@@ -96,6 +97,7 @@ fun PlayerOverlayShell(
   /** Bumped when the server refused a seek or a track change; the message shows for [SEEK_KEPT_MS]. */
   seekKept: Int = 0,
   trackKept: Int = 0,
+  sourceKept: Int = 0,
   /** A panel or the next-episode card is up: it owns the D-pad, Back and the auto-hide timer. */
   modal: Boolean = false,
   onTracks: () -> Unit = {},
@@ -217,6 +219,13 @@ fun PlayerOverlayShell(
       keptNotice = KeptNotice.Track
       delay(SEEK_KEPT_MS)
       if (keptNotice == KeptNotice.Track) keptNotice = null
+    }
+  }
+  LaunchedEffect(sourceKept) {
+    if (sourceKept > 0) {
+      keptNotice = KeptNotice.Source
+      delay(SEEK_KEPT_MS)
+      if (keptNotice == KeptNotice.Source) keptNotice = null
     }
   }
 
@@ -381,16 +390,27 @@ fun PlayerOverlayShell(
     }
     if ((stripShown || previewing) && !controls && !modal) SeekStrip(position = shownPosition, duration = duration)
 
-    if (keptNotice != null) {
-      val track = keptNotice == KeptNotice.Track
+    keptNotice?.let { notice ->
       Text(
-        stringResource(if (track) R.string.player_track_kept else R.string.player_seek_restored),
+        stringResource(
+          when (notice) {
+            KeptNotice.Track -> R.string.player_track_kept
+            KeptNotice.Source -> R.string.player_source_kept
+            KeptNotice.Seek -> R.string.player_seek_restored
+          },
+        ),
         color = Tokens.Text,
         fontSize = 16.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
           .align(Alignment.TopCenter)
-          .testTag(if (track) TAG_OVERLAY_TRACK_KEPT else TAG_OVERLAY_SEEK_KEPT)
+          .testTag(
+            when (notice) {
+              KeptNotice.Track -> TAG_OVERLAY_TRACK_KEPT
+              KeptNotice.Source -> TAG_OVERLAY_SOURCE_KEPT
+              KeptNotice.Seek -> TAG_OVERLAY_SEEK_KEPT
+            },
+          )
           .background(Tokens.Bg.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
           .padding(horizontal = 22.dp, vertical = 10.dp),
       )

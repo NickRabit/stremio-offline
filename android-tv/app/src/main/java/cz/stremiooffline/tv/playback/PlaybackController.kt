@@ -179,6 +179,14 @@ data class PlaybackState(
   val seekKept: Int = 0,
   /** Bumped when the server refused a track change; the screen shows the message for a few seconds. */
   val trackKept: Int = 0,
+  /** A switch onto another source is being started while the running session stays. */
+  val switching: Boolean = false,
+  /** The token ([PlaybackController.lastSwitch]) of a switch that could not start while the running
+   *  session stayed; [switchRefused] says why. 0 while none was refused. */
+  val switchKept: Int = 0,
+  val switchRefused: PlaybackError? = null,
+  /** A switch was accepted and the outgoing session is being closed: what plays next is the new one. */
+  val handover: Boolean = false,
   val lastPingAt: Long? = null,
   val error: PlaybackError? = null,
 ) {
@@ -296,6 +304,11 @@ class PlaybackController(
   private var sequence = 0
   /** Bumped by every start and stop, so a late answer from a superseded request is dropped. */
   private var generation = 0
+  /** Bumped by every switch and every start, so only the latest switch replaces the session. */
+  private var switchToken = 0
+
+  /** The token of the latest switch or start; a refusal names the one it belongs to. */
+  val lastSwitch: Int get() = switchToken
   /** The absolute position a restart began at, kept until a descriptor lands so a failed restart
    *  is recovered there rather than at the new session's zero. */
   private var restartAt: Double? = null
@@ -374,9 +387,12 @@ class PlaybackController(
     /** The viewer's own track choices; only a switch inside a session names them. */
     trackChoice: TrackPreferences? = null,
     shuffle: Boolean = false,
+    /** A switch: the running session stays until the new one has started. */
+    keepRunning: Boolean = false,
   ) {
     if (released) return
-    begin(startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle))
+    val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
+    if (keepRunning) beginKeeping(next) else begin(next)
   }
 
   /**
@@ -474,8 +490,63 @@ class PlaybackController(
     )
   }
 
-  private fun begin(next: StartPlan) {
+  /**
+   * A switch onto another source. The new session is started first and the running one is closed
+   * only once it exists: a refused start -- an id that outlived its listing, a source that is gone
+   * -- leaves the viewer watching what they were watching, with a session whose tracks still
+   * answer. Without a running session this is an ordinary start.
+   */
+  private fun canKeep(): Boolean = sessionId != null && !stopped && _state.value.started
+
+  /** Drops a switch that is still starting: its session, if one lands, is deleted unseen. */
+  fun cancelSwitch() {
+    switchToken++
+    if (_state.value.switching) _state.update { it.copy(switching = false) }
+  }
+
+  private fun beginKeeping(next: StartPlan) {
+    if (!canKeep()) {
+      begin(next)
+      return
+    }
+    val token = ++switchToken
+    val outgoing = generation
+    AppLog.info("Session switch", mapOf("source" to (next.sourceId ?: "mint")))
+    _state.update { it.copy(switching = true) }
+    scope.launch {
+      val resolved = next.sourceId ?: next.mint?.invoke()?.takeIf { it.isNotBlank() }
+      val choice = next.trackChoice
+      val answer = resolved?.let { id ->
+        runCatching {
+          api.startPlayback(
+            id,
+            startCapabilities,
+            next.explicitTime ?: 0.0,
+            next.subtitles.map { it.subtitleId }.take(MAX_SUBTITLE_IDS),
+            audioLanguage = choice?.audio,
+            subtitleLanguage = choice?.subtitle,
+            subtitleOff = choice?.subtitleOff == true,
+            quality = next.quality,
+          )
+        }
+      }
+      val descriptor = answer?.getOrNull()
+      if (token != switchToken || outgoing != generation || released) {
+        if (descriptor != null) deleteSession(descriptor.id)
+        return@launch
+      }
+      if (descriptor == null) {
+        val refused = answer?.exceptionOrNull()?.let(::startErrorOf) ?: PlaybackError.Network
+        _state.update { it.copy(switching = false, switchKept = token, switchRefused = refused) }
+        return@launch
+      }
+      begin(next.copy(sourceId = resolved, mint = null), prepared = descriptor)
+    }
+  }
+
+  private fun begin(next: StartPlan, prepared: PlaybackDescriptorDto? = null) {
     val mine = ++generation
+    switchToken++
     AppLog.info("Session start", mapOf("source" to (next.sourceId ?: "mint")))
     // A start that is still in flight is left to finish: the session it may have already created
     // on the server is deleted when its answer arrives, rather than leaked to the reaper.
@@ -521,7 +592,9 @@ class PlaybackController(
     audioTracks = emptyList()
     subtitleTracks = emptyList()
     subtitle = SubtitleChoice.Off
-    _state.value = PlaybackState(loading = true, startedAt = clock())
+    // An accepted switch stands where it was asked for, so a sleep before it lands resumes it there.
+    if (prepared != null) lastPosition = next.explicitTime ?: 0.0
+    _state.value = PlaybackState(loading = true, startedAt = clock(), switchKept = _state.value.switchKept, handover = prepared != null)
     scope.launch {
       // The outgoing stop reaches the server before the new start is asked for.
       if (outgoingReported != null) sendReport(ReportEvent.Stop, outgoingReported, outgoingPosition, outgoingPaused)
@@ -530,23 +603,30 @@ class PlaybackController(
       // The outgoing playback has ended here, so its position is written at once, not deferred.
       if (previous != null) runCatching { save(previous, final = true) }
       if (previousId != null) runCatching { api.deletePlayback(previousId) }
-      if (mine != generation) return@launch
+      if (mine != generation) {
+        if (prepared != null) deleteSession(prepared.id)
+        return@launch
+      }
       // The outgoing session is closed before the new source is minted: a failure to close it must
       // not leave a source behind that nobody ever starts.
       val resolved = next.sourceId ?: next.mint?.invoke()?.takeIf { it.isNotBlank() }
       if (resolved == null) {
+        if (prepared != null) deleteSession(prepared.id)
         if (mine == generation) _state.update { it.copy(loading = false, error = PlaybackError.Network) }
         return@launch
       }
       sourceId = resolved
       val resumeTime = next.explicitTime ?: if (next.resume) storedResumeTime(next) else 0.0
-      if (mine != generation) return@launch
+      if (mine != generation) {
+        if (prepared != null) deleteSession(prepared.id)
+        return@launch
+      }
       if (resumeTime > 0) lastPosition = resumeTime
       val offered = next.subtitles.map { it.subtitleId }.take(MAX_SUBTITLE_IDS)
       // The viewer's own choice of track is named on the wire, so a switch lands on the languages
       // that were in effect rather than on the account's. A start without one names nothing.
       val choice = next.trackChoice
-      val descriptor = runCatching {
+      val descriptor = prepared ?: runCatching {
         api.startPlayback(
           resolved,
           startCapabilities,
@@ -835,9 +915,11 @@ class PlaybackController(
     if (released) return
     val current = plan ?: return
     val at = restartPosition
-    restartAt = at
+    // A switch that keeps the running session leaves its restart place alone: a refusal goes on
+    // playing from where the viewer is, not from where they chose.
+    if (!canKeep()) restartAt = at
     AppLog.info("Source switch", mapOf("source" to sourceId))
-    begin(
+    beginKeeping(
       current.copy(
         sourceId = sourceId,
         explicitTime = at,
@@ -1226,6 +1308,7 @@ class PlaybackController(
       it.copy(
         loading = false,
         started = true,
+        handover = false,
         url = descriptor.url,
         playlist = playlist,
         offset = offset,

@@ -388,6 +388,7 @@ export const ru: Catalog = {
   "player.hideHint": "Уволить",
   "player.seekRestored": "Не удалось перемотать. Сохранена предыдущая позиция.",
   "player.trackKept": "Не удалось переключить дорожку. Сохранена текущая.",
+  "player.sourceKept": "Не удалось запустить источник. Продолжается исходный.",
   "player.playbackFailed": "Не удалось воспроизвести: {details} ({type})",
   "player.sourceStoppedEarly": "Источник перестал передавать фильм до его конца.",
   "player.noHls": "Этот браузер не может воспроизводить HLS.",

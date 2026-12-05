@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.input.key.Key
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -83,6 +84,7 @@ class PlayerExpiredSourcesTest {
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time
+      startedSubtitleIds += subtitleIds
       if (sourceId in expired) throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = status)
       return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
     }
@@ -127,6 +129,13 @@ class PlayerExpiredSourcesTest {
     press(Key.DirectionRight)
     press(Key.DirectionRight)
     press(Key.DirectionRight)
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagSourcesPanel).assertExists()
+  }
+
+  /** After a choice the remote is back on the Sources button. */
+  private fun reopenSources() {
     compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSourcesPanel).assertExists()
@@ -202,7 +211,7 @@ class PlayerExpiredSourcesTest {
   }
 
   @Test
-  fun `an expired switch is retried on its own only once, and Try again looks the row up again`() {
+  fun `an expired switch is looked up again only once, then the playing source stays and a new choice looks it up again`() {
     val api = ExpiringApi(expired = mutableSetOf("srcA", "srcA2")).apply { relist("srcA2") }
     mount(api)
 
@@ -211,15 +220,86 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 3 }
     compose.waitForIdle()
     assertEquals(listOf("srcB", "srcA", "srcA2"), api.startedSources)
-    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    // The running session was never closed for a start that did not happen.
+    assertTrue(api.deletedIds.isEmpty())
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
 
     api.relist("srcA3")
-    compose.onNodeWithText("Try again").assertIsFocused()
-    press(Key.DirectionCenter)
-    compose.waitUntil(5_000) { api.startedSources.size == 4 }
+    reopenSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { api.startedSources.size == 5 }
     compose.waitForIdle()
 
-    assertEquals(listOf("srcB", "srcA", "srcA2", "srcA3"), api.startedSources)
+    assertEquals(listOf("srcB", "srcA", "srcA2", "srcA2", "srcA3"), api.startedSources)
+    assertEquals(listOf("psrcB"), api.deletedIds)
+  }
+
+  @Test
+  fun `a switch the fresh list cannot find keeps the playing source running and says so`() {
+    // Alpha is not listed again: its addon timed out or no longer offers the row.
+    val api = ExpiringApi(expired = mutableSetOf("srcA"))
+    mount(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcA"), api.startedSources)
+    assertTrue(api.deletedIds.isEmpty())
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
+    // The session is still there, so the Sources button still acts on it.
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertExists()
+  }
+
+  @Test
+  fun `a renewal that found nothing is asked again at the next open`() {
+    val api = RelistingApi()
+    mount(api)
+    now += 21 * 60_000L
+    openSources()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
+
+    now += 60_000L
+    api.relist("srcA2")
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.streamSourcesRequests.size == 2 }
+  }
+
+  @Test
+  fun `a later choice wins over one still reading the account`() {
+    val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
+    val api = RelistingApi()
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "srcB", subtitleType = "movie", subtitleTarget = "tt1", catalogue = true),
+        onExit = {},
+        sources = listOf(alpha, beta, gamma),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    openSources()
+    chooseAlpha()
+    reopenSources()
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(2)).assertIsFocused()
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { api.startedSources.size >= 2 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcG"), api.startedSources)
   }
 
   @Test
@@ -267,5 +347,237 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 3 }
 
     assertEquals(listOf("srcB", "srcB", "srcB3"), api.startedSources)
+  }
+
+  private val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
+
+  /** Alpha's start is held until [alphaAnswer] lets it fail the way an expired id does. */
+  private class HeldAlphaApi : RelistingApi() {
+    val alphaAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    override suspend fun startPlayback(
+      sourceId: String,
+      capabilities: ClientCapabilitiesDto,
+      time: Double,
+      subtitleIds: List<String>,
+      audioLanguage: String?,
+      subtitleLanguage: String?,
+      subtitleOff: Boolean,
+      quality: Int?,
+    ): PlaybackDescriptorDto {
+      startedSources += sourceId
+      if (sourceId == "srcA") {
+        alphaAnswer.await()
+        throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = 410)
+      }
+      return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
+    }
+  }
+
+  private fun mountThree(api: FakeTvApi) {
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "srcB", subtitleType = "movie", subtitleTarget = "tt1", catalogue = true),
+        onExit = {},
+        sources = listOf(alpha, beta, gamma),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+  }
+
+  @Test
+  fun `the refusal of an older choice does not cancel a newer one`() {
+    val api = HeldAlphaApi()
+    mountThree(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { "srcA" in api.startedSources }
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+    reopenSources()
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(2)).assertIsFocused()
+    press(Key.DirectionCenter)
+    // Alpha is refused while gamma still reads the account.
+    api.alphaAnswer.complete(Unit)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { "srcG" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcA", "srcG"), api.startedSources)
+    assertEquals(listOf("psrcB"), api.deletedIds)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a switch still reading the account when the TV sleeps starts nothing, and the wake resumes what played`() {
+    val api = RelistingApi()
+    mount(api)
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    openSources()
+    chooseAlpha()
+    PlayerLeave.requested = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(listOf("srcB"), api.startedSources)
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+    assertEquals(listOf("srcB", "srcB"), api.startedSources)
+  }
+
+  /** Alpha's start is held and then succeeds. */
+  private class HeldAlphaSuccessApi : RelistingApi() {
+    val alphaAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    override suspend fun startPlayback(
+      sourceId: String,
+      capabilities: ClientCapabilitiesDto,
+      time: Double,
+      subtitleIds: List<String>,
+      audioLanguage: String?,
+      subtitleLanguage: String?,
+      subtitleOff: Boolean,
+      quality: Int?,
+    ): PlaybackDescriptorDto {
+      startedSources += sourceId
+      if (sourceId == "srcA") alphaAnswer.await()
+      return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
+    }
+  }
+
+  @Test
+  fun `choosing the playing row again gives up a switch still on its way`() {
+    val api = HeldAlphaSuccessApi()
+    mount(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { "srcA" in api.startedSources }
+    reopenSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    press(Key.DirectionCenter)
+    api.alphaAnswer.complete(Unit)
+    compose.waitUntil(5_000) { "psrcA" in api.deletedIds }
+    compose.waitForIdle()
+
+    assertEquals(listOf("psrcA"), api.deletedIds)
+    assertEquals(listOf("srcB", "srcA"), api.startedSources)
+  }
+
+  @Test
+  fun `the playing row read again under a new id is still the one that plays`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2"); relistBeta("srcB2") }
+    mount(api)
+    now += 21 * 60_000L
+
+    openSources()
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 2 }
+    compose.waitForIdle()
+    // The playing beta row still leads the panel; choosing it only closes the panel.
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB"), api.startedSources)
+  }
+
+  @Test
+  fun `waking late on a media-server version resumes it with the subtitle ids of its new listing`() {
+    val context = cz.stremiooffline.tv.data.RemoteItemContext("rlibA", "iA", "ms1", "remote:rlibA:iA")
+    val old = StreamDto(sourceId = "old1", kind = "remote", playable = true, name = "Version ms1", remoteItem = context,
+      subtitles = listOf(cz.stremiooffline.tv.data.AddonSubtitleDto(subtitleId = "subOld", lang = "cs")))
+    val api = ExpiringApi(expired = mutableSetOf()).apply {
+      remoteSourcesValue = listOf(old.copy(sourceId = "new1", subtitles = listOf(cz.stremiooffline.tv.data.AddonSubtitleDto(subtitleId = "subNew", lang = "cs"))))
+    }
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "remote:rlibA:iA", title = "Heat", resume = false, sourceId = "old1", remoteItem = context, remoteSources = listOf(old)),
+        onExit = {},
+        sources = listOf(old),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+    // The TV slept past the listing's lifetime: the id and its subtitle ids are gone.
+    api.expired += "old1"
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { "new1" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals("new1", api.startedSources.last())
+    assertEquals(listOf("subNew"), api.startedSubtitleIds.last())
+  }
+
+  @Test
+  fun `a refused switch to a local copy after a fresh list leaves the addon marked as playing`() {
+    val local = StreamDto(sourceId = "", kind = "library", playable = true, localPath = "Filmy/Heat.mkv", libraryName = "Filmy",
+      behaviorHints = cz.stremiooffline.tv.data.BehaviorHintsDto(filename = "Heat.mkv"))
+    val api = ExpiringApi(expired = mutableSetOf("src:Filmy/Heat.mkv")).apply { relist("srcA2"); relistBeta("srcB2") }
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "srcB", subtitleType = "movie", subtitleTarget = "tt1", catalogue = true),
+        onExit = {},
+        sources = listOf(beta, alpha, local),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    now += 21 * 60_000L
+    openSources()
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 2 }
+    compose.waitForIdle()
+    // Beta plays and leads the panel under its new id; the local copy is the last row.
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(2)).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { "src:Filmy/Heat.mkv" in api.startedSources }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
+
+    // The addon still leads as the playing row; the refused file is a row to try again.
+    reopenSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    compose.onNodeWithTag(sourceRowTag(0)).assertTextContains("Beta")
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.startedSources.size == 3 }
+    assertEquals(listOf("srcB", "src:Filmy/Heat.mkv", "src:Filmy/Heat.mkv"), api.startedSources)
+  }
+
+  @Test
+  fun `a playing row still being looked up when the TV sleeps again starts nothing until the wake`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2"); relistBeta("srcB2") }
+    mount(api)
+    api.expired += "srcB"
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+    compose.waitForIdle()
+    // Home while the playing row is still looked up again.
+    PlayerLeave.requested = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcB"), api.startedSources)
   }
 }

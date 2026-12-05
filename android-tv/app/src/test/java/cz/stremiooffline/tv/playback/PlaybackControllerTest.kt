@@ -172,9 +172,13 @@ class PlaybackControllerTest {
     var pingFailure: Throwable? = null
     var statusFailure: Throwable? = null
 
+    /** Holds every delete until it completes, the way a slow server would. */
+    var deleteGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun deletePlayback(id: String) {
       calls += "delete"
       deleted += id
+      deleteGate?.await()
     }
 
     override suspend fun reportRemotePlayback(libraryId: String, itemId: String, report: RemotePlaybackReport) {
@@ -1601,7 +1605,7 @@ class PlaybackControllerTest {
   }
 
   @Test
-  fun `a source switch saves, deletes and starts at the absolute position`() = runTest {
+  fun `a source switch starts the new session first, then saves and deletes the outgoing one`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
     controller.start("srcA", "movie:tt1", "It", null, resume = false)
@@ -1613,12 +1617,76 @@ class PlaybackControllerTest {
     controller.switchSource("srcB")
     runCurrent()
 
-    assertEquals(listOf("save", "delete", "start"), api.calls)
+    assertEquals(listOf("start", "save", "delete"), api.calls)
     assertEquals("srcB", api.started.last().first)
     assertEquals(300.0, api.started.last().third, 0.001)
     // The same progress key and title carry over to the new source.
     assertEquals("movie:tt1", api.saved.last().first)    // The outgoing playback ended with the switch: the server writes it at once.
     assertEquals(listOf(true), api.savedFinals)
+  }
+
+  @Test
+  fun `a refused switch names its own token, which a newer switch no longer has`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+
+    api.failStart = true
+    controller.switchSource("srcB")
+    val refused = controller.lastSwitch
+    runCurrent()
+    assertEquals(refused, controller.state.value.switchKept)
+
+    controller.switchSource("srcC")
+    assertTrue(controller.lastSwitch != refused)
+  }
+
+  @Test
+  fun `an accepted switch interrupted by sleep resumes the new source where it was chosen`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.deleteGate = gate
+
+    controller.switchSource("srcB")
+    runCurrent()
+    // The new session exists; the old one is still being closed when the TV sleeps.
+    assertTrue(controller.state.value.handover)
+    controller.stop()
+    gate.complete(Unit)
+    runCurrent()
+    api.deleteGate = null
+
+    controller.retry()
+    runCurrent()
+
+    assertEquals("srcB", api.started.last().first)
+    assertEquals(300.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a landed switch ends its handover, so a later refused one is rolled back`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("srcA", "movie:tt1", "It", null, resume = false)
+    runCurrent()
+    playing(controller, 300.0)
+
+    controller.switchSource("srcB")
+    runCurrent()
+    assertEquals(true, controller.state.value.started)
+    assertEquals(false, controller.state.value.handover)
+
+    api.failStart = true
+    controller.switchSource("srcC")
+    runCurrent()
+    assertEquals(false, controller.state.value.handover)
+    assertTrue(controller.state.value.switchKept != 0)
   }
 
   @Test
@@ -1842,25 +1910,36 @@ class PlaybackControllerTest {
   }
 
   @Test
-  fun `a failed switch can go back to the source that was playing`() = runTest {
+  fun `a failed switch keeps the session that was playing`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
     controller.start("srcA", "movie:tt1", "It", null, resume = false)
     runCurrent()
     playing(controller, 300.0)
+    api.calls.clear()
 
     api.failStart = true
     controller.switchSource("srcB")
     runCurrent()
-    assertEquals(PlaybackError.Network, controller.state.value.error)
+    val kept = controller.state.value
+    assertEquals(null, kept.error)
+    assertTrue(kept.switchKept != 0)
+    assertEquals(PlaybackError.Network, kept.switchRefused)
+    assertEquals(false, kept.switching)
+    assertEquals(true, kept.started)
+    assertEquals("srcA", kept.sourceId)
     assertEquals("srcB", api.started.last().first)
+    // Nothing of the running session was closed for a start that did not happen.
+    assertEquals(listOf("start"), api.calls)
 
+    // The kept session plays on; the next switch starts from where the viewer is now.
+    playing(controller, 360.0)
     api.failStart = false
-    controller.switchSource("srcA")
+    controller.switchSource("srcB")
     runCurrent()
 
-    assertEquals("srcA", api.started.last().first)
-    assertEquals(300.0, api.started.last().third, 0.001)
+    assertEquals("srcB", api.started.last().first)
+    assertEquals(360.0, api.started.last().third, 0.001)
     assertEquals(null, controller.state.value.error)
   }
 
@@ -1998,7 +2077,7 @@ class PlaybackControllerTest {
   }
 
   // The outgoing session was HLS with an offset, so the absolute position is not the player's own
-  // place in the stream. Recovering a failed switch must not re-derive it once the offset is gone.
+  // place in the stream. A refused switch leaves that session and its offset in place.
   @Test
   fun `a failed switch recovers at the absolute position`() = runTest {
     val api = FakeApi()
@@ -2015,13 +2094,14 @@ class PlaybackControllerTest {
     api.failStart = true
     controller.switchSource("srcB")
     runCurrent()
-    assertEquals(PlaybackError.Network, controller.state.value.error)
+    assertEquals(null, controller.state.value.error)
+    assertEquals(300.0, controller.position, 0.001)
 
     api.failStart = false
-    controller.switchSource("srcA")
+    controller.switchSource("srcB")
     runCurrent()
 
-    assertEquals("srcA", api.started.last().first)
+    assertEquals("srcB", api.started.last().first)
     assertEquals(300.0, api.started.last().third, 0.001)
     assertEquals(null, controller.state.value.error)
   }

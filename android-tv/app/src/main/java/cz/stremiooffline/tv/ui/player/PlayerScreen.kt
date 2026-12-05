@@ -250,6 +250,13 @@ fun PlayerScreen(
   // The row a switch asked for, so a refusal for an expired id can find it again in a fresh list.
   var switchStream by remember { mutableStateOf<StreamDto?>(null) }
   var expiredRetried by remember { mutableStateOf(false) }
+  // Bumped by every switch, so a choice still reading the account does not start after a later one.
+  var switchAttempt by remember { mutableIntStateOf(0) }
+  // Bumped when a switch could not start and the running source stayed; the OSD says so.
+  var sourceKept by remember { mutableIntStateOf(0) }
+  var resumeAfterSwitch by remember { mutableStateOf(false) }
+  // The controller's token of the switch this screen is waiting on; -1 while it is still preparing.
+  var pendingSwitch by remember { mutableIntStateOf(-1) }
   // The row the session last played. A start that fails names no source, and a renewed list no
   // longer carries the old id, so the row itself is what a fresh list is searched for.
   var playedStream by remember { mutableStateOf<StreamDto?>(null) }
@@ -380,6 +387,13 @@ fun PlayerScreen(
    *  card or the OSD button that started the next one goes away, so the remote is handed back. */
   fun forgetEpisode() {
     dropRenewal()
+    // A source chosen for the episode that ended never starts over the next one.
+    switchAttempt++
+    pendingSwitch = -1
+    controller.cancelSwitch()
+    switchTarget = null
+    previousTarget = null
+    switchStream = null
     nextCard = false
     ended = false
     delaySeconds = 0.0
@@ -606,14 +620,19 @@ fun PlayerScreen(
     val epoch = renewalEpoch
     val from = currentTarget
     val startedAt = clock()
-    renewedAt = startedAt
     return scope.launch {
+      var renewed = false
       LibraryPlaySources(api, catalogue).load(from, renew = true) { found ->
         if (epoch != renewalEpoch) return@load
         found.streams.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
         renewedSources = found
+        renewed = renewed || found.streams.isNotEmpty()
       }
-      if (epoch == renewalEpoch) renewedSources = renewedSources?.copy(loading = false)
+      if (epoch != renewalEpoch) return@launch
+      renewedSources = renewedSources?.copy(loading = false)
+      // Only a read that brought rows back holds the next opens off; a timed-out or empty one is
+      // asked again, or a row it never renewed would be offered under its expired id for 20 minutes.
+      if (renewed) renewedAt = startedAt
     }.also { renewal = it }
   }
 
@@ -627,7 +646,9 @@ fun PlayerScreen(
   // A blank source id names no source, so it marks no row; a source id match wins over a path one,
   // because an addon source chosen over a library file leaves that file's path on the session.
   val playingSource = offeredSources.firstOrNull { it.sourceId.isNotBlank() && it.sourceId == state.sourceId }
-    ?: offeredSources.firstOrNull { Streams.isLocalStream(it) && it.localPath != null && it.localPath == currentTarget.path }
+    ?: offeredSources.firstOrNull { Streams.isLocalStream(it) && it.localPath != null && it.localPath == switchOrigin(currentTarget, previousTarget).path }
+    // A list read again names the playing row under a new id; it is still the row that plays.
+    ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
   val filters = sourceFilters.filters(settings.streamSort)
   val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem) {
@@ -649,11 +670,17 @@ fun PlayerScreen(
   )
   val quality = qualityChoice(state.quality, state.escalatedByViewer)
 
-  /** Starts [target], leaving the outgoing session saved and deleted behind it. A different remote
-   *  version of an item no title names is a different file and begins at 0; a same-version restart,
-   *  and a switch between two versions of one nameable title, keeps [at]. */
+  /** Starts [target]; the running session is saved and deleted only once the new one exists. A
+   *  different remote version of an item no title names is a different file and begins at 0; a
+   *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
-    val startAt = sourceSwitchPosition(currentTarget.remoteItem, target.remoteItem, target.key, at)
+    val attempt = ++switchAttempt
+    pendingSwitch = -1
+    // Whatever is still starting gives way to this choice, its refusal included.
+    controller.cancelSwitch()
+    // The position is decided against what is playing: a retried or renewed switch already made
+    // its own target current, and against itself another version would keep the old place.
+    val startAt = sourceSwitchPosition(switchOrigin(currentTarget, previousTarget).remoteItem, target.remoteItem, target.key, at)
     // The tracks the viewer has right now travel onto the new source, never the account defaults a
     // fresh session would have taken: a switch keeps what is on screen, position and language alike,
     // and the server is told the same choices.
@@ -663,6 +690,8 @@ fun PlayerScreen(
     scope.launch {
       // The addon subtitle ids are minted per sign-in session, so the new one gets fresh ones.
       readAccount(target)
+      // A later choice made while this one read the account wins; this one never starts.
+      if (attempt != switchAttempt) return@launch
       controller.start(
         sourceId = target.sourceId,
         key = target.key,
@@ -679,18 +708,53 @@ fun PlayerScreen(
         remoteItem = target.remoteItem,
         stableKey = target.stableKey,
         shuffle = target.shuffle != null && target.remoteItem == null,
+        keepRunning = true,
       )
+      pendingSwitch = controller.lastSwitch
     }
+  }
+
+  /** Gives up a switch that has not landed. With [restore] the screen goes back to the target that
+   *  is playing, unless the controller already accepted the new one and is closing the old. */
+  fun dropPendingSwitch(restore: Boolean) {
+    val back = previousTarget
+    val pending = switchTarget != null
+    switchAttempt++
+    pendingSwitch = -1
+    controller.cancelSwitch()
+    switchTarget = null
+    previousTarget = null
+    switchStream = null
+    expiredRetried = false
+    if (restore && pending && back != null && !controller.state.value.handover) {
+      title = back.title
+      currentTarget = back
+      playedStream?.let(onSourceChosen)
+    }
+  }
+
+  /** A switch that could not start while the session it was to replace kept running: the player
+   *  stays on what is playing and says so, and the next choice is looked up afresh. */
+  fun abandonSwitch() {
+    val back = previousTarget
+    dropPendingSwitch(restore = true)
+    if (back != null) scope.launch { readAccount(back) }
+    sourceKept++
   }
 
   /** Choosing a row: the one already playing only closes the panel, any other starts a new session. */
   fun chooseSource(stream: StreamDto) {
     sourcesOpen = false
     restoreFocus = sourcesFocus
-    if (playingSource === stream) return
+    // The row that plays: a switch still on its way to another one is given up.
+    if (playingSource === stream) {
+      if (switchTarget != null) dropPendingSwitch(restore = true)
+      return
+    }
     onSourceChosen(stream)
     val target = switchedTarget(currentTarget, stream)
-    previousTarget = currentTarget
+    // A choice made while another is still starting goes back to what is playing, not to it.
+    if (switchTarget == null) previousTarget = currentTarget
     switchTarget = target
     switchStream = stream
     expiredRetried = false
@@ -709,10 +773,16 @@ fun PlayerScreen(
   fun renewSwitch() {
     val chosen = switchStream ?: return
     val back = previousTarget ?: return
+    val attempt = switchAttempt
     scope.launch {
       renewSources().join()
-      val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: return@launch
-      if (switchStream !== chosen) return@launch
+      if (switchStream !== chosen || attempt != switchAttempt) return@launch
+      val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: run {
+        // Nothing to start: the running session stays and the viewer is told; without one the
+        // error stays for Try again or Back to source.
+        if (controller.state.value.started) abandonSwitch()
+        return@launch
+      }
       val target = switchedTarget(back, fresh)
       switchStream = fresh
       switchTarget = target
@@ -729,6 +799,7 @@ fun PlayerScreen(
     val played = playedStream
     val stableKey = from.stableKey?.takeIf { it.isNotBlank() }
     scope.launch {
+      var freshRow: StreamDto? = null
       // A library file is minted from its path; every other row is found in a fresh list.
       val sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
         if (played == null && stableKey == null) return@launch
@@ -737,10 +808,22 @@ fun PlayerScreen(
           played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey)
         }
         if (fresh != null) playedStream = fresh
+        freshRow = fresh
         fresh?.sourceId
       }
-      if (sourceId.isNullOrBlank() || currentTarget !== from || switchTarget != null) return@launch
-      readAccount()
+      if (sourceId.isNullOrBlank() || currentTarget !== from || switchTarget != null || parked) return@launch
+      // A media-server version read again carries the subtitle ids minted with it; the old ones
+      // expired with the old id and would refuse the whole start.
+      val row = freshRow
+      if (from.remoteItem != null && row != null) {
+        val renewed = from.copy(sourceId = sourceId, remoteSources = withVersion(from.remoteSources, row))
+        currentTarget = renewed
+        readAccount(renewed)
+      } else {
+        readAccount()
+      }
+      // The TV went back to sleep while the row was looked up: the wake starts it, not this.
+      if (parked) return@launch
       controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage, sourceId = sourceId)
     }
   }
@@ -749,6 +832,32 @@ fun PlayerScreen(
     if (state.error == PlaybackError.Expired && !expiredRetried) {
       expiredRetried = true
       if (switchTarget != null) renewSwitch() else renewPlaying()
+    }
+  }
+
+  // A switch the server refused while the running session stayed: an expired id is looked up in a
+  // fresh list once, anything else leaves the viewer on what is playing.
+  LaunchedEffect(state.switchKept) {
+    // Only the refusal of the switch this screen still waits on counts; an older one that was
+    // already superseded by a newer choice is not this one's to undo.
+    if (state.switchKept == 0 || state.switchKept != pendingSwitch) return@LaunchedEffect
+    if (state.switchRefused == PlaybackError.Expired && !expiredRetried && switchStream != null) {
+      expiredRetried = true
+      renewSwitch()
+    } else {
+      abandonSwitch()
+    }
+  }
+
+  // The running picture holds still while its replacement starts, so the new one begins where the
+  // viewer chose and the old one does not run on past that place.
+  LaunchedEffect(state.switching) {
+    if (state.switching) {
+      resumeAfterSwitch = exoPlayer.playWhenReady
+      if (resumeAfterSwitch) exoPlayer.pause()
+    } else if (resumeAfterSwitch) {
+      resumeAfterSwitch = false
+      if (state.started && state.error == null) exoPlayer.play()
     }
   }
 
@@ -989,6 +1098,9 @@ fun PlayerScreen(
     if (parked) return
     parked = true
     AppLog.info("Playback parked")
+    // A switch still on its way is given up with the session: nothing starts while the TV sleeps,
+    // and the wake resumes what was playing -- or the new source, once it had been accepted.
+    dropPendingSwitch(restore = true)
     resumed = false
     exoPlayer.pause()
     loadedUrl = null
@@ -1127,6 +1239,7 @@ fun PlayerScreen(
     reclaimFocus = reclaimFocus,
     seekKept = state.seekKept,
     trackKept = state.trackKept,
+    sourceKept = sourceKept,
     modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
@@ -1346,7 +1459,7 @@ fun PlayerScreen(
       modifier = Modifier.fillMaxSize(),
     )
 
-    if (state.error == null && (!state.started || advancing)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
+    if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
 }
 
@@ -1481,6 +1594,15 @@ internal fun playerSourceLists(
  * them carries it; an item no title names keeps its own store, so another version of it is another
  * file and starts at 0.
  */
+/** The target a switch is measured against: the one playing, which a pending switch keeps aside. */
+internal fun switchOrigin(current: PlayTarget, previous: PlayTarget?): PlayTarget = previous ?: current
+
+/** [versions] with [row] standing in for its own version, or added when none matches it. */
+internal fun withVersion(versions: List<StreamDto>, row: StreamDto): List<StreamDto> {
+  val replaced = versions.map { if (sameSource(it, row)) row else it }
+  return if (replaced.any { it === row }) replaced else replaced + row
+}
+
 internal fun sourceSwitchPosition(from: RemoteItemContext?, to: RemoteItemContext?, toKey: String, position: Double): Double =
   if (VersionProgress.titleOwned(toKey, to)) position
   else if (to != null && (from == null || from.libraryId != to.libraryId || from.itemId != to.itemId || from.mediaSourceId != to.mediaSourceId)) 0.0
@@ -1520,8 +1642,10 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
       catalogue = current.catalogue,
       remoteItem = incomingRemote,
       // Only the same item's versions: another library or item never lends its list.
+      // The chosen row stands in for its own version: a row read again under a new id carries
+      // the subtitle ids minted with it, which the start looks up by that id.
       remoteSources = Streams.remoteVersionsOf(incomingRemote, current.remoteSources + current.initialSources.orEmpty())
-        .ifEmpty { listOf(stream) },
+        .let { versions -> withVersion(versions, stream) },
       initialSources = current.initialSources,
       shuffle = current.shuffle,
     )

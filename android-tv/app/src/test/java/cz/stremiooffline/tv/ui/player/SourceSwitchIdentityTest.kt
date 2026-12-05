@@ -77,4 +77,29 @@ class SourceSwitchIdentityTest {
     assertEquals(listOf("a", "b", "c"), sourcesWithPlayingFirst(rows, null).map { it.sourceId })
     assertEquals(listOf("a", "b", "c"), sourcesWithPlayingFirst(rows, StreamDto(sourceId = "z")).map { it.sourceId })
   }
+
+  @Test
+  fun `a retried switch is measured against what is playing, not against itself`() {
+    val playing = PlayTarget(key = "remote:library-a:movie-a", title = "A", resume = false, remoteItem = origin)
+    val other = origin.copy(itemId = "movie-b", mediaSourceId = "v2", progressKey = "remote:b")
+    val pending = PlayTarget(key = "remote:b", title = "B", resume = false, remoteItem = other)
+    // The first attempt and its retry under a renewed id both start the other item at the top.
+    assertEquals(0.0, sourceSwitchPosition(switchOrigin(playing, null).remoteItem, other, pending.key, 2_700.0), 0.0)
+    assertEquals(0.0, sourceSwitchPosition(switchOrigin(pending, playing).remoteItem, other, pending.key, 2_700.0), 0.0)
+  }
+
+  @Test
+  fun `a version read again under a new id brings its own subtitle ids to the start`() {
+    val v2 = origin.copy(mediaSourceId = "v2")
+    val oldV1 = StreamDto(sourceId = "old1", kind = "remote", playable = true, name = "1080p", remoteItem = origin)
+    val oldV2 = StreamDto(sourceId = "old2", kind = "remote", playable = true, name = "4K", remoteItem = v2,
+      subtitles = listOf(cz.stremiooffline.tv.data.AddonSubtitleDto(subtitleId = "subOld", lang = "cs")))
+    val playing = PlayTarget(key = "remote:library-a:movie-a", title = "A", resume = false, sourceId = "old1", remoteItem = origin, remoteSources = listOf(oldV1, oldV2))
+    val freshV2 = oldV2.copy(sourceId = "new2", subtitles = listOf(cz.stremiooffline.tv.data.AddonSubtitleDto(subtitleId = "subNew", lang = "cs")))
+
+    val target = switchedTarget(playing, freshV2)
+
+    assertEquals("new2", target.sourceId)
+    assertEquals(listOf("subNew"), remoteSelectedSubtitles(target, emptyList()).map { it.subtitleId })
+  }
 }

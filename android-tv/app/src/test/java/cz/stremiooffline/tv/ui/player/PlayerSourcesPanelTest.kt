@@ -331,7 +331,7 @@ class PlayerSourcesPanelTest {
   }
 
   @Test
-  fun `a failed switch from a local play goes back to the file that was playing`() {
+  fun `a failed switch from a local play keeps the file that was playing`() {
     val api = FailOneSourceApi("srcA")
     mountLocal(api, listOf(local, alpha, beta))
     compose.waitUntil(5_000) { api.startedSources.size == 1 }
@@ -342,18 +342,23 @@ class PlayerSourcesPanelTest {
     compose.onNodeWithTag(sourceRowTag(1)).assertIsFocused()
     press(Key.DirectionCenter)
     compose.waitUntil(5_000) { api.startedSources.size == 2 }
-    compose.onNodeWithText("Back to the previous source").assertExists()
+    compose.waitForIdle()
 
-    press(Key.DirectionRight)
-    compose.onNodeWithText("Back to the previous source").assertIsFocused()
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
+    compose.onNodeWithText("Back to the previous source").assertDoesNotExist()
+    assertEquals(listOf("src:Filmy/Heat.mkv", "srcA"), api.startedSources)
+    assertTrue(api.deletedIds.isEmpty())
+    // The file is still what plays, so choosing it again only closes the panel.
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
     press(Key.DirectionCenter)
-    compose.waitUntil(5_000) { api.startedSources.size == 3 }
-
-    assertEquals(listOf("src:Filmy/Heat.mkv", "srcA", "src:Filmy/Heat.mkv"), api.startedSources)
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitForIdle()
+    assertEquals(2, api.startedSources.size)
   }
 
   @Test
-  fun `a failed local switch from an addon play goes back to the addon source`() {
+  fun `a failed local switch from an addon play keeps the addon source`() {
     val api = FailOneSourceApi("src:Filmy/Heat.mkv")
     mount(api, listOf(local, alpha, beta), sourceId = "srcB")
     compose.waitUntil(5_000) { api.startedSources.size == 1 }
@@ -365,13 +370,12 @@ class PlayerSourcesPanelTest {
     compose.onNodeWithTag(sourceRowTag(1)).assertIsFocused()
     press(Key.DirectionCenter)
     compose.waitUntil(5_000) { api.startedSources.size == 2 }
-    compose.onNodeWithText("Back to the previous source").assertExists()
+    compose.waitForIdle()
 
-    press(Key.DirectionRight)
-    press(Key.DirectionCenter)
-    compose.waitUntil(5_000) { api.startedSources.size == 3 }
-
-    assertEquals(listOf("srcB", "src:Filmy/Heat.mkv", "srcB"), api.startedSources)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
+    compose.onNodeWithText("Back to the previous source").assertDoesNotExist()
+    assertEquals(listOf("srcB", "src:Filmy/Heat.mkv"), api.startedSources)
+    assertTrue(api.deletedIds.isEmpty())
     compose.onNodeWithText("It").assertExists()
   }
 
@@ -387,9 +391,9 @@ class PlayerSourcesPanelTest {
     compose.onNodeWithTag(TagSourcesLoading).assertExists()
   }
 
-  // Found only on a device: a switch that fails must leave a way back to the source that worked.
+  // Found only on a device: a switch that fails must leave the viewer on the source that worked.
   @Test
-  fun `a failed new source offers going back to the previous one`() {
+  fun `a failed new source keeps the previous one playing and says so`() {
     val api = FlakySwitchApi()
     mount(api, listOf(alpha, beta), sourceId = "srcA")
 
@@ -401,17 +405,11 @@ class PlayerSourcesPanelTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
 
-    compose.onNodeWithText("Back to the previous source").assertExists()
     assertEquals(listOf("srcA", "srcB"), api.startedSources)
-
-    // Try again is focused; Right reaches the way back and OK restarts the old source.
-    press(Key.DirectionRight)
-    compose.onNodeWithText("Back to the previous source").assertIsFocused()
-    press(Key.DirectionCenter)
-    compose.waitForIdle()
-
-    assertEquals(listOf("srcA", "srcB", "srcA"), api.startedSources)
+    assertTrue(api.deletedIds.isEmpty())
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
     compose.onNodeWithText("Back to the previous source").assertDoesNotExist()
+    compose.onNodeWithText("Try again").assertDoesNotExist()
   }
 
   // A window the caller fills while the viewer watches: the row appears as soon as the addon's
