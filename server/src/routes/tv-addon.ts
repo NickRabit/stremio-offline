@@ -28,6 +28,7 @@ const ADDON_TICKET_ID = /^[A-Za-z0-9_-]{43}$/;
 const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
 const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
 const ADDON_TICKET_LIMIT = 10_000;
+const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
 const ADDON_HOST = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?$/i;
 
 export interface AddonLocalCopy {
@@ -46,31 +47,61 @@ export interface AddonMediaTicket {
   expiresAt: number;
 }
 
-/** Opaque one-file URLs with a bounded in-memory lifetime. */
+/** Opaque one-file URLs with a bounded in-memory lifetime. A repeated stream lookup reuses
+ *  a fresh ticket for the same file, and one installation can only evict its own tickets. */
 export class AddonMediaTickets {
   private entries = new Map<string, AddonMediaTicket>();
+  private byFile = new Map<string, string>();
+  private perInstallation = new Map<string, Set<string>>();
   private prunedAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     private now = Date.now,
     private limit = ADDON_TICKET_LIMIT,
     private ttlMs = ADDON_TICKET_TTL_MS,
+    private installationLimit = ADDON_TICKET_INSTALLATION_LIMIT,
   ) {}
+
+  private fileKey(ticket: Pick<AddonMediaTicket, "owner" | "libraryId" | "key">): string {
+    return `${ticket.owner.sid}\0${ticket.libraryId}\0${ticket.key}`;
+  }
+
+  private remove(id: string): void {
+    const ticket = this.entries.get(id);
+    if (!ticket) return;
+    this.entries.delete(id);
+    const fileKey = this.fileKey(ticket);
+    if (this.byFile.get(fileKey) === id) this.byFile.delete(fileKey);
+    const own = this.perInstallation.get(ticket.owner.sid);
+    own?.delete(id);
+    if (own?.size === 0) this.perInstallation.delete(ticket.owner.sid);
+  }
 
   private prune(force = false) {
     const now = this.now();
     if (!force && now - this.prunedAt < 30_000) return;
     this.prunedAt = now;
-    for (const [id, ticket] of this.entries) if (ticket.expiresAt <= now) this.entries.delete(id);
+    for (const [id, ticket] of this.entries) if (ticket.expiresAt <= now) this.remove(id);
   }
 
   issue(ticket: Omit<AddonMediaTicket, "issuedAt" | "expiresAt">): { id: string; ticket: AddonMediaTicket } {
     this.prune();
-    while (this.entries.size >= this.limit) this.entries.delete(this.entries.keys().next().value!);
+    const now = this.now();
+    const fileKey = this.fileKey(ticket);
+    const reusable = this.byFile.get(fileKey);
+    const existing = reusable ? this.entries.get(reusable) : undefined;
+    if (reusable && existing && existing.owner.userId === ticket.owner.userId && existing.expiresAt - now > this.ttlMs / 2) {
+      return { id: reusable, ticket: existing };
+    }
+    const own = this.perInstallation.get(ticket.owner.sid) ?? new Set<string>();
+    while (own.size >= this.installationLimit) this.remove(own.values().next().value!);
+    while (this.entries.size >= this.limit) this.remove(this.entries.keys().next().value!);
     const id = randomBytes(32).toString("base64url");
-    const issuedAt = this.now();
-    const stored = { ...ticket, issuedAt, expiresAt: issuedAt + this.ttlMs };
+    const stored = { ...ticket, issuedAt: now, expiresAt: now + this.ttlMs };
     this.entries.set(id, stored);
+    this.byFile.set(fileKey, id);
+    own.add(id);
+    this.perInstallation.set(ticket.owner.sid, own);
     return { id, ticket: stored };
   }
 
@@ -80,16 +111,14 @@ export class AddonMediaTickets {
     const ticket = this.entries.get(id);
     if (!ticket) return undefined;
     if (ticket.expiresAt <= this.now()) {
-      this.entries.delete(id);
+      this.remove(id);
       return undefined;
     }
     return ticket;
   }
 
   revokeInstallation(installationSid: string): void {
-    for (const [id, ticket] of this.entries) {
-      if (ticket.owner.sid === installationSid) this.entries.delete(id);
-    }
+    for (const id of [...(this.perInstallation.get(installationSid) ?? [])]) this.remove(id);
   }
 }
 
@@ -360,14 +389,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (!base) return res.json({ streams: [] });
 
     const owner: ResourceOwner = { userId: install.id, sid: installationSid, expiresAt: Date.now() + ADDON_TICKET_TTL_MS };
-    const candidates: { copy: AddonLocalCopy; size: number }[] = [];
-    for (const copy of copies) {
-      if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
+    // Copies are checked side by side: a slow NAS disk would otherwise add up per copy.
+    const checked = await Promise.all(copies.map(async (copy) => {
+      if (!readableCopy(deps, owner, copy.key, copy.libraryId)) return undefined;
       const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
       const info = target ? await stat(target).catch(() => undefined) : undefined;
-      if (!target || !info?.isFile()) continue;
-      candidates.push({ copy, size: info.size });
-    }
+      return target && info?.isFile() ? { copy, size: info.size } : undefined;
+    }));
+    const candidates = checked.filter((item): item is { copy: AddonLocalCopy; size: number } => item !== undefined);
 
     // An earlier copy can lose its grant while a later file is being inspected.
     const streams = [];
