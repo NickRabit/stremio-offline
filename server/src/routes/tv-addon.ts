@@ -110,24 +110,32 @@ export class AddonMediaTickets {
     for (const [id, ticket] of this.entries) if (ticket.expiresAt <= now) this.remove(id);
   }
 
-  /** Undefined when the shared cap is full and this installation has nothing of its own to
-   *  give up: another installation's live links are never evicted for it. */
-  issue(ticket: AddonTicketInput): { id: string; ticket: AddonMediaTicket } | undefined {
+  /** The oldest ticket of this installation that the caller has not just handed out. */
+  private evictable(own: Set<string>, keep: ReadonlySet<string>): string | undefined {
+    for (const id of own) if (!keep.has(id)) return id;
+    return undefined;
+  }
+
+  /** Undefined when no room can be made: another installation's live links, and the links
+   *  `keep` names (those already in the response being built), are never evicted for it. */
+  issue(ticket: AddonTicketInput, keep: ReadonlySet<string> = new Set()): { id: string; ticket: AddonMediaTicket } | undefined {
     this.prune();
     const now = this.now();
     const fileKey = this.fileKey(ticket);
     const reusable = this.byFile.get(fileKey);
     const existing = reusable ? this.entries.get(reusable) : undefined;
     if (reusable && existing && existing.owner.userId === ticket.owner.userId && existing.expiresAt - now > this.ttlMs / 2) {
+      this.touch(reusable, existing);
       return { id: reusable, ticket: existing };
     }
     const own = this.perInstallation.get(ticket.owner.sid) ?? new Set<string>();
-    while (own.size >= this.installationLimit) this.remove(own.values().next().value!);
-    // Under global pressure an installation gives up its own oldest ticket before anyone else's.
-    if (this.entries.size >= this.limit && !own.size) this.prune(true);
-    while (this.entries.size >= this.limit) {
-      if (!own.size) return undefined;
-      this.remove(own.values().next().value!);
+    if (this.entries.size >= this.limit) this.prune(true);
+    while (own.size >= this.installationLimit || this.entries.size >= this.limit) {
+      // Under pressure an installation gives up its own least recently used ticket, never
+      // anyone else's.
+      const victim = this.evictable(own, keep);
+      if (!victim) return undefined;
+      this.remove(victim);
     }
     const id = randomBytes(32).toString("base64url");
     const stored = { ...ticket, issuedAt: now, expiresAt: now + this.ttlMs } as AddonMediaTicket;
@@ -136,6 +144,18 @@ export class AddonMediaTickets {
     own.add(id);
     this.perInstallation.set(ticket.owner.sid, own);
     return { id, ticket: stored };
+  }
+
+  /** Marks a ticket as just used, so a film being played is the last thing evicted. */
+  private touch(id: string, ticket: AddonMediaTicket): void {
+    this.entries.delete(id);
+    this.entries.set(id, ticket);
+    const own = this.perInstallation.get(ticket.owner.sid);
+    if (own?.delete(id)) own.add(id);
+  }
+
+  expired(ticket: AddonMediaTicket): boolean {
+    return ticket.expiresAt <= this.now();
   }
 
   get(id: string): AddonMediaTicket | undefined {
@@ -147,6 +167,7 @@ export class AddonMediaTickets {
       this.remove(id);
       return undefined;
     }
+    this.touch(id, ticket);
     return ticket;
   }
 
@@ -516,10 +537,13 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       return notFound(res);
     }
     const listed = [];
+    // Links already in this response must not be evicted to make room for the next one.
+    const handedOut = new Set<string>();
     for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
-      const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type });
+      const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
       if (!issued) continue;
+      handedOut.add(issued.id);
       const url = `${base}/tv-addon/media/${issued.id}`;
       const filename = safeName(posixBase(copy.key), copy.key) ?? "Local media";
       const notWebReady = !url.startsWith("https://") || !/\.(?:mp4|m4v)$/i.test(filename);
@@ -536,8 +560,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }
     for (const item of usable) {
       if (!readAddonInstallationAccount(store, currentInstall, { addonKey: item.addonKey })) continue;
-      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: item, scope: type });
+      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: item, scope: type }, handedOut);
       if (!issued) continue;
+      handedOut.add(issued.id);
       const filename = safeSourceText(item.behaviorHints?.filename, item);
       listed.push({
         name: safeSourceText(item.addonName, item) ?? "Stremio Offline",
@@ -608,7 +633,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     // The sweeps reach a library or an account; this reaches every other loss, such as a
     // hidden folder or a newly mandatory two-factor setup, while a long film is still playing.
     const watchdog = setInterval(() => {
-      if (!readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId) || tickets.get(ticketId) !== ticket) res.destroy();
+      // Eviction only frees room for new links; an open transfer ends on lost access or expiry.
+      if (!readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId) || tickets.expired(ticket)) res.destroy();
     }, deps.transferCheckMs ?? ADDON_TRANSFER_CHECK_MS);
     watchdog.unref();
     res.once("close", () => clearInterval(watchdog));

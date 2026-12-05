@@ -144,6 +144,7 @@ const mount = async (options: {
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
   remoteStreams?: TvAddonDeps["remoteStreams"];
+  tickets?: (now: () => number) => AddonMediaTickets;
 } = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
@@ -194,7 +195,7 @@ const mount = async (options: {
   const addonOrder = new Map<string, string[]>();
   let resourceSequence = 0;
   let now = Date.now();
-  const tickets = new AddonMediaTickets(() => now);
+  const tickets = options.tickets ? options.tickets(() => now) : new AddonMediaTickets(() => now);
   const state: FakeState = {
     users,
     addons: [],
@@ -1094,4 +1095,53 @@ test("a full global cap refuses a newcomer's first ticket instead of evicting an
   assert.equal(tickets.issue(file("addon-c", "lib_00000001:c.mp4")), undefined);
   assert.ok(tickets.get(a));
   assert.ok(tickets.get(b));
+});
+
+test("one listing never evicts a link it has already handed out", async (t) => {
+  const harness = await mount({ tickets: (clock) => new AddonMediaTickets(clock, 10_000, 12 * 60 * 60_000, 1) });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const { streams } = await streamsOf(harness, manifestUrl, "movie", "tt4");
+  assert.equal(streams.length, 1, "with room for one link the listing offers one source");
+  for (const stream of streams) {
+    const response = await fetch(stream.url);
+    assert.equal(response.status, 200, "every listed link works when the listing is sent");
+    await response.body?.cancel();
+  }
+});
+
+test("evicting a playing film's link to make room does not cut the open transfer", async (t) => {
+  const harness = await mount({
+    stallMedia: true,
+    transferCheckMs: 5,
+    tickets: (clock) => new AddonMediaTickets(clock, 10_000, 12 * 60 * 60_000, 1),
+  });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const playing = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[0]!;
+  const response = await fetch(playing.url);
+  assert.equal(response.status, 200);
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt5")).streams.length, 1, "browsing another title takes the only slot");
+  const ended = cutOff(response);
+  const alive = await Promise.race([ended.then(() => "cut"), new Promise((resolve) => setTimeout(() => resolve("alive"), 100))]);
+  assert.equal(alive, "alive", "the film keeps playing while the account may still read it");
+  harness.hidden.add(`${LIBRARY}/Heat.mkv`);
+  assert.equal(await ended, true, "lost access still ends it");
+});
+
+test("a listing with one shared slot left offers one working link instead of three dead ones", () => {
+  const tickets = new AddonMediaTickets(() => 1_000, 3, 12 * 60 * 60_000, 10);
+  const file = (sid: string, key: string) => ({
+    kind: "local" as const,
+    owner: { userId: ADULT, sid, expiresAt: 1_000 + 12 * 60 * 60_000 }, libraryId: LIBRARY, key, scope: "movie" as const,
+  });
+  tickets.issue(file("addon-b", "lib_00000001:x.mp4"));
+  tickets.issue(file("addon-b", "lib_00000001:y.mp4"));
+  const handedOut = new Set<string>();
+  for (const key of ["a", "b", "c"]) {
+    const issued = tickets.issue(file("addon-a", `lib_00000001:${key}.mp4`), handedOut);
+    if (issued) handedOut.add(issued.id);
+  }
+  assert.equal(handedOut.size, 1);
+  for (const id of handedOut) assert.ok(tickets.get(id));
 });

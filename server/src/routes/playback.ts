@@ -32,6 +32,7 @@ import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
 import type { StreamItem } from "../types.js";
 import { asyncRoute, type RouteContext } from "./context.js";
+import { addonBaseUrl } from "./tv-addon.js";
 import { toHttpError } from "./media-servers.js";
 
 /** Inspection, the playback sessions and the media reader. */
@@ -689,7 +690,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         if (!["http:", "https:"].includes(child.protocol) || child.username || child.password) throw new Error("Unsupported playlist resource.");
         const path = mediaChildPath(resource.parent ?? resource.id, child.toString());
         const url = `${path}${internal ? `?token=${INTERNAL_TOKEN}` : ""}`;
-        return grant ? airplayAccess.url(grant.playbackId, url) : url;
+        if (!grant) return url;
+        // A TV addon's player reaches the NAS through its public address, which may sit
+        // under a reverse-proxy prefix that a root-relative child would lose.
+        const publicBase = grant.playbackId.startsWith("addon-") ? addonBaseUrl(req) : undefined;
+        return airplayAccess.url(grant.playbackId, publicBase ? `${publicBase}${url}` : url);
       };
       const playlist = rewritePlaylist(text, proxied, (value) => safeSourceText(value, stream) ?? "");
       if (res.destroyed || res.writableEnded) return;
