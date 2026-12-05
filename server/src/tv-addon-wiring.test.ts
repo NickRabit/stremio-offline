@@ -28,8 +28,10 @@ before(async () => {
   await mkdir(dataDir, { recursive: true });
   await mkdir(path.join(roots, "Heat"), { recursive: true });
   await mkdir(path.join(roots, "Show", "Season 1"), { recursive: true });
+  await mkdir(path.join(roots, "Jak nás vidí svět"), { recursive: true });
   await writeFile(path.join(roots, "Heat", "Heat.mkv"), "0123456789abcdef");
   await writeFile(path.join(roots, "Show", "Season 1", "Show.S01E02.mkv"), "episode-data");
+  await writeFile(path.join(roots, "Jak nás vidí svět", "Jak.nas.vidi.svet.mkv"), "jak-nas-data");
   await writeFile(path.join(dataDir, "state.json"), JSON.stringify({ addons: [], defaultsInstalled: true }, null, 2));
   server = await spawnServer({
     DATA_DIR: dataDir,
@@ -87,6 +89,40 @@ test("production wiring installs the addon and serves the real local movie and e
   assert.equal(range.status, 206);
   assert.equal(await range.text(), "0123");
   assert.equal(await (await fetch(episode.streams[0]!.url)).text(), "episode-data");
+
+  const extra = `search=${encodeURIComponent("jak nas")}`;
+  const listing = await fetch(`${base}/tv-addon/${bearer}/catalog/movie/lib.${libraryId}.movie/${extra}.json`);
+  assert.equal(listing.status, 200, `${await listing.clone().text()}\n${server.log()}`);
+  const { metas } = await listing.json() as { metas: Array<{ id: string; name: string }> };
+  const title = metas.find((meta) => meta.name === "Jak nás vidí svět");
+  assert.ok(title, JSON.stringify(metas));
+  assert.match(title.id, /^soff:[A-Za-z0-9_-]{22}$/);
+  assert.equal(JSON.stringify(metas).includes(libraryId), false);
+
+  const meta = await fetch(`${base}/tv-addon/${bearer}/meta/movie/${title.id}.json`);
+  assert.equal(meta.status, 200, `${await meta.clone().text()}\n${server.log()}`);
+  assert.equal(((await meta.json()) as { meta: { id: string } }).meta.id, title.id);
+
+  const unmatched = await fetch(`${base}/tv-addon/${bearer}/stream/movie/${title.id}.json`);
+  assert.equal(unmatched.status, 200, `${await unmatched.clone().text()}\n${server.log()}`);
+  const { streams: sources } = await unmatched.json() as { streams: Array<{ url: string }> };
+  assert.equal(sources.length, 1);
+  const unmatchedRange = await fetch(sources[0]!.url, { headers: { range: "bytes=0-3" } });
+  assert.equal(unmatchedRange.status, 206);
+  assert.equal(await unmatchedRange.text(), "jak-");
+
+  // The statistics see a TV viewing as they see one in the app: running now, in the history
+  // once however many Range requests the player made, and in the bytes sent.
+  const running = await (await api("/api/stats/streams", { cookie })).json() as Array<{ id: string; title: string; source: string; mode: string; bytes: number }>;
+  const tvRows = running.filter((row) => row.id.startsWith("addon-"));
+  assert.equal(tvRows.length, 3, JSON.stringify(running));
+  assert.ok(tvRows.every((row) => row.source === "library" && row.mode === "direct"));
+  const sent = tvRows.reduce((sum, row) => sum + row.bytes, 0);
+  assert.equal(sent, "0123".length + "episode-data".length + "jak-".length, "a HEAD sends no body; every byte sent counts");
+  assert.equal(JSON.stringify(running).includes(bearer), false);
+  const history = await (await api("/api/stats/activity?kind=playback", { cookie })).json() as { items: Array<{ title: string; username?: string }> };
+  assert.equal(history.items.length, 3, JSON.stringify(history));
+  assert.ok(history.items.every((item) => item.username === "viewer"));
 });
 
 test("production routing keeps unknown addon paths out of the SPA fallback", async () => {

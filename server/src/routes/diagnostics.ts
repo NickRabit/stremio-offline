@@ -9,6 +9,7 @@ import { clearLog, currentLevel, log, parseLevel, readLog } from "../logger.js";
 import { safeSourceText } from "../media-resources.js";
 import { metadataOutbound, outbound } from "../outbound.js";
 import { EventLoopDelay, ioDiagnostics } from "../process-io.js";
+import type { AddonPlaybacks } from "../addon-playback.js";
 import { sourceTitle, type PlaybackManager } from "../playback.js";
 import type { ImageStats } from "../image-stats.js";
 import type { ProviderStats } from "../provider-stats.js";
@@ -24,6 +25,8 @@ export interface DiagnosticsDeps extends RouteContext {
   /** Counts of the calls that left for a media server. Absent in route tests. */
   providerStats?: ProviderStats;
   playback: PlaybackManager;
+  /** TV addon viewings, listed beside the app's own playback sessions. */
+  addonPlaybacks?: Pick<AddonPlaybacks, "active">;
   throughput: Throughput;
   queue: DownloadQueue;
   libraryScan: LibraryScan;
@@ -80,7 +83,7 @@ const bundleLine = (raw: unknown): ClientLogLine | undefined => {
 };
 
 export function registerDiagnosticsRoutes(app: express.Application, deps: DiagnosticsDeps): void {
-  const { store, currentUser, stats, imageStats, providerStats, playback, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir } = deps;
+  const { store, currentUser, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir } = deps;
   const eventLoop = deps.eventLoop ?? new EventLoopDelay();
 
   app.get("/api/stats/activity", (req, res) => {
@@ -111,7 +114,20 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
       duration: session.duration, startedAt: session.startedAt, idleSeconds: session.idleSeconds,
       bytes, rate,
     };
-  })));
+  }).concat((addonPlaybacks?.active() ?? []).map((entry) => {
+    const { bytes, rate } = throughput.read(entry.id);
+    return {
+      id: entry.id,
+      title: entry.meta.title,
+      source: entry.meta.source,
+      provider: entry.meta.source === "library" ? undefined : entry.meta.provider,
+      addonName: entry.addonName,
+      // The TV plays the file as it is: the NAS neither remuxes nor transcodes for it.
+      mode: "direct" as const, hardware: false, quality: null,
+      duration: undefined, startedAt: entry.startedAt, idleSeconds: entry.idleSeconds,
+      bytes, rate,
+    };
+  }))));
   app.get("/api/logs", asyncRoute(async (req, res) => {
     const tail = Math.max(0, Math.min(5000, Number(req.query.tail) || 0));
     const hours = Math.max(0, Math.min(24 * 365, Number(req.query.hours) || 0));

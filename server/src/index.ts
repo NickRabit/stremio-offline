@@ -125,6 +125,7 @@ import { asyncRoute, viewerOf, type RouteContext } from "./routes/context.js";
 import { registerCurateRoutes } from "./routes/curate.js";
 import { registerDeviceRoutes } from "./routes/device.js";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics.js";
+import { AddonPlaybacks } from "./addon-playback.js";
 import { EventLoopDelay } from "./process-io.js";
 import { registerDownloadRoutes } from "./routes/downloads.js";
 import { registerFilmSeriesRoutes } from "./routes/film-series.js";
@@ -629,6 +630,8 @@ const pathReservations = new PathReservations();
 const libraryWritingNow = () => libraryWriting(libraryOpsWriting, pathReservations.keys());
 /** How fast each running playback is transferring right now. */
 const throughput = new Throughput();
+/** What the TV addon is playing: a TV player has no playback session of its own. */
+const addonPlaybacks = new AddonPlaybacks((id) => throughput.forget(id));
 
 /** The provider comes from the source address; an addon may use a different one per stream. */
 const providerOf = (url?: string) => { try { return url ? new URL(url).hostname : "unknown"; } catch { return "unknown"; } };
@@ -1082,6 +1085,24 @@ const playbackMeta = (stream: StreamItem): TrafficMeta => {
   return stream.url?.startsWith("file://")
     ? { source: "library", provider: "knihovna", title: path.basename(stream.url.slice(7)), kind: "other" }
     : statMeta({ source: "catalog", url: stream.url, title: sourceTitle(stream) || providerOf(stream.url), addonKey: stream.addonKey, addonName: stream.addonName });
+};
+
+/** A TV viewing counts once in the history and the completed total, like a playback the app
+ *  starts; the bytes the NAS sends from its own disk are counted here, a proxied source's
+ *  where it is proxied. */
+const countAddonPlayback = (id: string, user: UserRecord, what: { file: string } | { stream: StreamItem }, res?: express.Response) => {
+  const meta: TrafficMeta = "file" in what
+    ? { source: "library", provider: "knihovna", title: path.basename(what.file), kind: "other" }
+    : playbackMeta(what.stream);
+  const addonName = "stream" in what ? safeSourceText(what.stream.addonName, what.stream) : undefined;
+  if (addonPlaybacks.begin(id, { meta, addonName, userId: user.id })) {
+    void stats.complete(meta);
+    stats.activity.record({ kind: "playback", title: "stream" in what ? safeSourceText(meta.title, what.stream) ?? "" : meta.title, userId: user.id, username: user.username });
+  }
+  if (res) {
+    addonPlaybacks.attach(id, res);
+    countBytes(res, meta, id);
+  }
 };
 
 const unauthorized = new RepeatFilter();
@@ -1811,6 +1832,69 @@ const localCopiesForViewer = async (type: string, id: string, viewer: Viewer) =>
     path: wirePath(copy.key), size: copy.size, modified: copy.modified,
   }));
 };
+const tvAddonLibraryTitles = async (viewer: Viewer) => {
+  const visible = visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled);
+  const byId = new Map(visible.map((library) => [library.id, library]));
+  const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const records = metaStore.qualifiedMeta();
+  const newest = new Map<string, string>();
+  for (const file of files) {
+    const parsed = parseLibraryPath(file.relative);
+    const library = parsed ? byId.get(parsed.libraryId) : undefined;
+    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) continue;
+    const unit = unitFor(file.relative, units);
+    if (!unit || !isPathWithin(file.relative, unit.key)) continue;
+    const current = newest.get(unit.key);
+    if (!current || file.modified > current) newest.set(unit.key, file.modified);
+  }
+  return units.flatMap((unit) => {
+    const parsed = parseLibraryPath(unit.key);
+    const library = parsed ? byId.get(parsed.libraryId) : undefined;
+    if (!parsed || !library || nestedHidden(library, parsed.relative, viewer)) return [];
+    const record = knownTitleForUnit(unit, records);
+    const filename = posixBase(unit.relative);
+    const label = isVideo(filename) ? filename.replace(/\.[^.]+$/, "") : filename;
+    return [{
+      key: unit.key,
+      libraryId: library.id,
+      kind: unit.kind,
+      name: record?.name || label,
+      label,
+      ...(record?.year ? { year: record.year } : {}),
+      ...(record?.description ? { description: record.description } : {}),
+      ...(record?.id && /^(?:tt\d+|tmdb:\d+)$/.test(record.id) ? { catalogId: record.id } : {}),
+      added: newest.get(unit.key) ?? "",
+    }];
+  });
+};
+const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
+  const parsed = parseLibraryPath(key);
+  const library = parsed ? libraryFor(visibleLibraries(store.libraries(), viewer), parsed.libraryId) : undefined;
+  if (!parsed || !library || !library.enabled || nestedHidden(library, parsed.relative, viewer)) return [];
+  const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const records = metaStore.qualifiedMeta();
+  const unit = unitFor(key, units);
+  const known = knownTitleForUnit(unit, records);
+  const series = known?.type === "series" || unit?.kind === "series";
+  return files.flatMap((file) => {
+    const own = parseLibraryPath(file.relative);
+    if (!own || own.libraryId !== library.id || !isVideo(posixBase(file.relative))
+      || !isPathWithin(file.relative, key) || nestedHidden(library, own.relative, viewer)) return [];
+    const record = records[file.relative]?.id ? records[file.relative] : undefined;
+    const numbers = series ? episodeNumberOf(file.relative, record, { loose: true }) : undefined;
+    return [{
+      key: file.relative,
+      libraryId: library.id,
+      size: file.size,
+      modified: file.modified,
+      ...(numbers ? { season: numbers.season, episode: numbers.episode } : {}),
+    }];
+  });
+};
+const tvAddonTitleArtwork = (key: string, role: "poster" | "background") =>
+  isVideo(posixBase(key))
+    ? locateFileArtwork(key, role === "poster" ? "poster" : "wide")
+    : locateFolderArtwork(key, role === "poster" ? "poster" : "wide");
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
   // The walk caches are declared below this call, so they are read inside the body rather
@@ -3524,7 +3608,7 @@ const freeSpace = async (target: string) => {
   try { const info = await statfs(target); return { path: target, freeBytes: info.bavail * info.bsize, totalBytes: info.blocks * info.bsize }; }
   catch { return { path: target }; }
 };
-registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
+registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, prefsOf, queue, streamCache, publicAddonView });
 const introSegments = new IntroSegmentsCache();
 registerIntroSegmentRoutes(app, { ...routeContext, introSegments });
@@ -3539,13 +3623,18 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
 registerTvAddonRoutes(app, {
   ...routeContext,
   libraryTarget,
   nestedHidden,
   localCopies: localCopiesForViewer,
+  libraryTitles: tvAddonLibraryTitles,
+  titleFiles: tvAddonTitleFiles,
+  titleArtwork: tvAddonTitleArtwork,
+  imdbOfTmdb: (kind, tmdb) => tmdbIds.imdbOf(kind, tmdb) ?? undefined,
   trackMedia,
+  countPlayback: countAddonPlayback,
   tickets: addonTickets,
   mediaResources,
   airplayAccess,
