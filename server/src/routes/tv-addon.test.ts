@@ -634,3 +634,24 @@ test("the digest never escapes and unknown public paths cannot reach the SPA fal
   assert.equal(unknown.status, 404);
   assert.deepEqual(await unknown.json(), { error: "Not found." });
 });
+
+test("a repeated lookup reuses a fresh ticket and one installation cannot evict another's", () => {
+  let now = 1_000;
+  const tickets = new AddonMediaTickets(() => now, 10, 12 * 60 * 60_000, 2);
+  const owner = (sid: string): ResourceOwner => ({ userId: ADULT, sid, expiresAt: now + 12 * 60 * 60_000 });
+  const file = (sid: string, key: string) => ({ owner: owner(sid), libraryId: LIBRARY, key, scope: "movie" as const });
+
+  const first = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
+  assert.equal(tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id, first, "the same file reuses its ticket");
+  now += 7 * 60 * 60_000;
+  const renewed = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
+  assert.notEqual(renewed, first, "a ticket past half its lifetime is renewed");
+  assert.ok(tickets.get(first), "the earlier ticket keeps serving an open player until it expires");
+
+  const foreign = tickets.issue(file("addon-b", "lib_00000001:a.mp4")).id;
+  for (let index = 0; index < 5; index += 1) tickets.issue(file("addon-a", `lib_00000001:${index}.mp4`));
+  assert.ok(tickets.get(foreign), "another installation's ticket survives a flood");
+  tickets.revokeInstallation("addon-a");
+  assert.ok(tickets.get(foreign));
+  assert.equal(tickets.get(renewed), undefined);
+});
