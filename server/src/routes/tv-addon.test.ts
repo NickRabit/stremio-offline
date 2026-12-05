@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -3079,6 +3079,34 @@ test("a subtitle larger than two MiB is not served", async (t) => {
   const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
 
   assert.equal((await fetch(stream.subtitles![0]!.url)).status, 404);
+});
+
+test("a stream lists at most ten subtitle files", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  for (const code of ["cs", "en", "de", "pl", "hu", "fr", "es", "it", "ru", "uk", "ja"]) {
+    await writeHeatSidecar(harness, `Heat.${code}.srt`, "1\n00:00:01,000 --> 00:00:02,000\nx\n");
+  }
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  assert.equal(stream.subtitles?.length, 10);
+});
+
+test("a subtitle file swapped for a link after the listing is not followed", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  await writeHeatSidecar(harness, "Heat.en.vtt", "WEBVTT\n\nEnglish\n");
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  const outside = await mkdtemp(path.join(tmpdir(), "tv-addon-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, "private.vtt"), "WEBVTT\n\nPRIVATE\n");
+  await rm(path.join(harness.root, "Heat.en.vtt"));
+  await symlink(path.join(outside, "private.vtt"), path.join(harness.root, "Heat.en.vtt"));
+
+  const response = await fetch(stream.subtitles![0]!.url);
+  assert.equal(response.status, 404);
+  assert.equal((await response.text()).includes("PRIVATE"), false);
 });
 
 test("rotation stops the installation's outstanding response and leaves another account alone", async (t) => {

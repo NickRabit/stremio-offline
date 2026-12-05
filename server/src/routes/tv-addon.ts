@@ -1,6 +1,7 @@
 import type express from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   addonInstallationSid,
@@ -77,6 +78,22 @@ const REMOTE_ART_LIMIT = 1_200;
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const TV_SUBTITLE_LIMIT = 10;
 const TV_SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
+
+const readSubtitleFile = async (target: string): Promise<Buffer | undefined> => {
+  const handle = await open(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0))
+    .catch(() => undefined);
+  if (!handle) return undefined;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > TV_SUBTITLE_MAX_BYTES) return undefined;
+    const bytes = await handle.readFile();
+    return bytes.length > TV_SUBTITLE_MAX_BYTES ? undefined : bytes;
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+};
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
 const REMOTE_PAGE_LIMIT = 2_000;
@@ -2269,16 +2286,12 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         if (!readableCopy(deps, owner, copy.key, copy.libraryId)) return undefined;
         const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
         const info = target ? await stat(target).catch(() => undefined) : undefined;
-        if (!target || !info?.isFile()) return undefined;
-        const sidecars = await subtitleSidecars(target)
-          .then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT))
-          .catch((): string[] => []);
-        return { copy, size: info.size, sidecars };
+        return target && info?.isFile() ? { copy, size: info.size, target } : undefined;
       }));
-      return checked.filter((item): item is { copy: AddonLocalCopy; size: number; sidecars: string[] } => item !== undefined);
+      return checked.filter((item): item is { copy: AddonLocalCopy; size: number; target: string } => item !== undefined);
     };
     const factsDeadline = Date.now() + TV_SOURCE_FACTS_DEADLINE_MS;
-    const withFacts = async (candidates: Array<{ copy: AddonLocalCopy; size: number; sidecars: string[] }>) => {
+    const withFacts = async (candidates: Array<{ copy: AddonLocalCopy; size: number; target: string }>) => {
       const facts = deps.localCopyFacts
         ? Promise.resolve()
           .then(() => deps.localCopyFacts!(candidates.map(({ copy, size }) => ({
@@ -2289,7 +2302,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           }))))
           .catch((): Map<string, AddonLocalCopyFacts> => new Map())
         : Promise.resolve(new Map<string, AddonLocalCopyFacts>());
-      return { candidates, facts };
+      const sidecars = Promise.all(candidates.map(async ({ copy, target }) => [
+        copy.key,
+        await subtitleSidecars(target).then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT)).catch((): string[] => []),
+      ] as const)).then((entries) => new Map<string, string[]>(entries));
+      return { candidates, facts, sidecars };
     };
 
     // The local copies and the addons are asked side by side: a slow addon must not add up
@@ -2329,15 +2346,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           ? mediaServerMatchEntries(active, authorityOf(req), owner, type, id, disconnect.signal)
           : Promise.resolve([])
       : Promise.resolve([]);
-    const [{ candidates, facts: factsLookup }, items, mediaEntries] = await Promise.all([localLookup, remoteLookup, mediaServerLookup]);
+    const [{ candidates, facts: factsLookup, sidecars: sidecarLookup }, items, mediaEntries] = await Promise.all([localLookup, remoteLookup, mediaServerLookup]);
     // One deadline for the descriptions, counted from the request: the sources never wait
     // longer for them, whatever the disk (subtitle folders included) is doing.
     let factsTimer: NodeJS.Timeout | undefined;
-    const facts = await Promise.race([
-      factsLookup,
-      new Promise<Map<string, AddonLocalCopyFacts>>((resolve) => {
-        factsTimer = setTimeout(() => resolve(new Map()), Math.max(0, factsDeadline - Date.now()));
-      }),
+    const deadline = new Promise<undefined>((resolve) => {
+      factsTimer = setTimeout(() => resolve(undefined), Math.max(0, factsDeadline - Date.now()));
+    });
+    const [facts, sidecarNames] = await Promise.all([
+      Promise.race([factsLookup, deadline]).then((value) => value ?? new Map<string, AddonLocalCopyFacts>()),
+      Promise.race([sidecarLookup, deadline]).then((value) => value ?? new Map<string, string[]>()),
     ]);
     clearTimeout(factsTimer);
     if (disconnect.signal.aborted) return;
@@ -2360,14 +2378,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const listed = [];
     // Links already in this response must not be evicted to make room for the next one.
     const handedOut = new Set<string>();
-    for (const { copy, size, sidecars } of candidates) {
+    for (const { copy, size } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
       const url = `${base}/tv-addon/media/${issued.id}`;
       const subtitles = [];
-      for (const name of sidecars) {
+      for (const name of sidecarNames.get(copy.key) ?? []) {
         const key = path.posix.join(path.posix.dirname(copy.key), name);
         if (!readableCopy(deps, owner, key, copy.libraryId)) continue;
         const language = sidecarLanguage(name);
@@ -2668,10 +2686,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (!before) return notFound(res);
     const viewer: Viewer = { id: before.id, role: before.role };
     const target = await libraryTarget(ticket.key, viewer).catch(() => undefined);
-    const info = target ? await stat(target).catch(() => undefined) : undefined;
-    if (!target || !info?.isFile() || info.size > TV_SUBTITLE_MAX_BYTES) return notFound(res);
-    const bytes = await readFile(target).catch(() => undefined);
-    if (!bytes || bytes.length > TV_SUBTITLE_MAX_BYTES) return notFound(res);
+    if (!target) return notFound(res);
+    // The target is already a real path, so its last part is never a link: opening without
+    // following one keeps a file swapped for a link after the check from being read.
+    const bytes = await readSubtitleFile(target);
+    if (!bytes) return notFound(res);
     const text = subtitleVtt(bytes, ticket.language);
 
     if (!readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId) || tickets.get(ticketId) !== ticket) {
