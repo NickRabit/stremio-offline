@@ -275,7 +275,10 @@ export type HomeCard = (
       available: Array<"local" | "jellyfin" | "emby">;
       /** Child rows only: where the child opens it. */
       local?: { path: string; itemKind: "file" | "folder"; libraryId: string };
-      remote?: { provider: "jellyfin" | "emby"; libraryId: string; itemId: string; itemType: "movie" | "series" } }
+      remote?: { provider: "jellyfin" | "emby"; libraryId: string; itemId: string; itemType: "movie" | "series" };
+      /** Adult rows only: the media-server libraries that alone make the title visible, when
+       *  neither the catalogue nor a local library does. Losing all of them hides it. */
+      remoteOrigins?: string[] }
   | { kind: "tonight"; key: string; path: string; itemKind: "file" | "folder"; label: string;
       year?: string; poster?: string; wide?: string; libraryId: string;
       /** The catalogue title the library record names, when it names one: OK opens that title's

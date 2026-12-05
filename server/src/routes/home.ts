@@ -501,8 +501,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       const visible = items.filter((item) => itemVisible(item, { child: false }, localTitles, remote.enabled));
       return {
         status: "ok",
-        items: visible.slice(0, HOME_ROW_LIMIT).map((item): HomeCard =>
-          listCardBase(list, item, itemAvailability(item, localTitles, remote.providers))),
+        items: visible.slice(0, HOME_ROW_LIMIT).map((item): HomeCard => {
+          const card = listCardBase(list, item, itemAvailability(item, localTitles, remote.providers));
+          // A title only a media server holds stays tied to those libraries, so a reader that
+          // checks access again later (the TV) can tell when it is gone.
+          if (item.origins.catalog || localTitles.has(`${item.type}:${item.titleId}`)) return card;
+          return { ...card, remoteOrigins: item.origins.remote.filter((id) => remote.enabled.has(id)) };
+        }),
         hasMore: visible.length > HOME_ROW_LIMIT,
       };
     }

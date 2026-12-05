@@ -2024,6 +2024,36 @@ test("a list-title card includes its remote library only while that library is v
   assert.equal(listing.metas[0]!.name, "Visible title");
 });
 
+test("a list title only a media server holds leaves with one of its libraries, and without the server's address", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [
+        {
+          kind: "list-title", key: "withdrawn", type: "movie", id: "tt1111111", name: "Withdrawn title",
+          title: "Withdrawn title", available: ["jellyfin"], remoteOrigins: [REMOTE],
+        },
+        {
+          kind: "list-title", key: "kept", type: "movie", id: "tt2222222", name: "Kept from media.example",
+          title: "Kept", available: ["jellyfin"], remoteOrigins: [REMOTE, REMOTE_TWO],
+        },
+      ] satisfies HomeCard[],
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  const withdrawn = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  // Visible while the row is mapped, gone by the final check.
+  let reads = 0;
+  Object.defineProperty(withdrawn, "enabled", { get: () => ++reads <= 2, configurable: true });
+  harness.remoteLibraries.push(withdrawn, remoteLibrary(REMOTE_TWO, CONNECTION, { type: "movie" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.deepEqual(listing.metas.map((entry) => entry.id), ["tt2222222"]);
+  assert.equal(JSON.stringify(listing).includes("media.example"), false);
+});
+
 test("a Home row rechecks the installation after the builder returns", async (t) => {
   const release = deferred();
   const harness = await mount({
