@@ -141,6 +141,7 @@ import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
+import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
 import { registerUsersRoutes } from "./routes/users.js";
 import { registerSearchEverywhereRoutes, searchEverywhereEnabled } from "./routes/search-everywhere.js";
 import { registerShuffleRoutes } from "./routes/shuffle.js";
@@ -854,6 +855,7 @@ const trackMedia = (owner: ResourceOwner, res: express.Response, resourceId?: st
   activeMedia.add(active);
   res.once("close", () => activeMedia.delete(active));
 };
+const addonTickets = new AddonMediaTickets();
 /** The one guard every library file read goes through: it refuses a dot segment, a
  *  traversal and a symlink that leaves the root, whether the client sent a relative
  *  path or a qualified key. It also refuses a path in a library the viewer may not see,
@@ -1779,28 +1781,29 @@ const maintenance = createMaintenance({
     },
   ],
 });
+const localCopiesForViewer = async (type: string, id: string, viewer: Viewer) => {
+  const visible = visibleLibraries(store.libraries(), viewer);
+  const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
+  const records = Object.fromEntries(Object.entries(metaStore.qualifiedMeta())
+    .filter(([key]) => {
+      const parsed = parseLibraryPath(key);
+      const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
+      return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
+    }));
+  const apiKey = store.settings().tmdbApiKey;
+  const titleIds = await localTitleIds(type, id, records, apiKey ? { apiKey, language: "en" } : undefined);
+  const copies = localCopies({ type, id, titleIds, files, units, records, libraries: visible });
+  const names = new Map(visible.map((library) => [library.id, library.name]));
+  return copies.map((copy) => ({
+    key: copy.key, libraryId: copy.libraryId, libraryName: names.get(copy.libraryId) ?? "",
+    path: wirePath(copy.key), size: copy.size, modified: copy.modified,
+  }));
+};
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
   // The walk caches are declared below this call, so they are read inside the body rather
   // than captured here: a direct reference would throw in the temporal dead zone at start-up.
-  localCopies: async (type, id, viewer) => {
-    const visible = visibleLibraries(store.libraries(), viewer);
-    const [files, units] = await Promise.all([libraryFiles({ stale: true }), libraryUnits({ stale: true })]);
-    const records = Object.fromEntries(Object.entries(metaStore.qualifiedMeta())
-      .filter(([key]) => {
-        const parsed = parseLibraryPath(key);
-        const library = parsed ? libraryFor(visible, parsed.libraryId) : undefined;
-        return Boolean(parsed && library && !nestedHidden(library, parsed.relative, viewer));
-      }));
-    const apiKey = store.settings().tmdbApiKey;
-    const titleIds = await localTitleIds(type, id, records, apiKey ? { apiKey, language: "en" } : undefined);
-    const copies = localCopies({ type, id, titleIds, files, units, records, libraries: visible });
-    const names = new Map(visible.map((library) => [library.id, library.name]));
-    return copies.map((copy) => ({
-      key: copy.key, libraryId: copy.libraryId, libraryName: names.get(copy.libraryId) ?? "",
-      path: wirePath(copy.key), size: copy.size, modified: copy.modified,
-    }));
-  },
+  localCopies: localCopiesForViewer,
   ownedTitles: (viewer) => {
     const visible = visibleLibraries(store.libraries(), viewer);
     const records = Object.entries(metaStore.qualifiedMeta())
@@ -3525,6 +3528,14 @@ registerMediaServerRoutes(app, {
   language: () => prefsOf().uiLanguage,
 });
 registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerTvAddonRoutes(app, {
+  ...routeContext,
+  libraryTarget,
+  nestedHidden,
+  localCopies: localCopiesForViewer,
+  trackMedia,
+  tickets: addonTickets,
+});
 if (searchSessions !== undefined && catalogSearchSessions !== undefined) {
   registerSearchEverywhereRoutes(app, {
     manager: searchSessions,
@@ -3577,10 +3588,12 @@ app.use(express.static(webRoot, {
 }));
 app.get("/{*path}", pageLimit, sendPage);
 app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const addonPath = req.path.startsWith("/tv-addon/");
+  const logPath = addonPath ? "/tv-addon/[redacted]" : req.path;
   // The 400 default is deliberate: the interface treats anything but a 401 the same way,
   // and changing that now would be a behaviour change, not a diagnostic one.
   const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
-  const message = error instanceof Error ? error.message : String(error);
+  const message = addonPath ? "Media resource expired or unavailable." : error instanceof Error ? error.message : String(error);
   const { category, retry } = classifyError(error);
   // An unknown exception is not a sentence the interface can render, so it carries a tag the
   // person can quote. RestrictedError and GuardRejection extend AppError, so this covers them.
@@ -3599,13 +3612,13 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   } else {
     const cause = (error as { cause?: unknown }).cause;
     log("ERROR", "Request failed", {
-      req: req.id, method: req.method, path: req.path, status,
+      req: req.id, method: req.method, path: logPath, status,
       user: currentUser(req)?.username, category, reason: message,
-      stack: error instanceof Error ? error.stack : undefined,
+      stack: addonPath ? undefined : error instanceof Error ? error.stack : undefined,
       ...(isMediaServerError(cause) ? { upstream: cause.code } : {}),
     });
   }
-  const mediaRoute = /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
+  const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.
   const hideDetails = mediaRoute && !(error instanceof ResourceError) && !(error instanceof GuardRejection) && status >= 500;

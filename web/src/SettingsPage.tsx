@@ -17,6 +17,7 @@ import { resolveSourceProfile } from "./SeriesDownloadDialog";
 import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
 import { UserManager } from "./UserManager";
+import { TvAddonSettings } from "./TvAddonSettings";
 import { resolveStreamSort } from "./streams";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
@@ -511,6 +512,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           </select></SettingControl>
       </section>}
       <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
+      {!session.child && <TvAddonSettings session={session} restricted={restricted} onNotify={onNotify} onError={onError}/>}
       <NotificationSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       {!restricted && admin && <section className="panel settings-section backup-section"><SettingsSectionHead icon={<FileJson/>} title={t("settings.backupTitle")} text={t("settings.backupText")}/><p>{t("settings.backupBody")}</p><p className="notice">{t("settings.backupWarning")}</p><p>{t("settings.backupRemote")}</p><div className="setting-actions"><button disabled={backupBusy} onClick={() => void exportSettings()}><Download/> {t("settings.export")}</button><button disabled={backupBusy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button><input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/></div></section>}
       {!restricted && admin && <DiagnosticsSection build={build} onNotify={onNotify} onError={onError}/>}

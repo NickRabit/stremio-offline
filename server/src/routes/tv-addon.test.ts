@@ -1,0 +1,625 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import express from "express";
+import { addonInstallationSid } from "../addon-installation.js";
+import { messageKeyOf } from "../errors.js";
+import { libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
+import type { ResourceOwner } from "../media-resources.js";
+import { restrictedMiddleware } from "../restricted.js";
+import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
+import type { Store } from "../store.js";
+import type { UserRecord } from "../users.js";
+import { AddonMediaTickets, addonBaseUrl, registerTvAddonRoutes, type AddonLocalCopy } from "./tv-addon.js";
+
+const ADMIN = "usr_00000001";
+const ADULT = "usr_00000002";
+const CHILD = "usr_00000003";
+const OTHER = "usr_00000004";
+const LIBRARY = "lib_00000001";
+const NESTED = "lib_00000002";
+const MOVIE_BYTES = "0123456789abcdef".repeat(2_097_152);
+
+interface Active {
+  sid: string;
+  destroyed: boolean;
+  res: { destroy(): void };
+}
+
+interface FakeState {
+  users: UserRecord[];
+  addons: unknown[];
+  libraries: LibraryRecord[];
+  settings: Record<string, unknown>;
+  mediaConnections: unknown[];
+  remoteLibraries: unknown[];
+}
+
+interface Harness {
+  base: string;
+  users: UserRecord[];
+  libraries: LibraryRecord[];
+  settings: Record<string, unknown>;
+  copies: Map<string, AddonLocalCopy[]>;
+  files: Map<string, string>;
+  hidden: Set<string>;
+  viewers: Array<string | undefined>;
+  active: Set<Active>;
+  destroyed: string[];
+  stoppedSessions: string[];
+  requireAccessCalls: number;
+  requireAccessFailure?: Error;
+  requireAccessFailureAfter?: number;
+  afterPersist?: () => Promise<void>;
+  tickets: AddonMediaTickets;
+  close(): Promise<void>;
+}
+
+const user = (id: string, username: string, role: "admin" | "user", over: Partial<UserRecord> = {}): UserRecord => ({
+  id,
+  username,
+  role,
+  passwordHash: "scrypt$aa$bb",
+  secret: `${id}-secret`,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  permissions: { downloadToLibrary: false, downloadToDevice: true },
+  permissionsVersion: 0,
+  ...over,
+});
+
+const library = (id: string, visibleTo: string[] = []): LibraryRecord => ({
+  id,
+  name: id,
+  type: "mixed",
+  root: `/tmp/${id}`,
+  enabled: true,
+  order: 0,
+  addedAt: "2026-01-01T00:00:00.000Z",
+  writeArtwork: false,
+  ...(visibleTo.length ? { visibleTo } : {}),
+});
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+const mount = async (options: { stallMedia?: boolean; requireAccess?: (req: express.Request) => void } = {}): Promise<Harness> => {
+  const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
+  const movie = path.join(root, "Heat.mkv");
+  const alternate = path.join(root, "Heat.1080p.mkv");
+  const mp4 = path.join(root, "Heat.mp4");
+  const episode = path.join(root, "Show.S01E02.mkv");
+  const secret = path.join(root, "Secret.mkv");
+  await writeFile(movie, MOVIE_BYTES);
+  await writeFile(alternate, "alternate");
+  await writeFile(mp4, "mp4!");
+  await writeFile(episode, "episode-data");
+  await writeFile(secret, "secret");
+  const users = [
+    user(ADMIN, "ada", "admin"),
+    user(ADULT, "bob", "user"),
+    user(CHILD, "kid", "user", { child: true, catalogue: true }),
+    user(OTHER, "eve", "user"),
+  ];
+  const libraries = [library(LIBRARY, [ADULT, CHILD, OTHER]), library(NESTED, [ADULT, OTHER])];
+  const settings: Record<string, unknown> = {};
+  const copies = new Map<string, AddonLocalCopy[]>([
+    ["movie:tt1", [{ key: `${LIBRARY}/Heat.mkv`, libraryId: LIBRARY, size: 1, modified: "2026-01-01" }]],
+    ["series:tt2:1:2", [{ key: `${LIBRARY}/Show.S01E02.mkv`, libraryId: LIBRARY, size: 999, modified: "2026-01-01" }]],
+    ["movie:tt4", [
+      { key: `${LIBRARY}/Heat.mkv`, libraryId: LIBRARY, size: 1, modified: "2026-01-01" },
+      { key: `${LIBRARY}/Heat.1080p.mkv`, libraryId: LIBRARY, size: 999, modified: "2026-01-01" },
+      { key: `${NESTED}/Secret.mkv`, libraryId: NESTED, size: 6, modified: "2026-01-01" },
+    ]],
+    ["movie:tt5", [{ key: `${LIBRARY}/Heat.mp4`, libraryId: LIBRARY, size: 4, modified: "2026-01-01" }]],
+  ]);
+  const files = new Map([
+    [`${LIBRARY}/Heat.mkv`, movie],
+    [`${LIBRARY}/Heat.1080p.mkv`, alternate],
+    [`${LIBRARY}/Heat.mp4`, mp4],
+    [`${LIBRARY}/Show.S01E02.mkv`, episode],
+    [`${NESTED}/Secret.mkv`, secret],
+  ]);
+  const hidden = new Set<string>();
+  const viewers: Array<string | undefined> = [];
+  const active = new Set<Active>();
+  const destroyed: string[] = [];
+  const stoppedSessions: string[] = [];
+  let now = Date.now();
+  const tickets = new AddonMediaTickets(() => now);
+  const state: FakeState = {
+    users,
+    addons: [],
+    libraries,
+    settings,
+    mediaConnections: [],
+    remoteLibraries: [],
+  };
+  const harness = {
+    afterPersist: undefined as (() => Promise<void>) | undefined,
+    requireAccessCalls: 0,
+  };
+  const store = {
+    users: () => state.users,
+    addons: () => state.addons,
+    libraries: () => state.libraries,
+    settings: () => state.settings,
+    mediaConnections: () => state.mediaConnections,
+    remoteLibraries: () => state.remoteLibraries,
+    update: async (mutator: (state: FakeState) => unknown) => {
+      mutator(state);
+      const hook = harness.afterPersist;
+      harness.afterPersist = undefined;
+      await hook?.();
+    },
+  } as unknown as Store;
+  const currentUser = (req: express.Request) => users.find((entry) => entry.id === req.get("x-user"));
+  const app = express();
+  app.use(express.json());
+  app.use("/api", roleMiddleware({
+    isOpen: () => false,
+    isInternal: () => false,
+    roleOf: (req) => currentUser(req)?.role,
+    childOf: (req) => {
+      const current = currentUser(req);
+      return current ? { child: Boolean(current.child), catalogue: Boolean(current.catalogue) } : undefined;
+    },
+  }));
+  app.use("/api", passwordChangeMiddleware({
+    isOpen: () => false,
+    isInternal: () => false,
+    mustChange: (req) => currentUser(req)?.mustChangePassword,
+  }));
+  app.use("/api", twoFactorSetupMiddleware({
+    isOpen: () => false,
+    isInternal: () => false,
+    required: (req) => {
+      const current = currentUser(req);
+      return Boolean(current && settings.requireAdminTwoFactor && current.role === "admin" && !current.child && !current.twoFactor);
+    },
+  }));
+  app.use("/api", restrictedMiddleware({ isOpen: () => false, isInternal: () => false }));
+  const result: Harness = {
+    base: "",
+    users,
+    libraries,
+    settings,
+    copies,
+    files,
+    hidden,
+    viewers,
+    active,
+    destroyed,
+    stoppedSessions,
+    get requireAccessCalls() { return harness.requireAccessCalls; },
+    set afterPersist(hook) { harness.afterPersist = hook; },
+    get afterPersist() { return harness.afterPersist; },
+    tickets,
+    close: async () => undefined,
+  };
+  registerTvAddonRoutes(app, {
+    store,
+    needsSetup: () => false,
+    currentSession: () => undefined,
+    currentUser,
+    isSecure: () => false,
+    stopOwnedPlayback: async (sid) => {
+      stoppedSessions.push(sid);
+      for (const entry of active) if (entry.sid === sid) entry.res.destroy();
+    },
+    stopUserSessions: async () => undefined,
+    requireAccess: (req) => {
+      harness.requireAccessCalls += 1;
+      if (result.requireAccessFailure
+        || (result.requireAccessFailureAfter !== undefined && harness.requireAccessCalls > result.requireAccessFailureAfter)) {
+        throw result.requireAccessFailure ?? new ForbiddenError();
+      }
+      options.requireAccess?.(req);
+    },
+    stopContentAccess: async () => undefined,
+    libraryTarget: async (value, viewer) => {
+      viewers.push(viewer?.id);
+      if (!viewer) throw new Error("the addon media path must resolve with a live viewer");
+      const parsed = parseLibraryPath(value);
+      const owner = parsed ? libraries.find((entry) => entry.id === parsed.libraryId) : undefined;
+      if (!parsed || !owner || !libraryVisible(owner, viewer) || hidden.has(value)) throw new Error("hidden");
+      const target = files.get(value);
+      if (!target) throw new Error("missing");
+      return target;
+    },
+    nestedHidden: (owner, relative, viewer) => Boolean(viewer && hidden.has(`${owner.id}/${relative}`)),
+    localCopies: async (type, id) => copies.get(`${type}:${id}`) ?? [],
+    trackMedia: (owner: ResourceOwner, res: express.Response) => {
+      const entry: Active = { sid: owner.sid, destroyed: false, res };
+      const original = res.destroy.bind(res);
+      entry.res = { destroy() { entry.destroyed = true; destroyed.push(entry.sid); original(); } };
+      if (options.stallMedia) {
+        let stalled = false;
+        res.write = ((...args: unknown[]) => {
+          if (!stalled) {
+            stalled = true;
+            res.flushHeaders();
+            return false;
+          }
+          return (express.response.write as (...values: unknown[]) => boolean).apply(res, args);
+        }) as typeof res.write;
+      }
+      active.add(entry);
+      res.once("close", () => active.delete(entry));
+    },
+    tickets,
+  });
+  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
+    res.status(status).json({ error: error instanceof Error ? error.message : String(error), messageKey: messageKeyOf(error) });
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  result.base = `http://127.0.0.1:${port}`;
+  result.close = async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  };
+  return result;
+};
+
+const manager = (
+  harness: Harness,
+  userId: string,
+  childId?: string,
+  init: {
+    method?: string;
+    fetchSite?: string;
+    origin?: string;
+    contentType?: string | null;
+    intent?: boolean;
+    body?: unknown;
+  } = {},
+) => {
+  const method = init.method ?? "GET";
+  const mutation = method !== "GET";
+  const contentType = init.contentType === undefined ? (mutation ? "application/json" : null) : init.contentType;
+  return fetch(`${harness.base}/api/tv-addon/installation${childId ? `?childId=${childId}` : ""}`, {
+    method,
+    headers: {
+      "x-user": userId,
+      ...(init.fetchSite ? { "sec-fetch-site": init.fetchSite } : {}),
+      ...(init.origin ? { origin: init.origin } : {}),
+      ...(init.intent ? { "x-tv-addon-intent": "manage" } : {}),
+      ...(contentType ? { "content-type": contentType } : {}),
+    },
+    body: mutation && init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+};
+
+const issue = async (harness: Harness, userId: string, childId?: string) => {
+  const response = await manager(harness, userId, childId, { method: "POST", body: {} });
+  assert.equal(response.status, 200, await response.clone().text());
+  const body = await response.json() as { active: boolean; manifestUrl: string };
+  assert.equal(body.active, true);
+  return body.manifestUrl;
+};
+
+const bearerOf = (manifestUrl: string) => {
+  const parts = new URL(manifestUrl).pathname.split("/").filter(Boolean);
+  return parts[parts.indexOf("tv-addon") + 1]!;
+};
+const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id: string) => {
+  const bearer = bearerOf(manifestUrl);
+  const response = await fetch(`${harness.base}/tv-addon/${bearer}/stream/${type}/${id}.json`);
+  assert.equal(response.status, 200);
+  return response.json() as Promise<{ streams: Array<{ name: string; title: string; url: string; behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean } }> }>;
+};
+
+test("management is adult-self only, with an administrator's explicit child target", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const initial = await manager(harness, ADULT);
+  assert.equal(initial.status, 200);
+  assert.deepEqual(await initial.json(), { active: false });
+  const manifestUrl = await issue(harness, ADULT);
+  assert.match(manifestUrl, /^http:\/\/127\.0\.0\.1:\d+\/tv-addon\/usr_00000002\.[A-Za-z0-9_-]{43}\/manifest\.json$/);
+  assert.deepEqual(await (await manager(harness, ADULT)).json(), { active: true }, "GET never returns the clear URL");
+
+  assert.equal((await manager(harness, OTHER, CHILD, { method: "POST", body: {} })).status, 403, "another adult cannot target a child");
+  assert.equal((await manager(harness, ADMIN, OTHER, { method: "POST", body: {} })).status, 403, "an adult target other than a child is refused");
+  assert.equal((await manager(harness, CHILD, undefined, { method: "POST", body: {} })).status, 403, "a child cannot provision");
+  assert.match(await issue(harness, ADMIN, CHILD), new RegExp(`^http://127\\.0\\.0\\.1:\\d+/tv-addon/${CHILD}\\.`));
+
+  harness.users.find((entry) => entry.id === ADULT)!.disabled = true;
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", body: {} })).status, 403);
+});
+
+test("mutations require same-origin browser intent and JSON or an explicit intent header", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const origin = harness.base;
+
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", origin: "https://evil.example", body: {} })).status, 403);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", fetchSite: "same-site", body: {} })).status, 403);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", contentType: "text/plain", body: {} })).status, 415);
+  assert.equal(harness.users.find((entry) => entry.id === ADULT)!.addonInstallationDigest, undefined);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", origin, body: {} })).status, 200);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", contentType: null, body: {} })).status, 415);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", contentType: "text/plain", intent: true, body: {} })).status, 200);
+
+  const previous = process.env.RESTRICTED_MODE;
+  process.env.RESTRICTED_MODE = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.RESTRICTED_MODE;
+    else process.env.RESTRICTED_MODE = previous;
+  });
+  assert.equal((await manager(harness, ADULT)).status, 200);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", body: {} })).status, 403);
+});
+
+test("PUBLIC_URL wins with its base path, while no configured value uses only the request host", () => {
+  const request = {
+    protocol: "http",
+    socket: { encrypted: false },
+    get: (name: string) => name === "host" ? "192.168.1.20:8090" : undefined,
+  } as unknown as express.Request;
+  assert.equal(addonBaseUrl(request, "https://media.example.test/stremio/"), "https://media.example.test/stremio");
+  assert.equal(addonBaseUrl(request, "javascript:alert(1)"), "http://192.168.1.20:8090");
+  assert.equal(addonBaseUrl({ ...request, get: (name: string) => name === "host" ? "evil.example/path" : undefined } as express.Request, ""), undefined);
+});
+
+test("a live administrator two-factor requirement blocks management and issued media", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADMIN);
+  const stream = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  harness.settings.requireAdminTwoFactor = true;
+  assert.equal((await manager(harness, ADMIN, undefined, { method: "POST", body: {} })).status, 403);
+  assert.equal((await fetch(stream.streams[0]!.url)).status, 404);
+});
+
+test("a queued mutation rechecks the browser session and cannot return a stale URL", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.requireAccessFailure = new ForbiddenError();
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", body: {} })).status, 403);
+  assert.equal(harness.users.find((entry) => entry.id === ADULT)!.addonInstallationDigest, undefined);
+  assert.ok(harness.requireAccessCalls > 0);
+
+  harness.requireAccessFailure = undefined;
+  const persisted = deferred();
+  const release = deferred();
+  harness.afterPersist = async () => {
+    persisted.resolve();
+    await release.promise;
+  };
+  const pending = manager(harness, ADULT, undefined, { method: "POST", body: {} });
+  await persisted.promise;
+  harness.users.find((entry) => entry.id === ADULT)!.disabled = true;
+  release.resolve();
+  const response = await pending;
+  assert.equal(response.status, 403);
+  assert.equal((await response.text()).includes("manifestUrl"), false);
+});
+
+test("a session revoked after persistence cannot receive the newly issued URL", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.requireAccessFailureAfter = 1;
+  const response = await manager(harness, ADULT, undefined, { method: "POST", body: {} });
+  assert.equal(response.status, 403);
+  assert.equal((await response.text()).includes("manifestUrl"), false);
+  assert.ok(harness.requireAccessCalls >= 2);
+});
+
+test("manifest, streams and media preflight are cookie-free and media URLs contain no bearer", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await fetch(manifestUrl, { headers: { cookie: "should=not-be-read" } });
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get("access-control-allow-origin"), "*");
+  assert.equal(manifest.headers.get("access-control-allow-credentials"), null);
+  assert.match(manifest.headers.get("cache-control") ?? "", /private/);
+  assert.match(manifest.headers.get("cache-control") ?? "", /no-store/);
+  const addon = await manifest.json() as { catalogs: unknown[]; resources: unknown[]; types: string[] };
+  assert.deepEqual(addon.catalogs, []);
+  assert.deepEqual(addon.resources, [{ name: "stream", types: ["movie", "series"], idPrefixes: ["tt"] }]);
+  const manifestHead = await fetch(manifestUrl, { method: "HEAD" });
+  assert.equal(manifestHead.status, 200);
+  assert.equal(await manifestHead.text(), "");
+
+  const bearer = bearerOf(manifestUrl);
+  const streamPath = `${harness.base}/tv-addon/${bearer}/stream/movie/tt1.json`;
+  const streamHead = await fetch(streamPath, { method: "HEAD" });
+  assert.equal(streamHead.status, 200);
+  assert.equal(await streamHead.text(), "");
+  const stream = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  const ticketUrl = stream.streams[0]!.url;
+  assert.match(ticketUrl, new RegExp(`^${harness.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/tv-addon/media/[A-Za-z0-9_-]{43}$`));
+  assert.equal(ticketUrl.includes(bearer), false, "the installation credential never reaches a player");
+  assert.equal(JSON.stringify(stream).includes("file://"), false);
+  assert.equal(JSON.stringify(stream).includes("Heat.mkv"), true, "an accessible filename is allowed");
+  assert.equal(JSON.stringify(stream).includes(LIBRARY), false, "the library key does not escape");
+
+  for (const pathname of [manifestUrl, streamPath, ticketUrl]) {
+    const options = await fetch(pathname, {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://tv.example.test",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "Range",
+      },
+    });
+    assert.equal(options.status, 204);
+    assert.match(options.headers.get("access-control-allow-methods") ?? "", /OPTIONS/);
+    assert.match(options.headers.get("access-control-allow-headers") ?? "", /Range/);
+  }
+});
+
+test("movie and exact episode play with HEAD, Range and bytes */size on 416", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const movie = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  const episode = await streamsOf(harness, manifestUrl, "series", "tt2:1:2");
+  assert.equal(movie.streams.length, 1);
+  assert.equal(episode.streams.length, 1);
+  assert.equal((await streamsOf(harness, manifestUrl, "series", "tt2:1:3")).streams.length, 0);
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt2")).streams.length, 0);
+
+  const head = await fetch(movie.streams[0]!.url, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), String(MOVIE_BYTES.length));
+  assert.equal(await head.text(), "");
+  const range = await fetch(movie.streams[0]!.url, { headers: { range: "bytes=2-5" } });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get("content-range"), `bytes 2-5/${MOVIE_BYTES.length}`);
+  assert.equal(await range.text(), "2345");
+  const refused = await fetch(movie.streams[0]!.url, { headers: { range: `bytes=${MOVIE_BYTES.length + 1}-` } });
+  assert.equal(refused.status, 416);
+  assert.equal(refused.headers.get("content-range"), `bytes */${MOVIE_BYTES.length}`);
+  assert.equal(await (await fetch(episode.streams[0]!.url)).text(), "episode-data");
+  assert.equal(harness.viewers.includes(undefined), false, "libraryTarget always receives the live viewer");
+});
+
+test("all currently accessible copies are returned with safe distinct names and actual sizes", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  harness.hidden.add(`${NESTED}/Secret.mkv`);
+  const streams = await streamsOf(harness, manifestUrl, "movie", "tt4");
+  assert.equal(streams.streams.length, 2, "the inaccessible nested copy is omitted");
+  assert.deepEqual(streams.streams.map((stream) => stream.behaviorHints?.filename).sort(), ["Heat.1080p.mkv", "Heat.mkv"]);
+  assert.deepEqual(streams.streams.map((stream) => stream.behaviorHints?.videoSize).sort((a, b) => a! - b!), [9, MOVIE_BYTES.length]);
+  for (const stream of streams.streams) {
+    assert.equal(stream.url.includes(bearerOf(manifestUrl)), false);
+    assert.equal(JSON.stringify(stream).includes("/Heat"), false, "only the basename is returned");
+    assert.equal(stream.behaviorHints?.notWebReady, true, "HTTP MKV playback is not web-ready");
+  }
+});
+
+test("https MP4 streams omit notWebReady while HTTP or non-MP4 streams set it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const previous = process.env.PUBLIC_URL;
+  process.env.PUBLIC_URL = "https://tv.example.test/stremio";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PUBLIC_URL;
+    else process.env.PUBLIC_URL = previous;
+  });
+  const manifestUrl = await issue(harness, ADULT);
+  assert.match(manifestUrl, /^https:\/\/tv\.example\.test\/stremio\/tv-addon\//);
+  const mp4 = await streamsOf(harness, manifestUrl, "movie", "tt5");
+  assert.equal(mp4.streams[0]!.behaviorHints?.notWebReady, undefined);
+
+  delete process.env.PUBLIC_URL;
+  const httpManifest = await issue(harness, ADULT);
+  const httpMp4 = await streamsOf(harness, httpManifest, "movie", "tt5");
+  assert.equal(httpMp4.streams[0]!.behaviorHints?.notWebReady, true, "HTTP playback is not web-ready");
+  const mkv = await streamsOf(harness, httpManifest, "movie", "tt1");
+  assert.equal(mkv.streams[0]!.behaviorHints?.notWebReady, true, "non-MP4 playback is not web-ready");
+});
+
+test("rotation, removal, tampering, expiry and account gates fail closed", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const firstManifest = await issue(harness, ADULT);
+  const first = (await streamsOf(harness, firstManifest, "movie", "tt1")).streams[0]!;
+  const firstSid = addonInstallationSid(harness.users.find((entry) => entry.id === ADULT)!)!;
+  const otherManifest = await issue(harness, OTHER);
+  const other = (await streamsOf(harness, otherManifest, "movie", "tt1")).streams[0]!;
+  assert.equal((await fetch(other.url)).status, 200);
+
+  const tampered = first.url.replace(/[^/]$/, (character) => character === "A" ? "B" : "A");
+  assert.equal((await fetch(tampered)).status, 404);
+  const rotated = await issue(harness, ADULT);
+  assert.equal((await fetch(firstManifest)).status, 404);
+  assert.equal((await fetch(first.url)).status, 404);
+  assert.equal((await fetch(other.url)).status, 200, "another installation is untouched");
+  assert.ok(harness.stoppedSessions.includes(firstSid));
+
+  const current = (await streamsOf(harness, rotated, "movie", "tt1")).streams[0]!;
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", body: {} })).status, 200);
+  assert.equal((await fetch(current.url)).status, 404);
+  assert.equal((await manager(harness, OTHER, undefined, { method: "DELETE", body: {} })).status, 200);
+  assert.equal((await fetch(other.url)).status, 404);
+
+  const expiringManifest = await issue(harness, OTHER);
+  const expiring = (await streamsOf(harness, expiringManifest, "movie", "tt1")).streams[0]!;
+  const clock = harness.tickets as unknown as { now: () => number };
+  const before = clock.now();
+  clock.now = () => before + 13 * 60 * 60_000;
+  assert.equal((await fetch(expiring.url)).status, 404, "expiry wins even when the file is unchanged");
+});
+
+test("media reads re-evaluate disabled, password, secret, revocation and MFA state without a bearer", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const ticket = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[0]!.url;
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+
+  account.disabled = true;
+  assert.equal((await fetch(ticket)).status, 404);
+  account.disabled = false;
+  account.mustChangePassword = true;
+  assert.equal((await fetch(ticket)).status, 404);
+  account.mustChangePassword = false;
+  account.secret = "changed-secret";
+  assert.equal((await fetch(ticket)).status, 404);
+  account.secret = `${ADULT}-secret`;
+  account.addonInstallationDigest = "b".repeat(64);
+  assert.equal((await fetch(ticket)).status, 404);
+});
+
+test("invisible, nested and missing copies return no stream", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  harness.libraries[1]!.visibleTo = [];
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt4")).streams.length, 2);
+  harness.libraries[1]!.visibleTo = [ADULT];
+  harness.hidden.add(`${LIBRARY}/Heat.1080p.mkv`);
+  harness.hidden.add(`${NESTED}/Secret.mkv`);
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt4")).streams.length, 1);
+  harness.files.delete(`${LIBRARY}/Heat.mkv`);
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt4")).streams.length, 0);
+});
+
+test("rotation stops the installation's outstanding response and leaves another account alone", async (t) => {
+  const harness = await mount({ stallMedia: true });
+  t.after(harness.close);
+  const one = await issue(harness, ADULT);
+  const two = await issue(harness, OTHER);
+  const oneStream = (await streamsOf(harness, one, "movie", "tt1")).streams[0]!;
+  const twoStream = (await streamsOf(harness, two, "movie", "tt1")).streams[0]!;
+  const oneResponse = await fetch(oneStream.url);
+  const twoResponse = await fetch(twoStream.url);
+  assert.equal(oneResponse.status, 200);
+  assert.equal(twoResponse.status, 200);
+  assert.equal(harness.active.size, 2);
+  const oldSid = addonInstallationSid(harness.users.find((entry) => entry.id === ADULT)!)!;
+  await issue(harness, ADULT);
+  assert.ok(harness.destroyed.includes(oldSid));
+  assert.equal(harness.destroyed.some((sid) => sid.startsWith("addon-") && sid !== oldSid), false);
+  await oneResponse.body?.cancel().catch(() => undefined);
+  await twoResponse.body?.cancel().catch(() => undefined);
+});
+
+test("the digest never escapes and unknown public paths cannot reach the SPA fallback", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const digest = harness.users.find((entry) => entry.id === ADULT)!.addonInstallationDigest!;
+  assert.equal(JSON.stringify(await (await manager(harness, ADULT)).json()).includes(digest), false);
+  assert.equal((await fetch(`${harness.base}/tv-addon/not-a-bearer/manifest.json`)).status, 404);
+  const unknown = await fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/subtitles/movie/tt1.json`);
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(await unknown.json(), { error: "Not found." });
+});

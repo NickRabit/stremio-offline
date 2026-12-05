@@ -1,0 +1,431 @@
+import type express from "express";
+import { randomBytes } from "node:crypto";
+import { stat } from "node:fs/promises";
+import {
+  addonInstallationSid,
+  issueAddonInstallation,
+  readAddonInstallation,
+  readAddonInstallationAccount,
+  revokeAddonInstallation,
+} from "../addon-installation.js";
+import { AppError } from "../errors.js";
+import {
+  libraryFor,
+  libraryVisible,
+  parseLibraryPath,
+  posixBase,
+  type LibraryRecord,
+  type Viewer,
+} from "../libraries.js";
+import { ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
+import { ForbiddenError } from "../roles.js";
+import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
+import { asyncRoute, type RouteContext } from "./context.js";
+
+const ADDON_MOVIE_ID = /^tt\d{1,10}$/;
+const ADDON_SERIES_ID = /^(tt\d{1,10}):(\d{1,4}):(\d{1,4})$/;
+const ADDON_TICKET_ID = /^[A-Za-z0-9_-]{43}$/;
+const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
+const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
+const ADDON_TICKET_LIMIT = 10_000;
+const ADDON_HOST = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?$/i;
+
+export interface AddonLocalCopy {
+  key: string;
+  libraryId: string;
+  size: number;
+  modified: string;
+}
+
+export interface AddonMediaTicket {
+  owner: ResourceOwner;
+  libraryId: string;
+  key: string;
+  scope: "movie" | "series";
+  issuedAt: number;
+  expiresAt: number;
+}
+
+/** Opaque one-file URLs with a bounded in-memory lifetime. */
+export class AddonMediaTickets {
+  private entries = new Map<string, AddonMediaTicket>();
+  private prunedAt = Number.NEGATIVE_INFINITY;
+
+  constructor(
+    private now = Date.now,
+    private limit = ADDON_TICKET_LIMIT,
+    private ttlMs = ADDON_TICKET_TTL_MS,
+  ) {}
+
+  private prune(force = false) {
+    const now = this.now();
+    if (!force && now - this.prunedAt < 30_000) return;
+    this.prunedAt = now;
+    for (const [id, ticket] of this.entries) if (ticket.expiresAt <= now) this.entries.delete(id);
+  }
+
+  issue(ticket: Omit<AddonMediaTicket, "issuedAt" | "expiresAt">): { id: string; ticket: AddonMediaTicket } {
+    this.prune();
+    while (this.entries.size >= this.limit) this.entries.delete(this.entries.keys().next().value!);
+    const id = randomBytes(32).toString("base64url");
+    const issuedAt = this.now();
+    const stored = { ...ticket, issuedAt, expiresAt: issuedAt + this.ttlMs };
+    this.entries.set(id, stored);
+    return { id, ticket: stored };
+  }
+
+  get(id: string): AddonMediaTicket | undefined {
+    this.prune();
+    if (!ADDON_TICKET_ID.test(id)) return undefined;
+    const ticket = this.entries.get(id);
+    if (!ticket) return undefined;
+    if (ticket.expiresAt <= this.now()) {
+      this.entries.delete(id);
+      return undefined;
+    }
+    return ticket;
+  }
+
+  revokeInstallation(installationSid: string): void {
+    for (const [id, ticket] of this.entries) {
+      if (ticket.owner.sid === installationSid) this.entries.delete(id);
+    }
+  }
+}
+
+export interface TvAddonDeps extends RouteContext {
+  libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
+  nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
+  localCopies(type: string, id: string, viewer: Viewer): Promise<AddonLocalCopy[]>;
+  trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string, subject?: {
+    device?: boolean;
+    addonKey?: string;
+    libraryId?: string;
+  }): void;
+  tickets: AddonMediaTickets;
+}
+
+const addonHeaders = (res: express.Response) => {
+  res.setHeader("cache-control", "private, no-store, max-age=0");
+  res.setHeader("access-control-allow-origin", "*");
+  res.setHeader("access-control-allow-methods", "GET, HEAD, OPTIONS");
+  res.setHeader("access-control-allow-headers", "Range");
+  res.setHeader("access-control-expose-headers", "Content-Length, Content-Range, Accept-Ranges");
+  res.setHeader("cross-origin-resource-policy", "cross-origin");
+};
+
+const notFound = (res: express.Response) => {
+  addonHeaders(res);
+  res.status(404).json({ error: "Not found." });
+};
+
+const configuredBase = (value: string | undefined): string | undefined => {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) return undefined;
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The request's own host, never a forwarded host or a caller-supplied return address. */
+const requestBase = (req: express.Request): string | undefined => {
+  const host = req.get("host");
+  if (!host || !ADDON_HOST.test(host)) return undefined;
+  const protocol = req.protocol === "https" || (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? "https" : "http";
+  try {
+    const url = new URL(`${protocol}://${host}`);
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A configured public address wins; otherwise the TV used the request host to reach us. */
+export const addonBaseUrl = (req: express.Request, configured = process.env.PUBLIC_URL): string | undefined =>
+  configuredBase(configured) ?? requestBase(req);
+
+const mutationRequest: express.RequestHandler = (req, _res, next) => {
+  const fetchSite = req.get("sec-fetch-site");
+  if (fetchSite !== undefined && fetchSite !== "same-origin") return next(new ForbiddenError());
+  const origin = req.get("origin");
+  if (origin !== undefined) {
+    const configured = configuredBase(process.env.PUBLIC_URL);
+    const allowed = new Set([
+      configured ? new URL(configured).origin : "",
+      requestBase(req) ?? "",
+    ].filter(Boolean));
+    if (!allowed.has(origin)) return next(new ForbiddenError());
+  }
+  const json = /^application\/json(?:\s*;|$)/i.test(req.get("content-type") ?? "");
+  const intent = req.get("x-tv-addon-intent") === "manage";
+  if (!json && !intent) {
+    return next(new AppError("The request was not understood.", "err.invalidRequest", 415));
+  }
+  next();
+};
+
+const targetChildId = (req: express.Request): string | undefined => {
+  const values = [req.query.childId, (req.body as { childId?: unknown } | undefined)?.childId]
+    .filter((value) => value !== undefined);
+  if (values.length === 0) return undefined;
+  if (values.some((value) => typeof value !== "string" || !USER_ID.test(value))) {
+    throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+  }
+  if (new Set(values).size > 1) throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+  return values[0] as string;
+};
+
+const actorRequired = (user: UserRecord | undefined): UserRecord => {
+  if (!user) throw new ResourceError(401, "AUTH_REQUIRED");
+  return user;
+};
+
+const subjectFor = (users: UserRecord[], actor: UserRecord, childId: string | undefined): UserRecord => {
+  const subject = childId ? findUserById(users, childId) : actor;
+  if (!subject || subject.disabled || subject.mustChangePassword || actor.disabled || actor.mustChangePassword || actor.child) {
+    throw new ForbiddenError();
+  }
+  if (subject.id !== actor.id && (actor.role !== "admin" || !subject.child)) throw new ForbiddenError();
+  return subject;
+};
+
+const liveActor = (
+  state: { users?: UserRecord[]; settings: Parameters<typeof twoFactorSetupRequired>[1] },
+  actor: UserRecord,
+): UserRecord => {
+  const current = findUserById(state.users ?? [], actor.id);
+  if (!current || current.secret !== actor.secret || current.disabled || current.mustChangePassword || current.child) {
+    throw new ForbiddenError();
+  }
+  if (twoFactorSetupRequired(current, state.settings)) {
+    throw new AppError("Set up two-factor sign-in before continuing.", "err.twoFactorSetupRequired", 403);
+  }
+  return current;
+};
+
+const currentTarget = (deps: TvAddonDeps, actor: UserRecord, childId: string | undefined): UserRecord => {
+  const live = liveActor({ users: deps.store.users(), settings: deps.store.settings() }, actor);
+  return subjectFor(deps.store.users(), live, childId);
+};
+
+const installationAccount = (
+  deps: TvAddonDeps,
+  owner: ResourceOwner,
+  libraryId: string,
+): UserRecord | undefined => {
+  const user = findUserById(deps.store.users(), owner.userId);
+  if (!user || addonInstallationSid(user) !== owner.sid) return undefined;
+  return readAddonInstallationAccount(deps.store, user, { libraryId });
+};
+
+const readableCopy = (
+  deps: TvAddonDeps,
+  owner: ResourceOwner,
+  key: string,
+  libraryId: string,
+): UserRecord | undefined => {
+  const user = installationAccount(deps, owner, libraryId);
+  if (!user) return undefined;
+  const parsed = parseLibraryPath(key);
+  if (!parsed || parsed.libraryId !== libraryId) return undefined;
+  const library = libraryFor(deps.store.libraries(), libraryId);
+  const viewer: Viewer = { id: user.id, role: user.role };
+  if (!library || !library.enabled || !libraryVisible(library, viewer) || deps.nestedHidden(library, parsed.relative, viewer)) return undefined;
+  return user;
+};
+
+const safeName = (value: string | undefined, key: string): string | undefined => {
+  if (!value) return undefined;
+  return safeSourceText(value, {
+    url: `file://${key}`,
+    behaviorHints: { filename: value },
+  });
+};
+
+const manifest = {
+  id: "community.stremio-offline.local",
+  version: "1.0.0",
+  name: "Stremio Offline",
+  description: "Local films and episodes from Stremio Offline.",
+  resources: [{ name: "stream", types: ["movie", "series"], idPrefixes: ["tt"] }],
+  types: ["movie", "series"],
+  catalogs: [],
+  idPrefixes: ["tt"],
+};
+
+export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDeps): void {
+  const { store, currentUser, libraryTarget, localCopies, trackMedia, tickets, stopOwnedPlayback } = deps;
+
+  const sendState = (res: express.Response, active: boolean, manifestUrl?: string) =>
+    res.json(manifestUrl ? { active, manifestUrl } : { active });
+
+  const targetForRequest = (req: express.Request) => {
+    const actor = actorRequired(currentUser(req));
+    const live = liveActor({ users: store.users(), settings: store.settings() }, actor);
+    return {
+      actor: live,
+      subject: subjectFor(store.users(), live, targetChildId(req)),
+    };
+  };
+
+  app.get("/api/tv-addon/installation", (req, res) => {
+    const { subject } = targetForRequest(req);
+    res.setHeader("cache-control", "private, no-store");
+    sendState(res, Boolean(subject.addonInstallationDigest));
+  });
+
+  app.post("/api/tv-addon/installation", mutationRequest, asyncRoute(async (req, res) => {
+    const actor = actorRequired(currentUser(req));
+    const childId = targetChildId(req);
+    const base = addonBaseUrl(req);
+    if (!base) throw new AppError("The addon address is not available. Configure PUBLIC_URL.", "err.tvAddonOrigin", 409);
+    let token = "";
+    let previousSid: string | undefined;
+    let issuedSid: string | undefined;
+    await store.update((state) => {
+      deps.requireAccess(req);
+      const current = liveActor(state, actor);
+      const subject = subjectFor(state.users ?? [], current, childId);
+      previousSid = addonInstallationSid(subject);
+      token = issueAddonInstallation(subject);
+      issuedSid = addonInstallationSid(subject);
+    });
+    if (previousSid) {
+      tickets.revokeInstallation(previousSid);
+      await stopOwnedPlayback(previousSid);
+    }
+    deps.requireAccess(req);
+    const subject = currentTarget(deps, actor, childId);
+    if (!token || !issuedSid || addonInstallationSid(subject) !== issuedSid) throw new ForbiddenError();
+    res.setHeader("cache-control", "private, no-store");
+    sendState(res, true, `${base}/tv-addon/${encodeURIComponent(token)}/manifest.json`);
+  }));
+
+  app.delete("/api/tv-addon/installation", mutationRequest, asyncRoute(async (req, res) => {
+    const actor = actorRequired(currentUser(req));
+    const childId = targetChildId(req);
+    let previousSid: string | undefined;
+    await store.update((state) => {
+      deps.requireAccess(req);
+      const current = liveActor(state, actor);
+      const subject = subjectFor(state.users ?? [], current, childId);
+      previousSid = addonInstallationSid(subject);
+      if (subject.addonInstallationDigest) revokeAddonInstallation(subject);
+    });
+    if (previousSid) {
+      tickets.revokeInstallation(previousSid);
+      await stopOwnedPlayback(previousSid);
+    }
+    res.setHeader("cache-control", "private, no-store");
+    sendState(res, false);
+  }));
+
+  app.options([
+    "/tv-addon/:bearer/manifest.json",
+    "/tv-addon/:bearer/stream/:type/:file",
+    "/tv-addon/media/:ticket",
+  ], (_req, res) => {
+    addonHeaders(res);
+    res.status(204).end();
+  });
+
+  app.get("/tv-addon/:bearer/manifest.json", (req, res) => {
+    addonHeaders(res);
+    const bearer = String(req.params.bearer);
+    if (!ADDON_BEARER.test(bearer) || !readAddonInstallation(store, bearer)) return notFound(res);
+    res.json(manifest);
+  });
+
+  app.get("/tv-addon/:bearer/stream/:type/:file", asyncRoute(async (req, res) => {
+    addonHeaders(res);
+    const bearer = String(req.params.bearer);
+    const type = String(req.params.type);
+    const file = String(req.params.file);
+    const install = ADDON_BEARER.test(bearer) ? readAddonInstallation(store, bearer) : undefined;
+    if (!install) return notFound(res);
+    if (!file.endsWith(".json")) return res.json({ streams: [] });
+    const id = file.slice(0, -5);
+    if (type !== "movie" && type !== "series") return res.json({ streams: [] });
+    if (type === "movie" ? !ADDON_MOVIE_ID.test(id) : !ADDON_SERIES_ID.test(id)) return res.json({ streams: [] });
+    const installationSid = addonInstallationSid(install);
+    if (!installationSid) return notFound(res);
+    const viewer: Viewer = { id: install.id, role: install.role };
+    const copies = await localCopies(type, id, viewer).catch(() => []);
+    const base = addonBaseUrl(req);
+    if (!base) return res.json({ streams: [] });
+
+    const streams = [];
+    for (const copy of copies) {
+      const owner: ResourceOwner = { userId: install.id, sid: installationSid, expiresAt: Date.now() + ADDON_TICKET_TTL_MS };
+      if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
+      const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
+      const info = target ? await stat(target).catch(() => undefined) : undefined;
+      if (!target || !info?.isFile()) continue;
+      const live = readableCopy(deps, owner, copy.key, copy.libraryId);
+      if (!live) continue;
+      const issued = tickets.issue({
+        owner: { ...owner, userId: live.id, expiresAt: Date.now() + ADDON_TICKET_TTL_MS },
+        libraryId: copy.libraryId,
+        key: copy.key,
+        scope: type,
+      });
+      const url = `${base}/tv-addon/media/${issued.id}`;
+      const filename = safeName(posixBase(copy.key), copy.key) ?? "Local media";
+      const notWebReady = !url.startsWith("https://") || !/\.(?:mp4|m4v)$/i.test(filename);
+      streams.push({
+        name: "Stremio Offline",
+        title: filename,
+        url,
+        behaviorHints: {
+          filename,
+          videoSize: info.size,
+          ...(notWebReady ? { notWebReady: true } : {}),
+        },
+      });
+    }
+    return res.json({ streams });
+  }));
+
+  app.get("/tv-addon/media/:ticket", asyncRoute(async (req, res) => {
+    addonHeaders(res);
+    const ticketId = String(req.params.ticket);
+    const ticket = tickets.get(ticketId);
+    if (!ticket) return notFound(res);
+    const before = installationAccount(deps, ticket.owner, ticket.libraryId);
+    if (!before) return notFound(res);
+    const viewer: Viewer = { id: before.id, role: before.role };
+    const target = await libraryTarget(ticket.key, viewer).catch(() => undefined);
+    const info = target ? await stat(target).catch(() => undefined) : undefined;
+    if (!target || !info?.isFile()) return notFound(res);
+    const live = readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId);
+    if (!live || tickets.get(ticketId) !== ticket) return notFound(res);
+    trackMedia(ticket.owner, res, undefined, { libraryId: ticket.libraryId });
+    res.sendFile(target, {
+      acceptRanges: true,
+      cacheControl: false,
+      dotfiles: "deny",
+      etag: false,
+      lastModified: false,
+    }, (error) => {
+      if (!error) return;
+      if (!res.headersSent) {
+        if ((error as { status?: unknown }).status === 416) {
+          res.setHeader("content-range", `bytes */${info.size}`);
+          return void res.status(416).end();
+        }
+        return notFound(res);
+      }
+      if (!res.destroyed) res.destroy();
+    });
+  }));
+
+  app.use("/tv-addon", (_req, res) => {
+    res.setHeader("cache-control", "private, no-store");
+    res.status(404).json({ error: "Not found." });
+  });
+}

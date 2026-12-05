@@ -4,6 +4,7 @@ import { contentReadable, type AccessSource, type ContentReadNeed } from "./revo
 import { findUserById, twoFactorSetupRequired, type UserRecord } from "./users.js";
 
 const TOKEN_PATTERN = /^(usr_[a-f0-9]{8})\.[A-Za-z0-9_-]{43}$/;
+const INSTALLATION_GENERATION = "stremio-offline/addon-installation/v1\0";
 
 const digest = (secret: string, token: string): Buffer =>
   createHmac("sha256", secret).update(token).digest();
@@ -19,6 +20,19 @@ export function revokeAddonInstallation(user: UserRecord): void {
   delete user.addonInstallationDigest;
 }
 
+/** An external installation session, derived from both the account secret and the digest. */
+export function addonInstallationSid(user: UserRecord): string | undefined {
+  const stored = user.addonInstallationDigest;
+  if (typeof stored !== "string" || !/^[a-f0-9]{64}$/.test(stored)) return undefined;
+  const generation = createHmac("sha256", user.secret)
+    .update(INSTALLATION_GENERATION)
+    .update(user.id)
+    .update("\0")
+    .update(stored)
+    .digest("base64url");
+  return `addon-${generation}`;
+}
+
 /** Resolves an installation against current live account state, never as a browser session. */
 export function resolveAddonInstallation(users: UserRecord[], bearer: string): UserRecord | undefined {
   if (typeof bearer !== "string" || bearer.length !== 56) return undefined;
@@ -31,14 +45,26 @@ export function resolveAddonInstallation(users: UserRecord[], bearer: string): U
   return timingSafeEqual(Buffer.from(stored, "hex"), digest(user.secret, bearer)) ? user : undefined;
 }
 
+type AddonAccessSource = AccessSource & { settings(): { requireAdminTwoFactor?: boolean } };
+
+/** Eligibility for an already-resolved account, without a browser session or clear bearer. */
+export function readAddonInstallationAccount(
+  source: AddonAccessSource,
+  user: UserRecord | undefined,
+  need: ContentReadNeed = {},
+): UserRecord | undefined {
+  if (!user || user.disabled || user.mustChangePassword || !addonInstallationSid(user)) return undefined;
+  if (twoFactorSetupRequired(user, source.settings())) return undefined;
+  if (need.libraryId !== undefined && REMOTE_LIBRARY_ID.test(need.libraryId)) return undefined;
+  return contentReadable(user, source, need) ? user : undefined;
+}
+
 /** Eligibility for an addon installation to read an addon or a local library. */
 export function readAddonInstallation(
-  source: AccessSource & { settings(): { requireAdminTwoFactor?: boolean } },
+  source: AddonAccessSource,
   bearer: string,
   need: ContentReadNeed = {},
 ): UserRecord | undefined {
   const user = resolveAddonInstallation(source.users(), bearer);
-  if (!user || twoFactorSetupRequired(user, source.settings())) return undefined;
-  if (need.libraryId !== undefined && REMOTE_LIBRARY_ID.test(need.libraryId)) return undefined;
-  return contentReadable(user, source, need) ? user : undefined;
+  return readAddonInstallationAccount(source, user, need);
 }

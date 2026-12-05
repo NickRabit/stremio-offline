@@ -196,6 +196,23 @@ test("a sweep for one account does not touch another", async () => {
   assert.deepEqual(h.paused, ["one"]);
 });
 
+test("an external installation session and its library subject are both revocable", async () => {
+  const h = harness();
+  const mine = owner("usr_a", "addon-generation-a");
+  const other = owner("usr_b", "addon-generation-b");
+  const duringRotation = h.track(transfer(mine, { libraryId: "lib_films" }));
+  const untouched = h.track(transfer(other, { libraryId: "lib_films" }));
+
+  await h.revocations.stopSession(mine.sid);
+  assert.equal((duringRotation as unknown as { destroyed: boolean }).destroyed, true);
+  assert.equal((untouched as unknown as { destroyed: boolean }).destroyed, false);
+
+  const duringContentRevocation = h.track(transfer(mine, { libraryId: "lib_films" }));
+  await h.revocations.stopContent({ userId: mine.userId, libraryId: "lib_films" });
+  assert.equal((duringContentRevocation as unknown as { destroyed: boolean }).destroyed, true);
+  assert.equal((untouched as unknown as { destroyed: boolean }).destroyed, false);
+});
+
 test("a library revocation reaches a lazy job that names the library only in its target settings", async () => {
   const selection: DownloadSelection = {
     addonKeys: ["stream-addon"], sourceStrategy: "priority", audioLanguage: "en", subtitleMode: "off",
