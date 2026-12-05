@@ -18,6 +18,7 @@ export const INTERFACE_STRING_KEYS = [
   "home.readyToPlay",
   "home.recent",
   "home.toConfirm",
+  "player.subtitles",
   "tvAddon.allGenres",
 ];
 

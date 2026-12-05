@@ -13,6 +13,7 @@ import { messageKeyOf } from "../errors.js";
 import { homeCatalogRowId, homeListRowId, type HomeCard, type HomeRow, type HomeRowId } from "../home.js";
 import { libraryPath, libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import { ResourceError, type ResourceOwner } from "../media-resources.js";
+import type { MediaInfo } from "../probe.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
@@ -216,6 +217,7 @@ const mount = async (options: {
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
   remoteStreams?: TvAddonDeps["remoteStreams"];
+  localCopyFacts?: TvAddonDeps["localCopyFacts"];
   addonCatalog?: TvAddonDeps["addonCatalog"];
   titleMeta?: TvAddonDeps["titleMeta"];
   tickets?: (now: () => number) => AddonMediaTickets;
@@ -480,6 +482,7 @@ const mount = async (options: {
     nestedHidden: (owner, relative, viewer) => Boolean(viewer && (hidden.has(`${owner.id}/${relative}`)
       || (viewer.role !== "admin" && adminOnly.has(`${owner.id}/${relative}`)))),
     localCopies: async (type, id) => copies.get(`${type}:${id}`) ?? [],
+    localCopyFacts: options.localCopyFacts,
     libraryTitles: async () => {
       await options.titlesGate?.();
       return titles;
@@ -666,7 +669,13 @@ const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id
   const bearer = bearerOf(manifestUrl);
   const response = await fetch(`${harness.base}/tv-addon/${bearer}/stream/${type}/${id}.json`);
   assert.equal(response.status, 200);
-  return response.json() as Promise<{ streams: Array<{ name: string; title: string; url: string; behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean } }> }>;
+  return response.json() as Promise<{ streams: Array<{
+    name: string;
+    title: string;
+    description?: string;
+    url: string;
+    behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean };
+  }> }>;
 };
 interface CatalogMeta {
   id: string;
@@ -1726,6 +1735,69 @@ test("soff movie and exact episode streams issue playable local tickets without 
   const h = /\/image\/usr_00000004\/([A-Za-z0-9_-]{22})\/poster\//.exec(nested.poster)![1]!;
   const childManifest = await issue(harness, ADMIN, CHILD);
   assert.deepEqual((await streamsOf(harness, childManifest, "movie", `soff:${h}`)).streams, []);
+});
+
+test("a soff movie describes its resolution, media facts and languages from the file", async (t) => {
+  let asked: AddonLocalCopy[] = [];
+  const info: MediaInfo = {
+    container: "matroska",
+    video: { codec: "hevc", width: 3_840, height: 2_160, transfer: "smpte2084" },
+    audio: { codec: "eac3", channels: 6 },
+    audioTracks: [
+      { index: 0, codec: "eac3", language: "cs", channels: 6 },
+      { index: 1, codec: "eac3", language: "en", channels: 6 },
+    ],
+    subtitleTracks: [],
+  };
+  const harness = await mount({
+    localCopyFacts: async (copies) => {
+      asked = copies;
+      return new Map([[copies[0]!.key, { info, subtitleSidecars: ["cs"] }]]);
+    },
+  });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const movie = (await catalogOf(harness, manifestUrl, "movie", `lib.${LIBRARY}.movie`))
+    .metas.find((meta) => meta.name === "Jak nás vidí svět")!;
+
+  const stream = (await streamsOf(harness, manifestUrl, "movie", movie.id)).streams[0]!;
+  assert.equal(stream.name, "Stremio Offline\n2160p");
+  const lines = [
+    "Jak.nas.vidi.svet.mkv",
+    "0 MB · HEVC · HDR · E-AC-3 5.1",
+    "CS, EN · Subtitles: CS",
+  ];
+  assert.equal(stream.title, lines.join("\n"));
+  assert.equal(stream.description, lines.join("\n"));
+  assert.deepEqual(asked, [{
+    key: `${LIBRARY}/Jak nas vidi svet/Jak.nas.vidi.svet.mkv`,
+    libraryId: LIBRARY,
+    size: 9,
+    modified: "2026-01-04T00:00:00.000Z",
+  }]);
+});
+
+test("a local copy without facts keeps the original name and title", async (t) => {
+  const harness = await mount({ localCopyFacts: async () => new Map() });
+  t.after(harness.close);
+  const listing = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  assert.equal(listing.streams[0]!.name, "Stremio Offline");
+  assert.equal(listing.streams[0]!.title, "Heat.mkv");
+  assert.equal(listing.streams[0]!.description, "Heat.mkv");
+});
+
+test("a failed facts read still lists the local stream", async (t) => {
+  const harness = await mount({
+    localCopyFacts: async () => {
+      throw new Error("facts unavailable");
+    },
+  });
+  t.after(harness.close);
+  const listing = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  assert.equal(listing.streams.length, 1);
+  assert.equal(listing.streams[0]!.name, "Stremio Offline");
+  assert.equal(listing.streams[0]!.title, "Heat.mkv");
+  assert.equal(listing.streams[0]!.description, "Heat.mkv");
 });
 
 test("signed title artwork survives review only while its installation and visibility are live", async (t) => {

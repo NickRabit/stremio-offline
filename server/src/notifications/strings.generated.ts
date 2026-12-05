@@ -58,6 +58,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} sign-in source was banned. Open Statistics for details.","other":"{count} sign-in sources were banned. Open Statistics for details."},
       "notify.signInBurst": {"one":"Repeated sign-in failures from {count} source. Open Statistics for details.","other":"Repeated sign-in failures from {count} sources. Open Statistics for details."},
       "notify.test": "This is a test notification from Stremio Offline.",
+      "player.subtitles": "Subtitles",
       "tvAddon.allGenres": "All"
   },
   "cs": {
@@ -117,6 +118,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} zdroj přihlášení byl zablokován. Podrobnosti najdete ve Statistikách.","few":"{count} zdroje přihlášení byly zablokovány. Podrobnosti najdete ve Statistikách.","other":"{count} zdrojů přihlášení bylo zablokováno. Podrobnosti najdete ve Statistikách."},
       "notify.signInBurst": {"one":"Opakované neúspěšné přihlášení z {count} zdroje. Podrobnosti najdete ve Statistikách.","few":"Opakované neúspěšné přihlášení z {count} zdrojů. Podrobnosti najdete ve Statistikách.","other":"Opakované neúspěšné přihlášení z {count} zdrojů. Podrobnosti najdete ve Statistikách."},
       "notify.test": "Toto je zkušební notifikace ze Stremio Offline.",
+      "player.subtitles": "Titulky",
       "tvAddon.allGenres": "Vše"
   },
   "sk": {
@@ -176,6 +178,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} zdroj prihlásenia bol zablokovaný. Podrobnosti nájdete v Štatistikách.","few":"{count} zdroje prihlásenia boli zablokované. Podrobnosti nájdete v Štatistikách.","other":"{count} zdrojov prihlásenia bolo zablokovaných. Podrobnosti nájdete v Štatistikách."},
       "notify.signInBurst": {"one":"Opakované neúspešné prihlásenie z {count} zdroja. Podrobnosti nájdete v Štatistikách.","few":"Opakované neúspešné prihlásenie z {count} zdrojov. Podrobnosti nájdete v Štatistikách.","other":"Opakované neúspešné prihlásenie z {count} zdrojov. Podrobnosti nájdete v Štatistikách."},
       "notify.test": "Toto je skúšobná notifikácia zo Stremio Offline.",
+      "player.subtitles": "titulky",
       "tvAddon.allGenres": "Všetko"
   },
   "de": {
@@ -235,6 +238,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} Anmeldequelle wurde gesperrt. Details finden Sie in der Statistik.","other":"{count} Anmeldequellen wurden gesperrt. Details finden Sie in der Statistik."},
       "notify.signInBurst": {"one":"Wiederholte fehlgeschlagene Anmeldungen von {count} Quelle. Details finden Sie in der Statistik.","other":"Wiederholte fehlgeschlagene Anmeldungen von {count} Quellen. Details finden Sie in der Statistik."},
       "notify.test": "Dies ist eine Testbenachrichtigung von Stremio Offline.",
+      "player.subtitles": "Untertitel",
       "tvAddon.allGenres": "Alle"
   },
   "es": {
@@ -294,6 +298,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"Se bloqueó {count} origen de inicio de sesión. Consulta las estadísticas para ver los detalles.","other":"Se bloquearon {count} orígenes de inicio de sesión. Consulta las estadísticas para ver los detalles."},
       "notify.signInBurst": {"one":"Inicios de sesión fallidos repetidos desde {count} origen. Consulta las estadísticas para ver los detalles.","other":"Inicios de sesión fallidos repetidos desde {count} orígenes. Consulta las estadísticas para ver los detalles."},
       "notify.test": "Esta es una notificación de prueba de Stremio Offline.",
+      "player.subtitles": "Subtítulos",
       "tvAddon.allGenres": "Todos"
   },
   "fr": {
@@ -353,6 +358,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} source de connexion a été bloquée. Consultez les statistiques pour plus de détails.","other":"{count} sources de connexion ont été bloquées. Consultez les statistiques pour plus de détails."},
       "notify.signInBurst": {"one":"Échecs de connexion répétés depuis {count} source. Consultez les statistiques pour plus de détails.","other":"Échecs de connexion répétés depuis {count} sources. Consultez les statistiques pour plus de détails."},
       "notify.test": "Ceci est une notification de test de Stremio Offline.",
+      "player.subtitles": "Sous-titres",
       "tvAddon.allGenres": "Tous"
   },
   "it": {
@@ -412,6 +418,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} origine di accesso è stata bloccata. Apri le statistiche per i dettagli.","other":"{count} origini di accesso sono state bloccate. Apri le statistiche per i dettagli."},
       "notify.signInBurst": {"one":"Accessi non riusciti ripetuti da {count} origine. Apri le statistiche per i dettagli.","other":"Accessi non riusciti ripetuti da {count} origini. Apri le statistiche per i dettagli."},
       "notify.test": "Questa è una notifica di prova da Stremio Offline.",
+      "player.subtitles": "Sottotitoli",
       "tvAddon.allGenres": "Tutti"
   },
   "pl": {
@@ -471,6 +478,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"Zablokowano {count} źródło logowania. Szczegóły znajdziesz w Statystykach.","few":"Zablokowano {count} źródła logowania. Szczegóły znajdziesz w Statystykach.","many":"Zablokowano {count} źródeł logowania. Szczegóły znajdziesz w Statystykach.","other":"Zablokowano {count} źródła logowania. Szczegóły znajdziesz w Statystykach."},
       "notify.signInBurst": {"one":"Powtarzające się nieudane logowania z {count} źródła. Szczegóły znajdziesz w Statystykach.","few":"Powtarzające się nieudane logowania z {count} źródeł. Szczegóły znajdziesz w Statystykach.","many":"Powtarzające się nieudane logowania z {count} źródeł. Szczegóły znajdziesz w Statystykach.","other":"Powtarzające się nieudane logowania z {count} źródła. Szczegóły znajdziesz w Statystykach."},
       "notify.test": "To jest powiadomienie testowe ze Stremio Offline.",
+      "player.subtitles": "Napisy",
       "tvAddon.allGenres": "Wszystkie"
   },
   "pt-BR": {
@@ -530,6 +538,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"{count} origem de login foi bloqueada. Abra as Estatísticas para ver os detalhes.","other":"{count} origens de login foram bloqueadas. Abra as Estatísticas para ver os detalhes."},
       "notify.signInBurst": {"one":"Falhas de login repetidas a partir de {count} origem. Abra as Estatísticas para ver os detalhes.","other":"Falhas de login repetidas a partir de {count} origens. Abra as Estatísticas para ver os detalhes."},
       "notify.test": "Esta é uma notificação de teste do Stremio Offline.",
+      "player.subtitles": "Legendas",
       "tvAddon.allGenres": "Todos"
   },
   "ru": {
@@ -589,6 +598,7 @@ export const NOTIFY_STRINGS: Readonly<Record<string, Readonly<Record<string, Not
       "notify.signInBan": {"one":"Заблокирован {count} источник входа. Подробности — в статистике.","few":"Заблокировано {count} источника входа. Подробности — в статистике.","many":"Заблокировано {count} источников входа. Подробности — в статистике.","other":"Заблокировано {count} источника входа. Подробности — в статистике."},
       "notify.signInBurst": {"one":"Повторные неудачные попытки входа с {count} источника. Подробности — в статистике.","few":"Повторные неудачные попытки входа с {count} источников. Подробности — в статистике.","many":"Повторные неудачные попытки входа с {count} источников. Подробности — в статистике.","other":"Повторные неудачные попытки входа с {count} источника. Подробности — в статистике."},
       "notify.test": "Это тестовое уведомление от Stremio Offline.",
+      "player.subtitles": "Субтитры",
       "tvAddon.allGenres": "Все"
   }
 };

@@ -77,10 +77,18 @@ test("production wiring installs the addon and serves the real local movie and e
   const manifest = await fetch(manifestUrl);
   assert.equal(manifest.status, 200);
   const bearer = new URL(manifestUrl).pathname.split("/")[2]!;
-  const movie = await (await fetch(`${base}/tv-addon/${bearer}/stream/movie/tt1.json`)).json() as { streams: Array<{ url: string }> };
-  const episode = await (await fetch(`${base}/tv-addon/${bearer}/stream/series/tt2:1:2.json`)).json() as { streams: Array<{ url: string }> };
+  const movie = await (await fetch(`${base}/tv-addon/${bearer}/stream/movie/tt1.json`)).json() as {
+    streams: Array<{ url: string; title: string; description: string }>;
+  };
+  const episode = await (await fetch(`${base}/tv-addon/${bearer}/stream/series/tt2:1:2.json`)).json() as {
+    streams: Array<{ url: string; title: string; description: string }>;
+  };
   assert.equal(movie.streams.length, 1);
   assert.equal(episode.streams.length, 1);
+  assert.equal(movie.streams[0]!.title, "Heat.mkv");
+  assert.equal(movie.streams[0]!.description, "Heat.mkv");
+  assert.equal(episode.streams[0]!.title, "Show.S01E02.mkv");
+  assert.equal(episode.streams[0]!.description, "Show.S01E02.mkv");
   assert.match(movie.streams[0]!.url, new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/tv-addon/media/[A-Za-z0-9_-]{43}$`));
   assert.equal(movie.streams[0]!.url.includes(bearer), false, "player URLs must not expose the installation bearer");
 
