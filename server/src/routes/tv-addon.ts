@@ -1,7 +1,7 @@
 import type express from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { lstat, open, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   addonInstallationActive,
@@ -82,12 +82,16 @@ const TV_SUBTITLE_LIMIT = 10;
 const TV_SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
 
 const readSubtitleFile = async (target: string): Promise<Buffer | undefined> => {
+  // Windows has no O_NOFOLLOW: the entry is looked at first, and the opened file must be it.
+  const entry = await lstat(target).catch(() => undefined);
+  if (!entry || entry.isSymbolicLink() || !entry.isFile()) return undefined;
   const handle = await open(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0))
     .catch(() => undefined);
   if (!handle) return undefined;
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > TV_SUBTITLE_MAX_BYTES) return undefined;
+    if (info.dev !== entry.dev || (info.ino !== 0 && entry.ino !== 0 && info.ino !== entry.ino)) return undefined;
     const bytes = await handle.readFile();
     return bytes.length > TV_SUBTITLE_MAX_BYTES ? undefined : bytes;
   } catch {
