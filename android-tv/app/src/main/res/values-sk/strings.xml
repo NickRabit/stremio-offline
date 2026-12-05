@@ -132,6 +132,7 @@
   <string name="player_play">Hrať</string>
   <string name="player_seek_restored">Nepodarilo sa preskočiť. Zostáva predchádzajúca pozícia.</string>
   <string name="player_track_kept">Stopu sa nepodarilo prepnúť. Zostáva pôvodná.</string>
+  <string name="player_source_kept">Zdroj sa nepodarilo spustiť. Pôvodný hrá ďalej.</string>
   <string name="favorite_add">Pridať k obľúbeným</string>
   <string name="favorite_remove">Odstrániť z obľúbených</string>
   <string name="episodes_season_number">sezóna %1$s</string>

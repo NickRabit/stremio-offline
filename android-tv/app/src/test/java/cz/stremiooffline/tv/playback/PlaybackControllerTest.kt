@@ -1601,7 +1601,7 @@ class PlaybackControllerTest {
   }
 
   @Test
-  fun `a source switch saves, deletes and starts at the absolute position`() = runTest {
+  fun `a source switch starts the new session first, then saves and deletes the outgoing one`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
     controller.start("srcA", "movie:tt1", "It", null, resume = false)
@@ -1613,7 +1613,7 @@ class PlaybackControllerTest {
     controller.switchSource("srcB")
     runCurrent()
 
-    assertEquals(listOf("save", "delete", "start"), api.calls)
+    assertEquals(listOf("start", "save", "delete"), api.calls)
     assertEquals("srcB", api.started.last().first)
     assertEquals(300.0, api.started.last().third, 0.001)
     // The same progress key and title carry over to the new source.
@@ -1842,24 +1842,33 @@ class PlaybackControllerTest {
   }
 
   @Test
-  fun `a failed switch can go back to the source that was playing`() = runTest {
+  fun `a failed switch keeps the session that was playing`() = runTest {
     val api = FakeApi()
     val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
     controller.start("srcA", "movie:tt1", "It", null, resume = false)
     runCurrent()
     playing(controller, 300.0)
+    api.calls.clear()
 
     api.failStart = true
     controller.switchSource("srcB")
     runCurrent()
-    assertEquals(PlaybackError.Network, controller.state.value.error)
+    val kept = controller.state.value
+    assertEquals(null, kept.error)
+    assertEquals(1, kept.switchKept)
+    assertEquals(PlaybackError.Network, kept.switchRefused)
+    assertEquals(false, kept.switching)
+    assertEquals(true, kept.started)
+    assertEquals("srcA", kept.sourceId)
     assertEquals("srcB", api.started.last().first)
+    // Nothing of the running session was closed for a start that did not happen.
+    assertEquals(listOf("start"), api.calls)
 
     api.failStart = false
-    controller.switchSource("srcA")
+    controller.switchSource("srcB")
     runCurrent()
 
-    assertEquals("srcA", api.started.last().first)
+    assertEquals("srcB", api.started.last().first)
     assertEquals(300.0, api.started.last().third, 0.001)
     assertEquals(null, controller.state.value.error)
   }
@@ -1998,7 +2007,7 @@ class PlaybackControllerTest {
   }
 
   // The outgoing session was HLS with an offset, so the absolute position is not the player's own
-  // place in the stream. Recovering a failed switch must not re-derive it once the offset is gone.
+  // place in the stream. A refused switch leaves that session and its offset in place.
   @Test
   fun `a failed switch recovers at the absolute position`() = runTest {
     val api = FakeApi()
@@ -2015,13 +2024,14 @@ class PlaybackControllerTest {
     api.failStart = true
     controller.switchSource("srcB")
     runCurrent()
-    assertEquals(PlaybackError.Network, controller.state.value.error)
+    assertEquals(null, controller.state.value.error)
+    assertEquals(300.0, controller.position, 0.001)
 
     api.failStart = false
-    controller.switchSource("srcA")
+    controller.switchSource("srcB")
     runCurrent()
 
-    assertEquals("srcA", api.started.last().first)
+    assertEquals("srcB", api.started.last().first)
     assertEquals(300.0, api.started.last().third, 0.001)
     assertEquals(null, controller.state.value.error)
   }

@@ -132,6 +132,7 @@
   <string name="player_play">Jogar</string>
   <string name="player_seek_restored">Não foi possível mudar de posição. A posição anterior foi mantida.</string>
   <string name="player_track_kept">Não foi possível trocar a faixa. A atual foi mantida.</string>
+  <string name="player_source_kept">Não foi possível iniciar a fonte. A original continua.</string>
   <string name="favorite_add">Adicionar aos favoritos</string>
   <string name="favorite_remove">Remover dos favoritos</string>
   <string name="episodes_season_number">Temporada %1$s</string>

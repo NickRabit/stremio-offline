@@ -131,6 +131,7 @@ save.queued
 player.play
 player.seekRestored
 player.trackKept
+player.sourceKept
 favorite.add
 favorite.remove
 episodes.seasonNumber

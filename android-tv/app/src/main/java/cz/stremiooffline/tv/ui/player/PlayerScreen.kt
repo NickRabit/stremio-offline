@@ -250,6 +250,11 @@ fun PlayerScreen(
   // The row a switch asked for, so a refusal for an expired id can find it again in a fresh list.
   var switchStream by remember { mutableStateOf<StreamDto?>(null) }
   var expiredRetried by remember { mutableStateOf(false) }
+  // Bumped by every switch, so a choice still reading the account does not start after a later one.
+  var switchAttempt by remember { mutableIntStateOf(0) }
+  // Bumped when a switch could not start and the running source stayed; the OSD says so.
+  var sourceKept by remember { mutableIntStateOf(0) }
+  var resumeAfterSwitch by remember { mutableStateOf(false) }
   // The row the session last played. A start that fails names no source, and a renewed list no
   // longer carries the old id, so the row itself is what a fresh list is searched for.
   var playedStream by remember { mutableStateOf<StreamDto?>(null) }
@@ -606,14 +611,19 @@ fun PlayerScreen(
     val epoch = renewalEpoch
     val from = currentTarget
     val startedAt = clock()
-    renewedAt = startedAt
     return scope.launch {
+      var renewed = false
       LibraryPlaySources(api, catalogue).load(from, renew = true) { found ->
         if (epoch != renewalEpoch) return@load
         found.streams.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
         renewedSources = found
+        renewed = renewed || found.streams.isNotEmpty()
       }
-      if (epoch == renewalEpoch) renewedSources = renewedSources?.copy(loading = false)
+      if (epoch != renewalEpoch) return@launch
+      renewedSources = renewedSources?.copy(loading = false)
+      // Only a read that brought rows back holds the next opens off; a timed-out or empty one is
+      // asked again, or a row it never renewed would be offered under its expired id for 20 minutes.
+      if (renewed) renewedAt = startedAt
     }.also { renewal = it }
   }
 
@@ -649,10 +659,11 @@ fun PlayerScreen(
   )
   val quality = qualityChoice(state.quality, state.escalatedByViewer)
 
-  /** Starts [target], leaving the outgoing session saved and deleted behind it. A different remote
-   *  version of an item no title names is a different file and begins at 0; a same-version restart,
-   *  and a switch between two versions of one nameable title, keeps [at]. */
+  /** Starts [target]; the running session is saved and deleted only once the new one exists. A
+   *  different remote version of an item no title names is a different file and begins at 0; a
+   *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
+    val attempt = ++switchAttempt
     val startAt = sourceSwitchPosition(currentTarget.remoteItem, target.remoteItem, target.key, at)
     // The tracks the viewer has right now travel onto the new source, never the account defaults a
     // fresh session would have taken: a switch keeps what is on screen, position and language alike,
@@ -663,6 +674,8 @@ fun PlayerScreen(
     scope.launch {
       // The addon subtitle ids are minted per sign-in session, so the new one gets fresh ones.
       readAccount(target)
+      // A later choice made while this one read the account wins; this one never starts.
+      if (attempt != switchAttempt) return@launch
       controller.start(
         sourceId = target.sourceId,
         key = target.key,
@@ -679,8 +692,27 @@ fun PlayerScreen(
         remoteItem = target.remoteItem,
         stableKey = target.stableKey,
         shuffle = target.shuffle != null && target.remoteItem == null,
+        keepRunning = true,
       )
     }
+  }
+
+  /** A switch that could not start while the session it was to replace kept running: the player
+   *  stays on what is playing and says so, and the next choice is looked up afresh. */
+  fun abandonSwitch() {
+    val back = previousTarget
+    switchAttempt++
+    switchTarget = null
+    previousTarget = null
+    switchStream = null
+    expiredRetried = false
+    if (back != null) {
+      title = back.title
+      currentTarget = back
+      playedStream?.let(onSourceChosen)
+      scope.launch { readAccount(back) }
+    }
+    sourceKept++
   }
 
   /** Choosing a row: the one already playing only closes the panel, any other starts a new session. */
@@ -690,7 +722,8 @@ fun PlayerScreen(
     if (playingSource === stream) return
     onSourceChosen(stream)
     val target = switchedTarget(currentTarget, stream)
-    previousTarget = currentTarget
+    // A choice made while another is still starting goes back to what is playing, not to it.
+    if (switchTarget == null) previousTarget = currentTarget
     switchTarget = target
     switchStream = stream
     expiredRetried = false
@@ -711,8 +744,13 @@ fun PlayerScreen(
     val back = previousTarget ?: return
     scope.launch {
       renewSources().join()
-      val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: return@launch
       if (switchStream !== chosen) return@launch
+      val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: run {
+        // Nothing to start: the running session stays and the viewer is told; without one the
+        // error stays for Try again or Back to source.
+        if (controller.state.value.started) abandonSwitch()
+        return@launch
+      }
       val target = switchedTarget(back, fresh)
       switchStream = fresh
       switchTarget = target
@@ -749,6 +787,30 @@ fun PlayerScreen(
     if (state.error == PlaybackError.Expired && !expiredRetried) {
       expiredRetried = true
       if (switchTarget != null) renewSwitch() else renewPlaying()
+    }
+  }
+
+  // A switch the server refused while the running session stayed: an expired id is looked up in a
+  // fresh list once, anything else leaves the viewer on what is playing.
+  LaunchedEffect(state.switchKept) {
+    if (state.switchKept == 0) return@LaunchedEffect
+    if (state.switchRefused == PlaybackError.Expired && !expiredRetried && switchStream != null) {
+      expiredRetried = true
+      renewSwitch()
+    } else {
+      abandonSwitch()
+    }
+  }
+
+  // The running picture holds still while its replacement starts, so the new one begins where the
+  // viewer chose and the old one does not run on past that place.
+  LaunchedEffect(state.switching) {
+    if (state.switching) {
+      resumeAfterSwitch = exoPlayer.playWhenReady
+      if (resumeAfterSwitch) exoPlayer.pause()
+    } else if (resumeAfterSwitch) {
+      resumeAfterSwitch = false
+      if (state.started && state.error == null) exoPlayer.play()
     }
   }
 
@@ -1127,6 +1189,7 @@ fun PlayerScreen(
     reclaimFocus = reclaimFocus,
     seekKept = state.seekKept,
     trackKept = state.trackKept,
+    sourceKept = sourceKept,
     modal = tracksOpen || diagnosticsOpen || sourcesOpen || qualityOpen || chaptersOpen || nextCard || state.error != null,
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
@@ -1346,7 +1409,7 @@ fun PlayerScreen(
       modifier = Modifier.fillMaxSize(),
     )
 
-    if (state.error == null && (!state.started || advancing)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
+    if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
 }
 

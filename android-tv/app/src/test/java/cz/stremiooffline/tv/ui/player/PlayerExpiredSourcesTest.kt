@@ -132,6 +132,13 @@ class PlayerExpiredSourcesTest {
     compose.onNodeWithTag(TagSourcesPanel).assertExists()
   }
 
+  /** After a choice the remote is back on the Sources button. */
+  private fun reopenSources() {
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagSourcesPanel).assertExists()
+  }
+
   /** The playing beta row leads the panel; alpha is the row below it. */
   private fun chooseAlpha() {
     press(Key.DirectionDown)
@@ -202,7 +209,7 @@ class PlayerExpiredSourcesTest {
   }
 
   @Test
-  fun `an expired switch is retried on its own only once, and Try again looks the row up again`() {
+  fun `an expired switch is looked up again only once, then the playing source stays and a new choice looks it up again`() {
     val api = ExpiringApi(expired = mutableSetOf("srcA", "srcA2")).apply { relist("srcA2") }
     mount(api)
 
@@ -211,15 +218,86 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 3 }
     compose.waitForIdle()
     assertEquals(listOf("srcB", "srcA", "srcA2"), api.startedSources)
-    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    // The running session was never closed for a start that did not happen.
+    assertTrue(api.deletedIds.isEmpty())
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
 
     api.relist("srcA3")
-    compose.onNodeWithText("Try again").assertIsFocused()
-    press(Key.DirectionCenter)
-    compose.waitUntil(5_000) { api.startedSources.size == 4 }
+    reopenSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { api.startedSources.size == 5 }
     compose.waitForIdle()
 
-    assertEquals(listOf("srcB", "srcA", "srcA2", "srcA3"), api.startedSources)
+    assertEquals(listOf("srcB", "srcA", "srcA2", "srcA2", "srcA3"), api.startedSources)
+    assertEquals(listOf("psrcB"), api.deletedIds)
+  }
+
+  @Test
+  fun `a switch the fresh list cannot find keeps the playing source running and says so`() {
+    // Alpha is not listed again: its addon timed out or no longer offers the row.
+    val api = ExpiringApi(expired = mutableSetOf("srcA"))
+    mount(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcA"), api.startedSources)
+    assertTrue(api.deletedIds.isEmpty())
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
+    // The session is still there, so the Sources button still acts on it.
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertExists()
+  }
+
+  @Test
+  fun `a renewal that found nothing is asked again at the next open`() {
+    val api = RelistingApi()
+    mount(api)
+    now += 21 * 60_000L
+    openSources()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TAG_OSD_SOURCES).assertIsFocused()
+
+    now += 60_000L
+    api.relist("srcA2")
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.streamSourcesRequests.size == 2 }
+  }
+
+  @Test
+  fun `a later choice wins over one still reading the account`() {
+    val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
+    val api = RelistingApi()
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "srcB", subtitleType = "movie", subtitleTarget = "tt1", catalogue = true),
+        onExit = {},
+        sources = listOf(alpha, beta, gamma),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    openSources()
+    chooseAlpha()
+    reopenSources()
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(2)).assertIsFocused()
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { api.startedSources.size >= 2 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcG"), api.startedSources)
   }
 
   @Test
