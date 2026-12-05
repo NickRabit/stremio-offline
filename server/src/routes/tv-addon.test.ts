@@ -327,6 +327,10 @@ const mount = async (options: {
       create: (playbackId, owner, resourceId, live) => {
         grants.push({ playbackId, owner, resourceId, live });
       },
+      keep: (playbackId, owner, resourceId, live) => {
+        if (grants.some((grant) => grant.playbackId === playbackId && grant.resourceId === resourceId)) return;
+        grants.push({ playbackId, owner, resourceId, live });
+      },
       url: (playbackId, url) => `${url}${url.includes("?") ? "&" : "?"}airplay=token-${playbackId}`,
     },
     trackMedia: (owner: ResourceOwner, res: express.Response) => {
@@ -939,14 +943,14 @@ test("a repeated lookup reuses a fresh ticket and one installation cannot evict 
   const owner = (sid: string): ResourceOwner => ({ userId: ADULT, sid, expiresAt: now + 12 * 60 * 60_000 });
   const file = (sid: string, key: string) => ({ kind: "local" as const, owner: owner(sid), libraryId: LIBRARY, key, scope: "movie" as const });
 
-  const first = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
-  assert.equal(tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id, first, "the same file reuses its ticket");
+  const first = tickets.issue(file("addon-a", "lib_00000001:a.mp4"))!.id;
+  assert.equal(tickets.issue(file("addon-a", "lib_00000001:a.mp4"))!.id, first, "the same file reuses its ticket");
   now += 7 * 60 * 60_000;
-  const renewed = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
+  const renewed = tickets.issue(file("addon-a", "lib_00000001:a.mp4"))!.id;
   assert.notEqual(renewed, first, "a ticket past half its lifetime is renewed");
   assert.ok(tickets.get(first), "the earlier ticket keeps serving an open player until it expires");
 
-  const foreign = tickets.issue(file("addon-b", "lib_00000001:a.mp4")).id;
+  const foreign = tickets.issue(file("addon-b", "lib_00000001:a.mp4"))!.id;
   for (let index = 0; index < 5; index += 1) tickets.issue(file("addon-a", `lib_00000001:${index}.mp4`));
   assert.ok(tickets.get(foreign), "another installation's ticket survives a flood");
   tickets.revokeInstallation("addon-a");
@@ -1002,9 +1006,92 @@ test("under the global cap an installation evicts its own ticket before another'
   const file = (sid: string, key: string) => ({
     kind: "local" as const, owner: { userId: ADULT, sid, expiresAt: 1_000 + 12 * 60 * 60_000 }, libraryId: LIBRARY, key, scope: "movie" as const,
   });
-  const foreign = tickets.issue(file("addon-b", "lib_00000001:b.mp4")).id;
-  const own = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
+  const foreign = tickets.issue(file("addon-b", "lib_00000001:b.mp4"))!.id;
+  const own = tickets.issue(file("addon-a", "lib_00000001:a.mp4"))!.id;
   tickets.issue(file("addon-a", "lib_00000001:c.mp4"));
   assert.ok(tickets.get(foreign));
   assert.equal(tickets.get(own), undefined);
+});
+
+test("a listing rechecks local copies and the installation after the addons answered", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    remoteStreams: async () => {
+      started.resolve();
+      await release.promise;
+      return [{ url: "https://debrid.example/video.mp4", addonKey: "debrid", addonName: "Debrid" }];
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+
+  const ungranted = fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/stream/movie/tt1.json`);
+  await started.promise;
+  const shared = harness.libraries.find((entry) => entry.id === LIBRARY)!;
+  const before = shared.visibleTo;
+  shared.visibleTo = [CHILD, OTHER];
+  release.resolve();
+  const afterUngrant = await (await ungranted).text();
+  assert.equal(afterUngrant.includes("Heat"), false, "a library withdrawn during the lookup leaks no file name");
+  assert.ok(afterUngrant.includes("Debrid"));
+  shared.visibleTo = before;
+});
+
+test("an installation revoked while its addons answer gets no listing at all", async (t) => {
+  let started = deferred();
+  let release = deferred();
+  const harness = await mount({
+    remoteStreams: async () => {
+      started.resolve();
+      await release.promise;
+      return [];
+    },
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const pending = fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/stream/movie/tt1.json`);
+  await started.promise;
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", body: {} })).status, 200);
+  release.resolve();
+  const response = await pending;
+  assert.equal(response.status, 404);
+  assert.equal((await response.text()).includes("Heat"), false);
+  started = deferred();
+  release = deferred();
+});
+
+test("a source listed again with new provider headers gets a new ticket", async (t) => {
+  let token = "first";
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://debrid.example/video.mp4", addonKey: "debrid", addonName: "Debrid",
+      behaviorHints: { proxyHeaders: { request: { authorization: `Bearer ${token}` } } },
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const first = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[1]!;
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[1]!.url, first.url, "unchanged headers reuse the ticket");
+  token = "renewed";
+  const renewed = (await streamsOf(harness, manifestUrl, "movie", "tt1")).streams[1]!;
+  assert.notEqual(renewed.url, first.url);
+  assert.equal((await fetch(renewed.url, { redirect: "manual" })).status, 302);
+  assert.equal(harness.mediaStreams.at(-1)!.stream.behaviorHints?.proxyHeaders?.request?.authorization, "Bearer renewed");
+});
+
+test("a full global cap refuses a newcomer's first ticket instead of evicting another installation", () => {
+  const tickets = new AddonMediaTickets(() => 1_000, 2, 12 * 60 * 60_000, 2);
+  const file = (sid: string, key: string) => ({
+    kind: "local" as const,
+    owner: { userId: ADULT, sid, expiresAt: 1_000 + 12 * 60 * 60_000 }, libraryId: LIBRARY, key, scope: "movie" as const,
+  });
+  const a = tickets.issue(file("addon-a", "lib_00000001:a.mp4"))!.id;
+  const b = tickets.issue(file("addon-a", "lib_00000001:b.mp4"))!.id;
+  assert.equal(tickets.issue(file("addon-c", "lib_00000001:c.mp4")), undefined);
+  assert.ok(tickets.get(a));
+  assert.ok(tickets.get(b));
 });
