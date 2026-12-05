@@ -293,6 +293,7 @@ const mount = async (options: {
   onDestroyed?: (sid: string) => void;
   transferCheckMs?: number;
   lookups?: AddonLookupLimiter;
+  remoteArtLookups?: AddonLookupLimiter;
   remoteStreams?: TvAddonDeps["remoteStreams"];
   localCopyFacts?: TvAddonDeps["localCopyFacts"];
   addonCatalog?: TvAddonDeps["addonCatalog"];
@@ -443,6 +444,7 @@ const mount = async (options: {
   const tickets = options.tickets ? options.tickets(() => now) : new AddonMediaTickets(() => now);
   const mediaConnections: MediaConnectionRecord[] = [];
   const remoteLibraries: RemoteLibraryRecord[] = [];
+  const listedOwners: ResourceOwner[] = [];
   const mediaServerCalls: MediaServerCalls = {
     browse: [],
     detail: [],
@@ -612,17 +614,28 @@ const mount = async (options: {
     },
     sources: {
       matched: async (authority, owner, libraryId, type, catalogId, signal, name) => {
+        listedOwners.push(owner);
+        // A real lookup takes time: the ticket is issued later than the owner was made.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         mediaServerCalls.matched.push({ libraryId, type, id: catalogId });
         if (options.mediaServerMatched) return options.mediaServerMatched(authority, owner, libraryId, type, catalogId, signal, name);
         return [];
       },
       list: async (authority, owner, libraryId, itemId, signal) => {
+        listedOwners.push(owner);
+        // A real lookup takes time: the ticket is issued later than the owner was made.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         mediaServerCalls.list.push({ libraryId, itemId });
         if (options.mediaServerList) return options.mediaServerList(authority, owner, libraryId, itemId, signal);
         return [];
       },
       assertCurrent: (stream, owner) => {
         mediaServerCalls.assertCurrent += 1;
+        // As the real sealed reference does: the playing owner may not outlive the one the
+        // source was sealed for, and must be the same installation.
+        if (!listedOwners.some((listed) => listed.sid === owner.sid && owner.expiresAt <= listed.expiresAt)) {
+          throw new Error("owner outlives the sealed source");
+        }
         options.mediaServerAssertCurrent?.(stream, owner);
       },
     },
@@ -785,6 +798,7 @@ const mount = async (options: {
     tickets,
     ...(options.transferCheckMs ? { transferCheckMs: options.transferCheckMs } : {}),
     ...(options.lookups ? { lookups: options.lookups } : {}),
+    ...(options.remoteArtLookups ? { remoteArtLookups: options.remoteArtLookups } : {}),
   });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -1242,6 +1256,31 @@ test("a remote catalogue page maps safe ids, remembers its cursor and searches i
   assert.deepEqual(harness.mediaServerCalls.browse.at(-1)!.query, { limit: "100", type: "movie", search: "matrix" });
 });
 
+test("two versions of one film are one title, and the next page still follows", async (t) => {
+  const page = (items: PublicRemoteItem[], cursor?: string) => ({
+    items, total: 4, ...(cursor ? { cursor } : {}),
+    asOf: "2026-01-01T00:00:00.000Z", stale: false as const, capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+  });
+  const harness = await mount({
+    mediaServerBrowse: async (_authority, _libraryId, query) => (query as Record<string, unknown>).cursor === "next"
+      ? page([publicRemoteItem({ id: "item.4", name: "Later", type: "movie" })])
+      : page([
+        publicRemoteItem({ id: "item.1", name: "Film", type: "movie", providerIds: { imdb: "tt500" } }),
+        publicRemoteItem({ id: "item.2", name: "Film (4K)", type: "movie", providerIds: { imdb: "tt500" } }),
+        publicRemoteItem({ id: "item.3", name: "Other", type: "movie" }),
+      ], "next"),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const first = await catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`);
+  assert.deepEqual(first.metas.map((meta) => meta.id), ["tt500", remoteItemIdFor(REMOTE, "item.3")]);
+  // Stremio asks on from what it was shown: two titles.
+  const second = await catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`, "skip=2");
+  assert.deepEqual(second.metas.map((meta) => meta.id), [remoteItemIdFor(REMOTE, "item.4")]);
+});
+
 test("a remote catalogue answer is dropped when its grant is withdrawn while the page is pending", async (t) => {
   const pending = deferred();
   const harness = await mount({
@@ -1315,6 +1354,66 @@ test("remote series metadata lists every bounded episode page with signed artwor
   const text = JSON.stringify(answer);
   assert.equal(text.includes("media.example"), false);
   assert.equal(text.includes("secret"), false);
+});
+
+test("media-server text never carries the server's address to the TV", async (t) => {
+  const leaky = "Film at media.example and http://media.example/private";
+  const harness = await mount({
+    mediaServerBrowse: async () => ({
+      items: [publicRemoteItem({ id: "item.1", name: leaky, type: "movie", overview: `Overview ${leaky}` })],
+      total: 1, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+    }),
+    mediaServerList: async (_authority, _owner, libraryId, itemId) => [
+      publicRemoteStream(libraryId, itemId, { sourceId: "source-1", title: `Version on media.example` }),
+    ],
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const page = await catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`);
+  assert.equal(page.metas.length, 1);
+  const sources = await streamsOf(harness, manifestUrl, "movie", remoteItemIdFor(REMOTE, "item.1"));
+  for (const [label, answer] of [["catalogue", page], ["streams", sources]] as const) {
+    assert.equal(JSON.stringify(answer).includes("media.example"), false, label);
+  }
+});
+
+test("a remote search row pages, a series that never ends is cut off, and posters have their own budget", async (t) => {
+  let episodeCalls = 0;
+  const harness = await mount({
+    lookups: new AddonLookupLimiter(Date.now, 1_000),
+    remoteArtLookups: new AddonLookupLimiter(Date.now, 1),
+    mediaServerDetail: async (): Promise<MediaServerDetail> => ({
+      item: publicRemoteItem({ id: "series.1", name: "Endless", type: "series" }),
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+    }),
+    mediaServerEpisodes: async () => {
+      episodeCalls += 1;
+      return {
+        items: [publicRemoteItem({ id: "episode.1", name: "Same", type: "episode", season: 1, episode: 1 })] as PublicRemoteItem[],
+        total: 1_000_000, cursor: "same-cursor",
+        asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      };
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "series" }));
+  harness.mediaServerArtwork.set(`${REMOTE}\0item.1\0Primary`, { type: "image/jpeg", bytes: Buffer.from("p") });
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { catalogs: Array<{ id: string; extra: Array<{ name: string }> }> };
+  const twin = manifest.catalogs.find((entry) => entry.id === `find.rem.${REMOTE}.series`)!;
+  assert.deepEqual(twin.extra.map((entry) => entry.name), ["search", "skip"]);
+
+  const meta = await metaOf(harness, manifestUrl, "series", remoteItemIdFor(REMOTE, "series.1"));
+  assert.equal(meta.meta?.videos?.length, 1);
+  assert.ok(episodeCalls <= 2, `a repeated cursor is followed once at most, not ${episodeCalls} times`);
+
+  const adult = harness.users.find((entry) => entry.id === ADULT)!;
+  const url = remoteArtUrlFor(harness, adult, REMOTE, "item.1", "poster");
+  assert.equal((await fetch(url)).status, 200);
+  assert.equal((await fetch(url)).status, 429, "posters spend a budget of their own");
 });
 
 test("remote artwork is installation-bound, account-bound and reads through the image lane", async (t) => {
@@ -1426,6 +1525,8 @@ test("IMDb streams run remote matches in parallel, bounded and before addon sour
 
 test("a media-server ticket reuses one proxied resource and stops when its library is withdrawn", async (t) => {
   const harness = await mount({
+    // Tickets are issued a moment after the listing made its owner, as on a real NAS.
+    tickets: () => new AddonMediaTickets(() => Date.now() + 1_000),
     mediaServerList: async (_authority, _owner, libraryId, itemId) => [
       publicRemoteStream(libraryId, itemId, { sourceId: "source-play", title: "Playable remote" }),
     ],
@@ -1448,6 +1549,8 @@ test("a media-server ticket reuses one proxied resource and stops when its libra
   assert.match(location, /\/api\/media\/media_1\?airplay=/);
   assert.equal(harness.grants.at(-1)?.playbackId, "addon-media_1");
   assert.equal(harness.playbackCounts.length, 1);
+  // The sealed source refuses an owner that outlives the one it was listed for.
+  assert.ok(harness.mediaStreams.at(-1)!.owner.expiresAt <= harness.tickets.get(ticketId)!.owner.expiresAt);
 
   const second = await fetch(source.streams[0]!.url, { redirect: "manual" });
   assert.equal(second.status, 302);
