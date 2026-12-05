@@ -254,6 +254,21 @@ start. Manifests refresh themselves on an interval you set, and
 on demand, so a catalogue the provider adds later still shows up. See
 **[Addons and downloads](docs/downloads.md)**.
 
+### Playing local copies in Stremio or Nuvio
+
+In **Settings → Account**, create a TV add-on link for the profile whose
+libraries the TV should see. An administrator can choose a child account.
+Creating or rotating the link does not install it; copy the manifest URL into
+the external client's add-on installer yourself. Open an IMDb-backed film or
+episode there and select a Stremio Offline source.
+
+Use an address the television can reach. If the browser reaches the NAS through
+a reverse proxy, set `PUBLIC_URL` to its external HTTPS base address. The link
+is private. Anyone who receives it, including another device through Stremio or
+Nuvio account sync, can play matching local copies available to that profile.
+Rotating the link requires replacing the URL in the client. Revoking it ends
+access. The TV plays the original file with its own supported codecs.
+
 ## Documentation
 
 | Guide | What is in it |

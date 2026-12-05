@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSession } from "./auth.js";
 import {
+  addonInstallationSid,
   issueAddonInstallation,
+  readAddonInstallationAccount,
   readAddonInstallation,
   resolveAddonInstallation,
   revokeAddonInstallation,
@@ -67,15 +69,19 @@ test("an installation token is owner-bound and only the latest one resolves", ()
   assert.match(first, /^usr_a1b2c3d4\.[A-Za-z0-9_-]{43}$/);
   assert.equal(first.includes(account.secret), false);
   assert.equal(account.addonInstallationDigest?.includes(first), false);
+  const firstSid = addonInstallationSid(account);
+  assert.ok(firstSid);
   assert.equal(resolveAddonInstallation([account], first), account);
 
   const second = issueAddonInstallation(account);
   assert.notEqual(second, first);
+  assert.notEqual(addonInstallationSid(account), firstSid);
   assert.equal(resolveAddonInstallation([account], first), undefined);
   assert.equal(resolveAddonInstallation([account], second), account);
 
   revokeAddonInstallation(account);
   assert.equal("addonInstallationDigest" in account, false);
+  assert.equal(addonInstallationSid(account), undefined);
   assert.equal(resolveAddonInstallation([account], second), undefined);
 });
 
@@ -155,4 +161,18 @@ test("an existing installation observes an administrator's current two-factor se
   assert.equal(readAddonInstallation(live, token), account);
   settings.requireAdminTwoFactor = true;
   assert.equal(readAddonInstallation(live, token), undefined);
+});
+
+test("the installation session changes with either the account secret or the saved digest", () => {
+  const account = user();
+  const token = issueAddonInstallation(account);
+  const sourceWith = (candidate: UserRecord) => source([candidate]);
+  const live = sourceWith(account);
+  assert.equal(readAddonInstallationAccount(live, account), account);
+  assert.equal(account.addonInstallationDigest, resolveAddonInstallation([account], token)?.addonInstallationDigest);
+  const first = addonInstallationSid(account);
+  assert.notEqual(addonInstallationSid({ ...account, secret: "rotated" }), first);
+  assert.notEqual(addonInstallationSid({ ...account, addonInstallationDigest: "b".repeat(64) }), first);
+  assert.equal(readAddonInstallationAccount(sourceWith({ ...account, disabled: true }), { ...account, disabled: true }), undefined);
+  assert.equal(readAddonInstallationAccount(sourceWith({ ...account, mustChangePassword: true }), { ...account, mustChangePassword: true }), undefined);
 });
