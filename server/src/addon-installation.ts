@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { REMOTE_LIBRARY_ID } from "./media-server-types.js";
 import { contentReadable, type AccessSource, type ContentReadNeed } from "./revocation.js";
+import { secretTag } from "./totp.js";
 import { findUserById, twoFactorSetupRequired, type UserRecord } from "./users.js";
 
 const TOKEN_PATTERN = /^(usr_[a-f0-9]{8})\.[A-Za-z0-9_-]{43}$/;
@@ -13,11 +14,19 @@ const digest = (secret: string, token: string): Buffer =>
 export function issueAddonInstallation(user: UserRecord): string {
   const token = `${user.id}.${randomBytes(32).toString("base64url")}`;
   user.addonInstallationDigest = digest(user.secret, token).toString("hex");
+  user.addonInstallationSecretTag = secretTag(user.secret);
   return token;
 }
 
 export function revokeAddonInstallation(user: UserRecord): void {
   delete user.addonInstallationDigest;
+  delete user.addonInstallationSecretTag;
+}
+
+export function addonInstallationActive(user: UserRecord): boolean {
+  if (!user.addonInstallationDigest) return false;
+  return user.addonInstallationSecretTag === undefined
+    || user.addonInstallationSecretTag === secretTag(user.secret);
 }
 
 /** An external installation session, derived from both the account secret and the digest. */

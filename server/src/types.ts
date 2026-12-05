@@ -90,7 +90,7 @@ export interface StreamItem {
   subtitles?: SubtitleItem[];
   audioLanguages?: string[];
   subtitleLanguages?: string[];
-  audioLanguagesGuessed?: true;
+  audioLanguagesGuessed?: boolean;
   behaviorHints?: {
     notWebReady?: boolean;
     filename?: string;

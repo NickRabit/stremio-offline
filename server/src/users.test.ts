@@ -59,6 +59,7 @@ test("the public shape of an account carries neither the hash, the secret nor th
     mustChangePassword: true,
     lastSeenAt: "2026-02-01T00:00:00.000Z",
     addonInstallationDigest: "a".repeat(64),
+    addonInstallationSecretTag: "b".repeat(16),
   }));
   assert.deepEqual(Object.keys(view).sort(), ["catalogue", "child", "createdAt", "disabled", "hasPin", "id", "lastSeenAt", "mustChangePassword", "permissions", "role", "sessionDays", "switcher", "twoFactor", "unlock", "username"]);
   assert.equal("passwordHash" in view, false);
@@ -66,6 +67,7 @@ test("the public shape of an account carries neither the hash, the secret nor th
   assert.equal("revoked" in view, false);
   assert.equal("pinHash" in view, false);
   assert.equal("addonInstallationDigest" in view, false);
+  assert.equal("addonInstallationSecretTag" in view, false);
   assert.deepEqual(view, {
     id: "usr_a1b2c3d4",
     username: "ondra",

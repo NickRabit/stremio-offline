@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSession } from "./auth.js";
 import {
+  addonInstallationActive,
   addonInstallationSid,
   issueAddonInstallation,
   readAddonInstallationAccount,
@@ -10,6 +11,7 @@ import {
   revokeAddonInstallation,
 } from "./addon-installation.js";
 import type { LibraryRecord } from "./libraries.js";
+import { secretTag } from "./totp.js";
 import type { AddonRecord } from "./types.js";
 import type { UserRecord } from "./users.js";
 
@@ -81,8 +83,22 @@ test("an installation token is owner-bound and only the latest one resolves", ()
 
   revokeAddonInstallation(account);
   assert.equal("addonInstallationDigest" in account, false);
+  assert.equal("addonInstallationSecretTag" in account, false);
   assert.equal(addonInstallationSid(account), undefined);
   assert.equal(resolveAddonInstallation([account], second), undefined);
+});
+
+test("an installation is active only while its account secret still matches", () => {
+  const account = user();
+  issueAddonInstallation(account);
+  assert.equal(account.addonInstallationSecretTag, secretTag(account.secret));
+  assert.equal(addonInstallationActive(account), true);
+
+  account.secret = "rotated";
+  assert.equal(addonInstallationActive(account), false);
+
+  const legacy = { ...user({ addonInstallationDigest: "a".repeat(64) }) };
+  assert.equal(addonInstallationActive(legacy), true);
 });
 
 test("an installation survives JSON and fails when its account or secret stops being live", () => {

@@ -1941,10 +1941,23 @@ const tvAddonTitleFiles = async (key: string, viewer: Viewer) => {
     }];
   });
 };
-const tvAddonTitleArtwork = (key: string, role: "poster" | "background") =>
-  isVideo(posixBase(key))
-    ? locateFileArtwork(key, role === "poster" ? "poster" : "wide")
-    : locateFolderArtwork(key, role === "poster" ? "poster" : "wide");
+const tvAddonTitleArtwork = async (key: string, role: "poster" | "background") => {
+  const located = isVideo(posixBase(key))
+    ? await locateFileArtwork(key, role === "poster" ? "poster" : "wide")
+    : await locateFolderArtwork(key, role === "poster" ? "poster" : "wide");
+  const parsed = parseLibraryPath(key);
+  const library = parsed ? libraryFor(store.libraries(), parsed.libraryId) : undefined;
+  if (!located || !parsed || !library) return undefined;
+  const [file, libraryRoot, generatedRoot] = await Promise.all([
+    realpath(located).catch(() => undefined),
+    realpath(library.root).catch(() => undefined),
+    realpath(artworks.dirOf(parsed.libraryId)).catch(() => undefined),
+  ]);
+  if (!file || !((libraryRoot && isInside(file, libraryRoot)) || (generatedRoot && isInside(file, generatedRoot)))) {
+    return undefined;
+  }
+  return file;
+};
 const catalogPages = new CatalogPageCache();
 registerCatalogRoutes(app, {
   ...routeContext, tmdbProvider, cachedMeta, prefsOf, libraryTarget, ownerOf, trackMedia, libraryKey, nestedHidden, connectivity,
@@ -3765,7 +3778,7 @@ app.use(express.static(webRoot, {
 }));
 app.get("/{*path}", pageLimit, sendPage);
 app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  const addonPath = req.path.startsWith("/tv-addon/");
+  const addonPath = /^\/tv-addon(?:\/|$)/i.test(req.path);
   const logPath = addonPath ? "/tv-addon/[redacted]" : req.path;
   // The 400 default is deliberate: the interface treats anything but a 401 the same way,
   // and changing that now would be a behaviour change, not a diagnostic one.

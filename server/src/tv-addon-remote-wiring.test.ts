@@ -233,6 +233,20 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   assert.ok(upstreamPaths.includes("/secret-token/hls/seg0.ts"), "the NAS, not the TV, fetched the segment");
 });
 
+test("a malformed uppercase addon path never logs its bearer", async () => {
+  const installed = await api("/api/tv-addon/installation", { method: "POST", body: {} });
+  const { manifestUrl } = await installed.json() as { manifestUrl: string };
+  const bearer = new URL(manifestUrl).pathname.split("/")[3]!;
+  const token = bearer.slice(bearer.indexOf(".") + 1);
+  const malformed = await fetch(`${base}/TV-ADDON/${bearer}/meta/movie/%ZZ.json`);
+  assert.equal(malformed.status, 400);
+  await malformed.arrayBuffer();
+  const logs = server.log();
+  assert.match(logs, /\[redacted\]/);
+  assert.equal(logs.includes(bearer), false);
+  assert.equal(logs.includes(token), false);
+});
+
 test("a TV detail stops showing a provider's metadata once that provider is switched off", async () => {
   const second = await api("/api/addons", { method: "POST", body: { url: `${upstreamBase}/b/manifest.json`, role: "catalog" } });
   assert.equal(second.status, 201, `${await second.clone().text()}\n${server.log()}`);

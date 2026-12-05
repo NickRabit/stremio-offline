@@ -71,6 +71,7 @@ export interface UserRecord {
   desktopRecoveryKey?: DesktopRecoveryKeyRecord;
   /** HMAC-SHA256 of the current addon installation token, under `secret`. */
   addonInstallationDigest?: string;
+  addonInstallationSecretTag?: string;
   /** Absent means the default 30 days; 0 means no user-chosen limit. */
   sessionDays?: number;
 }

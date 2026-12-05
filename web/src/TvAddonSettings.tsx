@@ -111,7 +111,7 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
   return <section className="panel settings-section credentials-section tv-addon-section">
     <SettingsSectionHead icon={<Tv/>} title={t("tvAddon.title")} text={t("tvAddon.hint")}/>
     {admin && children.length > 0 && <SettingControl title={t("tvAddon.account")} text={t("tvAddon.accountHint")}>
-      <select aria-label={t("tvAddon.account")} disabled={restricted} value={childId ?? ""} onChange={(event) => setSelection({ account, childId: event.target.value || null })}>
+      <select aria-label={t("tvAddon.account")} disabled={restricted || busy} value={childId ?? ""} onChange={(event) => setSelection({ account, childId: event.target.value || null })}>
         <option value="">{t("tvAddon.self", { username: session.username })}</option>
         {children.map((account) => <option key={account.id} value={account.id}>{account.username}</option>)}
       </select>

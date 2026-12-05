@@ -77,6 +77,7 @@ describe("TvAddonSettings", () => {
     expect(cs["tvAddon.synced"]).not.toContain("Niviu");
 
     await act(async () => { button(en["tvAddon.install"]).click(); });
+    expect(select.disabled).toBe(true);
     await act(async () => {
       select.value = "usr_00000003";
       select.dispatchEvent(new Event("change", { bubbles: true }));

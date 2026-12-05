@@ -4,6 +4,7 @@ import { constants as fsConstants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  addonInstallationActive,
   addonInstallationSid,
   issueAddonInstallation,
   readAddonInstallation,
@@ -102,6 +103,93 @@ const REMOTE_ART_MAX_BYTES = 5 * 1024 * 1024;
 const ADDON_TITLE_CACHE_MS = 30_000;
 const ADDON_TITLE_CACHE_LIMIT = 200;
 const ADDON_HOST = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?$/i;
+
+const isTvAddonUrl = (url: string): boolean => {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return false;
+  }
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    // Keep the raw path when it is not valid percent-encoding.
+  }
+  return pathname.toLowerCase().includes("/tv-addon/");
+};
+
+const ticketString = (value: unknown, max = 2_000): string | undefined =>
+  typeof value === "string" ? value.slice(0, max) : undefined;
+
+const ticketLanguages = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const languages: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    languages.push(entry.slice(0, 64));
+    if (languages.length === 32) break;
+  }
+  return languages.length ? languages : undefined;
+};
+
+const ticketHeaders = (value: unknown): Record<string, string> | undefined => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const headers: Record<string, string> = {};
+  let count = 0;
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const header = (value as Record<string, unknown>)[key];
+    if (typeof header !== "string" || key.length > 256 || header.length > 4_096) continue;
+    headers[key] = header;
+    count += 1;
+    if (count === 32) break;
+  }
+  return headers;
+};
+
+function ticketStream(item: StreamItem): StreamItem {
+  const stream: StreamItem = {};
+  for (const key of ["url", "infoHash", "name", "title", "description", "addonKey", "addonName", "externalUrl"] as const) {
+    const value = ticketString(item[key]);
+    if (value !== undefined) stream[key] = value;
+  }
+  if (typeof item.fileIdx === "number" && Number.isFinite(item.fileIdx)) stream.fileIdx = item.fileIdx;
+  const audioLanguages = ticketLanguages(item.audioLanguages);
+  const subtitleLanguages = ticketLanguages(item.subtitleLanguages);
+  if (audioLanguages) stream.audioLanguages = audioLanguages;
+  if (subtitleLanguages) stream.subtitleLanguages = subtitleLanguages;
+  if (typeof item.audioLanguagesGuessed === "boolean") stream.audioLanguagesGuessed = item.audioLanguagesGuessed;
+  if (Array.isArray(item.subtitles)) {
+    const subtitles = item.subtitles.slice(0, 50).flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const url = ticketString(entry.url, 4_096);
+      if (url === undefined) return [];
+      const copy: NonNullable<StreamItem["subtitles"]>[number] = { url };
+      for (const key of ["lang", "title", "addonKey", "addonName", "id"] as const) {
+        const value = ticketString(entry[key], 512);
+        if (value !== undefined) copy[key] = value;
+      }
+      return [copy];
+    });
+    if (subtitles.length) stream.subtitles = subtitles;
+  }
+  const hints = item.behaviorHints;
+  if (hints && typeof hints === "object") {
+    const behaviorHints: NonNullable<StreamItem["behaviorHints"]> = {};
+    const filename = ticketString(hints.filename, 512);
+    const bingeGroup = ticketString(hints.bingeGroup, 512);
+    if (filename !== undefined) behaviorHints.filename = filename;
+    if (bingeGroup !== undefined) behaviorHints.bingeGroup = bingeGroup;
+    if (typeof hints.notWebReady === "boolean") behaviorHints.notWebReady = hints.notWebReady;
+    if (typeof hints.videoSize === "number" && Number.isFinite(hints.videoSize)) behaviorHints.videoSize = hints.videoSize;
+    const request = ticketHeaders(hints.proxyHeaders?.request);
+    const response = ticketHeaders(hints.proxyHeaders?.response);
+    if (request || response) behaviorHints.proxyHeaders = { ...(request ? { request } : {}), ...(response ? { response } : {}) };
+    if (Object.keys(behaviorHints).length) stream.behaviorHints = behaviorHints;
+  }
+  return stream;
+}
 
 export interface AddonLocalCopy {
   key: string;
@@ -918,7 +1006,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       allowedAddons(store.addons(), viewer),
       orderFor(install, (id) => store.userData(id).addonOrder),
     ).filter((addon) => addon.enabled && addon.role !== "source"
-      && !addon.manifestUrl.includes("/tv-addon/")
+      && !isTvAddonUrl(addon.manifestUrl)
       && Boolean(readAddonInstallationAccount(store, install, { addonKey: addon.key })));
   };
 
@@ -1452,7 +1540,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   app.get("/api/tv-addon/installation", (req, res) => {
     const { subject } = targetForRequest(req);
     res.setHeader("cache-control", "private, no-store");
-    sendState(res, Boolean(subject.addonInstallationDigest));
+    sendState(res, addonInstallationActive(subject));
   });
 
   app.post("/api/tv-addon/installation", mutationRequest, asyncRoute(async (req, res) => {
@@ -2352,7 +2440,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       : orderedForUser(
         allowedAddons(store.addons(), viewer),
         orderFor(install, (userId) => store.userData(userId).addonOrder),
-      ).filter((addon) => !addon.manifestUrl.includes("/tv-addon/"));
+      ).filter((addon) => !isTvAddonUrl(addon.manifestUrl));
     // What each provider was when it was asked: one switched off, given another role or
     // refreshed meanwhile is not the provider whose answer came back.
     const askedProviders = new Map(streamAddons.map((addon) => [addon.key, providerPrint(addon)]));
@@ -2539,7 +2627,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const provider = currentProviders.get(item.addonKey);
       if (!provider || !provider.enabled || provider.role === "catalog"
         || askedProviders.get(item.addonKey) !== providerPrint(provider)) continue;
-      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: item, scope: type }, handedOut);
+      const issued = tickets.issue({ kind: "remote", owner, addonKey: item.addonKey, stream: ticketStream(item), scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
       const filename = safeSourceText(item.behaviorHints?.filename, item);

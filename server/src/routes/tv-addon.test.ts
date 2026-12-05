@@ -3431,7 +3431,7 @@ test("a child needs Catalogue browsing and sees only addons granted to the child
   assert.deepEqual(asked, [["child-addon"]]);
 });
 
-test("the private TV addon installed back into the server is never asked", async (t) => {
+test("the private TV addon installed back into the server is never mirrored or asked", async (t) => {
   const harness = await mount({
     remoteStreams: async (addons) => addons.map((entry) => ({
       url: `https://${entry.key}.example/video.mp4`,
@@ -3443,11 +3443,70 @@ test("the private TV addon installed back into the server is never asked", async
   harness.addons.push(
     addon("public", "Public", [ADULT]),
     addon("loop", "Loop", [ADULT], "https://offline.example/tv-addon/usr_00000002.abc/manifest.json"),
+    catalogueAddon("upper", "Upper", [ADULT], { manifestUrl: "https://nas.example/TV-Addon/x/manifest.json" }),
+    catalogueAddon("encoded", "Encoded", [ADULT], { manifestUrl: "https://nas.example/%74v-addon/x/manifest.json" }),
   );
 
-  const listing = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1");
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { catalogs: Array<{ id: string }> };
+  assert.equal(manifest.catalogs.some((entry) => entry.id === addonCatalogueId("upper", "popular")), false);
+  assert.equal(manifest.catalogs.some((entry) => entry.id === addonCatalogueId("encoded", "popular")), false);
+
+  const listing = await streamsOf(harness, manifestUrl, "movie", "tt1");
   assert.deepEqual(harness.remoteCalls.at(-1)?.addons, ["public"]);
   assert.deepEqual(listing.streams.map((stream) => stream.name), ["Stremio Offline", "Public"]);
+});
+
+test("a remote ticket bounds every field retained for playback", async (t) => {
+  const description = "d".repeat(5_000);
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://debrid.example/video.mp4",
+      addonKey: "debrid",
+      addonName: "Debrid",
+      name: "Debrid",
+      title: "Film",
+      description,
+      unbounded: "x".repeat(1_000_000),
+      behaviorHints: {
+        filename: "Film.mp4",
+        notWebReady: true,
+        proxyHeaders: {
+          request: { authorization: "Bearer request" },
+          response: { "x-response": "response" },
+        },
+      },
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const remote = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[1]!;
+
+  assert.equal((await fetch(remote.url, { redirect: "manual" })).status, 302);
+  const stream = harness.mediaStreams.at(-1)!.stream;
+  assert.equal("unbounded" in stream, false);
+  assert.equal(stream.description?.length, 2_000);
+  assert.equal(stream.behaviorHints?.notWebReady, true);
+  assert.equal(stream.url, "https://debrid.example/video.mp4");
+  assert.equal(stream.addonKey, "debrid");
+  assert.deepEqual(stream.behaviorHints?.proxyHeaders, {
+    request: { authorization: "Bearer request" },
+    response: { "x-response": "response" },
+  });
+});
+
+test("management reports an installation inactive after its secret rotates", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await issue(harness, ADULT);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  assert.deepEqual(await (await manager(harness, ADULT)).json(), { active: true });
+
+  account.secret = "rotated";
+  assert.deepEqual(await (await manager(harness, ADULT)).json(), { active: false });
+
+  delete account.addonInstallationSecretTag;
+  assert.deepEqual(await (await manager(harness, ADULT)).json(), { active: true });
 });
 
 test("remote stream JSON contains no upstream address, headers or torrent identity", async (t) => {

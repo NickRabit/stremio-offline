@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -15,6 +15,7 @@ const USER = "usr_00000001";
 const CONNECTION = "mconn_00000000000000000000000000000001";
 const REMOTE = "rlib_00000000000000000000000000000001";
 const SECRET = "msecret_00000000000000000000000000000001";
+const OUTSIDE_POSTER = "outside-poster-secret";
 
 const api = (pathname: string, init: { method?: string; body?: unknown; cookie?: string } = {}) =>
   fetch(`${base}${pathname}`, {
@@ -36,11 +37,15 @@ before(async () => {
   await mkdir(path.join(roots, "Heat"), { recursive: true });
   await mkdir(path.join(roots, "Show", "Season 1"), { recursive: true });
   await mkdir(path.join(roots, "Jak nás vidí svět"), { recursive: true });
+  await mkdir(path.join(roots, "Outside"), { recursive: true });
   await writeFile(path.join(roots, "Heat", "Heat.mkv"), "0123456789abcdef");
   await writeFile(path.join(roots, "Heat", "poster.jpg"), "heat-poster");
   await writeFile(path.join(roots, "Show", "Season 1", "Show.S01E02.mkv"), "episode-data");
   await writeFile(path.join(roots, "Jak nás vidí svět", "Jak.nas.vidi.svet.mkv"), "jak-nas-data");
   await writeFile(path.join(roots, "Jak nás vidí svět", "poster.jpg"), "jak-poster");
+  await writeFile(path.join(roots, "Outside", "Outside.mkv"), "outside-title");
+  await writeFile(path.join(workDir, "outside-poster.jpg"), OUTSIDE_POSTER);
+  await symlink(path.join(workDir, "outside-poster.jpg"), path.join(roots, "Outside", "poster.jpg"));
   await writeFile(path.join(secretDir, SECRET), "");
   await writeFile(path.join(dataDir, "state.json"), JSON.stringify({
     schemaVersion: 3,
@@ -97,7 +102,7 @@ before(async () => {
   const created = await api("/api/libraries", { method: "POST", cookie, body: { name: "Media", type: "mixed", root: roots } });
   assert.equal(created.status, 201, `${await created.clone().text()}\n${server.log()}`);
   libraryId = ((await created.json()) as { id: string }).id;
-  for (const [relative, type, id] of [["Heat", "movie", "tt1"], ["Show", "series", "tt2"]] as const) {
+  for (const [relative, type, id] of [["Heat", "movie", "tt1"], ["Show", "series", "tt2"], ["Outside", "movie", "tt3"]] as const) {
     const bound = await api("/api/library/match", {
       method: "POST",
       cookie,
@@ -202,6 +207,30 @@ test("production routing keeps unknown addon paths out of the SPA fallback", asy
   const unknown = await fetch(`${base}/tv-addon/${bearer}/subtitles/movie/tt1.json`);
   assert.equal(unknown.status, 404);
   assert.equal((await unknown.text()).includes("<!doctype html>"), false);
+});
+
+test("local title artwork does not follow a symlink outside its library", async () => {
+  const installed = await api("/api/tv-addon/installation", { method: "POST", cookie, body: {} });
+  const { manifestUrl } = await installed.json() as { manifestUrl: string };
+  const bearer = new URL(manifestUrl).pathname.split("/")[2]!;
+  const row = `lib.${libraryId}.movie`;
+  const outsideListing = await fetch(`${base}/tv-addon/${bearer}/catalog/movie/${row}/search=Outside.json`);
+  assert.equal(outsideListing.status, 200, `${await outsideListing.clone().text()}\n${server.log()}`);
+  const outside = ((await outsideListing.json()) as { metas: Array<{ name: string; poster: string }> }).metas
+    .find((meta) => meta.name === "Outside");
+  assert.ok(outside, "the linked title is listed");
+  const hidden = await fetch(outside.poster);
+  assert.equal(hidden.status, 404);
+  assert.equal((await hidden.text()).includes(OUTSIDE_POSTER), false, "the outside file's bytes never travel");
+
+  const normalListing = await fetch(`${base}/tv-addon/${bearer}/catalog/movie/${row}/search=Heat.json`);
+  assert.equal(normalListing.status, 200, `${await normalListing.clone().text()}\n${server.log()}`);
+  const heat = ((await normalListing.json()) as { metas: Array<{ name: string; poster: string }> }).metas
+    .find((meta) => meta.name === "Heat");
+  assert.ok(heat, "the normal title is listed");
+  const normal = await fetch(heat.poster);
+  assert.equal(normal.status, 200);
+  assert.equal(await normal.text(), "heat-poster");
 });
 
 test("a cookie-free TV Home uses the bearer account's order and favourites", async () => {
