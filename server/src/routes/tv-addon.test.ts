@@ -15,6 +15,7 @@ import { libraryPath, libraryVisible, parseLibraryPath, type LibraryRecord } fro
 import { ResourceError, type ResourceOwner } from "../media-resources.js";
 import type { MediaServerAuthority, MediaServerDetail } from "../media-server-manager.js";
 import { READ_ONLY_MEDIA_CAPABILITIES, type MediaConnectionRecord, type PublicRemoteItem, type RemoteLibraryRecord } from "../media-server-types.js";
+import { uiText } from "../notifications/render.js";
 import type { MediaInfo } from "../probe.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
@@ -102,6 +103,7 @@ interface TitleMetaCall {
 
 interface Harness {
   base: string;
+  root: string;
   users: UserRecord[];
   addons: AddonRecord[];
   addonCatalogCalls: AddonCatalogCall[];
@@ -518,6 +520,7 @@ const mount = async (options: {
   app.use("/api", restrictedMiddleware({ isOpen: () => false, isInternal: () => false }));
   const result: Harness = {
     base: "",
+    root,
     users,
     addons: state.addons,
     addonCatalogCalls,
@@ -887,7 +890,19 @@ const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id
     description?: string;
     url: string;
     behaviorHints?: { filename?: string; videoSize?: number; notWebReady?: boolean };
+    subtitles?: Array<{ id: string; url: string; lang: string }>;
   }> }>;
+};
+const clearCompetingHeatVideos = async (harness: Harness) => {
+  await Promise.all([
+    rm(path.join(harness.root, "Heat.1080p.mkv")),
+    rm(path.join(harness.root, "Heat.mp4")),
+  ]);
+};
+const writeHeatSidecar = async (harness: Harness, name: string, data: string | Uint8Array) => {
+  const target = path.join(harness.root, name);
+  await writeFile(target, data);
+  harness.files.set(`${LIBRARY}/${name}`, target);
 };
 interface CatalogMeta {
   id: string;
@@ -2971,6 +2986,99 @@ test("invisible, nested and missing copies return no stream", async (t) => {
   assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt4")).streams.length, 1);
   harness.files.delete(`${LIBRARY}/Heat.mkv`);
   assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt4")).streams.length, 0);
+});
+
+test("local streams list adjacent subtitles and serve them as UTF-8 WebVTT", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  const czechText = Buffer.from([
+    0x50, 0xf8, 0xed, 0x6c, 0x69, 0x9a, 0x20, 0x9e, 0x6c, 0x75,
+    0x9d, 0x6f, 0x75, 0xe8, 0x6b, 0xfd, 0x20, 0x6b, 0xf9, 0xf2,
+  ]);
+  await writeHeatSidecar(
+    harness,
+    "Heat.cs.srt",
+    Buffer.concat([
+      Buffer.from("1\n00:00:01,000 --> 00:00:02,000\n"),
+      czechText,
+      Buffer.from("\n"),
+    ]),
+  );
+  await writeHeatSidecar(
+    harness,
+    "Heat.en.vtt",
+    "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEnglish\n",
+  );
+
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  assert.deepEqual(stream.subtitles?.map((subtitle) => subtitle.lang).sort(), ["cze", "eng"]);
+
+  const response = await fetch(stream.subtitles!.find((subtitle) => subtitle.lang === "cze")!.url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/vtt; charset=utf-8");
+  const body = await response.text();
+  assert.ok(body.startsWith("WEBVTT"));
+  assert.ok(body.includes("Příliš žluťoučký kůň"));
+  assert.ok(body.includes("00:00:01.000"));
+});
+
+test("a subtitle without a language uses the account label and exposes no file name", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  await writeHeatSidecar(harness, "Heat.srt", "1\n00:00:01,000 --> 00:00:02,000\nSubtitle\n");
+  harness.uiLanguages.set(ADULT, "cs");
+
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  assert.equal(stream.subtitles?.[0]?.lang, uiText("player.subtitles", "cs"));
+  assert.equal(JSON.stringify(stream.subtitles).includes("Heat"), false);
+});
+
+test("a local stream without adjacent subtitles has no subtitles field", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  assert.equal("subtitles" in stream, false);
+});
+
+test("a subtitle URL stops working when its library is withdrawn after listing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  await writeHeatSidecar(harness, "Heat.en.vtt", "WEBVTT\n\nEnglish\n");
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  const subtitleUrl = stream.subtitles![0]!.url;
+  assert.equal((await fetch(subtitleUrl)).status, 200);
+
+  harness.libraries.find((library) => library.id === LIBRARY)!.visibleTo = [CHILD, OTHER];
+  assert.equal((await fetch(subtitleUrl)).status, 404);
+});
+
+test("only subtitle tickets with a .vtt suffix can be served as subtitles", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  await writeHeatSidecar(harness, "Heat.en.vtt", "WEBVTT\n\nEnglish\n");
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  const subtitle = stream.subtitles![0]!;
+  const subtitleId = subtitle.url.slice(subtitle.url.lastIndexOf("/") + 1, -4);
+  const videoId = stream.url.slice(stream.url.lastIndexOf("/") + 1);
+
+  assert.equal((await fetch(subtitle.url.slice(0, -4))).status, 404);
+  assert.equal((await fetch(`${harness.base}/tv-addon/subtitle/${videoId}.vtt`)).status, 404);
+  assert.equal((await fetch(`${harness.base}/tv-addon/media/${subtitleId}`)).status, 404);
+});
+
+test("a subtitle larger than two MiB is not served", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  await writeHeatSidecar(harness, "Heat.en.srt", Buffer.alloc(2 * 1024 * 1024 + 1));
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+
+  assert.equal((await fetch(stream.subtitles![0]!.url)).status, 404);
 });
 
 test("rotation stops the installation's outstanding response and leaves another account alone", async (t) => {

@@ -1,6 +1,7 @@
 import type express from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
 import {
   addonInstallationSid,
   issueAddonInstallation,
@@ -26,7 +27,8 @@ import {
   type Viewer,
 } from "../libraries.js";
 import { localCopySummary } from "../library-file-facts.js";
-import { listedLocalCopyEvidence } from "../local-copy-admission.js";
+import { subtitleSidecars } from "../library-sidecars.js";
+import { listedLocalCopyEvidence, sidecarLanguage } from "../local-copy-admission.js";
 import { requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
 import type { MediaServerSources } from "../media-server-sources.js";
 import type { MediaConnectionRecord, PublicRemoteItem, RemoteLibraryRecord, RemoteLibraryType } from "../media-server-types.js";
@@ -36,8 +38,9 @@ import { ForbiddenError } from "../roles.js";
 import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHomeRowId, type HomeRowId } from "../home.js";
 import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
-import { UI_LANGUAGES } from "../language.js";
+import { stremioLanguage, UI_LANGUAGES } from "../language.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
+import { subtitleVtt } from "../subtitle-text.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, PublicStream, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
@@ -72,6 +75,8 @@ const REMOTE_EPISODES_DEADLINE_MS = 20_000;
 const REMOTE_ART_LIMIT = 1_200;
 /** How long a TV's source list waits for the descriptions of its library files. */
 const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
+const TV_SUBTITLE_LIMIT = 10;
+const TV_SUBTITLE_MAX_BYTES = 2 * 1024 * 1024;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const REMOTE_PAGE_TTL_MS = 30 * 60_000;
 const REMOTE_PAGE_LIMIT = 2_000;
@@ -117,6 +122,13 @@ export interface AddonLocalTicket extends AddonTicketBase {
   key: string;
 }
 
+export interface AddonSubtitleTicket extends AddonTicketBase {
+  kind: "subtitle";
+  libraryId: string;
+  key: string;
+  language?: string;
+}
+
 export interface AddonRemoteTicket extends AddonTicketBase {
   kind: "remote";
   addonKey: string;
@@ -140,9 +152,10 @@ export interface AddonMediaServerTicket extends AddonTicketBase {
   opened?: { resourceId: string; playbackId: string };
 }
 
-export type AddonMediaTicket = AddonLocalTicket | AddonRemoteTicket | AddonMediaServerTicket;
+export type AddonMediaTicket = AddonLocalTicket | AddonSubtitleTicket | AddonRemoteTicket | AddonMediaServerTicket;
 type AddonTicketInput =
   | Omit<AddonLocalTicket, "issuedAt" | "expiresAt">
+  | Omit<AddonSubtitleTicket, "issuedAt" | "expiresAt">
   | Omit<AddonRemoteTicket, "issuedAt" | "expiresAt">
   | Omit<AddonMediaServerTicket, "issuedAt" | "expiresAt">;
 
@@ -162,6 +175,7 @@ export class AddonMediaTickets {
   ) {}
 
   private fileKey(ticket: AddonTicketInput | AddonMediaTicket): string {
+    if (ticket.kind === "subtitle") return `${ticket.owner.sid}\0subtitle:${ticket.libraryId}\0${ticket.key}`;
     return ticket.kind === "local"
       ? `${ticket.owner.sid}\0${ticket.libraryId}\0${ticket.key}`
       : ticket.kind === "remote"
@@ -1460,6 +1474,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     "/tv-addon/rart/:userId/:library/:itemId/:role/:sig",
     "/tv-addon/image/:userId/:title/:role/:file",
     "/tv-addon/media/:ticket",
+    "/tv-addon/subtitle/:file",
   ], (_req, res) => {
     addonHeaders(res);
     res.status(204).end();
@@ -2254,12 +2269,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         if (!readableCopy(deps, owner, copy.key, copy.libraryId)) return undefined;
         const target = await libraryTarget(copy.key, viewer).catch(() => undefined);
         const info = target ? await stat(target).catch(() => undefined) : undefined;
-        return target && info?.isFile() ? { copy, size: info.size } : undefined;
+        if (!target || !info?.isFile()) return undefined;
+        const sidecars = await subtitleSidecars(target)
+          .then(({ names }) => names.slice(0, TV_SUBTITLE_LIMIT))
+          .catch((): string[] => []);
+        return { copy, size: info.size, sidecars };
       }));
-      return checked.filter((item): item is { copy: AddonLocalCopy; size: number } => item !== undefined);
+      return checked.filter((item): item is { copy: AddonLocalCopy; size: number; sidecars: string[] } => item !== undefined);
     };
     const factsDeadline = Date.now() + TV_SOURCE_FACTS_DEADLINE_MS;
-    const withFacts = async (candidates: Array<{ copy: AddonLocalCopy; size: number }>) => {
+    const withFacts = async (candidates: Array<{ copy: AddonLocalCopy; size: number; sidecars: string[] }>) => {
       const facts = deps.localCopyFacts
         ? Promise.resolve()
           .then(() => deps.localCopyFacts!(candidates.map(({ copy, size }) => ({
@@ -2341,12 +2360,33 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const listed = [];
     // Links already in this response must not be evicted to make room for the next one.
     const handedOut = new Set<string>();
-    for (const { copy, size } of candidates) {
+    for (const { copy, size, sidecars } of candidates) {
       if (!readableCopy(deps, owner, copy.key, copy.libraryId)) continue;
       const issued = tickets.issue({ kind: "local", owner, libraryId: copy.libraryId, key: copy.key, scope: type }, handedOut);
       if (!issued) continue;
       handedOut.add(issued.id);
       const url = `${base}/tv-addon/media/${issued.id}`;
+      const subtitles = [];
+      for (const name of sidecars) {
+        const key = path.posix.join(path.posix.dirname(copy.key), name);
+        if (!readableCopy(deps, owner, key, copy.libraryId)) continue;
+        const language = sidecarLanguage(name);
+        const subtitle = tickets.issue({
+          kind: "subtitle",
+          owner,
+          libraryId: copy.libraryId,
+          key,
+          language,
+          scope: type,
+        }, handedOut);
+        if (!subtitle) continue;
+        handedOut.add(subtitle.id);
+        subtitles.push({
+          id: `${subtitle.id}`,
+          url: `${base}/tv-addon/subtitle/${subtitle.id}.vtt`,
+          lang: stremioLanguage(language) ?? uiText("player.subtitles", deps.languageOf(install.id)),
+        });
+      }
       const filename = safeName(posixBase(copy.key), copy.key) ?? "Local media";
       const notWebReady = !url.startsWith("https://") || !/\.(?:mp4|m4v)$/i.test(filename);
       let name = "Stremio Offline";
@@ -2385,6 +2425,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           videoSize: size,
           ...(notWebReady ? { notWebReady: true } : {}),
         },
+        ...(subtitles.length ? { subtitles } : {}),
       });
     }
     const seenMediaSources = new Set<string>();
@@ -2577,6 +2618,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       res.status(302).setHeader("location", deps.airplayAccess.url(playbackId, `${base}/api/media/${resourceId}`)).end();
       return;
     }
+    if (ticket.kind !== "local") return notFound(res);
     const before = installationAccount(deps, ticket.owner, ticket.libraryId);
     if (!before) return notFound(res);
     const viewer: Viewer = { id: before.id, role: before.role };
@@ -2612,6 +2654,32 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       if (!res.destroyed) res.destroy();
     });
+  }));
+
+  app.get("/tv-addon/subtitle/:file", asyncRoute(async (req, res) => {
+    addonHeaders(res);
+    const file = String(req.params.file);
+    if (!file.endsWith(".vtt")) return notFound(res);
+    const ticketId = file.slice(0, -4);
+    const ticket = tickets.get(ticketId);
+    if (!ticket || ticket.kind !== "subtitle") return notFound(res);
+
+    const before = installationAccount(deps, ticket.owner, ticket.libraryId);
+    if (!before) return notFound(res);
+    const viewer: Viewer = { id: before.id, role: before.role };
+    const target = await libraryTarget(ticket.key, viewer).catch(() => undefined);
+    const info = target ? await stat(target).catch(() => undefined) : undefined;
+    if (!target || !info?.isFile() || info.size > TV_SUBTITLE_MAX_BYTES) return notFound(res);
+    const bytes = await readFile(target).catch(() => undefined);
+    if (!bytes || bytes.length > TV_SUBTITLE_MAX_BYTES) return notFound(res);
+    const text = subtitleVtt(bytes, ticket.language);
+
+    if (!readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId) || tickets.get(ticketId) !== ticket) {
+      return notFound(res);
+    }
+    res.setHeader("content-type", "text/vtt; charset=utf-8");
+    res.setHeader("x-content-type-options", "nosniff");
+    res.send(text);
   }));
 
   app.use("/tv-addon", (_req, res) => {
