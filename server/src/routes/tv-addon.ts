@@ -29,6 +29,9 @@ const ADDON_BEARER = /^usr_[a-f0-9]{8}\.[A-Za-z0-9_-]{43}$/;
 const ADDON_TICKET_TTL_MS = 12 * 60 * 60_000;
 const ADDON_TICKET_LIMIT = 10_000;
 const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
+const ADDON_LOOKUP_WINDOW_MS = 60_000;
+const ADDON_LOOKUP_LIMIT = 120;
+const ADDON_TRANSFER_CHECK_MS = 5_000;
 const ADDON_HOST = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::\d{1,5})?$/i;
 
 export interface AddonLocalCopy {
@@ -95,7 +98,10 @@ export class AddonMediaTickets {
     }
     const own = this.perInstallation.get(ticket.owner.sid) ?? new Set<string>();
     while (own.size >= this.installationLimit) this.remove(own.values().next().value!);
-    while (this.entries.size >= this.limit) this.remove(this.entries.keys().next().value!);
+    // Under global pressure an installation gives up its own oldest ticket before anyone else's.
+    while (this.entries.size >= this.limit) {
+      this.remove(own.size ? own.values().next().value! : this.entries.keys().next().value!);
+    }
     const id = randomBytes(32).toString("base64url");
     const stored = { ...ticket, issuedAt: now, expiresAt: now + this.ttlMs };
     this.entries.set(id, stored);
@@ -122,6 +128,27 @@ export class AddonMediaTickets {
   }
 }
 
+/** A fixed window per installation: a TV opens a few titles a minute, a loop opens hundreds. */
+export class AddonLookupLimiter {
+  private windows = new Map<string, { startedAt: number; count: number }>();
+
+  constructor(private now = Date.now, private limit = ADDON_LOOKUP_LIMIT, private windowMs = ADDON_LOOKUP_WINDOW_MS) {}
+
+  allow(installationSid: string): boolean {
+    const now = this.now();
+    if (this.windows.size > 10_000) {
+      for (const [sid, window] of this.windows) if (now - window.startedAt >= this.windowMs) this.windows.delete(sid);
+    }
+    const window = this.windows.get(installationSid);
+    if (!window || now - window.startedAt >= this.windowMs) {
+      this.windows.set(installationSid, { startedAt: now, count: 1 });
+      return true;
+    }
+    window.count += 1;
+    return window.count <= this.limit;
+  }
+}
+
 export interface TvAddonDeps extends RouteContext {
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
@@ -132,6 +159,8 @@ export interface TvAddonDeps extends RouteContext {
     libraryId?: string;
   }): void;
   tickets: AddonMediaTickets;
+  lookups?: AddonLookupLimiter;
+  transferCheckMs?: number;
 }
 
 const addonHeaders = (res: express.Response) => {
@@ -289,6 +318,7 @@ const manifest = {
 
 export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDeps): void {
   const { store, currentUser, libraryTarget, localCopies, trackMedia, tickets, stopOwnedPlayback } = deps;
+  const lookups = deps.lookups ?? new AddonLookupLimiter();
 
   const sendState = (res: express.Response, active: boolean, manifestUrl?: string) =>
     res.json(manifestUrl ? { active, manifestUrl } : { active });
@@ -383,6 +413,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (type === "movie" ? !ADDON_MOVIE_ID.test(id) : !ADDON_SERIES_ID.test(id)) return res.json({ streams: [] });
     const installationSid = addonInstallationSid(install);
     if (!installationSid) return notFound(res);
+    if (!lookups.allow(installationSid)) {
+      res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
+      return res.status(429).json({ streams: [] });
+    }
     const viewer: Viewer = { id: install.id, role: install.role };
     const copies = await localCopies(type, id, viewer).catch(() => []);
     const base = addonBaseUrl(req);
@@ -439,6 +473,13 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const live = readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId);
     if (!live || tickets.get(ticketId) !== ticket) return notFound(res);
     trackMedia(ticket.owner, res, undefined, { libraryId: ticket.libraryId });
+    // The sweeps reach a library or an account; this reaches every other loss, such as a
+    // hidden folder or a newly mandatory two-factor setup, while a long film is still playing.
+    const watchdog = setInterval(() => {
+      if (!readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId) || tickets.get(ticketId) !== ticket) res.destroy();
+    }, deps.transferCheckMs ?? ADDON_TRANSFER_CHECK_MS);
+    watchdog.unref();
+    res.once("close", () => clearInterval(watchdog));
     res.sendFile(target, {
       acceptRanges: true,
       cacheControl: false,

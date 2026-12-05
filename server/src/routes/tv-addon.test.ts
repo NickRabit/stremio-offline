@@ -14,7 +14,7 @@ import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
-import { AddonMediaTickets, addonBaseUrl, registerTvAddonRoutes, type AddonLocalCopy } from "./tv-addon.js";
+import { AddonLookupLimiter, AddonMediaTickets, addonBaseUrl, registerTvAddonRoutes, type AddonLocalCopy } from "./tv-addon.js";
 
 const ADMIN = "usr_00000001";
 const ADULT = "usr_00000002";
@@ -89,7 +89,14 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-const mount = async (options: { onResolveFile?: (key: string) => void; stallMedia?: boolean; requireAccess?: (req: express.Request) => void } = {}): Promise<Harness> => {
+const mount = async (options: {
+  onResolveFile?: (key: string) => void;
+  stallMedia?: boolean;
+  requireAccess?: (req: express.Request) => void;
+  onDestroyed?: (sid: string) => void;
+  transferCheckMs?: number;
+  lookups?: AddonLookupLimiter;
+} = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
   const alternate = path.join(root, "Heat.1080p.mkv");
@@ -239,7 +246,7 @@ const mount = async (options: { onResolveFile?: (key: string) => void; stallMedi
     trackMedia: (owner: ResourceOwner, res: express.Response) => {
       const entry: Active = { sid: owner.sid, destroyed: false, res };
       const original = res.destroy.bind(res);
-      entry.res = { destroy() { entry.destroyed = true; destroyed.push(entry.sid); original(); } };
+      entry.res = { destroy() { entry.destroyed = true; destroyed.push(entry.sid); original(); options.onDestroyed?.(entry.sid); } };
       if (options.stallMedia) {
         let stalled = false;
         res.write = ((...args: unknown[]) => {
@@ -255,6 +262,8 @@ const mount = async (options: { onResolveFile?: (key: string) => void; stallMedi
       res.once("close", () => active.delete(entry));
     },
     tickets,
+    ...(options.transferCheckMs ? { transferCheckMs: options.transferCheckMs } : {}),
+    ...(options.lookups ? { lookups: options.lookups } : {}),
   });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -654,4 +663,59 @@ test("a repeated lookup reuses a fresh ticket and one installation cannot evict 
   tickets.revokeInstallation("addon-a");
   assert.ok(tickets.get(foreign));
   assert.equal(tickets.get(renewed), undefined);
+});
+
+const cutOff = async (response: Response) => {
+  const reader = response.body!.getReader();
+  for (;;) {
+    const read = await reader.read().catch(() => undefined);
+    if (!read) return true;
+    if (read.done) return false;
+  }
+};
+
+test("a playing transfer stops once a folder is hidden or two-factor setup becomes mandatory", async (t) => {
+  const harness = await mount({ stallMedia: true, transferCheckMs: 10 });
+  t.after(harness.close);
+  const adult = await issue(harness, ADULT);
+  const admin = await issue(harness, ADMIN);
+  const adultStream = (await streamsOf(harness, adult, "movie", "tt1")).streams[0]!;
+  const adminStream = (await streamsOf(harness, admin, "movie", "tt5")).streams[0]!;
+  const adultResponse = await fetch(adultStream.url);
+  const adminResponse = await fetch(adminStream.url);
+  assert.equal(harness.active.size, 2);
+
+  harness.hidden.add(`${LIBRARY}/Heat.mkv`);
+  assert.equal(await cutOff(adultResponse), true);
+  const stillReadable = await fetch(adminStream.url);
+  assert.equal(stillReadable.status, 200, "the administrator's file is untouched");
+  await stillReadable.body?.cancel().catch(() => undefined);
+
+  harness.settings.requireAdminTwoFactor = true;
+  assert.equal(await cutOff(adminResponse), true);
+});
+
+test("stream lookups are limited per installation and another installation is unaffected", async (t) => {
+  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
+  t.after(harness.close);
+  const adult = await issue(harness, ADULT);
+  const other = await issue(harness, OTHER);
+  await streamsOf(harness, adult, "movie", "tt1");
+  await streamsOf(harness, adult, "movie", "tt1");
+  const limited = await fetch(`${harness.base}/tv-addon/${bearerOf(adult)}/stream/movie/tt1.json`);
+  assert.equal(limited.status, 429);
+  assert.deepEqual(await limited.json(), { streams: [] });
+  assert.equal((await streamsOf(harness, other, "movie", "tt1")).streams.length, 1);
+});
+
+test("under the global cap an installation evicts its own ticket before another's", () => {
+  const tickets = new AddonMediaTickets(() => 1_000, 2, 12 * 60 * 60_000, 2);
+  const file = (sid: string, key: string) => ({
+    owner: { userId: ADULT, sid, expiresAt: 1_000 + 12 * 60 * 60_000 }, libraryId: LIBRARY, key, scope: "movie" as const,
+  });
+  const foreign = tickets.issue(file("addon-b", "lib_00000001:b.mp4")).id;
+  const own = tickets.issue(file("addon-a", "lib_00000001:a.mp4")).id;
+  tickets.issue(file("addon-a", "lib_00000001:c.mp4"));
+  assert.ok(tickets.get(foreign));
+  assert.equal(tickets.get(own), undefined);
 });
