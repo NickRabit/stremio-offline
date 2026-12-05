@@ -17,6 +17,12 @@ let upstreamBase = "";
 let base = "";
 let cookie = "";
 const upstreamPaths: string[] = [];
+const PUBLIC = "https://nas.example/stremio";
+/** The reverse proxy in front of the NAS: it publishes the app only under `/stremio/`. */
+const viaProxy = (url: string) => {
+  assert.ok(url.startsWith(`${PUBLIC}/`), `${url} must stay under the public prefix`);
+  return `${base}${url.slice(PUBLIC.length)}`;
+};
 
 const api = (pathname: string, init: { method?: string; body?: unknown } = {}) =>
   fetch(`${base}${pathname}`, {
@@ -73,6 +79,7 @@ before(async () => {
     LIBRARY_AUTO_SCAN: "0",
     ADDON_AUTO_REFRESH: "0",
     ALLOW_PRIVATE_ADDONS: "1",
+    PUBLIC_URL: PUBLIC,
   });
   base = server.base;
   const setup = await fetch(`${base}/api/auth/setup`, {
@@ -96,7 +103,7 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   const installed = await api("/api/tv-addon/installation", { method: "POST", body: {} });
   assert.equal(installed.status, 200, `${await installed.clone().text()}\n${server.log()}`);
   const { manifestUrl } = await installed.json() as { manifestUrl: string };
-  const bearer = new URL(manifestUrl).pathname.split("/")[2]!;
+  const bearer = new URL(manifestUrl).pathname.split("/")[3]!;
 
   const listing = await fetch(`${base}/tv-addon/${bearer}/stream/movie/tt9.json`);
   const text = await listing.text();
@@ -106,41 +113,43 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   const { streams } = JSON.parse(text) as { streams: Array<{ title: string; url: string }> };
   assert.deepEqual(streams.map((stream) => stream.title), ["Remote film", "Remote HLS"]);
 
-  const redirect = await fetch(streams[0]!.url, { redirect: "manual" });
+  const redirect = await fetch(viaProxy(streams[0]!.url), { redirect: "manual" });
   assert.equal(redirect.status, 302);
   const location = redirect.headers.get("location")!;
-  assert.match(location, new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/media/[A-Za-z0-9_-]{43}\\?airplay=`));
-  const range = await fetch(streams[0]!.url, { headers: { range: "bytes=0-5" } });
+  assert.match(location, /^https:\/\/nas\.example\/stremio\/api\/media\/[A-Za-z0-9_-]{43}\?airplay=/);
+  const range = await fetch(viaProxy(location), { headers: { range: "bytes=0-5" } });
   assert.equal(range.status, 206, `${await range.clone().text()}\n${server.log()}`);
   assert.equal(await range.text(), FILM.slice(0, 6));
-  const again = await fetch(streams[0]!.url, { redirect: "manual" });
+  const again = await fetch(viaProxy(streams[0]!.url), { redirect: "manual" });
   assert.equal(new URL(again.headers.get("location")!).pathname, new URL(location).pathname, "a reopened ticket reuses its resource");
 
-  const playlist = await fetch(streams[1]!.url);
+  const playlistRedirect = await fetch(viaProxy(streams[1]!.url), { redirect: "manual" });
+  const playlistUrl = viaProxy(playlistRedirect.headers.get("location")!);
+  const playlist = await fetch(playlistUrl);
   assert.equal(playlist.status, 200, `${await playlist.clone().text()}\n${server.log()}`);
   const body = await playlist.text();
   assert.equal(body.includes("secret-token"), false);
-  const child = body.split("\n").find((line) => line && !line.startsWith("#"))!;
+  const child = viaProxy(new URL(body.split("\n").find((line) => line && !line.startsWith("#"))!, `${PUBLIC}/api/media/x`).toString());
   assert.match(child, /airplay=/);
-  const segment = await fetch(new URL(child, playlist.url));
+  const segment = await fetch(child);
   assert.equal(segment.status, 200, `${await segment.clone().text()}\n${server.log()}`);
   assert.equal(await segment.text(), SEGMENT);
 
-  const reopened = await fetch(streams[1]!.url, { redirect: "manual" });
+  const reopened = await fetch(viaProxy(streams[1]!.url), { redirect: "manual" });
   assert.equal(reopened.status, 302);
-  const stillPlaying = await fetch(new URL(child, playlist.url));
+  const stillPlaying = await fetch(child);
   assert.equal(stillPlaying.status, 200, "a second device opening the same source keeps the first one playing");
   assert.equal(await stillPlaying.text(), SEGMENT);
 
   const tvOrigin = "http://tv.example";
-  const preflight = await fetch(new URL(child, playlist.url), {
+  const preflight = await fetch(child, {
     method: "OPTIONS",
     headers: { origin: tvOrigin, "access-control-request-method": "GET", "access-control-request-headers": "range" },
   });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
   assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /range/i);
-  for (const url of [playlist.url, new URL(child, playlist.url).toString(), location]) {
+  for (const url of [playlistUrl, child, viaProxy(location)]) {
     const crossOrigin = await fetch(url, { headers: { origin: tvOrigin, range: "bytes=0-1" } });
     assert.ok(crossOrigin.status < 400, `${url} answered ${crossOrigin.status}`);
     assert.equal(crossOrigin.headers.get("access-control-allow-origin"), "*", `${url} needs CORS for a web player`);
@@ -152,7 +161,7 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
 
   const revoked = await api("/api/tv-addon/installation", { method: "DELETE", body: {} });
   assert.equal(revoked.status, 200);
-  assert.equal((await fetch(location, { headers: { range: "bytes=0-1" } })).status >= 400, true, "revocation reaches an issued proxy URL");
-  assert.equal((await fetch(new URL(child, playlist.url))).status >= 400, true, "revocation reaches a playlist child");
+  assert.equal((await fetch(viaProxy(location), { headers: { range: "bytes=0-1" } })).status >= 400, true, "revocation reaches an issued proxy URL");
+  assert.equal((await fetch(child)).status >= 400, true, "revocation reaches a playlist child");
   assert.ok(upstreamPaths.includes("/secret-token/hls/seg0.ts"), "the NAS, not the TV, fetched the segment");
 });
