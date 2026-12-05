@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.input.key.Key
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -83,6 +84,7 @@ class PlayerExpiredSourcesTest {
     ): PlaybackDescriptorDto {
       startedSources += sourceId
       startedTimes += time
+      startedSubtitleIds += subtitleIds
       if (sourceId in expired) throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = status)
       return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
     }
@@ -487,5 +489,74 @@ class PlayerExpiredSourcesTest {
     compose.waitForIdle()
 
     assertEquals(listOf("srcB"), api.startedSources)
+  }
+
+  @Test
+  fun `waking late on a media-server version resumes it with the subtitle ids of its new listing`() {
+    val context = cz.stremiooffline.tv.data.RemoteItemContext("rlibA", "iA", "ms1", "remote:rlibA:iA")
+    val old = StreamDto(sourceId = "old1", kind = "remote", playable = true, name = "Version ms1", remoteItem = context,
+      subtitles = listOf(cz.stremiooffline.tv.data.AddonSubtitleDto(subtitleId = "subOld", lang = "cs")))
+    val api = ExpiringApi(expired = mutableSetOf()).apply {
+      remoteSourcesValue = listOf(old.copy(sourceId = "new1", subtitles = listOf(cz.stremiooffline.tv.data.AddonSubtitleDto(subtitleId = "subNew", lang = "cs"))))
+    }
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "remote:rlibA:iA", title = "Heat", resume = false, sourceId = "old1", remoteItem = context, remoteSources = listOf(old)),
+        onExit = {},
+        sources = listOf(old),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+    // The TV slept past the listing's lifetime: the id and its subtitle ids are gone.
+    api.expired += "old1"
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { "new1" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals("new1", api.startedSources.last())
+    assertEquals(listOf("subNew"), api.startedSubtitleIds.last())
+  }
+
+  @Test
+  fun `a refused switch to a local copy after a fresh list leaves the addon marked as playing`() {
+    val local = StreamDto(sourceId = "", kind = "library", playable = true, localPath = "Filmy/Heat.mkv", libraryName = "Filmy",
+      behaviorHints = cz.stremiooffline.tv.data.BehaviorHintsDto(filename = "Heat.mkv"))
+    val api = ExpiringApi(expired = mutableSetOf("src:Filmy/Heat.mkv")).apply { relist("srcA2"); relistBeta("srcB2") }
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "srcB", subtitleType = "movie", subtitleTarget = "tt1", catalogue = true),
+        onExit = {},
+        sources = listOf(beta, alpha, local),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    now += 21 * 60_000L
+    openSources()
+    compose.waitUntil(5_000) { api.streamsCompleted.size == 2 }
+    compose.waitForIdle()
+    // Beta plays and leads the panel under its new id; the local copy is the last row.
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(2)).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { "src:Filmy/Heat.mkv" in api.startedSources }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertExists()
+
+    // The addon still leads as the playing row; the refused file is a row to try again.
+    reopenSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    compose.onNodeWithTag(sourceRowTag(0)).assertTextContains("Beta")
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.startedSources.size == 3 }
+    assertEquals(listOf("srcB", "src:Filmy/Heat.mkv", "src:Filmy/Heat.mkv"), api.startedSources)
   }
 }

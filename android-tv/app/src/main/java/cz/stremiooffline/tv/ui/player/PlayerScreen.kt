@@ -646,7 +646,7 @@ fun PlayerScreen(
   // A blank source id names no source, so it marks no row; a source id match wins over a path one,
   // because an addon source chosen over a library file leaves that file's path on the session.
   val playingSource = offeredSources.firstOrNull { it.sourceId.isNotBlank() && it.sourceId == state.sourceId }
-    ?: offeredSources.firstOrNull { Streams.isLocalStream(it) && it.localPath != null && it.localPath == currentTarget.path }
+    ?: offeredSources.firstOrNull { Streams.isLocalStream(it) && it.localPath != null && it.localPath == switchOrigin(currentTarget, previousTarget).path }
     // A list read again names the playing row under a new id; it is still the row that plays.
     ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
@@ -799,6 +799,7 @@ fun PlayerScreen(
     val played = playedStream
     val stableKey = from.stableKey?.takeIf { it.isNotBlank() }
     scope.launch {
+      var freshRow: StreamDto? = null
       // A library file is minted from its path; every other row is found in a fresh list.
       val sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
         if (played == null && stableKey == null) return@launch
@@ -807,10 +808,20 @@ fun PlayerScreen(
           played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey)
         }
         if (fresh != null) playedStream = fresh
+        freshRow = fresh
         fresh?.sourceId
       }
       if (sourceId.isNullOrBlank() || currentTarget !== from || switchTarget != null) return@launch
-      readAccount()
+      // A media-server version read again carries the subtitle ids minted with it; the old ones
+      // expired with the old id and would refuse the whole start.
+      val row = freshRow
+      if (from.remoteItem != null && row != null) {
+        val renewed = from.copy(sourceId = sourceId, remoteSources = withVersion(from.remoteSources, row))
+        currentTarget = renewed
+        readAccount(renewed)
+      } else {
+        readAccount()
+      }
       controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage, sourceId = sourceId)
     }
   }
@@ -1584,6 +1595,12 @@ internal fun playerSourceLists(
 /** The target a switch is measured against: the one playing, which a pending switch keeps aside. */
 internal fun switchOrigin(current: PlayTarget, previous: PlayTarget?): PlayTarget = previous ?: current
 
+/** [versions] with [row] standing in for its own version, or added when none matches it. */
+internal fun withVersion(versions: List<StreamDto>, row: StreamDto): List<StreamDto> {
+  val replaced = versions.map { if (sameSource(it, row)) row else it }
+  return if (replaced.any { it === row }) replaced else replaced + row
+}
+
 internal fun sourceSwitchPosition(from: RemoteItemContext?, to: RemoteItemContext?, toKey: String, position: Double): Double =
   if (VersionProgress.titleOwned(toKey, to)) position
   else if (to != null && (from == null || from.libraryId != to.libraryId || from.itemId != to.itemId || from.mediaSourceId != to.mediaSourceId)) 0.0
@@ -1626,10 +1643,7 @@ internal fun switchedTarget(current: PlayTarget, stream: StreamDto): PlayTarget 
       // The chosen row stands in for its own version: a row read again under a new id carries
       // the subtitle ids minted with it, which the start looks up by that id.
       remoteSources = Streams.remoteVersionsOf(incomingRemote, current.remoteSources + current.initialSources.orEmpty())
-        .let { versions ->
-          val replaced = versions.map { if (sameSource(it, stream)) stream else it }
-          if (replaced.any { it === stream }) replaced else replaced + stream
-        },
+        .let { versions -> withVersion(versions, stream) },
       initialSources = current.initialSources,
       shuffle = current.shuffle,
     )
