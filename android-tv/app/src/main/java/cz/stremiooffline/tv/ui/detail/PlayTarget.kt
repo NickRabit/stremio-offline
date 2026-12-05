@@ -47,4 +47,8 @@ data class PlayTarget(
   val initialSources: List<StreamDto>? = null,
   /** The random run this play belongs to, when a library card started it. */
   val shuffle: ShuffleRun? = null,
+  /** The library file an addon row or remote version was switched to from. Only source discovery
+   *  reads it: the file's binding names the title its rows are listed again for, while the play
+   *  itself keeps its own key, subtitles and source. */
+  val originPath: String? = null,
 )
