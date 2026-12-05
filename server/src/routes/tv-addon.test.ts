@@ -1856,12 +1856,172 @@ test("a Home catalogue maps cards to safe metas and applies library ancestry", a
   assert.match(listing.metas[0]!.poster, /\/tv-addon\/art\//);
   assert.equal(listing.metas.filter((entry) => entry.id === "tt100").length, 1);
   assert.equal(harness.homeRowCalls.length, 1);
-  assert.equal(harness.homeRowCalls[0]!.options.remote, false);
+  assert.equal(harness.homeRowCalls[0]!.options.remote, true);
   assert.equal(harness.homeRowCalls[0]!.req, harness.actAsInstallationCalls.at(-1)!.req);
 
   const skipped = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"), "skip=100");
   assert.deepEqual(skipped.metas, []);
   assert.equal(harness.homeRowCalls.length, 1);
+});
+
+test("a Home row maps remote cards to safe TV metas", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [
+        {
+          kind: "remote", key: "movie", title: "Remote movie", provider: "jellyfin", libraryId: REMOTE,
+          libraryName: "Remote", itemId: "movie.1", itemType: "movie",
+          identity: { type: "movie", id: "tt1234567" },
+          poster: "http://media.example/private/poster.jpg", updatedAt: "2026-01-01",
+        },
+        {
+          kind: "remote", key: "series", title: "Remote series", provider: "jellyfin", libraryId: REMOTE,
+          libraryName: "Remote", itemId: "series.1", itemType: "series", updatedAt: "2026-01-01",
+        },
+        {
+          kind: "remote", key: "episode", title: "Episode title", provider: "jellyfin", libraryId: REMOTE,
+          libraryName: "Remote", itemId: "episode.1", itemType: "episode",
+          identity: { type: "series", id: "tt7654321" }, seriesName: "Remote show", updatedAt: "2026-01-01",
+        },
+        {
+          kind: "remote", key: "opaque-episode", title: "Opaque episode", provider: "jellyfin", libraryId: REMOTE,
+          libraryName: "Remote", itemId: "episode.2", itemType: "episode", updatedAt: "2026-01-01",
+        },
+      ] satisfies HomeCard[],
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "mixed" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.deepEqual(
+    listing.metas.map((entry) => `${entry.type}:${entry.id}`),
+    ["movie:tt1234567", `series:${remoteItemIdFor(REMOTE, "series.1")}`, "series:tt7654321"],
+  );
+  assert.deepEqual(listing.metas.map((entry) => entry.name), ["Remote movie", "Remote series", "Remote show"]);
+  assert.match(listing.metas[1]!.poster, new RegExp(`/tv-addon/rart/${ADULT}/`));
+  assert.equal(JSON.stringify(listing).includes("media.example"), false);
+});
+
+test("a Home row hides remote cards from libraries the account cannot see", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [
+        {
+          kind: "remote", key: "visible", title: "Visible", provider: "jellyfin", libraryId: REMOTE,
+          libraryName: "Remote", itemId: "movie.1", itemType: "movie",
+          identity: { type: "movie", id: "tt1234567" }, updatedAt: "2026-01-01",
+        },
+        {
+          kind: "remote", key: "disabled", title: "Disabled", provider: "jellyfin", libraryId: REMOTE_TWO,
+          libraryName: "Remote two", itemId: "movie.2", itemType: "movie",
+          identity: { type: "movie", id: "tt7654321" }, updatedAt: "2026-01-01",
+        },
+        {
+          kind: "remote", key: "missing", title: "Missing", provider: "jellyfin",
+          libraryId: "rlib_00000000000000000000000000000009", libraryName: "Missing", itemId: "movie.3",
+          itemType: "movie", identity: { type: "movie", id: "tt1111111" }, updatedAt: "2026-01-01",
+        },
+      ] satisfies HomeCard[],
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(
+    remoteLibrary(REMOTE, CONNECTION, { type: "movie" }),
+    remoteLibrary(REMOTE_TWO, CONNECTION, { type: "movie", enabled: false }),
+  );
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.deepEqual(listing.metas.map((entry) => entry.id), ["tt1234567"]);
+});
+
+test("a Home row drops a remote card when its library is withdrawn during the build", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [{
+        kind: "remote", key: "movie", title: "Remote movie", provider: "jellyfin", libraryId: REMOTE,
+        libraryName: "Remote", itemId: "movie.1", itemType: "movie",
+        identity: { type: "movie", id: "tt1234567" }, updatedAt: "2026-01-01",
+      }],
+    }),
+  });
+  t.after(harness.close);
+  const remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  let visibilityReads = 0;
+  Object.defineProperty(remote, "enabled", {
+    enumerable: true,
+    get: () => ++visibilityReads === 1,
+  });
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remote);
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.equal(harness.homeRowCalls[0]!.options.remote, true);
+  assert.deepEqual(listing.metas, []);
+  assert.ok(visibilityReads >= 2, "the card was checked again after the row was built");
+});
+
+test("a Home remote tt card supplies the title hint for its stream lookup", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [{
+        kind: "remote", key: "movie", title: "Provider Title", provider: "jellyfin", libraryId: REMOTE,
+        libraryName: "Remote", itemId: "movie.1", itemType: "movie",
+        identity: { type: "movie", id: "tt1234567" }, updatedAt: "2026-01-01",
+      }],
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const manifestUrl = await issue(harness, ADULT);
+  assert.deepEqual(
+    (await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"))).metas.map((entry) => entry.id),
+    ["tt1234567"],
+  );
+  await streamsOf(harness, manifestUrl, "movie", "tt1234567");
+  assert.equal(harness.mediaServerCalls.matched[0]?.name, "Provider Title");
+});
+
+test("a list-title card includes its remote library only while that library is visible", async (t) => {
+  const harness = await mount({
+    homeRow: async () => ({
+      status: "ok",
+      hasMore: false,
+      items: [
+        {
+          kind: "list-title", key: "visible", type: "movie", id: "tt1234567", name: "Visible title",
+          title: "Visible list", available: [],
+          remote: { provider: "jellyfin", libraryId: REMOTE, itemId: "movie.1", itemType: "movie" },
+        },
+        {
+          kind: "list-title", key: "hidden", type: "movie", id: "tt7654321", name: "Hidden title",
+          title: "Hidden list", available: [],
+          remote: { provider: "jellyfin", libraryId: REMOTE_TWO, itemId: "movie.2", itemType: "movie" },
+        },
+      ] satisfies HomeCard[],
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(
+    remoteLibrary(REMOTE, CONNECTION, { type: "movie" }),
+    remoteLibrary(REMOTE_TWO, CONNECTION, { type: "movie", enabled: false }),
+  );
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+  assert.deepEqual(listing.metas.map((entry) => entry.id), ["tt1234567"]);
+  assert.equal(listing.metas[0]!.name, "Visible title");
 });
 
 test("a Home row rechecks the installation after the builder returns", async (t) => {
