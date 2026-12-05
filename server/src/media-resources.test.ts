@@ -416,19 +416,67 @@ test("a listing hands out the stable handle of every source, the same one in eve
   assert.equal(byId!.stableKey, stableSourceKey({ url: "file://Films/Heat/Heat.mkv" }, "library"));
 });
 
-test("a source that is being played outlives its listing, for its own session only", () => {
+test("a ping keeps a row relisted after a renewed sign-in past the old deadline", () => {
   let now = 0;
   const registry = new MediaResources(() => now);
-  const played = registry.publicStream({ url: "https://provider.test/played.mkv" }, owner).sourceId;
-  const idle = registry.publicStream({ url: "https://provider.test/idle.mkv" }, owner).sourceId;
-  now = 25 * 60_000;
-  registry.keep(played, "another-session");
-  registry.keep(played, owner.sid);
-  now = 40 * 60_000;
-  assert.equal(registry.get(played, owner.sid, "source").stream.url, "https://provider.test/played.mkv");
-  assert.throws(() => registry.get(idle, owner.sid, "source"), { status: 410 });
-  // Nothing keeps it once the pings stop, and a dropped id is never revived.
-  now = 70 * 60_000;
-  registry.keep(played, owner.sid);
-  assert.throws(() => registry.get(played, owner.sid, "source"), { status: 410 });
+  const short = { userId: owner.userId, sid: owner.sid, expiresAt: 50 * 60_000 };
+  const renewed = { ...short, expiresAt: 200 * 60_000 };
+  const addon = { url: "https://provider.test/other.mkv" };
+  const [row] = registry.listing([addon], short);
+  now = 10 * 60_000;
+  // The sign-in was renewed and the panel listed the title again: the id stays the same.
+  assert.equal(registry.listing([addon], renewed)[0]!.sourceId, row!.sourceId);
+  for (now = 30 * 60_000; now <= 55 * 60_000; now += 30_000) registry.keepListed(owner.sid);
+  assert.equal(registry.get(row!.sourceId, owner.sid, "source").stream.url, addon.url);
 });
+
+test("a listing that started before a renewed sign-in and finished after it does not shorten the row", () => {
+  let now = 0;
+  const registry = new MediaResources(() => now);
+  const short = { userId: owner.userId, sid: owner.sid, expiresAt: 50 * 60_000 };
+  const renewed = { ...short, expiresAt: 200 * 60_000 };
+  const addon = { url: "https://provider.test/other.mkv" };
+  now = 10 * 60_000;
+  const [row] = registry.listing([addon], renewed);
+  // The older request, which read the sign-in before it was renewed, answers last.
+  registry.listing([addon], short);
+  for (now = 30 * 60_000; now <= 55 * 60_000; now += 30_000) registry.keepListed(owner.sid);
+  assert.equal(registry.get(row!.sourceId, owner.sid, "source").stream.url, addon.url);
+});
+
+test("a ping never keeps a sealed source past the reference it was sealed with", () => {
+  let now = 1_000;
+  const referenceExpiry = 10_000;
+  const registry = new MediaResources(() => now);
+  const renewedOwner = { ...owner, expiresAt: referenceExpiry + 10 * 24 * 60 * 60 * 1000 };
+  const id = registry.add({ url: sealedFor({ expiresAt: referenceExpiry }) }, renewedOwner, "source");
+  now = referenceExpiry - 1;
+  registry.keepListed(owner.sid);
+  now = referenceExpiry;
+  assert.throws(() => registry.get(id, owner.sid, "source"), { status: 410 });
+});
+
+test("a session that is playing keeps every source and subtitle it listed, so a late switch finds them", () => {
+  let now = 0;
+  const registry = new MediaResources(() => now);
+  const otherDevice = { userId: owner.userId, sid: "owner-a-phone", expiresAt: owner.expiresAt };
+  const [played, other] = registry.listing([
+    { url: "https://provider.test/played.mkv" },
+    { url: "https://provider.test/other.mkv", subtitles: [{ url: "https://subs.test/cs.srt", lang: "cs" }] },
+  ], owner);
+  const addonSubtitle = registry.add({ url: "https://subs.test/addon.srt", addonKey: "subs" }, owner, "subtitle");
+  const elsewhere = registry.publicStream({ url: "https://provider.test/phone.mkv" }, otherDevice).sourceId;
+  // The player pings every 30 seconds for 45 minutes.
+  for (now = 30_000; now <= 45 * 60_000; now += 30_000) registry.keepListed(owner.sid);
+  assert.equal(registry.get(played!.sourceId, owner.sid, "source").stream.url, "https://provider.test/played.mkv");
+  assert.equal(registry.get(other!.sourceId, owner.sid, "source").stream.url, "https://provider.test/other.mkv");
+  assert.equal(registry.get(other!.subtitles[0]!.subtitleId, owner.sid, "subtitle").stream.url, "https://subs.test/cs.srt");
+  assert.equal(registry.get(addonSubtitle, owner.sid, "subtitle").stream.url, "https://subs.test/addon.srt");
+  // Another device of the same account is not kept by this one's pings.
+  assert.throws(() => registry.get(elsewhere, otherDevice.sid, "source"), { status: 410 });
+  // Once the pings stop, the listing lives its usual 30 minutes and a dropped id is never revived.
+  now += 31 * 60_000;
+  registry.keepListed(owner.sid);
+  assert.throws(() => registry.get(other!.sourceId, owner.sid, "source"), { status: 410 });
+});
+
