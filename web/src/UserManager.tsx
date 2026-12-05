@@ -9,6 +9,7 @@ import { libraryTypeLabel } from "./LibraryManager";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, MediaServerProvider, Session, UserAccount, UserPermissions, UserRole } from "./types";
+import { PasswordInput } from "./PasswordInput";
 
 const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
   jellyfin: "mediaServer.provider.jellyfin",
@@ -545,7 +546,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           </>}
           <div className="user-edit-password">
             <label className="user-edit-field"><span>{t(creating ? "auth.password" : "users.password")}</span>
-              <input type="password" value={password} autoComplete="new-password" aria-label={t(creating ? "auth.password" : "users.password")}
+              <PasswordInput value={password} autoComplete="new-password" aria-label={t(creating ? "auth.password" : "users.password")}
                 onChange={(event) => setPassword(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (canApply()) applyPassword(); } }}/>
             </label>
@@ -576,7 +577,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
             {pinEditing && <div className="profile-pin-edit">
               <label className="user-edit-field">
                 <span>{t("profiles.newPin")}</span>
-                <input aria-label={t("profiles.newPin")} type="password" inputMode="numeric" autoComplete="off" maxLength={8}
+                <PasswordInput aria-label={t("profiles.newPin")} inputMode="numeric" autoComplete="off" maxLength={8}
                   value={pin} onChange={(event) => { setPin(event.target.value); setPinError(""); }}/>
               </label>
               {pinError && <p className="login-error" role="alert">{pinError}</p>}

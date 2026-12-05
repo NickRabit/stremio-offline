@@ -247,6 +247,8 @@ export const en = {
   "common.loadMore": "Load more",
   "common.cancel": "Cancel",
   "common.close": "Close",
+  "common.showPassword": "Show password",
+  "common.hidePassword": "Hide password",
   "common.delete": "Delete",
   "common.remove": "Remove",
   "common.save": "Save",

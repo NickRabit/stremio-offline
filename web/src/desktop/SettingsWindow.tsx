@@ -6,6 +6,7 @@ import { SettingControl, SettingsSectionHead } from "../settings-ui";
 import type { AppPrefs, LocalSettings, ServerProfile, ShellBridge, ShellState, Target } from "./bridge";
 import { adoptDownloadDir, FolderError, FolderPath } from "./DownloadFolder";
 import { ServerForm } from "./ServerForm";
+import { PasswordInput } from "../PasswordInput";
 
 type Reach = "testing" | "online" | "offline";
 
@@ -312,9 +313,9 @@ function RecoverSection({ bridge }: { bridge: ShellBridge }) {
         <input value={recoveryKey} maxLength={256} autoComplete="off" spellCheck={false} onChange={(event) => setRecoveryKey(event.target.value)}/></label>
       <p className="shell-step-text">{t("desktop.recoverKeyHint")}</p>
       <label><span>{t("desktop.recoverPassword")}</span>
-        <input value={password} type="password" maxLength={1024} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)}/></label>
+        <PasswordInput value={password} maxLength={1024} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)}/></label>
       <label><span>{t("desktop.recoverRepeat")}</span>
-        <input value={repeat} type="password" maxLength={1024} autoComplete="new-password" onChange={(event) => setRepeat(event.target.value)}/></label>
+        <PasswordInput value={repeat} maxLength={1024} autoComplete="new-password" onChange={(event) => setRepeat(event.target.value)}/></label>
       <p className="shell-step-text">{t("desktop.recoverRestartNote")}</p>
       {notice && <p className={`shell-probe ${notice.ok ? "ok" : "bad"}`} role={notice.ok ? "status" : "alert"}>
         {notice.ok ? <Check/> : <TriangleAlert/>}<span>{notice.text}</span>

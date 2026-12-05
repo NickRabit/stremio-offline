@@ -15,6 +15,7 @@ import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import { TwoFactorAddAppDialog, TwoFactorDisableDialog, TwoFactorNewCodesDialog, TwoFactorRemoveAppDialog, TwoFactorSetup } from "./TwoFactorSetup";
 import { DesktopRecoveryKeyDialog } from "./DesktopRecoveryKeyDialog";
 import { useUnsavedDraft } from "./unsaved-drafts";
+import { PasswordInput } from "./PasswordInput";
 
 const NOTICE_KEY = "two-factor-notice";
 
@@ -148,11 +149,11 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
           <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required/></label>
 
         <label><span>{t("auth.password")}</span>
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+          <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
             autoComplete={setup ? "new-password" : "current-password"} required/></label>
 
         {setup && <label><span>{t("auth.passwordRepeat")}</span>
-          <input type="password" value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}
+          <PasswordInput value={repeat} onChange={(event) => setRepeat(event.target.value)} autoComplete="new-password" required/></label>}
 
         {!setup && <label className="login-remember">
           <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)}/>
@@ -217,15 +218,15 @@ export function PasswordChangeRequired({ session, onSession }: {
       <p className="login-warning"><ShieldAlert/> {t("auth.mustChangeLead", { username: session.username })}</p>
 
       <label><span>{t("auth.currentPassword")}</span>
-        <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)}
+        <PasswordInput value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)}
           autoComplete="current-password" autoFocus required/></label>
 
       <label><span>{t("auth.newPassword")}</span>
-        <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)}
+        <PasswordInput value={newPassword} onChange={(event) => setNewPassword(event.target.value)}
           autoComplete="new-password" required/></label>
 
       <label><span>{t("auth.passwordRepeat")}</span>
-        <input type="password" value={repeat} onChange={(event) => setRepeat(event.target.value)}
+        <PasswordInput value={repeat} onChange={(event) => setRepeat(event.target.value)}
           autoComplete="new-password" required/></label>
 
       {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
@@ -368,10 +369,10 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
           <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required/>
         </SettingControl>
         <SettingControl title={t("auth.currentPassword")} text={t("auth.currentPasswordHint")}>
-          <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required/>
+          <PasswordInput value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required/>
         </SettingControl>
         <SettingControl title={t("auth.newPassword")} text={t(session.role === "admin" ? "auth.adminPasswordLength" : "auth.newPasswordHint")}>
-          <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required/>
+          <PasswordInput value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required/>
         </SettingControl>
         {session.twoFactor && <SettingControl title={t(recovery ? "auth.recoveryCode" : "auth.code")} text={t("auth.codeHint")}>
           <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery} bare/>
@@ -473,10 +474,10 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     {!restricted && (session.canSwitch || session.hasPin) && <section className="panel settings-section profile-own-pin">
       <SettingsSectionHead icon={<KeyRound/>} title={t("profiles.ownPin")} text={t("profiles.ownPinHint")}/>
       <SettingControl title={t("auth.currentPassword")} text={t("auth.currentPasswordHint")}>
-        <input type="password" value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} autoComplete="current-password"/>
+        <PasswordInput value={pinPassword} onChange={(event) => setPinPassword(event.target.value)} autoComplete="current-password"/>
       </SettingControl>
       <SettingControl title={t("profiles.newPin")} text={t("profiles.pinHint")}>
-        <input type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={newPin} onChange={(event) => setNewPin(event.target.value)}/>
+        <PasswordInput inputMode="numeric" autoComplete="off" maxLength={8} value={newPin} onChange={(event) => setNewPin(event.target.value)}/>
       </SettingControl>
       <div className="setting-actions">
         <button type="button" className="primary" disabled={pinBusy || !pinPassword || !newPin} onClick={() => void savePin()}>

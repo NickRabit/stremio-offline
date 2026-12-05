@@ -208,6 +208,8 @@ export const sk: Catalog = {
   "common.loadMore": "Načítať viac",
   "common.cancel": "Zrušiť",
   "common.close": "Zavrieť",
+  "common.showPassword": "Zobraziť heslo",
+  "common.hidePassword": "Skryť heslo",
   "common.delete": "Odstrániť",
   "common.remove": "Odstrániť",
   "common.save": "Uložiť",

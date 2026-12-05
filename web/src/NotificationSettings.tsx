@@ -1,3 +1,4 @@
+import { PasswordInput } from "./PasswordInput";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { api, ApiError } from "./api";
@@ -491,8 +492,7 @@ export function NotificationChannelSettings({ restricted = false, onError }: Acc
         <div className="credentials-row">
           <label className="credentials-field">
             <span>{t("notifyAdmin.token")}</span>
-            <input
-              type="password"
+            <PasswordInput
               autoComplete="off"
               spellCheck={false}
               aria-label={t("notifyAdmin.token")}

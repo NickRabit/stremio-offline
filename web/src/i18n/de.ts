@@ -208,6 +208,8 @@ export const de: Catalog = {
   "common.loadMore": "Mehr laden",
   "common.cancel": "Abbrechen",
   "common.close": "Schließen",
+  "common.showPassword": "Passwort anzeigen",
+  "common.hidePassword": "Passwort verbergen",
   "common.delete": "Löschen",
   "common.remove": "Entfernen",
   "common.save": "Speichern",

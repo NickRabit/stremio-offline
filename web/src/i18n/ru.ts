@@ -208,6 +208,8 @@ export const ru: Catalog = {
   "common.loadMore": "Загрузить больше",
   "common.cancel": "Отмена",
   "common.close": "Закрыть",
+  "common.showPassword": "Показать пароль",
+  "common.hidePassword": "Скрыть пароль",
   "common.delete": "Удалить",
   "common.remove": "Удалить",
   "common.save": "Сохранить",

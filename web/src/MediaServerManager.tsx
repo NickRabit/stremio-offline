@@ -7,6 +7,7 @@ import { api, describeError } from "./api";
 import { DownloadRuleEditor, type DownloadRuleKind } from "./DownloadRuleEditor";
 import { t, useI18n } from "./i18n";
 import type { AddonDownloadSettings, AdminRemoteLibrary, DownloadTargetSettings, LibraryType, LibraryView, MediaServerConnection, MediaServerProvider, MediaServerStatus, ProviderLibrary, RemoteBrowseMode, UserAccount } from "./types";
+import { PasswordInput } from "./PasswordInput";
 
 const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
   jellyfin: "mediaServer.provider.jellyfin",
@@ -265,7 +266,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
           <input value={username} autoComplete="username" aria-label={t("mediaServer.username")} disabled={busy} onChange={(event) => setUsername(event.target.value)}/>
         </label>
         <label><span>{t("mediaServer.password")}</span>
-          <input type="password" value={password} autoComplete="new-password" aria-label={t("mediaServer.password")} disabled={busy} onChange={(event) => setPassword(event.target.value)}/>
+          <PasswordInput value={password} autoComplete="new-password" aria-label={t("mediaServer.password")} disabled={busy} onChange={(event) => setPassword(event.target.value)}/>
         </label>
       </>}
     </FormDialog>}
@@ -369,7 +370,7 @@ function ConnectionDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
         <input value={username} autoComplete="username" aria-label={t("mediaServer.username")} disabled={busy} onChange={(event) => setUsername(event.target.value)}/>
       </label>
       <label><span>{t("mediaServer.password")}</span>
-        <input type="password" value={password} autoComplete="new-password" aria-label={t("mediaServer.password")} disabled={busy} onChange={(event) => setPassword(event.target.value)}/>
+        <PasswordInput value={password} autoComplete="new-password" aria-label={t("mediaServer.password")} disabled={busy} onChange={(event) => setPassword(event.target.value)}/>
       </label>
       <Checkbox checked={allowLan} disabled={busy} onChange={setAllowLan}>{t("mediaServer.allowLan")}</Checkbox>
       <p className="identify-hint">{t("mediaServer.allowLanHint")}</p>

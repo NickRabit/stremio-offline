@@ -208,6 +208,8 @@ export const ptBR: Catalog = {
   "common.loadMore": "Carregar mais",
   "common.cancel": "Cancelar",
   "common.close": "Fechar",
+  "common.showPassword": "Mostrar senha",
+  "common.hidePassword": "Ocultar senha",
   "common.delete": "Excluir",
   "common.remove": "Remover",
   "common.save": "Salvar",

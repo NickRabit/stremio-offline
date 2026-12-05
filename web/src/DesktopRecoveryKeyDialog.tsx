@@ -8,6 +8,7 @@ import { t } from "./i18n";
 import type { Session } from "./types";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import { useUnsavedDraft } from "./unsaved-drafts";
+import { PasswordInput } from "./PasswordInput";
 
 export function DesktopRecoveryKeyDialog({ session, replacing, onClose, onIssued }: {
   session: Session;
@@ -93,7 +94,7 @@ export function DesktopRecoveryKeyDialog({ session, replacing, onClose, onIssued
         </> : <>
           <p className="identify-hint">{t("desktopRecovery.dialogHint")}</p>
           <label><span>{t("auth.currentPassword")}</span>
-            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+            <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)}
               autoComplete="current-password" required autoFocus/></label>
           {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
         </>}
