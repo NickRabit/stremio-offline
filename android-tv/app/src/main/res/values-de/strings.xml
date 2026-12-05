@@ -569,6 +569,7 @@
   <string name="detail_action_from_start">Von vorn</string>
   <string name="detail_action_watched">Gesehen</string>
   <string name="detail_action_favorite">Favorit</string>
+  <string name="detail_action_list">Zur Liste</string>
   <string name="detail_action_unwatched">Ungesehen</string>
   <string name="detail_action_whole_series">Ganze Serie</string>
   <string name="detail_action_folder">Ordner</string>

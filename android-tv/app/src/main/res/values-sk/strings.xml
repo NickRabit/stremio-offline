@@ -603,6 +603,7 @@
   <string name="detail_action_from_start">Od začiatku</string>
   <string name="detail_action_watched">Pozreté</string>
   <string name="detail_action_favorite">Obľúbené</string>
+  <string name="detail_action_list">Do zoznamu</string>
   <string name="detail_action_unwatched">Nepozreté</string>
   <string name="detail_action_whole_series">Celý seriál</string>
   <string name="detail_action_folder">Priečinok</string>

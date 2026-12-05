@@ -126,7 +126,7 @@ class DetailActionRowTest {
     assertEquals(1, heights.values.distinct().size)
 
     // The row's own slots take the web's short names; an extra keeps the name it was given.
-    listOf("From start", "To library", "Favourite", "Add to list", "Unwatched", "Watched", "row_extra_a", "row_extra_b")
+    listOf("From start", "To library", "Favourite", "To list", "Unwatched", "Watched", "row_extra_a", "row_extra_b")
       .forEach { compose.onNodeWithText(it).assertExists() }
   }
 
