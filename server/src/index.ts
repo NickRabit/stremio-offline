@@ -3707,6 +3707,11 @@ registerTvAddonRoutes(app, {
   home: homeBuilder,
   actAsInstallation,
   libraryKey,
+  authorityOf,
+  mediaServerTv: {
+    manager: mediaServers,
+    sources: mediaServerSources,
+  },
 });
 if (searchSessions !== undefined && catalogSearchSessions !== undefined) {
   registerSearchEverywhereRoutes(app, {

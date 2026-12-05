@@ -13,20 +13,24 @@ import { messageKeyOf } from "../errors.js";
 import { homeCatalogRowId, homeListRowId, type HomeCard, type HomeRow, type HomeRowId } from "../home.js";
 import { libraryPath, libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import { ResourceError, type ResourceOwner } from "../media-resources.js";
+import type { MediaServerAuthority, MediaServerDetail } from "../media-server-manager.js";
+import { READ_ONLY_MEDIA_CAPABILITIES, type MediaConnectionRecord, type PublicRemoteItem, type RemoteLibraryRecord } from "../media-server-types.js";
 import type { MediaInfo } from "../probe.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
-import type { AddonRecord, MetaItem, StreamItem } from "../types.js";
+import type { AddonRecord, MetaItem, PublicStream, StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
 import {
   AddonLookupLimiter,
   AddonMediaTickets,
+  RemotePageCursors,
   addonBaseUrl,
   registerTvAddonRoutes,
   type AddonLocalCopy,
   type AddonLibraryTitle,
   type TvAddonDeps,
+  type TvMediaServerDeps,
 } from "./tv-addon.js";
 import type { HomeBuilder, HomeOrderEntry } from "./home.js";
 
@@ -36,6 +40,10 @@ const CHILD = "usr_00000003";
 const OTHER = "usr_00000004";
 const LIBRARY = "lib_00000001";
 const NESTED = "lib_00000002";
+const CONNECTION = "mconn_00000000000000000000000000000001";
+const CONNECTION_TWO = "mconn_00000000000000000000000000000002";
+const REMOTE = "rlib_00000000000000000000000000000001";
+const REMOTE_TWO = "rlib_00000000000000000000000000000002";
 const MOVIE_BYTES = "0123456789abcdef".repeat(2_097_152);
 const POSTER_BYTES = Buffer.from("poster-bytes");
 const BACKGROUND_BYTES = Buffer.from("background-bytes");
@@ -75,6 +83,16 @@ interface AddonCatalogCall {
   signal: AbortSignal;
 }
 
+interface MediaServerCalls {
+  browse: Array<{ libraryId: string; query: Record<string, unknown> }>;
+  detail: Array<{ libraryId: string; itemId: string }>;
+  episodes: Array<{ libraryId: string; itemId: string; query: Record<string, unknown> }>;
+  artwork: Array<{ libraryId: string; itemId: string; imageType: string; options: Record<string, unknown> | undefined }>;
+  matched: Array<{ libraryId: string; type: string; id: string }>;
+  list: Array<{ libraryId: string; itemId: string }>;
+  assertCurrent: number;
+}
+
 interface TitleMetaCall {
   type: string;
   id: string;
@@ -94,6 +112,8 @@ interface Harness {
   uiLanguages: Map<string, string>;
   addonOrder: Map<string, string[]>;
   libraries: LibraryRecord[];
+  mediaConnections: MediaConnectionRecord[];
+  remoteLibraries: RemoteLibraryRecord[];
   settings: Record<string, unknown>;
   copies: Map<string, AddonLocalCopy[]>;
   titles: AddonLibraryTitle[];
@@ -119,9 +139,13 @@ interface Harness {
   mediaGets: Array<{ resourceId: string; sid: string | undefined; scope: string }>;
   grants: GrantCall[];
   validResources: Set<string>;
+  resourceStreams: Map<string, StreamItem>;
   homeOrderCalls: express.Request[];
   homeRowCalls: Array<{ req: express.Request; id: HomeRowId; options: { remote: boolean } }>;
   actAsInstallationCalls: Array<{ req: express.Request; bearer: string; user?: UserRecord }>;
+  mediaServerCalls: MediaServerCalls;
+  mediaServerArtwork: Map<string, { type: string; bytes: Buffer }>;
+  playbackCounts: Array<{ id: string; userId: string }>;
   close(): Promise<void>;
 }
 
@@ -147,6 +171,59 @@ const library = (id: string, visibleTo: string[] = []): LibraryRecord => ({
   addedAt: "2026-01-01T00:00:00.000Z",
   writeArtwork: false,
   ...(visibleTo.length ? { visibleTo } : {}),
+});
+
+const mediaConnection = (id: string, over: Partial<MediaConnectionRecord> = {}): MediaConnectionRecord => ({
+  id,
+  provider: "jellyfin",
+  name: id,
+  baseUrl: "http://media.example",
+  allowLan: false,
+  allowLoopback: false,
+  serverId: `server-${id}`,
+  accountId: `account-${id}`,
+  enabled: true,
+  generation: 1,
+  secretRef: `msecret_${id.slice(-32)}`,
+  addedAt: "2026-01-01T00:00:00.000Z",
+  ...over,
+});
+
+const remoteLibrary = (id: string, connectionId: string, over: Partial<RemoteLibraryRecord> = {}): RemoteLibraryRecord => ({
+  id,
+  connectionId,
+  remoteId: `remote-${id}`,
+  name: `Remote ${id.slice(-1)}`,
+  type: "movie",
+  enabled: true,
+  order: 0,
+  allowedUsers: [ADULT],
+  showOnHome: true,
+  showInContinueWatching: true,
+  ...over,
+});
+
+const publicRemoteItem = (over: Partial<PublicRemoteItem> & Pick<PublicRemoteItem, "id" | "name" | "type">): PublicRemoteItem => ({
+  providerIds: {},
+  ...over,
+});
+
+const publicRemoteStream = (libraryId: string, itemId: string, over: Partial<PublicStream> = {}): PublicStream => ({
+  sourceId: `source-${libraryId}-${itemId}`,
+  stableKey: `stable-${libraryId}-${itemId}`,
+  kind: "remote",
+  playable: true,
+  name: "Remote original",
+  title: "Remote original",
+  libraryId,
+  libraryName: `Library ${libraryId.slice(-1)}`,
+  videoFacts: { heightPixels: 1080, codec: "h264" },
+  audioFacts: { codec: "eac3", channels: 6 },
+  audioLanguages: ["en"],
+  subtitleLanguages: ["cs"],
+  behaviorHints: { filename: "remote.mkv", videoSize: 2_000_000_000 },
+  subtitles: [],
+  ...over,
 });
 
 const addon = (key: string, name: string, allowedUsers: string[], manifestUrl = `https://${key}.example/manifest.json`): AddonRecord => ({
@@ -221,6 +298,14 @@ const mount = async (options: {
   addonCatalog?: TvAddonDeps["addonCatalog"];
   titleMeta?: TvAddonDeps["titleMeta"];
   tickets?: (now: () => number) => AddonMediaTickets;
+  mediaServerBrowse?: TvMediaServerDeps["manager"]["browseItems"];
+  mediaServerDetail?: TvMediaServerDeps["manager"]["itemDetail"];
+  mediaServerEpisodes?: TvMediaServerDeps["manager"]["itemEpisodes"];
+  mediaServerArtwork?: TvMediaServerDeps["manager"]["readArtwork"];
+  mediaServerMatched?: TvMediaServerDeps["sources"]["matched"];
+  mediaServerList?: TvMediaServerDeps["sources"]["list"];
+  mediaServerAssertCurrent?: TvMediaServerDeps["sources"]["assertCurrent"];
+  remoteLookupTimeoutMs?: number;
   titlesGate?: () => Promise<void>;
   filesGate?: () => Promise<void>;
   homeOrder?: HomeOrderEntry[] | ((req: express.Request) => HomeOrderEntry[]);
@@ -328,6 +413,7 @@ const mount = async (options: {
   const mediaGets: Harness["mediaGets"] = [];
   const grants: GrantCall[] = [];
   const validResources = new Set<string>();
+  const resourceStreams = new Map<string, StreamItem>();
   const homeOrderCalls: express.Request[] = [];
   const homeRowCalls: Harness["homeRowCalls"] = [];
   const actAsInstallationCalls: Harness["actAsInstallationCalls"] = [];
@@ -355,13 +441,26 @@ const mount = async (options: {
   let resourceSequence = 0;
   let now = Date.now();
   const tickets = options.tickets ? options.tickets(() => now) : new AddonMediaTickets(() => now);
+  const mediaConnections: MediaConnectionRecord[] = [];
+  const remoteLibraries: RemoteLibraryRecord[] = [];
+  const mediaServerCalls: MediaServerCalls = {
+    browse: [],
+    detail: [],
+    episodes: [],
+    artwork: [],
+    matched: [],
+    list: [],
+    assertCurrent: 0,
+  };
+  const mediaServerArtwork = new Map<string, { type: string; bytes: Buffer }>();
+  const playbackCounts: Array<{ id: string; userId: string }> = [];
   const state: FakeState = {
     users,
     addons: [],
     libraries,
     settings,
-    mediaConnections: [],
-    remoteLibraries: [],
+    mediaConnections,
+    remoteLibraries,
   };
   const harness = {
     afterPersist: undefined as (() => Promise<void>) | undefined,
@@ -383,7 +482,12 @@ const mount = async (options: {
       await hook?.();
     },
   } as unknown as Store;
-  const currentUser = (req: express.Request) => users.find((entry) => entry.id === req.get("x-user"));
+  const actingInstallations = new WeakMap<express.Request, string>();
+  const currentUser = (req: express.Request) => {
+    const bearer = actingInstallations.get(req);
+    if (bearer) return readAddonInstallation(store, bearer);
+    return users.find((entry) => entry.id === req.get("x-user"));
+  };
   const app = express();
   app.use(express.json());
   app.use("/api", roleMiddleware({
@@ -421,6 +525,8 @@ const mount = async (options: {
     uiLanguages,
     addonOrder,
     libraries,
+    mediaConnections,
+    remoteLibraries,
     settings,
     copies,
     titles,
@@ -443,10 +549,83 @@ const mount = async (options: {
     mediaGets,
     grants,
     validResources,
+    resourceStreams,
     homeOrderCalls,
     homeRowCalls,
     actAsInstallationCalls,
+    mediaServerCalls,
+    mediaServerArtwork,
+    playbackCounts,
     close: async () => undefined,
+  };
+  const authorityForRequest = (req: express.Request): MediaServerAuthority => {
+    const current = currentUser(req);
+    if (!current) throw new ResourceError(401, "AUTH_REQUIRED");
+    return {
+      actor: { id: current.id, secret: current.secret },
+      assertCurrent: () => {
+        if (result.requireAccessFailure
+          || (result.requireAccessFailureAfter !== undefined && harness.requireAccessCalls > result.requireAccessFailureAfter)) {
+          throw result.requireAccessFailure ?? new ForbiddenError();
+        }
+      },
+    };
+  };
+  const mediaServerTv: TvMediaServerDeps = {
+    manager: {
+      browseItems: async (authority, libraryId, query, signal) => {
+        authority.assertCurrent();
+        const record = query as Record<string, unknown>;
+        mediaServerCalls.browse.push({ libraryId: String(libraryId), query: record });
+        if (options.mediaServerBrowse) return options.mediaServerBrowse(authority, libraryId, query, signal);
+        return { items: [], total: 0, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES };
+      },
+      itemDetail: async (authority, libraryId, itemId, signal) => {
+        authority.assertCurrent();
+        mediaServerCalls.detail.push({ libraryId: String(libraryId), itemId: String(itemId) });
+        if (options.mediaServerDetail) return options.mediaServerDetail(authority, libraryId, itemId, signal);
+        throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+      },
+      itemEpisodes: async (authority, libraryId, itemId, query, signal) => {
+        authority.assertCurrent();
+        const record = query as Record<string, unknown>;
+        mediaServerCalls.episodes.push({ libraryId: String(libraryId), itemId: String(itemId), query: record });
+        if (options.mediaServerEpisodes) return options.mediaServerEpisodes(authority, libraryId, itemId, query, signal);
+        return { items: [], total: 0, asOf: "2026-01-01T00:00:00.000Z", stale: false, capabilities: READ_ONLY_MEDIA_CAPABILITIES };
+      },
+      readArtwork: async (authority, libraryId, itemId, imageType, signal, artworkOptions) => {
+        authority.assertCurrent();
+        mediaServerCalls.artwork.push({
+          libraryId: String(libraryId),
+          itemId: String(itemId),
+          imageType: String(imageType),
+          options: artworkOptions as Record<string, unknown> | undefined,
+        });
+        if (options.mediaServerArtwork) {
+          return options.mediaServerArtwork(authority, libraryId, itemId, imageType, signal, artworkOptions);
+        }
+        const found = mediaServerArtwork.get(`${libraryId}\0${itemId}\0${String(imageType)}`);
+        return found
+          ? new Response(Uint8Array.from(found.bytes), { status: 200, headers: { "content-type": found.type } })
+          : new Response(null, { status: 404 });
+      },
+    },
+    sources: {
+      matched: async (authority, owner, libraryId, type, catalogId, signal, name) => {
+        mediaServerCalls.matched.push({ libraryId, type, id: catalogId });
+        if (options.mediaServerMatched) return options.mediaServerMatched(authority, owner, libraryId, type, catalogId, signal, name);
+        return [];
+      },
+      list: async (authority, owner, libraryId, itemId, signal) => {
+        mediaServerCalls.list.push({ libraryId, itemId });
+        if (options.mediaServerList) return options.mediaServerList(authority, owner, libraryId, itemId, signal);
+        return [];
+      },
+      assertCurrent: (stream, owner) => {
+        mediaServerCalls.assertCurrent += 1;
+        options.mediaServerAssertCurrent?.(stream, owner);
+      },
+    },
   };
   registerTvAddonRoutes(app, {
     store,
@@ -502,6 +681,12 @@ const mount = async (options: {
       remoteCalls.push({ addons: addons.map((entry) => entry.key), type, id });
       return options.remoteStreams ? options.remoteStreams(addons, type, id, signal) : [];
     },
+    authorityOf: authorityForRequest,
+    mediaServerTv,
+    ...(options.remoteLookupTimeoutMs === undefined ? {} : { remoteLookupTimeoutMs: options.remoteLookupTimeoutMs }),
+    countPlayback: (id, account) => {
+      playbackCounts.push({ id, userId: account.id });
+    },
     addonCatalog: async (addon, type, id, extra, signal) => {
       addonCatalogCalls.push({ addon, type, id, extra, signal });
       return options.addonCatalog ? options.addonCatalog(addon, type, id, extra, signal) : [];
@@ -516,6 +701,7 @@ const mount = async (options: {
     },
     actAsInstallation: (req, bearer) => {
       const user = readAddonInstallation(store, bearer);
+      if (user) actingInstallations.set(req, bearer);
       actAsInstallationCalls.push({ req, bearer, ...(user ? { user } : {}) });
       return user;
     },
@@ -559,12 +745,13 @@ const mount = async (options: {
         mediaStreams.push({ stream, owner });
         const resourceId = `media_${++resourceSequence}`;
         validResources.add(resourceId);
+        resourceStreams.set(resourceId, stream);
         return { stream, resourceId };
       },
       get: (resourceId, sid, scope) => {
         mediaGets.push({ resourceId, sid, scope });
         if (!validResources.has(resourceId)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
-        return { id: resourceId } as never;
+        return { id: resourceId, stream: resourceStreams.get(resourceId)! } as never;
       },
     },
     airplayAccess: {
@@ -663,6 +850,15 @@ const artSignatureFor = (user: UserRecord, imageId: string, source = "sosac") =>
     .update(`${addonInstallationSid(user)}\0art\0${source}\0${imageId}`)
     .digest("base64url")
     .slice(0, 32);
+const remoteArtSignatureFor = (user: UserRecord, libraryId: string, itemId: string, role: "poster" | "background") =>
+  createHmac("sha256", user.secret)
+    .update(`${addonInstallationSid(user)}\0rart\0${libraryId}\0${itemId}\0${role}`)
+    .digest("base64url")
+    .slice(0, 32);
+const remoteArtUrlFor = (harness: Harness, user: UserRecord, libraryId: string, itemId: string, role: "poster" | "background") =>
+  `${harness.base}/tv-addon/rart/${user.id}/${Buffer.from(libraryId).toString("base64url")}/${encodeURIComponent(itemId)}/${role}/${remoteArtSignatureFor(user, libraryId, itemId, role)}`;
+const remoteItemIdFor = (libraryId: string, itemId: string) =>
+  `soffr:${Buffer.from(libraryId).toString("base64url")}.${itemId}`;
 const homeCatalogId = (rowId: HomeRowId) => `home.${Buffer.from(rowId).toString("base64url")}`;
 const soffIdFor = (key: string) => `soff:${createHash("sha256").update(`stremio-offline/tv-title\0${key}`).digest("base64url").slice(0, 22)}`;
 const streamsOf = async (harness: Harness, manifestUrl: string, type: string, id: string) => {
@@ -848,8 +1044,8 @@ test("manifest, streams and media preflight are cookie-free and media URLs conta
   ]);
   assert.deepEqual(addon.resources, [
     "catalog",
-    { name: "meta", types: ["movie", "series"], idPrefixes: ["soff:"] },
-    { name: "stream", types: ["movie", "series"], idPrefixes: ["tt", "soff:"] },
+    { name: "meta", types: ["movie", "series"], idPrefixes: ["soff:", "soffr:"] },
+    { name: "stream", types: ["movie", "series"], idPrefixes: ["tt", "soff:", "soffr:"] },
   ]);
   const manifestHead = await fetch(manifestUrl, { method: "HEAD" });
   assert.equal(manifestHead.status, 200);
@@ -910,7 +1106,7 @@ test("the manifest lists each visible library in library order and only its cata
     { name: "genre", isRequired: true, options: ["All"] },
     { name: "skip" },
   ]);
-  assert.deepEqual(adultManifest.idPrefixes, ["tt", "soff:"]);
+  assert.deepEqual(adultManifest.idPrefixes, ["tt", "soff:", "soffr:"]);
   assert.deepEqual(adultManifest.behaviorHints, { configurable: false });
 
   const child = await fetch(await issue(harness, ADMIN, CHILD));
@@ -921,6 +1117,347 @@ test("the manifest lists each visible library in library order and only its cata
     `find.lib.${LIBRARY}.movie`,
     `find.lib.${LIBRARY}.series`,
   ]);
+});
+
+test("remote manifest rows use only live grants, connections and library types", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.mediaConnections.push(
+    mediaConnection(CONNECTION),
+    mediaConnection(CONNECTION_TWO, { enabled: false }),
+  );
+  harness.remoteLibraries.push(
+    remoteLibrary(REMOTE, CONNECTION, { type: "mixed", order: 2 }),
+    remoteLibrary(REMOTE_TWO, CONNECTION, { type: "series", order: 1, enabled: false }),
+    remoteLibrary("rlib_00000000000000000000000000000003", CONNECTION, { order: 0, allowedUsers: [OTHER] }),
+    remoteLibrary("rlib_00000000000000000000000000000004", CONNECTION_TWO, { order: -1 }),
+  );
+  const manifest = await (await fetch(await issue(harness, ADULT))).json() as {
+    catalogs: Array<{ id: string; name: string; extra: unknown[] }>;
+  };
+  assert.deepEqual(
+    manifest.catalogs.filter((catalog) => catalog.id.startsWith("rem.")).map((catalog) => catalog.id),
+    [`rem.${REMOTE}.movie`, `rem.${REMOTE}.series`],
+  );
+  assert.deepEqual(
+    manifest.catalogs.filter((catalog) => catalog.id.startsWith(`find.rem.${REMOTE}.`)).map((catalog) => catalog.id),
+    [`find.rem.${REMOTE}.movie`, `find.rem.${REMOTE}.series`],
+  );
+  const row = manifest.catalogs.find((catalog) => catalog.id === `rem.${REMOTE}.movie`)!;
+  assert.equal(row.name, "Remote 1");
+  assert.deepEqual(row.extra, [
+    { name: "genre", isRequired: true, options: ["All"] },
+    { name: "skip" },
+  ]);
+  assert.deepEqual(harness.mediaServerCalls, {
+    browse: [], detail: [], episodes: [], artwork: [], matched: [], list: [], assertCurrent: 0,
+  });
+});
+
+test("remote page cursors are bounded, expire and evict the oldest skip", () => {
+  let now = 1_000;
+  const cursors = new RemotePageCursors(() => now, 2, 100);
+  cursors.remember("a", "a1");
+  cursors.remember("b", "b1");
+  assert.equal(cursors.get("a"), "a1");
+  cursors.remember("c", "c1");
+  assert.equal(cursors.get("b"), undefined, "the least recently used entry is evicted");
+  assert.equal(cursors.get("a"), "a1");
+  now += 101;
+  assert.equal(cursors.get("a"), undefined, "a cursor older than its window is gone");
+});
+
+test("a remote catalogue page maps safe ids, remembers its cursor and searches in one call", async (t) => {
+  const harness = await mount({
+    mediaServerBrowse: async (_authority, _libraryId, query) => {
+      const values = query as Record<string, unknown>;
+      if (values.search === "matrix") {
+        return {
+          items: [publicRemoteItem({ id: "search-1", name: "Search result", type: "movie", providerIds: { imdb: "tt404" } })],
+          total: 1,
+          asOf: "2026-01-01T00:00:00.000Z",
+          stale: false,
+          capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+        };
+      }
+      if (values.cursor === "next-page") {
+        return {
+          items: [publicRemoteItem({ id: "item.2", name: "Second page", type: "movie" })],
+          total: 3,
+          asOf: "2026-01-01T00:00:00.000Z",
+          stale: false,
+          capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+        };
+      }
+      return {
+        items: [
+          publicRemoteItem({
+            id: "item.1",
+            name: "Merged film",
+            type: "movie",
+            year: 2024,
+            overview: "A safe description",
+            poster: "http://media.example/private/poster.jpg?token=secret-token",
+            providerIds: { imdb: "tt123" },
+          }),
+          publicRemoteItem({
+            id: "item.2",
+            name: "Opaque film",
+            type: "movie",
+            poster: "http://media.example/private/other.jpg?token=secret-token",
+          }),
+        ],
+        total: 3,
+        cursor: "next-page",
+        asOf: "2026-01-01T00:00:00.000Z",
+        stale: false,
+        capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      };
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const manifestUrl = await issue(harness, ADULT);
+  const first = await catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`);
+  assert.deepEqual(first.metas.map((meta) => meta.id), ["tt123", remoteItemIdFor(REMOTE, "item.2")]);
+  assert.deepEqual(harness.mediaServerCalls.browse[0]!.query, { limit: "100", type: "movie" });
+  assert.match(first.metas[0]!.poster, new RegExp(`/tv-addon/rart/${ADULT}/`));
+  assert.match(first.metas[1]!.poster, new RegExp(`/tv-addon/rart/${ADULT}/`));
+  const json = JSON.stringify(first);
+  for (const secret of ["media.example", "secret-token", "private/poster"]) {
+    assert.equal(json.includes(secret), false, `the catalogue leaks ${secret}`);
+  }
+
+  const second = await catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`, "skip=2");
+  assert.deepEqual(second.metas.map((meta) => meta.id), [remoteItemIdFor(REMOTE, "item.2")]);
+  assert.deepEqual(harness.mediaServerCalls.browse[1]!.query, { limit: "100", type: "movie", cursor: "next-page" });
+
+  const beforeCold = harness.mediaServerCalls.browse.length;
+  assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`, "skip=99")).metas, []);
+  assert.equal(harness.mediaServerCalls.browse.length, beforeCold, "a cold numeric skip makes no upstream call");
+
+  const searched = await catalogOf(harness, manifestUrl, "movie", `find.rem.${REMOTE}.movie`, "search=matrix");
+  assert.deepEqual(searched.metas.map((meta) => meta.id), ["tt404"]);
+  assert.deepEqual(harness.mediaServerCalls.browse.at(-1)!.query, { limit: "100", type: "movie", search: "matrix" });
+});
+
+test("a remote catalogue answer is dropped when its grant is withdrawn while the page is pending", async (t) => {
+  const pending = deferred();
+  const harness = await mount({
+    mediaServerBrowse: async () => {
+      await pending.promise;
+      return {
+        items: [publicRemoteItem({ id: "item.1", name: "Film", type: "movie" })],
+        total: 1,
+        asOf: "2026-01-01T00:00:00.000Z",
+        stale: false,
+        capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      };
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  const remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  const manifestUrl = await issue(harness, ADULT);
+  const answer = catalogOf(harness, manifestUrl, "movie", `rem.${REMOTE}.movie`);
+  while (harness.mediaServerCalls.browse.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  remote.enabled = false;
+  pending.resolve();
+  assert.deepEqual((await answer).metas, []);
+});
+
+test("remote series metadata lists every bounded episode page with signed artwork", async (t) => {
+  const detail = publicRemoteItem({
+    id: "series.1",
+    name: "Remote Show",
+    type: "series",
+    year: 2022,
+    overview: "A remote series",
+    poster: "http://media.example/series-poster?token=secret",
+    fanart: "http://media.example/series-background?token=secret",
+    providerIds: { imdb: "tt777" },
+  });
+  const episodes: PublicRemoteItem[] = [
+    publicRemoteItem({ id: "episode.1", name: "Pilot", type: "episode", season: 1, episode: 1, premiereDate: "2022-01-01" }),
+    publicRemoteItem({ id: "episode.2", name: "Second", type: "episode", season: 1, episode: 2, premiereDate: "2022-01-08" }),
+  ] as PublicRemoteItem[];
+  const harness = await mount({
+    mediaServerDetail: async (): Promise<MediaServerDetail> => ({
+      item: detail,
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+    }),
+    mediaServerEpisodes: async () => ({
+      items: episodes,
+      total: episodes.length,
+      asOf: "2026-01-01T00:00:00.000Z",
+      stale: false,
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "series" }));
+  const user = harness.users.find((entry) => entry.id === ADULT)!;
+  const manifestUrl = await issue(harness, ADULT);
+  const id = remoteItemIdFor(REMOTE, "series.1");
+  const answer = await metaOf(harness, manifestUrl, "series", id);
+  assert.equal(answer.meta?.name, "Remote Show");
+  assert.equal(answer.meta?.poster, remoteArtUrlFor(harness, user, REMOTE, "series.1", "poster"));
+  assert.equal(answer.meta?.background, remoteArtUrlFor(harness, user, REMOTE, "series.1", "background"));
+  assert.deepEqual(answer.meta?.videos?.map((video) => video.id), [
+    remoteItemIdFor(REMOTE, "episode.1"),
+    remoteItemIdFor(REMOTE, "episode.2"),
+  ]);
+  assert.deepEqual(harness.mediaServerCalls.detail, [{ libraryId: REMOTE, itemId: "series.1" }]);
+  assert.deepEqual(harness.mediaServerCalls.episodes[0]!.query, { limit: "100" });
+  const text = JSON.stringify(answer);
+  assert.equal(text.includes("media.example"), false);
+  assert.equal(text.includes("secret"), false);
+});
+
+test("remote artwork is installation-bound, account-bound and reads through the image lane", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  const remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  harness.mediaServerArtwork.set(`${REMOTE}\0item.1\0Primary`, { type: "image/jpeg", bytes: Buffer.from("remote-poster") });
+  const adultManifest = await issue(harness, ADULT);
+  assert.ok(adultManifest);
+  const adult = harness.users.find((entry) => entry.id === ADULT)!;
+  const url = remoteArtUrlFor(harness, adult, REMOTE, "item.1", "poster");
+  const valid = await fetch(url);
+  assert.equal(valid.status, 200);
+  assert.equal(valid.headers.get("content-type"), "image/jpeg");
+  assert.equal(valid.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(await valid.text(), "remote-poster");
+  assert.deepEqual(harness.mediaServerCalls.artwork[0], {
+    libraryId: REMOTE,
+    itemId: "item.1",
+    imageType: "Primary",
+    options: { size: "tile" },
+  });
+
+  const wrong = new URL(url);
+  wrong.pathname = `${wrong.pathname.slice(0, -1)}${wrong.pathname.endsWith("A") ? "B" : "A"}`;
+  assert.equal((await fetch(wrong)).status, 404);
+
+  await issue(harness, OTHER);
+  const other = harness.users.find((entry) => entry.id === OTHER)!;
+  assert.equal((await fetch(remoteArtUrlFor(harness, other, REMOTE, "item.1", "poster"))).status, 404);
+
+  remote.enabled = false;
+  assert.equal((await fetch(url)).status, 404);
+  remote.enabled = true;
+  assert.equal((await fetch(url)).status, 200);
+
+  await issue(harness, ADULT);
+  assert.equal((await fetch(url)).status, 404, "a rotated installation invalidates the signature");
+});
+
+test("IMDb streams run remote matches in parallel, bounded and before addon sources", async (t) => {
+  let active = 0;
+  let maximum = 0;
+  const harness = await mount({
+    remoteLookupTimeoutMs: 25,
+    remoteStreams: async () => [{
+      url: "https://addon.example/film.mp4",
+      addonKey: "remote",
+      addonName: "Addon",
+      behaviorHints: { filename: "film.mp4" },
+    }],
+    mediaServerMatched: async (_authority, _owner, libraryId, _type, _id, signal) => {
+      active += 1;
+      maximum = Math.max(maximum, active);
+      try {
+        if (libraryId === REMOTE) {
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          return [publicRemoteStream(REMOTE, "movie.1")];
+        }
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) return resolve();
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        if (signal?.aborted) throw new Error("deadline");
+        return [publicRemoteStream(libraryId, "late")];
+      } finally {
+        active -= 1;
+      }
+    },
+    mediaServerList: async (_authority, _owner, libraryId) => [publicRemoteStream(libraryId, "episode.1", {
+      sourceId: "source-list",
+      title: "Listed version",
+      behaviorHints: { filename: "episode.mkv", videoSize: 1_000 },
+    })],
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION), mediaConnection(CONNECTION_TWO));
+  harness.remoteLibraries.push(
+    remoteLibrary(REMOTE, CONNECTION, { type: "movie", order: 1 }),
+    remoteLibrary(REMOTE_TWO, CONNECTION_TWO, { type: "movie", order: 2 }),
+  );
+  harness.addons.push(addon("remote", "Addon", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  assert.equal(listing.streams.length, 3);
+  assert.deepEqual(listing.streams.map((stream) => stream.behaviorHints?.filename), ["Heat.mkv", "remote.mkv", "film.mp4"]);
+  assert.equal(maximum, 2, "at most two remote libraries are matched at once");
+  assert.deepEqual(harness.mediaServerCalls.matched.map((call) => call.libraryId), [REMOTE, REMOTE_TWO]);
+  assert.equal(listing.streams[1]!.name, "Stremio Offline\n1080p");
+  assert.match(listing.streams[1]!.title, /Remote original/);
+  assert.match(listing.streams[1]!.title, /Library 1/);
+  assert.match(listing.streams[1]!.title, /H\.264/);
+  assert.match(listing.streams[1]!.title, /Subtitles: CS/);
+  assert.equal(listing.streams[1]!.behaviorHints?.notWebReady, true);
+  const ticketId = new URL(listing.streams[1]!.url).pathname.split("/").at(-1)!;
+  assert.equal(harness.tickets.get(ticketId)?.kind, "media-server");
+
+  harness.mediaServerCalls.matched.length = 0;
+  harness.mediaServerCalls.list.length = 0;
+  const remoteId = remoteItemIdFor(REMOTE, "episode.1");
+  const direct = await streamsOf(harness, manifestUrl, "movie", remoteId);
+  assert.equal(direct.streams.length, 1);
+  assert.deepEqual(harness.mediaServerCalls.list, [{ libraryId: REMOTE, itemId: "episode.1" }]);
+  assert.deepEqual(harness.mediaServerCalls.matched, []);
+  assert.match(direct.streams[0]!.title, /Listed version/);
+});
+
+test("a media-server ticket reuses one proxied resource and stops when its library is withdrawn", async (t) => {
+  const harness = await mount({
+    mediaServerList: async (_authority, _owner, libraryId, itemId) => [
+      publicRemoteStream(libraryId, itemId, { sourceId: "source-play", title: "Playable remote" }),
+    ],
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  const remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  const manifestUrl = await issue(harness, ADULT);
+  const source = await streamsOf(harness, manifestUrl, "movie", remoteItemIdFor(REMOTE, "movie.1"));
+  assert.equal(source.streams.length, 1);
+  const ticketId = new URL(source.streams[0]!.url).pathname.split("/").at(-1)!;
+  assert.equal(harness.tickets.get(ticketId)?.kind, "media-server");
+  harness.validResources.add("source-play");
+  harness.resourceStreams.set("source-play", { url: "media-server:source-play" });
+
+  const first = await fetch(source.streams[0]!.url, { redirect: "manual" });
+  assert.equal(first.status, 302);
+  const location = first.headers.get("location")!;
+  assert.match(location, /\/api\/media\/media_1\?airplay=/);
+  assert.equal(harness.grants.at(-1)?.playbackId, "addon-media_1");
+  assert.equal(harness.playbackCounts.length, 1);
+
+  const second = await fetch(source.streams[0]!.url, { redirect: "manual" });
+  assert.equal(second.status, 302);
+  assert.equal(second.headers.get("location"), location);
+  assert.equal(harness.playbackCounts.length, 1, "a reopened ticket is the same viewing");
+
+  assert.equal(harness.grants.at(-1)?.live?.(), true);
+  remote.enabled = false;
+  assert.equal(harness.grants.at(-1)?.live?.(), false);
+  assert.equal((await fetch(source.streams[0]!.url, { redirect: "manual" })).status, 404);
 });
 
 test("the TV manifest mirrors every granted catalogue addon as its own row", async (t) => {
@@ -963,9 +1500,9 @@ test("the TV manifest mirrors every granted catalogue addon as its own row", asy
     typeof entry !== "string" && entry.name === "meta")!;
   const stream = manifest.resources.find((entry): entry is { name: string; idPrefixes: string[] } =>
     typeof entry !== "string" && entry.name === "stream")!;
-  assert.deepEqual(meta.idPrefixes, ["soff:", "sosac:"]);
-  assert.deepEqual(stream.idPrefixes, ["tt", "soff:", "sosac:"]);
-  assert.deepEqual(manifest.idPrefixes, ["tt", "soff:", "sosac:"]);
+  assert.deepEqual(meta.idPrefixes, ["soff:", "soffr:", "sosac:"]);
+  assert.deepEqual(stream.idPrefixes, ["tt", "soff:", "soffr:", "sosac:"]);
+  assert.deepEqual(manifest.idPrefixes, ["tt", "soff:", "soffr:", "sosac:"]);
   assert.equal(meta.idPrefixes.filter((prefix) => prefix === "tt").length, 0);
 
   const child = harness.users.find((entry) => entry.id === CHILD)!;

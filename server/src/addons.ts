@@ -14,7 +14,7 @@ const reasonOf = (error: unknown) => error instanceof Error ? error.message : St
 const TIMEOUT_MS = 12_000;
 export const SEARCH_TIMEOUT_MS = 12_000;
 export const CATALOG_MAX_BYTES = 8 * 1024 * 1024;
-const STREAM_TIMEOUT_MS = Number(process.env.STREAM_ADDON_TIMEOUT_MS ?? 60_000);
+export const STREAM_TIMEOUT_MS = Number(process.env.STREAM_ADDON_TIMEOUT_MS ?? 60_000);
 /** Far past any real manifest, stream list or long series' metadata; an addon sending more is
  *  broken, and reading it whole would only fill the server's memory for the length of the timeout. */
 const ADDON_MAX_BYTES = 16 * 1024 * 1024;
