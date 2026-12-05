@@ -89,7 +89,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-const mount = async (options: { stallMedia?: boolean; requireAccess?: (req: express.Request) => void } = {}): Promise<Harness> => {
+const mount = async (options: { onResolveFile?: (key: string) => void; stallMedia?: boolean; requireAccess?: (req: express.Request) => void } = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
   const alternate = path.join(root, "Heat.1080p.mkv");
@@ -224,6 +224,7 @@ const mount = async (options: { stallMedia?: boolean; requireAccess?: (req: expr
     },
     stopContentAccess: async () => undefined,
     libraryTarget: async (value, viewer) => {
+      options.onResolveFile?.(value);
       viewers.push(viewer?.id);
       if (!viewer) throw new Error("the addon media path must resolve with a live viewer");
       const parsed = parseLibraryPath(value);
@@ -502,6 +503,16 @@ test("all currently accessible copies are returned with safe distinct names and 
     assert.equal(JSON.stringify(stream).includes("/Heat"), false, "only the basename is returned");
     assert.equal(stream.behaviorHints?.notWebReady, true, "HTTP MKV playback is not web-ready");
   }
+});
+
+test("the list omits earlier copies whose access changed during the final lookup", async (t) => {
+  const harness = await mount({ onResolveFile: (key) => {
+    if (key === `${NESTED}/Secret.mkv`) harness.libraries[0]!.enabled = false;
+  } });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const listing = await streamsOf(harness, manifestUrl, "movie", "tt4");
+  assert.deepEqual(listing.streams.map((stream) => stream.behaviorHints?.filename), ["Secret.mkv"]);
 });
 
 test("https MP4 streams omit notWebReady while HTTP or non-MP4 streams set it", async (t) => {
