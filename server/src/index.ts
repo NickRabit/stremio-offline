@@ -1530,7 +1530,6 @@ const libraryFileFacts = createLibraryFileFacts({
   database,
   probe: (key, signal) => probe(mediaPath(key), signal),
 });
-const TV_SOURCE_FACTS_WAIT_MS = 1_000;
 const localCopyFacts = async (copies: readonly LibraryFileStamp[], waitMs?: number) => {
   const read = await libraryFileFacts.read(copies, waitMs === undefined ? undefined : { waitMs });
   return new Map(await Promise.all([...read].map(async ([key, info]) => {
@@ -3677,7 +3676,9 @@ registerTvAddonRoutes(app, {
   nestedHidden,
   nestedHiddenTest,
   localCopies: localCopiesForViewer,
-  localCopyFacts: (copies) => localCopyFacts(copies, TV_SOURCE_FACTS_WAIT_MS),
+  // A TV takes the facts already in hand and never waits for ffprobe: an unread file is
+  // read behind the answer (bounded by the facts' own concurrency) and described next time.
+  localCopyFacts: (copies) => localCopyFacts(copies, 0),
   libraryTitles: tvAddonLibraryTitles,
   titleFiles: tvAddonTitleFiles,
   titleArtwork: tvAddonTitleArtwork,
