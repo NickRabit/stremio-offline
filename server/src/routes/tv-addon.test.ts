@@ -522,7 +522,7 @@ const mount = async (options: {
     home: {
       order: (req) => {
         homeOrderCalls.push(req);
-        return typeof options.homeOrder === "function" ? options.homeOrder(req) : [...(options.homeOrder ?? [])];
+        return typeof options.homeOrder === "function" ? options.homeOrder(req) : [...(options.homeOrder ?? (options.homeRow ? [{ id: "favorites", kind: "builtin" } as HomeOrderEntry] : []))];
       },
       row: async (req, _res, id, rowOptions) => {
         homeRowCalls.push({ req, id, options: rowOptions });
@@ -1074,10 +1074,10 @@ test("a Home catalogue maps cards to safe metas and applies library ancestry", a
       { kind: "favorite-catalogue", key: "favorite", type: "movie", id: "sosac:1", name: "Catalogue favourite" },
       { kind: "list-title", key: "list", type: "movie", id: "tt101", name: "List title", title: "List title", available: [] },
       { kind: "episode", key: "episode", followId: "f1", type: "series", metaId: "tt102", name: "Episode", season: 1, episode: 2, released: "2026-01-01" },
-      { kind: "favorite", key: "favorite-title", path: "unused", itemKind: "folder", label: "Favourite label", title: { type: "movie", id: "tt103" } },
+      { kind: "favorite", key: "favorite-title", path: `${LIBRARY}/Bound 103`, itemKind: "folder", label: "Favourite label", title: { type: "movie", id: "tt103" } },
       { kind: "favorite", key: "favorite-bound", path: `${LIBRARY}/Tom & Jerry`, itemKind: "folder", label: "Bound", title: { type: "movie", id: "tt777" } },
       { kind: "favorite", key: "favorite-file", path: `${LIBRARY}/Heat/Heat.mkv`, itemKind: "file", label: "Heat" },
-      { kind: "tonight", key: "tonight-title", path: "unused", itemKind: "folder", label: "Tonight label", libraryId: LIBRARY, title: { type: "movie", id: "tt105" } },
+      { kind: "tonight", key: "tonight-title", path: `${LIBRARY}/Bound 105`, itemKind: "folder", label: "Tonight label", libraryId: LIBRARY, title: { type: "movie", id: "tt105" } },
       { kind: "tonight", key: "tonight-file", path: `${LIBRARY}/Tom & Jerry/Tom.mkv`, itemKind: "file", label: "Tom", libraryId: LIBRARY },
       { kind: "recent", key: "recent", path: `${LIBRARY}/Show/Season 1/Show.S01E02.mkv`, label: "Show", addedAt: "2026-01-01", libraryId: LIBRARY },
       { kind: "completed", key: "completed", title: "Mapped", path: `${LIBRARY}/Mapped/file.mkv`, completedAt: "2026-01-01" },
@@ -1167,6 +1167,82 @@ test("a Home row built before an addon grant or the account's rights moved answe
     release.resolve();
     assert.deepEqual((await pending).metas, [], change);
   }
+});
+
+test("a Home row drops what became hidden or left Home while it was built", async (t) => {
+  for (const change of ["folder", "row"] as const) {
+    const release = deferred();
+    let onHome = true;
+    const harness = await mount({
+      homeOrder: () => onHome ? [{ id: "favorites", kind: "builtin" }] : [],
+      homeRow: async () => {
+        await release.promise;
+        return { status: "ok", hasMore: false, items: [
+          { kind: "favorite", key: "heat", path: `${LIBRARY}/Heat/Heat.mkv`, itemKind: "file", label: "Heat", title: { type: "movie", id: "tt1" } },
+          { kind: "discovery", key: "movie:tt100", type: "movie", id: "tt100", name: "Other", title: "Other" },
+        ] as HomeCard[] };
+      },
+    });
+    t.after(harness.close);
+    const manifestUrl = await issue(harness, ADULT);
+    const pending = catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // A folder hidden inside a library that stays visible moves no grant and no library list.
+    if (change === "folder") harness.hidden.add(`${LIBRARY}/Heat/Heat.mkv`);
+    else onHome = false;
+    release.resolve();
+    const ids = (await pending).metas.map((entry) => entry.id);
+    assert.deepEqual(ids, change === "folder" ? ["tt100"] : [], change);
+  }
+});
+
+test("a catalogue pinned to Home that requires a genre stays on the board and asks with the web's default", async (t) => {
+  const feedId = homeCatalogRowId("required", "movie", "genre");
+  const harness = await mount({
+    homeOrder: [{ id: feedId, kind: "feed", title: "Required · Genre", feed: { addonKey: "required", type: "movie", catalogId: "genre" } }],
+    addonCatalog: async () => [],
+  });
+  t.after(harness.close);
+  const addon = catalogueAddon("required", "Required", [ADULT]);
+  addon.manifest.catalogs = [{
+    type: "movie", id: "genre", name: "Genre",
+    extra: [{ name: "genre", isRequired: true, options: ["Drama", "Comedy"] }, { name: "skip" }],
+  }];
+  harness.addons.push(addon);
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { catalogs: Array<{ id: string; extra: Array<{ name: string; isRequired?: boolean }> }> };
+  const catalogId = addonCatalogueId("required", "genre");
+  const row = manifest.catalogs[0]!;
+  assert.equal(row.id, catalogId);
+  assert.equal(row.extra.some((entry) => entry.isRequired), false);
+  await catalogOf(harness, manifestUrl, "movie", catalogId);
+  assert.equal(harness.addonCatalogCalls.at(-1)?.extra.genre, "Drama");
+});
+
+test("Discover offers paging only to catalogues that declare it", async (t) => {
+  const harness = await mount({ addonCatalog: async () => [] });
+  t.after(harness.close);
+  const addon = catalogueAddon("flat", "Flat", [ADULT]);
+  addon.manifest.catalogs = [{ type: "movie", id: "top", name: "Top", extra: [{ name: "genre", options: ["Drama"] }] }];
+  harness.addons.push(addon);
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { catalogs: Array<{ id: string; extra: Array<{ name: string }> }> };
+  const catalogId = addonCatalogueId("flat", "top");
+  const row = manifest.catalogs.find((entry) => entry.id === catalogId)!;
+  assert.deepEqual(row.extra.map((entry) => entry.name), ["genre"]);
+  const before = harness.addonCatalogCalls.length;
+  assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", catalogId, "skip=100")).metas, []);
+  assert.equal(harness.addonCatalogCalls.length, before);
+});
+
+test("the source list waits at most its deadline for library descriptions", async (t) => {
+  const harness = await mount({ localCopyFacts: () => new Promise(() => undefined) });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const started = Date.now();
+  const listing = await streamsOf(harness, manifestUrl, "movie", "tt1");
+  assert.ok(Date.now() - started < 2_500, "a stalled facts read must not hold the answer");
+  assert.equal(listing.streams[0]!.title, "Heat.mkv");
 });
 
 test("a library genre of all is unfiltered while any other genre is empty", async (t) => {
@@ -1497,13 +1573,9 @@ test("older manifests keep their required search and their missing paging", asyn
   harness.addons.push(legacy);
   const manifest = await (await fetch(await issue(harness, ADULT))).json() as { catalogs: Array<{ id: string; extra: Array<{ name: string; isRequired?: boolean; options?: string[] }> }> };
   const row = (id: string) => manifest.catalogs.find((entry) => entry.id === addonCatalogueId("old", id));
-  assert.deepEqual(row("search-only")?.extra, [
-    { name: "genre", isRequired: true, options: ["All"] },
-    { name: "skip" },
-  ]);
+  assert.equal(row("search-only"), undefined, "a search-only catalogue has nothing to show in Discover");
   assert.deepEqual(row("top")?.extra, [
     { name: "genre", isRequired: true, options: ["All", "Drama"] },
-    { name: "skip" },
   ], "no paging the addon never offered");
   assert.deepEqual(manifest.catalogs.find((entry) => entry.id === `find.${addonCatalogueId("old", "search-only")}`)?.extra, [
     { name: "search", isRequired: true },

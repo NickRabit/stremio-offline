@@ -31,6 +31,7 @@ import { ResourceError, safeSourceText, type MediaResources, type ResourceOwner 
 import type { MediaInfo } from "../probe.js";
 import { ForbiddenError } from "../roles.js";
 import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHomeRowId, type HomeRowId } from "../home.js";
+import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
 import { UI_LANGUAGES } from "../language.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
@@ -55,6 +56,8 @@ const ADDON_TICKET_LIMIT = 10_000;
 const ADDON_TICKET_INSTALLATION_LIMIT = 1_000;
 const ADDON_LOOKUP_WINDOW_MS = 60_000;
 const ADDON_LOOKUP_LIMIT = 120;
+/** How long a TV's source list waits for the descriptions of its library files. */
+const TV_SOURCE_FACTS_DEADLINE_MS = 1_000;
 const ADDON_TRANSFER_CHECK_MS = 5_000;
 const ADDON_TITLE_CACHE_MS = 30_000;
 const ADDON_TITLE_CACHE_LIMIT = 200;
@@ -507,10 +510,21 @@ const discoverExtras = (definition: CatalogDefinition, extras: TvCatalogExtra[],
   if (requiredExtras(definition).includes("genre")) return extras;
   const options = extras.find((entry) => entry.name === "genre")?.options ?? [];
   const genreOptions = [allGenres, ...options.filter((option) => !ALL_GENRE_TEXTS.has(option))].slice(0, 400);
+  // Paging only where the addon offers it: one that ignores `skip` would answer page one again.
   return [
     { name: "genre", isRequired: true, options: genreOptions },
-    { name: "skip" },
+    ...(extras.some((entry) => entry.name === "skip") ? [{ name: "skip" }] : []),
   ];
+};
+
+/** A catalogue pinned to Home is drawn the way the web draws it: anything it requires is
+ *  filled with the web's default (`homeCatalogExtras`), so on the TV it is optional and the
+ *  row stays on the board. A required search has no default and stays required. */
+const homeFeedExtras = (definition: CatalogDefinition, extras: TvCatalogExtra[]): TvCatalogExtra[] => {
+  const defaults = homeCatalogExtras(definition);
+  return extras.map((entry) => entry.isRequired && entry.name !== "search" && defaults[entry.name] !== undefined
+    ? (({ isRequired: _required, ...rest }) => rest)(entry)
+    : entry);
 };
 
 const collectMetaPrefixes = (addon: AddonRecord, prefixes: Set<string>) => {
@@ -846,8 +860,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       if (entry.kind === "feed") {
         const feed = entry.feed;
         const catalog = feed ? byFeed.get(`${feed.addonKey}\0${feed.type}\0${feed.catalogId}`) : undefined;
-        if (!catalog) continue;
-        homeRows.push(catalog);
+        const definition = catalog
+          ? mirrorRows.find((row) => row.catalog.id === catalog.id)?.definition
+          : undefined;
+        if (!catalog || !definition) continue;
+        homeRows.push({ ...catalog, extra: homeFeedExtras(definition, catalog.extra) });
         published.add(catalog.id);
         continue;
       }
@@ -863,12 +880,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       });
     }
 
-    const discover: Array<{ catalog: TvManifestCatalog; searchable: boolean }> = [
+    const discover: Array<{ catalog: TvManifestCatalog; searchable: boolean; discover?: false }> = [
       ...manifestCatalogs(catalogLibraries({ id: install.id, role: install.role }), allGenres)
         .filter((catalog) => !published.has(catalog.id))
         .map((catalog) => ({ catalog, searchable: true })),
       ...mirrorRows.flatMap(({ definition, catalog }) => {
         if (published.has(catalog.id)) return [];
+        // A catalogue that answers only a search has nothing to browse: it lives in search alone.
+        if (requiredExtras(definition).includes("search")) {
+          return [{ catalog, searchable: true, discover: false }];
+        }
         return [{
           catalog: { ...catalog, extra: discoverExtras(definition, catalog.extra, allGenres) },
           // A search request carries nothing else, so a catalogue that requires more is not searchable.
@@ -879,7 +900,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     ];
     return [
       ...homeRows,
-      ...discover.map((entry) => entry.catalog),
+      ...discover.filter((entry) => entry.discover !== false).map((entry) => entry.catalog),
       ...discover.filter((entry) => entry.searchable).map(({ catalog }) => ({
         ...catalog,
         id: `find.${catalog.id}`,
@@ -893,7 +914,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     install: UserRecord,
     base: string,
     cards: HomeCard[],
-  ): Promise<MetaItem[]> => {
+  ): Promise<Array<{ meta: MetaItem; libraryKey?: string }>> => {
     const viewer: Viewer = { id: install.id, role: install.role };
     // Only a row with library cards needs the listing.
     const needsTitles = cards.some((card) => card.kind === "favorite" || card.kind === "tonight"
@@ -948,9 +969,10 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       };
     };
     const seen = new Set<string>();
-    const metas: MetaItem[] = [];
+    const metas: Array<{ meta: MetaItem; libraryKey?: string }> = [];
     for (const card of cards) {
       let meta: MetaItem | undefined;
+      let cardKey: string | undefined;
       if (card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title") {
         const poster = posterForCard(card);
         meta = {
@@ -971,6 +993,13 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         || card.kind === "recent" || card.kind === "completed" || card.kind === "resume-file") {
         // The library title draws its own poster; a bound catalogue id without one is the fallback.
         const title = titleForPath(card.path);
+        try {
+          cardKey = libraryKey(card.path);
+        } catch {
+          cardKey = undefined;
+        }
+        // A library card stands for a file or folder the account must still see when it leaves.
+        if (!cardKey) continue;
         if (title && visible(title.title)) meta = libraryMeta(title);
         else if ((card.kind === "favorite" || card.kind === "tonight") && card.title) {
           meta = { id: card.title.id, type: card.title.type, name: card.label };
@@ -980,7 +1009,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const key = `${meta.type}:${meta.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      metas.push(meta);
+      metas.push({ meta, ...(cardKey ? { libraryKey: cardKey } : {}) });
     }
     return metas;
   };
@@ -1128,7 +1157,20 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       // Rights, addon grants or library grants that moved while the row was built: the row is
       // stale as a whole, and the next request builds it again under the new ones.
       if (accessPrint(finalInstall) !== builtWith) return res.json({ metas: [] });
-      return res.json({ metas });
+      // The row itself and each library item it names, as the account sees them now: a list
+      // no longer shared, a row hidden from Home or a folder hidden inside a visible library
+      // while the row was built must not leave with it.
+      if (!deps.home.order(req).some((entry) => entry.id === rowId)) return res.json({ metas: [] });
+      const finalViewer: Viewer = { id: finalInstall.id, role: finalInstall.role };
+      const finalLibraries = catalogLibraries(finalViewer);
+      const stillVisible = (key: string): boolean => {
+        const parsed = parseLibraryPath(key);
+        const library = parsed ? libraryFor(finalLibraries, parsed.libraryId) : undefined;
+        return Boolean(parsed && library && !deps.nestedHidden(library, parsed.relative, finalViewer));
+      };
+      return res.json({ metas: metas
+        .filter((entry) => entry.libraryKey === undefined || stillVisible(entry.libraryKey))
+        .map((entry) => entry.meta) });
     }
 
     const addonCatalog = ADDON_CATALOGUE_ID.exec(targetCatalogId);
@@ -1153,10 +1195,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       if (genre !== undefined && declaredGenre?.options?.length && !declaredGenre.options.includes(genre)) {
         return res.json({ metas: [] });
       }
+      // No paging asked of an addon that offers none.
+      if (skip > 0 && !declared.some((entry) => entry.name === "skip")) return res.json({ metas: [] });
+      // A Home row asks without the extras the addon requires; the web's defaults fill them.
+      const defaults = homeCatalogExtras(definition);
+      const requiredGenre = declaredGenre?.isRequired && typeof defaults.genre === "string" ? defaults.genre : undefined;
+      const effectiveGenre = genre ?? requiredGenre;
       const extra = {
         ...(search !== undefined ? { search } : {}),
         skip,
-        ...(genre !== undefined ? { genre } : {}),
+        ...(effectiveGenre !== undefined ? { genre: effectiveGenre } : {}),
       };
       const disconnect = new AbortController();
       res.once("close", () => disconnect.abort());
@@ -1428,6 +1476,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }));
       return checked.filter((item): item is { copy: AddonLocalCopy; size: number } => item !== undefined);
     };
+    const factsDeadline = Date.now() + TV_SOURCE_FACTS_DEADLINE_MS;
     const withFacts = async (candidates: Array<{ copy: AddonLocalCopy; size: number }>) => {
       const facts = deps.localCopyFacts
         ? Promise.resolve()
@@ -1472,7 +1521,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       ? loadRemoteStreams(streamAddons, type, id, disconnect.signal).catch((): StreamItem[] => [])
       : Promise.resolve([]);
     const [{ candidates, facts: factsLookup }, items] = await Promise.all([localLookup, remoteLookup]);
-    const facts = await factsLookup;
+    // One deadline for the descriptions, counted from the request: the sources never wait
+    // longer for them, whatever the disk (subtitle folders included) is doing.
+    let factsTimer: NodeJS.Timeout | undefined;
+    const facts = await Promise.race([
+      factsLookup,
+      new Promise<Map<string, AddonLocalCopyFacts>>((resolve) => {
+        factsTimer = setTimeout(() => resolve(new Map()), Math.max(0, factsDeadline - Date.now()));
+      }),
+    ]);
+    clearTimeout(factsTimer);
     if (disconnect.signal.aborted) return;
     const usable = items.filter((item): item is StreamItem & { addonKey: string; url: string } => {
       if (typeof item.addonKey !== "string" || typeof item.url !== "string") return false;
