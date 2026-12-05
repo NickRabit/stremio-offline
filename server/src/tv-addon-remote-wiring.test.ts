@@ -115,6 +115,8 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
 
   const redirect = await fetch(viaProxy(streams[0]!.url), { redirect: "manual" });
   assert.equal(redirect.status, 302);
+  const unfollowed = await (await api("/api/stats/streams")).json() as Array<{ id: string }>;
+  assert.deepEqual(unfollowed.filter((row) => row.id.startsWith("addon-")), [], "a redirect nobody followed is no viewing");
   const location = redirect.headers.get("location")!;
   assert.match(location, /^https:\/\/nas\.example\/stremio\/api\/media\/[A-Za-z0-9_-]{43}\?airplay=/);
   const range = await fetch(viaProxy(location), { headers: { range: "bytes=0-5" } });
@@ -130,6 +132,8 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   assert.equal(tv[0]!.addonName, "Remote");
   assert.equal(tv[0]!.bytes, 6, "the proxied bytes are credited to the TV viewing");
   assert.equal(JSON.stringify(running).includes("secret-token"), false);
+  const resource = new URL(location).pathname.split("/").at(-1)!;
+  assert.equal(JSON.stringify(running).includes(resource), false, "the statistics id is not the proxied resource");
   const history = await (await api("/api/stats/activity?kind=playback")).json() as { items: unknown[] };
   assert.equal(history.items.length, 1, "a reopened source is one viewing");
 

@@ -155,6 +155,7 @@ const mount = async (options: {
   remoteStreams?: TvAddonDeps["remoteStreams"];
   tickets?: (now: () => number) => AddonMediaTickets;
   titlesGate?: () => Promise<void>;
+  filesGate?: () => Promise<void>;
 } = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
@@ -383,7 +384,10 @@ const mount = async (options: {
       await options.titlesGate?.();
       return titles;
     },
-    titleFiles: async (key) => titleFiles.get(key) ?? [],
+    titleFiles: async (key) => {
+      await options.filesGate?.();
+      return titleFiles.get(key) ?? [];
+    },
     titleArtwork: async (key, role) => artwork.get(`${key}\0${role}`),
     imdbOfTmdb: (kind, tmdb) => imdbPairs.get(`${kind}:${tmdb}`),
     remoteStreams: async (addons, type, id, signal) => {
@@ -844,6 +848,27 @@ test("soff series metadata lists sorted distinct episodes and hides unknown or i
   const h = /\/image\/usr_00000002\/([A-Za-z0-9_-]{22})\/poster\//.exec(secret.poster)![1]!;
   harness.hidden.add(`${NESTED}/Secret`);
   assert.deepEqual((await metaOf(harness, manifestUrl, "movie", `soff:${h}`)).meta, null);
+});
+
+test("a season folder lost while the episodes are read leaves the series meta", async (t) => {
+  let release!: () => void;
+  let gate: Promise<void> | undefined;
+  const harness = await mount({ filesGate: () => gate ?? Promise.resolve() });
+  t.after(harness.close);
+  harness.adminOnly.add(`${LIBRARY}/Show.S01E02.mkv`);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  account.role = "admin";
+  const manifestUrl = await issue(harness, ADULT);
+  const show = (await catalogOf(harness, manifestUrl, "series", `lib.${LIBRARY}.series`)).metas
+    .find((meta) => meta.name === "The Show")!;
+  const showSoff = `soff:${/\/image\/usr_00000002\/([A-Za-z0-9_-]{22})\/poster\//.exec(show.poster)![1]!}`;
+
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  const pending = metaOf(harness, manifestUrl, "series", showSoff);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  account.role = "user";
+  release();
+  assert.deepEqual((await pending).meta?.videos?.map((video) => [video.season, video.episode]), [[1, 1]]);
 });
 
 test("soff movie and exact episode streams issue playable local tickets without remote lookups", async (t) => {
