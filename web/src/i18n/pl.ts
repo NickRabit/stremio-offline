@@ -1451,6 +1451,7 @@ export const pl: Catalog = {
   "settings.tab.services": "Usługi",
   "settings.tab.account": "Konto",
   "tvAddon.title": "Link dodatku TV",
+  "tvAddon.allGenres": "Wszystkie",
   "tvAddon.hint": "Utwórz prywatny link do lokalnych filmów i odcinków.",
   "tvAddon.account": "Profil biblioteki",
   "tvAddon.accountHint": "Utwórz link dla siebie lub dla zarządzanego konta dziecka.",

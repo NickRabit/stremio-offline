@@ -1525,6 +1525,7 @@ export const cs: Catalog = {
   "settings.tab.services": "Služby",
   "settings.tab.account": "Účet",
   "tvAddon.title": "Odkaz na TV addon",
+  "tvAddon.allGenres": "Vše",
   "tvAddon.hint": "Vytvořte soukromý odkaz na filmy a epizody z místní knihovny.",
   "tvAddon.account": "Profil knihovny",
   "tvAddon.accountHint": "Vytvořte odkaz pro sebe nebo pro spravovaný dětský účet.",

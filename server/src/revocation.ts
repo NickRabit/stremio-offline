@@ -1,5 +1,6 @@
 import { addonAllowed } from "./addons.js";
 import { addonIdentity } from "./addon-identity.js";
+import { addonInstallationSid } from "./addon-installation.js";
 import type { AirPlayAccess } from "./airplay-access.js";
 import { readSession } from "./auth.js";
 import { isSelectedProfileJob, jobLibraryId, mayDownloadToDevice, mayDownloadToLibrary, type DownloadJob } from "./downloads.js";
@@ -27,7 +28,7 @@ import { findUserById, type UserRecord } from "./users.js";
 
 /** What a request held when it resolved its account. Captured once, at the start of the
  *  request, and compared again at the moment it hands something over. */
-export interface AccessClaim { userId: string; sid: string; token: string; permissionsVersion: number }
+export interface AccessClaim { userId: string; sid: string; token: string; permissionsVersion: number; installation?: true }
 
 /** The right a request is about to exercise and the content it is about to hand over. Step
  *  five of the chain -- the library or the addon as it stands now -- is not covered by any
@@ -82,10 +83,14 @@ export function accessLost(source: AccessSource, claim: AccessClaim | undefined,
   const user = findUserById(source.users(), claim.userId);
   if (!user || user.disabled) return true;
   if (user.revoked?.[claim.sid]) return true;
-  // The token is checked against the secret the account has now, which is what notices a
-  // password change mid-request.
-  const session = readSession(user.secret, claim.token);
-  if (!session || session.userId !== claim.userId || session.sid !== claim.sid) return true;
+  if (claim.installation) {
+    if (user.mustChangePassword || addonInstallationSid(user) !== claim.sid) return true;
+  } else {
+    // The token is checked against the secret the account has now, which is what notices a
+    // password change mid-request.
+    const session = readSession(user.secret, claim.token);
+    if (!session || session.userId !== claim.userId || session.sid !== claim.sid) return true;
+  }
   if (!contentReadable(user, source, need)) return true;
   if (need.remote !== undefined) {
     // The grant, the connection generation and the owner session all have to still line up.

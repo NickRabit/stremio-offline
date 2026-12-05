@@ -1449,6 +1449,7 @@ export const ptBR: Catalog = {
   "settings.tab.services": "Serviços",
   "settings.tab.account": "Conta",
   "tvAddon.title": "Link do complemento de TV",
+  "tvAddon.allGenres": "Todos",
   "tvAddon.hint": "Crie um link privado para seus filmes e episódios locais.",
   "tvAddon.account": "Perfil da biblioteca",
   "tvAddon.accountHint": "Crie um link para você ou para uma conta infantil que você administra.",

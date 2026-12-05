@@ -9,6 +9,7 @@ import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "n
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
+import { addonInstallationSid, readAddonInstallation } from "./addon-installation.js";
 import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
@@ -699,10 +700,33 @@ reportProgress();
 const needsSetup = () => !store.users().length && !envCredentials();
 
 const isSecure = (req: express.Request) => req.headers["x-forwarded-proto"] === "https" || req.protocol === "https";
+const installationRequests = new WeakMap<express.Request, string>();
 /** What each request held when it resolved its account, captured once and compared again
  *  before anything is handed over. Keyed by the request, so it lives no longer than it does. */
 const accessClaims = new WeakMap<express.Request, AccessClaim>();
 const currentSession = (req: express.Request): SessionInfo | undefined => {
+  if (installationRequests.has(req)) {
+    const user = readAddonInstallation(store, installationRequests.get(req)!);
+    if (!user) return undefined;
+    const sid = addonInstallationSid(user);
+    if (!sid) return undefined;
+    if (!accessClaims.has(req)) {
+      accessClaims.set(req, {
+        userId: user.id,
+        sid,
+        token: "",
+        installation: true,
+        permissionsVersion: user.permissionsVersion,
+      });
+    }
+    return {
+      userId: user.id,
+      sid,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      maxExpiresAt: Number.MAX_SAFE_INTEGER,
+      remember: false,
+    };
+  }
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   // The token names a user, and the secret that checks it belongs to that user: an id that
   // resolves to nobody, or to an account that may not sign in, is not a session.
@@ -720,6 +744,11 @@ const currentSession = (req: express.Request): SessionInfo | undefined => {
     accessClaims.set(req, { userId: user.id, sid: info.sid, token, permissionsVersion: user.permissionsVersion });
   }
   return info;
+};
+const actAsInstallation = (req: express.Request, bearer: string): UserRecord | undefined => {
+  const user = readAddonInstallation(store, bearer);
+  if (user) installationRequests.set(req, bearer);
+  return user;
 };
 const currentUser = (req: express.Request) => {
   const session = currentSession(req);
@@ -3608,7 +3637,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {
@@ -3670,6 +3699,9 @@ registerTvAddonRoutes(app, {
     cachedMeta(type, id, language, viewer, { artwork: true, signal }),
   languageOf: (id) => store.prefs(id).uiLanguage,
   images,
+  home: homeBuilder,
+  actAsInstallation,
+  libraryKey,
 });
 if (searchSessions !== undefined && catalogSearchSessions !== undefined) {
   registerSearchEverywhereRoutes(app, {

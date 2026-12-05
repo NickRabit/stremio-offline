@@ -30,8 +30,10 @@ before(async () => {
   await mkdir(path.join(roots, "Show", "Season 1"), { recursive: true });
   await mkdir(path.join(roots, "Jak nás vidí svět"), { recursive: true });
   await writeFile(path.join(roots, "Heat", "Heat.mkv"), "0123456789abcdef");
+  await writeFile(path.join(roots, "Heat", "poster.jpg"), "heat-poster");
   await writeFile(path.join(roots, "Show", "Season 1", "Show.S01E02.mkv"), "episode-data");
   await writeFile(path.join(roots, "Jak nás vidí svět", "Jak.nas.vidi.svet.mkv"), "jak-nas-data");
+  await writeFile(path.join(roots, "Jak nás vidí svět", "poster.jpg"), "jak-poster");
   await writeFile(path.join(dataDir, "state.json"), JSON.stringify({ addons: [], defaultsInstalled: true }, null, 2));
   server = await spawnServer({
     DATA_DIR: dataDir,
@@ -138,4 +140,78 @@ test("production routing keeps unknown addon paths out of the SPA fallback", asy
   const unknown = await fetch(`${base}/tv-addon/${bearer}/subtitles/movie/tt1.json`);
   assert.equal(unknown.status, 404);
   assert.equal((await unknown.text()).includes("<!doctype html>"), false);
+});
+
+test("a cookie-free TV Home uses the bearer account's order and favourites", async () => {
+  const created = await api("/api/users", {
+    method: "POST",
+    cookie,
+    body: { username: "second", password: "second-password" },
+  });
+  assert.equal(created.status, 201, `${await created.clone().text()}\n${server.log()}`);
+  const second = await created.json() as { id: string };
+  const login = await api("/api/auth/login", {
+    method: "POST",
+    body: { username: "second", password: "second-password" },
+  });
+  assert.equal(login.status, 200, `${await login.clone().text()}\n${server.log()}`);
+  const secondCookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
+  const grant = await api(`/api/libraries/${libraryId}`, {
+    method: "PATCH",
+    cookie,
+    body: { visibleTo: [second.id] },
+  });
+  assert.equal(grant.status, 200, `${await grant.clone().text()}\n${server.log()}`);
+
+  const firstFavorite = await api("/api/library/favorite", {
+    method: "POST",
+    cookie,
+    body: { path: `${libraryId}/Jak nás vidí svět/Jak.nas.vidi.svet.mkv`, favorite: true },
+  });
+  assert.equal(firstFavorite.status, 200, `${await firstFavorite.clone().text()}\n${server.log()}`);
+  const secondFavorite = await api("/api/library/favorite", {
+    method: "POST",
+    cookie: secondCookie,
+    body: { path: `${libraryId}/Heat/Heat.mkv`, favorite: true },
+  });
+  assert.equal(secondFavorite.status, 200, `${await secondFavorite.clone().text()}\n${server.log()}`);
+  const layout = await api("/api/settings", {
+    method: "PATCH",
+    cookie,
+    body: {
+      homeLayout: {
+        order: ["favorites", "recent"],
+        hidden: ["resume", "tonight", "because", "episodes", "completed", "confirm"],
+        feeds: [],
+      },
+    },
+  });
+  assert.equal(layout.status, 200, `${await layout.clone().text()}\n${server.log()}`);
+
+  const installed = await api("/api/tv-addon/installation", { method: "POST", cookie, body: {} });
+  const { manifestUrl } = await installed.json() as { manifestUrl: string };
+  const manifest = await fetch(manifestUrl);
+  const { catalogs } = await manifest.json() as { catalogs: Array<{ id: string; name: string }> };
+  assert.deepEqual(catalogs.slice(0, 2).map((entry) => entry.id), [
+    `home.${Buffer.from("favorites").toString("base64url")}`,
+    `home.${Buffer.from("recent").toString("base64url")}`,
+  ]);
+  assert.deepEqual(catalogs.slice(0, 2).map((entry) => entry.name), ["Favourites", "Recently added"]);
+
+  const bearer = new URL(manifestUrl).pathname.split("/")[2]!;
+  const favorites = await fetch(
+    `${base}/tv-addon/${bearer}/catalog/movie/home.${Buffer.from("favorites").toString("base64url")}.json`,
+    { headers: { cookie: secondCookie } },
+  );
+  assert.equal(favorites.status, 200, `${await favorites.clone().text()}\n${server.log()}`);
+  const { metas } = await favorites.json() as { metas: Array<{ id: string; name: string; poster?: string }> };
+  assert.equal(metas.length, 1, JSON.stringify(metas));
+  assert.match(metas[0]!.id, /^soff:/);
+  assert.equal(metas[0]!.name, "Jak nás vidí svět");
+  assert.equal(metas.some((entry) => entry.id === "tt1"), false, "the request cookie's account does not replace the bearer");
+  assert.ok(metas[0]!.poster);
+  const poster = await fetch(metas[0]!.poster!);
+  assert.equal(poster.status, 200, `${await poster.clone().text()}\n${server.log()}`);
+  assert.equal(await poster.text(), "jak-poster");
+  assert.equal(JSON.stringify(metas).includes(second.id), false, "the profile id never reaches a TV catalogue");
 });
