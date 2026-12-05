@@ -32,6 +32,7 @@ import { subtitleSidecars } from "../library-sidecars.js";
 import { listedLocalCopyEvidence, sidecarLanguage } from "../local-copy-admission.js";
 import { requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
 import type { MediaServerSources } from "../media-server-sources.js";
+import { openRemoteContent } from "../media-server-reference.js";
 import type { MediaConnectionRecord, PublicRemoteItem, RemoteLibraryRecord, RemoteLibraryType } from "../media-server-types.js";
 import { ResourceError, safeSourceText, type MediaResources, type ResourceOwner } from "../media-resources.js";
 import type { MediaInfo } from "../probe.js";
@@ -39,7 +40,7 @@ import { ForbiddenError } from "../roles.js";
 import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHomeRowId, type HomeRowId } from "../home.js";
 import { homeCatalogExtras } from "../home-catalogs.js";
 import { uiText } from "../notifications/render.js";
-import { stremioLanguage, UI_LANGUAGES } from "../language.js";
+import { normalizeLanguage, stremioLanguage, UI_LANGUAGES } from "../language.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
 import { subtitleVtt } from "../subtitle-text.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
@@ -169,12 +170,28 @@ export interface AddonMediaServerTicket extends AddonTicketBase {
   opened?: { resourceId: string; playbackId: string };
 }
 
-export type AddonMediaTicket = AddonLocalTicket | AddonSubtitleTicket | AddonRemoteTicket | AddonMediaServerTicket;
+export interface AddonMediaServerSubtitleTicket extends AddonTicketBase {
+  kind: "media-server-subtitle";
+  sourceId: string;
+  libraryId: string;
+  stableKey?: string;
+  lookup?: MediaServerSourceLookup;
+  subtitleIndex: number;
+  language?: string;
+}
+
+export type AddonMediaTicket =
+  | AddonLocalTicket
+  | AddonSubtitleTicket
+  | AddonRemoteTicket
+  | AddonMediaServerTicket
+  | AddonMediaServerSubtitleTicket;
 type AddonTicketInput =
   | Omit<AddonLocalTicket, "issuedAt" | "expiresAt">
   | Omit<AddonSubtitleTicket, "issuedAt" | "expiresAt">
   | Omit<AddonRemoteTicket, "issuedAt" | "expiresAt">
-  | Omit<AddonMediaServerTicket, "issuedAt" | "expiresAt">;
+  | Omit<AddonMediaServerTicket, "issuedAt" | "expiresAt">
+  | Omit<AddonMediaServerSubtitleTicket, "issuedAt" | "expiresAt">;
 
 /** Opaque media URLs with a bounded in-memory lifetime. A repeated stream lookup reuses
  *  a fresh ticket for the same source, and one installation can only evict its own tickets. */
@@ -193,6 +210,9 @@ export class AddonMediaTickets {
 
   private fileKey(ticket: AddonTicketInput | AddonMediaTicket): string {
     if (ticket.kind === "subtitle") return `${ticket.owner.sid}\0subtitle:${ticket.libraryId}\0${ticket.key}`;
+    if (ticket.kind === "media-server-subtitle") {
+      return `${ticket.owner.sid}\0media-server-subtitle:${ticket.sourceId}\0${ticket.subtitleIndex}`;
+    }
     return ticket.kind === "local"
       ? `${ticket.owner.sid}\0${ticket.libraryId}\0${ticket.key}`
       : ticket.kind === "remote"
@@ -346,7 +366,7 @@ export class RemotePageCursors {
 }
 
 type TvMediaServerManager = Pick<MediaServerManager, "browseDirectory" | "itemDetail" | "itemEpisodes" | "readArtwork">;
-type TvMediaServerSources = Pick<MediaServerSources, "list" | "matched" | "assertCurrent">;
+type TvMediaServerSources = Pick<MediaServerSources, "list" | "matched" | "assertCurrent" | "readSubtitle">;
 
 export interface TvMediaServerDeps {
   manager: TvMediaServerManager;
@@ -2464,6 +2484,36 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const text = mediaServerSourceText(entry, currentInstall);
       const url = `${base}/tv-addon/media/${issued.id}`;
       const safeText = (value: string) => safeSourceText(value, { url, behaviorHints: { filename: text.filename } }) ?? "";
+      const subtitles = [];
+      try {
+        const sealedSource = deps.mediaResources.get(entry.stream.sourceId, owner.sid, "source").stream;
+        for (const subtitle of sealedSource.subtitles ?? []) {
+          if (subtitles.length >= TV_SUBTITLE_LIMIT) break;
+          const subtitleIndex = openRemoteContent(subtitle.url)?.subtitleIndex;
+          if (typeof subtitleIndex !== "number") continue;
+          const language = normalizeLanguage(subtitle.lang);
+          const issuedSubtitle = tickets.issue({
+            kind: "media-server-subtitle",
+            owner,
+            sourceId: entry.stream.sourceId,
+            libraryId: entry.libraryId,
+            stableKey: entry.stream.stableKey,
+            lookup: entry.lookup,
+            subtitleIndex,
+            language,
+            scope: type,
+          }, handedOut);
+          if (!issuedSubtitle) continue;
+          handedOut.add(issuedSubtitle.id);
+          subtitles.push({
+            id: issuedSubtitle.id,
+            url: `${base}/tv-addon/subtitle/${issuedSubtitle.id}.vtt`,
+            lang: stremioLanguage(language) ?? uiText("player.subtitles", deps.languageOf(install.id)),
+          });
+        }
+      } catch {
+        // A source no longer in the registry has no subtitle links to offer.
+      }
       listed.push({
         name: safeText(text.name),
         title: safeText(text.title),
@@ -2480,6 +2530,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           videoSize: entry.stream.behaviorHints.videoSize,
           notWebReady: true,
         },
+        ...(subtitles.length ? { subtitles } : {}),
       });
     }
     const currentProviders = new Map(store.addons().map((addon) => [addon.key, addon]));
@@ -2507,7 +2558,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   }));
 
   const relistedSource = async (
-    ticket: AddonMediaServerTicket,
+    ticket: Pick<AddonMediaServerTicket, "owner" | "libraryId" | "stableKey" | "lookup">,
     user: UserRecord,
     owner: ResourceOwner,
     snapshot: RemoteAccessSnapshot,
@@ -2680,7 +2731,51 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (!file.endsWith(".vtt")) return notFound(res);
     const ticketId = file.slice(0, -4);
     const ticket = tickets.get(ticketId);
-    if (!ticket || ticket.kind !== "subtitle") return notFound(res);
+    if (!ticket || (ticket.kind !== "subtitle" && ticket.kind !== "media-server-subtitle")) return notFound(res);
+
+    if (ticket.kind === "media-server-subtitle") {
+      if (!mediaServerTv) return notFound(res);
+      if (!lookups.allow(ticket.owner.sid)) {
+        res.setHeader("retry-after", String(Math.ceil(ADDON_LOOKUP_WINDOW_MS / 1000)));
+        return res.status(429).end();
+      }
+      const user = eligibleInstallationAccount(deps, ticket.owner);
+      const snapshot = user ? remoteAccessSnapshot(deps, user, ticket.libraryId) : undefined;
+      if (!user || !snapshot) return notFound(res);
+      const owner: ResourceOwner = {
+        userId: user.id,
+        sid: ticket.owner.sid,
+        expiresAt: Math.min(ticket.expiresAt, ticket.owner.expiresAt),
+      };
+      let source: StreamItem | undefined;
+      try {
+        source = deps.mediaResources.get(ticket.sourceId, ticket.owner.sid, "source").stream;
+      } catch {
+        source = await relistedSource(ticket, user, owner, snapshot).catch(() => undefined);
+      }
+      if (!source) return notFound(res);
+      const subtitle = source.subtitles?.find((entry) =>
+        openRemoteContent(entry.url)?.subtitleIndex === ticket.subtitleIndex);
+      if (!subtitle) return notFound(res);
+      const disconnect = new AbortController();
+      res.once("close", () => disconnect.abort());
+      let asset: { bytes: Uint8Array; contentType: string };
+      try {
+        asset = await mediaServerTv.sources.readSubtitle({ url: subtitle.url }, owner, disconnect.signal);
+      } catch {
+        return notFound(res);
+      }
+      const current = remoteAccessCurrent(deps, snapshot);
+      const eligible = eligibleInstallationAccount(deps, ticket.owner);
+      if (!current || current.id !== user.id || !eligible || eligible.id !== user.id || tickets.get(ticketId) !== ticket) {
+        return notFound(res);
+      }
+      const text = subtitleVtt(asset.bytes, ticket.language);
+      res.setHeader("content-type", "text/vtt; charset=utf-8");
+      res.setHeader("x-content-type-options", "nosniff");
+      res.send(text);
+      return;
+    }
 
     const before = installationAccount(deps, ticket.owner, ticket.libraryId);
     if (!before) return notFound(res);

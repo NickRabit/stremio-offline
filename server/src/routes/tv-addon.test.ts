@@ -13,6 +13,7 @@ import { messageKeyOf } from "../errors.js";
 import { homeCatalogRowId, homeListRowId, type HomeCard, type HomeRow, type HomeRowId } from "../home.js";
 import { libraryPath, libraryVisible, parseLibraryPath, type LibraryRecord } from "../libraries.js";
 import { ResourceError, type ResourceOwner } from "../media-resources.js";
+import { openRemoteContent, remoteSecretStamp, sealRemoteContent } from "../media-server-reference.js";
 import type { MediaServerAuthority, MediaServerDetail } from "../media-server-manager.js";
 import { READ_ONLY_MEDIA_CAPABILITIES, type MediaConnectionRecord, type PublicRemoteItem, type RemoteLibraryRecord } from "../media-server-types.js";
 import { uiText } from "../notifications/render.js";
@@ -92,6 +93,7 @@ interface MediaServerCalls {
   matched: Array<{ libraryId: string; type: string; id: string; name?: string }>;
   list: Array<{ libraryId: string; itemId: string }>;
   assertCurrent: number;
+  readSubtitle: Array<{ stream: StreamItem; owner: ResourceOwner; subtitleIndex?: number; signal?: AbortSignal }>;
 }
 
 interface TitleMetaCall {
@@ -228,6 +230,45 @@ const publicRemoteStream = (libraryId: string, itemId: string, over: Partial<Pub
   ...over,
 });
 
+const remoteSourceWithSubtitles = (
+  harness: Harness,
+  account: UserRecord,
+  owner: ResourceOwner,
+  libraryId: string,
+  itemId: string,
+  subtitles: Array<{ index: number; lang?: string; title?: string }>,
+  over: Partial<PublicStream> = {},
+): PublicStream => {
+  const source = publicRemoteStream(libraryId, itemId, over);
+  const connection = mediaConnection(CONNECTION);
+  harness.validResources.add(source.sourceId);
+  harness.resourceStreams.set(source.sourceId, {
+    url: `media-server:${source.sourceId}`,
+    subtitles: subtitles.map((subtitle) => ({
+      url: sealRemoteContent({
+        provider: connection.provider,
+        serverId: connection.serverId,
+        accountId: connection.accountId,
+        itemId,
+        connectionId: connection.id,
+        libraryId,
+        generation: connection.generation,
+        mediaSourceId: source.stableKey,
+        subtitleIndex: subtitle.index,
+        owner: {
+          userId: owner.userId,
+          sid: owner.sid,
+          expiresAt: owner.expiresAt,
+          secretStamp: remoteSecretStamp(account.secret),
+        },
+      }),
+      ...(subtitle.lang === undefined ? {} : { lang: subtitle.lang }),
+      ...(subtitle.title === undefined ? {} : { title: subtitle.title }),
+    })),
+  });
+  return source;
+};
+
 const addon = (key: string, name: string, allowedUsers: string[], manifestUrl = `https://${key}.example/manifest.json`): AddonRecord => ({
   key,
   manifestUrl,
@@ -309,6 +350,7 @@ const mount = async (options: {
   mediaServerMatched?: TvMediaServerDeps["sources"]["matched"];
   mediaServerList?: TvMediaServerDeps["sources"]["list"];
   mediaServerAssertCurrent?: TvMediaServerDeps["sources"]["assertCurrent"];
+  mediaServerReadSubtitle?: TvMediaServerDeps["sources"]["readSubtitle"];
   remoteLookupTimeoutMs?: number;
   titlesGate?: () => Promise<void>;
   filesGate?: () => Promise<void>;
@@ -456,6 +498,7 @@ const mount = async (options: {
     matched: [],
     list: [],
     assertCurrent: 0,
+    readSubtitle: [],
   };
   const mediaServerArtwork = new Map<string, { type: string; bytes: Buffer }>();
   const playbackCounts: Array<{ id: string; userId: string }> = [];
@@ -641,6 +684,12 @@ const mount = async (options: {
           throw new Error("owner outlives the sealed source");
         }
         options.mediaServerAssertCurrent?.(stream, owner);
+      },
+      readSubtitle: async (stream, owner, signal) => {
+        const subtitleIndex = openRemoteContent(stream.url)?.subtitleIndex;
+        mediaServerCalls.readSubtitle.push({ stream, owner, subtitleIndex, signal });
+        if (options.mediaServerReadSubtitle) return options.mediaServerReadSubtitle(stream, owner, signal);
+        return { bytes: new Uint8Array(), contentType: "text/plain" };
       },
     },
   };
@@ -1181,7 +1230,7 @@ test("remote manifest rows use only live grants, connections and library types",
     { name: "skip" },
   ]);
   assert.deepEqual(harness.mediaServerCalls, {
-    browse: [], detail: [], episodes: [], artwork: [], matched: [], list: [], assertCurrent: 0,
+    browse: [], detail: [], episodes: [], artwork: [], matched: [], list: [], assertCurrent: 0, readSubtitle: [],
   });
 });
 
@@ -1676,6 +1725,182 @@ test("a media-server ticket reuses one proxied resource and stops when its libra
   remote.enabled = false;
   assert.equal(harness.grants.at(-1)?.live?.(), false);
   assert.equal((await fetch(source.streams[0]!.url, { redirect: "manual" })).status, 404);
+});
+
+test("a Jellyfin source lists and serves its external subtitles through the TV addon", async (t) => {
+  const czechText = Buffer.from([
+    0x50, 0xf8, 0xed, 0x6c, 0x69, 0x9a, 0x20, 0x9e, 0x6c, 0x75,
+    0x9d, 0x6f, 0x75, 0xe8, 0x6b, 0xfd, 0x20, 0x6b, 0xf9, 0xf2,
+  ]);
+  let harness!: Harness;
+  harness = await mount({
+    mediaServerList: async (_authority, owner, libraryId, itemId) => {
+      const account = harness.users.find((entry) => entry.id === owner.userId)!;
+      return [remoteSourceWithSubtitles(harness, account, owner, libraryId, itemId, [
+        { index: 0, lang: "cze", title: "Provider Czech" },
+        { index: 1, lang: "eng", title: "Provider English" },
+      ], { sourceId: "source-subtitles", stableKey: "stable-subtitles" })];
+    },
+    mediaServerReadSubtitle: async () => ({
+      bytes: Buffer.concat([
+        Buffer.from("1\n00:00:01,000 --> 00:00:02,000\n"),
+        czechText,
+        Buffer.from("\n"),
+      ]),
+      contentType: "application/x-subrip",
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const listed = await streamsOf(harness, await issue(harness, ADULT), "movie", remoteItemIdFor(REMOTE, "movie.1"));
+  const stream = listed.streams[0]!;
+  assert.deepEqual(stream.subtitles?.map((subtitle) => subtitle.lang).sort(), ["cze", "eng"]);
+  assert.equal(JSON.stringify(stream.subtitles).includes("media.example"), false);
+  assert.equal(JSON.stringify(stream.subtitles).includes("Provider"), false);
+
+  const response = await fetch(stream.subtitles!.find((subtitle) => subtitle.lang === "cze")!.url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/vtt; charset=utf-8");
+  const body = await response.text();
+  assert.ok(body.startsWith("WEBVTT"));
+  assert.ok(body.includes("Příliš žluťoučký kůň"));
+  assert.equal(body.includes("media.example"), false);
+  assert.equal(harness.mediaServerCalls.readSubtitle.length, 1);
+  assert.equal(harness.mediaServerCalls.readSubtitle[0]!.subtitleIndex, 0);
+});
+
+test("a media-server subtitle stops working when its remote library is withdrawn after listing", async (t) => {
+  let harness!: Harness;
+  harness = await mount({
+    mediaServerList: async (_authority, owner, libraryId, itemId) => {
+      const account = harness.users.find((entry) => entry.id === owner.userId)!;
+      return [remoteSourceWithSubtitles(harness, account, owner, libraryId, itemId, [{ index: 0, lang: "eng" }], {
+        sourceId: "source-withdrawn",
+        stableKey: "stable-withdrawn",
+      })];
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  const remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  const listed = await streamsOf(harness, await issue(harness, ADULT), "movie", remoteItemIdFor(REMOTE, "movie.1"));
+  const subtitleUrl = listed.streams[0]!.subtitles![0]!.url;
+
+  remote.enabled = false;
+  assert.equal((await fetch(subtitleUrl)).status, 404);
+  assert.equal(harness.mediaServerCalls.readSubtitle.length, 0);
+});
+
+test("a remote library withdrawn while a media-server subtitle is read refuses the bytes", async (t) => {
+  let harness!: Harness;
+  harness = await mount({
+    mediaServerList: async (_authority, owner, libraryId, itemId) => {
+      const account = harness.users.find((entry) => entry.id === owner.userId)!;
+      return [remoteSourceWithSubtitles(harness, account, owner, libraryId, itemId, [{ index: 0, lang: "eng" }], {
+        sourceId: "source-in-flight",
+        stableKey: "stable-in-flight",
+      })];
+    },
+    mediaServerReadSubtitle: async () => {
+      harness.remoteLibraries[0]!.enabled = false;
+      return { bytes: Buffer.from("WEBVTT\n\nEnglish\n"), contentType: "text/vtt" };
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const listed = await streamsOf(harness, await issue(harness, ADULT), "movie", remoteItemIdFor(REMOTE, "movie.1"));
+
+  assert.equal((await fetch(listed.streams[0]!.subtitles![0]!.url)).status, 404);
+  assert.equal(harness.mediaServerCalls.readSubtitle.length, 1);
+});
+
+test("a media-server subtitle finds its version again after the listed source expires", async (t) => {
+  let listing = 0;
+  let harness!: Harness;
+  harness = await mount({
+    mediaServerList: async (_authority, owner, libraryId, itemId) => {
+      listing += 1;
+      const account = harness.users.find((entry) => entry.id === owner.userId)!;
+      return [remoteSourceWithSubtitles(harness, account, owner, libraryId, itemId, [{ index: 0, lang: "eng" }], {
+        sourceId: `source-${listing}`,
+        stableKey: "stable-relisted",
+      })];
+    },
+    mediaServerReadSubtitle: async () => ({
+      bytes: Buffer.from("1\n00:00:01,000 --> 00:00:02,000\nRelisted\n"),
+      contentType: "application/x-subrip",
+    }),
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const listed = await streamsOf(harness, await issue(harness, ADULT), "movie", remoteItemIdFor(REMOTE, "movie.1"));
+  const subtitleUrl = listed.streams[0]!.subtitles![0]!.url;
+  harness.validResources.delete("source-1");
+
+  const response = await fetch(subtitleUrl);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Relisted/);
+  assert.equal(listing, 2);
+  assert.equal(harness.mediaServerCalls.readSubtitle.length, 1);
+  assert.equal(harness.mediaServerCalls.readSubtitle[0]!.subtitleIndex, 0);
+});
+
+test("a media-server subtitle ticket cannot play through the TV media route", async (t) => {
+  let harness!: Harness;
+  harness = await mount({
+    mediaServerList: async (_authority, owner, libraryId, itemId) => {
+      const account = harness.users.find((entry) => entry.id === owner.userId)!;
+      return [remoteSourceWithSubtitles(harness, account, owner, libraryId, itemId, [{ index: 0, lang: "eng" }], {
+        sourceId: "source-wrong-route",
+        stableKey: "stable-wrong-route",
+      })];
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  const listed = await streamsOf(harness, await issue(harness, ADULT), "movie", remoteItemIdFor(REMOTE, "movie.1"));
+  const file = new URL(listed.streams[0]!.subtitles![0]!.url).pathname.split("/").at(-1)!;
+  const subtitleId = file.slice(0, -4);
+  assert.equal((await fetch(`${harness.base}/tv-addon/media/${subtitleId}`)).status, 404);
+});
+
+test("media-server subtitle requests are limited per installation", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  await issue(harness, ADULT);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  const sid = addonInstallationSid(account)!;
+  const owner = { userId: ADULT, sid, expiresAt: Date.now() + 12 * 60 * 60_000 };
+  const source = remoteSourceWithSubtitles(harness, account, owner, REMOTE, "movie.1", [{ index: 0, lang: "eng" }], {
+    sourceId: "source-limited",
+    stableKey: "stable-limited",
+  });
+  const ticket = harness.tickets.issue({
+    kind: "media-server-subtitle",
+    owner,
+    sourceId: source.sourceId,
+    libraryId: REMOTE,
+    stableKey: source.stableKey,
+    lookup: { item: "movie.1" },
+    subtitleIndex: 0,
+    language: "en",
+    scope: "movie",
+  })!;
+  const url = `${harness.base}/tv-addon/subtitle/${ticket.id}.vtt`;
+  for (let request = 1; request <= 120; request += 1) {
+    assert.equal((await fetch(url)).status, 200, `request ${request}`);
+  }
+  const limited = await fetch(url);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "60");
+  assert.equal(harness.mediaServerCalls.readSubtitle.length, 120);
 });
 
 test("the TV manifest mirrors every granted catalogue addon as its own row", async (t) => {
