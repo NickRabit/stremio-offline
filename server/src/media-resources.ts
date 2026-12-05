@@ -356,7 +356,12 @@ export class MediaResources {
     if (existing) {
       // Listing the same row again is the viewer still wanting it, so it lives as long as a new one.
       const record = this.entries.get(existing);
-      if (record && record.scope !== "media" && !record.parent) record.expiresAt = this.expiryOf(owner, scope, parent, stream);
+      if (record && record.scope !== "media" && !record.parent) {
+        // A renewed sign-in lists the row under the same id; the record follows the renewed owner,
+        // or the next keep would pull it back to the old deadline.
+        record.owner = { ...owner };
+        record.expiresAt = this.expiryOf(owner, scope, parent, stream);
+      }
       return existing;
     }
     if (scope === "source" && bill) this.charge(owner.sid);
@@ -394,7 +399,7 @@ export class MediaResources {
     const now = this.now();
     for (const record of this.entries.values()) {
       if (record.owner.sid !== sid || record.parent || record.scope === "media" || record.expiresAt <= now) continue;
-      record.expiresAt = this.expiryOf(record.owner, record.scope, record.parent);
+      record.expiresAt = this.expiryOf(record.owner, record.scope, record.parent, record.stream);
     }
   }
 

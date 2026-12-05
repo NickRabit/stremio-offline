@@ -416,6 +416,20 @@ test("a listing hands out the stable handle of every source, the same one in eve
   assert.equal(byId!.stableKey, stableSourceKey({ url: "file://Films/Heat/Heat.mkv" }, "library"));
 });
 
+test("a ping keeps a row relisted after a renewed sign-in past the old deadline", () => {
+  let now = 0;
+  const registry = new MediaResources(() => now);
+  const short = { userId: owner.userId, sid: owner.sid, expiresAt: 50 * 60_000 };
+  const renewed = { ...short, expiresAt: 200 * 60_000 };
+  const addon = { url: "https://provider.test/other.mkv" };
+  const [row] = registry.listing([addon], short);
+  now = 10 * 60_000;
+  // The sign-in was renewed and the panel listed the title again: the id stays the same.
+  assert.equal(registry.listing([addon], renewed)[0]!.sourceId, row!.sourceId);
+  for (now = 30 * 60_000; now <= 55 * 60_000; now += 30_000) registry.keepListed(owner.sid);
+  assert.equal(registry.get(row!.sourceId, owner.sid, "source").stream.url, addon.url);
+});
+
 test("a session that is playing keeps every source and subtitle it listed, so a late switch finds them", () => {
   let now = 0;
   const registry = new MediaResources(() => now);
