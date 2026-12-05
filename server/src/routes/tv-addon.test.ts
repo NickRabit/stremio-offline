@@ -1051,7 +1051,8 @@ test("a discover-only addon catalogue that requires genre keeps its extras uncha
     { name: "search" },
   ]);
   assert.equal(JSON.stringify(row).includes("All"), false);
-  assert.ok(manifest.catalogs.some((entry) => entry.id === `find.${catalogId}`));
+  // A search request carries no genre, so a catalogue requiring one gets no search twin.
+  assert.equal(manifest.catalogs.some((entry) => entry.id === `find.${catalogId}`), false);
 });
 
 test("a Home catalogue maps cards to safe metas and applies library ancestry", async (t) => {
@@ -1130,6 +1131,33 @@ test("a Home row rechecks the installation after the builder returns", async (t)
   release.resolve();
   const response = await pending;
   assert.equal(response.status, 404);
+});
+
+test("a Home row built before an addon grant or the account's rights moved answers nothing", async (t) => {
+  for (const change of ["grant", "rights"] as const) {
+    const release = deferred();
+    const harness = await mount({
+      homeRow: async () => {
+        await release.promise;
+        return { status: "ok", hasMore: false, items: [
+          { kind: "discovery", key: "movie:sosac:1", type: "movie", id: "sosac:1", name: "Sosáč", title: "Sosáč" },
+          { kind: "discovery", key: "movie:tt1", type: "movie", id: "tt1", name: "Heat", title: "Heat" },
+        ] as HomeCard[] };
+      },
+    });
+    t.after(harness.close);
+    harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+    const manifestUrl = await issue(harness, ADULT);
+    const pending = catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (change === "grant") harness.addons.find((entry) => entry.key === "sosac")!.allowedUsers = [];
+    else {
+      const adult = harness.users.find((entry) => entry.id === ADULT)!;
+      adult.permissionsVersion += 1;
+    }
+    release.resolve();
+    assert.deepEqual((await pending).metas, [], change);
+  }
 });
 
 test("a library genre of all is unfiltered while any other genre is empty", async (t) => {

@@ -619,6 +619,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   };
 
   const metaPrefixes = (install: UserRecord) => metaPrefixesOf(mirroredAddons(install));
+  /** What a Home row was built with: the account's rights (role and child flags move
+   *  `permissionsVersion`), the addons it may use and the libraries it may see. A row built
+   *  under one and answered under another is dropped, whichever grant moved. */
+  const accessPrint = (user: UserRecord) => JSON.stringify([
+    user.role,
+    user.permissionsVersion,
+    mirroredAddons(user).map((addon) => providerPrint(addon)),
+    catalogLibraries({ id: user.id, role: user.role }).map((library) => library.id),
+  ]);
 
   // Matched the way the rest of the server matches an addon's ids: by `startsWith`, so a
   // prefix `abc` covers `abc123` and `abc:123` alike.
@@ -768,6 +777,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   /** What a catalogue page sorts and searches by, worked out once per cached listing. */
   interface PreparedTitle { title: AddonLibraryTitle; id: string; name: string; label: string }
   const preparedIndex = new WeakMap<AddonLibraryTitle[], PreparedTitle[]>();
+  /** The same listing keyed by title unit, built once per listing and shared by every Home row. */
+  const keyedIndex = new WeakMap<AddonLibraryTitle[], Map<string, PreparedTitle>>();
+  const titlesByKey = (titles: AddonLibraryTitle[]): Map<string, PreparedTitle> => {
+    let index = keyedIndex.get(titles);
+    if (!index) {
+      index = new Map(prepared(titles).map((row) => [row.title.key, row]));
+      keyedIndex.set(titles, index);
+    }
+    return index;
+  };
   const prepared = (titles: AddonLibraryTitle[]): PreparedTitle[] => {
     let rows = preparedIndex.get(titles);
     if (!rows) {
@@ -841,7 +860,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         if (published.has(catalog.id)) return [];
         return [{
           catalog: { ...catalog, extra: discoverExtras(definition, catalog.extra, allGenres) },
-          searchable: catalogueExtras(definition)?.some((extra) => extra.name === "search") === true,
+          // A search request carries nothing else, so a catalogue that requires more is not searchable.
+          searchable: catalogueExtras(definition)?.some((extra) => extra.name === "search") === true
+            && requiredExtras(definition).every((name) => name === "search"),
         }];
       }),
     ];
@@ -866,8 +887,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     // Only a row with library cards needs the listing.
     const needsTitles = cards.some((card) => card.kind === "favorite" || card.kind === "tonight"
       || card.kind === "recent" || card.kind === "completed" || card.kind === "resume-file");
-    const titles = needsTitles ? prepared(await titlesFor(viewer).catch((): AddonLibraryTitle[] => [])) : [];
-    const titleByKey = new Map(titles.map((title) => [title.title.key, title]));
+    const titleByKey = needsTitles
+      ? titlesByKey(await titlesFor(viewer).catch((): AddonLibraryTitle[] => []))
+      : new Map<string, PreparedTitle>();
     const visible = visibility(viewer);
     const prefixes = metaPrefixes(install);
     const idAllowed = (id: string): boolean =>
@@ -1080,6 +1102,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       const account = deps.actAsInstallation(req, bearer);
       if (!account) return notFound(res);
+      const builtWith = accessPrint(account);
       const row = await deps.home.row(req, res, rowId as HomeRowId, { remote: false }).catch(() => undefined);
       if (!row) return res.json({ metas: [] });
       const currentInstall = readAddonInstallation(store, bearer);
@@ -1091,6 +1114,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       if (!finalInstall || finalInstall.id !== install.id || addonInstallationSid(finalInstall) !== installationSid) {
         return notFound(res);
       }
+      // Rights, addon grants or library grants that moved while the row was built: the row is
+      // stale as a whole, and the next request builds it again under the new ones.
+      if (accessPrint(finalInstall) !== builtWith) return res.json({ metas: [] });
       return res.json({ metas });
     }
 
