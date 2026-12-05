@@ -331,6 +331,7 @@ const deferred = () => {
 
 const mount = async (options: {
   onResolveFile?: (key: string) => void;
+  onImageFetch?: (id: string, signal?: AbortSignal) => Promise<void>;
   stallMedia?: boolean;
   requireAccess?: (req: express.Request) => void;
   onDestroyed?: (sid: string) => void;
@@ -340,6 +341,7 @@ const mount = async (options: {
   remoteEpisodesDeadlineMs?: number;
   remoteStreams?: TvAddonDeps["remoteStreams"];
   localCopyFacts?: TvAddonDeps["localCopyFacts"];
+  titleArtwork?: TvAddonDeps["titleArtwork"];
   addonCatalog?: TvAddonDeps["addonCatalog"];
   titleMeta?: TvAddonDeps["titleMeta"];
   tickets?: (now: () => number) => AddonMediaTickets;
@@ -736,7 +738,9 @@ const mount = async (options: {
       await options.filesGate?.();
       return titleFiles.get(key) ?? [];
     },
-    titleArtwork: async (key, role) => artwork.get(`${key}\0${role}`),
+    titleArtwork: async (key, role) => options.titleArtwork
+      ? options.titleArtwork(key, role)
+      : artwork.get(`${key}\0${role}`),
     libraryKey: (value) => {
       const parsed = parseLibraryPath(value);
       if (parsed) return libraryPath(parsed.libraryId, parsed.relative);
@@ -799,6 +803,7 @@ const mount = async (options: {
       },
       fetch: async (id, signal) => {
         imageFetches.push(id);
+        await options.onImageFetch?.(id, signal);
         if (signal?.aborted) return undefined;
         const source = imageSources.get(id);
         return source ? { file: source.url, type: source.type, etag: `"${id}"` } : undefined;
@@ -3284,9 +3289,12 @@ test("a subtitle URL stops working when its library is withdrawn after listing",
 test("only subtitle tickets with a .vtt suffix can be served as subtitles", async (t) => {
   const harness = await mount();
   t.after(harness.close);
-  await clearCompetingHeatVideos(harness);
+  await Promise.all([
+    rm(path.join(harness.root, "Heat.mkv")),
+    rm(path.join(harness.root, "Heat.1080p.mkv")),
+  ]);
   await writeHeatSidecar(harness, "Heat.en.vtt", "WEBVTT\n\nEnglish\n");
-  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt5")).streams[0]!;
   const subtitle = stream.subtitles![0]!;
   const subtitleId = subtitle.url.slice(subtitle.url.lastIndexOf("/") + 1, -4);
   const videoId = stream.url.slice(stream.url.lastIndexOf("/") + 1);
@@ -3775,4 +3783,306 @@ test("a listing with one shared slot left offers one working link instead of thr
   }
   assert.equal(handedOut.size, 1);
   for (const id of handedOut) assert.ok(tickets.get(id));
+});
+
+test("local media rechecks access after resolving the file", async (t) => {
+  let duringPlayback = false;
+  let harness!: Harness;
+  harness = await mount({
+    onResolveFile: (key) => {
+      if (duringPlayback && key === `${LIBRARY}/Heat.mkv`) harness.settings.requireAdminTwoFactor = true;
+    },
+  });
+  t.after(harness.close);
+  const stream = (await streamsOf(harness, await issue(harness, ADMIN), "movie", "tt1")).streams[0]!;
+
+  duringPlayback = true;
+  const response = await fetch(stream.url);
+  assert.equal(response.status, 404);
+  assert.equal((await response.text()).includes("0123456789abcdef"), false);
+});
+
+test("local subtitle rechecks access after reading the file", async (t) => {
+  let duringPlayback = false;
+  let harness!: Harness;
+  harness = await mount({
+    onResolveFile: (key) => {
+      if (duringPlayback && key === `${LIBRARY}/Heat.en.vtt`) harness.settings.requireAdminTwoFactor = true;
+    },
+  });
+  t.after(harness.close);
+  await clearCompetingHeatVideos(harness);
+  await writeHeatSidecar(harness, "Heat.en.vtt", "WEBVTT\n\nEnglish\n");
+  const stream = (await streamsOf(harness, await issue(harness, ADMIN), "movie", "tt1")).streams[0]!;
+
+  duringPlayback = true;
+  const response = await fetch(stream.subtitles![0]!.url);
+  assert.equal(response.status, 404);
+  assert.equal((await response.text()).includes("English"), false);
+});
+
+test("media-server entries are rechecked after addon streams return", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    remoteStreams: async () => {
+      started.resolve();
+      await release.promise;
+      return [];
+    },
+    mediaServerMatched: async (_authority, _owner, libraryId) => [
+      publicRemoteStream(libraryId, "movie.1", { sourceId: "source-withdrawn" }),
+    ],
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  const remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  harness.addons.push(addon("debrid", "Debrid", [ADULT]));
+  const manifestUrl = await issue(harness, ADULT);
+
+  const pending = streamsOf(harness, manifestUrl, "movie", "tt1");
+  await started.promise;
+  remote.enabled = false;
+  release.resolve();
+  const listing = await pending;
+  assert.deepEqual(listing.streams.map((stream) => stream.behaviorHints?.filename), ["Heat.mkv"]);
+});
+
+test("addon playback grants stop when the addon is withdrawn from the account", async (t) => {
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://debrid.example/video.mp4",
+      addonKey: "debrid",
+      addonName: "Debrid",
+      behaviorHints: { filename: "Film.mp4" },
+    }],
+  });
+  t.after(harness.close);
+  const granted = addon("debrid", "Debrid", [ADULT]);
+  harness.addons.push(granted);
+  const remote = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[1]!;
+
+  assert.equal((await fetch(remote.url, { redirect: "manual" })).status, 302);
+  assert.equal(harness.grants.at(-1)?.live?.(), true);
+  granted.allowedUsers = [];
+  assert.equal(harness.grants.at(-1)?.live?.(), false);
+});
+
+test("a child's addon playback grant stops when catalogue browsing is withdrawn", async (t) => {
+  const harness = await mount({
+    remoteStreams: async () => [{
+      url: "https://debrid.example/video.mp4",
+      addonKey: "debrid",
+      addonName: "Debrid",
+      behaviorHints: { filename: "Film.mp4" },
+    }],
+  });
+  t.after(harness.close);
+  harness.addons.push(addon("debrid", "Debrid", [CHILD]));
+  const child = harness.users.find((entry) => entry.id === CHILD)!;
+  const remote = (await streamsOf(harness, await issue(harness, ADMIN, CHILD), "movie", "tt1")).streams[1]!;
+
+  assert.equal((await fetch(remote.url, { redirect: "manual" })).status, 302);
+  assert.equal(harness.grants.at(-1)?.live?.(), true);
+  child.catalogue = false;
+  assert.equal(harness.grants.at(-1)?.live?.(), false);
+});
+
+test("deleting the installation revokes tickets and stops stalled playback", async (t) => {
+  const harness = await mount({ stallMedia: true, transferCheckMs: 60_000 });
+  t.after(harness.close);
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  const response = await fetch(stream.url);
+  assert.equal(response.status, 200);
+  assert.equal(harness.active.size, 1);
+  const oldSid = addonInstallationSid(harness.users.find((entry) => entry.id === ADULT)!)!;
+
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", body: {} })).status, 200);
+  const ended = await Promise.race([
+    cutOff(response),
+    new Promise<false>((resolve) => setTimeout(() => resolve(false), 200)),
+  ]);
+  if (!ended) await response.body?.cancel().catch(() => undefined);
+  assert.deepEqual(
+    { stopped: harness.stoppedSessions.includes(oldSid), ended },
+    { stopped: true, ended: true },
+    "deleting the installation stops its session and destroys an open transfer",
+  );
+});
+
+test("a stream from an addon whose provider changed while pending is dropped", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    remoteStreams: async () => {
+      started.resolve();
+      await release.promise;
+      return [{ url: "https://debrid.example/video.mp4", addonKey: "debrid", addonName: "Debrid" }];
+    },
+  });
+  t.after(harness.close);
+  const provider = addon("debrid", "Debrid", [ADULT]);
+  harness.addons.push(provider);
+  const manifestUrl = await issue(harness, ADULT);
+
+  const pending = streamsOf(harness, manifestUrl, "movie", "tt1");
+  await started.promise;
+  provider.manifest = { ...provider.manifest, version: "2.0.0" };
+  release.resolve();
+  assert.deepEqual((await pending).streams.map((stream) => stream.name), ["Stremio Offline"]);
+});
+
+test("remote posters use their own default lookup budget", async (t) => {
+  const harness = await mount({ lookups: new AddonLookupLimiter(Date.now, 2) });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  harness.remoteLibraries.push(remoteLibrary(REMOTE, CONNECTION, { type: "movie" }));
+  harness.mediaServerArtwork.set(`${REMOTE}\0item.1\0Primary`, { type: "image/jpeg", bytes: Buffer.from("poster") });
+  const manifestUrl = await issue(harness, ADULT);
+  const adult = harness.users.find((entry) => entry.id === ADULT)!;
+  const poster = remoteArtUrlFor(harness, adult, REMOTE, "item.1", "poster");
+
+  for (let request = 0; request < 3; request += 1) {
+    assert.equal((await fetch(poster)).status, 200);
+  }
+  assert.equal((await streamsOf(harness, manifestUrl, "movie", "tt1")).streams.length, 1);
+});
+
+test("a playing transfer stops when its ticket expires", async (t) => {
+  let now = Date.now();
+  const harness = await mount({
+    stallMedia: true,
+    transferCheckMs: 10,
+    tickets: () => new AddonMediaTickets(() => now),
+  });
+  t.after(harness.close);
+  const stream = (await streamsOf(harness, await issue(harness, ADULT), "movie", "tt1")).streams[0]!;
+  const response = await fetch(stream.url);
+  assert.equal(response.status, 200);
+
+  now += 13 * 60 * 60_000;
+  const ended = await Promise.race([
+    cutOff(response),
+    new Promise<false>((resolve) => setTimeout(() => resolve(false), 200)),
+  ]);
+  if (!ended) await response.body?.cancel().catch(() => undefined);
+  assert.equal(ended, true);
+});
+
+test("local title artwork is rechecked after the artwork read", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  let harness!: Harness;
+  harness = await mount({
+    titleArtwork: async (key, role) => {
+      started.resolve();
+      await release.promise;
+      return harness.artwork.get(`${key}\0${role}`);
+    },
+  });
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const heat = (await catalogOf(harness, manifestUrl, "movie", `lib.${LIBRARY}.movie`))
+    .metas.find((meta) => meta.name === "Heat")!;
+
+  const pending = fetch(heat.poster);
+  await started.promise;
+  harness.hidden.add(`${LIBRARY}/Heat`);
+  release.resolve();
+  assert.equal((await pending).status, 404);
+});
+
+test("remote artwork is rechecked after the provider read", async (t) => {
+  let remote!: RemoteLibraryRecord;
+  const harness = await mount({
+    mediaServerArtwork: async () => {
+      remote.enabled = false;
+      return new Response(Buffer.from("remote-poster"), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  await issue(harness, ADULT);
+  const adult = harness.users.find((entry) => entry.id === ADULT)!;
+
+  assert.equal((await fetch(remoteArtUrlFor(harness, adult, REMOTE, "item.1", "poster"))).status, 404);
+});
+
+test("addon artwork is rechecked after the image read", async (t) => {
+  const started = deferred();
+  const release = deferred();
+  const harness = await mount({
+    addonCatalog: async () => [{
+      id: "sosac:1",
+      type: "movie",
+      name: "Film",
+      poster: "https://art.example/poster.jpg",
+    }],
+    onImageFetch: async () => {
+      started.resolve();
+      await release.promise;
+    },
+  });
+  t.after(harness.close);
+  const granted = catalogueAddon("sosac", "Sosáč", [ADULT]);
+  harness.addons.push(granted);
+  const manifestUrl = await issue(harness, ADULT);
+  const art = (await catalogOf(harness, manifestUrl, "movie", addonCatalogueId("sosac", "popular"))).metas[0]!.poster;
+
+  const pending = fetch(art);
+  await started.promise;
+  granted.allowedUsers = [];
+  release.resolve();
+  assert.equal((await pending).status, 404);
+});
+
+test("a subtitle sidecar hidden from the account is not listed", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const target = path.join(harness.root, "Secret.en.vtt");
+  await writeFile(target, "WEBVTT\n\nEnglish\n");
+  harness.files.set(`${NESTED}/Secret.en.vtt`, target);
+  harness.adminOnly.add(`${NESTED}/Secret.en.vtt`);
+  const listing = await streamsOf(harness, await issue(harness, ADULT), "movie", "tt4");
+  const secret = listing.streams.find((stream) => stream.behaviorHints?.filename === "Secret.mkv")!;
+
+  assert.equal("subtitles" in secret, false);
+});
+
+test("a relisted media-server source rechecks access before opening", async (t) => {
+  let harness!: Harness;
+  let remote!: RemoteLibraryRecord;
+  let listing = 0;
+  harness = await mount({
+    tickets: () => new AddonMediaTickets(() => Date.now() + 1_000),
+    mediaServerList: async (_authority, _owner, libraryId, itemId) => {
+      listing += 1;
+      if (listing === 1) {
+        return [publicRemoteStream(libraryId, itemId, { sourceId: "source-1", stableKey: "stable-relist" })];
+      }
+      remote.enabled = false;
+      harness.validResources.add("source-2");
+      harness.resourceStreams.set("source-2", { url: "media-server:source-2" });
+      return [publicRemoteStream(libraryId, itemId, { sourceId: "source-2", stableKey: "stable-relist" })];
+    },
+  });
+  t.after(harness.close);
+  harness.mediaConnections.push(mediaConnection(CONNECTION));
+  remote = remoteLibrary(REMOTE, CONNECTION, { type: "movie" });
+  harness.remoteLibraries.push(remote);
+  const source = (await streamsOf(
+    harness,
+    await issue(harness, ADULT),
+    "movie",
+    remoteItemIdFor(REMOTE, "movie.1"),
+  )).streams[0]!;
+
+  assert.equal((await fetch(source.url, { redirect: "manual" })).status, 404);
+  assert.equal(listing, 2);
 });
