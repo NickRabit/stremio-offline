@@ -42,7 +42,7 @@ before(async () => {
     if (url.pathname === "/stream/movie/tt9.json") {
       return json({ streams: [
         { name: "Remote", title: "Remote film", url: `${upstreamBase}/secret-token/film.mp4`, behaviorHints: { filename: "film.mp4", proxyHeaders: { request: { "x-upstream-key": "do-not-leak" } } } },
-        { name: "Remote", title: "Remote HLS", url: `${upstreamBase}/secret-token/hls/master.m3u8` },
+        { name: "Remote", title: "Remote HLS secret-token", url: `${upstreamBase}/secret-token/hls/master.m3u8` },
         { name: "Torrent", title: "Hash only", infoHash: "0123456789abcdef0123456789abcdef01234567" },
       ] });
     }
@@ -111,7 +111,7 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
     assert.equal(text.includes(secret), false, `the listing leaks ${secret}`);
   }
   const { streams } = JSON.parse(text) as { streams: Array<{ title: string; url: string }> };
-  assert.deepEqual(streams.map((stream) => stream.title), ["Remote film", "Remote HLS"]);
+  assert.deepEqual(streams.map((stream) => stream.title), ["Remote film", "Remote HLS [redacted]"]);
 
   const redirect = await fetch(viaProxy(streams[0]!.url), { redirect: "manual" });
   assert.equal(redirect.status, 302);
@@ -144,6 +144,13 @@ test("a cookie-free TV plays an addon's file and HLS source through the NAS with
   const segment = await fetch(child);
   assert.equal(segment.status, 200, `${await segment.clone().text()}\n${server.log()}`);
   assert.equal(await segment.text(), SEGMENT);
+
+  const statsNow = JSON.stringify([
+    await (await api("/api/stats/streams")).json(),
+    await (await api("/api/stats/activity?kind=playback")).json(),
+  ]);
+  assert.ok(statsNow.includes("Remote HLS [redacted]"), statsNow);
+  assert.equal(statsNow.includes("secret-token"), false, "statistics keep only the redacted title");
 
   const reopened = await fetch(viaProxy(streams[1]!.url), { redirect: "manual" });
   assert.equal(reopened.status, 302);

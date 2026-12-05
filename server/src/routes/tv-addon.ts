@@ -220,6 +220,8 @@ export class AddonLookupLimiter {
 export interface TvAddonDeps extends RouteContext {
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
+  /** `nestedHidden` for one library with the carve-outs worked out once, for whole listings. */
+  nestedHiddenTest?(library: LibraryRecord, viewer: Viewer): (relative: string) => boolean;
   localCopies(type: string, id: string, viewer: Viewer): Promise<AddonLocalCopy[]>;
   libraryTitles(viewer: Viewer): Promise<AddonLibraryTitle[]>;
   titleFiles(key: string, viewer: Viewer): Promise<Array<AddonLocalCopy & { season?: number; episode?: number }>>;
@@ -467,9 +469,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
   const titlesFor = (viewer: Viewer): Promise<AddonLibraryTitle[]> => {
     const now = Date.now();
-    const current = titleCache.get(viewer.id);
+    // A role change alters which libraries the listing walks, so it is part of the key.
+    const cacheKey = `${viewer.id}\0${viewer.role}`;
+    const current = titleCache.get(cacheKey);
     if (current && current.expiresAt > now) return current.titles;
-    if (current) titleCache.delete(viewer.id);
+    if (current) titleCache.delete(cacheKey);
     while (titleCache.size >= ADDON_TITLE_CACHE_LIMIT) {
       const oldest = titleCache.keys().next().value;
       if (oldest === undefined) break;
@@ -479,23 +483,35 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       expiresAt: now + ADDON_TITLE_CACHE_MS,
       titles: libraryTitles(viewer),
     };
-    titleCache.set(viewer.id, entry);
+    titleCache.set(cacheKey, entry);
     entry.titles.catch(() => {
-      if (titleCache.get(viewer.id) === entry) titleCache.delete(viewer.id);
+      if (titleCache.get(cacheKey) === entry) titleCache.delete(cacheKey);
     });
     return entry.titles;
   };
 
-  const titleVisible = (title: AddonLibraryTitle, viewer: Viewer): boolean => {
-    const parsed = parseLibraryPath(title.key);
-    if (!parsed || parsed.libraryId !== title.libraryId) return false;
-    const library = libraryFor(store.libraries(), title.libraryId);
-    return Boolean(library && library.enabled && libraryVisible(library, viewer)
-      && !deps.nestedHidden(library, parsed.relative, viewer));
+  const hiddenTest = deps.nestedHiddenTest
+    ?? ((library: LibraryRecord, viewer: Viewer) => (relative: string) => deps.nestedHidden(library, relative, viewer));
+
+  /** One visibility check for a whole listing: library access and the nested carve-outs are
+   *  worked out once per library rather than once per title. */
+  const visibility = (viewer: Viewer) => {
+    const libraries = store.libraries();
+    const perLibrary = new Map<string, ((relative: string) => boolean) | undefined>();
+    return (title: AddonLibraryTitle): boolean => {
+      const parsed = parseLibraryPath(title.key);
+      if (!parsed || parsed.libraryId !== title.libraryId) return false;
+      let hidden = perLibrary.get(title.libraryId);
+      if (!perLibrary.has(title.libraryId)) {
+        const library = libraryFor(libraries, title.libraryId);
+        hidden = library && library.enabled && libraryVisible(library, viewer) ? hiddenTest(library, viewer) : undefined;
+        perLibrary.set(title.libraryId, hidden);
+      }
+      return Boolean(hidden && !hidden(parsed.relative));
+    };
   };
 
-  const visibleTitlesFor = async (viewer: Viewer) =>
-    (await titlesFor(viewer)).filter((title) => titleVisible(title, viewer));
+  const titleVisible = (title: AddonLibraryTitle, viewer: Viewer): boolean => visibility(viewer)(title);
 
   const titleId = (title: AddonLibraryTitle): string => {
     if (title.catalogId && /^tt\d+$/.test(title.catalogId)) return title.catalogId;
@@ -530,7 +546,25 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       }
       hashIndex.set(titles, index);
     }
-    return (index.get(h) ?? []).filter((title) => titleVisible(title, viewer));
+    return (index.get(h) ?? []).filter(visibility(viewer));
+  };
+
+  /** What a catalogue page sorts and searches by, worked out once per cached listing. */
+  interface PreparedTitle { title: AddonLibraryTitle; id: string; name: string; label: string }
+  const preparedIndex = new WeakMap<AddonLibraryTitle[], PreparedTitle[]>();
+  const prepared = (titles: AddonLibraryTitle[]): PreparedTitle[] => {
+    let rows = preparedIndex.get(titles);
+    if (!rows) {
+      rows = titles.map((title) => ({
+        title,
+        id: titleId(title),
+        name: foldSearch(title.name),
+        label: foldSearch(title.label),
+      })).sort((left, right) => left.name.localeCompare(right.name, "cs")
+        || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+      preparedIndex.set(titles, rows);
+    }
+    return rows;
   };
 
   const resolveSoff = async (
@@ -658,37 +692,37 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const foldedQuery = foldSearch(search.trim());
     const words = foldedQuery.split(/\s+/).filter(Boolean);
 
-    const titles = await visibleTitlesFor(viewer).catch((): AddonLibraryTitle[] => []);
+    const titles = await titlesFor(viewer).catch((): AddonLibraryTitle[] => []);
     const currentInstall = readAddonInstallation(store, bearer);
     if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid) {
       return notFound(res);
     }
-    const library = libraryFor(catalogLibraries(viewer), libraryId);
+    // Visibility is judged with the account as it is now, not as it was before the listing.
+    const current: Viewer = { id: currentInstall.id, role: currentInstall.role };
+    const library = libraryFor(catalogLibraries(current), libraryId);
     if (!library || (library.type !== "mixed" && library.type !== type)
       || !readAddonInstallationAccount(store, currentInstall, { libraryId })) return res.json({ metas: [] });
 
-    const rows = titles
-      .filter((title) => title.libraryId === libraryId && title.kind === type
-        && (words.length === 0
-          || words.every((word) => foldSearch(title.name).includes(word) || foldSearch(title.label).includes(word))))
-      .map((title) => {
-        const name = foldSearch(title.name);
-        return {
-          title,
-          id: titleId(title),
-          name,
-          prefix: Boolean(foldedQuery) && name.startsWith(foldedQuery),
-        };
-      })
-      .sort((left, right) => Number(right.prefix) - Number(left.prefix)
-        || left.name.localeCompare(right.name, "cs")
-        || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+    const visible = visibility(current);
+    const matches = prepared(titles).filter((row) => row.title.libraryId === libraryId && row.title.kind === type
+      && (words.length === 0 || words.every((word) => row.name.includes(word) || row.label.includes(word))));
+    // The listing is already in name order; a search only lifts the titles that start with it.
+    const ordered = foldedQuery
+      ? [...matches.filter((row) => row.name.startsWith(foldedQuery)), ...matches.filter((row) => !row.name.startsWith(foldedQuery))]
+      : matches;
 
     const seen = new Set<string>();
-    const metas = [];
-    for (const row of rows) {
-      if (seen.has(row.id)) continue;
+    const page: PreparedTitle[] = [];
+    let skipped = 0;
+    for (const row of ordered) {
+      if (page.length >= 100) break;
+      if (seen.has(row.id) || !visible(row.title)) continue;
       seen.add(row.id);
+      if (skipped < skip) { skipped += 1; continue; }
+      page.push(row);
+    }
+    const metas = [];
+    for (const row of page) {
       const poster = imageUrl(base, currentInstall, row.title, "poster");
       if (!poster) return res.json({ metas: [] });
       metas.push({
@@ -701,7 +735,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         ...(row.title.description ? { description: row.title.description } : {}),
       });
     }
-    return res.json({ metas: metas.slice(skip, skip + 100) });
+    return res.json({ metas });
   });
   app.get("/tv-addon/:bearer/catalog/:type/:catalog.json", catalogRoute);
   app.get("/tv-addon/:bearer/catalog/:type/:catalog/:extra.json", catalogRoute);
@@ -732,7 +766,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const currentInstall = readAddonInstallation(store, bearer);
     if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid
       || !readAddonInstallationAccount(store, currentInstall, { libraryId: title.libraryId })
-      || !titleVisible(title, viewer)) return res.json({ meta: null });
+      || !titleVisible(title, { id: currentInstall.id, role: currentInstall.role })) return res.json({ meta: null });
     const poster = imageUrl(base, currentInstall, title, "poster");
     const background = imageUrl(base, currentInstall, title, "background");
     if (!poster || !background) return res.json({ meta: null });
@@ -784,8 +818,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const title = (await titlesByHash(viewer, h).catch((): AddonLibraryTitle[] => []))[0];
     if (!title || !readAddonInstallationAccount(store, user, { libraryId: title.libraryId })) return notFound(res);
     const artwork = await titleArtwork(title.key, role).catch(() => undefined);
-    if (!artwork || !readAddonInstallationAccount(store, user, { libraryId: title.libraryId })
-      || !titleVisible(title, viewer)) return notFound(res);
+    // The account is read again: a role change or a rotated installation during the walk counts.
+    const now = findUserById(store.users(), userId);
+    if (!artwork || !now || !readAddonInstallationAccount(store, now, { libraryId: title.libraryId })
+      || !sameSignature(signature, imageSignature(now, h, role))
+      || !titleVisible(title, { id: now.id, role: now.role })) return notFound(res);
     res.setHeader("cache-control", "private, max-age=86400");
     res.sendFile(artwork, { dotfiles: "allow" }, (error) => {
       if (error && !res.headersSent) notFound(res);

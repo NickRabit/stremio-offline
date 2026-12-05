@@ -77,6 +77,7 @@ interface Harness {
   imdbPairs: Map<string, string>;
   files: Map<string, string>;
   hidden: Set<string>;
+  adminOnly: Set<string>;
   viewers: Array<string | undefined>;
   active: Set<Active>;
   destroyed: string[];
@@ -153,6 +154,7 @@ const mount = async (options: {
   lookups?: AddonLookupLimiter;
   remoteStreams?: TvAddonDeps["remoteStreams"];
   tickets?: (now: () => number) => AddonMediaTickets;
+  titlesGate?: () => Promise<void>;
 } = {}): Promise<Harness> => {
   const root = await mkdtemp(path.join(tmpdir(), "tv-addon-routes-"));
   const movie = path.join(root, "Heat.mkv");
@@ -245,6 +247,8 @@ const mount = async (options: {
     [`${NESTED}/Secret.mkv`, secret],
   ]);
   const hidden = new Set<string>();
+  /** Folders a nested library carves out for everybody but an administrator. */
+  const adminOnly = new Set<string>();
   const viewers: Array<string | undefined> = [];
   const active = new Set<Active>();
   const destroyed: string[] = [];
@@ -325,6 +329,7 @@ const mount = async (options: {
     imdbPairs,
     files,
     hidden,
+    adminOnly,
     viewers,
     active,
     destroyed,
@@ -371,9 +376,13 @@ const mount = async (options: {
       if (!target) throw new Error("missing");
       return target;
     },
-    nestedHidden: (owner, relative, viewer) => Boolean(viewer && hidden.has(`${owner.id}/${relative}`)),
+    nestedHidden: (owner, relative, viewer) => Boolean(viewer && (hidden.has(`${owner.id}/${relative}`)
+      || (viewer.role !== "admin" && adminOnly.has(`${owner.id}/${relative}`)))),
     localCopies: async (type, id) => copies.get(`${type}:${id}`) ?? [],
-    libraryTitles: async () => titles,
+    libraryTitles: async () => {
+      await options.titlesGate?.();
+      return titles;
+    },
     titleFiles: async (key) => titleFiles.get(key) ?? [],
     titleArtwork: async (key, role) => artwork.get(`${key}\0${role}`),
     imdbOfTmdb: (kind, tmdb) => imdbPairs.get(`${kind}:${tmdb}`),
@@ -735,6 +744,24 @@ test("catalogue search folds case and diacritics, requires every word and keeps 
   const ampersand = await catalogOf(harness, manifestUrl, "movie", catalogId, "search=Tom%20%26%20Jerry");
   assert.deepEqual(ampersand.metas.map((meta) => meta.name), ["Tom & Jerry"]);
   assert.deepEqual((await catalogOf(harness, manifestUrl, "movie", catalogId, "search=jak%20tom")).metas, []);
+});
+
+test("a role lost while the listing is read hides a nested title from that very answer", async (t) => {
+  let release!: () => void;
+  let gate: Promise<void> | undefined;
+  const harness = await mount({ titlesGate: () => gate ?? Promise.resolve() });
+  t.after(harness.close);
+  harness.adminOnly.add(`${LIBRARY}/Tom & Jerry`);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  account.role = "admin";
+  const manifestUrl = await issue(harness, ADULT);
+  const catalogId = `lib.${LIBRARY}.movie`;
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  const pending = catalogOf(harness, manifestUrl, "movie", catalogId, "search=tom");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  account.role = "user";
+  release();
+  assert.deepEqual((await pending).metas, [], "the account as it is after the walk decides");
 });
 
 test("catalogue paging uses 100-title pages, arbitrary skips and a stable sorted order", async (t) => {
