@@ -1215,7 +1215,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     install: UserRecord,
     base: string,
     cards: HomeCard[],
-  ): Promise<Array<{ meta: MetaItem; libraryKey?: string }>> => {
+  ): Promise<Array<{ meta: MetaItem; libraryKey?: string; remoteLibraryId?: string }>> => {
+    const installationSid = addonInstallationSid(install);
     const viewer: Viewer = { id: install.id, role: install.role };
     // Only a row with library cards needs the listing.
     const needsTitles = cards.some((card) => card.kind === "favorite" || card.kind === "tonight"
@@ -1228,6 +1229,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const idAllowed = (id: string): boolean =>
       /^tt\d+$/.test(id)
       || (id.startsWith("soff:") && id.length <= 300 && !id.includes("/"))
+      || parseRemoteItemId(id) !== undefined
       || isAddonMetaId(id, prefixes);
     const titleForPath = (path: string): PreparedTitle | undefined => {
       let key: string | undefined;
@@ -1270,11 +1272,26 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       };
     };
     const seen = new Set<string>();
-    const metas: Array<{ meta: MetaItem; libraryKey?: string }> = [];
+    const rememberTitleHint = (
+      libraryId: string,
+      type: string,
+      id: string,
+      name: string | undefined,
+    ): void => {
+      if (!installationSid || !id.startsWith("tt") || !name || name.length > REMOTE_TITLE_HINT_MAX) return;
+      remoteTitleHints.remember(titleHintKey(installationSid, libraryId, type, id), name);
+    };
+    const metas: Array<{ meta: MetaItem; libraryKey?: string; remoteLibraryId?: string }> = [];
     for (const card of cards) {
       let meta: MetaItem | undefined;
       let cardKey: string | undefined;
+      let remoteLibraryId: string | undefined;
       if (card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title") {
+        if (card.kind === "list-title" && card.remote) {
+          if (!remoteAccessSnapshot(deps, install, card.remote.libraryId)) continue;
+          remoteLibraryId = card.remote.libraryId;
+          rememberTitleHint(card.remote.libraryId, card.type, card.id, card.name);
+        }
         const poster = posterForCard(card);
         meta = {
           id: card.id,
@@ -1282,6 +1299,41 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           name: card.name,
           ...(poster ? { poster } : {}),
         };
+      } else if (card.kind === "remote") {
+        const library = store.remoteLibraries().find((entry) => entry.id === card.libraryId);
+        if (!library || !remoteAccessSnapshot(deps, install, card.libraryId)) continue;
+        let itemId: string;
+        try {
+          itemId = requestItemId(card.itemId);
+        } catch {
+          continue;
+        }
+        let type: "movie" | "series";
+        let id: string;
+        let ownItem = false;
+        if (card.identity && /^tt\d{1,10}$/.test(card.identity.id)) {
+          type = card.identity.type;
+          id = card.identity.id;
+        } else if (card.itemType === "movie" || card.itemType === "series") {
+          type = card.itemType;
+          id = remoteItemId(card.libraryId, itemId);
+          ownItem = true;
+        } else {
+          continue;
+        }
+        const rawName = card.itemType === "episode" ? card.seriesName ?? card.title : card.title;
+        const name = providerText(rawName, library);
+        if (!name) continue;
+        const poster = posterForCard(card)
+          ?? (ownItem ? remoteArtUrl(base, install, card.libraryId, itemId, "poster") : undefined);
+        meta = {
+          id,
+          type,
+          name,
+          ...(poster ? { poster, posterShape: "poster" } : {}),
+        };
+        remoteLibraryId = card.libraryId;
+        rememberTitleHint(card.libraryId, type, id, rawName);
       } else if (card.kind === "episode") {
         const poster = posterForCard(card);
         meta = {
@@ -1310,7 +1362,11 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const key = `${meta.type}:${meta.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      metas.push({ meta, ...(cardKey ? { libraryKey: cardKey } : {}) });
+      metas.push({
+        meta,
+        ...(cardKey ? { libraryKey: cardKey } : {}),
+        ...(remoteLibraryId ? { remoteLibraryId } : {}),
+      });
     }
     return metas;
   };
@@ -1445,7 +1501,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       const account = deps.actAsInstallation(req, bearer);
       if (!account) return notFound(res);
       const builtWith = accessPrint(account);
-      const row = await deps.home.row(req, res, rowId as HomeRowId, { remote: false }).catch(() => undefined);
+      const row = await deps.home.row(req, res, rowId as HomeRowId, { remote: Boolean(mediaServerTv) })
+        .catch(() => undefined);
       if (!row) return res.json({ metas: [] });
       const currentInstall = readAddonInstallation(store, bearer);
       if (!currentInstall || currentInstall.id !== install.id || addonInstallationSid(currentInstall) !== installationSid) {
@@ -1471,7 +1528,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         return Boolean(parsed && library && !deps.nestedHidden(library, parsed.relative, finalViewer));
       };
       return res.json({ metas: metas
-        .filter((entry) => entry.libraryKey === undefined || stillVisible(entry.libraryKey))
+        .filter((entry) => (entry.libraryKey === undefined || stillVisible(entry.libraryKey))
+          && (entry.remoteLibraryId === undefined
+            || remoteAccessSnapshot(deps, finalInstall, entry.remoteLibraryId) !== undefined))
         .map((entry) => entry.meta) });
     }
 
