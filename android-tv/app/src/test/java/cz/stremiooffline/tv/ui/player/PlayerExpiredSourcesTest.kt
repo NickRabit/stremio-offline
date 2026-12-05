@@ -580,4 +580,46 @@ class PlayerExpiredSourcesTest {
 
     assertEquals(listOf("srcB", "srcB"), api.startedSources)
   }
+  @Test
+  fun `an addon row reached from a library file is found again after a long standby and resumed`() {
+    val path = "Filmy/It.mkv"
+    val file = StreamDto(sourceId = "", kind = "library", playable = true, localPath = path, libraryName = "Filmy",
+      behaviorHints = cz.stremiooffline.tv.data.BehaviorHintsDto(filename = "It.mkv"))
+    val api = ExpiringApi(expired = mutableSetOf()).apply {
+      libraryTitleValues[path] = cz.stremiooffline.tv.data.LibraryTitleDto("movie", "tt1", name = "It")
+    }
+    // Home → library file: the shell hands over the file's own row and the addon rows its binding found.
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = cz.stremiooffline.tv.playback.Progress.libraryKey(path), title = "It.mkv", resume = false, path = path),
+        onExit = {},
+        sources = listOf(file, alpha),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+
+    openSources()
+    compose.onNodeWithTag(sourceRowTag(0)).assertIsFocused()
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(1)).assertIsFocused()
+    compose.onNodeWithTag(sourceRowTag(1)).assertTextContains("Alpha")
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { "srcA" in api.startedSources }
+    compose.waitForIdle()
+    assertEquals(listOf("src:$path", "srcA"), api.startedSources)
+
+    // A long standby: the alpha id expired and the addon lists the row under a new one.
+    api.expired += "srcA"
+    api.relist("srcA2")
+    standbyAndBack()
+    compose.waitUntil(5_000) { "srcA2" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals(listOf("src:$path", "srcA", "srcA", "srcA2"), api.startedSources)
+    assertEquals(listOf("movie:tt1"), api.streamSourcesRequests)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
 }
