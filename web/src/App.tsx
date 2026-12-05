@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
+import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
@@ -19,7 +19,7 @@ import { IdentifyDialog } from "./IdentifyDialog";
 import { RenamePatternDialog } from "./RenamePatternDialog";
 import { AddonManager } from "./AddonManager";
 import { LibraryManagerDialog, libraryTypeLabel } from "./LibraryManager";
-import { LocalLibraryDetail, type AlternativePlay } from "./LocalLibraryDetail";
+import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibraryDetail";
 import { EpisodePicker } from "./EpisodePicker";
 import { chosenEpisode as chosenLocalEpisode, episodeName, useLocalSeries } from "./LocalSeriesDetail";
 import { DetailDescription, DetailHero } from "./DetailHero";
@@ -900,6 +900,22 @@ export function App() {
       await api.matchLibraryItem({ path: itemPath, skipMosaic: !shown });
       notify(t(shown ? "library.mosaicShown" : "library.mosaicHidden"));
       await loadBrowse(browsePath);
+    } catch (error) { fail(error); }
+  };
+  /** The library menu offers the same "Add to list" as the title detail, so it asks for the
+   *  title the row is bound to the same way the detail does. */
+  const addLibraryItemToList = async (item: TreeItem) => {
+    setMenuFor(null);
+    try {
+      const bound = boundRef(await api.libraryIdentity(item.path));
+      if (!bound) return;
+      const name = item.kind === "file" ? item.series?.name ?? item.catalogName ?? item.label : item.catalogName ?? item.name;
+      setAddToListTitle({
+        ...bound, name,
+        ...(item.year ? { year: item.year } : {}),
+        ...(item.poster ? { poster: item.poster } : {}),
+        origin: { kind: "local" },
+      });
     } catch (error) { fail(error); }
   };
   /** A menu is asked about once per path per session; the answer is chrome either way. */
@@ -4680,6 +4696,7 @@ export function App() {
                       {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={setTrailerOpen} secureMode={settings.secureMode}/>}
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
+                      {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
                       {admin && <>
                         <button onClick={() => void renameItem(item.path, item.name)}><Pencil/> {t("library.rename")}</button>
                         <button onClick={() => openMove(item.path, item.name, item.titleType)}><FolderInput/> {t("library.move")}</button>
@@ -4711,6 +4728,7 @@ export function App() {
                       {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={setTrailerOpen} secureMode={settings.secureMode}/>}
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
+                      {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
                       {item.progress && <button onClick={() => revealInLibrary(item.path)}><HardDrive/> {t("library.showInLibrary")}</button>}
                       {item.progress && <button onClick={() => void forgetWatched(item.path)}><RotateCcw/> {t("library.markUnwatched")}</button>}
                       {!child && <button onClick={() => { setMenuFor(null); void downloadLibraryFile(item.path); }}><Download/> {t("library.downloadToDevice")}</button>}

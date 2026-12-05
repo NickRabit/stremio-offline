@@ -1,4 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { goToView } from "./nav";
 
 const admin = { username: "e2e-admin", password: "e2e-password" };
@@ -104,5 +106,38 @@ test("a list can be created, filled from a title, pinned to Home, shared and unp
     await expect(page.getByRole("button", { name: "Unpin from Home", exact: true })).toBeVisible();
   } finally {
     await cleanup(page.request).catch(() => undefined);
+  }
+});
+
+// The library's own row menu offers the same "Add to list" as the title detail, for the title
+// the folder is bound to, so a film found by browsing needs no detour through its detail.
+test("a bound library folder is added to a list from its row menu", async ({ page }) => {
+  const downloads = path.resolve("e2e/.tmp/downloads");
+  const folder = "E2E list folder";
+  await rm(path.join(downloads, folder), { recursive: true, force: true });
+  await mkdir(path.join(downloads, folder), { recursive: true });
+  await writeFile(path.join(downloads, folder, "film.mp4"), "fixture");
+  try {
+    expect((await page.request.post("/api/lists", { data: { name: listName } })).ok()).toBe(true);
+    expect((await page.request.post("/api/library/match", { data: { path: folder, type: "movie", id: "tt-e2e-movie" } })).ok()).toBe(true);
+
+    await page.goto("/");
+    await goToView(page, "Library", "More");
+    const menu = page.getByRole("button", { name: `Options: ${folder}`, exact: true });
+    await expect(menu).toBeVisible();
+    await menu.click();
+    await page.getByRole("button", { name: "To list", exact: true }).click();
+
+    const addDialog = page.getByRole("dialog", { name: "Add “Zkušební film” to a list" });
+    await addDialog.getByRole("checkbox", { name: listName }).check();
+    await expect(addDialog.getByRole("checkbox", { name: listName })).toBeEnabled();
+    await addDialog.locator(".dialog-foot").getByRole("button", { name: "Close", exact: true }).click();
+    await expect(addDialog).toHaveCount(0);
+
+    await openList(page);
+    await expect(page.locator(".list-title-tile", { hasText: "Zkušební film" })).toBeVisible();
+  } finally {
+    await page.request.post("/api/library/match", { data: { path: folder, id: "", type: "movie" } }).catch(() => undefined);
+    await rm(path.join(downloads, folder), { recursive: true, force: true });
   }
 });

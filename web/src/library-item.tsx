@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { MoreVertical } from "lucide-react";
 import { t } from "./i18n";
 import type { LibraryMatch, MatchSuggestion } from "./types";
@@ -54,8 +54,26 @@ export function LibraryItem({ art, artRef, title, meta, description, action, onO
 }
 
 export function LibraryItemMenu({ name, open, onToggle, children }: { name: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const menu = useRef<HTMLSpanElement>(null);
+  // The menu hangs from the tile's right edge and may be wider than the tile, to keep the title
+  // chips on one row. In the leftmost column that would run past the panel, so it opens rightwards.
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!open || !element) return;
+    const place = () => {
+      element.classList.remove("browse-actions-start");
+      const bound = element.closest(".browse-panel") ?? document.documentElement;
+      if (element.getBoundingClientRect().left < bound.getBoundingClientRect().left) element.classList.add("browse-actions-start");
+    };
+    place();
+    // The chips arrive after the menu opens and widen it, so it is placed again whenever it grows.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open]);
   return <>
     <button className="browse-menu" aria-label={t("library.options", { name })} aria-expanded={open} onClick={(event) => { event.stopPropagation(); onToggle(); }}><MoreVertical/></button>
-    {open && <span className="browse-actions" onClick={(event) => event.stopPropagation()}>{children}</span>}
+    {open && <span ref={menu} className="browse-actions" onClick={(event) => event.stopPropagation()}>{children}</span>}
   </>;
 }

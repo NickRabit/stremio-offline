@@ -89,7 +89,7 @@ fun DetailActionRow(
     startOver?.let { DetailActionButton(it, stringResource(R.string.detail_action_from_start), caption) }
     toLibrary?.let { DetailActionButton(it, stringResource(R.string.save_to_library), caption) }
     favourite?.let { DetailActionButton(it, stringResource(R.string.detail_action_favorite), caption) }
-    addToList?.let { DetailActionButton(it, stringResource(R.string.lists_add_to), caption) }
+    addToList?.let { DetailActionButton(it, stringResource(R.string.detail_action_list), caption) }
     follow?.let { DetailActionButton(it, it.label, caption) }
     unwatched?.let { DetailActionButton(it, stringResource(R.string.detail_action_unwatched), caption) }
     watched?.let { DetailActionButton(it, stringResource(R.string.detail_action_watched), caption) }
