@@ -544,7 +544,7 @@ episode IDs in its metadata. Use shared IMDb IDs for confirmed matches and
 stable namespaced IDs with our own metadata for unmatched titles. Paths and
 upstream credentials stay private. Keep catalogue IDs stable across renames
 and rescans. Deliver the library and Home rows first, then the mirrored addon
-catalogues. [Catalogue contract](samsung-addon-spec.md#catalogues-the-apps-rows-on-the-tv).
+catalogues, then the rows and playback of Jellyfin and Emby libraries. [Catalogue contract](samsung-addon-spec.md#catalogues-the-apps-rows-on-the-tv).
 
 - **Manifest size.** The JavaScript SDK builder rejects serialized manifests
   above 8,192 UTF-8 bytes for addon collection compatibility. That check measures

@@ -51,6 +51,15 @@ catalogue per row; nothing is merged across sources.
   progress back.
 - **Libraries.** One film row and one series row per library the account sees,
   named after the library, as the app's library view separates them.
+- **Jellyfin and Emby.** Every remote library the account sees through a
+  connected Jellyfin or Emby server gets one film row and one series row, like
+  a library on the NAS, with search and paging. Its titles open their detail,
+  episodes and artwork through the NAS, and its files are offered as sources
+  next to the local copies through the app's media-server transport. The TV
+  never contacts the media server itself, and its address and token never reach
+  the TV. The account's live library and connection grants apply to every row,
+  meta, image and stream, and losing one cuts a film that is already playing,
+  as on the web.
 - **Addon catalogues.** Every catalogue of every addon the account may use is
   its own row named `<Addon> – <Catalogue>`, for example `Sosáč – Populární`,
   with that addon's genre options, paging and search. Rows not on the account's
@@ -101,6 +110,11 @@ catalogue per row; nothing is merged across sources.
    device that the TV's Home matches the account's Home layout, that a change of
    layout or of a child's grants reaches the TV, and that addon rows stay
    separate from library rows and from each other.
+
+6. Add Jellyfin and Emby libraries: rows, meta, artwork and playback through
+   the media-server transport. Test against a local Jellyfin only, never a
+   third-party server with request quotas. Verify that revoking a remote
+   library or a connection reaches a row, an image URL and a running film.
 
 Follow the [Samsung TV roadmap](roadmap.md#samsung-tv-addon) for catalogue
 paging, genre selection and device acceptance. Record which Stremio and Nuvio
