@@ -490,8 +490,16 @@ class PlaybackController(
    * -- leaves the viewer watching what they were watching, with a session whose tracks still
    * answer. Without a running session this is an ordinary start.
    */
+  private fun canKeep(): Boolean = sessionId != null && !stopped && _state.value.started
+
+  /** Drops a switch that is still starting: its session, if one lands, is deleted unseen. */
+  fun cancelSwitch() {
+    switchToken++
+    if (_state.value.switching) _state.update { it.copy(switching = false) }
+  }
+
   private fun beginKeeping(next: StartPlan) {
-    if (sessionId == null || stopped || !_state.value.started) {
+    if (!canKeep()) {
       begin(next)
       return
     }
@@ -899,7 +907,9 @@ class PlaybackController(
     if (released) return
     val current = plan ?: return
     val at = restartPosition
-    restartAt = at
+    // A switch that keeps the running session leaves its restart place alone: a refusal goes on
+    // playing from where the viewer is, not from where they chose.
+    if (!canKeep()) restartAt = at
     AppLog.info("Source switch", mapOf("source" to sourceId))
     beginKeeping(
       current.copy(

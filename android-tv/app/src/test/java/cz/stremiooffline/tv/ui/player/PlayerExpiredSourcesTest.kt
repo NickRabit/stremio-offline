@@ -346,4 +346,90 @@ class PlayerExpiredSourcesTest {
 
     assertEquals(listOf("srcB", "srcB", "srcB3"), api.startedSources)
   }
+
+  private val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
+
+  /** Alpha's start is held until [alphaAnswer] lets it fail the way an expired id does. */
+  private class HeldAlphaApi : RelistingApi() {
+    val alphaAnswer = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    override suspend fun startPlayback(
+      sourceId: String,
+      capabilities: ClientCapabilitiesDto,
+      time: Double,
+      subtitleIds: List<String>,
+      audioLanguage: String?,
+      subtitleLanguage: String?,
+      subtitleOff: Boolean,
+      quality: Int?,
+    ): PlaybackDescriptorDto {
+      startedSources += sourceId
+      if (sourceId == "srcA") {
+        alphaAnswer.await()
+        throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = 410)
+      }
+      return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
+    }
+  }
+
+  private fun mountThree(api: FakeTvApi) {
+    compose.setContent {
+      PlayerScreen(
+        api = api,
+        target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "srcB", subtitleType = "movie", subtitleTarget = "tt1", catalogue = true),
+        onExit = {},
+        sources = listOf(alpha, beta, gamma),
+        clock = { now },
+      )
+    }
+    compose.waitForIdle()
+  }
+
+  @Test
+  fun `the refusal of an older choice does not cancel a newer one`() {
+    val api = HeldAlphaApi()
+    mountThree(api)
+
+    openSources()
+    chooseAlpha()
+    compose.waitUntil(5_000) { "srcA" in api.startedSources }
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+    reopenSources()
+    press(Key.DirectionDown)
+    press(Key.DirectionDown)
+    compose.onNodeWithTag(sourceRowTag(2)).assertIsFocused()
+    press(Key.DirectionCenter)
+    // Alpha is refused while gamma still reads the account.
+    api.alphaAnswer.complete(Unit)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitUntil(5_000) { "srcG" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcA", "srcG"), api.startedSources)
+    assertEquals(listOf("psrcB"), api.deletedIds)
+    compose.onNodeWithTag(TAG_OVERLAY_SOURCE_KEPT).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a switch still reading the account when the TV sleeps starts nothing, and the wake resumes what played`() {
+    val api = RelistingApi()
+    mount(api)
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.settingsReadGate = gate
+
+    openSources()
+    chooseAlpha()
+    PlayerLeave.requested = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(listOf("srcB"), api.startedSources)
+
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    compose.waitUntil(5_000) { api.startedSources.size == 2 }
+    assertEquals(listOf("srcB", "srcB"), api.startedSources)
+  }
 }

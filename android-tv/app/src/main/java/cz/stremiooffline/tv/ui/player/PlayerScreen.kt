@@ -664,7 +664,11 @@ fun PlayerScreen(
    *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
     val attempt = ++switchAttempt
-    val startAt = sourceSwitchPosition(currentTarget.remoteItem, target.remoteItem, target.key, at)
+    // Whatever is still starting gives way to this choice, its refusal included.
+    controller.cancelSwitch()
+    // The position is decided against what is playing: a retried or renewed switch already made
+    // its own target current, and against itself another version would keep the old place.
+    val startAt = sourceSwitchPosition(switchOrigin(currentTarget, previousTarget).remoteItem, target.remoteItem, target.key, at)
     // The tracks the viewer has right now travel onto the new source, never the account defaults a
     // fresh session would have taken: a switch keeps what is on screen, position and language alike,
     // and the server is told the same choices.
@@ -742,9 +746,10 @@ fun PlayerScreen(
   fun renewSwitch() {
     val chosen = switchStream ?: return
     val back = previousTarget ?: return
+    val attempt = switchAttempt
     scope.launch {
       renewSources().join()
-      if (switchStream !== chosen) return@launch
+      if (switchStream !== chosen || attempt != switchAttempt) return@launch
       val fresh = renewedSources?.streams?.firstOrNull { sameSource(chosen, it) } ?: run {
         // Nothing to start: the running session stays and the viewer is told; without one the
         // error stays for Try again or Back to source.
@@ -1051,6 +1056,16 @@ fun PlayerScreen(
     if (parked) return
     parked = true
     AppLog.info("Playback parked")
+    // A switch still on its way is given up with the session: nothing starts while the TV sleeps,
+    // and the wake resumes what was playing.
+    switchAttempt++
+    previousTarget?.takeIf { switchTarget != null }?.let { back ->
+      title = back.title
+      currentTarget = back
+    }
+    switchTarget = null
+    previousTarget = null
+    switchStream = null
     resumed = false
     exoPlayer.pause()
     loadedUrl = null
@@ -1544,6 +1559,9 @@ internal fun playerSourceLists(
  * them carries it; an item no title names keeps its own store, so another version of it is another
  * file and starts at 0.
  */
+/** The target a switch is measured against: the one playing, which a pending switch keeps aside. */
+internal fun switchOrigin(current: PlayTarget, previous: PlayTarget?): PlayTarget = previous ?: current
+
 internal fun sourceSwitchPosition(from: RemoteItemContext?, to: RemoteItemContext?, toKey: String, position: Double): Double =
   if (VersionProgress.titleOwned(toKey, to)) position
   else if (to != null && (from == null || from.libraryId != to.libraryId || from.itemId != to.itemId || from.mediaSourceId != to.mediaSourceId)) 0.0

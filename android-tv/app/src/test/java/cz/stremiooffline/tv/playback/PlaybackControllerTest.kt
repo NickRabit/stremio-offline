@@ -1864,12 +1864,14 @@ class PlaybackControllerTest {
     // Nothing of the running session was closed for a start that did not happen.
     assertEquals(listOf("start"), api.calls)
 
+    // The kept session plays on; the next switch starts from where the viewer is now.
+    playing(controller, 360.0)
     api.failStart = false
     controller.switchSource("srcB")
     runCurrent()
 
     assertEquals("srcB", api.started.last().first)
-    assertEquals(300.0, api.started.last().third, 0.001)
+    assertEquals(360.0, api.started.last().third, 0.001)
     assertEquals(null, controller.state.value.error)
   }
 

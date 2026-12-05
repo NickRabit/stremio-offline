@@ -77,4 +77,14 @@ class SourceSwitchIdentityTest {
     assertEquals(listOf("a", "b", "c"), sourcesWithPlayingFirst(rows, null).map { it.sourceId })
     assertEquals(listOf("a", "b", "c"), sourcesWithPlayingFirst(rows, StreamDto(sourceId = "z")).map { it.sourceId })
   }
+
+  @Test
+  fun `a retried switch is measured against what is playing, not against itself`() {
+    val playing = PlayTarget(key = "remote:library-a:movie-a", title = "A", resume = false, remoteItem = origin)
+    val other = origin.copy(itemId = "movie-b", mediaSourceId = "v2", progressKey = "remote:b")
+    val pending = PlayTarget(key = "remote:b", title = "B", resume = false, remoteItem = other)
+    // The first attempt and its retry under a renewed id both start the other item at the top.
+    assertEquals(0.0, sourceSwitchPosition(switchOrigin(playing, null).remoteItem, other, pending.key, 2_700.0), 0.0)
+    assertEquals(0.0, sourceSwitchPosition(switchOrigin(pending, playing).remoteItem, other, pending.key, 2_700.0), 0.0)
+  }
 }
