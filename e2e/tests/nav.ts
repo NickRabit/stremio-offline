@@ -22,6 +22,8 @@ export async function openSettingsSection(page: Page, name: string): Promise<voi
   const back = page.locator(".settings-back");
   if (await back.isVisible()) await back.click();
   const section = page.getByRole("tab", { name, exact: true });
+  const id = await section.getAttribute("id");
   await section.click();
-  await expect(section).toHaveAttribute("aria-selected", "true");
+  // On a phone the index hides once the section opens, so the tab is checked by its id.
+  await expect(page.locator(`[id="${id}"]`)).toHaveAttribute("aria-selected", "true");
 }

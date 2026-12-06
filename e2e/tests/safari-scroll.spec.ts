@@ -2,13 +2,15 @@ import { expect, test } from "@playwright/test";
 import { chooseCatalog } from "./catalog-picker";
 import { pickAddonStream } from "./catalog-sources";
 import { forgetFilm } from "./film-progress";
-import { goToView, menuItem } from "./nav";
+import { goToView, menuItem, openSettingsSection } from "./nav";
 
 test.beforeEach(async ({ request }) => { await forgetFilm(request); });
 
 test("Safari landscape keeps document scrolling available and restores its position", async ({ page }) => {
   await page.goto("/");
   await goToView(page, "Nastavení");
+  // A long section, so the document has room to scroll.
+  await openSettingsSection(page, "Přehrávání a titulky");
   const main = page.locator(".app-shell > main");
   await expect(main).toHaveCSS("overflow-y", "visible");
   await expect(page.locator("body")).not.toHaveCSS("overflow-y", "hidden");

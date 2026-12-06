@@ -342,6 +342,7 @@ test.describe("layout invariants", () => {
         });
       }
       await openView(page, dialog.view);
+      if (dialog.view === "Nastavení") await openSettingsSection(page, "Knihovny");
       await page.getByRole("button", { name: dialog.open }).first().click();
       const card = page.locator(dialog.card);
       await expect(card).toBeVisible();

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView } from "./nav";
+import { goToView, openSettingsSection } from "./nav";
 
 test("resume collection includes every existing local file and supports paging and filters", async ({ request }) => {
   const directory = path.resolve("e2e/.tmp/downloads/resume-test");
@@ -69,6 +69,7 @@ test("a library kept out of Continue watching hides its rows and keeps their pos
     await goToView(page, "Pokračovat ve sledování");
     await expect(card(), "the section drops it too").toHaveCount(0);
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+    await openSettingsSection(page, "Knihovny");
     const row = page.locator(".library-manager .library-admin-row", { hasText: library.name });
     await row.getByRole("button", { name: "Upravit knihovnu" }).click();
     const editor = page.getByRole("dialog", { name: "Upravit knihovnu" });

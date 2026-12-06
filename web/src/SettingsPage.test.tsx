@@ -466,6 +466,65 @@ describe("SettingsPage search and external opens", () => {
     expect(content.hidden).toBe(true);
     expect(document.activeElement).toBe(tab("Account"));
   });
+
+  it("keeps the arrow keys on the phone index and opens a section only on activation", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true, media: "(max-width: 700px)", onchange: null,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+      addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+    }));
+    await render();
+    const index = host.querySelector<HTMLElement>(".settings-index")!;
+    const first = tab("General");
+    await act(async () => { first.focus(); first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    expect(index.hidden, "an arrow key must not leave the index").toBe(false);
+    expect(document.activeElement).toBe(tab("Appearance and browsing"));
+    expect(tab("Appearance and browsing").getAttribute("aria-selected")).toBe("true");
+    await act(async () => { tab("Appearance and browsing").click(); });
+    expect(index.hidden).toBe(true);
+  });
+
+  it("falls back to a visible section when the account loses administration", async () => {
+    await render({}, false, "admin");
+    await selectTab("Security and privacy");
+    expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`)).not.toBeNull();
+    await render({}, false, "user");
+    expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`), "a server control must not stay on screen").toBeNull();
+    expect(selectedTab()?.id).toBe("settings-tab-general");
+    expect(host.querySelector("#settings-panel")?.getAttribute("aria-labelledby")).toBe("settings-tab-general");
+  });
+
+  it("reveals a searched control that renders after the section opens", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/notifications/settings") {
+        return new Promise((resolve) => setTimeout(() => resolve(json({
+          available: true, prefs: { events: {}, allAccounts: false, quiet: null }, destinations: [],
+          channels: { ntfy: true, push: false }, vapidPublicKey: null, admin: false,
+        })), 30));
+      }
+      return notificationStub(url) ?? Promise.resolve(json({}));
+    }));
+    await render();
+    const search = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "quiet");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hit = host.querySelector<HTMLButtonElement>(".settings-search-hit")!;
+    expect(hit.textContent).toContain(en["settings.section.notify"]);
+    await act(async () => { hit.click(); });
+    const quiet = () => [...host.querySelectorAll(".setting-control strong, .settings-section-head strong")]
+      .find((element) => element.textContent?.trim() === en["notifySettings.quiet"]);
+    for (let attempt = 0; attempt < 50 && !quiet(); attempt += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(quiet(), "the notification settings loaded").toBeTruthy();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(quiet()!.closest(".settings-reveal"), "the control is highlighted once it appears").not.toBeNull();
+
+    await selectTab("General");
+    await selectTab("Notifications");
+    expect(host.querySelector(".settings-reveal"), "an ordinary visit does not repeat the old hit").toBeNull();
+  });
 });
 
 describe("SettingsPage Home screen", () => {

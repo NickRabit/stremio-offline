@@ -148,7 +148,7 @@ test.describe("accounts", () => {
       for (const instanceOnly of ["Místní knihovny", "Úložiště"]) {
         await expect(panel(instanceOnly), `${instanceOnly} configures the instance, so an ordinary account is not shown it`).toHaveCount(0);
       }
-      await expect(panel("Knihovna"), `Knihovna is the account's own setting and stays`).toHaveCount(1);
+      await expect(guestPage.getByLabel("Stejné tituly"), "the same-titles control is the account's own setting and stays").toBeVisible();
       // An instance-wide control inside a panel the account does keep goes with it.
       await expect(guestPage.getByLabel("Automatické dohledání metadat")).toHaveCount(0);
 

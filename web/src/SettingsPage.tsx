@@ -301,8 +301,10 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     : null;
   const [narrow, setNarrow] = useState(() =>
     typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches);
-  const [section, setSection] = useState<SettingsSectionId>(() =>
+  const [requestedSection, setSection] = useState<SettingsSectionId>(() =>
     pendingSection ?? storedSettingsSection({ admin, restricted }) ?? sections[0]!.id);
+  // A role or restricted-mode change while the page is open can take the chosen section away.
+  const section = sections.some((candidate) => candidate.id === requestedSection) ? requestedSection : sections[0]!.id;
   const [detail, setDetail] = useState(() => Boolean(narrow && pendingSection));
   const [query, setQuery] = useState("");
   const [reveal, setReveal] = useState<{ section: SettingsSectionId; term: Key; nonce: number } | null>(null);
@@ -330,14 +332,21 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     if (!sections.some((candidate) => candidate.id === next)) return;
     if (narrow && !detail) indexScrollTop.current = window.scrollY;
     setSection(next);
-    if (term) setReveal({ section: next, term, nonce: Date.now() });
+    setReveal(term ? { section: next, term, nonce: Date.now() } : null);
     try { sessionStorage.setItem(SETTINGS_SECTION_KEY, next); } catch { /* private mode may refuse storage */ }
     if (narrow) {
       setDetail(true);
       scrollWindow(0);
     }
   };
-  const tabProps = useRovingTabs(sections.map((candidate) => candidate.id), section, selectSection, { vertical: true });
+  // On a phone the arrows only move along the index; Enter, Space or a tap opens the section.
+  const moveSelection = (next: SettingsSectionId) => {
+    if (!narrow) { selectSection(next); return; }
+    setSection(next);
+    setReveal(null);
+    try { sessionStorage.setItem(SETTINGS_SECTION_KEY, next); } catch { /* private mode may refuse storage */ }
+  };
+  const tabProps = useRovingTabs(sections.map((candidate) => candidate.id), section, moveSelection, { vertical: true });
 
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -356,28 +365,41 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     scrollWindow(indexScrollTop.current);
   }, [detail, narrow, section]);
 
+  // A section may load its controls after it renders, so the reveal waits for the target to appear.
   useEffect(() => {
-    if (!reveal) return;
+    if (!reveal || reveal.section !== section) return;
     const term = t(reveal.term).trim();
-    const match = [...document.querySelectorAll<HTMLElement>("#settings-panel .setting-control strong, #settings-panel .settings-section-head strong")]
-      .find((candidate) => candidate.textContent?.trim() === term);
-    const container = match?.closest<HTMLElement>(".setting-control, .settings-section");
-    if (!container) return;
-    revealElement.current?.classList.remove("settings-reveal");
-    revealElement.current = container;
-    container.classList.add("settings-reveal");
-    container.scrollIntoView?.({ block: "center" });
-    window.clearTimeout(revealTimer.current);
-    revealTimer.current = window.setTimeout(() => {
-      container.classList.remove("settings-reveal");
-      if (revealElement.current === container) revealElement.current = null;
-    }, 1600);
-    return () => {
+    const find = () => [...document.querySelectorAll<HTMLElement>("#settings-panel .setting-control strong, #settings-panel .settings-section-head strong")]
+      .find((candidate) => candidate.textContent?.trim() === term)
+      ?.closest<HTMLElement>(".setting-control, .settings-section") ?? null;
+    const show = (container: HTMLElement) => {
+      revealElement.current?.classList.remove("settings-reveal");
+      revealElement.current = container;
+      container.classList.add("settings-reveal");
+      container.scrollIntoView?.({ block: "center" });
       window.clearTimeout(revealTimer.current);
-      container.classList.remove("settings-reveal");
-      if (revealElement.current === container) revealElement.current = null;
+      revealTimer.current = window.setTimeout(() => {
+        container.classList.remove("settings-reveal");
+        if (revealElement.current === container) revealElement.current = null;
+      }, 1600);
+      setReveal(null);
     };
+    const found = find();
+    if (found) { show(found); return; }
+    const panel = document.getElementById(SETTINGS_PANEL_ID);
+    if (!panel || typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => {
+      const target = find();
+      if (target) { observer.disconnect(); show(target); }
+    });
+    observer.observe(panel, { childList: true, subtree: true, characterData: true });
+    const giveUp = window.setTimeout(() => { observer.disconnect(); setReveal(null); }, 5000);
+    return () => { observer.disconnect(); window.clearTimeout(giveUp); };
   }, [reveal, section, t]);
+  useEffect(() => () => {
+    window.clearTimeout(revealTimer.current);
+    revealElement.current?.classList.remove("settings-reveal");
+  }, []);
 
   // The names come from the browser in the active language, so they need sorting there too.
   const languageOptions = languages
