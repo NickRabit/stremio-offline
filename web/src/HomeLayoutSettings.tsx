@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, LayoutList, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { HomeFilterDialog } from "./HomeFilterDialog";
-import { SettingsSectionHead } from "./settings-ui";
+import { normalizeSearchText, SettingsSectionHead } from "./settings-ui";
 import { t, useI18n, type Key } from "./i18n";
 import { homeFeedTitle } from "./home-state";
 import type { HomeFilterRow, HomeLayout, HomeLayoutEntry, HomeLayoutResponse } from "../../server/src/home";
@@ -40,6 +40,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   const [view, setView] = useState<HomeLayoutResponse | null>(null);
   const [draft, setDraft] = useState<HomeLayoutDraft | null>(null);
   const [dialog, setDialog] = useState<{ filter?: HomeFilterRow } | null>(null);
+  const [addSearch, setAddSearch] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef<HomeLayoutDraft | null>(null);
   const sequence = useRef(0);
@@ -100,6 +101,8 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   const orderIndex = (id: string) => { const index = draft.order.indexOf(id); return index < 0 ? Number.MAX_SAFE_INTEGER : index; };
   const arranged = [...added].map((id) => byId.get(id)!).sort((a, b) => orderIndex(a.id) - orderIndex(b.id));
   const offered = view.rows.filter((row) => row.kind === "feed" && !row.added);
+  const addNeedle = normalizeSearchText(addSearch);
+  const matchingOffered = offered.filter((row) => normalizeSearchText(labelTextOf(row)).includes(addNeedle));
   const personal = new Set(draft.feeds);
   const shownOf = (id: string) => !draft.hidden.includes(id);
 
@@ -174,13 +177,16 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
       {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
     </div>
-    {offered.length > 0 && <div className="home-layout-add">
-      <strong>{t("settings.homeAddCatalog")}</strong>
+    {offered.length > 0 && <details className="home-layout-add">
+      <summary>{t("settings.homeAddCount", { count: offered.length })}</summary>
       <small>{t("settings.homeAddCatalogHint")}</small>
-      <ul>{offered.map((row) => <li key={row.id}><span>{labelOf(row)}</span>
+      <input type="search" value={addSearch} aria-label={t("settings.homeAddSearch")}
+        placeholder={t("settings.homeAddSearch")} onChange={(event) => setAddSearch(event.target.value)}/>
+      <ul>{matchingOffered.map((row) => <li key={row.id}><span>{labelOf(row)}</span>
         <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelTextOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
       </li>)}</ul>
-    </div>}
+      {addNeedle && matchingOffered.length === 0 && <small>{t("settings.homeAddNone")}</small>}
+    </details>}
     <div className="setting-actions">
       <button type="button" disabled={disabled} onClick={reset}><RotateCcw/> {t("settings.homeReset")}</button>
     </div>

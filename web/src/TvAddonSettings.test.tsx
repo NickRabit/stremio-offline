@@ -37,11 +37,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const render = async (session: Session, restricted = false) => {
+const render = async (session: Session, restricted = false, props: {
+  child?: { id: string; username: string };
+  variant?: "section" | "embedded";
+  onRevealOpenChange?: (open: boolean) => void;
+} = {}) => {
   const notify = vi.fn();
   const error = vi.fn();
   await act(async () => {
-    root.render(<TvAddonSettings session={session} restricted={restricted} onNotify={notify} onError={error}/>);
+    root.render(<TvAddonSettings session={session} restricted={restricted} onNotify={notify} onError={error} {...props}/>);
     await Promise.resolve();
   });
   return { notify, error };
@@ -51,15 +55,11 @@ const button = (label: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === label)!;
 
 describe("TvAddonSettings", () => {
-  it("keeps an issued URL tied to its target, rotates it and copies the current address", async () => {
-    const selfIssue = deferred<Response>();
+  it("keeps a child's issued URL tied to the child and names the child in its status", async () => {
     let childIssues = 0;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === "/api/users") {
-        return Promise.resolve(json([{ id: "usr_00000003", username: "kid", child: true, role: "user", disabled: false }]));
-      }
-      if (url === "/api/tv-addon/installation" && init?.method === "POST") return selfIssue.promise;
+      if (url === "/api/tv-addon/installation") throw new Error("the child target must be sent");
       if (url === "/api/tv-addon/installation?childId=usr_00000003" && init?.method === "POST") {
         childIssues += 1;
         return Promise.resolve(json({ active: true, manifestUrl: `https://tv.example.test/child-${childIssues}/manifest.json` }));
@@ -67,9 +67,8 @@ describe("TvAddonSettings", () => {
       return Promise.resolve(json({ active: false }));
     }));
 
-    await render({ username: "ada", role: "admin" });
-    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["tvAddon.account"]}"]`)!;
-    expect(select).not.toBeNull();
+    await render({ username: "ada", role: "admin" }, false, { child: { id: "usr_00000003", username: "kid" } });
+    expect(host.querySelector("select")).toBeNull();
     expect(host.textContent).toContain(en["tvAddon.synced"]);
     expect(en["tvAddon.synced"]).toContain("account sync");
     expect(en["tvAddon.install"]).toBe("Create link");
@@ -77,21 +76,8 @@ describe("TvAddonSettings", () => {
     expect(cs["tvAddon.synced"]).not.toContain("Niviu");
 
     await act(async () => { button(en["tvAddon.install"]).click(); });
-    expect(select.disabled).toBe(true);
-    await act(async () => {
-      select.value = "usr_00000003";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-      await Promise.resolve();
-    });
-    await act(async () => {
-      selfIssue.resolve(json({ active: true, manifestUrl: "https://tv.example.test/self/manifest.json" }));
-      await Promise.resolve();
-    });
-    expect(host.textContent).not.toContain("https://tv.example.test/self/manifest.json");
-    expect(host.textContent).toContain(en["tvAddon.inactive"]);
-
-    await act(async () => { button(en["tvAddon.install"]).click(); await Promise.resolve(); });
     await vi.waitFor(() => expect(host.querySelector(`input[aria-label="${en["tvAddon.manifestUrl"]}"]`)).not.toBeNull());
+    expect(host.textContent).toContain("Link active for kid");
     expect(host.querySelector<HTMLInputElement>(`input[aria-label="${en["tvAddon.manifestUrl"]}"]`)!.value)
       .toBe("https://tv.example.test/child-1/manifest.json");
     await act(async () => { button(en["common.copy"]).click(); await Promise.resolve(); });
@@ -106,8 +92,23 @@ describe("TvAddonSettings", () => {
     expect(host.textContent).not.toContain("child-1/manifest.json");
   });
 
+  it("renders as a user-editor section when embedded", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ active: false }))));
+    await render({ username: "ada", role: "admin" }, false, {
+      child: { id: "usr_00000003", username: "kid" },
+      variant: "embedded",
+    });
+    const section = host.querySelector(".panel.settings-section.tv-addon-section");
+    expect(section).toBeNull();
+    const embedded = host.querySelector(".user-edit-section.tv-addon-child")!;
+    expect(embedded).not.toBeNull();
+    expect(embedded.querySelector("h3")?.textContent).toBe(en["tvAddon.title"]);
+    expect(embedded.querySelector("p")?.textContent).toBe(en["users.tvAddonHint"]);
+  });
+
   it("shows the live link again after the password, without rotating it", async () => {
     const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    const revealStates: boolean[] = [];
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -122,9 +123,12 @@ describe("TvAddonSettings", () => {
       return Promise.resolve(json({ active: true }));
     }));
 
-    await render({ username: "ada", role: "user", twoFactor: true } as Session);
+    await render({ username: "ada", role: "user", twoFactor: true } as Session, false, {
+      onRevealOpenChange: (open) => revealStates.push(open),
+    });
     expect(host.querySelector(`input[aria-label="${en["tvAddon.manifestUrl"]}"]`)).toBeNull();
     await act(async () => { button(en["tvAddon.reveal"]).click(); });
+    expect(revealStates.at(-1)).toBe(true);
     const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.getAttribute("aria-label")).toBe(en["tvAddon.revealTitle"]);
     const setValue = async (input: HTMLInputElement, value: string) => {
@@ -143,6 +147,7 @@ describe("TvAddonSettings", () => {
     await setValue(inputs[0]!, "secret");
     await act(async () => { dialog.querySelector("form")!.requestSubmit(); await Promise.resolve(); });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(revealStates.at(-1)).toBe(false);
     const field = host.querySelector<HTMLInputElement>(`input[aria-label="${en["tvAddon.manifestUrl"]}"]`)!;
     expect(field.value).toBe("https://tv.example.test/same/manifest.json");
     expect(calls.filter((call) => call.url.endsWith("/reveal")).at(-1)!.body).toEqual({ currentPassword: "secret", code: "123456" });
@@ -150,10 +155,10 @@ describe("TvAddonSettings", () => {
     expect(host.querySelector(`button[class="primary"]`)?.textContent).toContain(en["tvAddon.rotate"]);
   });
 
-  it("has no account target for an ordinary adult and disables changes in restricted mode", async () => {
+  it("has no account target and disables changes in restricted mode", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ active: true }))));
     await render({ username: "bob", role: "user" }, true);
-    expect(host.querySelector(`select[aria-label="${en["tvAddon.account"]}"]`)).toBeNull();
+    expect(host.querySelector("select")).toBeNull();
     expect(button(en["tvAddon.rotate"]).disabled).toBe(true);
     expect(button(en["tvAddon.revoke"]).disabled).toBe(true);
   });
@@ -161,7 +166,6 @@ describe("TvAddonSettings", () => {
   it("never shows an async result after the signed-in account changes", async () => {
     const pending = deferred<Response>();
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "/api/users") return Promise.resolve(json([]));
       if (init?.method === "POST") return pending.promise;
       return Promise.resolve(json({ active: false }));
     }));

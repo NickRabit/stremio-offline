@@ -10,6 +10,7 @@ import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, MediaServerProvider, Session, UserAccount, UserPermissions, UserRole } from "./types";
 import { PasswordInput } from "./PasswordInput";
+import { TvAddonSettings } from "./TvAddonSettings";
 
 const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
   jellyfin: "mediaServer.provider.jellyfin",
@@ -236,6 +237,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
   const [avatarPicker, setAvatarPicker] = useState(false);
+  const [tvRevealOpen, setTvRevealOpen] = useState(false);
   const [homeLists, setHomeLists] = useState<Array<{ id: string; name: string }> | null>(null);
   /** What a new account will be granted the moment it exists. Everything switched on is
    *  ticked to begin with, because an account that can see nothing is a support call rather
@@ -261,10 +263,10 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const addonKey = (key: string) => `addon:${key}`;
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy && !avatarPicker) onClose(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy && !avatarPicker && !tvRevealOpen) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [avatarPicker, busy, onClose]);
+  }, [avatarPicker, busy, onClose, tvRevealOpen]);
 
   useEffect(() => {
     if (!account?.child) return;
@@ -509,6 +511,10 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
               <small>{t("users.homeListHint")}</small>
             </label>}
           </>}
+          {account && currentRole === "user" && account.child && !account.disabled &&
+            <TvAddonSettings variant="embedded" child={{ id: account.id, username: account.username }}
+              session={session} restricted={restricted} onNotify={onNotify} onError={onError}
+              onRevealOpenChange={setTvRevealOpen}/>}
           {account && <>
             <label className="user-edit-field">
               <span>{t("users.sessionLifetime")}</span>

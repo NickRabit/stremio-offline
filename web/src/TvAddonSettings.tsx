@@ -2,50 +2,43 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, RefreshCw, Trash2, Tv } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
-import { SettingControl, SettingsSectionHead } from "./settings-ui";
+import { SettingsSectionHead } from "./settings-ui";
 import { useI18n } from "./i18n";
 import { TvAddonRevealDialog } from "./TvAddonRevealDialog";
-import type { Session, UserAccount } from "./types";
+import type { Session } from "./types";
 
 const targetKey = (account: string, childId: string | null) => `${account}:${childId ?? "self"}`;
 
-export function TvAddonSettings({ session, restricted = false, onNotify, onError }: {
+export function TvAddonSettings({ session, restricted = false, child, onNotify, onError, onRevealOpenChange, variant = "section" }: {
   session: Session;
   restricted?: boolean;
+  child?: { id: string; username: string };
   onNotify: (message: string) => void;
   onError: (error: unknown) => void;
+  onRevealOpenChange?: (open: boolean) => void;
+  variant?: "section" | "embedded";
 }) {
   const { t } = useI18n();
-  const admin = session.role === "admin";
   const account = session.id ?? session.username;
-  const [children, setChildren] = useState<UserAccount[]>([]);
-  const [selection, setSelection] = useState<{ account: string; childId: string | null }>({ account, childId: null });
   const [loaded, setLoaded] = useState<{ target: string; active: boolean } | null>(null);
   const [issued, setIssued] = useState<{ target: string; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [revealing, setRevealing] = useState<string | null>(null);
   const generation = useRef(0);
-  const childId = selection.account === account ? selection.childId : null;
+  const childId = child?.id ?? null;
   const target = targetKey(account, childId);
   const currentTarget = useRef(target);
   currentTarget.current = target;
 
+  // A parent that blocks its own Escape while the password dialog is up must hear it close,
+  // also when this section disappears with the dialog still open.
+  const revealOpen = revealing !== null;
   useEffect(() => {
-    setSelection((current) => current.account === account ? current : { account, childId: null });
-  }, [account]);
-
-  useEffect(() => {
-    if (!admin) {
-      setChildren([]);
-      return;
-    }
-    let alive = true;
-    api.users().then((accounts) => {
-      if (alive) setChildren(accounts.filter((candidate) => candidate.child && candidate.role === "user" && !candidate.disabled));
-    }, (error) => { if (alive) onError(error); });
-    return () => { alive = false; };
-  }, [admin, account]);
+    if (!revealOpen) return;
+    onRevealOpenChange?.(true);
+    return () => onRevealOpenChange?.(false);
+  }, [onRevealOpenChange, revealOpen]);
 
   useEffect(() => {
     const request = ++generation.current;
@@ -100,7 +93,6 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
 
   const manifestUrl = issued?.target === target ? issued.url : "";
   const active = loaded?.target === target ? loaded.active : null;
-  const selectedChild = children.find((account) => account.id === childId);
 
   const copy = async () => {
     if (!manifestUrl) return;
@@ -111,16 +103,15 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
     } catch (error) { onError(error); }
   };
 
-  return <section className="panel settings-section credentials-section tv-addon-section">
-    <SettingsSectionHead icon={<Tv/>} title={t("tvAddon.title")} text={t("tvAddon.hint")}/>
-    {admin && children.length > 0 && <SettingControl title={t("tvAddon.account")} text={t("tvAddon.accountHint")}>
-      <select aria-label={t("tvAddon.account")} disabled={restricted || busy} value={childId ?? ""} onChange={(event) => setSelection({ account, childId: event.target.value || null })}>
-        <option value="">{t("tvAddon.self", { username: session.username })}</option>
-        {children.map((account) => <option key={account.id} value={account.id}>{account.username}</option>)}
-      </select>
-    </SettingControl>}
+  const className = variant === "embedded"
+    ? "user-edit-section tv-addon-child"
+    : "panel settings-section credentials-section tv-addon-section";
+  return <section className={className}>
+    {variant === "section"
+      ? <SettingsSectionHead icon={<Tv/>} title={t("tvAddon.title")} text={t("tvAddon.hint")}/>
+      : <><h3>{t("tvAddon.title")}</h3><p>{t("users.tvAddonHint")}</p></>}
     <p className={`credentials-status ${active ? "" : "muted"}`} role="status">
-      {active === null ? t("common.loading") : active ? t("tvAddon.active", { account: selectedChild?.username ?? session.username }) : t("tvAddon.inactive")}
+      {active === null ? t("common.loading") : active ? t("tvAddon.active", { account: child?.username ?? session.username }) : t("tvAddon.inactive")}
     </p>
     {manifestUrl && <div className="credentials-row">
       <label className="credentials-field">

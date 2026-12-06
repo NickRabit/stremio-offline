@@ -151,6 +151,7 @@ test.describe("layout invariants", () => {
     await openSettingsSection(page, "Domovská obrazovka");
     const list = page.locator(".home-layout-list");
     await expect(list.getByText(label)).toBeVisible();
+    await page.locator(".home-layout-add summary").click();
     await expect(page.locator(".home-layout-add").getByText(label)).toBeVisible();
 
     const { scrollWidth, clientWidth, offenders } = await horizontalOverflow(page);
@@ -346,6 +347,11 @@ test.describe("layout invariants", () => {
       await page.getByRole("button", { name: dialog.open }).first().click();
       const card = page.locator(dialog.card);
       await expect(card).toBeVisible();
+      if (dialog.open === "Upravit doplněk") {
+        const actions = card.locator("details.addon-edit-section")
+          .filter({ has: card.getByRole("heading", { name: "Akce", exact: true }) });
+        await actions.locator("summary").click();
+      }
 
       const disclosure = card.locator(".library-admin-danger");
       // The summary is styled `display:inline-flex`, which costs it the implicit button

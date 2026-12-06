@@ -39,3 +39,6 @@ export const hideBroken = (event: SyntheticEvent<HTMLImageElement>) => {
 export function Heading({ eyebrow, title }: { eyebrow: string; title: string }) {
   return <div className="heading"><small>{eyebrow}</small><h2>{title}</h2></div>;
 }
+
+export const normalizeSearchText = (value: string) =>
+  value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();

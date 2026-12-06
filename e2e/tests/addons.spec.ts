@@ -18,10 +18,16 @@ test.describe("addons", () => {
     await expect(dialog).toBeVisible();
     return dialog;
   };
+  const openSection = async (dialog: import("@playwright/test").Locator, name: string) => {
+    const section = dialog.locator("details.addon-edit-section")
+      .filter({ has: dialog.getByRole("heading", { name, exact: true }) });
+    await section.locator("summary").click();
+  };
 
   test("one manifest can be refreshed by hand", async ({ page }) => {
     await openAddons(page);
     const dialog = await openEditor(page);
+    await openSection(dialog, "Akce");
     await dialog.getByRole("button", { name: "Obnovit manifest", exact: true }).click();
     await expect(page.getByText("Doplněk E2E doplněk je aktuální.")).toBeVisible();
     // The card is rebuilt from the refreshed list; the dialog names the same addon, so
@@ -53,6 +59,7 @@ test.describe("addons", () => {
   test("a save rule names the library it goes to", async ({ page }) => {
     await openAddons(page);
     const dialog = await openEditor(page);
+    await openSection(dialog, "Kam ukládat soubory");
 
     // One library is configured, so its name is the default and the preview spells out the
     // real root instead of the /downloads the form used to hardcode for every install.
@@ -67,6 +74,7 @@ test.describe("addons", () => {
   test("the dialog stages its changes and saves them in one go", async ({ page }) => {
     await openAddons(page);
     let dialog = await openEditor(page);
+    await openSection(dialog, "Kam ukládat soubory");
     const save = dialog.getByRole("button", { name: "Uložit změny" });
     await expect(save).toBeDisabled();
 
@@ -76,6 +84,7 @@ test.describe("addons", () => {
     await dialog.getByRole("button", { name: "Zrušit", exact: true }).click();
     await expect(dialog).toBeHidden();
     dialog = await openEditor(page);
+    await openSection(dialog, "Kam ukládat soubory");
     await expect(dialog.getByRole("textbox", { name: "Filmy – podsložka" })).toHaveValue("");
 
     await dialog.getByRole("textbox", { name: "Filmy – podsložka" }).fill("Akce");
@@ -83,6 +92,7 @@ test.describe("addons", () => {
     await expect(page.getByText("Doplněk aktualizován.")).toBeVisible();
 
     dialog = await openEditor(page);
+    await openSection(dialog, "Kam ukládat soubory");
     await expect(dialog.getByRole("textbox", { name: "Filmy – podsložka" })).toHaveValue("Akce");
     await dialog.getByRole("textbox", { name: "Filmy – podsložka" }).fill("");
     await dialog.getByRole("button", { name: "Uložit změny" }).click();
