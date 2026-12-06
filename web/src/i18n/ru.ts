@@ -1673,6 +1673,7 @@ export const ru: Catalog = {
   "settings.homeFilterSeries": "Сериалы",
   "settings.homeFilterLibraries": "Библиотеки",
   "settings.homeFilterAllLibraries": "Все библиотеки",
+  "settings.homeFilterRemoveUnavailable": "Удалить недоступные библиотеки",
   "settings.homeFilterGenres": "Жанры",
   "settings.homeFilterAnyGenre": "Любой жанр",
   "settings.homeFilterNeedsTmdb": "Для жанров и длительности нужен ключ TMDB в настройках.",

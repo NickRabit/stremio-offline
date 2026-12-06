@@ -1750,6 +1750,7 @@ export const en = {
   "settings.homeFilterSeries": "Series",
   "settings.homeFilterLibraries": "Libraries",
   "settings.homeFilterAllLibraries": "All libraries",
+  "settings.homeFilterRemoveUnavailable": "Remove unavailable libraries",
   "settings.homeFilterGenres": "Genres",
   "settings.homeFilterAnyGenre": "Any genre",
   "settings.homeFilterNeedsTmdb": "Genres and length need a TMDB key in Settings.",

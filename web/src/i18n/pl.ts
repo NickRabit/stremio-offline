@@ -1673,6 +1673,7 @@ export const pl: Catalog = {
   "settings.homeFilterSeries": "Seriale",
   "settings.homeFilterLibraries": "Biblioteki",
   "settings.homeFilterAllLibraries": "Wszystkie biblioteki",
+  "settings.homeFilterRemoveUnavailable": "Usuń niedostępne biblioteki",
   "settings.homeFilterGenres": "Gatunki",
   "settings.homeFilterAnyGenre": "Dowolny gatunek",
   "settings.homeFilterNeedsTmdb": "Gatunki i długość wymagają klucza TMDB w Ustawieniach.",
