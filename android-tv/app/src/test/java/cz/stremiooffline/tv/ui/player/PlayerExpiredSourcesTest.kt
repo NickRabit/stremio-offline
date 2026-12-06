@@ -27,6 +27,7 @@ import cz.stremiooffline.tv.data.ClientCapabilitiesDto
 import cz.stremiooffline.tv.data.PlaybackDescriptorDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.StreamSourceDto
+import cz.stremiooffline.tv.playback.WAKE_NETWORK_WAITS_MS
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.catalog.TagSourcesPanel
 import cz.stremiooffline.tv.ui.catalog.sourceRowTag
@@ -726,6 +727,124 @@ class PlayerExpiredSourcesTest {
     compose.onNodeWithTag(TagDiagPanel).assertDoesNotExist()
     assertRemoteOnPlayer()
   }
+
+  /** A library file that plays until a standby; after the wake the network stays down for
+   *  [downStarts] starts. */
+  private inner class WifiLateApi(var downStarts: Int) : RelistingApi() {
+    var wakeStarts = 0
+    var mints = 0
+    val startTimes = mutableListOf<Double>()
+    override suspend fun librarySource(path: String): cz.stremiooffline.tv.data.SourceDto {
+      mints++
+      return cz.stremiooffline.tv.data.SourceDto(sourceId = "file1")
+    }
+
+    override suspend fun startPlayback(
+      sourceId: String,
+      capabilities: ClientCapabilitiesDto,
+      time: Double,
+      subtitleIds: List<String>,
+      audioLanguage: String?,
+      subtitleLanguage: String?,
+      subtitleOff: Boolean,
+      quality: Int?,
+    ): PlaybackDescriptorDto {
+      startedSources += sourceId
+      startTimes += time
+      if (startedSources.size > 1 && ++wakeStarts <= downStarts) throw ApiError(ApiFailure.Unreachable)
+      // The first session is a converted one that began ten minutes in: its player clock starts at 0.
+      val first = startedSources.size == 1
+      return PlaybackDescriptorDto(id = "p$sourceId${startedSources.size}", url = "stream.mp4", offset = if (first) PLAYED_TO else 0.0, playlist = first)
+    }
+  }
+
+  /** Lets the main looper's clock run, where the session's waits are timed, for [seconds]. */
+  private fun idleFor(seconds: Int) = repeat(seconds * 2) { idleHalfSecond() }
+
+  /** Lets the main looper's clock run until [done], for 40 seconds at most. */
+  private fun advanceUntil(done: () -> Boolean) {
+    repeat(80) {
+      if (done()) return
+      idleHalfSecond()
+    }
+    assertTrue("still waiting after 40 s", done())
+  }
+
+  private fun idleHalfSecond() {
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+    compose.waitForIdle()
+  }
+
+  private fun playFileThenWake(api: FakeTvApi) {
+    val path = "Filmy/It.mkv"
+    mountOver(api, PlayTarget(key = cz.stremiooffline.tv.playback.Progress.libraryKey(path), title = "It.mkv", resume = false, path = path), emptyList())
+    compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+    // The position poll reads the player's clock against the session's offset before the sleep.
+    compose.mainClock.advanceTimeBy(500)
+    idleHalfSecond()
+    standbyAndBack()
+  }
+
+  // Emulator: the player restarted about four seconds before the Wi-Fi was back after a standby,
+  // and the viewer was left on "could not be played" until they pressed Try again.
+  @Test
+  fun `a wake that comes before the wifi starts the file again once the network is back`() {
+    val api = WifiLateApi(downStarts = 3)
+    playFileThenWake(api)
+    // Nothing asks the viewer to try again while the network comes up. (Once the session is up,
+    // the test's stream itself cannot play, so only the waiting is looked at.)
+    advanceUntil {
+      api.startedSources.size == 5 || run {
+        assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+        false
+      }
+    }
+
+    // Each restart aims at the place the play stood, not at the old session's own clock.
+    assertEquals(List(4) { PLAYED_TO }, api.startTimes.drop(1))
+  }
+
+  @Test
+  fun `a wake whose network never comes back offers Try again after a short wait`() {
+    val api = WifiLateApi(downStarts = Int.MAX_VALUE)
+    playFileThenWake(api)
+    advanceUntil { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+    val tries = api.startedSources.size
+    idleFor(60)
+
+    // The waiting is bounded: once Try again is offered, nothing starts again on its own.
+    assertEquals(tries, api.startedSources.size)
+    // The play itself, the wake's restart and one start after each wait.
+    assertEquals(2 + WAKE_NETWORK_WAITS_MS.size, tries)
+    compose.onNodeWithText("Try again").assertIsFocused()
+
+    // Emulator: Try again once the network was back started the film over from the beginning.
+    api.downStarts = 0
+    press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.startedSources.size == tries + 1 }
+    compose.waitForIdle()
+    assertEquals("the file kept the id it played under", 1, api.mints)
+    // Every restart, Try again's too, aims at the place the play stood.
+    assertEquals(List(tries) { PLAYED_TO }, api.startTimes.drop(1))
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
+  // Astra: a standby while the wake waited for the network left the next try armed, so a session
+  // could start while the TV slept.
+  @Test
+  fun `a standby while the wake waits for the network starts nothing while the TV sleeps`() {
+    val api = WifiLateApi(downStarts = Int.MAX_VALUE)
+    playFileThenWake(api)
+    advanceUntil { api.wakeStarts == 1 }
+    PlayerLeave.requested = true
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    compose.waitForIdle()
+    val asleep = api.startedSources.size
+    idleFor(30)
+
+    assertEquals(asleep, api.startedSources.size)
+  }
 }
 
 private const val TAG_BEHIND = "behind"
+private const val PLAYED_TO = 600.0

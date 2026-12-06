@@ -1157,7 +1157,7 @@ fun PlayerScreen(
           resumed = true
           startPaused = true
           nextCard = false
-          controller.retry()
+          controller.retryAfterWake()
         }
         else -> Unit
       }
@@ -1459,7 +1459,7 @@ fun PlayerScreen(
             } else {
               scope.launch {
                 playerRetry(
-                  started = state.started,
+                  started = state.started || controller.hasPlayed,
                   readAccount = { readAccount() },
                   restart = { controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage) },
                   startOver = { attempt++ },

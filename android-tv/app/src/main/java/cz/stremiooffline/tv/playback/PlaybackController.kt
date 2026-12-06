@@ -42,6 +42,10 @@ private enum class ReportEvent(val wire: String) {
 private const val SHORT_END_PROGRESS_S = 60.0
 private const val RECOVERED_PROGRESS_S = 30.0
 
+/** How long a wake's restart waits for the network before each new try: about 20 seconds in all,
+ *  as long as a TV takes to join its Wi-Fi again after standby. */
+internal val WAKE_NETWORK_WAITS_MS = longArrayOf(1_000, 2_000, 3_000, 4_000, 5_000, 5_000)
+
 private data class ReportedPlay(val context: RemoteItemContext, val playId: String)
 
 /** The playback calls of one server, taken straight off [cz.stremiooffline.tv.data.ApiClient]. */
@@ -277,6 +281,17 @@ class PlaybackController(
 
   private var plan: StartPlan? = null
 
+  /** Whether a session of what is being played has ever started. A restart that failed leaves the
+   *  state looking like a play that never began, yet Try again must pick it up where it stood. */
+  var hasPlayed = false
+    private set
+
+  /** Tries left for a wake's restart that finds no network yet; see [retryAfterWake]. */
+  private var wakeWaits = 0
+  private var wakeRetry: Job? = null
+  /** From a wake's restart until its start lands or fails for good, the last try's included. */
+  private var wakeStarting = false
+
   private var playing = false
   private var ready = false
   private var hasPosition = false
@@ -391,6 +406,8 @@ class PlaybackController(
     keepRunning: Boolean = false,
   ) {
     if (released) return
+    if (!keepRunning) hasPlayed = false
+    endWakeWait()
     val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
     if (keepRunning) beginKeeping(next) else begin(next)
   }
@@ -443,6 +460,9 @@ class PlaybackController(
   ) {
     if (released) return
     val current = plan ?: return
+    // Another title: nothing of this one has played, so Try again starts it from scratch.
+    hasPlayed = false
+    endWakeWait()
     begin(startPlan(
       sourceId,
       key,
@@ -475,6 +495,9 @@ class PlaybackController(
   ) {
     if (released) return
     val current = plan ?: return
+    // A start that never got its session has reset what the player showed, so the choices the
+    // last start carried still stand.
+    val running = _state.value.started
     begin(
       current.copy(
         sourceId = sourceId ?: current.sourceId,
@@ -483,11 +506,50 @@ class PlaybackController(
         subtitles = subtitles,
         audioPreference = audioPreference,
         subtitlePreference = subtitlePreference,
-        carrySubtitle = _state.value.subtitle,
+        carrySubtitle = if (running) _state.value.subtitle else current.carrySubtitle,
         trackChoice = current.trackChoice ?: trackPreferences(),
-        quality = quality,
+        quality = if (running) quality else current.quality,
       ),
     )
+  }
+
+  /**
+   * The restart a wake asks for. A TV joins its Wi-Fi again only after the screen is back, so a
+   * start that finds no network yet is tried again a few times while the network comes up, still
+   * loading, before the viewer is shown the error and Try again.
+   */
+  fun retryAfterWake() {
+    endWakeWait()
+    // Nothing had started yet: the screen's own start effect owns that first start.
+    if (plan == null) return
+    wakeWaits = WAKE_NETWORK_WAITS_MS.size
+    wakeStarting = true
+    retry()
+  }
+
+  private fun endWakeWait() {
+    wakeWaits = 0
+    wakeStarting = false
+    wakeRetry?.cancel()
+    wakeRetry = null
+  }
+
+  /**
+   * A start of [next] that found no network, waited out while a wake's tries last: true when the
+   * next try is on its way and nothing is to be shown.
+   */
+  private fun waitForNetwork(mine: Int, next: StartPlan): Boolean {
+    if (wakeWaits <= 0) return false
+    val wait = WAKE_NETWORK_WAITS_MS[WAKE_NETWORK_WAITS_MS.size - wakeWaits]
+    wakeWaits--
+    AppLog.info("Wake restart waits for the network", mapOf("ms" to "$wait"))
+    // The same start again, with any subtitles offered meanwhile: a plan rebuilt from the loading
+    // state would have lost the subtitle and the quality the viewer had.
+    wakeRetry = scope.launch {
+      delay(wait)
+      if (mine == generation && !released && !stopped) begin(plan?.takeIf { it.key == next.key } ?: next)
+    }
+    return true
   }
 
   /**
@@ -561,6 +623,9 @@ class PlaybackController(
     reported = null
     sessionId = null
     plan = next
+    // Until this start has its session the place it aims at is where a restart goes: the player's
+    // clock still runs on the old session's, against an offset that is already gone.
+    restartAt = next.explicitTime
     sourceId = next.sourceId
     key = next.key
     title = next.title
@@ -612,7 +677,7 @@ class PlaybackController(
       val resolved = next.sourceId ?: next.mint?.invoke()?.takeIf { it.isNotBlank() }
       if (resolved == null) {
         if (prepared != null) deleteSession(prepared.id)
-        if (mine == generation) _state.update { it.copy(loading = false, error = PlaybackError.Network) }
+        if (mine == generation && !waitForNetwork(mine, next)) failStart(PlaybackError.Network)
         return@launch
       }
       sourceId = resolved
@@ -638,7 +703,8 @@ class PlaybackController(
           quality = next.quality,
         )
       }.getOrElse { error ->
-        if (mine == generation) _state.update { it.copy(loading = false, error = startErrorOf(error)) }
+        val failure = startErrorOf(error)
+        if (mine == generation && !(failure == PlaybackError.Network && waitForNetwork(mine, next))) failStart(failure)
         return@launch
       }
       if (mine != generation) {
@@ -654,6 +720,12 @@ class PlaybackController(
         report(ReportEvent.Start, play, position, paused = true)
       }
     }
+  }
+
+  /** A start that failed for good; its place stays in `restartAt` for Try again. */
+  private fun failStart(failure: PlaybackError) {
+    endWakeWait()
+    _state.update { it.copy(loading = false, error = failure) }
   }
 
   /**
@@ -1079,6 +1151,9 @@ class PlaybackController(
 
   fun onNetworkError() {
     AppLog.error("Player network error", mapOf("source" to (sourceId ?: "")))
+    // While a wake's restart waits for the network, the player can only be failing on the session
+    // that is already gone; the waiting decides what the viewer sees.
+    if (wakeStarting) return
     _state.update { it.copy(error = PlaybackError.Network) }
   }
 
@@ -1099,8 +1174,11 @@ class PlaybackController(
   fun stop() {
     if (stopped) return
     stopped = true
+    endWakeWait()
     AppLog.info("Session stop", mapOf("source" to (sourceId ?: "")))
-    restartAt = null
+    // A restart that never got its session keeps the place it aimed at: the player's clock still
+    // runs on the old session's, so it no longer says where the play stood.
+    if (_state.value.started) restartAt = null
     // Superseding an in-flight start makes it delete its own session once it lands.
     generation++
     cancelLoops()
@@ -1304,6 +1382,8 @@ class PlaybackController(
       sidecarCoverage = Double.NEGATIVE_INFINITY
     }
     sidecarRequested = false
+    hasPlayed = true
+    endWakeWait()
     _state.update {
       it.copy(
         loading = false,
