@@ -1595,6 +1595,8 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
   // password (and a code when it has two-factor sign-in on). An administrator confirms with
   // their own password to see a child's link.
   const { verifyAccount } = deps;
+  const notRevealable = () =>
+    new AppError("This link cannot be shown again. Rotate it to get a new one.", "err.tvAddonNotRevealable", 409);
   app.post("/api/tv-addon/installation/reveal", mutationRequest, authRequestLimiter({
     userId: (req) => currentUser(req)?.id,
   }), asyncRoute(async (req, res) => {
@@ -1630,16 +1632,16 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           if (!current.twoFactor) throw new ForbiddenError();
           const matched = matchFactor(current.twoFactor, { code, recoveryCode });
           if (!matched) throw new AppError("The code is wrong.", "err.badCode", 400);
-          current.twoFactor = spendFactor(current.twoFactor, matched, { code, recoveryCode });
           token = revealAddonInstallation(subject);
+          // Nothing to show: refuse inside the update so a one-time recovery code is not spent.
+          if (!token) throw notRevealable();
+          current.twoFactor = spendFactor(current.twoFactor, matched, { code, recoveryCode });
         });
       } else {
         token = revealAddonInstallation(reveal({ users: store.users(), settings: store.settings() }).subject);
       }
     });
-    if (!token) {
-      throw new AppError("This link cannot be shown again. Rotate it to get a new one.", "err.tvAddonNotRevealable", 409);
-    }
+    if (!token) throw notRevealable();
     res.setHeader("cache-control", "private, no-store");
     sendState(res, true, `${base}/tv-addon/${encodeURIComponent(token)}/manifest.json`);
   }));

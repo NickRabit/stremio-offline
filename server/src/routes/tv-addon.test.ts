@@ -20,7 +20,7 @@ import { READ_ONLY_MEDIA_CAPABILITIES, type MediaConnectionRecord, type PublicRe
 import { uiText } from "../notifications/render.js";
 import type { MediaInfo } from "../probe.js";
 import { restrictedMiddleware } from "../restricted.js";
-import { totpAt, TOTP_STEP_SECONDS } from "../totp.js";
+import { hashRecoveryCode, totpAt, TOTP_STEP_SECONDS } from "../totp.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
 import type { AddonRecord, MetaItem, PublicStream, StreamItem } from "../types.js";
@@ -107,8 +107,8 @@ interface TitleMetaCall {
 
 interface Harness {
   base: string;
-  /** Accounts whose password check ran under the failure record. */
-  verifiedAccounts: string[];
+  /** Password checks run under the failure record: the account and how each one ended. */
+  verifiedAccounts: Array<{ userId: string; outcome: string }>;
   root: string;
   users: UserRecord[];
   addons: AddonRecord[];
@@ -702,8 +702,13 @@ const mount = async (options: {
   };
   registerTvAddonRoutes(app, {
     verifyAccount: async (userId, verify) => {
-      result.verifiedAccounts.push(userId);
-      await verify();
+      try {
+        await verify();
+        result.verifiedAccounts.push({ userId, outcome: "ok" });
+      } catch (error) {
+        result.verifiedAccounts.push({ userId, outcome: messageKeyOf(error) ?? "error" });
+        throw error;
+      }
     },
     store,
     needsSetup: () => false,
@@ -1065,8 +1070,13 @@ test("the live link is shown again after the password, unchanged and still worki
   assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), manifestUrl);
   assert.equal(harness.users.find((entry) => entry.id === ADULT)!.addonInstallationDigest, digest, "showing never rotates");
   assert.equal((await fetch(manifestUrl)).status, 200, "the TV's copy keeps working");
-  assert.ok(harness.verifiedAccounts.every((id) => id === ADULT) && harness.verifiedAccounts.length >= 4,
-    "every password check runs under the account's failure record");
+  assert.deepEqual(harness.verifiedAccounts, [
+    { userId: ADULT, outcome: "ok" },
+    { userId: ADULT, outcome: "err.wrongCurrentPassword" },
+    { userId: ADULT, outcome: "err.wrongCurrentPassword" },
+    { userId: ADULT, outcome: "ok" },
+    { userId: ADULT, outcome: "ok" },
+  ], "a wrong password fails inside the account's failure record");
 
   const rotated = await issue(harness, ADULT);
   assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), rotated);
@@ -1113,6 +1123,26 @@ test("with two-factor sign-in on, showing the link takes a fresh code", async (t
   assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD, code }), manifestUrl);
   const reused = await reveal(harness, ADULT, { currentPassword: PASSWORD, code });
   assert.equal(reused.status, 400, "a spent code does not open it twice");
+  assert.deepEqual(harness.verifiedAccounts.map((entry) => entry.outcome),
+    ["err.codeRequired", "err.badCode", "ok", "err.badCode"], "a wrong code fails inside the failure record");
+});
+
+test("a recovery code is not spent when there is no link to show", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await withPasswords(harness);
+  await issue(harness, ADULT);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  delete account.addonInstallationSealed;
+  const recoveryCode = "ABCD-EFGH-JKLM";
+  account.twoFactor = {
+    enabledAt: "2026-01-01T00:00:00.000Z",
+    apps: [{ id: "app_1", name: "", secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", addedAt: "2026-01-01T00:00:00.000Z", lastStep: -1 }],
+    recovery: [hashRecoveryCode(recoveryCode)],
+  };
+  const refused = await reveal(harness, ADULT, { currentPassword: PASSWORD, recoveryCode });
+  assert.equal(refused.status, 409);
+  assert.equal(account.twoFactor.recovery.length, 1, "the recovery code is still there");
 });
 
 test("a link issued before links were sealed becomes showable once the TV loads it", async (t) => {
