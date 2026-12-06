@@ -278,12 +278,6 @@ export function App() {
   });
   const [catalogReset, setCatalogReset] = useState(0);
   const [statsReset, setStatsReset] = useState(0);
-  const [statsSection, setStatsSection] = useState<"traffic" | "signIns">();
-  const previousView = useRef(view);
-  useEffect(() => {
-    if (previousView.current === "stats" && view !== "stats") setStatsSection(undefined);
-    previousView.current = view;
-  }, [view]);
   const libraryPrewarmStarted = useRef(false);
   const viewRef = useRef<View>(view);
   /** True once the person has chosen a view themselves, so the start-page switch never
@@ -4433,7 +4427,7 @@ export function App() {
               {!sourceRows.length && !sourcesPending && (!offered.length || localSelected || remoteSelected !== undefined) && <div className="no-sources">{t("sources.none")}</div>}
               {!child && Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && hiddenTorrents && !addonFilter && !streamLanguage && <div className="no-sources">
                 {admin
-                  ? <>{t("sources.onlyTorrentsBefore")} <button className="link-button" onClick={() => { openSettingsSection("rules"); requestView("settings"); }}>{t("nav.settings")}</button> {t("sources.onlyTorrentsAfter")}</>
+                  ? <>{t("sources.onlyTorrentsBefore")} <button className="link-button" onClick={() => { openSettingsSection("services"); requestView("settings"); }}>{t("nav.settings")}</button> {t("sources.onlyTorrentsAfter")}</>
                   : t("sources.onlyTorrentsUser")}
               </div>}
               {Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && !(hiddenTorrents && !addonFilter && !streamLanguage) && <div className="no-sources">{t("sources.noneMatchFilter", { count: offered.length })} <button className="link-button" onClick={() => { setStreamAddon(""); setStreamLanguage(""); }}>{t("sources.clearFilters")}</button></div>}
@@ -4789,9 +4783,9 @@ export function App() {
         onLoadMore={() => void favoritesList.loadMore()}/>}
       {view === "lists" && <ListsPage shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/>}
       {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
-      {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail} onOpenSettings={() => requestView("settings")} restricted={restricted} initialSection={statsSection}/></Suspense></LazyScreenBoundary>}
+      {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onOpenStats={(section) => { setStatsSection(section); requestView("stats"); }} onImported={async (backup) => {
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
         const restored = await api.importSettings(backup);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);

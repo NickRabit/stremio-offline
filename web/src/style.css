@@ -297,6 +297,10 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .diagnostics-counters>.panel>h3{margin:0 0 6px;font-size:14px}
 .diagnostics-counters>.panel>.stats-hint{margin-bottom:12px;line-height:1.5}
 .diagnostics-counters .stats-card{background:#0d1117}
+/* Sign-in attempts inside Settings → Security: the card's own padding, its period tabs above the totals. */
+.sign-in-attempts-settings .stats-periods{margin-bottom:14px}
+.sign-in-attempts-settings .stats-signins{margin:0;padding:0}
+.sign-in-attempts-settings .stats-card{background:#0d1117}
 /* A box that is always on stays visibly ticked: a disabled native checkbox draws as an empty grey square. */
 .rules-check input[type=checkbox]:disabled:checked{appearance:none;width:13px;height:13px;margin:3px;border-radius:3px;opacity:.55;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat}
 /* Headings and status lines of blocks that used to live on the Statistics page or stand alone. */
@@ -1736,7 +1740,6 @@ img.broken{visibility:hidden}
 .stats-signins-outcome { font-weight: 700; }
 .stats-signins-list time, .stats-signins-device, .stats-signins-typed, .stats-signins-account { color: var(--muted); font-size: 12px; }
 .stats-head-controls { display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; min-width: 0; max-width: 100%; }
-.stats-sections { flex: 0 0 auto; }
 /* Once the tabs wrap below the title they start at its left edge, both rows together. */
 @media (max-width: 1180px) { .stats-head-controls { align-items: flex-start; width: 100%; } }
 .stats-signins { display: grid; gap: 1rem; min-width: 0; margin-block: 1rem; padding: 20px; }
@@ -3492,6 +3495,3 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .password-field>.password-toggle:hover:not(:disabled){color:var(--text);background:#ffffff10}
 .password-field>.password-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .password-field>.password-toggle svg{width:17px;height:17px}
-.sign-in-stats-link{padding-top:15px;margin-top:15px;border-top:1px solid var(--line)}
-.sign-in-stats-link p{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.5}
-.sign-in-stats-link .setting-actions{padding-top:0;border-top:0}

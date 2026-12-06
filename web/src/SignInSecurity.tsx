@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { localeTag, t, useI18n, type Key } from "./i18n";
-import type { SignInRulesNotice } from "./SignInRules";
+import { SIGN_IN_RULES_EVENT, announceSignInRulesChanged, type SignInRulesNotice } from "./SignInRules";
 import type { BanRule, SignInItem, SignInOutcome, SignInPage, SignInRules as SignInRulesValue, SignInSummary, Unavailable } from "./types";
 
 const TOTALS = [
@@ -113,6 +113,12 @@ export function SignInSecurity({ hours, onError, onBlock }: {
   }, [hours, outcome, source, requestBefore, revision]);
 
   useEffect(() => {
+    const reload = () => setRevision((value) => value + 1);
+    window.addEventListener(SIGN_IN_RULES_EVENT, reload);
+    return () => window.removeEventListener(SIGN_IN_RULES_EVENT, reload);
+  }, []);
+
+  useEffect(() => {
     let alive = true;
     setRulesLoading(true);
     api.signInRules()
@@ -123,9 +129,9 @@ export function SignInSecurity({ hours, onError, onBlock }: {
   }, [revision]);
 
   if (summary?.available === false || page?.available === false) {
-    return <section className="panel stats-signins" aria-busy={loading}>
+    return <div className="stats-signins" aria-busy={loading}>
       <p className="stats-empty">{t("stats.signIns.unavailable")}</p>
-    </section>;
+    </div>;
   }
 
   const refresh = () => {
@@ -150,6 +156,7 @@ export function SignInSecurity({ hours, onError, onBlock }: {
         : []))];
       setRuleNotice(overlapping.length ? { range, ranges: overlapping.join(", ") } : null);
       refresh();
+      announceSignInRulesChanged();
       const failed = results.find((result) => result.status === "rejected");
       if (failed?.status === "rejected") onError(failed.reason);
     } finally {
@@ -157,7 +164,7 @@ export function SignInSecurity({ hours, onError, onBlock }: {
     }
   };
 
-  return <section className="panel stats-signins" aria-busy={loading}>
+  return <div className="stats-signins" aria-busy={loading}>
     <p className="stats-hint">{t("stats.signIns.hint")}</p>
 
     {summary?.available && <>
@@ -242,5 +249,5 @@ export function SignInSecurity({ hours, onError, onBlock }: {
         }}>{t("stats.history.next")}</button>
       </div>
     </section>
-  </section>;
+  </div>;
 }

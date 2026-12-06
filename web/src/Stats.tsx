@@ -3,8 +3,6 @@ import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
 import { localeTag, serverText, t, useI18n } from "./i18n";
-import { SignInSecurity } from "./SignInSecurity";
-import { openSettingsSection } from "./settings-sections";
 
 const size = (value: number) => !value ? "0 B"
   : value >= 1e12 ? `${(value / 1e12).toFixed(2)} TB`
@@ -264,16 +262,9 @@ function ActivityHistory({ hours, onError }: { hours: number; onError: (error: u
   </section>;
 }
 
-/** `restricted` drops the sign-in security section: a restricted instance refuses its reads
- *  and every rule change, so offering it would only produce errors. */
-export function StatsPanel({ onError, onOpenSettings, restricted = false, initialSection = "traffic" }: {
-  onError: (error: unknown) => void;
-  onOpenSettings: () => void;
-  restricted?: boolean;
-  initialSection?: "traffic" | "signIns";
-}) {
+/** Traffic only: sign-in attempts live next to the address rules in Settings → Security. */
+export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const { t } = useI18n();
-  const [section, setSection] = useState<"traffic" | "signIns">(initialSection);
   const [hours, setHours] = useState(720);
   const [displayed, setDisplayed] = useState<{ hours: number; data: StatsSummary } | null>(null);
   const displayedRef = useRef(displayed);
@@ -310,14 +301,14 @@ export function StatsPanel({ onError, onOpenSettings, restricted = false, initia
     api.stats(hours)
       .then((data) => { if (alive) setDisplayed({ hours, data }); })
       .catch((error) => {
-        if (!alive || section !== "traffic") return;
+        if (!alive) return;
         onError(error);
         const shown = displayedRef.current;
         if (shown) setHours(shown.hours);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [hours, section]);
+  }, [hours]);
 
   const summary = displayed?.data ?? null;
   const stale = Boolean(displayed && loading && displayed.hours !== hours);
@@ -348,30 +339,22 @@ export function StatsPanel({ onError, onOpenSettings, restricted = false, initia
     });
     return { lines, colors };
   }, [summary, chosen]);
-  const periods = section === "signIns" ? PERIODS.filter((period) => period.hours <= 2160) : PERIODS;
 
   return <section className="stats-page">
     <div className="stats-head">
       <div>
-        <h2>{section === "signIns" ? t("stats.section.signIns") : t("stats.title")}</h2>
-        <p>{section === "signIns" ? "\u00a0" : summary?.since
+        <h2>{t("stats.title")}</h2>
+        <p>{summary?.since
           ? t("stats.lead", { since: new Date(summary.since).toLocaleDateString(localeTag()) })
           : summary ? t("stats.leadEmpty") : "\u00a0"}</p>
       </div>
       <div className="stats-head-controls">
-        {!restricted && <FilterTabs className="stats-sections" label={t("stats.section.group")} value={section} onChange={(value) => {
-          setSection(value);
-          if (value === "signIns" && hours > 2160) setHours(2160);
-        }} tabs={[
-          { value: "traffic", label: t("stats.section.traffic") },
-          { value: "signIns", label: t("stats.section.signIns") },
-        ]}/>}
         <FilterTabs className="stats-periods" label={t("stats.periodGroup")} value={String(hours)} onChange={(value) => setHours(Number(value))}
-          tabs={periods.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
+          tabs={PERIODS.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
       </div>
     </div>
 
-    {section === "traffic" ? <>
+    <>
       <Live streams={streams} now={now}/>
 
       {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
@@ -404,10 +387,6 @@ export function StatsPanel({ onError, onOpenSettings, restricted = false, initia
           <Breakdown title={t("stats.bySource")} kind="source" items={summary.sources} chosen={chosen} onToggle={toggle} colors={colors}/>
         </div>
       </div>}
-    </> : <SignInSecurity hours={hours} onError={onError}
-      onBlock={(source) => {
-        openSettingsSection("security", { blockRange: source });
-        onOpenSettings();
-      }}/>}
+    </>
   </section>;
 }

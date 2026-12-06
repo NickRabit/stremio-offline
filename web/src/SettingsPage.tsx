@@ -1,6 +1,6 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { BarChart3, Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { api } from "./api";
 import { AddonManager } from "./AddonManager";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
@@ -20,7 +20,7 @@ import { SourceSortOptions } from "./source-rows";
 import { UserManager } from "./UserManager";
 import { TvAddonSettings } from "./TvAddonSettings";
 import { DiagnosticsCounters } from "./stats-counters";
-import { SignInRulesSettings } from "./SignInRulesSettings";
+import { SignInAttemptsSettings, SignInRulesSettings } from "./SignInRulesSettings";
 import { TwoFactorRequirement } from "./TwoFactorRequirement";
 import { resolveStreamSort } from "./streams";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
@@ -312,7 +312,7 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, onOpenStats, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; onOpenStats: (section: "signIns") => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
@@ -653,10 +653,10 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       </>}
       {section === "rules" && <>
         {!restricted && <SourceProfilesSettings languages={languages} titleKey="settings.sourceRulesTitle" hintKey="settings.sourceRulesHint" {...(onSourceProfilesChanged ? { onChanged: onSourceProfilesChanged } : {})}/>}
-        <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       </>}
       {section === "services" && <>
       <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
+      <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       </>}
       {section === "account" && <>
@@ -717,10 +717,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         <section className="panel settings-section sign-in-settings">
           <SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.signInTitle")}/>
           <TwoFactorRequirement restricted={restricted} onError={onError}/>
-          {!restricted && <div className="sign-in-stats-link"><p>{t("settings.signInAttempts")}</p>
-            <div className="setting-actions"><button type="button" onClick={() => onOpenStats("signIns")}><BarChart3/> {t("settings.openStats")}</button></div>
-          </div>}
         </section>
+        {!restricted && <SignInAttemptsSettings onError={onError}/>}
         {!restricted && <SignInRulesSettings onError={onError}/>}
         <section className="panel settings-section security-privacy-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
           <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>

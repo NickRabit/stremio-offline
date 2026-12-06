@@ -172,6 +172,8 @@ beforeEach(() => {
     if (path === "/api/search/preferences") return json({ liveSearch: false });
     if (path === "/api/source-profiles") return json({ profiles: sourceProfiles });
     if (path === "/api/watchlist") return json([]);
+    // Services (where the torrent hint now leads) reads the notification channels and TMDB.
+    if (path === "/api/notifications/admin") return json({ available: false, ntfy: { enabled: false, server: "", allowLan: false, tokenSet: false } });
     if (path === "/api/progress") return json([]);
     if (path === "/api/remote-libraries") return json({ libraries: [] });
     if (path.startsWith("/api/meta/")) {
@@ -252,7 +254,7 @@ const playEpisode = async (episode: number) => {
 };
 
 describe("selected title sources", () => {
-  it("sends an administrator from torrent-only results to source rules", async () => {
+  it("sends an administrator from torrent-only results to Real-Debrid under Services", async () => {
     addonStreamReply = (url) => json([torrentRow(decodeURIComponent(url.pathname.split("/")[4] ?? "title"))]);
 
     await openCatalog();
@@ -265,11 +267,11 @@ describe("selected title sources", () => {
     expect(link.textContent?.trim()).toBe(en["nav.settings"]);
     expect(host.textContent).not.toContain(en["sources.onlyTorrentsUser"]);
     await act(async () => { link.click(); });
-    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("rules");
+    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("services");
     // Settings is a lazy chunk: under a loaded parallel run it can take longer than a fixed
     // number of flushes, so wait on time rather than on steps.
     await vi.waitFor(() => {
-      expect(document.getElementById("settings-tab-rules")?.getAttribute("aria-selected")).toBe("true");
+      expect(document.getElementById("settings-tab-services")?.getAttribute("aria-selected")).toBe("true");
     }, { timeout: 5000, interval: 20 });
   });
 

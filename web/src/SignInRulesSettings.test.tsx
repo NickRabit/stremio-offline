@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { SignInRulesSettings } from "./SignInRulesSettings";
+import { SignInAttemptsSettings, SignInRulesSettings } from "./SignInRulesSettings";
+import { announceSignInRulesChanged } from "./SignInRules";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import { openSettingsSection, takePendingBlockRange } from "./settings-sections";
@@ -106,4 +107,70 @@ it("takes a block range from a settings event while mounted", async () => {
 
   expect(host.querySelector<HTMLInputElement>(".stats-rules-ban-form input")?.value).toBe(source);
   expect(document.activeElement).toBe(host.querySelector(".stats-rules-ban-form input[maxlength='200']"));
+});
+
+const attemptsFetch = (source: string) => (input: RequestInfo | URL) => {
+  const url = new URL(String(input), "http://localhost");
+  if (url.pathname === "/api/security/sign-ins/summary") {
+    return Promise.resolve(json({
+      available: true, from: 1_700_000_000_000, to: 1_700_086_400_000,
+      totals: { password_failed: 1, factor_required: 0, factor_failed: 0, success: 0, throttled: 0, challenge_expired: 0, unresolved: 0 },
+      topSources: [{ source, failures: 1, lastAt: 1_700_000_100_000 }],
+    }));
+  }
+  if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json({ available: true, items: [] }));
+  return Promise.resolve(json(rulesResponse({ currentAddress: source })));
+};
+
+const renderSecurity = async () => {
+  await act(async () => {
+    root.render(<><SignInAttemptsSettings onError={vi.fn()}/><SignInRulesSettings onError={vi.fn()}/></>);
+    await drain();
+  });
+  await act(async () => { await drain(); });
+};
+
+it("fills the block form on the same page from an attempt source", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  const source = "2001:db8::5";
+  fetchMock.mockImplementation(attemptsFetch(source));
+  await renderSecurity();
+  expect(host.querySelector(".sign-in-attempts-settings .stats-signins")).not.toBeNull();
+
+  const block = [...host.querySelectorAll<HTMLButtonElement>(".stats-signins-sources button")]
+    .find((button) => button.textContent === en["stats.rules.blockInSettings"]);
+  expect(block, "the attempts card offers Block").toBeTruthy();
+  await act(async () => { block!.click(); await drain(); });
+  await act(async () => { await drain(); });
+  const inputs = [...host.querySelectorAll<HTMLInputElement>(".sign-in-rules-settings input")];
+  expect(inputs.some((input) => input.value === source), "the rules form holds the address").toBe(true);
+});
+
+it("shows a new block in the attempts card once the rules card announces it", async () => {
+  const source = "192.0.2.9";
+  let banned = false;
+  const base = attemptsFetch(source);
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/rules" && banned) {
+      return Promise.resolve(json(rulesResponse({
+        bans: [{ id: "ban_1", kind: "manual", range: `${source}/32`, startedAt: 1, expiresAt: null, actor: null, reason: "test" }],
+      })));
+    }
+    return base(input);
+  });
+  await renderSecurity();
+  const badge = () => host.querySelector(".sign-in-attempts-settings .stats-signins-sources .stats-signins-badge");
+  expect(badge()).toBeNull();
+  banned = true;
+  await act(async () => { announceSignInRulesChanged(); await drain(); });
+  await act(async () => { await drain(); });
+  expect(badge()?.textContent).toBe(en["stats.rules.blocked"]);
+});
+
+it("offers the sign-in periods up to 90 days only", async () => {
+  fetchMock.mockImplementation(attemptsFetch("192.0.2.9"));
+  await renderSecurity();
+  const labels = [...host.querySelectorAll(".sign-in-attempts-settings .stats-periods button")].map((button) => button.textContent);
+  expect(labels).toEqual([en["stats.period.day"], en["stats.period.week"], en["stats.period.month"], en["stats.period.quarter"]]);
 });

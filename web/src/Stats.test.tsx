@@ -5,7 +5,6 @@ import { StatsPanel } from "./Stats";
 import type { StatsBucket, StatsBucketHost, StatsSummary } from "./types";
 import { localeTag, setLocale } from "./i18n";
 import { en } from "./i18n/en";
-import { takePendingBlockRange } from "./settings-sections";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -66,12 +65,11 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   hostElement.remove();
-  takePendingBlockRange();
   vi.unstubAllGlobals();
 });
 
 const render = async () => {
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
 };
@@ -240,8 +238,6 @@ it("labels a day bar with the server's day, whatever the viewer's time zone", as
 const lead = () => hostElement.querySelector(".stats-head p")!;
 const periodButton = (label: string) =>
   [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-periods button")].find((button) => button.textContent === label)!;
-const sectionButton = (label: string) =>
-  [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-sections button")].find((button) => button.textContent === label)!;
 const statsRequests = () => fetchMock.mock.calls.filter(([input]) => {
   const url = String(input);
   return url.includes("/api/stats") && !url.includes("/api/stats/activity") && !url.includes("/api/stats/streams");
@@ -262,7 +258,7 @@ it("does not show the empty lead while the first summary is loading, then shows 
     if (url.includes("/api/stats/streams")) return Promise.resolve(json([]));
     return new Promise<Response>((resolve) => { release = resolve; });
   });
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   expect(lead().textContent).not.toContain(en["stats.leadEmpty"]);
   expect(hostElement.textContent).not.toContain(en["stats.leadEmpty"]);
@@ -285,7 +281,7 @@ it("does not show the empty lead when the first request fails", async () => {
     if (url.includes("/api/stats/streams")) return Promise.resolve(json([]));
     return Promise.resolve(json({ error: "fail" }, 500));
   });
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
   expect(lead().textContent).not.toContain(en["stats.leadEmpty"]);
@@ -305,7 +301,7 @@ it("keeps the previous summary stale while another period loads, and reverts on 
     }
     return Promise.resolve(json(month));
   });
-  await act(async () => { root.render(<StatsPanel onError={onError} onOpenSettings={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={onError}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
   expect(periodButton("30 days").getAttribute("aria-pressed")).toBe("true");
@@ -337,7 +333,7 @@ it("shows the new period once its summary arrives", async () => {
     if (url.includes("hours=168") && !url.includes("/activity") && !url.includes("/streams")) return reply(input, week);
     return reply(input, month);
   });
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
 
@@ -352,91 +348,10 @@ it("shows the new period once its summary arrives", async () => {
   expect(hostElement.textContent).not.toContain("30.0 GB");
 });
 
-it("keeps sign-in security off the default section and bounds its period after switching", async () => {
-  await render();
+it("shows traffic only: no section tabs and no sign-in reads, since attempts live in Settings", async () => {
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
+  expect(hostElement.querySelector(".stats-head-controls .filter-tabs:not(.stats-periods)")).toBeNull();
+  expect(hostElement.querySelector(".stats-signins")).toBeNull();
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/security/"))).toBe(false);
-  expect(periodButton("year")).toBeTruthy();
-
-  await act(async () => {
-    periodButton("year").click();
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  await act(async () => {
-    sectionButton("Sign-in security").click();
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-
-  const security = fetchMock.mock.calls
-    .map(([input]) => new URL(String(input), "http://localhost"))
-    .filter((url) => url.pathname.startsWith("/api/security/sign-ins"));
-  expect(security.length).toBeGreaterThan(0);
-  expect(security.every((url) => url.searchParams.get("hours") === "2160")).toBe(true);
-  expect([...hostElement.querySelectorAll(".stats-periods button")].some((button) => button.textContent === "year")).toBe(false);
-  expect(hostElement.querySelector(".stats-live")).toBeNull();
-  expect(hostElement.querySelector(".stats-signins")).toBeTruthy();
-});
-
-it("opens Settings from a source block action with its address", async () => {
-  const source = "2001:db8::5";
-  const onOpenSettings = vi.fn();
-  fetchMock.mockImplementation((input: RequestInfo | URL) => {
-    const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/security/sign-ins/summary") {
-      return Promise.resolve(json({
-        available: true,
-        from: 1_700_000_000_000,
-        to: 1_700_086_400_000,
-        totals: {
-          password_failed: 1, factor_required: 0, factor_failed: 0, success: 0,
-          throttled: 0, challenge_expired: 0, unresolved: 0,
-        },
-        topSources: [{ source, failures: 1, lastAt: 1_700_000_100_000 }],
-      }));
-    }
-    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json({ available: true, items: [] }));
-    if (url.pathname === "/api/security/rules") {
-      return Promise.resolve(json({
-        available: true, bans: [], exceptions: [], currentAddress: source, canCreateBan: true,
-      }));
-    }
-    return reply(input, data);
-  });
-  await act(async () => {
-    root.render(<StatsPanel onError={vi.fn()} onOpenSettings={onOpenSettings} initialSection="signIns"/>);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-
-  const block = [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-signins-sources button")]
-    .find((button) => button.textContent === en["stats.rules.blockInSettings"])!;
-  await act(async () => { block.click(); });
-  expect(onOpenSettings).toHaveBeenCalledTimes(1);
-  expect(takePendingBlockRange()).toBe(source);
-  expect(hostElement.querySelector(".stats-rules-ban-form")).toBeNull();
-});
-
-it("keeps the security period when the background traffic request fails", async () => {
-  const onError = vi.fn();
-  await act(async () => { root.render(<StatsPanel onError={onError} onOpenSettings={vi.fn()}/>); });
-  await act(async () => { periodButton("year").click(); });
-  fetchMock.mockImplementation((input: RequestInfo | URL) => {
-    const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/stats") return Promise.resolve(json({ error: "fail" }, 500));
-    if (url.pathname.startsWith("/api/security/")) return Promise.resolve(json({ available: false }));
-    return reply(input, data);
-  });
-  await act(async () => { sectionButton("Sign-in security").click(); });
-  const periods = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://localhost"))
-    .filter((url) => url.pathname.startsWith("/api/security/sign-ins")).map((url) => url.searchParams.get("hours"));
-  expect(new Set(periods)).toEqual(new Set(["2160"]));
-  expect(onError).not.toHaveBeenCalled();
-});
-
-it("offers no sign-in security section on a restricted instance", async () => {
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()} restricted/>); });
-  expect(hostElement.querySelector(".stats-sections")).toBeNull();
-  expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/security/"))).toBe(false);
+  expect([...hostElement.querySelectorAll(".stats-periods button")].some((button) => button.textContent === "year")).toBe(true);
 });

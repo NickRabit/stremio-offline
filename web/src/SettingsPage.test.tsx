@@ -83,15 +83,14 @@ afterEach(() => {
 const render = async (over: Partial<AppSettings> = {}, restricted = false, role: Session["role"] = "user", profiles: SourceProfile[] | null = sourceProfiles) => {
   const onSave = vi.fn(() => Promise.resolve());
   const onAddonsChanged = vi.fn(() => Promise.resolve());
-  const onOpenStats = vi.fn();
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
       onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
-      onNotify={vi.fn()} onError={vi.fn()} onOpenStats={onOpenStats}/>);
+      onNotify={vi.fn()} onError={vi.fn()}/>);
   });
-  return { onSave, onAddonsChanged, onOpenStats };
+  return { onSave, onAddonsChanged };
 };
 
 const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
@@ -458,17 +457,30 @@ describe("SettingsPage search and external opens", () => {
     });
   };
 
-  it("finds Real-Debrid through its control name and reveals the card", async () => {
+  it("finds Real-Debrid through its control name under Services, next to TMDB", async () => {
     stubSourceProfiles();
     await render({}, false, "admin");
     await search("real");
     const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
-      .find((candidate) => candidate.textContent?.includes("Source selection rules"));
+      .find((candidate) => candidate.textContent?.includes(en["settings.section.services"]));
     expect(hit).toBeTruthy();
     expect(hit?.textContent).toContain(en["debrid.title"]);
     await act(async () => { hit!.click(); await Promise.resolve(); });
-    expect(selectedTab()?.id).toBe("settings-tab-rules");
-    expect(host.querySelector(".credentials-section")?.classList.contains("settings-reveal")).toBe(true);
+    expect(selectedTab()?.id).toBe("settings-tab-services");
+    const debrid = [...host.querySelectorAll<HTMLElement>(".credentials-section")]
+      .find((section) => section.textContent?.includes(en["debrid.title"]));
+    expect(debrid?.classList.contains("settings-reveal")).toBe(true);
+  });
+
+  it("shows Real-Debrid in Services and not in Source selection rules", async () => {
+    stubSourceProfiles();
+    await render({}, false, "admin");
+    await selectTab(en["settings.section.rules"]);
+    const grid = () => host.querySelector(".settings-grid")?.textContent ?? "";
+    expect(grid()).not.toContain(en["debrid.title"]);
+    await selectTab(en["settings.section.services"]);
+    expect(grid()).toContain(en["debrid.title"]);
+    expect(grid()).toContain(en["tmdb.title"]);
   });
 
   it("finds Addons by the manifest URL setting", async () => {
@@ -589,29 +601,23 @@ describe("SettingsPage search and external opens", () => {
       }
       return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
     }));
-    const { onOpenStats } = await render({}, false, "admin");
+    await render({}, false, "admin");
     await selectTab("Security and privacy");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
     const sections = [...host.querySelectorAll<HTMLElement>(".settings-grid > section")];
     expect(sections.map((section) => section.className.split(" ").find((name) =>
-      ["sign-in-settings", "sign-in-rules-settings", "security-privacy-section"].includes(name))))
-      .toEqual(["sign-in-settings", "sign-in-rules-settings", "security-privacy-section"]);
+      ["sign-in-settings", "sign-in-attempts-settings", "sign-in-rules-settings", "security-privacy-section"].includes(name))))
+      .toEqual(["sign-in-settings", "sign-in-attempts-settings", "sign-in-rules-settings", "security-privacy-section"]);
     expect(host.querySelectorAll(".settings-section-head strong").length)
       .toBe(new Set([...host.querySelectorAll(".settings-section-head strong")].map((node) => node.textContent)).size);
-    expect(host.querySelector(".sign-in-settings .sign-in-stats-link")).not.toBeNull();
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')).not.toBeNull();
     expect(host.querySelector(".stats-rules-ban-form")).not.toBeNull();
     expect(host.textContent).toContain(en["stats.rules.bans"]);
     expect(host.textContent).toContain(en["stats.rules.exceptions"]);
-
-    const openStats = [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === en["settings.openStats"])!;
-    await act(async () => { openStats.click(); });
-    expect(onOpenStats).toHaveBeenCalledWith("signIns");
   });
 
-  it("keeps sign-in rules and the statistics link out of restricted Security", async () => {
+  it("keeps sign-in attempts and rules out of restricted Security", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       const notifications = notificationStub(url);
@@ -627,7 +633,7 @@ describe("SettingsPage search and external opens", () => {
 
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')?.disabled).toBe(true);
     expect(host.querySelector(".sign-in-rules-settings")).toBeNull();
-    expect(host.querySelector(".sign-in-stats-link")).toBeNull();
+    expect(host.querySelector(".sign-in-attempts-settings")).toBeNull();
     expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`)).not.toBeNull();
   });
 
