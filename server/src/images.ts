@@ -490,9 +490,9 @@ export class ImageProxy {
 
   /** Remote address in, opaque link out. Anything already local is left alone. A width other
    *  than the listing tile registers a separate entry, so a wider picture is its own file. */
-  proxied(value?: string, width: number = TILE_WIDTH): string | undefined {
+  proxied(value?: string, width: number = TILE_WIDTH, always = false): string | undefined {
     if (!value) return value ?? undefined;
-    if (!secureMode() || !/^https?:\/\//i.test(value)) return value;
+    if ((!always && !secureMode()) || !/^https?:\/\//i.test(value)) return value;
     const target = artworkWidth(width);
     const id = idFor(value, target);
     const known = this.index.get(id);
@@ -519,20 +519,21 @@ export class ImageProxy {
 
   /** Whatever the interface may put in an `<img>`: the named fields, episode stills and
    *  the loose gallery arrays addons attach. */
-  private rewriteGallery(value: unknown, width: number = TILE_WIDTH): unknown {
+  private rewriteGallery(value: unknown, width: number = TILE_WIDTH, always = false): unknown {
     if (!Array.isArray(value)) return value;
     return value.map((entry) => {
-      if (typeof entry === "string") return this.proxied(entry, width);
+      if (typeof entry === "string") return this.proxied(entry, width, always);
       if (!entry || typeof entry !== "object") return entry;
       const item = entry as Record<string, unknown>;
       const next = { ...item };
       const target = item.kind === "poster" || item.shape === "poster" ? TILE_WIDTH : width;
-      for (const key of ["url", "src", "thumbnail"]) if (typeof item[key] === "string") next[key] = this.proxied(item[key] as string, target);
+      for (const key of ["url", "src", "thumbnail"]) if (typeof item[key] === "string") next[key] = this.proxied(item[key] as string, target, always);
       return next;
     });
   }
 
-  rewriteMeta<T extends MetaItem>(item: T, detail = false): T {
+  /** `always` proxies even with secure mode off: a TV addon client talks to the NAS only. */
+  rewriteMeta<T extends MetaItem>(item: T, detail = false, always = false): T {
     const width = detail ? DETAIL_WIDTH : TILE_WIDTH;
     // The listing narrows a Metahub backdrop to a tile; the detail page draws it full width.
     const background = typeof item.background === "string" ? (detail ? item.background : narrowArtwork(item.background)) : item.background;
@@ -541,31 +542,31 @@ export class ImageProxy {
     // back to the gallery's own picture, the video frame, or its gradient.
     const duplicated = typeof item.background === "string" && item.background === item.poster;
     // Secure mode off still narrows a background: the page then loads it from the CDN itself.
-    if (!secureMode()) return background === item.background && !duplicated ? item : { ...item, background: duplicated ? undefined : background };
+    if (!always && !secureMode()) return background === item.background && !duplicated ? item : { ...item, background: duplicated ? undefined : background };
     const videos = item.videos?.map((video) => {
       const next = { ...video };
-      for (const key of ["thumbnail", "poster"]) if (typeof video[key] === "string") next[key] = this.proxied(video[key] as string);
+      for (const key of ["thumbnail", "poster"]) if (typeof video[key] === "string") next[key] = this.proxied(video[key] as string, TILE_WIDTH, always);
       return next.thumbnail === video.thumbnail && next.poster === video.poster ? video : next;
     });
     const cast = Array.isArray(item.cast)
       ? item.cast.map((member) => {
         if (!member || typeof member !== "object") return member;
         const next = { ...member as Record<string, unknown> };
-        for (const key of ["profile", "photo"]) if (typeof next[key] === "string") next[key] = this.proxied(next[key] as string);
+        for (const key of ["profile", "photo"]) if (typeof next[key] === "string") next[key] = this.proxied(next[key] as string, TILE_WIDTH, always);
         return next;
       })
       : item.cast;
     const galleries: Record<string, unknown> = {};
-    for (const key of ["images", "screenshots"]) if (key in item) galleries[key] = this.rewriteGallery(item[key], width);
+    for (const key of ["images", "screenshots"]) if (key in item) galleries[key] = this.rewriteGallery(item[key], width, always);
     const safe = { ...item };
     delete safe.website;
     delete safe.links;
     return {
       ...safe,
       ...galleries,
-      poster: this.proxied(item.poster),
-      background: duplicated ? undefined : this.proxied(background, width),
-      logo: typeof item.logo === "string" ? this.proxied(item.logo) : item.logo,
+      poster: this.proxied(item.poster, TILE_WIDTH, always),
+      background: duplicated ? undefined : this.proxied(background, width, always),
+      logo: typeof item.logo === "string" ? this.proxied(item.logo, TILE_WIDTH, always) : item.logo,
       ...(videos ? { videos } : {}),
       ...(cast !== undefined ? { cast } : {}),
     };

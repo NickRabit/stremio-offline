@@ -39,10 +39,11 @@ export interface CatalogDefinition {
   type: string;
   id: string;
   name?: string;
-  extra?: Array<{ name: string; isRequired?: boolean; options?: string[] }>;
+  extra?: Array<{ name: string; isRequired?: boolean; options?: string[]; optionsLimit?: number }>;
   /** An older spelling of the same thing, which addons still send. */
   extraSupported?: string[];
   extraRequired?: string[];
+  genres?: string[];
 }
 
 export interface StremioManifest {
@@ -89,7 +90,7 @@ export interface StreamItem {
   subtitles?: SubtitleItem[];
   audioLanguages?: string[];
   subtitleLanguages?: string[];
-  audioLanguagesGuessed?: true;
+  audioLanguagesGuessed?: boolean;
   behaviorHints?: {
     notWebReady?: boolean;
     filename?: string;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectLanguage, normalizeLanguage, pickByLanguage } from "./language.js";
+import { detectLanguage, normalizeLanguage, pickByLanguage, stremioLanguage } from "./language.js";
 
 test("different spellings of one language give the same code", () => {
   for (const value of ["cs", "cz", "cze", "ces", "Czech", "čeština", "CS"]) assert.equal(normalizeLanguage(value), "cs");
@@ -10,6 +10,12 @@ test("different spellings of one language give the same code", () => {
 test("a code with a region is shortened to the language", () => {
   assert.equal(normalizeLanguage("en-US"), "en");
   assert.equal(normalizeLanguage("pt_BR"), "pt");
+});
+
+test("Stremio subtitle languages use ISO 639-2/B", () => {
+  assert.equal(stremioLanguage("cs"), "cze");
+  assert.equal(stremioLanguage("en"), "eng");
+  assert.equal(stremioLanguage("xx"), undefined);
 });
 
 test("unknown and empty input does not throw", () => {

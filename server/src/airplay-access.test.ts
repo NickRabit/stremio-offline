@@ -45,6 +45,20 @@ test("AirPlay grants expire and are revoked by stop and logout", () => {
   }
 });
 
+test("a withdrawn AirPlay grant is refused and removed while existing grants still work", () => {
+  const f = fixture();
+  let allowed = true;
+  f.access.create("withdrawn", f.owner, f.root, () => allowed);
+  const withdrawn = new URL(f.access.url("withdrawn", `/api/media/${f.root}`), "http://test").searchParams.get("airplay");
+  allowed = false;
+  assert.equal(f.access.authorize("GET", `/api/media/${f.root}`, withdrawn), undefined);
+  allowed = true;
+  assert.equal(f.access.authorize("GET", `/api/media/${f.root}`, withdrawn), undefined, "the withdrawn grant was removed");
+
+  const ordinary = new URL(f.access.url("playback-1", `/api/media/${f.root}`), "http://test").searchParams.get("airplay");
+  assert.equal(f.access.authorize("GET", `/api/media/${f.root}`, ordinary)?.owner.sid, f.owner.sid);
+});
+
 test("AirPlay grants never extend the login lifetime", () => {
   const f = fixture();
   const shortOwner = { userId: "user", sid: "short", expiresAt: 2000 };
@@ -87,4 +101,23 @@ test("an ordinary request carrying no AirPlay token stays out of the log", async
     await flushLog();
   }
   assert.equal(written.filter((line) => line.includes("AirPlay")).length, 0);
+});
+
+test("keep shares a live TV addon grant and only addon grants count as cross-origin", () => {
+  const { resources, owner, root, access, token, advance } = fixture();
+  access.keep("addon-1", owner, root);
+  const first = new URL(access.url("addon-1", `/api/media/${root}`), "http://test").searchParams.get("airplay");
+  access.keep("addon-1", owner, root);
+  const second = new URL(access.url("addon-1", `/api/media/${root}`), "http://test").searchParams.get("airplay");
+  assert.equal(second, first, "a second open keeps the token the first player is using");
+  assert.ok(access.authorize("GET", `/api/media/${root}`, first));
+  assert.equal(access.isAddonGrant(first), true);
+  assert.equal(access.isAddonGrant(token), false, "an AirPlay grant is not a TV addon grant");
+  assert.equal(access.isAddonGrant("forged"), false);
+  const other = resources.add({ url: "https://example.test/other.mp4" }, owner, "media");
+  access.keep("addon-1", owner, other);
+  const replaced = new URL(access.url("addon-1", `/api/media/${other}`), "http://test").searchParams.get("airplay");
+  assert.notEqual(replaced, first, "a different resource gets its own grant");
+  advance(12 * 60 * 60_000);
+  assert.equal(access.isAddonGrant(replaced), false);
 });

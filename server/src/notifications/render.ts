@@ -64,6 +64,13 @@ const pluralForm = (text: Exclude<NotifyText, string>, language: string, count: 
   return (text as Record<string, string | undefined>)[category] ?? text.other;
 };
 
+const localizedText = (key: string, language: string): NotifyText => {
+  const effectiveLanguage = NOTIFY_STRINGS[language] ? language : "en";
+  const entry = NOTIFY_STRINGS[effectiveLanguage]?.[key] ?? NOTIFY_STRINGS.en?.[key];
+  if (entry === undefined) throw new Error(`Missing notification string ${key}`);
+  return entry;
+};
+
 const translate = (
   key: string,
   values: Record<string, string | number>,
@@ -71,14 +78,18 @@ const translate = (
   count?: number,
 ): string => {
   const effectiveLanguage = NOTIFY_STRINGS[language] ? language : "en";
-  const entry: NotifyText | undefined = NOTIFY_STRINGS[effectiveLanguage]?.[key] ?? NOTIFY_STRINGS.en?.[key];
-  if (entry === undefined) throw new Error(`Missing notification string ${key}`);
+  const entry = localizedText(key, language);
   const text = typeof entry === "string"
     ? entry
     : pluralForm(entry, effectiveLanguage, count ?? 0);
   return text.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
     Object.hasOwn(values, name) ? String(values[name]) : placeholder);
 };
+
+export function uiText(key: string, language: string): string {
+  const entry = localizedText(key, language);
+  return typeof entry === "string" ? entry : entry.other;
+}
 
 export function textFor(
   key: string,

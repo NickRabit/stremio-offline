@@ -34,6 +34,41 @@ const ALIASES: Record<string, string[]> = {
 const LOOKUP = new Map<string, string>();
 for (const [code, aliases] of Object.entries(ALIASES)) for (const alias of aliases) LOOKUP.set(alias, code);
 
+const STREMIO_LANGUAGES: Readonly<Record<string, string>> = {
+  cs: "cze",
+  sk: "slo",
+  en: "eng",
+  de: "ger",
+  pl: "pol",
+  hu: "hun",
+  fr: "fre",
+  es: "spa",
+  it: "ita",
+  ru: "rus",
+  uk: "ukr",
+  ja: "jpn",
+  ko: "kor",
+  zh: "chi",
+  pt: "por",
+  nl: "dut",
+  da: "dan",
+  sv: "swe",
+  no: "nor",
+  fi: "fin",
+  ro: "rum",
+  bg: "bul",
+  hr: "hrv",
+  sr: "srp",
+  el: "gre",
+  tr: "tur",
+  ar: "ara",
+  he: "heb",
+  hi: "hin",
+};
+
+export const stremioLanguage = (code?: string): string | undefined =>
+  code && Object.hasOwn(STREMIO_LANGUAGES, code.toLowerCase()) ? STREMIO_LANGUAGES[code.toLowerCase()] : undefined;
+
 export const LANGUAGE_NAMES: Record<string, string> = {
   cs: "Čeština", sk: "Slovenština", en: "Angličtina", de: "Němčina", pl: "Polština", hu: "Maďarština",
   fr: "Francouzština", es: "Španělština", it: "Italština", ru: "Ruština", uk: "Ukrajinština",

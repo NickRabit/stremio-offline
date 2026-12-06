@@ -13,7 +13,7 @@ import {
   HOME_BECAUSE_DEADLINE_MS, HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
   arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeListRowId, homeRowOrder, mergeResume, parseHomeLayout,
   parseResumeFilter, resumePage, tmdbIdOfIdentity,
-  type HomeCard, type HomeFilterRow, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
+  type HomeCard, type HomeFilterRow, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeOrderEntry as WebHomeOrderEntry, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
   withEpisodeNaming, type BuiltinHomeRowId, type RemoteHomeCard, type ResumeCard, type ResumeCatalogueItem, type ResumeFileItem, type ResumeIdentity, type ResumeSources,
 } from "../home.js";
 import { libraryFor, libraryPath, libraryPathOpen, libraryVisible, parseLibraryPath, posixBase, showsInContinueWatching, showsInFavorites, showsOnHome, type LibraryRecord, type Viewer } from "../libraries.js";
@@ -73,6 +73,24 @@ interface RowProof { authority: MediaServerAuthority; cards: RemoteCards }
 /** A title at or past this share of its duration counts as finished, so Tonight does not top
  *  up from it. The same threshold `POST /api/progress` uses to forget a position. */
 const PROGRESS_DONE = 0.94;
+
+export interface HomeOrderEntry {
+  id: HomeRowId;
+  kind: "builtin" | "feed" | "list" | "filter";
+  /** The name the web draws: the feed / list / filter name. Absent for built-in rows. */
+  title?: string;
+  /** Feed rows only: the addon catalogue behind the row. */
+  feed?: { addonKey: string; type: string; catalogId: string };
+}
+
+export interface HomeBuilder {
+  /** The request account's visible Home rows in Home order. Builds nothing, fetches nothing. */
+  order(req: express.Request): HomeOrderEntry[];
+  /** One row of that order built exactly as `/api/home` builds it (episode naming applied,
+   *  remote proofs asserted, `requireAccess(req)` at the end). `undefined` for an id not in
+   *  the visible order. With `remote: false` no media-server lookup runs at all. */
+  row(req: express.Request, res: express.Response, id: HomeRowId, options: { remote: boolean }): Promise<HomeRow | undefined>;
+}
 
 export interface HomeDeps extends RouteContext {
   lists: ListStore;
@@ -200,8 +218,10 @@ const shuffleOf = (raw: unknown): number => {
   return Number.isFinite(value) ? Math.min(99, Math.max(0, value)) : 0;
 };
 
-export function registerHomeRoutes(app: express.Application, deps: HomeDeps): void {
+export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
   const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const remoteDisabled = new WeakMap<express.Request, true>();
+  const remoteIsDisabled = (req: express.Request): boolean => remoteDisabled.get(req) === true;
 
   /** A key the caller may open now: its library is still configured, switched on and granted.
    *  `pathVisible` covers the removed and the lost-grant case; the enabled switch is Home's.
@@ -308,6 +328,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
 
   const listRemoteStates = new WeakMap<express.Request, Promise<ListRemoteState>>();
   const listRemoteState = (req: express.Request): Promise<ListRemoteState> => {
+    if (remoteIsDisabled(req)) {
+      return Promise.resolve({ libraries: [], enabled: new Set(), providers: new Map() });
+    }
     const remembered = listRemoteStates.get(req);
     if (remembered) return remembered;
     const loading = remoteLibraries(req).then((all) => {
@@ -478,8 +501,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       const visible = items.filter((item) => itemVisible(item, { child: false }, localTitles, remote.enabled));
       return {
         status: "ok",
-        items: visible.slice(0, HOME_ROW_LIMIT).map((item): HomeCard =>
-          listCardBase(list, item, itemAvailability(item, localTitles, remote.providers))),
+        items: visible.slice(0, HOME_ROW_LIMIT).map((item): HomeCard => {
+          const card = listCardBase(list, item, itemAvailability(item, localTitles, remote.providers));
+          // A title only a media server holds stays tied to those libraries, so a reader that
+          // checks access again later (the TV) can tell when it is gone.
+          if (item.origins.catalog || localTitles.has(`${item.type}:${item.titleId}`)) return card;
+          return { ...card, remoteOrigins: item.origins.remote.filter((id) => remote.enabled.has(id)) };
+        }),
         hasMore: visible.length > HOME_ROW_LIMIT,
       };
     }
@@ -507,6 +535,14 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
         if (local) cards.set(index, local);
         else misses.push({ index, item });
       });
+      if (remoteIsDisabled(req)) {
+        const cardsInOrder = [...cards.entries()].sort((left, right) => left[0] - right[0]).map(([, card]) => card);
+        return {
+          status: "ok" as const,
+          items: cardsInOrder.slice(0, HOME_ROW_LIMIT),
+          hasMore: cardsInOrder.length > HOME_ROW_LIMIT,
+        };
+      }
       let next = 0;
       const worker = async () => {
         for (;;) {
@@ -572,6 +608,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
 
   const resumeSources = async (req: express.Request, home: boolean): Promise<{ sources: ResumeSources; partial: boolean; pending: boolean; proof?: RowProof }> => {
     const authority = authorityOf(req);
+    const remoteEnabled = !remoteIsDisabled(req);
     const [progress, resume, remote] = await Promise.all([
       timed(req, "resume-progress", personal.progressRows(req, {
         markerLimit: HOME_MARKER_LIMIT, deadlineMs: homeLookupDeadlineMs, addonFilter: true,
@@ -585,7 +622,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       timed(req, "resume-files", personal.libraryResumeItems(req, { onHome: home, skip: 0, limit: home ? 120 : HOME_RESUME_FILE_LIMIT })),
       // The account's own verified remote resume cards. A failure here only drops this half;
       // the local and add-on halves are built above and never depend on it.
-      timed(req, "resume-remote", remotePersonal.cards(authority, { filter: "resume", onHome: home, limit: 1000 })).then((cards) => cards, () => undefined),
+      remoteEnabled
+        ? timed(req, "resume-remote", remotePersonal.cards(authority, { filter: "resume", onHome: home, limit: 1000 })).then((cards) => cards, () => undefined)
+        : Promise.resolve(undefined),
     ]);
     // The addon's own switches for the row, as the catalogue row reads them: a row whose addon
     // is gone, or that never recorded one, stays. Home also drops an add-on switched off there.
@@ -644,7 +683,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       : undefined;
     return {
       sources: { catalogue, files, ...(remote ? { remote: remote.items } : {}), ...(imdbOf ? { imdbOf } : {}) },
-      partial: progress.partial || remote === undefined || remote.partial === true,
+      partial: progress.partial || (remoteEnabled && (remote === undefined || remote.partial === true)),
       pending: resume.pending,
       ...(remote ? { proof: { authority, cards: remote } } : {}),
     };
@@ -789,12 +828,15 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
       ...(item.year ? { year: item.year } : {}),
     });
     const authority = authorityOf(req);
+    const remoteEnabled = !remoteIsDisabled(req);
     // The local half draws a starred title once; a media-server record of the same title is left
     // out, so the shelf never shows it twice.
-    const remote = await remotePersonal.cards(authority, {
-      filter: "favorites", onHome: true, limit: HOME_ROW_LIMIT,
-      ...(starredTitles.size ? { excludeTitles: starredTitles } : {}),
-    }).catch(() => undefined);
+    const remote = remoteEnabled
+      ? await remotePersonal.cards(authority, {
+        filter: "favorites", onHome: true, limit: HOME_ROW_LIMIT,
+        ...(starredTitles.size ? { excludeTitles: starredTitles } : {}),
+      }).catch(() => undefined)
+      : undefined;
     if (remote) proofs.push({ authority, cards: remote });
     const remoteDeadline = Date.now() + homeLookupDeadlineMs;
     const remoteCards = await mapBounded(remote?.items ?? [], 4, async (card) => {
@@ -810,7 +852,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     });
     const cards = fairFavorites(local, remoteCards);
     const total = page.total + (remote?.total ?? 0);
-    return { status: "ok", items: cards, hasMore: total > cards.length, ...(remote === undefined ? { partial: true } : {}) };
+    return { status: "ok", items: cards, hasMore: total > cards.length, ...(remoteEnabled && remote === undefined ? { partial: true } : {}) };
   };
 
   /** Files the app first met after its baseline, newest first. A file the library knows as an
@@ -1266,13 +1308,76 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     confirm: (_req, viewer) => Promise.resolve(confirmRow(viewer)),
   };
 
+  const arrangementForRequest = (req: express.Request): {
+    account: UserRecord | undefined;
+    viewer: Viewer;
+    arrangement: Arrangement;
+    visible: HomeRowId[];
+  } => {
+    const account = currentUser(req);
+    const viewer = viewerOf(account);
+    const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
+    return { account, viewer, arrangement, visible: arrangement.arranged.filter((id) => !arrangement.hidden.has(id)) };
+  };
+
+  const buildRow = async (
+    req: express.Request,
+    res: express.Response,
+    viewer: Viewer,
+    arrangement: Arrangement,
+    id: HomeRowId,
+    childList = false,
+    proofs: RowProof[] = [],
+  ): Promise<HomeRow> => {
+    const target = arrangement.targets.get(id);
+    const list = arrangement.lists.get(id);
+    const filter = arrangement.filters.get(id);
+    if (target) return addonCatalogRow(req, viewer, id, target);
+    if (list) return listTitleRow(req, res, viewer, list, childList);
+    if (filter) return filterRow(req, viewer, filter);
+    return builders[id as BuiltinHomeRowId](req, viewer, proofs);
+  };
+
+  const orderedHome = (arrangement: Arrangement, visible: readonly HomeRowId[]): HomeOrderEntry[] => visible.map((id) => {
+    const target = arrangement.targets.get(id);
+    const list = arrangement.lists.get(id);
+    const filter = arrangement.filters.get(id);
+    if (target) return {
+      id,
+      kind: "feed",
+      title: feedTitle(target),
+      feed: { addonKey: target.addon.key, type: target.definition.type, catalogId: target.definition.id },
+    };
+    if (list) return { id, kind: "list", title: list.name };
+    if (filter) return { id, kind: "filter", title: filter.name };
+    return { id, kind: "builtin" };
+  });
+
+  const homeBuilder: HomeBuilder = {
+    order: (req) => {
+      const { arrangement, visible } = arrangementForRequest(req);
+      return orderedHome(arrangement, visible);
+    },
+    row: async (req, res, id, options) => {
+      if (!options.remote) remoteDisabled.set(req, true);
+      const { account, viewer, arrangement, visible } = arrangementForRequest(req);
+      if (!visible.includes(id)) return undefined;
+      const proofs: RowProof[] = [];
+      const target = arrangement.targets.get(id);
+      if (target) catalogs.visited([target]);
+      const row = await buildRow(req, res, viewer, arrangement, id, Boolean(account?.child), proofs);
+      for (const proof of proofs) remotePersonal.assertCardsCurrent(proof.authority, proof.cards);
+      requireAccess(req);
+      row.items = row.items.map(withEpisodeNaming);
+      return row;
+    },
+  };
+
   app.get("/api/home", asyncRoute(async (req, res) => {
     // Sign-in first, even when every named row is unknown: the answer is the same 401 the
     // personal routes give, never a filtered envelope for a request that names nobody.
-    const account = currentUser(req);
-    const viewer = viewerOf(account);
+    const { account, viewer, arrangement } = arrangementForRequest(req);
     res.set("Cache-Control", "private, no-store");
-    const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
     let visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
     const requested = requestedRows(req.query.rows, arrangement.targets, arrangement.lists, arrangement.filters);
     const childRows = new Map<HomeRowId, HomeRow>();
@@ -1290,7 +1395,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     }
     // A hidden shelf is not built and not warmed: a row the account hid never reaches its addon.
     catalogs.visited(visible.flatMap((id) => { const target = arrangement.targets.get(id); return target ? [target] : []; }));
-    const order = visible.map((id) => {
+    const order: WebHomeOrderEntry[] = visible.map((id) => {
       const target = arrangement.targets.get(id);
       const list = arrangement.lists.get(id);
       const filter = arrangement.filters.get(id);
@@ -1312,18 +1417,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     const proofs: RowProof[] = [];
     await Promise.all(requested.filter((id) => ordered.has(id)).map(async (id) => {
       try {
-        const catalogRow = arrangement.targets.get(id);
-        const listRow = arrangement.lists.get(id);
-        const filterDefinition = arrangement.filters.get(id);
         const prepared = childRows.get(id);
-        rows[id] = prepared
-          ?? (catalogRow
-            ? await addonCatalogRow(req, viewer, id, catalogRow)
-            : listRow
-              ? await listTitleRow(req, res, viewer, listRow, false)
-              : filterDefinition
-                ? await filterRow(req, viewer, filterDefinition)
-                : await builders[id as BuiltinHomeRowId](req, viewer, proofs));
+        rows[id] = prepared ?? await buildRow(req, res, viewer, arrangement, id, false, proofs);
       } catch (error) {
         rows[id] = { status: "error", error: rowError(error), items: [], hasMore: false };
       }
@@ -1404,4 +1499,6 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): vo
     };
     res.json(response);
   }));
+
+  return homeBuilder;
 }

@@ -197,6 +197,10 @@ const PLAYBACK_RESTART_MS = 120_000;
 const PLAYBACK_START_MS = 180_000;
 
 const q = (values: Record<string, string | number | undefined>) => new URLSearchParams(Object.entries(values).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
+const tvAddonInstallationPath = (childId?: string) => {
+  const query = q({ childId });
+  return `/api/tv-addon/installation${query ? `?${query}` : ""}`;
+};
 
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
@@ -387,6 +391,12 @@ export const api = {
   clearDeviceTransfers: () => request<void>("/api/device-transfers", { method: "DELETE" }),
   settings: () => request<SettingsView>("/api/settings"),
   updateSettings: (patch: SettingsPatch) => request<SettingsView>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  tvAddonInstallation: (childId?: string) =>
+    request<{ active: boolean }>(tvAddonInstallationPath(childId)),
+  issueTvAddonInstallation: (childId?: string) =>
+    request<{ active: boolean; manifestUrl: string }>(tvAddonInstallationPath(childId), { method: "POST", body: "{}" }),
+  revokeTvAddonInstallation: (childId?: string) =>
+    request<{ active: boolean }>(tvAddonInstallationPath(childId), { method: "DELETE", body: "{}" }),
   notificationSettings: () => request<NotificationSettingsView>("/api/notifications/settings"),
   updateNotificationSettings: (patch: { events?: Partial<Record<NotificationKind, boolean>>; allAccounts?: boolean; quiet?: { from: string; to: string } | null }) =>
     request<NotificationSettingsView>("/api/notifications/settings", { method: "PATCH", body: JSON.stringify(patch) }),
