@@ -9,11 +9,14 @@ import {
   issueAddonInstallation,
   readAddonInstallation,
   readAddonInstallationAccount,
+  rememberAddonInstallation,
+  revealAddonInstallation,
   revokeAddonInstallation,
 } from "../addon-installation.js";
 import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, STREAM_TIMEOUT_MS, streams as addonStreams, supports } from "../addons.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { addonIdentity } from "../addon-identity.js";
+import { verifyPassword } from "../auth.js";
 import { build } from "../build.js";
 import { AppError } from "../errors.js";
 import type { ImageProxy } from "../images.js";
@@ -37,6 +40,7 @@ import { openRemoteContent } from "../media-server-reference.js";
 import type { MediaConnectionRecord, PublicRemoteItem, RemoteLibraryRecord, RemoteLibraryType } from "../media-server-types.js";
 import { ResourceError, safeSourceText, type MediaResources, type ResourceOwner } from "../media-resources.js";
 import type { MediaInfo } from "../probe.js";
+import { authRequestLimiter } from "../request-limits.js";
 import { ForbiddenError } from "../roles.js";
 import { HOME_BUILTIN_LABELS, withEpisodeNaming, type HomeCard, type BuiltinHomeRowId, type HomeRowId } from "../home.js";
 import { homeCatalogExtras } from "../home-catalogs.js";
@@ -44,9 +48,11 @@ import { uiText } from "../notifications/render.js";
 import { normalizeLanguage, stremioLanguage, UI_LANGUAGES } from "../language.js";
 import { sourceVideoFacts } from "../source-rule-verdict.js";
 import { subtitleVtt } from "../subtitle-text.js";
+import { matchFactor, spendFactor } from "../two-factor.js";
 import { audioLabel, heightLabel, rangeLabel, sourceFactsLine, sourceLanguagesLine, videoCodecLabel } from "../tv-source-label.js";
 import type { AddonRecord, CatalogDefinition, MetaItem, PublicStream, StreamItem } from "../types.js";
 import { findUserById, twoFactorSetupRequired, USER_ID, type UserRecord } from "../users.js";
+import type { VerifyAccount } from "./auth.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 import type { HomeBuilder } from "./home.js";
 
@@ -475,6 +481,8 @@ export interface TvMediaServerDeps {
 }
 
 export interface TvAddonDeps extends RouteContext {
+  /** The account's password and code check with its failure record (`registerAuthRoutes`). */
+  verifyAccount: VerifyAccount;
   home: HomeBuilder;
   actAsInstallation(req: express.Request, bearer: string): UserRecord | undefined;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
@@ -1583,6 +1591,59 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     sendState(res, true, `${base}/tv-addon/${encodeURIComponent(token)}/manifest.json`);
   }));
 
+  // Shows the live link again without rotating it, after the signed-in account confirms its
+  // password (and a code when it has two-factor sign-in on). An administrator confirms with
+  // their own password to see a child's link.
+  const { verifyAccount } = deps;
+  app.post("/api/tv-addon/installation/reveal", mutationRequest, authRequestLimiter({
+    userId: (req) => currentUser(req)?.id,
+  }), asyncRoute(async (req, res) => {
+    const actor = actorRequired(currentUser(req));
+    const childId = targetChildId(req);
+    const base = addonBaseUrl(req);
+    if (!base) throw new AppError("The addon address is not available. Configure PUBLIC_URL.", "err.tvAddonOrigin", 409);
+    const body = req.body as { currentPassword?: unknown; code?: unknown; recoveryCode?: unknown } | undefined;
+    const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
+    const code = typeof body?.code === "string" ? body.code : undefined;
+    const recoveryCode = typeof body?.recoveryCode === "string" ? body.recoveryCode : undefined;
+    let token: string | undefined;
+    await verifyAccount(actor.id, async () => {
+      deps.requireAccess(req);
+      const checked = liveActor({ users: store.users(), settings: store.settings() }, actor);
+      if (!await verifyPassword(currentPassword, checked.passwordHash)) {
+        throw new AppError("The current password is wrong.", "err.wrongCurrentPassword");
+      }
+      const reveal = (state: { users?: UserRecord[]; settings: Parameters<typeof twoFactorSetupRequired>[1] }) => {
+        deps.requireAccess(req);
+        const current = liveActor(state, actor);
+        // The password checked above must still be the account's: a change in between rotates
+        // the secret anyway, but the answer should not depend on that.
+        if (current.passwordHash !== checked.passwordHash) throw new ForbiddenError();
+        return { current, subject: subjectFor(state.users ?? [], current, childId) };
+      };
+      if (checked.twoFactor) {
+        if (code === undefined && recoveryCode === undefined) {
+          throw new AppError("Enter a code from your authenticator app or a recovery code.", "err.codeRequired", 400);
+        }
+        await store.update((state) => {
+          const { current, subject } = reveal(state);
+          if (!current.twoFactor) throw new ForbiddenError();
+          const matched = matchFactor(current.twoFactor, { code, recoveryCode });
+          if (!matched) throw new AppError("The code is wrong.", "err.badCode", 400);
+          current.twoFactor = spendFactor(current.twoFactor, matched, { code, recoveryCode });
+          token = revealAddonInstallation(subject);
+        });
+      } else {
+        token = revealAddonInstallation(reveal({ users: store.users(), settings: store.settings() }).subject);
+      }
+    });
+    if (!token) {
+      throw new AppError("This link cannot be shown again. Rotate it to get a new one.", "err.tvAddonNotRevealable", 409);
+    }
+    res.setHeader("cache-control", "private, no-store");
+    sendState(res, true, `${base}/tv-addon/${encodeURIComponent(token)}/manifest.json`);
+  }));
+
   app.delete("/api/tv-addon/installation", mutationRequest, asyncRoute(async (req, res) => {
     const actor = actorRequired(currentUser(req));
     const childId = targetChildId(req);
@@ -1618,11 +1679,24 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     res.status(204).end();
   });
 
+  // A link issued before links were sealed is sealed once, the first time the TV loads it, so
+  // it can be shown again without rotating it. One write per account, never repeated.
+  const remembering = new Set<string>();
+  const rememberLegacyLink = (userId: string, bearer: string) => {
+    if (remembering.has(userId)) return;
+    remembering.add(userId);
+    void store.update((state) => {
+      const user = findUserById(state.users ?? [], userId);
+      return user ? rememberAddonInstallation(user, bearer) : false;
+    }).catch(() => undefined).finally(() => remembering.delete(userId));
+  };
+
   app.get("/tv-addon/:bearer/manifest.json", asyncRoute(async (req, res) => {
     addonHeaders(res);
     const bearer = String(req.params.bearer);
     const install = ADDON_BEARER.test(bearer) ? deps.actAsInstallation(req, bearer) : undefined;
     if (!install) return notFound(res);
+    if (install.addonInstallationSealed === undefined) rememberLegacyLink(install.id, bearer);
     const catalogs = catalogsForInstall(req, install);
     res.json(manifestFor(catalogs, mirroredAddons(install), addonBaseUrl(req)));
   }));

@@ -116,7 +116,11 @@ const withUser = (state: State, id: string, change: (user: UserRecord) => UserRe
   state.users = (state.users ?? []).map((user) => user.id === id ? change(user) : user);
 };
 
-export function registerAuthRoutes(app: express.Application, ctx: RouteContext): void {
+/** Runs a signed-in password (and code) check under the account's failure record: a wrong
+ *  password or code counts against the account, anything else gives the attempt back. */
+export type VerifyAccount = (userId: string, verify: () => Promise<void>) => Promise<void>;
+
+export function registerAuthRoutes(app: express.Application, ctx: RouteContext): { verifyAccount: VerifyAccount } {
   const update = <T>(
     event: SecurityEvent | undefined,
     change: () => Promise<T>,
@@ -191,7 +195,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
   const failedTwoFactorCode = (user: UserRecord) => {
     log("WARN", "Failed two-factor code", { username: user.username });
   };
-  registerDesktopRecoveryKeyRoutes(app, ctx, async (userId, verify) => {
+  const verifyAccount: VerifyAccount = async (userId, verify) => {
     const attempt = reserveAccount(userId);
     try {
       await verify();
@@ -200,7 +204,8 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       throw error;
     }
     accountFailures.release(attempt);
-  });
+  };
+  registerDesktopRecoveryKeyRoutes(app, ctx, verifyAccount);
 
   app.get("/api/auth/me", (req, res) => {
     // The language rides along on the one call the sign-in and setup screens can make
@@ -1144,4 +1149,5 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     });
     res.json({ hasPin: pin !== null });
   }));
+  return { verifyAccount };
 }

@@ -72,6 +72,9 @@ export interface UserRecord {
   /** HMAC-SHA256 of the current addon installation token, under `secret`. */
   addonInstallationDigest?: string;
   addonInstallationSecretTag?: string;
+  /** The current addon link, AES-GCM sealed under a key derived from `secret`, so it can be
+   *  shown again. Never part of an API answer. */
+  addonInstallationSealed?: string;
   /** Absent means the default 30 days; 0 means no user-chosen limit. */
   sessionDays?: number;
 }

@@ -7,7 +7,9 @@ import {
   issueAddonInstallation,
   readAddonInstallationAccount,
   readAddonInstallation,
+  rememberAddonInstallation,
   resolveAddonInstallation,
+  revealAddonInstallation,
   revokeAddonInstallation,
 } from "./addon-installation.js";
 import type { LibraryRecord } from "./libraries.js";
@@ -191,4 +193,57 @@ test("the installation session changes with either the account secret or the sav
   assert.notEqual(addonInstallationSid({ ...account, addonInstallationDigest: "b".repeat(64) }), first);
   assert.equal(readAddonInstallationAccount(sourceWith({ ...account, disabled: true }), { ...account, disabled: true }), undefined);
   assert.equal(readAddonInstallationAccount(sourceWith({ ...account, mustChangePassword: true }), { ...account, mustChangePassword: true }), undefined);
+});
+
+test("the live link can be shown again, and only the live one", () => {
+  const account = user();
+  assert.equal(revealAddonInstallation(account), undefined, "no link, nothing to show");
+  const first = issueAddonInstallation(account);
+  assert.equal(revealAddonInstallation(account), first);
+  assert.equal(revealAddonInstallation(account), first, "showing it does not rotate it");
+  assert.equal(resolveAddonInstallation([account], first), account);
+  assert.equal(account.addonInstallationSealed?.includes(first), false, "the link is not stored in the clear");
+  assert.equal(account.addonInstallationSealed?.includes(first.split(".")[1]!), false);
+
+  const firstSealed = account.addonInstallationSealed!;
+  const second = issueAddonInstallation(account);
+  assert.equal(revealAddonInstallation(account), second);
+  account.addonInstallationSealed = firstSealed;
+  assert.equal(revealAddonInstallation(account), undefined, "an earlier sealed copy never opens beside a newer link");
+
+  issueAddonInstallation(account);
+  const other = user({ id: "usr_b1b2c3d4", secret: account.secret });
+  other.addonInstallationDigest = account.addonInstallationDigest;
+  other.addonInstallationSecretTag = account.addonInstallationSecretTag;
+  other.addonInstallationSealed = account.addonInstallationSealed;
+  assert.equal(revealAddonInstallation(other), undefined, "a copy moved to another account does not open");
+
+  revokeAddonInstallation(account);
+  assert.equal(account.addonInstallationSealed, undefined);
+  assert.equal(revealAddonInstallation(account), undefined);
+});
+
+test("a rotated account secret leaves the sealed link unreadable, as it leaves the link dead", () => {
+  const account = user();
+  issueAddonInstallation(account);
+  account.secret = "ada-secret-rotated";
+  assert.equal(revealAddonInstallation(account), undefined);
+});
+
+test("a link issued before sealing is sealed once the TV presents it", () => {
+  const account = user();
+  const token = issueAddonInstallation(account);
+  delete account.addonInstallationSealed;
+  assert.equal(revealAddonInstallation(account), undefined);
+  const forged = `${account.id}.${"A".repeat(43)}`;
+  assert.equal(rememberAddonInstallation(account, forged), false, "a wrong bearer seals nothing");
+  assert.equal(account.addonInstallationSealed, undefined);
+  assert.equal(rememberAddonInstallation(account, token), true);
+  assert.equal(revealAddonInstallation(account), token);
+  const sealed = account.addonInstallationSealed;
+  assert.equal(rememberAddonInstallation(account, token), false, "sealed once, never again");
+  assert.equal(account.addonInstallationSealed, sealed);
+  account.secret = "ada-secret-rotated";
+  delete account.addonInstallationSealed;
+  assert.equal(rememberAddonInstallation(account, token), false, "a dead link is never sealed");
 });

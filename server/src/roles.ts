@@ -184,6 +184,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/tv-addon\/installation$/ },
   { method: "POST", pattern: /^\/tv-addon\/installation$/ },
   { method: "DELETE", pattern: /^\/tv-addon\/installation$/ },
+  { method: "POST", pattern: /^\/tv-addon\/installation\/reveal$/ },
   { method: "POST", pattern: /^\/inspect$/ },
   { method: "POST", pattern: /^\/playback$/ },
   { method: "GET", pattern: /^\/playback\/[^/]+\/status$/ },

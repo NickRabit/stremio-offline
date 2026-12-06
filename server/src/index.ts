@@ -1227,7 +1227,7 @@ const routeContext: RouteContext = {
   },
   requireAccess, stopContentAccess, security,
 };
-registerAuthRoutes(app, routeContext);
+const { verifyAccount } = registerAuthRoutes(app, routeContext);
 registerProfilesRoutes(app, routeContext);
 registerNotificationRoutes(app, {
   ...routeContext,
@@ -3692,6 +3692,7 @@ registerMediaServerRoutes(app, {
 registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
 registerTvAddonRoutes(app, {
   ...routeContext,
+  verifyAccount,
   libraryTarget,
   nestedHidden,
   nestedHiddenTest,

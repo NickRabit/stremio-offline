@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { REMOTE_LIBRARY_ID } from "./media-server-types.js";
 import { contentReadable, type AccessSource, type ContentReadNeed } from "./revocation.js";
 import { secretTag } from "./totp.js";
@@ -10,17 +10,77 @@ const INSTALLATION_GENERATION = "stremio-offline/addon-installation/v1\0";
 const digest = (secret: string, token: string): Buffer =>
   createHmac("sha256", secret).update(token).digest();
 
-/** Replaces the account's live installation and returns the clear bearer once. */
+const SEAL_VERSION = "v1";
+const SEAL_PURPOSE = "stremio-offline/addon-installation/seal/v1\0";
+const SEAL_PATTERN = /^v1\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{75})$/;
+
+/** The key is derived from the account secret, so rotating the secret (a password change,
+ *  signing out everywhere) leaves the sealed copy unreadable, as it leaves the link dead. */
+const sealKey = (user: UserRecord): Buffer =>
+  createHmac("sha256", user.secret).update(SEAL_PURPOSE).update(user.id).digest();
+
+/** Bound to the account and to the digest it was sealed beside, so a copy left over from an
+ *  earlier link never opens next to a newer one. */
+const sealAad = (user: UserRecord, digestHex: string): Buffer =>
+  Buffer.from(`${SEAL_PURPOSE}${user.id}\0${digestHex}`, "utf8");
+
+function sealToken(user: UserRecord, token: string, digestHex: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", sealKey(user), iv);
+  cipher.setAAD(sealAad(user, digestHex));
+  const body = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+  return [SEAL_VERSION, iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), body.toString("base64url")].join(".");
+}
+
+function openToken(user: UserRecord, sealed: string, digestHex: string): string | undefined {
+  const match = SEAL_PATTERN.exec(sealed);
+  if (!match) return undefined;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", sealKey(user), Buffer.from(match[1]!, "base64url"));
+    decipher.setAAD(sealAad(user, digestHex));
+    decipher.setAuthTag(Buffer.from(match[2]!, "base64url"));
+    return Buffer.concat([decipher.update(Buffer.from(match[3]!, "base64url")), decipher.final()]).toString("utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Replaces the account's live installation and returns the clear bearer. A sealed copy is
+ *  kept so the account can show the same link again without rotating it. */
 export function issueAddonInstallation(user: UserRecord): string {
   const token = `${user.id}.${randomBytes(32).toString("base64url")}`;
-  user.addonInstallationDigest = digest(user.secret, token).toString("hex");
+  const digestHex = digest(user.secret, token).toString("hex");
+  user.addonInstallationDigest = digestHex;
   user.addonInstallationSecretTag = secretTag(user.secret);
+  user.addonInstallationSealed = sealToken(user, token, digestHex);
   return token;
 }
 
 export function revokeAddonInstallation(user: UserRecord): void {
   delete user.addonInstallationDigest;
   delete user.addonInstallationSecretTag;
+  delete user.addonInstallationSealed;
+}
+
+/** The live link of the account, or undefined when there is none or it cannot be shown:
+ *  a link issued before links were sealed, or a sealed copy that no longer matches. */
+export function revealAddonInstallation(user: UserRecord): string | undefined {
+  if (!addonInstallationActive(user)) return undefined;
+  const stored = user.addonInstallationDigest;
+  const sealed = user.addonInstallationSealed;
+  if (typeof stored !== "string" || !/^[a-f0-9]{64}$/.test(stored) || typeof sealed !== "string") return undefined;
+  const token = openToken(user, sealed, stored);
+  if (!token || !TOKEN_PATTERN.test(token) || !token.startsWith(`${user.id}.`)) return undefined;
+  return timingSafeEqual(Buffer.from(stored, "hex"), digest(user.secret, token)) ? token : undefined;
+}
+
+/** A link issued before links were sealed is sealed the first time the TV presents it, so
+ *  it can be shown again without rotating it. True when the record changed. */
+export function rememberAddonInstallation(user: UserRecord, bearer: string): boolean {
+  if (typeof user.addonInstallationSealed === "string" || !addonInstallationActive(user)) return false;
+  if (resolveAddonInstallation([user], bearer) !== user) return false;
+  user.addonInstallationSealed = sealToken(user, bearer, user.addonInstallationDigest!);
+  return true;
 }
 
 export function addonInstallationActive(user: UserRecord): boolean {
