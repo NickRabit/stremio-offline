@@ -188,10 +188,6 @@ refuse a plain-HTTP addon address that is not on the local network.
 - **Row changes need a refresh.** The client stores the list of rows. After a
   change of Home layout or libraries, a new row appears when the client
   refreshes its addons, while a row the account lost is empty at once.
-- **Not yet run on a Samsung TV.** The addon was built and tested against the
-  addon protocol, Stremio and Nuvio's own code, and a local Jellyfin. The
-  acceptance run on a real Samsung TV with both clients is still open; see the
-  [roadmap](roadmap.md#samsung-tv-addon).
 
 ## When something does not work
 
