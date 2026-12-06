@@ -835,15 +835,28 @@ fun PlayerScreen(
     }
   }
 
-  // The error panel takes the remote while it is up. A retry that clears it takes the panel and
-  // its focus away together, so the player claims the remote back -- otherwise the D-pad drives
-  // the screen the player was opened from, still composed underneath.
+  // The error panel takes the remote while it is up. A side panel keeps the remote inside itself,
+  // so an error closes it -- otherwise neither the error nor anything else could be reached. A
+  // retry that clears the error takes the panel and its focus away together, so the remote goes
+  // back to the next-episode card or the player -- otherwise the D-pad drives the screen the player
+  // was opened from, still composed underneath.
   var errorShown by remember { mutableStateOf(false) }
   LaunchedEffect(state.error) {
     if (state.error != null) {
       errorShown = true
-    } else if (errorShown) {
-      errorShown = false
+      tracksOpen = false
+      diagnosticsOpen = false
+      sourcesOpen = false
+      qualityOpen = false
+      chaptersOpen = false
+      return@LaunchedEffect
+    }
+    if (!errorShown) return@LaunchedEffect
+    errorShown = false
+    if (nextCard && currentNext != null) {
+      awaitFrame()
+      runCatching { nextFocus.requestFocus() }
+    } else {
       reclaimFocus++
     }
   }
@@ -1299,7 +1312,7 @@ fun PlayerScreen(
       mediaKey(event.key, exoPlayer, playing, onExit) ?: false
     },
     topLayer = {
-      if (tracksOpen) {
+      if (tracksOpen && state.error == null) {
         PlayerTracksPanel(
           audioTracks = state.audioTracks,
           audioTrackIndex = state.audioTrackIndex,
@@ -1320,7 +1333,7 @@ fun PlayerScreen(
         )
       }
 
-      if (diagnosticsOpen) {
+      if (diagnosticsOpen && state.error == null) {
         PlayerDiagnosticsPanel(
           path = diagPath(state.mode, state.copyAudio),
           container = null,
@@ -1346,7 +1359,7 @@ fun PlayerScreen(
         )
       }
 
-      if (sourcesOpen) {
+      if (sourcesOpen && state.error == null) {
         val chips = sourceFilterChips(filters, lists.options, sourceFilters.profiles)
         SourcesPanel(
           streams = panelSources,
@@ -1378,7 +1391,7 @@ fun PlayerScreen(
         )
       }
 
-      if (qualityOpen) {
+      if (qualityOpen && state.error == null) {
         PlayerQualityPanel(
           choice = quality,
           onOriginal = { chooseQuality(null) },
@@ -1396,7 +1409,7 @@ fun PlayerScreen(
         )
       }
 
-      if (chaptersOpen) {
+      if (chaptersOpen && state.error == null) {
         PlayerChaptersPanel(
           chapters = state.chapters,
           position = position,

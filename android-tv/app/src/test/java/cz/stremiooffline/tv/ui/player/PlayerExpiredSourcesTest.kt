@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.Key
 import androidx.lifecycle.Lifecycle
@@ -649,36 +650,41 @@ class PlayerExpiredSourcesTest {
     compose.onNodeWithTag(TAG_OSD_PLAY).assertIsFocused()
   }
 
-  @Test
-  fun `the remote drives the player again once a wake found the expired library file again`() {
-    val path = "Filmy/It.mkv"
-    val api = object : RelistingApi() {
-      var minted = 0
-      /** The file's new id is asked over the network: the error panel is up while it is on its way. */
-      val renewal = kotlinx.coroutines.CompletableDeferred<Unit>()
-      override suspend fun librarySource(path: String): cz.stremiooffline.tv.data.SourceDto {
-        if (++minted > 1) renewal.await()
-        return cz.stremiooffline.tv.data.SourceDto(sourceId = "file$minted")
-      }
-
-      override suspend fun startPlayback(
-        sourceId: String,
-        capabilities: ClientCapabilitiesDto,
-        time: Double,
-        subtitleIds: List<String>,
-        audioLanguage: String?,
-        subtitleLanguage: String?,
-        subtitleOff: Boolean,
-        quality: Int?,
-      ): PlaybackDescriptorDto {
-        startedSources += sourceId
-        // A long standby: the id the file was minted under before the sleep is gone.
-        if (sourceId == "file1" && startedSources.size > 1) throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = 410)
-        return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
-      }
+  /** A library file whose id a long standby let expire: the wake's start is refused, and the
+   *  file's new id is asked over the network while the error panel is up. */
+  private inner class ExpiringFileApi : RelistingApi() {
+    var minted = 0
+    val renewal = kotlinx.coroutines.CompletableDeferred<Unit>()
+    override suspend fun librarySource(path: String): cz.stremiooffline.tv.data.SourceDto {
+      if (++minted > 1) renewal.await()
+      return cz.stremiooffline.tv.data.SourceDto(sourceId = "file$minted")
     }
+
+    override suspend fun startPlayback(
+      sourceId: String,
+      capabilities: ClientCapabilitiesDto,
+      time: Double,
+      subtitleIds: List<String>,
+      audioLanguage: String?,
+      subtitleLanguage: String?,
+      subtitleOff: Boolean,
+      quality: Int?,
+    ): PlaybackDescriptorDto {
+      startedSources += sourceId
+      // A long standby: the id the file was minted under before the sleep is gone.
+      if (sourceId == "file1" && startedSources.size > 1) throw ApiError(ApiFailure.NotFound, serverMessage = "Media resource expired or unavailable. Select the source again.", status = 410)
+      return PlaybackDescriptorDto(id = "p$sourceId", url = "stream.mp4")
+    }
+  }
+
+  /** Plays a library file, runs [beforeSleep], sleeps long enough for its id to expire and wakes
+   *  until the file plays again under its new id. */
+  private fun wakeOnExpiredFile(beforeSleep: () -> Unit = {}): ExpiringFileApi {
+    val path = "Filmy/It.mkv"
+    val api = ExpiringFileApi()
     mountOver(api, PlayTarget(key = cz.stremiooffline.tv.playback.Progress.libraryKey(path), title = "It.mkv", resume = false, path = path), emptyList())
     compose.waitUntil(5_000) { api.startedSources.isNotEmpty() }
+    beforeSleep()
 
     standbyAndBack()
     compose.waitUntil(5_000) { api.minted == 2 }
@@ -690,6 +696,34 @@ class PlayerExpiredSourcesTest {
 
     assertEquals(listOf("file1", "file1", "file2"), api.startedSources)
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    return api
+  }
+
+  private fun openPanel(button: String, panel: String) {
+    compose.onNodeWithTag(button).requestFocus()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(panel).assertExists()
+  }
+
+  @Test
+  fun `the remote drives the player again once a wake found the expired library file again`() {
+    wakeOnExpiredFile()
+    assertRemoteOnPlayer()
+  }
+
+  // Emulator: with Audio and subtitles open through the standby, the error panel could not take the
+  // remote out of the side panel, and once the panel was closed nothing held it at all.
+  @Test
+  fun `an error closes the open tracks panel so its retry and then the player take the remote`() {
+    wakeOnExpiredFile { openPanel(TAG_OSD_TRACKS, TagTracksPanel) }
+    compose.onNodeWithTag(TagTracksPanel).assertDoesNotExist()
+    assertRemoteOnPlayer()
+  }
+
+  @Test
+  fun `an error closes the open diagnostics panel so its retry and then the player take the remote`() {
+    wakeOnExpiredFile { openPanel(TAG_OSD_DIAG, TagDiagPanel) }
+    compose.onNodeWithTag(TagDiagPanel).assertDoesNotExist()
     assertRemoteOnPlayer()
   }
 }
