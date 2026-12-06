@@ -1117,8 +1117,10 @@ test("with two-factor sign-in on, showing the link takes a fresh code", async (t
   const required = await reveal(harness, ADULT, { currentPassword: PASSWORD });
   assert.equal(required.status, 400);
   assert.equal(((await required.json()) as { messageKey: string }).messageKey, "err.codeRequired");
-  const code = totpAt(secret, Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS));
-  const wrongCode = code === "000000" ? "111111" : "000000";
+  const step = Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS);
+  const code = totpAt(secret, step);
+  const accepted = [step - 1, step, step + 1].map((near) => totpAt(secret, near));
+  const wrongCode = ["000000", "111111", "222222", "333333"].find((candidate) => !accepted.includes(candidate))!;
   assert.equal((await reveal(harness, ADULT, { currentPassword: PASSWORD, code: wrongCode })).status, 400);
   assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD, code }), manifestUrl);
   const reused = await reveal(harness, ADULT, { currentPassword: PASSWORD, code });

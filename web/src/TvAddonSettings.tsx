@@ -142,8 +142,8 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
     {revealing === target && <TvAddonRevealDialog session={session} childId={childId ?? undefined}
       onClose={() => setRevealing(null)}
       onRevealed={(url) => {
-        setRevealing(null);
         if (currentTarget.current !== target) return;
+        setRevealing(null);
         setCopied(false);
         setIssued({ target, url });
       }}/>}

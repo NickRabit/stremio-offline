@@ -56,6 +56,16 @@ export function issueAddonInstallation(user: UserRecord): string {
   return token;
 }
 
+/** Stored in place of a sealed copy that must never be shown: the link keeps working on the
+ *  devices that have it, but neither showing it nor the first-load sealing can bring it back. */
+const WITHHELD_SEAL = "withheld";
+
+/** An adult account that becomes a child keeps its link, but an administrator, who may now
+ *  show a child's link, must not learn the one the adult installed. Rotating replaces it. */
+export function withholdAddonInstallation(user: UserRecord): void {
+  if (user.addonInstallationDigest) user.addonInstallationSealed = WITHHELD_SEAL;
+}
+
 export function revokeAddonInstallation(user: UserRecord): void {
   delete user.addonInstallationDigest;
   delete user.addonInstallationSecretTag;

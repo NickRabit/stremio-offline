@@ -138,6 +138,10 @@ phone has loaded the addon from the server once since the update; Stremio and
 Nuvio do that when they refresh their addons. Until then, **Show link** says it
 cannot be shown, and **Rotate link** is the way to a new address.
 
+When an adult account is turned into a child account, its link keeps working,
+but nobody can show it, so the administrator never learns an address the adult
+installed. Rotate it to get one that can be shown.
+
 ### Rotating and removing the link
 
 - **Rotate link** issues a new address. The old one stops working at once, on
