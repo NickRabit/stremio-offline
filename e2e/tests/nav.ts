@@ -16,3 +16,12 @@ export async function goToView(page: Page, name: string, more = "Více") {
   await page.locator("aside.sidebar nav").getByRole("button", { name: more, exact: true }).click();
   await menuItem(page, name).click();
 }
+
+/** Opens a Settings section by its exact name; on a phone returns to the index first. */
+export async function openSettingsSection(page: Page, name: string): Promise<void> {
+  const back = page.locator(".settings-back");
+  if (await back.isVisible()) await back.click();
+  const section = page.getByRole("tab", { name, exact: true });
+  await section.click();
+  await expect(section).toHaveAttribute("aria-selected", "true");
+}

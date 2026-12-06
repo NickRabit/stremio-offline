@@ -643,8 +643,8 @@ describe("title detail from the catalogue", () => {
     await act(async () => { root.render(<App/>); });
     await until(() => localStorage.getItem("start-view") === "catalog");
     await clickNav("Settings");
-    await until(() => host.querySelector("#settings-tab-home") !== null);
-    await act(async () => { host.querySelector<HTMLButtonElement>("#settings-tab-home")!.click(); });
+    await until(() => host.querySelector("#settings-tab-general") !== null);
+    await act(async () => { host.querySelector<HTMLButtonElement>("#settings-tab-general")!.click(); });
     await until(() => host.querySelector('select[aria-label="Start page"]') !== null);
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="Start page"]')!;
     await act(async () => {

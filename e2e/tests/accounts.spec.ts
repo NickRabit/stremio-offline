@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { openSettingsSection } from "./nav";
 
 // Two accounts on one instance, both signed in at the same time: the administrator the setup
 // project created, and the ordinary account this spec makes through the Users dialog. What the
@@ -24,7 +25,7 @@ const signIn = async (page: Page, account: { name: string; password: string }) =
 
 const openUsers = async (page: Page) => {
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-  await page.getByRole("tab", { name: "Účet", exact: true }).click();
+  await openSettingsSection(page, "Uživatelé");
   await expect(page.locator(".user-manager-section")).toBeVisible();
 };
 
@@ -142,8 +143,8 @@ test.describe("accounts", () => {
       // what the instance runs, and the two credential panels would name the providers.
       // The panel head is a `strong`, not a heading, so the title is matched as exact text.
       const panel = (title: string) => guestPage.locator(`.settings-section .settings-section-head strong:text-is("${title}")`);
-      // Knihovny: the same-titles control is the account's own, the libraries are not.
-      await guestPage.getByRole("tab", { name: "Knihovny", exact: true }).click();
+      // Appearance: the same-titles control is the account's own, the libraries are not.
+      await openSettingsSection(guestPage, "Vzhled a procházení");
       for (const instanceOnly of ["Místní knihovny", "Úložiště"]) {
         await expect(panel(instanceOnly), `${instanceOnly} configures the instance, so an ordinary account is not shown it`).toHaveCount(0);
       }
@@ -152,21 +153,23 @@ test.describe("accounts", () => {
       await expect(guestPage.getByLabel("Automatické dohledání metadat")).toHaveCount(0);
 
       // Přehrávání: the playback defaults are personal.
-      await guestPage.getByRole("tab", { name: "Přehrávání", exact: true }).click();
+      await openSettingsSection(guestPage, "Přehrávání a titulky");
       await expect(panel("Přehrávání"), `Přehrávání is the account's own setting and stays`).toHaveCount(1);
 
       // Stahování: the title language is personal, the queue is not.
-      await guestPage.getByRole("tab", { name: "Stahování", exact: true }).click();
+      await openSettingsSection(guestPage, "Zdroje a stahování");
       await expect(panel("Stahování"), `Stahování is the account's own setting and stays`).toHaveCount(1);
       await expect(guestPage.getByLabel("Souběžná stahování")).toHaveCount(0);
-      await expect(guestPage.getByRole("tab", { name: "Služby" }), "an ordinary account cannot see the instance services").toHaveCount(0);
+      await expect(guestPage.locator(".settings-group-label", { hasText: "Správa serveru" }), "an ordinary account cannot see server administration").toHaveCount(0);
+      await expect(guestPage.getByRole("tab", { name: "Uživatelé", exact: true }), "an ordinary account cannot see server users").toHaveCount(0);
 
-      // Domů: the appearance choices are personal.
-      await guestPage.getByRole("tab", { name: "Domů", exact: true }).click();
-      await expect(panel("Vzhled"), `Vzhled is the account's own setting and stays`).toHaveCount(1);
+      // Appearance: the tile choices are personal.
+      await openSettingsSection(guestPage, "Vzhled a procházení");
+      await expect(guestPage.getByRole("heading", { name: "Vzhled a procházení", exact: true }), "Appearance is the account's own setting and stays").toBeVisible();
+      await expect(guestPage.getByLabel("Stejné tituly")).toHaveCount(1);
 
       // Účet: the account's own sign-in, never the users, the privacy switch or the backups.
-      await guestPage.getByRole("tab", { name: "Účet", exact: true }).click();
+      await openSettingsSection(guestPage, "Účet");
       for (const instanceOnly of ["Soukromí", "Záloha konfigurace", "Diagnostika"]) {
         await expect(panel(instanceOnly), `${instanceOnly} configures the instance, so an ordinary account is not shown it`).toHaveCount(0);
       }

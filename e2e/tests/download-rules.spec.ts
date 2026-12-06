@@ -10,6 +10,7 @@ import {
   type Profile,
 } from "./source-selection-journey";
 import { chooseCatalog } from "./catalog-picker";
+import { openSettingsSection } from "./nav";
 
 const SERIES_ID = "tt-e2e-series";
 const SERIES_NAME = "Zkušební seriál";
@@ -140,7 +141,7 @@ test("an administrator creates, lists and deletes a download rule", async ({ pag
   await cleanupRules(request);
   await page.goto("/");
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-  await page.getByRole("tab", { name: "Zdroje", exact: true }).click();
+  await openSettingsSection(page, "Pravidla výběru zdroje");
 
   const section = page.locator(".source-profiles-section");
   await expect(section.getByText("Pravidla výběru zdroje", { exact: true })).toBeVisible();

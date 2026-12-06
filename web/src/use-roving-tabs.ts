@@ -4,6 +4,7 @@ export function useRovingTabs<K extends string>(
   ids: readonly K[],
   selected: K,
   onSelect: (id: K) => void,
+  options?: { vertical?: boolean },
 ): (id: K) => {
   tabIndex: 0 | -1;
   ref: (node: HTMLElement | null) => void;
@@ -16,6 +17,7 @@ export function useRovingTabs<K extends string>(
   selectedRef.current = selected;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const vertical = options?.vertical === true;
 
   const onKeyDownFor = useCallback((id: K) => (event: KeyboardEvent<HTMLElement>) => {
     const list = idsRef.current;
@@ -25,9 +27,13 @@ export function useRovingTabs<K extends string>(
     let next: K | undefined;
     switch (event.key) {
       case "ArrowRight":
+      case "ArrowDown":
+        if (event.key === "ArrowDown" && !vertical) return;
         next = list[(index + 1) % list.length];
         break;
       case "ArrowLeft":
+      case "ArrowUp":
+        if (event.key === "ArrowUp" && !vertical) return;
         next = list[(index - 1 + list.length) % list.length];
         break;
       case "Home":
@@ -43,7 +49,7 @@ export function useRovingTabs<K extends string>(
     if (next === undefined) return;
     onSelectRef.current(next);
     nodes.current.get(next)?.focus();
-  }, []);
+  }, [vertical]);
 
   const refs = useRef(new Map<K, (node: HTMLElement | null) => void>());
   const refFor = useCallback((id: K) => {

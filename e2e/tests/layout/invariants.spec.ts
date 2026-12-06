@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { chooseCatalog } from "../catalog-picker";
-import { goToView, menuItem } from "../nav";
+import { goToView, menuItem, openSettingsSection } from "../nav";
 
 // Assertions that hold in every viewport, checked without stored baselines. They
 // catch the class of bug this project keeps shipping -- content escaping the
@@ -85,13 +85,15 @@ test.describe("layout invariants", () => {
     expect(await smallFields(page), "Downloads filters").toEqual([]);
 
     await openView(page, "Nastavení");
-    for (const tab of await page.getByRole("tab").allTextContents()) {
-      await page.getByRole("tab", { name: tab, exact: true }).click();
-      await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
-      expect(await smallFields(page), `Settings ${tab}`).toEqual([]);
+    const settingsTabs = page.locator('.settings-index [role="tablist"] [role="tab"]');
+    const tabNames = await settingsTabs.evaluateAll((tabs) => tabs.map((tab) =>
+      document.getElementById(tab.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() ?? ""));
+    for (const name of tabNames) {
+      await openSettingsSection(page, name);
+      expect(await smallFields(page), `Settings ${name}`).toEqual([]);
     }
 
-    await page.getByRole("tab", { name: "Knihovny", exact: true }).click();
+    await openSettingsSection(page, "Knihovny");
     const libraryManager = page.locator(".library-manager-section");
     await libraryManager.getByRole("button", { name: "Upravit knihovnu", exact: true }).first().click();
     const libraryEdit = page.getByRole("dialog", { name: "Upravit knihovnu" });
@@ -146,7 +148,7 @@ test.describe("layout invariants", () => {
       return route.fulfill({ response, json: { ...body, rows: [...body.rows, row("arranged", true), row("offered", false)] } });
     });
     await openView(page, "Nastavení");
-    await page.getByRole("tab", { name: "Domů", exact: true }).click();
+    await openSettingsSection(page, "Domovská obrazovka");
     const list = page.locator(".home-layout-list");
     await expect(list.getByText(label)).toBeVisible();
     await expect(page.locator(".home-layout-add").getByText(label)).toBeVisible();
@@ -170,7 +172,7 @@ test.describe("layout invariants", () => {
     const { code } = await started.json() as { code: string };
 
     await openView(page, "Nastavení");
-    await page.getByRole("tab", { name: "Účet", exact: true }).click();
+    await openSettingsSection(page, "Účet");
     await page.getByRole("button", { name: "Spárovat zařízení", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Spárovat zařízení" });
     await dialog.getByLabel("Kód na zařízení").fill(code);
@@ -400,7 +402,7 @@ test.describe("layout invariants", () => {
     await openView(page, "Nastavení");
     // The page tablist is the one outside the dialog that is opened below; the dialog has a
     // tab of the same name once it is up.
-    await page.getByRole("tab", { name: "Účet", exact: true }).click();
+    await openSettingsSection(page, "Uživatelé");
     const edit = page.locator(".user-manager-section").getByRole("button", { name: "Upravit", exact: true });
     await expect(edit).toBeVisible();
     await edit.click();

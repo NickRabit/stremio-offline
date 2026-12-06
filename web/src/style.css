@@ -935,8 +935,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .player-overlay.controls-hidden .player-skip{bottom:max(24px,env(safe-area-inset-bottom))}
 @media(max-width:380px){.player-overlay .player-controls{gap:2px}.player-overlay .player-controls button{padding:6px}.player-overlay .player-controls button svg{width:20px}}
 
-/* Settings use one reading order at every viewport width. */
-.settings-page{max-width:1040px;container-type:inline-size}
+/* Settings keep one section index beside the selected section, or open it as a phone detail. */
+.settings-page{max-width:1240px;container-type:inline-size}
 .settings-page .settings-title{margin-bottom:24px;flex-wrap:wrap;gap:12px}
 .settings-page .support-link{display:flex;align-items:center;gap:14px;margin-top:18px;padding:18px 22px;border:1px solid var(--line);border-radius:12px;color:var(--text);text-decoration:none;background:var(--panel)}
 .settings-page .support-link>svg:first-child{color:var(--accent);flex:none}
@@ -944,7 +944,6 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .settings-page .support-link span{display:grid;gap:3px}
 .settings-page .support-link small{color:var(--muted)}
 .settings-page .support-link:hover{border-color:var(--accent)}
-/* The tab strip wraps instead of scrolling. At phone width the tabs sit two to a row. */
 .settings-page .settings-grid{grid-template-columns:minmax(0,1fr);gap:18px}
 .settings-page .settings-section{grid-column:1;padding:22px 24px}
 .settings-page .settings-section-head{margin-bottom:16px}
@@ -964,6 +963,59 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .settings-page .credentials-row .setting-actions{border:0;padding:0;flex-shrink:0}
 .settings-page .setting-actions button{min-height:42px;font-size:12px}
 .settings-page .diagnostics-section .settings-section-head{margin:0}
+.settings-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:26px;align-items:start}
+.settings-layout [hidden]{display:none}
+.settings-index{position:sticky;top:94px;max-height:calc(calc(100dvh / var(--ui-scale, 1)) - 112px);overflow:auto}
+.settings-search{margin-bottom:12px}
+.settings-tab{display:flex;align-items:center;gap:11px;width:100%;padding:9px 10px;border:0;border-radius:10px;background:transparent;color:var(--text);text-align:left}
+.settings-tab>i{width:30px;height:30px;display:grid;place-items:center;flex:none;border-radius:8px;background:var(--panel2);color:var(--accent2)}
+.settings-tab>i svg{width:16px;height:16px}
+.settings-tab-server>i{color:#8fb3ff}
+.settings-tab>span{display:grid;gap:2px;min-width:0;flex:1}
+.settings-tab>span>span{font-size:12px;font-weight:700}
+.settings-tab small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11.5px}
+.settings-tab:hover,.settings-tab.active{background:var(--panel2)}
+.settings-tab.active{box-shadow:inset 3px 0 var(--accent)}
+.settings-tab-chevron{display:none;flex:none;color:var(--muted)}
+.settings-group-label{margin:12px 10px 4px;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:1.6px;text-transform:uppercase}
+.settings-search-results{display:grid;gap:5px}
+.settings-search-hit{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:0;background:transparent;text-align:left}
+.settings-search-hit>span{display:grid;gap:2px;min-width:0;flex:1}
+.settings-search-hit strong{font-size:12px}
+.settings-search-hit small{color:var(--muted);font-size:11px}
+.settings-search-hit svg{width:16px;height:16px;flex:none;color:var(--muted)}
+.settings-search-empty{margin:8px 10px;color:var(--muted);font-size:12px;line-height:1.5}
+.settings-content{min-width:0}
+.settings-section-header{display:flex;align-items:center;gap:13px;margin-bottom:18px}
+.settings-section-header>i{width:42px;height:42px;display:grid;place-items:center;flex:none;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--accent2)}
+.settings-section-header>i svg{width:20px;height:20px}
+.settings-section-header>div{min-width:0}
+.settings-section-header h2{margin:0;font-size:22px}
+.settings-section-header p{margin:4px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+.settings-section-header .scope-badge{margin-left:auto;white-space:nowrap}
+.settings-back{min-height:44px;padding:0 4px;border:0;background:transparent;color:var(--accent2);font-weight:600}
+.settings-back svg{width:18px;height:18px}
+.settings-reveal{animation:settings-reveal 1.6s ease-out;scroll-margin-top:100px}
+@keyframes settings-reveal{from{background-color:#ff795c33}to{background-color:transparent}}
+@media(prefers-reduced-motion:reduce){.settings-reveal{animation:none;outline:2px solid var(--accent);outline-offset:2px}}
+@media(min-width:701px) and (max-width:980px){.settings-layout{grid-template-columns:220px minmax(0,1fr);gap:20px}}
+@media(max-width:700px){
+  .settings-layout{grid-template-columns:minmax(0,1fr);gap:18px}
+  .settings-index{position:static;max-height:none;overflow:visible}
+  .settings-group{margin-bottom:14px;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+  .settings-group-label{margin:16px 6px 6px}
+  .settings-tab{min-height:64px;padding:10px 13px;border-radius:0}
+  .settings-tab+.settings-tab{border-top:1px solid var(--line)}
+  .settings-tab:hover,.settings-tab.active{background:var(--panel2)}
+  .settings-tab.active{box-shadow:inset 3px 0 var(--accent)}
+  .settings-tab small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:1.35}
+  .settings-tab-chevron{display:block}
+  .settings-search-results{padding:4px}
+  .settings-search-hit{min-height:58px;padding:9px 10px;border-bottom:1px solid var(--line);border-radius:0}
+  .settings-search-hit:last-child{border-bottom:0}
+  .settings-section-header{align-items:flex-start;flex-wrap:wrap}
+  .settings-section-header .scope-badge{margin-left:55px}
+}
 .notification-channel-section .credentials-row{margin-top:15px}.notification-channel-section .setting-note{margin:6px 0 14px}.notification-section h3{margin:22px 0 6px;font-size:14px}.notification-section .credentials-row{margin:14px 0}.notification-address{display:block;padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:#0d1117;color:var(--accent2);font-size:12px;overflow-wrap:anywhere}
 .home-layout-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:22px 0 0;padding:0;list-style:none}
 .home-layout-row{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#0d1117}
@@ -2196,7 +2248,7 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .section-filter{display:flex;align-items:center;gap:10px}
 .section-filter>.filter-tabs{flex:0 1 auto}
 .section-filter>.shape-toggle{margin-left:auto}
-@media(max-width:700px){.section-filter>.filter-tabs:not(.settings-tabs){flex:1 1 auto}.section-filter>.filter-tabs:not(.settings-tabs) button{flex:1 1 0;padding:0 6px}}
+@media(max-width:700px){.section-filter>.filter-tabs{flex:1 1 auto}.section-filter>.filter-tabs button{flex:1 1 0;padding:0 6px}}
 /* Each page sets its own poster or landscape frame ratio. */
 .favorites-grid,.section-grid,.following-grid{margin-top:4px}
 .favorites-grid .browse-art,.section-grid .browse-art,.following-grid .browse-art{aspect-ratio:var(--section-tile-aspect,16/9)}

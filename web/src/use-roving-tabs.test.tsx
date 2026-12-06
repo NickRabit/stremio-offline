@@ -5,9 +5,9 @@ import { useRovingTabs } from "./use-roving-tabs";
 
 const IDS = ["one", "two", "three"] as const;
 
-function Strip({ ids, selectedId }: { ids: readonly string[]; selectedId: string }) {
+function Strip({ ids, selectedId, vertical = false }: { ids: readonly string[]; selectedId: string; vertical?: boolean }) {
   const [selected, setSelected] = useState(selectedId);
-  const tabProps = useRovingTabs(ids, selected, setSelected);
+  const tabProps = useRovingTabs(ids, selected, setSelected, { vertical });
   return <div role="tablist">
     {ids.map((id) => <button key={id} type="button" role="tab" {...tabProps(id)}
       aria-selected={id === selected} onClick={() => setSelected(id)}>{id}</button>)}
@@ -30,8 +30,8 @@ afterEach(() => {
 });
 
 const tabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-const mount = async (selectedId = "one", ids: readonly string[] = IDS) => {
-  await act(async () => { root.render(<Strip ids={ids} selectedId={selectedId}/>); });
+const mount = async (selectedId = "one", ids: readonly string[] = IDS, vertical = false) => {
+  await act(async () => { root.render(<Strip ids={ids} selectedId={selectedId} vertical={vertical}/>); });
 };
 const press = async (key: string) => {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
@@ -94,6 +94,18 @@ it("leaves an unrelated key alone and does not prevent it", async () => {
   await act(async () => { buttons[0].focus(); });
   const event = await press("ArrowDown");
   expect(event.defaultPrevented).toBe(false);
+  expect(buttons[0].getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(buttons[0]);
+});
+
+it("uses vertical arrow keys when asked", async () => {
+  await mount("one", IDS, true);
+  const buttons = tabs();
+  await act(async () => { buttons[0].focus(); });
+  await press("ArrowDown");
+  expect(buttons[1].getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(buttons[1]);
+  await press("ArrowUp");
   expect(buttons[0].getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe(buttons[0]);
 });

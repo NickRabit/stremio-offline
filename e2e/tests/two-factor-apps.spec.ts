@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { openSettingsSection } from "./nav";
 
 const admin = { username: "e2e-admin", password: "e2e-password" };
 const owner = { username: "e2e-two-factor-apps", password: "two-factor-apps-password" };
@@ -53,7 +54,7 @@ const passwordStep = async (page: Page) => {
 
 const openAccount = async (page: Page) => {
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-  await page.getByRole("tab", { name: "Účet", exact: true }).click();
+  await openSettingsSection(page, "Účet");
 };
 
 const cleanUp = async (page: Page) => {

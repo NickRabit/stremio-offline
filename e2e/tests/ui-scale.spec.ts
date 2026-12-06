@@ -2,10 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { addonManifest } from "../../playwright.config";
 import { chooseCatalog } from "./catalog-picker";
 import { pickAddonStream } from "./catalog-sources";
+import { openSettingsSection } from "./nav";
 
-const openSettingsHome = async (page: Page) => {
+const openSettingsGeneral = async (page: Page) => {
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-  await page.getByRole("tab", { name: "Domů", exact: true }).click();
+  await openSettingsSection(page, "Obecné");
 };
 
 const openFirstEpisode = async (page: Page) => {
@@ -35,7 +36,7 @@ test.describe("interface scale", () => {
   test("scales this device, survives reload and fits the player and account menu", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto("/");
-    await openSettingsHome(page);
+    await openSettingsGeneral(page);
 
     const scale = page.locator(".ui-scale-setting select");
     await expect(scale).toHaveValue("1");
@@ -47,7 +48,7 @@ test.describe("interface scale", () => {
     await expect.poll(() => page.evaluate(() => localStorage.getItem("ui-scale"))).toBe("1.5");
 
     await page.reload();
-    await openSettingsHome(page);
+    await openSettingsGeneral(page);
     await expect(page.locator(".ui-scale-setting select")).toHaveValue("1.5");
     await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe("1.5");
 
@@ -78,7 +79,7 @@ test.describe("interface scale", () => {
     // 1920x1080 at 150 % holds the layout of a 1280x720 window, and the catalogue compacts the
     // way it does there: its heading gives the series detail the height for its episodes.
     await expect(page.locator("main.view-catalog .catalog-view > .heading")).toBeHidden();
-    await openSettingsHome(page);
+    await openSettingsGeneral(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe("1.12");
     const limited = page.locator(".ui-scale-setting .setting-note");

@@ -1,6 +1,6 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Captions, Check, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Languages, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { api } from "./api";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
 import { AccountSettings } from "./Login";
@@ -23,6 +23,15 @@ import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
 import { useUnsavedDraft } from "./unsaved-drafts";
+import {
+  SETTINGS_SECTION_EVENT,
+  SETTINGS_SECTION_KEY,
+  consumePendingSettingsSection,
+  peekPendingSettingsSection,
+  storedSettingsSection,
+  visibleSettingsSections,
+  type SettingsSectionId,
+} from "./settings-sections";
 import {
   DEFAULT_SUBTITLE_STYLE,
   SUBTITLE_BACKGROUND_OPACITIES,
@@ -216,21 +225,7 @@ function SubtitleAppearanceSettings({ settings, restricted, onSave }: {
   </>;
 }
 
-const SETTINGS_TABS = ["libraries", "home", "playback", "sources", "downloads", "services", "account"] as const;
-type SettingsTab = (typeof SETTINGS_TABS)[number];
-/** One panel is rendered at a time, so the tab strip and the panel share a single id pair. */
 const SETTINGS_PANEL_ID = "settings-panel";
-const SETTINGS_TAB_KEY = "stremio-offline-settings-tab";
-const SETTINGS_TAB_LABEL: Record<SettingsTab, Key> = {
-  libraries: "settings.tab.libraries",
-  home: "settings.tab.home",
-  playback: "settings.tab.playback",
-  sources: "settings.tab.sources",
-  downloads: "settings.tab.downloads",
-  services: "settings.tab.services",
-  account: "settings.tab.account",
-};
-const isSettingsTab = (value: string | null): value is SettingsTab => SETTINGS_TABS.includes(value as SettingsTab);
 
 const DOWNLOAD_WINDOW_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -290,37 +285,100 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
   </SettingControl>;
 }
 
+const normalizeSearchText = (value: string) =>
+  value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
+
 export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], session, onSession, onSave, onImported, onLibrariesChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
-  // An ordinary user decides only what is personal, and the panels the instance owns are
-  // not rendered for one at all -- a disabled control still says what the instance runs.
-  // `restricted` is a separate axis: it is the demo mode, and it takes the controls away
-  // from an administrator too. The server is what enforces either; this is the interface
-  // agreeing with it.
   const admin = session.role === "admin";
-  // An administrator keeps all seven tabs; an ordinary account keeps the six that hold its own
-  // preferences. The Services tab configures the instance, and a stored tab the account cannot
-  // see falls back to the first visible one.
-  const visibleTabs = SETTINGS_TABS.filter((id) => id !== "services" || admin);
-  const [tab, setTab] = useState<SettingsTab>(() => {
-    const fallback = visibleTabs[0] ?? SETTINGS_TABS[0];
-    try {
-      const stored = sessionStorage.getItem(SETTINGS_TAB_KEY);
-      return isSettingsTab(stored) && visibleTabs.includes(stored) ? stored : fallback;
-    }
-    catch { return fallback; }
-  });
-  // On a phone the tab row scrolls sideways; a tab restored from the session may sit off screen.
+  const sections = visibleSettingsSections({ admin, restricted });
+  const pendingRef = useRef<SettingsSectionId | null | undefined>(undefined);
+  if (pendingRef.current === undefined) pendingRef.current = peekPendingSettingsSection();
+  const pendingSection = pendingRef.current && sections.some((section) => section.id === pendingRef.current)
+    ? pendingRef.current
+    : null;
+  const [narrow, setNarrow] = useState(() =>
+    typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches);
+  const [section, setSection] = useState<SettingsSectionId>(() =>
+    pendingSection ?? storedSettingsSection({ admin, restricted }) ?? sections[0]!.id);
+  const [detail, setDetail] = useState(() => Boolean(narrow && pendingSection));
+  const [query, setQuery] = useState("");
+  const [reveal, setReveal] = useState<{ section: SettingsSectionId; term: Key; nonce: number } | null>(null);
+  const indexScrollTop = useRef(0);
+  const focusSelectedOnIndex = useRef(false);
+  const revealElement = useRef<HTMLElement | null>(null);
+  const revealTimer = useRef<number | undefined>(undefined);
+
   useEffect(() => {
-    document.getElementById(`settings-tab-${tab}`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [tab]);
-  const selectTab = (next: SettingsTab) => {
-    setTab(next);
-    try { sessionStorage.setItem(SETTINGS_TAB_KEY, next); } catch { /* private mode may refuse storage */ }
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 700px)");
+    const update = () => setNarrow(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => { consumePendingSettingsSection(); }, []);
+
+  const scrollWindow = (top: number) => {
+    if (window.scrollY === top) return;
+    try { window.scrollTo({ top }); } catch { /* scrolling is unavailable in jsdom */ }
   };
-  const tabProps = useRovingTabs(visibleTabs, tab, selectTab);
+  const selectSection = (next: SettingsSectionId, term?: Key) => {
+    if (!sections.some((candidate) => candidate.id === next)) return;
+    if (narrow && !detail) indexScrollTop.current = window.scrollY;
+    setSection(next);
+    if (term) setReveal({ section: next, term, nonce: Date.now() });
+    try { sessionStorage.setItem(SETTINGS_SECTION_KEY, next); } catch { /* private mode may refuse storage */ }
+    if (narrow) {
+      setDetail(true);
+      scrollWindow(0);
+    }
+  };
+  const tabProps = useRovingTabs(sections.map((candidate) => candidate.id), section, selectSection, { vertical: true });
+
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      consumePendingSettingsSection();
+      const next = (event as CustomEvent<SettingsSectionId>).detail;
+      if (next) selectSection(next);
+    };
+    window.addEventListener(SETTINGS_SECTION_EVENT, onOpen);
+    return () => window.removeEventListener(SETTINGS_SECTION_EVENT, onOpen);
+  });
+
+  useEffect(() => {
+    if (!narrow || detail || !focusSelectedOnIndex.current) return;
+    focusSelectedOnIndex.current = false;
+    document.getElementById(`settings-tab-${section}`)?.focus();
+    scrollWindow(indexScrollTop.current);
+  }, [detail, narrow, section]);
+
+  useEffect(() => {
+    if (!reveal) return;
+    const term = t(reveal.term).trim();
+    const match = [...document.querySelectorAll<HTMLElement>("#settings-panel .setting-control strong, #settings-panel .settings-section-head strong")]
+      .find((candidate) => candidate.textContent?.trim() === term);
+    const container = match?.closest<HTMLElement>(".setting-control, .settings-section");
+    if (!container) return;
+    revealElement.current?.classList.remove("settings-reveal");
+    revealElement.current = container;
+    container.classList.add("settings-reveal");
+    container.scrollIntoView?.({ block: "center" });
+    window.clearTimeout(revealTimer.current);
+    revealTimer.current = window.setTimeout(() => {
+      container.classList.remove("settings-reveal");
+      if (revealElement.current === container) revealElement.current = null;
+    }, 1600);
+    return () => {
+      window.clearTimeout(revealTimer.current);
+      container.classList.remove("settings-reveal");
+      if (revealElement.current === container) revealElement.current = null;
+    };
+  }, [reveal, section, t]);
+
   // The names come from the browser in the active language, so they need sorting there too.
   const languageOptions = languages
     .map((item) => ({ code: item.code, name: languageName(item.code) }))
@@ -335,6 +393,21 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
   // Which root a download lands under is a property of the library, and a mount differs per
   // install; showing a fixed path was the last thing here that assumed one.
   const libraryRoot = (libraries.find((library) => library.defaultMovie) ?? libraries[0])?.root ?? t("settings.noLibraryRoot");
+  const selectedSection = sections.find((candidate) => candidate.id === section) ?? sections[0]!;
+  const groups = [
+    { id: "me" as const, label: "settings.group.me" as const, items: sections.filter((candidate) => candidate.group === "me") },
+    { id: "server" as const, label: "settings.group.server" as const, items: sections.filter((candidate) => candidate.group === "server") },
+  ].filter((group) => group.items.length > 0);
+  const normalizedQuery = normalizeSearchText(query);
+  const searchHits = normalizedQuery
+    ? sections.flatMap((candidate) => {
+        const matchedTerm = candidate.terms.find((term) => normalizeSearchText(t(term)).includes(normalizedQuery));
+        const matchesSection = normalizeSearchText(t(candidate.title)).includes(normalizedQuery)
+          || normalizeSearchText(t(candidate.text)).includes(normalizedQuery);
+        return matchedTerm || matchesSection ? [{ section: candidate, term: matchedTerm }] : [];
+      })
+    : [];
+
   const exportSettings = async () => {
     setBackupBusy(true);
     try {
@@ -361,57 +434,123 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     } catch (error) { onError(error); }
     finally { setBackupBusy(false); }
   };
+  const returnToIndex = () => {
+    focusSelectedOnIndex.current = true;
+    setDetail(false);
+  };
+
   return <section className="settings-page"><div className="settings-title"><Heading eyebrow={t("settings.eyebrow")} title={t("settings.title")}/><span><Check/> {t("settings.autosave")}</span></div>
     {restricted && <p className="notice">{t("restricted.notice")}</p>}
-    <div className="filterbar section-filter">
-      <div className="filter-tabs settings-tabs" role="tablist" aria-label={t("settings.title")}>
-        {visibleTabs.map((id) => <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={id === tab}
-          aria-controls={SETTINGS_PANEL_ID} className={id === tab ? "active" : undefined}
-          onClick={() => selectTab(id)} {...tabProps(id)}>{t(SETTINGS_TAB_LABEL[id])}</button>)}
-      </div>
-    </div>
-    <div className="settings-grid" id={SETTINGS_PANEL_ID} role="tabpanel" aria-labelledby={`settings-tab-${tab}`}>
-      {tab === "libraries" && <>
-      {admin && <section className="panel settings-section library-manager-section"><SettingsSectionHead icon={<Library/>} title={t("settings.localLibrariesTitle")} text={t("library.librariesHint")}/><LibraryManager restricted={restricted || !admin} onChanged={onLibrariesChanged} onError={onError} onNotify={onNotify}/></section>}
-      {admin && !restricted && <section className="panel settings-section media-server-section"><SettingsSectionHead icon={<Server/>} title={t("mediaServer.title")} text={t("mediaServer.hint")}/><MediaServerManager onError={onError} onChanged={onLibrariesChanged} localLibraries={libraries}/></section>}
-      <section className="panel settings-section"><SettingsSectionHead icon={<Library/>} title={t("nav.library")} /><SettingControl title={t("settings.sameTitles")} text={t("settings.sameTitlesHint")}><select aria-label={t("settings.sameTitles")} disabled={restricted} value={settings.mergeByName ? "1" : "0"} onChange={(event) => void onSave({ mergeByName: event.target.value === "1" })}><option value="1">{t("settings.merge")}</option><option value="0">{t("settings.showSeparately")}</option></select></SettingControl>
-        {admin && <SettingControl title={t("settings.autoScan")} text={t("settings.autoScanHint")}>
-          <select aria-label={t("settings.autoScanLabel")} disabled={restricted || !admin} value={settings.libraryAutoScan ? "1" : "0"} onChange={(event) => void onSave({ libraryAutoScan: event.target.value === "1" })}>
-            <option value="1">{t("settings.autoScanOn")}</option><option value="0">{t("settings.autoScanOff")}</option>
-          </select></SettingControl>}
-        {admin && <SettingControl title={t("settings.scanDuringDownload")} text={t("settings.scanDuringDownloadHint")}>
-          <select aria-label={t("settings.scanDuringDownloadLabel")} disabled={restricted || !admin} value={settings.libraryScanPauseOnDownload ? "0" : "1"} onChange={(event) => void onSave({ libraryScanPauseOnDownload: event.target.value === "0" })}>
-            <option value="1">{t("settings.scanDuringDownloadOn")}</option><option value="0">{t("settings.scanDuringDownloadOff")}</option>
-          </select></SettingControl>}
-      </section>
-      {admin && <section className="panel settings-section storage-section"><SettingsSectionHead icon={<HardDrive/>} title={t("settings.storageTitle")} text={t("settings.storageText")}/><p>{t("settings.artworkMoved")}</p><div className="storage-path"><span>{t("settings.dockerPath")}</span><code>{libraryRoot}</code></div><p>{t("settings.storageNoteBefore")} <code>DOWNLOAD_PATH</code> {t("settings.storageNoteAfter")}</p></section>}
-      </>}
-      {tab === "downloads" && <>
-      <section className="panel settings-section"><SettingsSectionHead icon={<Download/>} title={t("nav.downloads")} text={t("settings.downloadsText")}/>
-        <SettingControl title={t("settings.downloadTitleLanguage")} text={t("settings.downloadTitleLanguageHint")}>
-          <select aria-label={t("settings.downloadTitleLanguage")} disabled={restricted} value={settings.downloadTitleLanguage} onChange={(event) => void onSave({ downloadTitleLanguage: event.target.value })}>
-            <option value="ui">{t("settings.downloadTitleLanguageUi", { language: LOCALE_NAMES[locale] })}</option>{languageOptions}
-          </select></SettingControl>
-        {admin && <SettingControl title={t("settings.concurrent")} text={t("settings.concurrentHint")}>
-          <select aria-label={t("settings.concurrent")} disabled={restricted || !admin} value={settings.concurrentDownloads} onChange={(event) => void onSave({ concurrentDownloads: Number(event.target.value) })}>
-            {[1,2,3,4,5,6,7,8].map((value) => <option key={value} value={value}>{value}</option>)}
-          </select></SettingControl>}
-        {admin && <SettingControl title={t("settings.perProvider")} text={t("settings.perProviderHint")}>
-          <select aria-label={t("settings.perProvider")} disabled={restricted || !admin} value={settings.parallelPerProvider ?? 1} onChange={(event) => void onSave({ parallelPerProvider: Number(event.target.value) })}>
-            {[1,2,3,4].map((value) => <option key={value} value={value}>{value}</option>)}
-          </select></SettingControl>}
-        {admin && <SettingControl title={t("settings.segments")} text={t("settings.segmentsHint")}>
-          <select aria-label={t("settings.segments")} disabled={restricted || !admin} value={settings.downloadSegments ?? 1} onChange={(event) => void onSave({ downloadSegments: Number(event.target.value) })}>
-            {[1,2,3,4,6,8].map((value) => <option key={value} value={value}>{value}</option>)}
-          </select></SettingControl>}
-        {admin && <DownloadWindowSettings settings={settings} restricted={restricted} onSave={onSave}/>}
-        {admin && <SettingControl title={t("settings.speedLimit")} text={t("settings.speedLimitHint")}>
-          <select aria-label={t("settings.speedLimit")} disabled={restricted} value={settings.downloadSpeedLimitMbps ?? 0} onChange={(event) => void onSave({ downloadSpeedLimitMbps: Number(event.target.value) })}>
-            {DOWNLOAD_SPEED_LIMITS.map((limit) => <option key={limit} value={limit}>{limit === 0 ? t("settings.speedLimitOff") : t("settings.speedLimitValue", { limit })}</option>)}
+    <div className={`settings-layout${narrow ? " is-narrow" : ""}${detail ? " is-detail" : ""}`}>
+      <nav className="settings-index" hidden={narrow && detail}>
+        <input type="search" className="settings-search" aria-label={t("settings.search")} placeholder={t("settings.search")}
+          value={query} onChange={(event) => setQuery(event.target.value)}/>
+        {normalizedQuery
+          ? <div className="settings-search-results">
+              {searchHits.length > 0
+                ? searchHits.map((hit) => <button key={hit.section.id} type="button" className="settings-search-hit"
+                    onClick={() => { selectSection(hit.section.id, hit.term); setQuery(""); }}>
+                    <span><strong>{t(hit.section.title)}</strong>{hit.term && <small>{t(hit.term)}</small>}</span>
+                    <ChevronRight aria-hidden="true"/>
+                  </button>)
+                : <p className="settings-search-empty" role="status">{t("settings.searchEmpty")}</p>}
+            </div>
+          : <div role="tablist" aria-orientation="vertical" aria-label={t("settings.sectionsLabel")}>
+              {groups.map((group) => <div key={group.id} className={`settings-group settings-group-${group.id}`}>
+                <div className="settings-group-label">{t(group.label)}</div>
+                {group.items.map((candidate) => {
+                  const Icon = candidate.icon;
+                  return <button key={candidate.id} type="button" role="tab" id={`settings-tab-${candidate.id}`}
+                    aria-selected={candidate.id === section} aria-controls={SETTINGS_PANEL_ID}
+                    aria-labelledby={`settings-tab-${candidate.id}-label`}
+                    className={`settings-tab settings-tab-${candidate.group}${candidate.id === section ? " active" : ""}`}
+                    onClick={() => selectSection(candidate.id)} {...tabProps(candidate.id)}>
+                    <i><Icon aria-hidden="true"/></i>
+                    <span><span id={`settings-tab-${candidate.id}-label`}>{t(candidate.title)}</span><small>{t(candidate.text)}</small></span>
+                    {narrow && <ChevronRight className="settings-tab-chevron" aria-hidden="true"/>}
+                  </button>;
+                })}
+              </div>)}
+            </div>}
+      </nav>
+      <div className="settings-content" hidden={narrow && !detail}>
+        {narrow && <button type="button" className="settings-back" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
+        <header className="settings-section-header">
+          <i>{(() => { const Icon = selectedSection.icon; return <Icon aria-hidden="true"/>; })()}</i>
+          <div><h2>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
+          <span className={`scope-badge settings-scope-${selectedSection.group}`}>{t(`settings.scope.${selectedSection.group}` as Key)}</span>
+        </header>
+        <div className="settings-grid" id={SETTINGS_PANEL_ID} role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
+      {section === "general" && <section className="panel settings-section language-section">
+        <SettingControl title={t("settings.uiLanguage")} text={t("settings.uiLanguageHint")}>
+          <select aria-label={t("settings.uiLanguage")} disabled={restricted} value={locale} onChange={(event) => {
+            const next = event.target.value as Locale;
+            setLocale(next);
+            void onSave({ uiLanguage: next });
+          }}>{LOCALES.map((code) => <option key={code} value={code}>{LOCALE_NAMES[code]}</option>)}</select>
+        </SettingControl>
+        <SettingControl title={t("settings.startView")} text={t("settings.startViewHint")}>
+          <select aria-label={t("settings.startView")} disabled={restricted} value={settings.startView} onChange={(event) => void onSave({ startView: event.target.value as AppSettings["startView"] })}>
+            <option value="catalog">{t("nav.catalog")}</option><option value="home">{t("nav.home")}</option><option value="library">{t("nav.library")}</option>
           </select>
-        </SettingControl>}</section>
+        </SettingControl>
+        <SettingControl title={t("settings.uiScale")} text={t("settings.uiScaleHint")}>
+          <div className="ui-scale-setting">
+            <select aria-label={t("settings.uiScale")} value={chosenUiScale} onChange={(event) => writeUiScale(Number(event.target.value) as UiScale, event.currentTarget)}>
+              {UI_SCALES.map((scale) => {
+                const percent = uiScalePercent.format(scale);
+                return <option key={scale} value={scale}>{scale === 1 ? t("settings.uiScaleStandard", { percent }) : percent}</option>;
+              })}
+            </select>
+            {effectiveUiScaleValue < chosenUiScale && <small className="setting-note" role="status">
+              {t("settings.uiScaleLimited", { percent: uiScalePercent.format(effectiveUiScaleValue) })}
+            </small>}
+          </div>
+        </SettingControl>
+      </section>}
+      {section === "appearance" && <section className="panel settings-section appearance-section">
+        <SettingControl title={t("settings.tileSize")} text={t("settings.tileSizeHint")}><select aria-label={t("settings.tileSize")} disabled={restricted} value={settings.tileSize} onChange={(event) => void onSave({ tileSize: event.target.value as AppSettings["tileSize"] })}>{tileSizes.map((size) => <option key={size.value} value={size.value}>{t(size.key)}</option>)}</select></SettingControl>
+        <SettingControl title={t("settings.catalogShape")} text={t("settings.catalogShapeHint")}><select aria-label={t("settings.catalogShape")} disabled={restricted} value={settings.catalogTileShape} onChange={(event) => void onSave({ catalogTileShape: event.target.value as AppSettings["catalogTileShape"] })}>{tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}</select></SettingControl>
+        <SettingControl title={t("settings.libraryShape")} text={t("settings.libraryShapeHint")}><select aria-label={t("settings.libraryShape")} disabled={restricted} value={settings.libraryTileShape} onChange={(event) => void onSave({ libraryTileShape: event.target.value as AppSettings["libraryTileShape"] })}>{tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}</select></SettingControl>
+        <SettingControl title={t("settings.catalogOpen")} text={t("settings.catalogOpenHint")}><select aria-label={t("settings.catalogOpen")} disabled={restricted} value={settings.catalogOpen ?? "panel"} onChange={(event) => void onSave({ catalogOpen: event.target.value as "panel" | "detail" })}><option value="panel">{t("settings.catalogOpenPanel")}</option><option value="detail">{t("settings.catalogOpenDetail")}</option></select></SettingControl>
+        <SettingControl title={t("settings.sameTitles")} text={t("settings.sameTitlesHint")}><select aria-label={t("settings.sameTitles")} disabled={restricted} value={settings.mergeByName ? "1" : "0"} onChange={(event) => void onSave({ mergeByName: event.target.value === "1" })}><option value="1">{t("settings.merge")}</option><option value="0">{t("settings.showSeparately")}</option></select></SettingControl>
+      </section>}
+      {section === "home" && <HomeLayoutSettings disabled={restricted} onError={onError}/>}
+      {section === "playback" && <>
+        <section className="panel settings-section playback-section"><SettingsSectionHead icon={<CirclePlay/>} title={t("settings.playbackTitle")} text={t("settings.playbackText")}/>
+          <div className="playback-settings"><SettingControl title={t("settings.audioLanguage")} text={t("settings.audioLanguageHint")}><select aria-label={t("settings.audioLanguageLabel")} disabled={restricted} value={settings.audioLanguage} onChange={(event) => void onSave({ audioLanguage: event.target.value })}>{languageOptions}</select></SettingControl><SettingControl title={t("settings.subtitleLanguage")} text={t("settings.subtitleLanguageHint")}><select aria-label={t("settings.subtitleLanguageLabel")} disabled={restricted} value={settings.subtitleLanguage} onChange={(event) => void onSave({ subtitleLanguage: event.target.value })}>{languageOptions}</select></SettingControl></div>
+          <SettingControl title={t("settings.upNextAt")} text={t("settings.upNextAtHint")}>
+            <select aria-label={t("settings.upNextAtLabel")} disabled={restricted} value={settings.upNextAt ?? "end"} onChange={(event) => void onSave({ upNextAt: event.target.value as UpNextAt })}>
+              {(["end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180"] as const).map((value) => <option key={value} value={value}>{upNextLabel(value)}</option>)}
+            </select>
+          </SettingControl>
+          <SettingControl title={t("settings.skipSegments")} text={t("settings.skipSegmentsHint")}>
+            <select aria-label={t("settings.skipSegmentsLabel")} disabled={restricted} value={settings.skipSegmentsAuto ? "1" : "0"} onChange={(event) => void onSave({ skipSegmentsAuto: event.target.value === "1" })}>
+              <option value="0">{t("settings.skipAsk")}</option><option value="1">{t("settings.skipAuto")}</option>
+            </select>
+          </SettingControl>
+          <SettingControl title={t("settings.resumeOpen")} text={t("settings.resumeOpenHint")}><select aria-label={t("settings.resumeOpen")} disabled={restricted} value={settings.resumeOpen ?? "detail"} onChange={(event) => void onSave({ resumeOpen: event.target.value as "detail" | "play" })}><option value="detail">{t("settings.resumeOpenDetail")}</option><option value="play">{t("settings.resumeOpenPlay")}</option></select></SettingControl>
+        </section>
+        <section className="panel settings-section playback-section subtitle-style-section"><SettingsSectionHead icon={<Captions/>} title={t("settings.subtitleStyleTitle")} text={t("settings.subtitleStyleText")}/>
+          <SubtitleAppearanceSettings settings={settings} restricted={restricted} onSave={onSave}/>
+        </section>
       </>}
-      {tab === "sources" && <>
+      {section === "privacy" && <>
+        <SearchSettings state={search} onState={onSearch} onNotify={onNotify} onError={onError}/>
+        <section className="panel settings-section history-section">
+          <SettingControl title={t("settings.trackProgress")} text={t("settings.trackProgressHint")}>
+            <select aria-label={t("settings.trackProgressLabel")} disabled={restricted} value={settings.trackProgress ? "1" : "0"} onChange={(event) => void onSave({ trackProgress: event.target.value === "1" })}>
+              <option value="1">{t("settings.store")}</option><option value="0">{t("settings.doNotStore")}</option>
+            </select>
+          </SettingControl>{!restricted && <SettingControl title={t("settings.history")} text={t("settings.historyHint")}>
+            <button className="danger" onClick={async () => {
+              if (!confirm(t("settings.historyConfirm"))) return;
+              try { await api.clearProgress(); onNotify(t("settings.historyCleared")); } catch (error) { onError(error); }
+            }}><Trash2/> {t("settings.clearHistory")}</button></SettingControl>}
+        </section>
+      </>}
+      {section === "notify" && <NotificationSettings restricted={restricted} onNotify={onNotify} onError={onError}/>}
+      {section === "sources" && <>
       {ruleProfiles.length > 0 && <section className="panel settings-section source-defaults-section">
         <SettingsSectionHead icon={<ListFilter/>} title={t("settings.defaultsTitle")} text={t("settings.defaultsHint")}/>
         <>
@@ -434,89 +573,85 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           </select>
         </SettingControl>
       </section>
-      {admin && !restricted && <SourceProfilesSettings languages={languages} titleKey="settings.sourceRulesTitle" hintKey="settings.sourceRulesHint" {...(onSourceProfilesChanged ? { onChanged: onSourceProfilesChanged } : {})}/>}
+      <section className="panel settings-section download-title-section"><SettingsSectionHead icon={<Download/>} title={t("nav.downloads")} text={t("settings.downloadsText")}/>
+        <SettingControl title={t("settings.downloadTitleLanguage")} text={t("settings.downloadTitleLanguageHint")}>
+          <select aria-label={t("settings.downloadTitleLanguage")} disabled={restricted} value={settings.downloadTitleLanguage} onChange={(event) => void onSave({ downloadTitleLanguage: event.target.value })}>
+            <option value="ui">{t("settings.downloadTitleLanguageUi", { language: LOCALE_NAMES[locale] })}</option>{languageOptions}
+          </select>
+        </SettingControl>
+      </section>
       </>}
-      {tab === "services" && <>
-      {admin && <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>}
-      {admin && <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>}
-      {admin && <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>}
-      {admin && <section className="panel settings-section"><SettingsSectionHead icon={<PackagePlus/>} title={t("settings.addonsTitle")} text={t("settings.addonsText")}/>
+      {section === "rules" && <>
+        {!restricted && <SourceProfilesSettings languages={languages} titleKey="settings.sourceRulesTitle" hintKey="settings.sourceRulesHint" {...(onSourceProfilesChanged ? { onChanged: onSourceProfilesChanged } : {})}/>}
+        <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
+      </>}
+      {section === "services" && <>
+      <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
+      <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
+      <section className="panel settings-section"><SettingsSectionHead icon={<PackagePlus/>} title={t("settings.addonsTitle")} text={t("settings.addonsText")}/>
         <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
           <select aria-label={t("settings.addonRefreshLabel")} disabled={restricted} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>
             {REFRESH_HOURS.map((hours) => <option key={hours} value={hours}>{refreshIntervalLabel(hours)}</option>)}
           </select></SettingControl>
-      </section>}
-      </>}
-      {tab === "playback" && <>
-      <section className="panel settings-section playback-section"><SettingsSectionHead icon={<CirclePlay/>} title={t("settings.playbackTitle")} text={t("settings.playbackText")}/><div className="playback-settings"><SettingControl title={t("settings.audioLanguage")} text={t("settings.audioLanguageHint")}><select aria-label={t("settings.audioLanguageLabel")} disabled={restricted} value={settings.audioLanguage} onChange={(event) => void onSave({ audioLanguage: event.target.value })}>{languageOptions}</select></SettingControl><SettingControl title={t("settings.subtitleLanguage")} text={t("settings.subtitleLanguageHint")}><select aria-label={t("settings.subtitleLanguageLabel")} disabled={restricted} value={settings.subtitleLanguage} onChange={(event) => void onSave({ subtitleLanguage: event.target.value })}>{languageOptions}</select></SettingControl></div>
-        <SettingControl title={t("settings.upNextAt")} text={t("settings.upNextAtHint")}>
-          <select aria-label={t("settings.upNextAtLabel")} disabled={restricted} value={settings.upNextAt ?? "end"} onChange={(event) => void onSave({ upNextAt: event.target.value as UpNextAt })}>
-            {(["end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180"] as const).map((value) => <option key={value} value={value}>{upNextLabel(value)}</option>)}
-          </select>
-        </SettingControl>
-        <SettingControl title={t("settings.skipSegments")} text={t("settings.skipSegmentsHint")}>
-          <select aria-label={t("settings.skipSegmentsLabel")} disabled={restricted} value={settings.skipSegmentsAuto ? "1" : "0"} onChange={(event) => void onSave({ skipSegmentsAuto: event.target.value === "1" })}>
-            <option value="0">{t("settings.skipAsk")}</option><option value="1">{t("settings.skipAuto")}</option>
-          </select>
-        </SettingControl>
-        <SettingControl title={t("settings.trackProgress")} text={t("settings.trackProgressHint")}>
-          <select aria-label={t("settings.trackProgressLabel")} disabled={restricted} value={settings.trackProgress ? "1" : "0"} onChange={(event) => void onSave({ trackProgress: event.target.value === "1" })}>
-            <option value="1">{t("settings.store")}</option><option value="0">{t("settings.doNotStore")}</option>
-          </select></SettingControl>{!restricted && <SettingControl title={t("settings.history")} text={t("settings.historyHint")}>
-          <button className="danger" onClick={async () => {
-            if (!confirm(t("settings.historyConfirm"))) return;
-            try { await api.clearProgress(); onNotify(t("settings.historyCleared")); } catch (error) { onError(error); }
-          }}><Trash2/> {t("settings.clearHistory")}</button></SettingControl>}</section>
-      <section className="panel settings-section playback-section subtitle-style-section"><SettingsSectionHead icon={<Captions/>} title={t("settings.subtitleStyleTitle")} text={t("settings.subtitleStyleText")}/>
-        <SubtitleAppearanceSettings settings={settings} restricted={restricted} onSave={onSave}/>
       </section>
       </>}
-      {tab === "home" && <>
-      <HomeLayoutSettings disabled={restricted} onError={onError}/>
-      <section className="panel settings-section language-section"><SettingsSectionHead icon={<Languages/>} title={t("settings.appearanceTitle")}/>
-        <SettingControl title={t("settings.uiLanguage")} text={t("settings.uiLanguageHint")}>
-          <select aria-label={t("settings.uiLanguage")} disabled={restricted} value={locale} onChange={(event) => {
-            const next = event.target.value as Locale;
-            setLocale(next);
-            void onSave({ uiLanguage: next });
-          }}>{LOCALES.map((code) => <option key={code} value={code}>{LOCALE_NAMES[code]}</option>)}</select>
-        </SettingControl>
-        <SettingControl title={t("settings.startView")} text={t("settings.startViewHint")}>
-          <select aria-label={t("settings.startView")} disabled={restricted} value={settings.startView} onChange={(event) => void onSave({ startView: event.target.value as AppSettings["startView"] })}>
-            <option value="catalog">{t("nav.catalog")}</option><option value="home">{t("nav.home")}</option><option value="library">{t("nav.library")}</option>
+      {section === "account" && <>
+        <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
+        {!session.child && <TvAddonSettings session={session} restricted={restricted} onNotify={onNotify} onError={onError}/>}
+      </>}
+      {section === "libraries" && <>
+        <section className="panel settings-section library-manager-section"><SettingsSectionHead icon={<Library/>} title={t("settings.localLibrariesTitle")} text={t("library.librariesHint")}/><LibraryManager restricted={restricted || !admin} onChanged={onLibrariesChanged} onError={onError} onNotify={onNotify}/></section>
+        {!restricted && <section className="panel settings-section media-server-section"><SettingsSectionHead icon={<Server/>} title={t("mediaServer.title")} text={t("mediaServer.hint")}/><MediaServerManager onError={onError} onChanged={onLibrariesChanged} localLibraries={libraries}/></section>}
+        <section className="panel settings-section library-scan-section">
+          <SettingControl title={t("settings.autoScan")} text={t("settings.autoScanHint")}>
+            <select aria-label={t("settings.autoScanLabel")} disabled={restricted || !admin} value={settings.libraryAutoScan ? "1" : "0"} onChange={(event) => void onSave({ libraryAutoScan: event.target.value === "1" })}>
+              <option value="1">{t("settings.autoScanOn")}</option><option value="0">{t("settings.autoScanOff")}</option>
+            </select>
+          </SettingControl>
+          <SettingControl title={t("settings.scanDuringDownload")} text={t("settings.scanDuringDownloadHint")}>
+            <select aria-label={t("settings.scanDuringDownloadLabel")} disabled={restricted || !admin} value={settings.libraryScanPauseOnDownload ? "0" : "1"} onChange={(event) => void onSave({ libraryScanPauseOnDownload: event.target.value === "0" })}>
+              <option value="1">{t("settings.scanDuringDownloadOn")}</option><option value="0">{t("settings.scanDuringDownloadOff")}</option>
+            </select>
+          </SettingControl>
+        </section>
+      </>}
+      {section === "downloads" && <section className="panel settings-section download-settings-section">
+        <SettingControl title={t("settings.concurrent")} text={t("settings.concurrentHint")}>
+          <select aria-label={t("settings.concurrent")} disabled={restricted || !admin} value={settings.concurrentDownloads} onChange={(event) => void onSave({ concurrentDownloads: Number(event.target.value) })}>
+            {[1,2,3,4,5,6,7,8].map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
         </SettingControl>
-        <SettingControl title={t("settings.tileSize")} text={t("settings.tileSizeHint")}><select aria-label={t("settings.tileSize")} disabled={restricted} value={settings.tileSize} onChange={(event) => void onSave({ tileSize: event.target.value as AppSettings["tileSize"] })}>{tileSizes.map((size) => <option key={size.value} value={size.value}>{t(size.key)}</option>)}</select></SettingControl>
-        <SettingControl title={t("settings.uiScale")} text={t("settings.uiScaleHint")}>
-          <div className="ui-scale-setting">
-            <select aria-label={t("settings.uiScale")} value={chosenUiScale} onChange={(event) => writeUiScale(Number(event.target.value) as UiScale, event.currentTarget)}>
-              {UI_SCALES.map((scale) => {
-                const percent = uiScalePercent.format(scale);
-                return <option key={scale} value={scale}>{scale === 1 ? t("settings.uiScaleStandard", { percent }) : percent}</option>;
-              })}
-            </select>
-            {effectiveUiScaleValue < chosenUiScale && <small className="setting-note" role="status">
-              {t("settings.uiScaleLimited", { percent: uiScalePercent.format(effectiveUiScaleValue) })}
-            </small>}
-          </div>
+        <SettingControl title={t("settings.perProvider")} text={t("settings.perProviderHint")}>
+          <select aria-label={t("settings.perProvider")} disabled={restricted || !admin} value={settings.parallelPerProvider ?? 1} onChange={(event) => void onSave({ parallelPerProvider: Number(event.target.value) })}>
+            {[1,2,3,4].map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
         </SettingControl>
-        <SettingControl title={t("settings.catalogShape")} text={t("settings.catalogShapeHint")}><select aria-label={t("settings.catalogShape")} disabled={restricted} value={settings.catalogTileShape} onChange={(event) => void onSave({ catalogTileShape: event.target.value as AppSettings["catalogTileShape"] })}>{tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}</select></SettingControl><SettingControl title={t("settings.catalogOpen")} text={t("settings.catalogOpenHint")}><select aria-label={t("settings.catalogOpen")} disabled={restricted} value={settings.catalogOpen ?? "panel"} onChange={(event) => void onSave({ catalogOpen: event.target.value as "panel" | "detail" })}><option value="panel">{t("settings.catalogOpenPanel")}</option><option value="detail">{t("settings.catalogOpenDetail")}</option></select></SettingControl><SettingControl title={t("settings.resumeOpen")} text={t("settings.resumeOpenHint")}><select aria-label={t("settings.resumeOpen")} disabled={restricted} value={settings.resumeOpen ?? "detail"} onChange={(event) => void onSave({ resumeOpen: event.target.value as "detail" | "play" })}><option value="detail">{t("settings.resumeOpenDetail")}</option><option value="play">{t("settings.resumeOpenPlay")}</option></select></SettingControl><SettingControl title={t("settings.libraryShape")} text={t("settings.libraryShapeHint")}><select aria-label={t("settings.libraryShape")} disabled={restricted} value={settings.libraryTileShape} onChange={(event) => void onSave({ libraryTileShape: event.target.value as AppSettings["libraryTileShape"] })}>{tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}</select></SettingControl></section>
-      <SearchSettings state={search} onState={onSearch} onNotify={onNotify} onError={onError}/>
-      </>}
-      {tab === "account" && <>
-      {admin && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onNotify={onNotify} onError={onError}/></section>}
-      {admin && <section className="panel settings-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
+        <SettingControl title={t("settings.segments")} text={t("settings.segmentsHint")}>
+          <select aria-label={t("settings.segments")} disabled={restricted || !admin} value={settings.downloadSegments ?? 1} onChange={(event) => void onSave({ downloadSegments: Number(event.target.value) })}>
+            {[1,2,3,4,6,8].map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </SettingControl>
+        <DownloadWindowSettings settings={settings} restricted={restricted} onSave={onSave}/>
+        <SettingControl title={t("settings.speedLimit")} text={t("settings.speedLimitHint")}>
+          <select aria-label={t("settings.speedLimit")} disabled={restricted} value={settings.downloadSpeedLimitMbps ?? 0} onChange={(event) => void onSave({ downloadSpeedLimitMbps: Number(event.target.value) })}>
+            {DOWNLOAD_SPEED_LIMITS.map((limit) => <option key={limit} value={limit}>{limit === 0 ? t("settings.speedLimitOff") : t("settings.speedLimitValue", { limit })}</option>)}
+          </select>
+        </SettingControl>
+      </section>}
+      {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onNotify={onNotify} onError={onError}/></section>}
+      {section === "security" && <section className="panel settings-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
         <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>
           <select aria-label={t("settings.secureModeLabel")} disabled={restricted} value={settings.secureMode ? "1" : "0"} onChange={(event) => void onSave({ secureMode: event.target.value === "1" })}>
             <option value="1">{t("settings.secureModeOn")}</option><option value="0">{t("settings.secureModeOff")}</option>
           </select></SettingControl>
       </section>}
-      <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
-      {!session.child && <TvAddonSettings session={session} restricted={restricted} onNotify={onNotify} onError={onError}/>}
-      <NotificationSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
-      {!restricted && admin && <section className="panel settings-section backup-section"><SettingsSectionHead icon={<FileJson/>} title={t("settings.backupTitle")} text={t("settings.backupText")}/><p>{t("settings.backupBody")}</p><p className="notice">{t("settings.backupWarning")}</p><p>{t("settings.backupRemote")}</p><div className="setting-actions"><button disabled={backupBusy} onClick={() => void exportSettings()}><Download/> {t("settings.export")}</button><button disabled={backupBusy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button><input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/></div></section>}
-      {!restricted && admin && <DiagnosticsSection build={build} onNotify={onNotify} onError={onError}/>}
+      {section === "backup" && !restricted && <section className="panel settings-section backup-section"><SettingsSectionHead icon={<FileJson/>} title={t("settings.backupTitle")} text={t("settings.backupText")}/><p>{t("settings.backupBody")}</p><p className="notice">{t("settings.backupWarning")}</p><p>{t("settings.backupRemote")}</p><div className="setting-actions"><button disabled={backupBusy} onClick={() => void exportSettings()}><Download/> {t("settings.export")}</button><button disabled={backupBusy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button><input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/></div></section>}
+      {section === "diagnostics" && !restricted && <>
+        <section className="panel settings-section storage-section"><SettingsSectionHead icon={<HardDrive/>} title={t("settings.storageTitle")} text={t("settings.storageText")}/><p>{t("settings.artworkMoved")}</p><div className="storage-path"><span>{t("settings.dockerPath")}</span><code>{libraryRoot}</code></div><p>{t("settings.storageNoteBefore")} <code>DOWNLOAD_PATH</code> {t("settings.storageNoteAfter")}</p></section>
+        <DiagnosticsSection build={build} onNotify={onNotify} onError={onError}/>
       </>}
+        </div>
+      </div>
     </div>
     <a className="support-link" href="https://ko-fi.com/nickrabit" target="_blank" rel="noopener noreferrer"><Heart aria-hidden="true"/><span><strong>{t("settings.supportTitle")}</strong><small>{t("settings.supportText")}</small></span><ChevronRight aria-hidden="true"/></a>
   </section>;
