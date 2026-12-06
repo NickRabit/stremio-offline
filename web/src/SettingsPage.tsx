@@ -1,6 +1,6 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { BarChart3, Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { api } from "./api";
 import { AddonManager } from "./AddonManager";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
@@ -19,6 +19,9 @@ import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
 import { UserManager } from "./UserManager";
 import { TvAddonSettings } from "./TvAddonSettings";
+import { DiagnosticsCounters } from "./stats-counters";
+import { SignInRulesSettings } from "./SignInRulesSettings";
+import { TwoFactorRequirement } from "./TwoFactorRequirement";
 import { resolveStreamSort } from "./streams";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
@@ -289,7 +292,7 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
 const normalizeSearchText = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
 
-export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, onOpenStats, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; onOpenStats: (section: "signIns") => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
@@ -674,14 +677,25 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         </SettingControl>
       </section>}
       {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onNotify={onNotify} onError={onError}/></section>}
-      {section === "security" && <section className="panel settings-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
-        <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>
-          <select aria-label={t("settings.secureModeLabel")} disabled={restricted} value={settings.secureMode ? "1" : "0"} onChange={(event) => void onSave({ secureMode: event.target.value === "1" })}>
-            <option value="1">{t("settings.secureModeOn")}</option><option value="0">{t("settings.secureModeOff")}</option>
-          </select></SettingControl>
-      </section>}
+      {section === "security" && <>
+        <section className="panel settings-section sign-in-settings">
+          <SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.signInTitle")}/>
+          <TwoFactorRequirement restricted={restricted} onError={onError}/>
+          {!restricted && <div className="sign-in-stats-link"><p>{t("settings.signInAttempts")}</p>
+            <div className="setting-actions"><button type="button" onClick={() => onOpenStats("signIns")}><BarChart3/> {t("settings.openStats")}</button></div>
+          </div>}
+        </section>
+        {!restricted && <SignInRulesSettings onError={onError}/>}
+        <section className="panel settings-section security-privacy-section"><SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.privacyTitle")} text={t("settings.privacyText")}/>
+          <SettingControl title={t("settings.secureMode")} text={t("settings.secureModeHint")}>
+            <select aria-label={t("settings.secureModeLabel")} disabled={restricted} value={settings.secureMode ? "1" : "0"} onChange={(event) => void onSave({ secureMode: event.target.value === "1" })}>
+              <option value="1">{t("settings.secureModeOn")}</option><option value="0">{t("settings.secureModeOff")}</option>
+            </select></SettingControl>
+        </section>
+      </>}
       {section === "backup" && !restricted && <section className="panel settings-section backup-section"><SettingsSectionHead icon={<FileJson/>} title={t("settings.backupTitle")} text={t("settings.backupText")}/><p>{t("settings.backupBody")}</p><p className="notice">{t("settings.backupWarning")}</p><p>{t("settings.backupRemote")}</p><div className="setting-actions"><button disabled={backupBusy} onClick={() => void exportSettings()}><Download/> {t("settings.export")}</button><button disabled={backupBusy} onClick={() => importInput.current?.click()}><Upload/> {t("settings.import")}</button><input ref={importInput} className="file-input" type="file" accept="application/json,.json" aria-label={t("settings.pickBackup")} onChange={(event) => void importSettings(event.target.files?.[0])}/></div></section>}
       {section === "diagnostics" && !restricted && <>
+        <DiagnosticsCounters onError={onError}/>
         <section className="panel settings-section storage-section"><SettingsSectionHead icon={<HardDrive/>} title={t("settings.storageTitle")} text={t("settings.storageText")}/><p>{t("settings.artworkMoved")}</p><div className="storage-path"><span>{t("settings.dockerPath")}</span><code>{libraryRoot}</code></div><p>{t("settings.storageNoteBefore")} <code>DOWNLOAD_PATH</code> {t("settings.storageNoteAfter")}</p></section>
         <DiagnosticsSection build={build} onNotify={onNotify} onError={onError}/>
       </>}

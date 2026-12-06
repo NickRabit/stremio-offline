@@ -99,10 +99,10 @@ const drain = async () => {
   for (let index = 0; index < 6; index += 1) await Promise.resolve();
 };
 
-const render = async (hours = 168, onError = vi.fn()) => {
+const render = async (hours = 168, onError = vi.fn(), onBlock = vi.fn()) => {
   mounted = true;
   await act(async () => {
-    root.render(<SignInSecurity hours={hours} onError={onError}/>);
+    root.render(<SignInSecurity hours={hours} onError={onError} onBlock={onBlock}/>);
     await drain();
   });
 };
@@ -139,6 +139,8 @@ it("renders totals in the stated order and the top sources", async () => {
   ]);
   expect(host.querySelector(".stats-signins-sources")?.textContent).toContain("2001:db8::5");
   expect(host.querySelector(".stats-signins-sources")?.textContent).toContain("4 failures");
+  expect(host.querySelector(".stats-rules-ban-form")).toBeNull();
+  expect(sourceAction("2001:db8::5").textContent).toBe(en["stats.rules.blockInSettings"]);
 
   const summaryUrls = urls("/api/security/sign-ins/summary");
   expect(summaryUrls).toHaveLength(1);
@@ -250,7 +252,7 @@ it("does not render a list response after hours changes", async () => {
   await render(24);
 
   await act(async () => {
-    root.render(<SignInSecurity hours={168} onError={vi.fn()}/>);
+    root.render(<SignInSecurity hours={168} onError={vi.fn()} onBlock={vi.fn()}/>);
     await drain();
   });
   await act(async () => {
@@ -313,7 +315,7 @@ it("does not render a summary response after hours changes", async () => {
   });
   await render(24);
   await act(async () => {
-    root.render(<SignInSecurity hours={168} onError={vi.fn()}/>);
+    root.render(<SignInSecurity hours={168} onError={vi.fn()} onBlock={vi.fn()}/>);
     await drain();
   });
   await act(async () => {
@@ -341,7 +343,7 @@ it("never sends the old cursor with a new period", async () => {
   expect(urls("/api/security/sign-ins").at(-1)?.searchParams.get("before")).toBe("c1");
   const before = urls("/api/security/sign-ins").length;
   await act(async () => {
-    root.render(<SignInSecurity hours={168} onError={vi.fn()}/>);
+    root.render(<SignInSecurity hours={168} onError={vi.fn()} onBlock={vi.fn()}/>);
     await drain();
   });
   const after = urls("/api/security/sign-ins").slice(before);
@@ -385,7 +387,7 @@ const sourceRow = (source: string) =>
 const sourceAction = (source: string) =>
   sourceRow(source).querySelectorAll<HTMLButtonElement>("button")[1]!;
 
-it("disables unresolved source and add-ban actions", async () => {
+it("disables an unresolved source block action and renders no block form", async () => {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/security/sign-ins/summary") return Promise.resolve(json(summary));
@@ -397,36 +399,18 @@ it("disables unresolved source and add-ban actions", async () => {
   });
   await render();
 
-  expect(host.textContent).toContain(en["stats.rules.unresolved"]);
-  for (const control of host.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
-    ".stats-rules-ban-form input, .stats-rules-ban-form select, .stats-rules-ban-form button",
-  )) {
-    expect(control.disabled).toBe(true);
-  }
-  expect(sourceAction("2001:db8::5").textContent).toBe(en["stats.rules.block"]);
+  expect(host.querySelector(".stats-rules-ban-form")).toBeNull();
+  expect(sourceAction("2001:db8::5").textContent).toBe(en["stats.rules.blockInSettings"]);
   expect(sourceAction("2001:db8::5").disabled).toBe(true);
 });
 
-it("fills the ban range from a source and focuses the reason field", async () => {
-  const originalScroll = HTMLElement.prototype.scrollIntoView;
-  const scrollIntoView = vi.fn();
-  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
-  try {
-    await render();
-    await click(sourceAction("2001:db8::5"));
+it("asks to block a source in Settings and renders no block form", async () => {
+  const onBlock = vi.fn();
+  await render(168, vi.fn(), onBlock);
+  await click(sourceAction("2001:db8::5"));
 
-    const range = host.querySelector<HTMLInputElement>(".stats-rules-ban-form input")!;
-    const reason = host.querySelector<HTMLInputElement>(".stats-rules-ban-form input[maxlength='200']")!;
-    expect(range.value).toBe("2001:db8::5");
-    expect(document.activeElement).toBe(reason);
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
-  } finally {
-    if (originalScroll) {
-      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: originalScroll });
-    } else {
-      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    }
-  }
+  expect(onBlock).toHaveBeenCalledWith("2001:db8::5");
+  expect(host.querySelector(".stats-rules-ban-form")).toBeNull();
 });
 
 it("unblocks an exact host ban but not a containing CIDR ban", async () => {
@@ -461,7 +445,7 @@ it("unblocks an exact host ban but not a containing CIDR ban", async () => {
   expect(sourceRow(ipv6).querySelector(".stats-signins-badge")?.textContent).toBe(en["stats.rules.blocked"]);
   expect(sourceAction(ipv6).textContent).toBe(en["stats.rules.unblock"]);
   expect(sourceRow(ipv4).querySelector(".stats-signins-badge")).toBeNull();
-  expect(sourceAction(ipv4).textContent).toBe(en["stats.rules.block"]);
+  expect(sourceAction(ipv4).textContent).toBe(en["stats.rules.blockInSettings"]);
 
   await click(sourceAction(ipv6));
   expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
@@ -537,6 +521,6 @@ it("unblocking every exact ban of a host neither reports them as still blocking 
   await click(unblock);
   expect(urls("/api/security/rules").length).toBeGreaterThan(before);
   expect(onError).toHaveBeenCalledTimes(1);
-  expect(host.querySelector(".stats-rules-notice")?.textContent).toBe(en["stats.rules.stillBlocked"]
+  expect(host.querySelector(".notice[role='status']")?.textContent).toBe(en["stats.rules.stillBlocked"]
     .replace("{range}", `${source}/128`).replace("{ranges}", "2001:db8::/64"));
 });

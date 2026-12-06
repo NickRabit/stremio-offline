@@ -5,6 +5,7 @@ import { StatsPanel } from "./Stats";
 import type { StatsBucket, StatsBucketHost, StatsSummary } from "./types";
 import { localeTag, setLocale } from "./i18n";
 import { en } from "./i18n/en";
+import { takePendingBlockRange } from "./settings-sections";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -28,7 +29,7 @@ const addons = Array.from({ length: 10 }, (_, index) => bucket(`addon-${index}`,
 
 const data: StatsSummary = {
   hour: { bytes: 0, count: 0 }, day: { bytes: 0, count: 0 }, week: { bytes: 0, count: 0 },
-  month: { bytes: 0, count: 0 }, total: { bytes: 0, count: 0 },
+  month: { bytes: 0, count: 0 }, total: { bytes: 8 * GB, count: 2 },
   step: "hour",
   points: [
     { at: "2026-09-02T17:00:00.000Z", bytes: 4 * GB, count: 1 },
@@ -65,28 +66,44 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   hostElement.remove();
+  takePendingBlockRange();
   vi.unstubAllGlobals();
 });
 
 const render = async () => {
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
 };
 
-it("counts the calls that reached the media server, in total and by kind", async () => {
-  const withProvider: StatsSummary = { ...data, provider: {
+it("shows only the selected-period sum and total, and keeps its counters out of Traffic", async () => {
+  const withCounters: StatsSummary = { ...data, images: {
+    remote: { memory: 0, disk: 1, upstream: 2 },
+    library: { memory: 0, disk: 1, upstream: 2 },
+    catalog: { memory: 0, disk: 1, upstream: 2 },
+    home: { memory: 0, disk: 1, upstream: 2 },
+  }, provider: {
     info: 1, login: 1, user: 1, views: 2, items: 0, directory: 4, match: 0,
     detail: 3, ancestors: 1, versions: 2, artwork: 12, subtitle: 0, original: 0, playback: 0,
   } };
   fetchMock.mockImplementation((input: RequestInfo | URL) => Promise.resolve(json(
     String(input).includes("/api/stats/activity") ? { items: [], users: [], total: 0 }
-      : String(input).includes("/api/stats/streams") ? [] : withProvider)));
+      : String(input).includes("/api/stats/streams") ? [] : withCounters)));
   await render();
-  const cards = [...hostElement.querySelectorAll(".stats-card")].map((card) => card.textContent);
-  expect(cards).toContain("All calls27");
-  expect(cards).toContain("Browsing4");
-  expect(cards).toContain("Pictures12");
+
+  const cards = [...hostElement.querySelectorAll<HTMLElement>(".stats-body > .stats-cards .stats-card")];
+  expect(cards.map((card) => card.textContent)).toEqual([
+    `${en["stats.card.period"]}4.0 GB${en["stats.finished"].replace("{count}", "1")}`,
+    `${en["stats.card.total"]}8.0 GB${en["stats.finished"].replace("{count}", "2")}`,
+  ]);
+  expect(hostElement.textContent).not.toContain(en["stats.images.title"]);
+  expect(hostElement.textContent).not.toContain(en["stats.provider.title"]);
+
+  const body = hostElement.querySelector(".stats-body")!;
+  const graph = body.querySelector(".stats-graph")!;
+  const history = body.querySelector(".stats-history")!;
+  expect(graph.previousElementSibling).toBe(body.querySelector(".stats-cards"));
+  expect(history.previousElementSibling).toBe(graph);
 });
 
 /** The first panel is the provider breakdown, the second the addon one. */
@@ -245,7 +262,7 @@ it("does not show the empty lead while the first summary is loading, then shows 
     if (url.includes("/api/stats/streams")) return Promise.resolve(json([]));
     return new Promise<Response>((resolve) => { release = resolve; });
   });
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   expect(lead().textContent).not.toContain(en["stats.leadEmpty"]);
   expect(hostElement.textContent).not.toContain(en["stats.leadEmpty"]);
@@ -268,7 +285,7 @@ it("does not show the empty lead when the first request fails", async () => {
     if (url.includes("/api/stats/streams")) return Promise.resolve(json([]));
     return Promise.resolve(json({ error: "fail" }, 500));
   });
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
   expect(lead().textContent).not.toContain(en["stats.leadEmpty"]);
@@ -288,7 +305,7 @@ it("keeps the previous summary stale while another period loads, and reverts on 
     }
     return Promise.resolve(json(month));
   });
-  await act(async () => { root.render(<StatsPanel onError={onError}/>); });
+  await act(async () => { root.render(<StatsPanel onError={onError} onOpenSettings={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
   expect(periodButton("30 days").getAttribute("aria-pressed")).toBe("true");
@@ -320,7 +337,7 @@ it("shows the new period once its summary arrives", async () => {
     if (url.includes("hours=168") && !url.includes("/activity") && !url.includes("/streams")) return reply(input, week);
     return reply(input, month);
   });
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()}/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()}/>); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
 
@@ -361,9 +378,49 @@ it("keeps sign-in security off the default section and bounds its period after s
   expect(hostElement.querySelector(".stats-signins")).toBeTruthy();
 });
 
+it("opens Settings from a source block action with its address", async () => {
+  const source = "2001:db8::5";
+  const onOpenSettings = vi.fn();
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/sign-ins/summary") {
+      return Promise.resolve(json({
+        available: true,
+        from: 1_700_000_000_000,
+        to: 1_700_086_400_000,
+        totals: {
+          password_failed: 1, factor_required: 0, factor_failed: 0, success: 0,
+          throttled: 0, challenge_expired: 0, unresolved: 0,
+        },
+        topSources: [{ source, failures: 1, lastAt: 1_700_000_100_000 }],
+      }));
+    }
+    if (url.pathname === "/api/security/sign-ins") return Promise.resolve(json({ available: true, items: [] }));
+    if (url.pathname === "/api/security/rules") {
+      return Promise.resolve(json({
+        available: true, bans: [], exceptions: [], currentAddress: source, canCreateBan: true,
+      }));
+    }
+    return reply(input, data);
+  });
+  await act(async () => {
+    root.render(<StatsPanel onError={vi.fn()} onOpenSettings={onOpenSettings} initialSection="signIns"/>);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const block = [...hostElement.querySelectorAll<HTMLButtonElement>(".stats-signins-sources button")]
+    .find((button) => button.textContent === en["stats.rules.blockInSettings"])!;
+  await act(async () => { block.click(); });
+  expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  expect(takePendingBlockRange()).toBe(source);
+  expect(hostElement.querySelector(".stats-rules-ban-form")).toBeNull();
+});
+
 it("keeps the security period when the background traffic request fails", async () => {
   const onError = vi.fn();
-  await act(async () => { root.render(<StatsPanel onError={onError}/>); });
+  await act(async () => { root.render(<StatsPanel onError={onError} onOpenSettings={vi.fn()}/>); });
   await act(async () => { periodButton("year").click(); });
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
@@ -379,7 +436,7 @@ it("keeps the security period when the background traffic request fails", async 
 });
 
 it("offers no sign-in security section on a restricted instance", async () => {
-  await act(async () => { root.render(<StatsPanel onError={vi.fn()} restricted/>); });
+  await act(async () => { root.render(<StatsPanel onError={vi.fn()} onOpenSettings={vi.fn()} restricted/>); });
   expect(hostElement.querySelector(".stats-sections")).toBeNull();
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/security/"))).toBe(false);
 });

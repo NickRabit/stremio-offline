@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { localeTag, t, useI18n, type Key } from "./i18n";
-import { SignInRules, type SignInRulesNotice } from "./SignInRules";
+import type { SignInRulesNotice } from "./SignInRules";
 import type { BanRule, SignInItem, SignInOutcome, SignInPage, SignInRules as SignInRulesValue, SignInSummary, Unavailable } from "./types";
 
 const TOTALS = [
@@ -54,7 +54,11 @@ function Attempt({ item }: { item: SignInItem }) {
   </li>;
 }
 
-export function SignInSecurity({ hours, onError }: { hours: number; onError: (error: unknown) => void }) {
+export function SignInSecurity({ hours, onError, onBlock }: {
+  hours: number;
+  onError: (error: unknown) => void;
+  onBlock(source: string): void;
+}) {
   useI18n();
   const [summary, setSummary] = useState<SummaryResponse>();
   const [page, setPage] = useState<PageResponse>();
@@ -63,14 +67,12 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
   const [source, setSource] = useState<string>();
   const [before, setBefore] = useState<string>();
   const [previous, setPrevious] = useState<Array<string | undefined>>([]);
-  const [draftRange, setDraftRange] = useState("");
   const [ruleNotice, setRuleNotice] = useState<SignInRulesNotice | null>(null);
   const [sourceBusy, setSourceBusy] = useState<string>();
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [pageLoading, setPageLoading] = useState(true);
   const [rulesLoading, setRulesLoading] = useState(true);
   const [revision, setRevision] = useState(0);
-  const reasonRef = useRef<HTMLInputElement>(null);
   const scope = useRef({ hours, outcome, source });
   const filtersChanged = scope.current.hours !== hours || scope.current.outcome !== outcome || scope.current.source !== source;
   const requestBefore = filtersChanged ? undefined : before;
@@ -155,12 +157,6 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
     }
   };
 
-  const blockSource = (source: string) => {
-    setDraftRange(source);
-    reasonRef.current?.focus();
-    reasonRef.current?.scrollIntoView?.({ block: "nearest" });
-  };
-
   return <section className="panel stats-signins" aria-busy={loading}>
     <p className="stats-hint">{t("stats.signIns.hint")}</p>
 
@@ -197,11 +193,14 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
                       ? <button type="button" disabled={sourceBusy !== undefined || rulesLoading}
                           onClick={() => void unblockSource(item.source)}>{t("stats.rules.unblock")}</button>
                       : <button type="button" disabled={!rules.canCreateBan || sourceBusy !== undefined || rulesLoading}
-                          onClick={() => blockSource(item.source)}>{t("stats.rules.block")}</button>)}
+                          onClick={() => onBlock(item.source)}>{t("stats.rules.blockInSettings")}</button>)}
                   </div>
                 </li>;
               })}
             </ul>}
+        {ruleNotice && <p className="notice" role="status">
+          {t("stats.rules.stillBlocked", { range: ruleNotice.range, ranges: ruleNotice.ranges })}
+        </p>}
       </section>
     </>}
 
@@ -242,9 +241,6 @@ export function SignInSecurity({ hours, onError }: { hours: number; onError: (er
           setBefore(page.next);
         }}>{t("stats.history.next")}</button>
       </div>
-      {rules?.available === true && <SignInRules rules={rules} draftRange={draftRange}
-        onDraftRange={setDraftRange} reasonRef={reasonRef} notice={ruleNotice} onNotice={setRuleNotice}
-        onChanged={refresh} onError={onError} reloading={rulesLoading}/>}
     </section>
   </section>;
 }

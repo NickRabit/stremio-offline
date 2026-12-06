@@ -83,14 +83,15 @@ afterEach(() => {
 const render = async (over: Partial<AppSettings> = {}, restricted = false, role: Session["role"] = "user", profiles: SourceProfile[] | null = sourceProfiles) => {
   const onSave = vi.fn(() => Promise.resolve());
   const onAddonsChanged = vi.fn(() => Promise.resolve());
+  const onOpenStats = vi.fn();
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
       onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
-      onNotify={vi.fn()} onError={vi.fn()}/>);
+      onNotify={vi.fn()} onError={vi.fn()} onOpenStats={onOpenStats}/>);
   });
-  return { onSave, onAddonsChanged };
+  return { onSave, onAddonsChanged, onOpenStats };
 };
 
 const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
@@ -553,6 +554,127 @@ describe("SettingsPage search and external opens", () => {
     expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`), "a server control must not stay on screen").toBeNull();
     expect(selectedTab()?.id).toBe("settings-tab-general");
     expect(host.querySelector("#settings-panel")?.getAttribute("aria-labelledby")).toBe("settings-tab-general");
+  });
+
+  it("moves administrator sign-in controls into Security and privacy in order", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url === "/api/users/two-factor-requirement") return Promise.resolve(json({ required: false }));
+      if (url === "/api/security/rules") return Promise.resolve(json({
+        available: true,
+        bans: [{ id: "ban", kind: "manual", range: "2001:db8::5/128", startedAt: 1, expiresAt: null, actor: "ada", reason: null }],
+        exceptions: [],
+        currentAddress: "192.0.2.1",
+        canCreateBan: true,
+      }));
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
+    const { onOpenStats } = await render({}, false, "admin");
+    await selectTab("Security and privacy");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const sections = [...host.querySelectorAll<HTMLElement>(".settings-grid > section")];
+    expect(sections.map((section) => section.className.split(" ").find((name) =>
+      ["sign-in-settings", "sign-in-rules-settings", "security-privacy-section"].includes(name))))
+      .toEqual(["sign-in-settings", "sign-in-rules-settings", "security-privacy-section"]);
+    expect(host.querySelectorAll(".settings-section-head strong").length)
+      .toBe(new Set([...host.querySelectorAll(".settings-section-head strong")].map((node) => node.textContent)).size);
+    expect(host.querySelector(".sign-in-settings .sign-in-stats-link")).not.toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')).not.toBeNull();
+    expect(host.querySelector(".stats-rules-ban-form")).not.toBeNull();
+    expect(host.textContent).toContain(en["stats.rules.bans"]);
+    expect(host.textContent).toContain(en["stats.rules.exceptions"]);
+
+    const openStats = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["settings.openStats"])!;
+    await act(async () => { openStats.click(); });
+    expect(onOpenStats).toHaveBeenCalledWith("signIns");
+  });
+
+  it("keeps sign-in rules and the statistics link out of restricted Security", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url === "/api/users/two-factor-requirement") return Promise.resolve(json({ required: false }));
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
+    await render({}, true, "admin");
+    await selectTab("Security and privacy");
+
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')?.disabled).toBe(true);
+    expect(host.querySelector(".sign-in-rules-settings")).toBeNull();
+    expect(host.querySelector(".sign-in-stats-link")).toBeNull();
+    expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`)).not.toBeNull();
+  });
+
+  it("finds blocked sign-in addresses in Security", async () => {
+    await render({}, false, "admin");
+    const search = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "blocked");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hits = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")];
+    expect(hits.some((hit) => hit.textContent?.includes(en["settings.section.security"]))).toBe(true);
+  });
+
+  it("shows the poster and media-server counters in Diagnostics for an administrator", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url.startsWith("/api/stats?hours=")) return Promise.resolve(json({
+        images: {
+          remote: { memory: 1, disk: 2, upstream: 3 },
+          library: { memory: 4, disk: 5, upstream: 6 },
+          catalog: { memory: 7, disk: 8, upstream: 9 },
+          home: { memory: 10, disk: 11, upstream: 12 },
+        },
+        provider: {
+          info: 0, login: 0, user: 0, views: 0, items: 0, directory: 0, match: 0,
+          detail: 0, ancestors: 0, versions: 0, artwork: 0, subtitle: 0, original: 0, playback: 0,
+        },
+      }));
+      if (url.startsWith("/api/diagnostics")) return Promise.resolve(json({
+        version: "test", uptimeSeconds: 60, playback: { capabilities: "ready", sessions: [], ffmpeg: { version: "8" } },
+        downloads: { byStatus: {}, failed: [] }, outbound: [], storage: [], logLevel: "INFO",
+      }));
+      if (url.startsWith("/api/logs")) return Promise.resolve(new Response("", { status: 200 }));
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await render({}, false, "admin");
+    await selectTab("Diagnostics");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const counters = host.querySelector<HTMLElement>(".diagnostics-counters")!;
+    expect(counters.textContent).toContain(en["diag.countersTitle"]);
+    expect(counters.textContent).toContain(en["stats.images.title"]);
+    expect(counters.textContent).toContain(en["stats.provider.title"]);
+    expect(counters.querySelector(".stats-columns")).not.toBeNull();
+    expect(counters.querySelector(".stats-cards")).not.toBeNull();
+    const month = [...counters.querySelectorAll<HTMLButtonElement>(".stats-periods button")]
+      .find((button) => button.textContent === en["stats.period.month"])!;
+    expect(month.getAttribute("aria-pressed")).toBe("true");
+    const week = [...counters.querySelectorAll<HTMLButtonElement>(".stats-periods button")]
+      .find((button) => button.textContent === en["stats.period.week"])!;
+    await act(async () => {
+      week.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/stats?hours=168"))).toBe(true);
   });
 
   it("reveals a searched control that renders after the section opens", async () => {

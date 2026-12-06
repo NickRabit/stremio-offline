@@ -157,7 +157,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: ShieldCheck,
     title: "settings.section.security",
     text: "settings.section.securityText",
-    terms: ["settings.secureMode"],
+    terms: ["settings.signInTitle", "users.twoFactorRequire", "stats.rules.bans", "stats.rules.exceptions", "settings.secureMode"],
   },
   {
     id: "services",
@@ -182,7 +182,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: Activity,
     title: "settings.section.diagnostics",
     text: "settings.section.diagnosticsText",
-    terms: ["settings.storageTitle", "diag.title"],
+    terms: ["diag.countersTitle", "stats.images.title", "stats.provider.title", "settings.storageTitle", "diag.title"],
     hiddenRestricted: true,
   },
 ];
@@ -191,6 +191,7 @@ export const SETTINGS_SECTION_KEY = "stremio-offline-settings-tab";
 export const SETTINGS_SECTION_EVENT = "stremio-offline-settings-section";
 
 let pendingOpen: SettingsSectionId | null = null;
+let pendingBlockRange: string | null = null;
 
 export function visibleSettingsSections(opts: { admin: boolean; restricted: boolean }): SettingsSection[] {
   return SETTINGS_SECTIONS.filter((section) =>
@@ -228,8 +229,15 @@ export function peekPendingSettingsSection(): SettingsSectionId | null {
   return pendingOpen;
 }
 
-export function openSettingsSection(id: SettingsSectionId): void {
+export function takePendingBlockRange(): string | null {
+  const range = pendingBlockRange;
+  pendingBlockRange = null;
+  return range;
+}
+
+export function openSettingsSection(id: SettingsSectionId, options?: { blockRange?: string }): void {
   try { sessionStorage.setItem(SETTINGS_SECTION_KEY, id); } catch { /* private mode may refuse storage */ }
   pendingOpen = id;
+  pendingBlockRange = options?.blockRange ?? null;
   window.dispatchEvent(new CustomEvent<SettingsSectionId>(SETTINGS_SECTION_EVENT, { detail: id }));
 }

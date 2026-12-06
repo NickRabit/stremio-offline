@@ -652,34 +652,6 @@ it("a new account ticks the enabled remote libraries and can override that", asy
   expect(patched).toEqual([{ url: "/api/remote-libraries/rlib_off", body: { allowedUsers: ["usr_00000005"] } }]);
 });
 
-it("loads and saves the two-factor requirement, and puts a refused change back", async () => {
-  const writes: Array<{ url: string; body: Record<string, unknown> }> = [];
-  await mount({
-    session: admin, users: [account()],
-    onWrite: (url, body) => { writes.push({ url, body }); return { required: true }; },
-  });
-  const box = host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')!;
-  expect(box.checked).toBe(false);
-  expect(box.disabled).toBe(false);
-  await clickBox("Require two-factor sign-in for administrators");
-  await flush();
-
-  expect(writes).toEqual([{ url: "/api/users/two-factor-requirement", body: { required: true } }]);
-  expect(box.checked).toBe(true);
-
-  const onError = vi.fn();
-  await act(async () => root.unmount());
-  root = createRoot(host);
-  await mount({
-    session: admin, users: [account()], onError,
-    onWrite: () => json({ error: "Turn on two-factor sign-in for your own account first.", messageKey: "err.twoFactorSelfFirst" }, 409),
-  });
-  await clickBox("Require two-factor sign-in for administrators");
-  await flush();
-  expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')?.checked).toBe(false);
-  expect(onError).toHaveBeenCalledTimes(1);
-});
-
 it("badges an account that has two-factor sign-in and turns it off after confirmation", async () => {
   const bob = account({ id: "usr_00000002", username: "bob", role: "user", twoFactor: true });
   const confirmMock = vi.fn(() => true);

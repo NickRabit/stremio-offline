@@ -66,16 +66,13 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
-  const [requirementKnown, setRequirementKnown] = useState(false);
 
   const load = async () => {
     setLoaded(false);
-    const [rows, nextLibraries, nextAddons, nextRemote, servers, requirement, nextLocks] = await Promise.allSettled([
+    const [rows, nextLibraries, nextAddons, nextRemote, servers, nextLocks] = await Promise.allSettled([
       api.users(), api.libraries(), api.addons(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
       restricted ? Promise.resolve({ connections: [], keyConfigured: true }) : api.mediaServers(),
-      api.twoFactorRequirement(),
       restricted ? Promise.resolve({ available: false } as const) : api.signInLocks(),
     ]);
     if (rows.status === "fulfilled") setAccounts(rows.value);
@@ -85,16 +82,12 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       ...library, connectionName: servers.status === "fulfilled"
         ? servers.value.connections.find((connection) => connection.id === library.connectionId)?.name : undefined,
     })));
-    if (requirement.status === "fulfilled") {
-      setTwoFactorRequired(requirement.value.required === true);
-      setRequirementKnown(true);
-    }
     if (nextLocks.status === "fulfilled") {
       setSignInLocks(nextLocks.value.available
         ? new Map(nextLocks.value.locks.map((lock) => [lock.userId, lock.until]))
         : new Map());
     }
-    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement]
+    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers]
       .find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
     setLoaded(true);
@@ -119,19 +112,6 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     setAccounts((rows) => rows.map((row) => row.role === "admin" ? row : {
       ...row, [field]: Math.max(0, (row[field] ?? 0) + Number(after.includes(row.id)) - Number(before.includes(row.id))),
     }));
-
-  const setRequirement = async (next: boolean) => {
-    const previous = twoFactorRequired;
-    setTwoFactorRequired(next);
-    setBusy(true);
-    try {
-      const answer = await api.setTwoFactorRequirement(next);
-      setTwoFactorRequired(answer.required === true);
-    } catch (error) {
-      setTwoFactorRequired(previous);
-      onError(error);
-    } finally { setBusy(false); }
-  };
 
   const remove = async (account: UserAccount) => {
     if (!confirm(t("users.deleteConfirm", { name: account.username }))) return;
@@ -159,11 +139,6 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   };
 
   return <div className="user-manager">
-    <label className="user-switch">
-      <span className="switch"><input type="checkbox" checked={twoFactorRequired} disabled={restricted || !requirementKnown || busy}
-        aria-label={t("users.twoFactorRequire")} onChange={(event) => void setRequirement(event.target.checked)}/><span/></span>
-      <span><strong>{t("users.twoFactorRequire")}</strong><small>{t("users.twoFactorRequireHint")}</small></span>
-    </label>
     {restricted
       ? <p className="identify-hint">{t("users.restrictedHint")}</p>
       : <div className="library-manager-actions">

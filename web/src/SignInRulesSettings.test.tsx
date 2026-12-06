@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { SignInRulesSettings } from "./SignInRulesSettings";
+import { setLocale } from "./i18n";
+import { en } from "./i18n/en";
+import { openSettingsSection, takePendingBlockRange } from "./settings-sections";
+import type { SignInRules } from "./types";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const rulesResponse = (overrides: Partial<SignInRules> = {}): { available: true } & SignInRules => ({
+  available: true,
+  bans: [],
+  exceptions: [],
+  currentAddress: "192.0.2.1",
+  canCreateBan: true,
+  ...overrides,
+});
+
+let fetchMock: ReturnType<typeof vi.fn>;
+let root: Root;
+let host: HTMLDivElement;
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setLocale("en");
+  sessionStorage.clear();
+  takePendingBlockRange();
+  fetchMock = vi.fn(() => Promise.resolve(json(rulesResponse())));
+  vi.stubGlobal("fetch", fetchMock);
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  takePendingBlockRange();
+  if (originalScrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: originalScrollIntoView });
+  } else {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const drain = async () => {
+  for (let index = 0; index < 6; index += 1) await Promise.resolve();
+};
+
+const render = async (onError = vi.fn()) => {
+  await act(async () => {
+    root.render(<SignInRulesSettings onError={onError}/>);
+    await drain();
+  });
+};
+
+const formInputs = () => [...host.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>(
+  ".stats-rules-ban-form input, .stats-rules-ban-form select, .stats-rules-ban-form button",
+)];
+
+it("says when sign-in rules are unavailable", async () => {
+  fetchMock.mockImplementation(() => Promise.resolve(json({ available: false })));
+  await render();
+  expect(host.textContent).toBe(en["stats.signIns.unavailable"]);
+});
+
+it("disables the block form when the current address cannot be resolved", async () => {
+  fetchMock.mockImplementation(() => Promise.resolve(json(rulesResponse({ currentAddress: null, canCreateBan: false }))));
+  await render();
+
+  expect(host.textContent).toContain(en["stats.rules.unresolved"]);
+  expect(formInputs().length).toBeGreaterThan(0);
+  expect(formInputs().every((control) => control.disabled)).toBe(true);
+});
+
+it("takes a pending block range on mount and focuses the reason field after the rules load", async () => {
+  const source = "2001:db8::5";
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+  openSettingsSection("security", { blockRange: source });
+
+  await render();
+
+  const range = host.querySelector<HTMLInputElement>(".stats-rules-ban-form input")!;
+  const reason = host.querySelector<HTMLInputElement>(".stats-rules-ban-form input[maxlength='200']")!;
+  expect(range.value).toBe(source);
+  expect(document.activeElement).toBe(reason);
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+  expect(takePendingBlockRange()).toBeNull();
+});
+
+it("takes a block range from a settings event while mounted", async () => {
+  const source = "198.51.100.8";
+  await render();
+
+  await act(async () => {
+    openSettingsSection("security", { blockRange: source });
+    await drain();
+  });
+
+  expect(host.querySelector<HTMLInputElement>(".stats-rules-ban-form input")?.value).toBe(source);
+  expect(document.activeElement).toBe(host.querySelector(".stats-rules-ban-form input[maxlength='200']"));
+});
