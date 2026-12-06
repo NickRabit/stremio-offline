@@ -490,7 +490,7 @@ Still open on the television:
 
 ### Samsung TV addon
 
-[Implementation specification and per-user access contract](samsung-addon-spec.md).
+[How to use it](tv-addon.md). [Implementation specification and per-user access contract](samsung-addon-spec.md).
 
 **Status.** Both deliverables below are built (PR #977). On the TV the
 account sees its Home rows in its order, a film row and a series row per

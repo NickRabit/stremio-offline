@@ -103,6 +103,11 @@ and a laptop can queue a download into the NAS library.
 - **Accounts, created on first run.** No default password, no anonymous access.
   An administrator adds one per person and decides which libraries and addons
   each of them sees.
+- **Your library inside Stremio and Nuvio.** A private addon link per account
+  puts the app's Home rows, libraries, Jellyfin and Emby libraries and addon
+  catalogues into Stremio or Nuvio, on a Samsung TV or any other client.
+  Everything plays through the server; the TV never sees an addon, a debrid
+  service or a token. See [Your library in Stremio and Nuvio](docs/tv-addon.md).
 - **An Android TV app** for the same server: Home, Catalog, Library, Search
   everywhere, playback with audio and subtitle choice, and season downloads
   by download rules, all with the remote.
@@ -261,6 +266,7 @@ on demand, so a catalogue the provider adds later still shows up. See
 | [Install on a Synology NAS](docs/install-synology.md) | Container Manager and SSH paths, `PUID`/`PGID`, backups, reverse proxy |
 | [Portainer and Unraid templates](docs/install-portainer-unraid.md) | Template setup, persistent folders and the current listing status |
 | [Configuration reference](docs/configuration.md) | Every environment variable, with defaults |
+| [Your library in Stremio and Nuvio](docs/tv-addon.md) | The private addon for Samsung TVs and other clients: how it works, setup, who sees what, limits |
 | [Phones and tablets](docs/mobile.md) | iPhone, iPad and Android, Home Screen setup, server access |
 | [Playback](docs/playback.md) | Direct play vs. remux vs. transcode, seeking, tracks, subtitles |
 | [Trailers](docs/trailers.md) | Where the trailer comes from, and how secure mode plays it |
