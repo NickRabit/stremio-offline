@@ -727,12 +727,56 @@ describe("SettingsPage Home screen", () => {
 });
 
 describe("SettingsPage appearance section", () => {
+  const shapeLabels = [
+    en["nav.home"],
+    en["nav.catalog"],
+    en["nav.library"],
+    en["nav.favorites"],
+    en["nav.resume"],
+    en["nav.following"],
+    en["nav.lists"],
+    en["searchAll.title"],
+  ].map((title) => `${en["settings.tileShapes"]}: ${title}`);
+
   it("shows an ordinary account the same-titles control and no manager", async () => {
     await render();
     await selectTab("Appearance and browsing");
     expect(host.querySelector('select[aria-label="Identical titles"]')).not.toBeNull();
     expect(host.querySelector(".library-manager")).toBeNull();
     expect(host.querySelector(".media-server-manager")).toBeNull();
+  });
+
+  it("shows all eight page shapes and saves the Favourites row independently", async () => {
+    const { onSave } = await render();
+    await selectTab("Appearance and browsing");
+    const section = host.querySelector<HTMLElement>(".appearance-section")!;
+    const controls = [...section.querySelectorAll<HTMLSelectElement>("select")]
+      .filter((select) => select.getAttribute("aria-label")?.startsWith(`${en["settings.tileShapes"]}: `));
+
+    expect(controls.map((select) => select.getAttribute("aria-label"))).toEqual(shapeLabels);
+    expect([...controls[0]!.options].map((option) => option.textContent)).toEqual([
+      en["settings.shape.poster"],
+      en["settings.shape.wide"],
+    ]);
+    expect(section.textContent).toContain(en["settings.tileShapesHint"]);
+
+    const favorites = controls.find((select) => select.getAttribute("aria-label") === shapeLabels[3])!;
+    await act(async () => {
+      favorites.value = "wide";
+      favorites.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ favoritesTileShape: "wide" });
+  });
+
+  it("hides the Home shape and disables the remaining shapes in restricted mode", async () => {
+    await render({}, true);
+    await selectTab("Appearance and browsing");
+    const controls = [...host.querySelectorAll<HTMLSelectElement>(".appearance-section select")]
+      .filter((select) => select.getAttribute("aria-label")?.startsWith(`${en["settings.tileShapes"]}: `));
+
+    expect(controls).toHaveLength(7);
+    expect(controls.some((select) => select.getAttribute("aria-label") === shapeLabels[0])).toBe(false);
+    expect(controls.every((select) => select.disabled)).toBe(true);
   });
 });
 
@@ -912,6 +956,24 @@ describe("SettingsPage playback options", () => {
     expect(onSave).toHaveBeenCalledWith({
       subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE, size: 200 },
     });
+  });
+
+  it("labels which subtitle style the switch is editing", async () => {
+    await render({ subtitleStyleHdr: { ...DEFAULT_SUBTITLE_STYLE, textOpacity: 75 } });
+    await selectTab("Playback and subtitles");
+    const editing = () => host.querySelector<HTMLElement>(".subtitle-editing");
+    expect(editing()?.textContent).toBe(en["settings.subtitleEditingSdr"]);
+
+    const hdr = [...host.querySelectorAll<HTMLButtonElement>(".filter-tabs button")]
+      .find((button) => button.textContent?.trim() === en["settings.subtitlePreviewHdr"])!;
+    await act(async () => { hdr.click(); });
+    expect(editing()?.textContent).toBe(en["settings.subtitleEditingHdr"]);
+  });
+
+  it("omits the subtitle editing label without an HDR style", async () => {
+    await render();
+    await selectTab("Playback and subtitles");
+    expect(host.querySelector(".subtitle-editing")).toBeNull();
   });
 
   it("resets both subtitle styles together", async () => {

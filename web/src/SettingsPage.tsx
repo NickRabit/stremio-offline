@@ -128,6 +128,20 @@ const refreshIntervalLabel = (hours: number) =>
   : hours === 168 ? t("settings.addonRefreshWeekly")
   : t("settings.addonRefreshHoursOption", { count: hours });
 
+const tileShapeFields = [
+  { title: "nav.home", field: "homeTileShape" },
+  { title: "nav.catalog", field: "catalogTileShape" },
+  { title: "nav.library", field: "libraryTileShape" },
+  { title: "nav.favorites", field: "favoritesTileShape" },
+  { title: "nav.resume", field: "resumeTileShape" },
+  { title: "nav.following", field: "followingTileShape" },
+  { title: "nav.lists", field: "listsTileShape" },
+  { title: "searchAll.title", field: "searchTileShape" },
+] as const satisfies readonly {
+  title: Key;
+  field: "homeTileShape" | "catalogTileShape" | "libraryTileShape" | "favoritesTileShape" | "resumeTileShape" | "followingTileShape" | "listsTileShape" | "searchTileShape";
+}[];
+
 const upNextLabel = (value: UpNextAt) => {
   if (value === "end") return t("settings.upNextEnd");
   if (value === "pct97") return t("settings.upNextPercent", { percent: 97 });
@@ -165,6 +179,7 @@ function SubtitleAppearanceSettings({ settings, restricted, onSave }: {
       <button type="button" className={!previewHdr ? "active" : undefined} aria-pressed={!previewHdr} disabled={restricted} onClick={() => setPreviewHdr(false)}>{t("settings.subtitlePreviewSdr")}</button>
       <button type="button" className={previewHdr ? "active" : undefined} aria-pressed={previewHdr} disabled={restricted} onClick={() => setPreviewHdr(true)}>{t("settings.subtitlePreviewHdr")}</button>
     </div>}
+    {hdr && <small className="subtitle-editing" aria-live="polite">{t(showingHdr ? "settings.subtitleEditingHdr" : "settings.subtitleEditingSdr")}</small>}
     <div className="subtitle-preview" style={{ ...subtitleStyleVars(shown), "--player-bottom-height": "0px", ...(shown.position > 0 ? { "--sub-lift": `${shown.position}%` } : {}) } as CSSProperties}>
       <div className="player-subtitles">
         <SubtitleText text={`${t("settings.subtitlePreviewLine1")}\n${t("settings.subtitlePreviewLine2")}`} style={shown}/>
@@ -536,8 +551,20 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       </section>}
       {section === "appearance" && <section className="panel settings-section appearance-section">
         <SettingControl title={t("settings.tileSize")} text={t("settings.tileSizeHint")}><select aria-label={t("settings.tileSize")} disabled={restricted} value={settings.tileSize} onChange={(event) => void onSave({ tileSize: event.target.value as AppSettings["tileSize"] })}>{tileSizes.map((size) => <option key={size.value} value={size.value}>{t(size.key)}</option>)}</select></SettingControl>
-        <SettingControl title={t("settings.catalogShape")} text={t("settings.catalogShapeHint")}><select aria-label={t("settings.catalogShape")} disabled={restricted} value={settings.catalogTileShape} onChange={(event) => void onSave({ catalogTileShape: event.target.value as AppSettings["catalogTileShape"] })}>{tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}</select></SettingControl>
-        <SettingControl title={t("settings.libraryShape")} text={t("settings.libraryShapeHint")}><select aria-label={t("settings.libraryShape")} disabled={restricted} value={settings.libraryTileShape} onChange={(event) => void onSave({ libraryTileShape: event.target.value as AppSettings["libraryTileShape"] })}>{tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}</select></SettingControl>
+        <div className="tile-shapes-heading">
+          <strong>{t("settings.tileShapes")}</strong>
+          <small>{t("settings.tileShapesHint")}</small>
+        </div>
+        {tileShapeFields.map((row) => restricted && row.field === "homeTileShape" ? null : <SettingControl key={row.field} title={t(row.title)}>
+          <select
+            aria-label={`${t("settings.tileShapes")}: ${t(row.title)}`}
+            disabled={restricted}
+            value={settings[row.field]}
+            onChange={(event) => void onSave({ [row.field]: event.target.value as AppSettings["homeTileShape"] })}
+          >
+            {tileShapes.map((shape) => <option key={shape.value} value={shape.value}>{t(shape.key)}</option>)}
+          </select>
+        </SettingControl>)}
         <SettingControl title={t("settings.catalogOpen")} text={t("settings.catalogOpenHint")}><select aria-label={t("settings.catalogOpen")} disabled={restricted} value={settings.catalogOpen ?? "panel"} onChange={(event) => void onSave({ catalogOpen: event.target.value as "panel" | "detail" })}><option value="panel">{t("settings.catalogOpenPanel")}</option><option value="detail">{t("settings.catalogOpenDetail")}</option></select></SettingControl>
         <SettingControl title={t("settings.sameTitles")} text={t("settings.sameTitlesHint")}><select aria-label={t("settings.sameTitles")} disabled={restricted} value={settings.mergeByName ? "1" : "0"} onChange={(event) => void onSave({ mergeByName: event.target.value === "1" })}><option value="1">{t("settings.merge")}</option><option value="0">{t("settings.showSeparately")}</option></select></SettingControl>
       </section>}

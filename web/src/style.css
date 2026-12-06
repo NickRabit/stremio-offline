@@ -952,6 +952,9 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .settings-page .setting-control strong{font-size:13px}
 .settings-page .setting-control select,.settings-page .setting-control button{font-size:13px;min-height:42px}
 .settings-page .setting-control input{min-height:42px}
+.tile-shapes-heading{display:grid;gap:5px;padding-top:15px;border-top:1px solid var(--line)}
+.tile-shapes-heading strong{font-size:13px}
+.tile-shapes-heading small{color:var(--muted);font-size:12px;line-height:1.5}
 .download-window-setting{display:grid;gap:8px}.download-window-times{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .settings-page .playback-settings{display:block}
 .settings-page .storage-path{margin-top:10px;flex-direction:row;align-items:center}
@@ -3153,7 +3156,9 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 .add-to-list-new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:14px}
 .list-edit-card textarea{min-height:120px;resize:vertical}
 @keyframes remote-root-pulse{50%{opacity:.55}}
-.subtitle-preview{position:relative;width:100%;max-width:480px;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:linear-gradient(160deg,#18202b,#030507 72%)}.subtitle-preview{container-type:inline-size}.subtitle-preview .player-subtitles{left:5%;right:5%;bottom:calc(var(--player-bottom-height,0px) + 12px + var(--sub-lift,0px));font-size:calc(clamp(12px,4cqw,28px) * var(--sub-scale,1))}
+.subtitle-editing{display:block;margin:14px 0 6px;color:var(--muted);font-size:12px}
+.subtitle-preview{position:relative;width:100%;max-width:480px;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:linear-gradient(160deg,#18202b,#030507 72%)}.subtitle-preview{container-type:inline-size}.settings-page .settings-content .subtitle-preview{position:sticky;top:94px;z-index:2}.subtitle-preview .player-subtitles{left:5%;right:5%;bottom:calc(var(--player-bottom-height,0px) + 12px + var(--sub-lift,0px));font-size:calc(clamp(12px,4cqw,28px) * var(--sub-scale,1))}
+@media(max-width:700px){.settings-page .settings-content .subtitle-preview{top:66px}}
 .two-factor-card{width:min(480px,100%)}
 .desktop-recovery-card{width:min(520px,100%)}
 .desktop-recovery-key{padding:12px;border-radius:10px;background:var(--panel2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;user-select:all}
@@ -3418,3 +3423,6 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .password-field>.password-toggle:hover:not(:disabled){color:var(--text);background:#ffffff10}
 .password-field>.password-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .password-field>.password-toggle svg{width:17px;height:17px}
+.sign-in-stats-link{padding-top:15px;margin-top:15px;border-top:1px solid var(--line)}
+.sign-in-stats-link p{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.5}
+.sign-in-stats-link .setting-actions{padding-top:0;border-top:0}

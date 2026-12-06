@@ -747,7 +747,7 @@ test("destination detail, removal and tests are scoped to the owner", async (t) 
   assert.deepEqual(await tested.json(), { ok: true });
   assert.deepEqual(harness.sent[0]!.message, {
     title: "Stremio Offline",
-    body: "Toto je zkušební notifikace ze Stremio Offline.",
+    body: "Toto je zkušební oznámení ze Stremio Offline.",
     kind: "queue.resumed",
     urgent: false,
     deliveryId: "test",

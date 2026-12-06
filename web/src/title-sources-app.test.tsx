@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "./App";
 import { setLocale } from "./i18n";
+import { en } from "./i18n/en";
 import { clearTitleExtras } from "./title-extras";
 import type { Meta, Settings, Stream } from "./types";
 import { emptyViews } from "./views";
@@ -39,6 +40,10 @@ const addonRow = (title: string, addon: string): Stream => ({
   sourceId: `${title}-${addon}`, kind: "remote", playable: true,
   name: `${title} ${addon}`, addonKey: addon, addonName: addon[0]!.toUpperCase() + addon.slice(1),
 });
+const torrentRow = (title: string): Stream => ({
+  sourceId: `${title}-torrent`, kind: "torrent", playable: true,
+  name: `${title} torrent`, addonKey: "alpha", addonName: "Alpha",
+});
 const seriesRow = (episode: number, addon: string): Stream => ({
   sourceId: `${addon}-episode-${episode}`, kind: "remote", playable: true,
   name: `${addon === "alpha" ? "Alpha" : "Beta"} episode ${episode}`,
@@ -66,6 +71,7 @@ let requestCounts: Map<string, number>;
 let gates: Map<string, Promise<void>>;
 let gateReleases: Array<() => void>;
 let sourceProfiles: unknown[];
+let accountRole: "admin" | "user";
 
 const hold = (pathAndQuery: string) => {
   const key = requestKey(pathAndQuery);
@@ -108,6 +114,7 @@ beforeEach(() => {
   gates = new Map();
   gateReleases = [];
   sourceProfiles = [];
+  accountRole = "admin";
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null,
     addEventListener: vi.fn(), removeEventListener: vi.fn(),
@@ -133,7 +140,7 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     requestCounts.set(path, (requestCounts.get(path) ?? 0) + 1);
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: true, restricted: false });
-    if (path === "/api/auth/me") return json({ username: "alice", role: "admin", language: "en" });
+    if (path === "/api/auth/me") return json({ username: "alice", role: accountRole, language: "en" });
     if (path === "/api/addons") return json([
       { key: "alpha", role: "source", enabled: true, globalSearch: false, manifest: { id: "alpha", name: "Alpha", version: "1.0.0" } },
       { key: "beta", role: "source", enabled: true, globalSearch: false, manifest: { id: "beta", name: "Beta", version: "1.0.0" } },
@@ -245,6 +252,41 @@ const playEpisode = async (episode: number) => {
 };
 
 describe("selected title sources", () => {
+  it("sends an administrator from torrent-only results to source rules", async () => {
+    addonStreamReply = (url) => json([torrentRow(decodeURIComponent(url.pathname.split("/")[4] ?? "title"))]);
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => host.textContent?.includes(en["sources.onlyTorrentsBefore"]) ?? false, "torrent-only notice");
+    const notice = [...host.querySelectorAll<HTMLElement>(".no-sources")]
+      .find((candidate) => candidate.textContent?.includes(en["sources.onlyTorrentsBefore"]))!;
+    const link = notice.querySelector<HTMLButtonElement>("button.link-button")!;
+
+    expect(link.textContent?.trim()).toBe(en["nav.settings"]);
+    expect(host.textContent).not.toContain(en["sources.onlyTorrentsUser"]);
+    await act(async () => { link.click(); });
+    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("rules");
+    // Settings is a lazy chunk: under a loaded parallel run it can take longer than a fixed
+    // number of flushes, so wait on time rather than on steps.
+    await vi.waitFor(() => {
+      expect(document.getElementById("settings-tab-rules")?.getAttribute("aria-selected")).toBe("true");
+    }, { timeout: 5000, interval: 20 });
+  });
+
+  it("gives an ordinary account plain torrent guidance without a link", async () => {
+    accountRole = "user";
+    addonStreamReply = (url) => json([torrentRow(decodeURIComponent(url.pathname.split("/")[4] ?? "title"))]);
+
+    await openCatalog();
+    await clickCard("Heat");
+    await until(() => host.textContent?.includes(en["sources.onlyTorrentsUser"]) ?? false, "member torrent guidance");
+    const notice = [...host.querySelectorAll<HTMLElement>(".no-sources")]
+      .find((candidate) => candidate.textContent?.includes(en["sources.onlyTorrentsUser"]))!;
+
+    expect(notice.textContent).not.toContain(en["sources.onlyTorrentsBefore"]);
+    expect(notice.querySelector("button")).toBeNull();
+  });
+
   it("keeps local copies when an addon lookup fails", async () => {
     streamSourcesReply = () => json({ error: "unavailable" }, 500);
     localStreamsReply = (url) => json(url.pathname.endsWith("/tt1")

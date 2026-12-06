@@ -49,7 +49,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: LayoutGrid,
     title: "settings.section.appearance",
     text: "settings.section.appearanceText",
-    terms: ["settings.tileSize", "settings.catalogShape", "settings.libraryShape", "settings.catalogOpen", "settings.sameTitles"],
+    terms: ["settings.tileSize", "settings.tileShapes", "settings.catalogOpen", "settings.sameTitles"],
   },
   {
     id: "home",
