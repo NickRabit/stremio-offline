@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Návrh: Nastavení, Doplňky a Statistiky</title>
+<link rel="stylesheet" href="settings.css?v=7">
+</head>
+<body>
+<div class="proto-bar" id="protoBar">
+  <strong>Návrh uspořádání</strong>
+  <div class="seg" data-key="role"><button data-v="admin">Správce</button><button data-v="user">Uživatel</button></div>
+  <div class="seg" data-key="mode"><button data-v="normal">Běžný server</button><button data-v="restricted">Omezený (demo)</button></div>
+  <div class="seg" data-key="device"><button data-v="desktop">Počítač</button><button data-v="mobile">Mobil</button></div>
+  <label class="chk"><input type="checkbox" id="notes"> Ukázat, odkud co přišlo</label>
+</div>
+<div id="stage"></div>
+<script src="settings.js?v=7"></script>
+</body>
+</html>
