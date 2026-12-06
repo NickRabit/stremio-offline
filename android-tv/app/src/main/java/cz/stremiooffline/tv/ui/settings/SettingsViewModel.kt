@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.ui.settings
 
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
+import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,12 +15,15 @@ import cz.stremiooffline.tv.data.ClientLogBundleDto
 import cz.stremiooffline.tv.data.HomeLayoutDto
 import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.SearchStateDto
+import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.diagnostics.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The personal settings the Settings screen shows and edits. */
 data class SettingsState(
@@ -32,6 +36,8 @@ data class SettingsState(
   val upNextAt: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,
+  /** A Continue watching card plays at once instead of opening its detail. */
+  val resumePlays: Boolean = false,
   val serverVersion: String? = null,
   /** The last write that failed; the screen shows it and the row already holds the old value. */
   val error: ApiFailure? = null,
@@ -132,6 +138,7 @@ class SettingsViewModel(
         upNextAt = settings?.upNextAt,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
+        resumePlays = resumeAfterRead(settings),
         serverVersion = version,
       )
     }
@@ -400,6 +407,47 @@ class SettingsViewModel(
         SpoilerSetting.lastKnown = answer.hideSpoilers
       } catch (error: ApiError) {
         state = state.copy(hideSpoilers = before, error = error.failure)
+      }
+    }
+  }
+
+  /** Presses are written in order, so the server ends on the last one. */
+  private val resumeWrites = Mutex()
+  /** Counts the presses, so only the newest one decides what the row shows. */
+  private var resumePresses = 0
+  /** What the server last said it keeps, which a failed newest press goes back to. */
+  private var confirmedResumePlays = false
+
+  /** The first read answers from before any press made while the rest of the screen loaded, so a
+   *  press since then wins over it. */
+  private fun resumeAfterRead(settings: SettingsResponse?): Boolean {
+    if (resumePresses > 0) return state.resumePlays
+    val value = ResumeOpenSetting.of(settings?.resumeOpen)
+    if (settings != null) {
+      confirmedResumePlays = value
+      ResumeOpenSetting.lastKnown = value
+    }
+    return value
+  }
+
+  fun toggleResumePlays() {
+    val next = !state.resumePlays
+    val press = ++resumePresses
+    state = state.copy(resumePlays = next, error = null)
+    ResumeOpenSetting.lastKnown = next
+    viewModelScope.launch {
+      try {
+        val answer = resumeWrites.withLock {
+          ResumeOpenSetting.of(api.updateSettings("resumeOpen", if (next) "play" else "detail").resumeOpen)
+        }
+        confirmedResumePlays = answer
+        if (press != resumePresses) return@launch
+        state = state.copy(resumePlays = answer)
+        ResumeOpenSetting.lastKnown = answer
+      } catch (error: ApiError) {
+        if (press != resumePresses) return@launch
+        state = state.copy(resumePlays = confirmedResumePlays, error = error.failure)
+        ResumeOpenSetting.lastKnown = confirmedResumePlays
       }
     }
   }

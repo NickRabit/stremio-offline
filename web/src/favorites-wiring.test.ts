@@ -94,8 +94,8 @@ describe("one click rule in the shell", () => {
   const app = source("./App.tsx");
 
   it("plays a catalogue card by what wrote it: a media-server version, a file, or the detail's own row", () => {
-    expect(app).toMatch(/card\.kind === "resume-catalogue"\) \{[\s\S]{0,600}?entry\?\.remote[\s\S]{0,200}?openRemoteCard\(entry\.remote, true\)[\s\S]{0,200}?if \(card\.path\) void playLocal\(card\.title, card\.path, card\.poster, card\.season != null\)/);
-    expect(app).toMatch(/resume: \{ \.\.\.\(resumeKeyOf\(card\.key\)/);
+    expect(app).toMatch(/card\.kind === "resume-catalogue"\) \{[\s\S]{0,800}?const writer = card\.remote \?\? entry\?\.remote;[\s\S]{0,200}?openRemoteCard\(writer, true\)[\s\S]{0,200}?if \(card\.path\) void playLocal\(card\.title, card\.path, card\.poster, card\.season != null\)/);
+    expect(app).toMatch(/resume: \{ \.\.\.\(\(card\.stableKey \?\? resumeKeyOf\(card\.key\)\)/);
   });
 
   it("opens the catalogue detail a resume file is bound to, at its episode", () => {

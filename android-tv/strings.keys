@@ -257,6 +257,9 @@ settings.upNextEnd
 settings.upNextPercent
 settings.upNextSeconds
 settings.upNextMinutes
+settings.resumeOpen
+settings.resumeOpenDetail
+settings.resumeOpenPlay
 tv.settingsTitle
 tv.account
 tv.device

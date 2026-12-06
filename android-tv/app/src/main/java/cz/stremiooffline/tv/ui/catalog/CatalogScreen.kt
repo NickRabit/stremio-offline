@@ -70,6 +70,8 @@ data class CatalogDetailArgs(
   val preferredRemote: RemoteItemRef? = null,
   /** The viewer's own library copy this catalogue detail was opened from. */
   val preferredLocalPath: String? = null,
+  /** The source a Continue watching card says wrote its position, when the card knows it. */
+  val preferredStableKey: String? = null,
   val backend: TitleBackend = CatalogueBackend,
 )
 

@@ -25,6 +25,7 @@ import cz.stremiooffline.tv.data.ServerAddress
 import cz.stremiooffline.tv.data.SessionStore
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
+import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.startSection
 import kotlinx.coroutines.Job
@@ -534,6 +535,7 @@ class SignInViewModel(
     store.serverUrl = address.display
     val active = ApiClient(address, CookieStore(address.origin, store))
     SpoilerSetting.lastKnown = settings?.hideSpoilers ?: false
+    ResumeOpenSetting.lastKnown = ResumeOpenSetting.of(settings?.resumeOpen)
     val start = if (child) Section.Home else startSection(settings?.startView)
     val uiLanguage = language ?: settings?.uiLanguage
     state = state.copy(busy = false, pairing = PairingState.Idle)

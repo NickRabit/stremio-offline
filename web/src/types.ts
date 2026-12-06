@@ -609,7 +609,7 @@ export interface Settings {
   /** The server process's IANA time zone; returned to administrators only. */
   serverTimeZone?: string;
   tileSize: TileSize;
-  catalogTileShape: TileShape; catalogOpen?: "panel" | "detail"; libraryTileShape: TileShape; favoritesTileShape: TileShape;
+  catalogTileShape: TileShape; catalogOpen?: "panel" | "detail"; resumeOpen?: "detail" | "play"; libraryTileShape: TileShape; favoritesTileShape: TileShape;
   resumeTileShape: TileShape; followingTileShape: TileShape; listsTileShape: TileShape; homeTileShape: TileShape; searchTileShape: TileShape;
   startView: StartView;
   libraryShelf: LibraryShelf;

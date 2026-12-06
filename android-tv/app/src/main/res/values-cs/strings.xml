@@ -273,6 +273,9 @@
   <string name="settings_up_next_percent">Při %1$s %%</string>
   <string name="settings_up_next_seconds">%1$s s před koncem</string>
   <string name="settings_up_next_minutes">%1$s min před koncem</string>
+  <string name="settings_resume_open">Výběr karty Pokračovat ve sledování</string>
+  <string name="settings_resume_open_detail">Otevřít detail titulu</string>
+  <string name="settings_resume_open_play">Přehrát od místa, kde jste skončili</string>
   <string name="tv_settings_title">Tato televize</string>
   <string name="tv_account">Účet</string>
   <string name="tv_device">Zařízení</string>

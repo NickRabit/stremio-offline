@@ -29,12 +29,13 @@ const skeleton = <div className="resume-strip skeleton" aria-hidden="true">{SKEL
 
 /** One media shelf: its heading, its Show all, and either its cards, a first-load skeleton or
  *  its own error line with a retry. A row with nothing in it and no failure is not drawn. */
-export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, actions, onRetry, onShowAll, onShuffle, onVisible, onOpenCatalog }: {
+export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, actions, resumePlays, onRetry, onShowAll, onShuffle, onVisible, onOpenCatalog }: {
   row: HomeRowId;
   title?: string;
   state: HomeRowState | undefined;
   shape: TileShape;
   actions: HomeCardActions;
+  resumePlays?: boolean;
   onRetry: (row: HomeRowId) => void;
   onShowAll: (target: ShowAllTarget) => void;
   /** The rows the server allows to be reshuffled. */
@@ -130,7 +131,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
             ? skeleton
             : <div ref={strip} className={`resume-strip${state.status === "loading" ? " refreshing" : ""}`} aria-busy={state.status === "loading" || undefined} data-shape={shape}
                 onScroll={move} onPointerDown={move} onFocus={move}>
-                {(near ? state.items : state.items.slice(0, shown)).map((card, index) => <HomeCard key={card.key} card={card} shape={shape} actions={actions}
+                {(near ? state.items : state.items.slice(0, shown)).map((card, index) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}
                   eager={near && index < EAGER_CARDS} art={near && (moved || index < shown)}/>)}
               </div>}
         </>}

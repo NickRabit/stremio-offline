@@ -3,7 +3,9 @@ package cz.stremiooffline.tv.ui.shell
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
+import cz.stremiooffline.tv.data.TitlePersonDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -34,6 +36,20 @@ class CatalogDetailStackTest {
     assertEquals("tt1", firstAgain.args.meta.id)
     assertEquals("tt2", firstAgain.args.focusRelatedId)
     assertNull(stack.pop())
+  }
+
+  @Test
+  fun `Back to a title opened to play does not start it again`() {
+    val stack = CatalogDetailStack()
+    val playing = args("tt1").copy(autoPlay = true)
+
+    stack.pushRelated(playing, related("tt2"))
+    stack.pushPerson(playing, TitlePersonDto(name = "Ada"))
+
+    val person = stack.pop() as CatalogStackEntry.Detail
+    assertFalse(person.args.autoPlay)
+    val related = stack.pop() as CatalogStackEntry.Detail
+    assertFalse(related.args.autoPlay)
   }
 
   @Test

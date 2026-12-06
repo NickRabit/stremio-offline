@@ -232,7 +232,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       mergeByName, streamSort, trackProgress, showResumeRow,
       upNextAt, skipSegmentsAuto, hideSpoilers,
       subtitleStyle, subtitleStyleHdr,
-      tileSize, catalogTileShape, catalogOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
+      tileSize, catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape, followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
       homeLayout, downloadSourceProfile, followSourceProfile, defaultRulesProfileId,
       ...instance
     } = flat;
@@ -244,7 +244,7 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
         upNextAt, skipSegmentsAuto, hideSpoilers,
         ...(subtitleStyle ? { subtitleStyle } : {}),
         ...(subtitleStyleHdr ? { subtitleStyleHdr } : {}),
-        catalogTileShape, catalogOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
+        catalogTileShape, catalogOpen, resumeOpen, libraryTileShape, favoritesTileShape, resumeTileShape,
         followingTileShape, listsTileShape, homeTileShape, searchTileShape, startView, libraryShelf,
         ...(homeLayout ? { homeLayout } : {}),
         ...(downloadSourceProfile ? { downloadSourceProfile } : {}),
@@ -613,6 +613,9 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       }
       if (req.body.catalogOpen !== undefined) {
         prefs.catalogOpen = String(req.body.catalogOpen) === "detail" ? "detail" : "panel";
+      }
+      if (req.body.resumeOpen !== undefined) {
+        prefs.resumeOpen = String(req.body.resumeOpen) === "play" ? "play" : "detail";
       }
       if (req.body.libraryTileShape !== undefined) {
         prefs.libraryTileShape = String(req.body.libraryTileShape) === "wide" ? "wide" : "poster";

@@ -183,12 +183,14 @@ internal class CatalogDetailStack {
     entries = emptyList()
   }
 
+  // A title opened to play is saved without that wish: Back returns to its detail, never to a
+  // second start of the film the viewer already closed.
   fun pushRelated(current: CatalogDetailArgs, related: RelatedTitleDto) {
-    entries = (entries + CatalogStackEntry.Detail(current.copy(focusRelatedId = related.id))).takeLast(10)
+    entries = (entries + CatalogStackEntry.Detail(current.copy(focusRelatedId = related.id, autoPlay = false))).takeLast(10)
   }
 
   fun pushPerson(current: CatalogDetailArgs, person: TitlePersonDto) {
-    entries = (entries + CatalogStackEntry.Detail(current.copy(focusPersonKey = personKey(person)))).takeLast(10)
+    entries = (entries + CatalogStackEntry.Detail(current.copy(focusPersonKey = personKey(person), autoPlay = false))).takeLast(10)
   }
 
   fun pushPersonScreen(args: PersonArgs) {

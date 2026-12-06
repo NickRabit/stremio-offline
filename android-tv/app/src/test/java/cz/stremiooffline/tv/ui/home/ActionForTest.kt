@@ -2,6 +2,7 @@ package cz.stremiooffline.tv.ui.home
 
 import cz.stremiooffline.tv.catalog.ResumeEpisode
 import cz.stremiooffline.tv.data.HomeCard
+import cz.stremiooffline.tv.data.HomeCardsJson
 import cz.stremiooffline.tv.data.HomeProgress
 import cz.stremiooffline.tv.data.TitleRefDto
 import cz.stremiooffline.tv.playback.Progress
@@ -247,5 +248,65 @@ class ActionForTest {
       args.episode,
     )
     assertEquals(RemoteItemRef("rlibA", "episode-9", "ms9"), args.preferredRemote)
+  }
+
+  @Test
+  fun `with play at once a catalogue card opens its detail and plays`() {
+    val action = actionFor(catalogue(), resumePlays = true)
+
+    assertTrue(action is HomeAction.OpenCatalog)
+    assertEquals(true, (action as HomeAction.OpenCatalog).args.autoPlay)
+  }
+
+  @Test
+  fun `with play at once a pending next episode still only opens its detail`() {
+    val action = actionFor(catalogue(pending = true), resumePlays = true)
+
+    assertEquals(false, (action as HomeAction.OpenCatalog).args.autoPlay)
+  }
+
+  @Test
+  fun `with play at once a bound resume file plays its own file from the catalogue detail`() {
+    val args = (actionFor(boundFile(), resumePlays = true) as HomeAction.OpenCatalog).args
+
+    assertEquals(true, args.autoPlay)
+    assertEquals("browse/A.mkv", args.preferredLocalPath)
+  }
+
+  @Test
+  fun `with play at once an unbound resume file plays from its position`() {
+    val action = actionFor(file(), resumePlays = true)
+
+    assertTrue(action is HomeAction.Play)
+    val target = (action as HomeAction.Play).target
+    assertEquals("browse/A.mkv", target.path)
+    assertTrue(target.resume)
+  }
+
+  @Test
+  fun `play at once leaves the other kinds alone`() {
+    assertTrue(actionFor(favorite(itemKind = "folder"), resumePlays = true) is HomeAction.OpenLibrary)
+  }
+
+  @Test
+  fun `with play at once a catalogue card keeps the file that wrote it`() {
+    val args = (actionFor(catalogue(path = "browse/A.mkv"), resumePlays = true) as HomeAction.OpenCatalog).args
+
+    assertEquals(true, args.autoPlay)
+    assertEquals("browse/A.mkv", args.preferredLocalPath)
+  }
+
+  @Test
+  fun `a catalogue card hands on the source and media-server version that wrote it`() {
+    val card = HomeCardsJson.decodeFromString(
+      HomeCard.serializer(),
+      """{"kind":"resume-catalogue","key":"series:tt1:1:2","type":"series","id":"tt1","name":"Show","season":1,"episode":2,
+        "stableKey":"addon:cut-2","remote":{"libraryId":"rlib_a","itemId":"e2","mediaSourceId":"ms2"}}""",
+    )
+
+    val args = (actionFor(card, resumePlays = true) as HomeAction.OpenCatalog).args
+
+    assertEquals(RemoteItemRef("rlib_a", "e2", "ms2"), args.preferredRemote)
+    assertEquals("addon:cut-2", args.preferredStableKey)
   }
 }

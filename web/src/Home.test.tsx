@@ -801,3 +801,20 @@ describe("Home", () => {
     expect(onShowAll).toHaveBeenCalledWith("library");
   });
 });
+
+describe("Home Continue watching choice", () => {
+  const remote = (key: string) => ({ kind: "remote" as const, key, title: "Heat", provider: "jellyfin" as const, libraryId: "rl", libraryName: "Films",
+    itemId: key, itemType: "movie" as const, updatedAt: "2026-01-01T00:00:00.000Z", progress: { position: 30, duration: 600 } });
+
+  it("plays at once only on the Continue watching row, never a starred remote title", async () => {
+    const props = await render({
+      resumePlays: true,
+      rows: allEmpty({ resume: rowState({ items: [remote("r1")] }), favorites: rowState({ items: [remote("f1")] }) }),
+    });
+    await click(primary("favorites"));
+    expect(props.onOpenCatalogue).toHaveBeenCalledTimes(1);
+    expect(props.onPlay).not.toHaveBeenCalled();
+    await click(primary("resume"));
+    expect(props.onPlay).toHaveBeenCalledTimes(1);
+  });
+});

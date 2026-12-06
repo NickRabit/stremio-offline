@@ -387,7 +387,8 @@ private fun HomeBody(
               cardMemory[slot.id] = cardIndex
               revealNear(index)
             },
-            onCardClick = { card -> onAction(actionFor(card)) },
+            // Only Continue watching follows the play-at-once choice; a starred remote title elsewhere opens.
+            onCardClick = { card -> onAction(actionFor(card, slot.id == "resume" && ResumeOpenSetting.lastKnown)) },
             onRetry = { onRetry(slot.id) },
             onSize = { rowHeights[slot.id] = it },
           )

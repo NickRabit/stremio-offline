@@ -71,6 +71,7 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
+import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import cz.stremiooffline.tv.ui.profiles.LocalProfileServer
 import cz.stremiooffline.tv.ui.shell.Section
 import cz.stremiooffline.tv.ui.shell.Shell
@@ -222,7 +223,9 @@ class SessionViewModel(
         return@launch
       }
       val api = ApiClient(address, CookieStore(address.origin, store))
-      val start = if (me.child) Section.Home else startSection(settingsOf(api))
+      // Read for a child too: its own spoiler and Continue watching choices replace the last profile's.
+      val startView = settingsOf(api)
+      val start = if (me.child) Section.Home else startSection(startView)
       appContext?.let { WatchNextPublisher.clear(it) }
       state = SessionState.SignedIn(
         username = me.username,
@@ -288,6 +291,7 @@ class SessionViewModel(
       if (address != null) ApiClient(address, CookieStore(address.origin, store)).logout()
       store.clearSession()
       SpoilerSetting.lastKnown = false
+      ResumeOpenSetting.lastKnown = false
       state = SessionState.SignedOut(address?.display ?: DEFAULT_ADDRESS, null)
     }
   }
@@ -296,14 +300,19 @@ class SessionViewModel(
     try {
       // The account's spoiler choice is known before the first detail opens, so its stills do
       // not show sharp until that screen's own settings call answers.
-      api.settings().also { SpoilerSetting.lastKnown = it.hideSpoilers }.startView
+      api.settings().also {
+        SpoilerSetting.lastKnown = it.hideSpoilers
+        ResumeOpenSetting.lastKnown = ResumeOpenSetting.of(it.resumeOpen)
+      }.startView
     } catch (_: ApiError) {
       SpoilerSetting.lastKnown = false
+      ResumeOpenSetting.lastKnown = false
       null
     }
 
   private suspend fun signedInState(me: MeResult.SignedIn, api: ApiClient): SessionState.SignedIn {
-    val start = if (me.child) Section.Home else startSection(settingsOf(api))
+    val startView = settingsOf(api)
+    val start = if (me.child) Section.Home else startSection(startView)
     return SessionState.SignedIn(
       username = me.username,
       language = me.language,

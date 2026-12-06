@@ -143,6 +143,28 @@ class CatalogPendingPlayTest {
     compose.waitUntil(5_000) { played.isNotEmpty() }
     compose.waitForIdle()
     assertEquals(listOf("srcB"), played.map { it.sourceId })
+    // No position has been read for the title yet: the player is still told to look one up,
+    // so a slow progress answer never starts a Continue watching title from the beginning.
+    assertTrue(played.single().resume)
+  }
+
+  @Test
+  fun `autoPlay waits for the media-server library list before it picks a source`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamSourcesValues["movie:tt1"] = listOf(source("alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(stream("srcA", "Czech 1 GB", "Alpha"))
+    val libraries = CompletableDeferred<Unit>()
+    api.remoteLibrariesGate = libraries
+    mount(api, movieArgs().copy(autoPlay = true))
+    compose.waitUntil(5_000) { api.streamsCompleted.contains("movie:tt1|alpha") && api.remoteLibrariesCalls == 1 }
+    compose.waitForIdle()
+    // The addon has answered, but the version the card names may still be on the media server.
+    assertTrue(played.isEmpty())
+
+    libraries.complete(Unit)
+    compose.waitUntil(5_000) { played.isNotEmpty() }
+    assertEquals(listOf("srcA"), played.map { it.sourceId })
   }
 
   @Test

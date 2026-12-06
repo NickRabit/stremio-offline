@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { CirclePlay, Film, FolderOpen, HardDrive, MoreVertical, RotateCcw } from "lucide-react";
+import { CirclePlay, Film, FolderOpen, HardDrive, Maximize2, MoreVertical, RotateCcw } from "lucide-react";
 import { TileArt } from "./TileArt";
 import { localeTag, t } from "./i18n";
 import { cardLabel, cardNumbering, cardProgress, relativeAge } from "./home-cards";
@@ -42,10 +42,12 @@ const hasPath = (card: HomeCardData): card is Extract<HomeCardData, { path: stri
 
 /** One card on a Home shelf. The artwork and the caption are a single button; the overflow
  *  control is a sibling, so a tap on one never lands on the other. */
-export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, art = true }: {
+export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, art = true, resumePlays = false }: {
   card: HomeCardData;
   shape: TileShape;
   actions: HomeCardActions;
+  /** The account chose that a Continue watching card plays at once; its menu then opens the detail. */
+  resumePlays?: boolean;
   eager?: boolean;
   /** False draws the frame without its picture: a shelf creates pictures only for the cards it
    *  shows, since each new <img> costs Safari on a phone about a millisecond to set up. */
@@ -63,10 +65,11 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
   // A new episode and a suggestion are the whole card: nothing behind an overflow button.
   const menu = card.kind !== "episode" && card.kind !== "discovery" && card.kind !== "confirm" && card.kind !== "favorite-catalogue" && card.kind !== "list-title";
 
+  const resuming = card.kind === "remote" || card.kind === "resume-catalogue" || card.kind === "resume-file";
   const primary = () => {
-    // Continue watching opens the title's detail on the version it was played from; Play is the
-    // first button there, and the card menu keeps it as a shortcut.
-    if (card.kind === "remote" || card.kind === "resume-catalogue" || card.kind === "resume-file") { actions.open(card); return; }
+    // Continue watching opens the title's detail on the version it was played from, or plays at
+    // once when the account chose so; the card menu offers the other one.
+    if (resuming) { if (resumePlays) actions.play(card); else actions.open(card); return; }
     if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue" || card.kind === "list-title") { actions.open(card); return; }
     // A favourite bound to a title is that title, whatever kind of copy it is.
     if (card.kind === "favorite" && card.title) { actions.open(card); return; }
@@ -88,7 +91,9 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
       {menu && <button className="browse-menu" aria-label={t("home.menu", { title })} aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreVertical/></button>}
     </div>
     {menu && menuOpen && <span className="browse-actions home-actions" onClick={(event) => event.stopPropagation()}>
-      {(card.kind === "completed" || card.kind === "recent" || card.kind === "resume-file" || card.kind === "resume-catalogue" || card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
+      {resuming && resumePlays
+        ? <button onClick={() => { setMenuOpen(false); actions.open(card); }}><Maximize2/> {t("home.openDetail")}</button>
+        : (card.kind === "completed" || card.kind === "recent" || resuming) && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
       {hasPath(card) && <button onClick={() => { setMenuOpen(false); actions.reveal(card.path); }}><HardDrive/> {t("library.showInLibrary")}</button>}
       {(card.kind === "resume-file" || card.kind === "resume-catalogue" || card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
     </span>}

@@ -128,6 +128,7 @@ function parseSettings(value: unknown): Settings {
   const tileSize = String(source.tileSize ?? source.libraryTileSize ?? source.catalogTileSize ?? "");
   const catalogTileShape = String(source.catalogTileShape ?? "");
   const catalogOpen = String(source.catalogOpen ?? "");
+  const resumeOpen = String(source.resumeOpen ?? "");
   const libraryTileShape = String(source.libraryTileShape ?? "");
   const favoritesTileShape = String(source.favoritesTileShape ?? "");
   const resumeTileShape = String(source.resumeTileShape ?? "");
@@ -174,6 +175,7 @@ function parseSettings(value: unknown): Settings {
     tileSize: TILE_SIZES.has(tileSize) ? tileSize as Settings["tileSize"] : fallback.tileSize,
     catalogTileShape: TILE_SHAPES.has(catalogTileShape) ? catalogTileShape as Settings["catalogTileShape"] : fallback.catalogTileShape,
     catalogOpen: catalogOpen === "detail" || catalogOpen === "panel" ? catalogOpen : fallback.catalogOpen,
+    resumeOpen: resumeOpen === "play" || resumeOpen === "detail" ? resumeOpen : fallback.resumeOpen,
     libraryTileShape: TILE_SHAPES.has(libraryTileShape) ? libraryTileShape as Settings["libraryTileShape"] : fallback.libraryTileShape,
     favoritesTileShape: TILE_SHAPES.has(favoritesTileShape) ? favoritesTileShape as Settings["favoritesTileShape"] : sharedLibraryShape ?? fallback.favoritesTileShape,
     resumeTileShape: TILE_SHAPES.has(resumeTileShape) ? resumeTileShape as Settings["resumeTileShape"] : sharedLibraryShape ?? fallback.resumeTileShape,

@@ -2049,6 +2049,37 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(host.querySelector(".player-overlay")).not.toBeNull();
   });
 
+  it("waits for an episode's series before a Continue watching card plays it", async () => {
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
+    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    let releaseShow: () => void = () => undefined;
+    const showAnswer = new Promise<Response>((resolve) => { releaseShow = () => resolve(json({ item: show, capabilities })); });
+    item = (url) => url.pathname.endsWith("/show") ? showAnswer : json({ item: pilot, capabilities });
+    browse = () => json(page([]));
+    sources = () => json({ streams: [{ sourceId: "src-ms1", kind: "remote", playable: true, name: "1080p", provider: "jellyfin",
+      remoteItem: { libraryId: "rlib_a", itemId: "e1", mediaSourceId: "ms1", progressKey: "k" } }] });
+    await render({ initialTarget: { libraryId: "rlib_a", itemId: "e1", nonce: 1, play: true, mediaSourceId: "ms1" } });
+    await flush();
+    // The series names the catalogue episode whose position the player reads and writes.
+    expect(playbackCalls).toHaveLength(0);
+
+    releaseShow();
+    await flush();
+    expect(playbackCalls.at(-1)?.sourceId).toBe("src-ms1");
+  });
+
+  it("plays the version a Continue watching card names, not the default one", async () => {
+    item = () => json({ item: movie("m1", "One"), capabilities });
+    browse = () => json(page([]));
+    const version = (id: string, name: string) => ({ sourceId: `src-${id}`, kind: "remote", playable: true, name, provider: "jellyfin",
+      remoteItem: { libraryId: "rlib_a", itemId: "m1", mediaSourceId: id, progressKey: "k" } });
+    sources = () => json({ streams: [version("ms1", "Theatrical"), version("ms2", "Director's cut")] });
+    await render({ initialTarget: { libraryId: "rlib_a", itemId: "m1", nonce: 1, play: true, mediaSourceId: "ms2" } });
+    await flush();
+    expect(host.querySelector(".player-overlay")).not.toBeNull();
+    expect(playbackCalls.at(-1)?.sourceId).toBe("src-ms2");
+  });
+
 
   const saveView = (over: Partial<LibraryView> = {}): LibraryView => ({
     id: "lib_1", name: "Films", type: "mixed", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z",

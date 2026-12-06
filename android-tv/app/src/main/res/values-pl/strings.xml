@@ -273,6 +273,9 @@
   <string name="settings_up_next_percent">Przy %1$s %%</string>
   <string name="settings_up_next_seconds">%1$s s przed końcem</string>
   <string name="settings_up_next_minutes">%1$s min przed końcem</string>
+  <string name="settings_resume_open">Wybór karty Kontynuuj oglądanie</string>
+  <string name="settings_resume_open_detail">Otwórz szczegóły tytułu</string>
+  <string name="settings_resume_open_play">Odtwórz od miejsca, w którym skończono</string>
   <string name="tv_settings_title">Ten telewizor</string>
   <string name="tv_account">Konto</string>
   <string name="tv_device">Urządzenie</string>
