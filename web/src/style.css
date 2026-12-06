@@ -985,7 +985,10 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .settings-search-hit small{color:var(--muted);font-size:11px}
 .settings-search-hit svg{width:16px;height:16px;flex:none;color:var(--muted)}
 .settings-search-empty{margin:8px 10px;color:var(--muted);font-size:12px;line-height:1.5}
-.settings-content{min-width:0}
+.settings-content{min-width:0;container-type:inline-size}
+/* A half-width card in the two-column grid is narrow even on a wide screen, so each card is its
+   own container: the 560px rule below stacks a control under its text inside a narrow card. */
+.settings-page .settings-section{container-type:inline-size}
 .settings-section-header{display:flex;align-items:center;gap:13px;margin-bottom:18px}
 .settings-section-header>i{width:42px;height:42px;display:grid;place-items:center;flex:none;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--accent2)}
 .settings-section-header>i svg{width:20px;height:20px}
