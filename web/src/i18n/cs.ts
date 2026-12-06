@@ -1797,6 +1797,9 @@ export const cs: Catalog = {
   "tmdb.keyLabel": "API klíč TMDB",
   "tmdb.keyPlaceholder": "vložte klíč z themoviedb.org",
   "tmdb.removeConfirm": "Odebrat uložený klíč TMDB?",
+  "tmdb.setupTitle": "Klíč TMDB (nepovinné)",
+  "tmdb.setupLead": "Klíč TMDB přidá názvy, popisy a plakáty v jazyce rozhraní. Bez klíče odpovídají jen katalogové doplňky. Můžete ho přidat i později v Nastavení.",
+  "tmdb.setupSkip": "Teď přeskočit",
 
   // Diagnostika.
   "diag.title": "Diagnostika",

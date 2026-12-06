@@ -290,3 +290,72 @@ describe("AccountSettings desktop recovery key", () => {
     expect(button("Done")).toHaveProperty("disabled", true);
   });
 });
+
+describe("LoginScreen setup TMDB step", () => {
+  const admin: Session = { username: "ada", role: "admin" };
+  const createAccount = async () => {
+    vi.spyOn(api, "setup").mockResolvedValue(admin);
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup onSession={onSession}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
+    const [password, repeat] = host.querySelectorAll<HTMLInputElement>('input[autocomplete="new-password"]');
+    await fill(password, "a-long-password");
+    await fill(repeat, "a-long-password");
+    await act(async () => { button("Create account")!.click(); await Promise.resolve(); });
+    await flush();
+    return { onSession };
+  };
+  const keyField = () => host.querySelector<HTMLInputElement>('input[aria-label="TMDB API key"]');
+
+  it("offers the optional TMDB key once the account exists", async () => {
+    const { onSession } = await createAccount();
+    expect(onSession).not.toHaveBeenCalled();
+    expect(keyField()).not.toBeNull();
+    expect(host.textContent).toContain("Without a key only the catalogue addons answer");
+    expect(button("Skip for now")).toBeDefined();
+  });
+
+  it("finishes without a request when the step is skipped", async () => {
+    const updateSettings = vi.spyOn(api, "updateSettings");
+    const { onSession } = await createAccount();
+    await act(async () => { button("Skip for now")!.click(); });
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(onSession).toHaveBeenCalledWith(admin);
+  });
+
+  it("saves the key through the instance settings and finishes", async () => {
+    const updateSettings = vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    const { onSession } = await createAccount();
+    await fill(keyField()!, "  tmdb-key  ");
+    await act(async () => { button("Save key")!.click(); await Promise.resolve(); });
+    await flush();
+    expect(updateSettings).toHaveBeenCalledWith({ tmdbApiKey: "tmdb-key" });
+    expect(onSession).toHaveBeenCalledWith(admin);
+  });
+
+  it("keeps the step open on a rejected key so it can be retried or skipped", async () => {
+    vi.spyOn(api, "updateSettings").mockRejectedValue(new ApiError("TMDB refused the API key.", 400, undefined, "err.tmdbKeyRejected"));
+    const { onSession } = await createAccount();
+    await fill(keyField()!, "wrong");
+    await act(async () => { button("Save key")!.click(); await Promise.resolve(); });
+    await flush();
+    expect(host.textContent).toContain("TMDB refused the API key.");
+    expect(onSession).not.toHaveBeenCalled();
+    expect(keyField()).not.toBeNull();
+    await act(async () => { button("Skip for now")!.click(); });
+    expect(onSession).toHaveBeenCalledWith(admin);
+  });
+
+  it("is left out when the build has no TMDB settings", async () => {
+    vi.spyOn(api, "setup").mockResolvedValue(admin);
+    const onSession = vi.fn();
+    await act(async () => { root.render(<LoginScreen setup tmdbStep={false} onSession={onSession}/>); });
+    await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
+    const [password, repeat] = host.querySelectorAll<HTMLInputElement>('input[autocomplete="new-password"]');
+    await fill(password, "a-long-password");
+    await fill(repeat, "a-long-password");
+    await act(async () => { button("Create account")!.click(); await Promise.resolve(); });
+    await flush();
+    expect(onSession).toHaveBeenCalledWith(admin);
+  });
+});

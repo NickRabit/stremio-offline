@@ -23,6 +23,11 @@ test("first run: pick a language, create the account and install an addon", asyn
   await form.getByLabel("Heslo znovu").fill("e2e-password");
   await form.getByRole("button", { name: "Založit účet" }).click();
 
+  // The optional TMDB key comes next; the suite runs without one, as a fresh install may.
+  await expect(form).toContainText("Klíč TMDB (nepovinné)");
+  await expect(form.getByRole("button", { name: "Uložit klíč" })).toBeDisabled();
+  await form.getByRole("button", { name: "Teď přeskočit" }).click();
+
   await expect(page.getByRole("heading", { name: "Co chcete sledovat?" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Přidejte první Stremio doplněk" })).toBeVisible();
 

@@ -1800,6 +1800,9 @@ export const en = {
   "tmdb.keyLabel": "TMDB API key",
   "tmdb.keyPlaceholder": "paste the key from themoviedb.org",
   "tmdb.removeConfirm": "Remove the saved TMDB key?",
+  "tmdb.setupTitle": "TMDB key (optional)",
+  "tmdb.setupLead": "A TMDB key brings names, descriptions and posters in the interface language. Without a key only the catalogue addons answer. You can add it later in Settings.",
+  "tmdb.setupSkip": "Skip for now",
 
   // Diagnostics.
   "diag.title": "Diagnostics",

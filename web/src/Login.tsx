@@ -28,8 +28,10 @@ const enabledDate = (value?: string) => {
 const factorBody = (recovery: boolean, factor: string) =>
   recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") };
 
-export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: {
+export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true }: {
   setup: boolean;
+  /** Restricted mode hides the TMDB key in Settings, so the first-run wizard does not ask for it. */
+  tmdbStep?: boolean;
   /** Restricted mode turns pairing off, so it has no phone sign-in to offer. */
   phoneSignIn?: boolean;
   onSession: (session: Session) => void;
@@ -47,6 +49,8 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [phone, setPhone] = useState(false);
+  const [created, setCreated] = useState<Session | null>(null);
+  const [tmdbKey, setTmdbKey] = useState("");
   const pending = useRef(false);
 
   const finish = async (signedIn: Session & { recoveryCodesLeft?: number }) => {
@@ -78,7 +82,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
       setError(describeError(value));
     } finally { pending.current = false; setBusy(false); }
   };
-  useUnsavedDraft(username !== "" || password !== "" || repeat !== "", [username, password, repeat].join("\u0000"));
+  useUnsavedDraft(created ? tmdbKey.trim() !== "" : username !== "" || password !== "" || repeat !== "", [username, password, repeat, tmdbKey].join("\u0000"));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -89,7 +93,11 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
         if (username.trim().length < 3) throw new Error(t("auth.usernameTooShort"));
         if ([...password].length < 12) throw new Error(t("auth.adminPasswordLength"));
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
-        onSession(await withSignInLock(() => api.setup(username.trim(), password, locale)));
+        const admin = await withSignInLock(() => api.setup(username.trim(), password, locale));
+        if (!tmdbStep) { onSession(admin); return; }
+        setPassword("");
+        setRepeat("");
+        setCreated(admin);
       } else {
         try {
           await finish(await withSignInLock(() =>
@@ -110,6 +118,18 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
     finally { setBusy(false); }
   };
 
+  const saveTmdbKey = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = tmdbKey.trim();
+    if (!created || !value) return;
+    setError(""); setBusy(true);
+    try {
+      await api.updateSettings({ tmdbApiKey: value });
+      onSession(created);
+    } catch (value) { setError(describeError(value)); }
+    finally { setBusy(false); }
+  };
+
   const back = () => {
     setChallenge("");
     setFactor("");
@@ -123,6 +143,20 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true }: 
       {brand}
       <PhoneSignIn onSession={onSession} onCancel={() => setPhone(false)}/>
     </div>
+  </div>;
+
+  if (created) return <div className="login-screen">
+    <form className="panel login-card" onSubmit={saveTmdbKey}>
+      {brand}
+      <p className="login-lead"><strong>{t("tmdb.setupTitle")}</strong></p>
+      <p className="login-lead">{t("tmdb.setupLead")}</p>
+      <label><span>{t("tmdb.apiKey")}</span>
+        <PasswordInput autoComplete="off" spellCheck={false} value={tmdbKey} onChange={(event) => setTmdbKey(event.target.value)}
+          aria-label={t("tmdb.keyLabel")} placeholder={t("tmdb.keyPlaceholder")} autoFocus/></label>
+      {error && <p className="login-error">{error}</p>}
+      <button className="primary" disabled={busy || !tmdbKey.trim()}><KeyRound/> {t("tmdb.saveKey")}</button>
+      <button type="button" disabled={busy} onClick={() => onSession(created)}>{t("tmdb.setupSkip")}</button>
+    </form>
   </div>;
 
   return <div className="login-screen">

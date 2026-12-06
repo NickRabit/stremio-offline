@@ -4057,7 +4057,7 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
-  if (!ready) return <LoginScreen setup={setupNeeded} pairCode={pairLink} phoneSignIn={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.
