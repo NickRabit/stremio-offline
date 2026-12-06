@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.ui.settings
 
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
+import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,6 +33,8 @@ data class SettingsState(
   val upNextAt: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,
+  /** A Continue watching card plays at once instead of opening its detail. */
+  val resumePlays: Boolean = false,
   val serverVersion: String? = null,
   /** The last write that failed; the screen shows it and the row already holds the old value. */
   val error: ApiFailure? = null,
@@ -132,6 +135,7 @@ class SettingsViewModel(
         upNextAt = settings?.upNextAt,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
+        resumePlays = ResumeOpenSetting.of(settings?.resumeOpen).also { if (settings != null) ResumeOpenSetting.lastKnown = it },
         serverVersion = version,
       )
     }
@@ -400,6 +404,23 @@ class SettingsViewModel(
         SpoilerSetting.lastKnown = answer.hideSpoilers
       } catch (error: ApiError) {
         state = state.copy(hideSpoilers = before, error = error.failure)
+      }
+    }
+  }
+
+  fun toggleResumePlays() {
+    val before = state.resumePlays
+    val next = !before
+    state = state.copy(resumePlays = next, error = null)
+    ResumeOpenSetting.lastKnown = next
+    viewModelScope.launch {
+      try {
+        val answer = ResumeOpenSetting.of(api.updateSettings("resumeOpen", if (next) "play" else "detail").resumeOpen)
+        state = state.copy(resumePlays = answer)
+        ResumeOpenSetting.lastKnown = answer
+      } catch (error: ApiError) {
+        state = state.copy(resumePlays = before, error = error.failure)
+        ResumeOpenSetting.lastKnown = before
       }
     }
   }

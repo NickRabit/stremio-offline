@@ -36,7 +36,7 @@ function metaOf(job: Download): string {
 
 const percentOf = (job: Download) => job.total != null && job.total > 0 ? Math.min(100, (job.received / job.total) * 100) : null;
 
-export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, order, shape, onToggleShape, onRetry, onShowAll, onPlay, onOpenCatalogue, onShuffle, onVisible, onOpenCatalog, onReveal, onForgotten, onError, onOpenSearch }: {
+export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, order, shape, onToggleShape, onRetry, onShowAll, onPlay, onOpenCatalogue, onShuffle, onVisible, onOpenCatalog, onReveal, onForgotten, onError, onOpenSearch, resumePlays = false }: {
   jobs: Download[];
   libraries: LibraryView[];
   addons: import("./types").Addon[];
@@ -62,6 +62,8 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   onForgotten: () => void;
   onError: (error: unknown) => void;
   onOpenSearch?: () => void;
+  /** A Continue watching card plays at once instead of opening its detail. */
+  resumePlays?: boolean;
 }) {
   const { child } = useChildMode();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -147,7 +149,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   return <>
     {heading}
     {confirmError}
-    {askedRows.filter((row) => row !== "confirm").map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
+    {askedRows.filter((row) => row !== "confirm").map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
     {items.length > 0 && <section className="home-row">
       <div className="subhead">
         <div className="home-head"><h3>{t("home.downloads")}</h3><span className="count">{summary}</span></div>

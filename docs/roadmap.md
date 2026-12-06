@@ -54,7 +54,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
-| Proposed | What a Continue watching card opens | Per account: play at once or open the title detail, like the catalogue's **Panel \| Detail** choice; Nuvio added it on mobile and TV. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.201). See [Home page](home-spec.md#card-behaviour). |
 | Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | Episode ratings and season posters | A rating beside each episode and the season's own poster in the season tabs (NuvioTV 1.2). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), as Plex has promised. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -885,8 +885,8 @@ None of the items below exists in the code today.
   grants, history kept here. Plex signs in through plex.tv with its own token
   and serves files and metadata differently, so it is a new provider behind
   the existing boundary, not a variant of the Jellyfin one.
-- **What a Continue watching card opens** (Nuvio Mobile 0.6.13, NuvioTV 1.2):
-  per account, play from the saved position at once or open the title detail.
+- **What a Continue watching card opens** (Nuvio Mobile 0.6.13, NuvioTV 1.2) —
+  implemented in 0.7.201: per account, play from the saved position at once or open the title detail.
   The same shape as the catalogue's **Panel | Detail** choice (0.7.180), on
   the web, desktop and Android TV.
 - **Subtitles after a skip back** (Emby 4.10.2, "automatic subtitles on skip

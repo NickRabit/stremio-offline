@@ -139,8 +139,9 @@ fun heroDescription(card: HomeCard, meta: MetaDto?): String? =
     ?: (card as? HomeCard.ResumeFile)?.subtitle?.takeIf { it.isNotBlank() }
 
 /** Where OK on a card goes, for Home and for Continue watching alike: a continue card opens the
- *  same detail as its non-resume counterpart, and the other kinds keep their existing destination. */
-fun actionFor(card: HomeCard): HomeAction = when (card) {
+ *  same detail as its non-resume counterpart, and plays at once from there when the account chose
+ *  [resumePlays]; a pending next episode never plays. The other kinds keep their destination. */
+fun actionFor(card: HomeCard, resumePlays: Boolean = ResumeOpenSetting.lastKnown): HomeAction = when (card) {
   is HomeCard.ResumeFile -> card.identity?.takeIf { it.id.isNotBlank() }?.let { identity ->
     val movie = identity.type == "movie"
     HomeAction.OpenCatalog(
@@ -166,10 +167,12 @@ fun actionFor(card: HomeCard): HomeAction = when (card) {
           }
         } else null,
         forgetKeys = card.forgetKeys,
+        autoPlay = resumePlays,
         preferredLocalPath = card.path,
       ),
     )
-  } ?: fileDetail(card.path, card.title, card.season, card.episode, card.poster, card.wide)
+  } ?: if (resumePlays) play(card.path, card.title)
+  else fileDetail(card.path, card.title, card.season, card.episode, card.poster, card.wide)
   is HomeCard.Completed -> fileDetail(card.path, card.title, card.season, card.episode, card.poster, card.wide)
   is HomeCard.Recent -> fileDetail(card.path, card.label, card.season, card.episode, card.poster, card.wide)
   is HomeCard.Favorite -> when {
@@ -201,7 +204,7 @@ fun actionFor(card: HomeCard): HomeAction = when (card) {
         card.season?.let { season -> ResumeEpisode(card.key, season, episode, card.updatedAt) }
       },
       forgetKeys = card.forgetKeys,
-      autoPlay = false,
+      autoPlay = resumePlays && !card.pending,
     ),
   )
   is HomeCard.Episode -> HomeAction.OpenCatalog(
@@ -256,11 +259,11 @@ fun actionFor(card: HomeCard): HomeAction = when (card) {
       type = card.type,
     ),
   )
-  is HomeCard.Remote -> catalogueArgsOf(card)?.let(HomeAction::OpenCatalog)
-    ?: HomeAction.OpenRemote(remoteDetailOf(card).copy(autoPlay = false))
+  is HomeCard.Remote -> catalogueArgsOf(card, resumePlays)?.let(HomeAction::OpenCatalog)
+    ?: HomeAction.OpenRemote(remoteDetailOf(card).copy(autoPlay = resumePlays))
 }
 
-private fun catalogueArgsOf(card: HomeCard.Remote): CatalogDetailArgs? {
+private fun catalogueArgsOf(card: HomeCard.Remote, resumePlays: Boolean): CatalogDetailArgs? {
   val identity = card.identity?.takeIf { it.id.isNotBlank() } ?: return null
   val type = when {
     card.itemType == "movie" && identity.type == "movie" -> identity.type
@@ -285,7 +288,7 @@ private fun catalogueArgsOf(card: HomeCard.Remote): CatalogDetailArgs? {
       }
     } else null,
     forgetKeys = card.forgetKeys,
-    autoPlay = false,
+    autoPlay = resumePlays,
     preferRemote = true,
     preferredRemote = RemoteItemRef(card.libraryId, card.itemId, card.mediaSourceId),
   )

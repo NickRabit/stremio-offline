@@ -273,6 +273,9 @@
   <string name="settings_up_next_percent">При %1$s %%</string>
   <string name="settings_up_next_seconds">За %1$s с до конца</string>
   <string name="settings_up_next_minutes">За %1$s мин до конца</string>
+  <string name="settings_resume_open">Выбор карточки «Продолжить просмотр»</string>
+  <string name="settings_resume_open_detail">Открыть карточку тайтла</string>
+  <string name="settings_resume_open_play">Воспроизвести с места остановки</string>
   <string name="tv_settings_title">Этот телевизор</string>
   <string name="tv_account">Аккаунт</string>
   <string name="tv_device">Устройство</string>

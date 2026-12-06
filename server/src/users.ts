@@ -350,7 +350,7 @@ export const PERSONAL_SETTINGS = [
   "mergeByName", "streamSort", "trackProgress", "showResumeRow",
   "upNextAt", "skipSegmentsAuto", "hideSpoilers",
   "subtitleStyle", "subtitleStyleHdr",
-  "tileSize", "catalogTileSize", "libraryTileSize", "favoritesTileSize", "resumeTileSize", "followingTileSize", "catalogTileShape", "catalogOpen", "libraryTileShape", "favoritesTileShape", "resumeTileShape", "followingTileShape", "listsTileShape", "homeTileShape", "searchTileShape",
+  "tileSize", "catalogTileSize", "libraryTileSize", "favoritesTileSize", "resumeTileSize", "followingTileSize", "catalogTileShape", "catalogOpen", "resumeOpen", "libraryTileShape", "favoritesTileShape", "resumeTileShape", "followingTileShape", "listsTileShape", "homeTileShape", "searchTileShape",
   "startView",
   "libraryShelf",
   "homeLayout",

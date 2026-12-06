@@ -45,9 +45,9 @@ afterEach(() => {
   host.remove();
 });
 
-const render = (card: HomeCardData) => {
+const render = (card: HomeCardData, resumePlays?: boolean) => {
   const actions = { play: vi.fn(), open: vi.fn(), reveal: vi.fn(), forget: vi.fn() };
-  act(() => root.render(<HomeCard card={card} shape="wide" actions={actions}/>));
+  act(() => root.render(<HomeCard card={card} shape="wide" actions={actions} resumePlays={resumePlays}/>));
   return actions;
 };
 const picture = () => host.querySelector<HTMLImageElement>(".browse-art img:not(.tile-blur)");
@@ -144,5 +144,42 @@ describe("HomeCard wide tiles", () => {
     const other = render(loose);
     host.querySelector<HTMLButtonElement>(".browse-open")!.click();
     expect(other.reveal).toHaveBeenCalledWith("Films/Heat");
+  });
+});
+
+describe("HomeCard Continue watching choice", () => {
+  const press = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const menuItems = () => [...host.querySelectorAll(".home-actions button")].map((button) => button.textContent?.trim());
+
+  it("opens the detail by default and keeps Play in the menu", () => {
+    const actions = render(resumeCatalogue());
+    press(".browse-open");
+    expect(actions.open).toHaveBeenCalledTimes(1);
+    expect(actions.play).not.toHaveBeenCalled();
+    press(".browse-menu");
+    expect(menuItems()).toContain("Play");
+    expect(menuItems()).not.toContain("Open detail");
+  });
+
+  it("plays at once when the account chose so, and the menu opens the detail instead", () => {
+    for (const card of [resumeCatalogue(), resumeFile()]) {
+      const actions = render(card, true);
+      press(".browse-open");
+      expect(actions.play, card.kind).toHaveBeenCalledWith(card);
+      expect(actions.open, card.kind).not.toHaveBeenCalled();
+      press(".browse-menu");
+      expect(menuItems(), card.kind).toContain("Open detail");
+      expect(menuItems(), card.kind).not.toContain("Play");
+      press(".home-actions button");
+      expect(actions.open, card.kind).toHaveBeenCalledWith(card);
+      act(() => root.render(<></>));
+    }
+  });
+
+  it("leaves every other kind alone", () => {
+    const actions = render(episode(), true);
+    press(".browse-open");
+    expect(actions.open).toHaveBeenCalledTimes(1);
+    expect(actions.play).not.toHaveBeenCalled();
   });
 });

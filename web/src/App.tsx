@@ -4236,7 +4236,7 @@ export function App() {
         rows={home.rows} order={home.order} shape={settings.homeTileShape} onToggleShape={() => void toggleShape("homeTileShape")}
         onRetry={(row) => home.refresh([row])} onShowAll={homeShowAll} onPlay={homePlay} onOpenCatalogue={homeOpen}
         onShuffle={(row, shuffle) => home.refresh([row], { shuffle })} onVisible={home.reveal} onOpenCatalog={(row) => { const pick = parseHomeCatalogRowId(row); if (pick) resetCatalog(pick); }}
-        onReveal={revealInLibrary} onForgotten={refreshPersonal} onError={fail}
+        onReveal={revealInLibrary} onForgotten={refreshPersonal} onError={fail} resumePlays={settings.resumeOpen === "play"}
         {...(buildInfo?.searchEverywhere ? { onOpenSearch: () => openSearch() } : {})}/>}
       {view === "catalog" && <section className={`catalog-view ${catalogCompact ? "catalog-compact" : ""}${catalogOpensDetail && !selected ? " catalog-open-detail" : ""}`} {...chromeGestures(() => gridRef.current)} onFocusCapture={(event) => {
         const target = event.target as HTMLElement;
@@ -4756,7 +4756,7 @@ export function App() {
       {view === "addons" && <AddonManager addons={addons} libraries={libraries} restricted={restricted} admin={admin} onChanged={async () => { await refresh(); }} onNotify={notify} onError={fail}/>} 
       {view === "resume" && <ResumeView
         filter={resumeFilter} onFilter={setResumeFilter}
-        items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions}
+        items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
         hasMore={resumeList.hasMore} loadingMore={resumeList.loadingMore}
         onLoadMore={() => void resumeList.loadMore()}/>}
       {view === "favorites" && <FavoritesView

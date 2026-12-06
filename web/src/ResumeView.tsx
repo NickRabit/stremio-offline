@@ -18,10 +18,9 @@ const EMPTY = {
 } as const;
 
 /** The one Continue watching section: the same merged cards Home's resume row draws, paged past
- *  that row's bound and filtered by the kind of title. A card written from a library file plays it,
- *  anything else opens the episode it remembers, and the menu forgets the progress behind the
- *  card. */
-export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape, actions, hasMore, loadingMore, onLoadMore }: {
+ *  that row's bound and filtered by the kind of title. A card opens or plays as the account chose,
+ *  and the menu forgets the progress behind the card. */
+export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape, actions, resumePlays, hasMore, loadingMore, onLoadMore }: {
   filter: ResumeFilter;
   onFilter: (filter: ResumeFilter) => void;
   items: ResumeCard[];
@@ -29,6 +28,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
   shape: TileShape;
   onToggleShape: () => void;
   actions: HomeCardActions;
+  resumePlays?: boolean;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
@@ -47,7 +47,7 @@ export function ResumeView({ filter, onFilter, items, busy, shape, onToggleShape
         ? <Empty icon={<History/>} title={t(empty.title)} text={t(empty.text)}/>
         : <>
           <div className={`browse-grid section-grid favorites-grid tile-shape-${shape}`}>
-            {items.map((card) => <HomeCard key={card.key} card={card} shape={shape} actions={actions}/>)}
+            {items.map((card) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}/>)}
           </div>
           {hasMore && <div className="load-more">{loadingMore ? <span>{t("common.loadingMore")}</span> : <button onClick={onLoadMore}>{t("common.loadMore")}</button>}</div>}
         </>}

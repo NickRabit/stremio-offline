@@ -102,6 +102,7 @@ const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
 const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
+const val TagSettingsRowResumeOpen = "settings_row_resume_open"
 const val TagSettingsRowHomeLayout = "settings_row_home_layout"
 const val TagSettingsRowPreferConversion = "settings_row_prefer_conversion"
 const val TagSettingsRowClearHistory = "settings_row_clear_history"
@@ -194,6 +195,7 @@ fun SettingsRoute(
     onUpNextAt = viewModel::setUpNextAt,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
     onToggleHideSpoilers = viewModel::toggleHideSpoilers,
+    onToggleResumePlays = viewModel::toggleResumePlays,
     homeLayout = viewModel.homeLayout,
     onToggleHomeRow = viewModel::toggleHomeRow,
     onMoveHomeRow = viewModel::moveHomeRow,
@@ -243,6 +245,7 @@ fun SettingsScreen(
   onUpNextAt: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
   onToggleHideSpoilers: () -> Unit,
+  onToggleResumePlays: () -> Unit = {},
   homeLayout: HomeLayoutState,
   onToggleHomeRow: (String) -> Unit,
   onMoveHomeRow: (String, Int) -> Unit,
@@ -277,6 +280,7 @@ fun SettingsScreen(
   val upNextFocus = remember { FocusRequester() }
   val skipSegmentsFocus = remember { FocusRequester() }
   val hideSpoilersFocus = remember { FocusRequester() }
+  val resumeOpenFocus = remember { FocusRequester() }
   val homeFocus = remember { FocusRequester() }
   val clearHistoryFocus = remember { FocusRequester() }
   val panelFocus = remember { FocusRequester() }
@@ -436,6 +440,13 @@ fun SettingsScreen(
         value = stringResource(if (state.hideSpoilers) R.string.tv_on else R.string.tv_off),
         onToggle = onToggleHideSpoilers,
         modifier = Modifier.testTag(TagSettingsRowHideSpoilers).focusRequester(hideSpoilersFocus),
+      )
+      ToggleRow(
+        label = stringResource(R.string.settings_resume_open),
+        note = "",
+        value = stringResource(if (state.resumePlays) R.string.settings_resume_open_play else R.string.settings_resume_open_detail),
+        onToggle = onToggleResumePlays,
+        modifier = Modifier.testTag(TagSettingsRowResumeOpen).focusRequester(resumeOpenFocus),
       )
       SettingsRow(
         label = stringResource(R.string.tv_home_layout),

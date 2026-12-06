@@ -552,6 +552,32 @@ test("GET /api/settings defaults hideSpoilers to false and a patch stays with th
   assert.equal(bob.hideSpoilers, false);
 });
 
+test("resumeOpen defaults to the detail, stays with the caller and survives a backup", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const before = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as { resumeOpen: string };
+  assert.equal(before.resumeOpen, "detail");
+
+  const response = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { resumeOpen: "play" } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json() as { resumeOpen: string }).resumeOpen, "play");
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.resumeOpen, "play");
+  assert.equal(harness.state.userData?.[BOB]?.prefs.resumeOpen ?? "detail", "detail");
+
+  await api(harness.base, "/api/settings", { method: "PATCH", user: "bob", body: { resumeOpen: "anything" } });
+  assert.equal(harness.state.userData?.[BOB]?.prefs.resumeOpen, "detail");
+
+  await api(harness.base, "/api/settings", { method: "PATCH", user: "ada", body: { resumeOpen: "play" } });
+  const backup = await (await api(harness.base, "/api/settings/export", { user: "ada" })).json() as { settings: { resumeOpen: string } };
+  assert.equal(backup.settings.resumeOpen, "play");
+  const target = await mount();
+  t.after(target.close);
+  const restored = await api(target.base, "/api/settings/import", { method: "POST", user: "ada", body: backup });
+  assert.equal(restored.status, 200);
+  assert.equal(target.state.userData?.[ADA]?.prefs.resumeOpen, "play");
+});
+
 test("PATCH /api/settings stores a truthy hideSpoilers value as a boolean", async (t) => {
   const harness = await mount();
   t.after(harness.close);

@@ -248,4 +248,42 @@ class ActionForTest {
     )
     assertEquals(RemoteItemRef("rlibA", "episode-9", "ms9"), args.preferredRemote)
   }
+
+  @Test
+  fun `with play at once a catalogue card opens its detail and plays`() {
+    val action = actionFor(catalogue(), resumePlays = true)
+
+    assertTrue(action is HomeAction.OpenCatalog)
+    assertEquals(true, (action as HomeAction.OpenCatalog).args.autoPlay)
+  }
+
+  @Test
+  fun `with play at once a pending next episode still only opens its detail`() {
+    val action = actionFor(catalogue(pending = true), resumePlays = true)
+
+    assertEquals(false, (action as HomeAction.OpenCatalog).args.autoPlay)
+  }
+
+  @Test
+  fun `with play at once a bound resume file plays its own file from the catalogue detail`() {
+    val args = (actionFor(boundFile(), resumePlays = true) as HomeAction.OpenCatalog).args
+
+    assertEquals(true, args.autoPlay)
+    assertEquals("browse/A.mkv", args.preferredLocalPath)
+  }
+
+  @Test
+  fun `with play at once an unbound resume file plays from its position`() {
+    val action = actionFor(file(), resumePlays = true)
+
+    assertTrue(action is HomeAction.Play)
+    val target = (action as HomeAction.Play).target
+    assertEquals("browse/A.mkv", target.path)
+    assertTrue(target.resume)
+  }
+
+  @Test
+  fun `play at once leaves the other kinds alone`() {
+    assertTrue(actionFor(favorite(itemKind = "folder"), resumePlays = true) is HomeAction.OpenLibrary)
+  }
 }

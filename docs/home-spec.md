@@ -232,6 +232,15 @@ opens the same resolved, owner-scoped list, not the library root.
 | Starred catalogue title | `openMeta` on the title | The star with no identified local copy. |
 | Catalogue star with an identified local copy | Opens the local copy | The fold: the card is also the library entry, and it answers the library's filter too. |
 
+Every Continue watching card (library file, catalogue entry, Jellyfin or Emby
+version) follows the account's **Selecting a Continue watching card** choice in
+**Settings → Appearance** (`resumeOpen`, on the TV in Settings): `detail`, the
+default, opens the title detail on the version it was played from and keeps
+Play in the card menu; `play` plays at once from the stored position and the
+menu offers Open detail instead. A pending next episode always only opens its
+detail. On Android TV the detail opens and presses Play itself, so closing the
+player lands on the detail.
+
 "Download next episode" on a Continue watching card reuses the series download
 dialog and bulk route. The owner-scoped duplicate check has landed
 (`ownedBy` in `server/src/downloads.ts`); recheck it and its cross-account

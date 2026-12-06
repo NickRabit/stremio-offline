@@ -82,4 +82,11 @@ class RemoteHomeCardTest {
     assertEquals("/img/p", data.item.poster)
     assertEquals(false, data.autoPlay)
   }
+
+  @Test
+  fun `with play at once a remote card opens its native detail and plays`() {
+    val remote = decode(movie) as HomeCard.Remote
+    val action = actionFor(remote, resumePlays = true)
+    assertEquals(true, (action as HomeAction.OpenRemote).data.autoPlay)
+  }
 }
