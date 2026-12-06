@@ -144,9 +144,10 @@ test("an administrator creates, lists and deletes a download rule", async ({ pag
   await openSettingsSection(page, "Pravidla výběru zdroje");
 
   const section = page.locator(".source-profiles-section");
-  await expect(section.getByText("Pravidla výběru zdroje", { exact: true })).toBeVisible();
+  await expect(page.locator(".settings-section-header h2")).toHaveText("Pravidla výběru zdroje");
+  await expect(section.getByText("Podle pravidel se vybírá zdroj", { exact: false })).toBeVisible();
   await section.getByRole("button", { name: "Přidat pravidla" }).click();
-  const editor = page.getByRole("dialog", { name: "Nová pravidla stahování" });
+  const editor = page.getByRole("dialog", { name: "Nová pravidla výběru zdroje" });
   for (const legend of ["Zdroje", "Kvalita a velikost", "Jazyk", "Čemu dát přednost"]) {
     await expect(editor.getByText(legend, { exact: true })).toBeVisible();
   }
@@ -167,7 +168,7 @@ test("an administrator creates, lists and deletes a download rule", async ({ pag
   await expect(row).toBeVisible();
   await expect(row).toContainText("480p · přednost: angličtina · ~1,2–4 GB na díl · titulky: čeština");
   await row.getByRole("button", { name: "Smazat", exact: true }).click();
-  const confirmation = page.getByRole("dialog", { name: "Smazat pravidla stahování" });
+  const confirmation = page.getByRole("dialog", { name: "Smazat pravidla výběru zdroje" });
   await expect(confirmation).toContainText(RULES_NAME);
   await confirmation.getByRole("button", { name: "Smazat", exact: true }).click();
   await expect(row).toHaveCount(0);

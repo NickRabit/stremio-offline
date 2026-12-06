@@ -10,7 +10,7 @@ import { MediaServerManager } from "./MediaServerManager";
 import { SearchSettings } from "./SearchSettings";
 import { HomeLayoutSettings } from "./HomeLayoutSettings";
 import { NotificationChannelSettings, NotificationSettings } from "./NotificationSettings";
-import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead } from "./settings-ui";
+import { Heading, normalizeSearchText, SettingControl, SettingsSectionHead, SettingsSectionTitle } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
 import type { Addon, BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, UpNextAt } from "./types";
@@ -175,6 +175,9 @@ function SubtitleAppearanceSettings({ settings, restricted, onSave }: {
   }, [hdr]);
 
   return <>
+    {/* The switch, the label and the preview stay on screen together while the controls below
+        scroll under them, on a solid strip so nothing shows through beside the preview. */}
+    <div className="subtitle-preview-sticky">
     {hdr && <div className="filter-tabs" role="group" aria-label={t("settings.subtitleStyleTitle")}>
       <button type="button" className={!previewHdr ? "active" : undefined} aria-pressed={!previewHdr} disabled={restricted} onClick={() => setPreviewHdr(false)}>{t("settings.subtitlePreviewSdr")}</button>
       <button type="button" className={previewHdr ? "active" : undefined} aria-pressed={previewHdr} disabled={restricted} onClick={() => setPreviewHdr(true)}>{t("settings.subtitlePreviewHdr")}</button>
@@ -184,6 +187,7 @@ function SubtitleAppearanceSettings({ settings, restricted, onSave }: {
       <div className="player-subtitles">
         <SubtitleText text={`${t("settings.subtitlePreviewLine1")}\n${t("settings.subtitlePreviewLine2")}`} style={shown}/>
       </div>
+    </div>
     </div>
     <SettingControl title={t("settings.subtitleSize")}>
       <select aria-label={t("settings.subtitleSize")} disabled={restricted} value={shown.size} onChange={(event) => saveStyle({ size: Number(event.target.value) as SubtitleStyle["size"] })}>
@@ -304,6 +308,10 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
   </SettingControl>;
 }
 
+/** Below this width Settings shows the index or one section, not both side by side: a tablet
+ *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
+const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
+
 export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, onOpenStats, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; onOpenStats: (section: "signIns") => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
@@ -316,7 +324,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     ? pendingRef.current
     : null;
   const [narrow, setNarrow] = useState(() =>
-    typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches);
+    typeof window.matchMedia === "function" && window.matchMedia(SETTINGS_NARROW_QUERY).matches);
   const [requestedSection, setSection] = useState<SettingsSectionId>(() =>
     pendingSection ?? storedSettingsSection({ admin, restricted }) ?? sections[0]!.id);
   // A role or restricted-mode change while the page is open can take the chosen section away.
@@ -331,7 +339,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(max-width: 700px)");
+    const media = window.matchMedia(SETTINGS_NARROW_QUERY);
     const update = () => setNarrow(media.matches);
     update();
     media.addEventListener("change", update);
@@ -518,6 +526,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           <div><h2>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
           <span className={`scope-badge settings-scope-${selectedSection.group}`}>{t(`settings.scope.${selectedSection.group}` as Key)}</span>
         </header>
+        <SettingsSectionTitle.Provider value={t(selectedSection.title)}>
         <div className="settings-grid" id={SETTINGS_PANEL_ID} role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
       {section === "general" && <section className="panel settings-section language-section">
         <SettingControl title={t("settings.uiLanguage")} text={t("settings.uiLanguageHint")}>
@@ -622,8 +631,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
             <SourceSortOptions profiles={sourceProfiles} value={settings.streamSort}/>
           </select>
         </SettingControl>
-      </section>
-      <section className="panel settings-section download-title-section"><SettingsSectionHead icon={<Download/>} title={t("nav.downloads")} text={t("settings.downloadsText")}/>
+        {/* One card for the account's own source and file-name choices: the download limits the
+            old "Downloads" head promised live in the server's Downloads section now. */}
         <SettingControl title={t("settings.downloadTitleLanguage")} text={t("settings.downloadTitleLanguageHint")}>
           <select aria-label={t("settings.downloadTitleLanguage")} disabled={restricted} value={settings.downloadTitleLanguage} onChange={(event) => void onSave({ downloadTitleLanguage: event.target.value })}>
             <option value="ui">{t("settings.downloadTitleLanguageUi", { language: LOCALE_NAMES[locale] })}</option>{languageOptions}
@@ -724,6 +733,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         <DiagnosticsSection build={build} onNotify={onNotify} onError={onError}/>
       </>}
         </div>
+        </SettingsSectionTitle.Provider>
       </div>
     </div>
     <a className="support-link" href="https://ko-fi.com/nickrabit" target="_blank" rel="noopener noreferrer"><Heart aria-hidden="true"/><span><strong>{t("settings.supportTitle")}</strong><small>{t("settings.supportText")}</small></span><ChevronRight aria-hidden="true"/></a>

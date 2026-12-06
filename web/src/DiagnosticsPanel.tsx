@@ -144,7 +144,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
 
   return <section className="panel settings-section diagnostics-section">
     <button className="diagnostics-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <SettingsSectionHead icon={<FileText/>} title={t("diag.title")} text={t("diag.subtitle")}/>
+      <SettingsSectionHead icon={<FileText/>} title={t("diag.subtitle")}/>
       {!open && info && <span className={`state-chip ${worst}`}>{worst === "ok" ? t("diag.noErrors") : t("diag.reportCount", { count: reports })}</span>}
       <ChevronDown className={open ? "rotated" : ""}/>
     </button>

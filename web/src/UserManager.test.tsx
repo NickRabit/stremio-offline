@@ -223,6 +223,18 @@ it("a demoted account gets its grant panes back with the ticks it had", async ()
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Alpha is available to this account"]')?.checked).toBe(true);
 });
 
+it("names the dialog after what it does: adding a new account or editing one", async () => {
+  await mount({ session: admin, users: [account()] });
+  const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Add account");
+  expect(add, "the add action is on screen").toBeTruthy();
+  await act(async () => { add!.click(); await Promise.resolve(); });
+  await flush();
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Add account");
+  await clickLabel("Close");
+  await editAccount(account().username);
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Edit account");
+});
+
 it("shows a managed child's TV link only for an enabled child account", async () => {
   const child = account({ id: "usr_child", username: "kid", role: "user", child: true, disabled: false });
   const adult = account({ id: "usr_adult", username: "adult", role: "user", child: false, disabled: false });

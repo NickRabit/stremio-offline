@@ -75,7 +75,7 @@ test.describe("accounts", () => {
       // An ordinary account, made through the dialog an administrator actually uses.
       await openUsers(page);
       await page.getByRole("button", { name: "Přidat účet" }).click();
-      const dialog = page.getByRole("dialog", { name: "Upravit účet" });
+      const dialog = page.getByRole("dialog", { name: "Přidat účet" });
       await dialog.getByLabel("Uživatelské jméno").fill(guest.name);
       await dialog.getByLabel("Heslo", { exact: true }).fill(guest.password);
 

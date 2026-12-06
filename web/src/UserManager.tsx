@@ -457,7 +457,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
       <span><strong>{label}</strong>{hint && <small>{hint}</small>}</span>
     </label>;
 
-  return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("users.editAccount")}
+  return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t(creating ? "users.addAccount" : "users.editAccount")}
     onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div className="panel identify-card dialog-split user-edit-card">
       <div className="identify-head">

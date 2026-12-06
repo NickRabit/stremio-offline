@@ -529,6 +529,21 @@ describe("SettingsPage search and external opens", () => {
     expect(document.activeElement).toBe(tab("Account"));
   });
 
+  it("uses the index and detail view on a tablet held upright too", async () => {
+    // A 768 px wide window: a query matches only when the width limit it names is at least that.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? 0) >= 768,
+      media: query, onchange: null,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+      addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+    }));
+    await render();
+    expect(host.querySelector<HTMLElement>(".settings-content")!.hidden).toBe(true);
+    await selectTab("Account");
+    expect(host.querySelector<HTMLElement>(".settings-index")!.hidden).toBe(true);
+    expect(host.querySelector(".settings-back")).not.toBeNull();
+  });
+
   it("keeps the arrow keys on the phone index and opens a section only on activation", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: true, media: "(max-width: 700px)", onchange: null,
@@ -816,13 +831,13 @@ describe("SettingsPage sources section", () => {
     ]);
     expect(order.value).toBe("rule:balanced");
     expect(sourceOrder.textContent).toContain(en["settings.defaultRulesHint"]);
-    const downloadTitle = host.querySelector<HTMLElement>(".download-title-section")!;
-    expect(downloadTitle.querySelector(`select[aria-label="${en["settings.downloadTitleLanguage"]}"]`)).not.toBeNull();
+    // The file-name language shares the order card; no card promises download limits here.
+    expect(sourceOrder.querySelector(`select[aria-label="${en["settings.downloadTitleLanguage"]}"]`)).not.toBeNull();
+    expect(host.querySelector(".download-title-section")).toBeNull();
     expect(host.querySelector(".source-profiles-section")).toBeNull();
 
     const sections = [...host.querySelectorAll<HTMLElement>(".settings-grid > section")];
     expect(sections.indexOf(defaults)).toBeLessThan(sections.indexOf(sourceOrder));
-    expect(sections.indexOf(sourceOrder)).toBeLessThan(sections.indexOf(downloadTitle));
   });
 
   it("shows an ordinary account the addons available to it in Sources and downloads", async () => {
