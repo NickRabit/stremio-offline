@@ -597,6 +597,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       {section === "privacy" && <>
         <SearchSettings state={search} onState={onSearch} onNotify={onNotify} onError={onError}/>
         <section className="panel settings-section history-section">
+          <SettingsSectionHead icon={<CirclePlay/>} title={t("settings.leftOffTitle")} text={t("settings.leftOffText")}/>
           <SettingControl title={t("settings.trackProgress")} text={t("settings.trackProgressHint")}>
             <select aria-label={t("settings.trackProgressLabel")} disabled={restricted} value={settings.trackProgress ? "1" : "0"} onChange={(event) => void onSave({ trackProgress: event.target.value === "1" })}>
               <option value="1">{t("settings.store")}</option><option value="0">{t("settings.doNotStore")}</option>
@@ -626,6 +627,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         </>
       </section>}
       <section className="panel settings-section source-order-section">
+        <SettingsSectionHead icon={<ListFilter/>} title={t("settings.sourceOrderTitle")} text={t("settings.sourceOrderText")}/>
         <SettingControl title={t("settings.streamSort")} text={t("settings.defaultRulesHint")}>
           <select aria-label={t("settings.streamSort")} disabled={restricted} value={resolveStreamSort(settings.streamSort, sourceProfiles)} onChange={(event) => void onSave({ streamSort: event.target.value })}>
             <SourceSortOptions profiles={sourceProfiles} value={settings.streamSort}/>
@@ -665,6 +667,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         <section className="panel settings-section library-manager-section"><SettingsSectionHead icon={<Library/>} title={t("settings.localLibrariesTitle")} text={t("library.librariesHint")}/><LibraryManager restricted={restricted || !admin} onChanged={onLibrariesChanged} onError={onError} onNotify={onNotify}/></section>
         {!restricted && <section className="panel settings-section media-server-section"><SettingsSectionHead icon={<Server/>} title={t("mediaServer.title")} text={t("mediaServer.hint")}/><MediaServerManager onError={onError} onChanged={onLibrariesChanged} localLibraries={libraries}/></section>}
         <section className="panel settings-section library-scan-section">
+          <SettingsSectionHead icon={<HardDrive/>} title={t("settings.libraryScanTitle")} text={t("settings.libraryScanText")}/>
           <SettingControl title={t("settings.autoScan")} text={t("settings.autoScanHint")}>
             <select aria-label={t("settings.autoScanLabel")} disabled={restricted || !admin} value={settings.libraryAutoScan ? "1" : "0"} onChange={(event) => void onSave({ libraryAutoScan: event.target.value === "1" })}>
               <option value="1">{t("settings.autoScanOn")}</option><option value="0">{t("settings.autoScanOff")}</option>

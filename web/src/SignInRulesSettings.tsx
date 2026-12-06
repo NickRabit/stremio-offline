@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { Ban } from "lucide-react";
 import { t, useI18n } from "./i18n";
+import { SettingsSectionHead } from "./settings-ui";
 import { SETTINGS_SECTION_EVENT, takePendingBlockRange } from "./settings-sections";
 import { SignInRules, type SignInRulesNotice } from "./SignInRules";
 import type { SignInRules as SignInRulesValue, Unavailable } from "./types";
@@ -57,6 +59,7 @@ export function SignInRulesSettings({ onError }: { onError(error: unknown): void
   if (rules?.available !== true) return null;
 
   return <section className="panel settings-section sign-in-rules-settings">
+    <SettingsSectionHead icon={<Ban/>} title={t("settings.blockingTitle")} text={t("settings.blockingText")}/>
     <SignInRules rules={rules} draftRange={draftRange}
       onDraftRange={setDraftRange} reasonRef={reasonRef} notice={notice} onNotice={setNotice}
       onChanged={() => setRevision((value) => value + 1)} onError={onError} reloading={loading}/>

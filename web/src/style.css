@@ -291,7 +291,18 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .stats-live-flow small{color:var(--muted);font-size:11px}
 @keyframes stats-live-pulse{50%{opacity:.3}}
 .stats-hint{margin:0;color:var(--muted);font-size:12px}
-.stats-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start}
+.stats-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;align-items:start}
+/* In Settings → Diagnostics the counters are parts of one card, not cards of their own. */
+.diagnostics-counters>.panel{margin-top:22px;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+.diagnostics-counters>.panel>h3{margin:0 0 6px;font-size:14px}
+.diagnostics-counters>.panel>.stats-hint{margin-bottom:12px;line-height:1.5}
+.diagnostics-counters .stats-card{background:#0d1117}
+/* A box that is always on stays visibly ticked: a disabled native checkbox draws as an empty grey square. */
+.rules-check input[type=checkbox]:disabled:checked{appearance:none;width:13px;height:13px;margin:3px;border-radius:3px;opacity:.55;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat}
+/* Headings and status lines of blocks that used to live on the Statistics page or stand alone. */
+.sign-in-rules-settings h3,.two-factor-section h3{margin:22px 0 6px;font-size:14px}
+.sign-in-rules-settings h3:first-child,.sign-in-rules-settings .settings-section-head+h3{margin-top:0}
+.sign-in-rules-settings p:not([class]),.two-factor-section p:not([class]){margin:4px 0;font-size:13px;color:var(--muted)}
 .stats-breakdown ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
 .stats-breakdown li{min-width:0}
 .stats-pick{display:flex;align-items:baseline;gap:8px;width:100%;border:0;background:transparent;padding:0;color:var(--text);font-size:13px;text-align:left}
@@ -1316,6 +1327,8 @@ img.broken{visibility:hidden}
 .library-admin-row{display:grid;grid-template-rows:auto auto 1fr auto;gap:14px;min-width:0;padding:18px;border:1px solid var(--line);border-radius:12px;background:#10151d}
 .library-admin-row.unreachable{border-color:#e7b86766}
 .library-admin-head{display:flex;align-items:flex-start;gap:12px;justify-content:space-between;min-width:0}
+/* The kind badges sit beside the order arrows, not halfway across the row. */
+.library-admin-head>.library-admin-title{margin-right:auto}
 .library-admin-title{display:grid;gap:5px;min-width:0}
 .library-admin-title>strong{overflow:hidden;text-overflow:ellipsis;font-size:16px;line-height:1.25}
 .library-admin-root{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1331,7 +1344,8 @@ img.broken{visibility:hidden}
 .library-admin-footer>button,.library-admin-footer>.library-admin-buttons{justify-self:stretch}
 .library-admin-footer>.library-admin-buttons button{padding:10px 15px;font-size:inherit}
 /* Several actions straight in the footer (a media server, an account) share a row when there is room. */
-.library-admin-footer:has(>button+button){grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.library-admin-footer:has(>button+button){display:flex;flex-wrap:wrap;gap:8px}
+.library-admin-footer:has(>button+button)>button{flex:1 1 auto;white-space:nowrap}
 .library-admin-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .library-admin-buttons button{padding:7px 11px;font-size:11px}
 .library-admin-buttons .library-admin-scan{grid-column:1/-1;border-color:#ff5b3855;color:var(--accent2);background:#ff5b3810}
