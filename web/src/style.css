@@ -301,6 +301,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .sign-in-attempts-settings .stats-periods{margin-bottom:14px}
 .sign-in-attempts-settings .stats-signins{margin:0;padding:0}
 .sign-in-attempts-settings .stats-card{background:#0d1117}
+@media(max-width:700px){.stats-signins .stats-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.stats-signins .stats-card{padding:8px 9px}.stats-signins .stats-card small{font-size:9px;letter-spacing:.2px}.stats-signins .stats-card strong{font-size:18px}}
 /* A box that is always on stays visibly ticked: a disabled native checkbox draws as an empty grey square. */
 .rules-check input[type=checkbox]:disabled:checked{appearance:none;width:13px;height:13px;margin:3px;border-radius:3px;opacity:.55;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat}
 /* Headings and status lines of blocks that used to live on the Statistics page or stand alone. */
