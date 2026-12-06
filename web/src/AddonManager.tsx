@@ -338,8 +338,13 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     draft.showInContinueWatching ? t("addons.showInContinueWatching") : "",
     draft.showOnHome ? t("addons.showOnHome") : "",
   ].filter(Boolean).join(", ");
-  const accessSummary = draft.allowedUsers.length
-    ? t("addons.accessCount", { count: draft.allowedUsers.length })
+  // Counts the switches that are on; an id kept for an account without a switch (an
+  // administrator, who has access anyway) is saved but not counted.
+  const accessCount = accounts
+    ? visibleAccounts.filter((account) => draft.allowedUsers.includes(account.id)).length
+    : draft.allowedUsers.length;
+  const accessSummary = accessCount
+    ? t("addons.accessCount", { count: accessCount })
     : t("addons.accessAdminsOnly");
 
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("addons.editAddon")}

@@ -19,9 +19,9 @@ test.describe("addons", () => {
     return dialog;
   };
   const openSection = async (dialog: import("@playwright/test").Locator, name: string) => {
-    const section = dialog.locator("details.addon-edit-section")
-      .filter({ has: dialog.getByRole("heading", { name, exact: true }) });
-    await section.locator("summary").click();
+    // `has` is matched inside each summary, so it takes a bare heading locator, not one under the dialog.
+    await dialog.locator("details.addon-edit-section > summary")
+      .filter({ has: dialog.page().getByRole("heading", { name, exact: true }) }).click();
   };
 
   test("one manifest can be refreshed by hand", async ({ page }) => {

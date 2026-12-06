@@ -58,7 +58,9 @@ export function SignInRulesSettings({ onError }: { onError(error: unknown): void
     setPendingFocus(false);
   }, [loading, pendingFocus, rules]);
 
-  if (loading) return <section className="panel settings-section sign-in-rules-settings">
+  // Only the first read shows the placeholder: a reload (after a change on this page) keeps the
+  // form mounted so a half-typed reason or exception survives, and `reloading` locks its actions.
+  if (loading && rules === undefined) return <section className="panel settings-section sign-in-rules-settings">
     <p className="stats-empty">{t("common.loading")}</p>
   </section>;
   if (rules?.available === false) return <section className="panel settings-section sign-in-rules-settings">

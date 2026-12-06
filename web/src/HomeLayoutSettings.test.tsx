@@ -125,8 +125,19 @@ describe("HomeLayoutSettings", () => {
     await act(async () => {
       picker.querySelector<HTMLButtonElement>('button[aria-label="Add Extra · Trending (movie)"]')!.click();
     });
-    expect(picker.open).toBe(true);
-    expect(search.value).toBe("Extra");
+    // The server answers with the catalogue added, so nothing is left to offer.
+    homeLayout.mockImplementation(async () => {
+      const next = layout();
+      return { ...next, rows: next.rows.map((row) => row.id === trending ? { ...row, added: true, shown: true } : row),
+        layout: { ...next.layout, order: [...next.layout.order, trending], feeds: [homeFeedSelectionKey("extra", "movie", "trending")] } };
+    });
+    await flushSave();
+    expect(homeLayout).toHaveBeenCalledTimes(2);
+    const live = host.querySelector<HTMLDetailsElement>("details.home-layout-add");
+    expect(live).toBe(picker);
+    expect(live!.open).toBe(true);
+    expect(live!.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe("Extra");
+    expect(live!.textContent).toContain("No catalogue matches the search.");
   });
 
   it("tells two catalogues of the same name apart by their type", async () => {

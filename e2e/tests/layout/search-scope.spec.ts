@@ -40,9 +40,8 @@ test("global search setting remains readable and touchable", async ({ page }, te
   await card.getByRole("button", { name: "Upravit doplněk" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Upravit doplněk" });
-  const section = dialog.locator("details.addon-edit-section")
-    .filter({ has: dialog.getByRole("heading", { name: "Chování", exact: true }) });
-  await section.locator("summary").click();
+  await dialog.locator("details.addon-edit-section > summary")
+    .filter({ has: page.getByRole("heading", { name: "Chování", exact: true }) }).click();
   const setting = dialog.locator(".library-check", { hasText: "Zahrnout do společného hledání" });
   const toggle = setting.getByRole("checkbox", { name: "Zahrnout do společného hledání" });
   await expect(setting).toBeVisible();

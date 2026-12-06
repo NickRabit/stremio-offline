@@ -41,6 +41,8 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   const [draft, setDraft] = useState<HomeLayoutDraft | null>(null);
   const [dialog, setDialog] = useState<{ filter?: HomeFilterRow } | null>(null);
   const [addSearch, setAddSearch] = useState("");
+  // Kept so the picker stays where it is after its last offer is added and the layout reloads.
+  const [addOpen, setAddOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef<HomeLayoutDraft | null>(null);
   const sequence = useRef(0);
@@ -177,7 +179,8 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
       {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
     </div>
-    {offered.length > 0 && <details className="home-layout-add">
+    {(offered.length > 0 || addOpen) && <details className="home-layout-add" open={addOpen}
+      onToggle={(event) => setAddOpen(event.currentTarget.open)}>
       <summary>{t("settings.homeAddCount", { count: offered.length })}</summary>
       <small>{t("settings.homeAddCatalogHint")}</small>
       <input type="search" value={addSearch} aria-label={t("settings.homeAddSearch")}
@@ -185,7 +188,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       <ul>{matchingOffered.map((row) => <li key={row.id}><span>{labelOf(row)}</span>
         <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelTextOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
       </li>)}</ul>
-      {addNeedle && matchingOffered.length === 0 && <small>{t("settings.homeAddNone")}</small>}
+      {(addNeedle || offered.length === 0) && matchingOffered.length === 0 && <small>{t("settings.homeAddNone")}</small>}
     </details>}
     <div className="setting-actions">
       <button type="button" disabled={disabled} onClick={reset}><RotateCcw/> {t("settings.homeReset")}</button>

@@ -174,3 +174,15 @@ it("offers the sign-in periods up to 90 days only", async () => {
   const labels = [...host.querySelectorAll(".sign-in-attempts-settings .stats-periods button")].map((button) => button.textContent);
   expect(labels).toEqual([en["stats.period.day"], en["stats.period.week"], en["stats.period.month"], en["stats.period.quarter"]]);
 });
+
+it("keeps a half-typed reason when another card on the page changes the rules", async () => {
+  fetchMock.mockImplementation(attemptsFetch("192.0.2.9"));
+  await renderSecurity();
+  const reason = () => host.querySelector<HTMLInputElement>(".sign-in-rules-settings input[maxlength='200']")!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => { setter.call(reason(), "too many tries"); reason().dispatchEvent(new Event("input", { bubbles: true })); });
+  expect(reason().value).toBe("too many tries");
+  await act(async () => { announceSignInRulesChanged(); await drain(); });
+  await act(async () => { await drain(); });
+  expect(reason().value).toBe("too many tries");
+});

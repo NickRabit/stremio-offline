@@ -348,9 +348,8 @@ test.describe("layout invariants", () => {
       const card = page.locator(dialog.card);
       await expect(card).toBeVisible();
       if (dialog.open === "Upravit doplněk") {
-        const actions = card.locator("details.addon-edit-section")
-          .filter({ has: card.getByRole("heading", { name: "Akce", exact: true }) });
-        await actions.locator("summary").click();
+        await card.locator("details.addon-edit-section > summary")
+          .filter({ has: page.getByRole("heading", { name: "Akce", exact: true }) }).click();
       }
 
       const disclosure = card.locator(".library-admin-danger");

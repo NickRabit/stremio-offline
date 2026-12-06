@@ -220,7 +220,11 @@ it("saves access without dropping ids the account list does not show", async () 
   const visibleLabels = [...host.querySelectorAll<HTMLInputElement>(".addon-access-list input")]
     .map((input) => input.getAttribute("aria-label"));
   expect(visibleLabels).toEqual(["Access for kid", "Access for off"]);
+  // The kept administrator id has no switch, so only the ticked "off" counts.
+  const summary = () => section("Access")?.querySelector(".addon-edit-summary")?.textContent;
+  expect(summary()).toBe("Accounts with access: 1");
   await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Access for kid"]')!.click(); });
+  expect(summary()).toBe("Accounts with access: 2");
   await act(async () => { button("Save changes")!.click(); });
   await act(async () => { await Promise.resolve(); });
 
