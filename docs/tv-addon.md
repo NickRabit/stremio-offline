@@ -114,7 +114,8 @@ with an IMDb number.
 2. Go to **Settings → Account → TV add-on link** and select **Create link**.
    An administrator can pick a child account in **Library profile** and create
    the link for that child instead.
-3. Copy the **Manifest URL**. It is shown only until you leave the page.
+3. Copy the **Manifest URL**. If you lose it, you can show it again later; see
+   [Showing the link again](#showing-the-link-again).
 4. In Stremio or Nuvio, open the addons screen and install an addon from a URL.
    Paste the link. Stremio also accepts it in its addon search field.
 5. Open Home or Discover in the client. The rows appear under the name
@@ -123,6 +124,23 @@ with an IMDb number.
 If the client already has addons installed that the server also has, they show
 their own rows next to ours, and their sources go straight from the TV. Remove
 them from the TV client to keep all traffic on the server.
+
+### Showing the link again
+
+**Show link** in the same place shows the address again after you enter your
+password, and a code from your authenticator app if you use two-factor
+sign-in. It is the same address as before: nothing changes on the TVs and
+phones that already have it. An administrator shows a child's link with their
+own password.
+
+A link created before version 0.7.205 can be shown again only after a TV or
+phone has loaded the addon from the server once since the update; Stremio and
+Nuvio do that when they refresh their addons. Until then, **Show link** says it
+cannot be shown, and **Rotate link** is the way to a new address.
+
+When an adult account is turned into a child account, its link keeps working,
+but nobody can show it, so the administrator never learns an address the adult
+installed. Rotate it to get one that can be shown.
 
 ### Rotating and removing the link
 
@@ -162,6 +180,10 @@ it can see and play what that account can, so treat it like a password:
   expires within 12 hours. The TV asks for fresh sources when it needs them.
 - Every image address in the answers points at the server, so no artwork
   provider learns what the TV is browsing.
+- The server keeps the link encrypted with a key tied to the account, so it can
+  be shown again. Changing the password or signing out of all devices makes
+  that copy unreadable, together with the link itself. It is never part of
+  the settings export.
 - The access key in the link is never written to the log; such requests are
   logged as `/tv-addon/[redacted]`. Responses are marked private, so a shared
   cache does not keep them.

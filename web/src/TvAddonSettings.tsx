@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, RefreshCw, Trash2, Tv } from "lucide-react";
+import { Check, Copy, Eye, RefreshCw, Trash2, Tv } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
 import { useI18n } from "./i18n";
+import { TvAddonRevealDialog } from "./TvAddonRevealDialog";
 import type { Session, UserAccount } from "./types";
 
 const targetKey = (account: string, childId: string | null) => `${account}:${childId ?? "self"}`;
@@ -23,6 +24,7 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
   const [issued, setIssued] = useState<{ target: string; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [revealing, setRevealing] = useState<string | null>(null);
   const generation = useRef(0);
   const childId = selection.account === account ? selection.childId : null;
   const target = targetKey(account, childId);
@@ -51,6 +53,7 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
     setIssued(null);
     setCopied(false);
     setBusy(false);
+    setRevealing(null);
     api.tvAddonInstallation(childId ?? undefined).then((state) => {
       if (request === generation.current && currentTarget.current === target) setLoaded({ target, active: state.active });
     }, (error) => {
@@ -131,9 +134,18 @@ export function TvAddonSettings({ session, restricted = false, onNotify, onError
     </div>}
     <div className="setting-actions">
       {!active && <button type="button" className="primary" disabled={restricted || busy || active === null} onClick={() => void change()}>{t("tvAddon.install")}</button>}
-      {active && <button type="button" className="primary" disabled={restricted || busy} onClick={() => void change()}><RefreshCw/> {t("tvAddon.rotate")}</button>}
+      {active && !manifestUrl && <button type="button" className="primary" disabled={restricted || busy} onClick={() => setRevealing(target)}><Eye/> {t("tvAddon.reveal")}</button>}
+      {active && <button type="button" className={manifestUrl ? "primary" : undefined} disabled={restricted || busy} onClick={() => void change()}><RefreshCw/> {t("tvAddon.rotate")}</button>}
       {active && <button type="button" className="danger" disabled={restricted || busy} onClick={() => void revoke()}><Trash2/> {t("tvAddon.revoke")}</button>}
     </div>
     <small className="setting-note">{t("tvAddon.synced")}</small>
+    {revealing === target && <TvAddonRevealDialog session={session} childId={childId ?? undefined}
+      onClose={() => setRevealing(null)}
+      onRevealed={(url) => {
+        if (currentTarget.current !== target) return;
+        setRevealing(null);
+        setCopied(false);
+        setIssued({ target, url });
+      }}/>}
   </section>;
 }

@@ -106,6 +106,50 @@ describe("TvAddonSettings", () => {
     expect(host.textContent).not.toContain("child-1/manifest.json");
   });
 
+  it("shows the live link again after the password, without rotating it", async () => {
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url === "/api/tv-addon/installation/reveal" && method === "POST") {
+        const body = JSON.parse(String(init!.body)) as { currentPassword: string; code?: string };
+        if (body.currentPassword !== "secret") {
+          return Promise.resolve(json({ error: "wrong", messageKey: "err.wrongCurrentPassword" }, 400));
+        }
+        return Promise.resolve(json({ active: true, manifestUrl: "https://tv.example.test/same/manifest.json" }));
+      }
+      return Promise.resolve(json({ active: true }));
+    }));
+
+    await render({ username: "ada", role: "user", twoFactor: true } as Session);
+    expect(host.querySelector(`input[aria-label="${en["tvAddon.manifestUrl"]}"]`)).toBeNull();
+    await act(async () => { button(en["tvAddon.reveal"]).click(); });
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.getAttribute("aria-label")).toBe(en["tvAddon.revealTitle"]);
+    const setValue = async (input: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const inputs = [...dialog.querySelectorAll<HTMLInputElement>("input")];
+    await setValue(inputs[0]!, "wrong");
+    await setValue(inputs[1]!, "123 456");
+    await act(async () => { dialog.querySelector("form")!.requestSubmit(); await Promise.resolve(); });
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(host.querySelector(".login-error")?.textContent).toBe(en["err.wrongCurrentPassword"]);
+
+    await setValue(inputs[0]!, "secret");
+    await act(async () => { dialog.querySelector("form")!.requestSubmit(); await Promise.resolve(); });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    const field = host.querySelector<HTMLInputElement>(`input[aria-label="${en["tvAddon.manifestUrl"]}"]`)!;
+    expect(field.value).toBe("https://tv.example.test/same/manifest.json");
+    expect(calls.filter((call) => call.url.endsWith("/reveal")).at(-1)!.body).toEqual({ currentPassword: "secret", code: "123456" });
+    expect(calls.some((call) => call.url === "/api/tv-addon/installation" && call.method === "POST"), "nothing was rotated").toBe(false);
+    expect(host.querySelector(`button[class="primary"]`)?.textContent).toContain(en["tvAddon.rotate"]);
+  });
+
   it("has no account target for an ordinary adult and disables changes in restricted mode", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ active: true }))));
     await render({ username: "bob", role: "user" }, true);

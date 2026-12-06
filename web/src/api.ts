@@ -395,6 +395,11 @@ export const api = {
     request<{ active: boolean }>(tvAddonInstallationPath(childId)),
   issueTvAddonInstallation: (childId?: string) =>
     request<{ active: boolean; manifestUrl: string }>(tvAddonInstallationPath(childId), { method: "POST", body: "{}" }),
+  revealTvAddonInstallation: (body: { currentPassword: string; code?: string; recoveryCode?: string }, childId?: string) => {
+    const query = q({ childId });
+    return request<{ active: boolean; manifestUrl: string }>(`/api/tv-addon/installation/reveal${query ? `?${query}` : ""}`,
+      { method: "POST", body: JSON.stringify(body) });
+  },
   revokeTvAddonInstallation: (childId?: string) =>
     request<{ active: boolean }>(tvAddonInstallationPath(childId), { method: "DELETE", body: "{}" }),
   notificationSettings: () => request<NotificationSettingsView>("/api/notifications/settings"),

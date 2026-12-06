@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { addonInstallationSid, readAddonInstallation } from "../addon-installation.js";
+import { hashPassword } from "../auth.js";
 import { build } from "../build.js";
 import { messageKeyOf } from "../errors.js";
 import { homeCatalogRowId, homeListRowId, type HomeCard, type HomeRow, type HomeRowId } from "../home.js";
@@ -19,6 +20,7 @@ import { READ_ONLY_MEDIA_CAPABILITIES, type MediaConnectionRecord, type PublicRe
 import { uiText } from "../notifications/render.js";
 import type { MediaInfo } from "../probe.js";
 import { restrictedMiddleware } from "../restricted.js";
+import { hashRecoveryCode, totpAt, TOTP_STEP_SECONDS } from "../totp.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
 import type { AddonRecord, MetaItem, PublicStream, StreamItem } from "../types.js";
@@ -105,6 +107,8 @@ interface TitleMetaCall {
 
 interface Harness {
   base: string;
+  /** Password checks run under the failure record: the account and how each one ended. */
+  verifiedAccounts: Array<{ userId: string; outcome: string }>;
   root: string;
   users: UserRecord[];
   addons: AddonRecord[];
@@ -565,6 +569,7 @@ const mount = async (options: {
   app.use("/api", restrictedMiddleware({ isOpen: () => false, isInternal: () => false }));
   const result: Harness = {
     base: "",
+    verifiedAccounts: [],
     root,
     users,
     addons: state.addons,
@@ -696,6 +701,15 @@ const mount = async (options: {
     },
   };
   registerTvAddonRoutes(app, {
+    verifyAccount: async (userId, verify) => {
+      try {
+        await verify();
+        result.verifiedAccounts.push({ userId, outcome: "ok" });
+      } catch (error) {
+        result.verifiedAccounts.push({ userId, outcome: messageKeyOf(error) ?? "error" });
+        throw error;
+      }
+    },
     store,
     needsSetup: () => false,
     currentSession: () => undefined,
@@ -1016,6 +1030,141 @@ test("management is adult-self only, with an administrator's explicit child targ
 
   harness.users.find((entry) => entry.id === ADULT)!.disabled = true;
   assert.equal((await manager(harness, ADULT, undefined, { method: "POST", body: {} })).status, 403);
+});
+
+const reveal = (harness: Harness, userId: string, body: unknown, childId?: string, contentType = "application/json") =>
+  fetch(`${harness.base}/api/tv-addon/installation/reveal${childId ? `?childId=${childId}` : ""}`, {
+    method: "POST",
+    headers: { "x-user": userId, "content-type": contentType },
+    body: JSON.stringify(body),
+  });
+const revealed = async (harness: Harness, userId: string, body: unknown, childId?: string) => {
+  const response = await reveal(harness, userId, body, childId);
+  assert.equal(response.status, 200, await response.clone().text());
+  return (await response.json() as { active: boolean; manifestUrl: string }).manifestUrl;
+};
+const PASSWORD = "correct horse battery";
+const withPasswords = async (harness: Harness) => {
+  const passwordHash = await hashPassword(PASSWORD);
+  for (const entry of harness.users) entry.passwordHash = passwordHash;
+};
+
+test("the live link is shown again after the password, unchanged and still working", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await withPasswords(harness);
+
+  const refused = await reveal(harness, ADULT, { currentPassword: PASSWORD });
+  assert.equal(refused.status, 409, "no link yet, nothing to show");
+  assert.equal(((await refused.json()) as { messageKey: string }).messageKey, "err.tvAddonNotRevealable");
+
+  const manifestUrl = await issue(harness, ADULT);
+  const digest = harness.users.find((entry) => entry.id === ADULT)!.addonInstallationDigest;
+  const wrong = await reveal(harness, ADULT, { currentPassword: "nope" });
+  assert.equal(wrong.status, 400);
+  assert.equal(((await wrong.json()) as { messageKey: string }).messageKey, "err.wrongCurrentPassword");
+  assert.equal((await reveal(harness, ADULT, {})).status, 400, "no password, no link");
+  assert.equal((await reveal(harness, ADULT, { currentPassword: PASSWORD }, undefined, "text/plain")).status, 415);
+
+  assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), manifestUrl);
+  assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), manifestUrl);
+  assert.equal(harness.users.find((entry) => entry.id === ADULT)!.addonInstallationDigest, digest, "showing never rotates");
+  assert.equal((await fetch(manifestUrl)).status, 200, "the TV's copy keeps working");
+  assert.deepEqual(harness.verifiedAccounts, [
+    { userId: ADULT, outcome: "ok" },
+    { userId: ADULT, outcome: "err.wrongCurrentPassword" },
+    { userId: ADULT, outcome: "err.wrongCurrentPassword" },
+    { userId: ADULT, outcome: "ok" },
+    { userId: ADULT, outcome: "ok" },
+  ], "a wrong password fails inside the account's failure record");
+
+  const rotated = await issue(harness, ADULT);
+  assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), rotated);
+  assert.equal((await fetch(manifestUrl)).status, 404, "the old link stays dead");
+
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", body: {} })).status, 200);
+  assert.equal((await reveal(harness, ADULT, { currentPassword: PASSWORD })).status, 409, "a removed link is not shown");
+});
+
+test("an administrator shows a child's link with their own password; nobody else can", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await withPasswords(harness);
+  const childUrl = await issue(harness, ADMIN, CHILD);
+  harness.users.find((entry) => entry.id === CHILD)!.passwordHash = await hashPassword("child password");
+
+  assert.equal((await reveal(harness, ADMIN, { currentPassword: "child password" }, CHILD)).status, 400, "the child's password is not the administrator's");
+  assert.equal(await revealed(harness, ADMIN, { currentPassword: PASSWORD }, CHILD), childUrl);
+  assert.equal((await reveal(harness, OTHER, { currentPassword: PASSWORD }, CHILD)).status, 403, "another adult cannot");
+  assert.equal((await reveal(harness, CHILD, { currentPassword: "child password" })).status, 403, "a child cannot");
+
+  const adultUrl = await issue(harness, ADULT);
+  assert.equal((await reveal(harness, ADMIN, { currentPassword: PASSWORD }, ADULT)).status, 403, "an administrator cannot show an adult's link");
+  assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), adultUrl);
+});
+
+test("with two-factor sign-in on, showing the link takes a fresh code", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await withPasswords(harness);
+  const manifestUrl = await issue(harness, ADULT);
+  const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  harness.users.find((entry) => entry.id === ADULT)!.twoFactor = {
+    enabledAt: "2026-01-01T00:00:00.000Z",
+    apps: [{ id: "app_1", name: "", secret, addedAt: "2026-01-01T00:00:00.000Z", lastStep: -1 }],
+    recovery: [],
+  };
+  const required = await reveal(harness, ADULT, { currentPassword: PASSWORD });
+  assert.equal(required.status, 400);
+  assert.equal(((await required.json()) as { messageKey: string }).messageKey, "err.codeRequired");
+  const step = Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS);
+  const code = totpAt(secret, step);
+  const accepted = [step - 1, step, step + 1].map((near) => totpAt(secret, near));
+  const wrongCode = ["000000", "111111", "222222", "333333"].find((candidate) => !accepted.includes(candidate))!;
+  assert.equal((await reveal(harness, ADULT, { currentPassword: PASSWORD, code: wrongCode })).status, 400);
+  assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD, code }), manifestUrl);
+  const reused = await reveal(harness, ADULT, { currentPassword: PASSWORD, code });
+  assert.equal(reused.status, 400, "a spent code does not open it twice");
+  assert.deepEqual(harness.verifiedAccounts.map((entry) => entry.outcome),
+    ["err.codeRequired", "err.badCode", "ok", "err.badCode"], "a wrong code fails inside the failure record");
+});
+
+test("a recovery code is not spent when there is no link to show", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await withPasswords(harness);
+  await issue(harness, ADULT);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  delete account.addonInstallationSealed;
+  const recoveryCode = "ABCD-EFGH-JKLM";
+  account.twoFactor = {
+    enabledAt: "2026-01-01T00:00:00.000Z",
+    apps: [{ id: "app_1", name: "", secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", addedAt: "2026-01-01T00:00:00.000Z", lastStep: -1 }],
+    recovery: [hashRecoveryCode(recoveryCode)],
+  };
+  const refused = await reveal(harness, ADULT, { currentPassword: PASSWORD, recoveryCode });
+  assert.equal(refused.status, 409);
+  assert.equal(account.twoFactor.recovery.length, 1, "the recovery code is still there");
+});
+
+test("a link issued before links were sealed becomes showable once the TV loads it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await withPasswords(harness);
+  const manifestUrl = await issue(harness, ADULT);
+  const account = harness.users.find((entry) => entry.id === ADULT)!;
+  delete account.addonInstallationSealed;
+  const digest = account.addonInstallationDigest;
+  assert.equal((await reveal(harness, ADULT, { currentPassword: PASSWORD })).status, 409);
+
+  const forged = manifestUrl.replace(/(usr_00000002\.)[A-Za-z0-9_-]{43}/, `$1${"A".repeat(43)}`);
+  assert.equal((await fetch(forged)).status, 404);
+  assert.equal(account.addonInstallationSealed, undefined, "a wrong link seals nothing");
+
+  assert.equal((await fetch(manifestUrl)).status, 200);
+  for (let i = 0; i < 50 && account.addonInstallationSealed === undefined; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(await revealed(harness, ADULT, { currentPassword: PASSWORD }), manifestUrl);
+  assert.equal(account.addonInstallationDigest, digest, "the link itself did not change");
 });
 
 test("the manifest carries the app's version and a PNG logo on the address the TV used", async (t) => {

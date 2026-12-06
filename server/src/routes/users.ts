@@ -1,6 +1,7 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_SESSION_DAYS, hashPassword, isSessionDays } from "../auth.js";
+import { withholdAddonInstallation } from "../addon-installation.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -295,6 +296,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         if (homeList === null) delete next.homeList;
         else if (homeList !== undefined) next.homeList = homeList;
         if (nextChild || cutOff) delete next.desktopRecoveryKey;
+        if (nextChild && !user.child) withholdAddonInstallation(next);
         if (sessionDays === DEFAULT_SESSION_DAYS) delete next.sessionDays;
         else if (sessionDays !== undefined) next.sessionDays = sessionDays;
         profileChanged = Boolean(next.switcher) !== Boolean(user.switcher)

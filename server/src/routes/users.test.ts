@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import express from "express";
 import { configureClientAddresses } from "../client-address.js";
+import { issueAddonInstallation, rememberAddonInstallation, revealAddonInstallation, resolveAddonInstallation } from "../addon-installation.js";
 import { AirPlayAccess } from "../airplay-access.js";
 import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, sessionUserId, verifyPassword, type SessionInfo } from "../auth.js";
 import { DownloadQueue, type DownloadJob } from "../downloads.js";
@@ -564,6 +565,24 @@ test("promoting an account leaves its grants where they are", async (t) => {
   assert.deepEqual(harness.store.addons()[0]?.allowedUsers, [BOB, CAROL], "the grant lies dormant on the addon");
   const promoted = await response.json() as { libraries: number; addons: number };
   assert.deepEqual([promoted.libraries, promoted.addons], [0, 0], "a dormant list is not counted as a grant");
+});
+
+test("an adult marked as a child keeps its TV link, but nobody can show it", async (t) => {
+  const adult: UserRecord = { ...bob };
+  const token = issueAddonInstallation(adult);
+  const harness = await mount({ users: [admin, adult] });
+  t.after(harness.close);
+
+  const patched = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { child: true } });
+  assert.equal(patched.status, 200);
+  const child = findUserById(harness.store.users(), BOB)!;
+  assert.equal(resolveAddonInstallation([child], token), child, "the TV keeps working");
+  assert.equal(revealAddonInstallation(child), undefined, "the administrator cannot read the adult's link");
+  assert.equal(rememberAddonInstallation(child, token), false, "the next load does not seal it again");
+
+  const back = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { child: false } });
+  assert.equal(back.status, 200);
+  assert.equal(revealAddonInstallation(findUserById(harness.store.users(), BOB)!), undefined);
 });
 
 test("an administrator cannot be marked as a child", async (t) => {
