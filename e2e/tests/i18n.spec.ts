@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSettingsSection } from "./nav";
+import { openSettings, openSettingsSection } from "./nav";
 
 // The suite runs in Czech, which the first-run spec chose. Every test here has to
 // hand that back: the layout projects take their baselines afterwards.
@@ -42,7 +42,8 @@ test.describe("language", () => {
 
   test("a server message arrives in the chosen language", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Doplňky", exact: true }).click();
+    await openSettings(page, "Doplňky");
+    await page.getByRole("button", { name: "Přidat doplněk", exact: true }).click();
     await page.getByLabel("URL manifestu").fill("not-a-url");
     await page.getByRole("button", { name: "Přidat" }).click();
     await expect(page.locator(".toast.error")).toContainText("Neplatná URL.");

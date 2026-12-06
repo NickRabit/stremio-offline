@@ -4,7 +4,7 @@ import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
-import { openSettingsSection } from "./settings-sections";
+import { addonsSectionFor, openSettingsSection } from "./settings-sections";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
@@ -18,7 +18,6 @@ import { Player } from "./Player";
 import { TrailerPlayer } from "./TrailerPlayer";
 import { IdentifyDialog } from "./IdentifyDialog";
 import { RenamePatternDialog } from "./RenamePatternDialog";
-import { AddonManager } from "./AddonManager";
 import { LibraryManagerDialog, libraryTypeLabel } from "./LibraryManager";
 import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibraryDetail";
 import { EpisodePicker } from "./EpisodePicker";
@@ -177,8 +176,9 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
 };
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
 
-export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "addons" | "settings";
-const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "addons", "settings"];
+export type View = "home" | "catalog" | "library" | "search" | "resume" | "favorites" | "following" | "lists" | "downloads" | "stats" | "settings";
+const KNOWN_VIEWS: readonly View[] = ["home", "catalog", "library", "search", "resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
+const legacyView = (value: string | undefined): string | undefined => value === "addons" ? "settings" : value;
 const isView = (value: string | undefined): value is View => KNOWN_VIEWS.includes(value as View);
 let firstRenderResume: ReturnType<typeof takeUpdateResume> | undefined;
 let firstRenderResumeRead = false;
@@ -1879,7 +1879,8 @@ export function App() {
       if (!saves.counts(seq)) return;
       // The chosen page is opened once, and only while nobody has gone anywhere yet.
       if (!navigated.current && !selected && !playerOpen) {
-        const resumeView = isView(updateResume.view) ? updateResume.view : undefined;
+        const resumedValue = legacyView(updateResume.view);
+        const resumeView = isView(resumedValue) ? resumedValue : undefined;
         const canResume = resumeView
           && updateResume.account === session?.username
           && viewAllowed(resumeView, {
@@ -1891,6 +1892,7 @@ export function App() {
         if (canResume) {
           startupViewTransition.current = true;
           startupPersonalRefresh.current = true;
+          if (updateResume.view === "addons") openSettingsSection(addonsSectionFor(session?.role === "admin"));
           if (resumeView === "catalog") setView("catalog");
           else openView(resumeView);
         } else if (child) {
@@ -4068,7 +4070,7 @@ export function App() {
   const selectedFactText = [selected?.releaseInfo || selected?.year, ...(selected?.genres || []).slice(0, 3).map(genreLabel), runtimeLabel(selected?.runtime ?? selectedSummary?.runtime, localeTag())].filter(Boolean).join(" · ");
   const panelAge = TitleExtraFacts({ extras: panelExtras.extras, language: settings.uiLanguage, name: selected?.name }).ageBadge;
 
-  // Favourites, Following, Addons, Settings and Statistics are the destinations the compact
+  // Favourites, Following, Settings and Statistics are the destinations the compact
   // chrome folds into More, which is what keeps the bar at exactly five slots. `badge` on More
   // is the Following indicator: new episodes plus attention.
   const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
@@ -4079,11 +4081,10 @@ export function App() {
     { key: "lists", icon: <ListVideo/>, label: t("nav.lists"), active: !personCoversNav && view === "lists", onSelect: () => requestView("lists") },
     { key: "resume", icon: <History/>, label: t("nav.resume"), active: !personCoversNav && view === "resume", onSelect: () => requestView("resume") },
     { key: "following", icon: <BellRing/>, label: t("nav.following"), badge: followingBadge, active: !personCoversNav && view === "following", onSelect: () => requestView("following") },
-    { key: "addons", icon: <PackagePlus/>, label: t("nav.addons"), active: !personCoversNav && view === "addons", onSelect: () => requestView("addons") },
     { key: "settings", icon: <Settings/>, label: t("nav.settings"), active: !personCoversNav && view === "settings", onSelect: () => requestView("settings") },
     ...(session!.role === "admin" ? [{ key: "stats", icon: <BarChart3/>, label: t("nav.stats"), active: !personCoversNav && view === "stats", onSelect: () => requestView("stats") }] : []),
   ];
-  const moreActive = !personCoversNav && (view === "favorites" || view === "lists" || view === "resume" || view === "following" || view === "addons" || view === "settings" || view === "stats");
+  const moreActive = !personCoversNav && (view === "favorites" || view === "lists" || view === "resume" || view === "following" || view === "settings" || view === "stats");
 
   // The row the main player is on: the file of the library, the row the shared detail started, or
   // the row a catalogue tile played. It leads the player's chooser under its own class's name.
@@ -4130,7 +4131,6 @@ export function App() {
       <Nav secondary icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => requestView("resume")}/>
       <Nav secondary icon={<BellRing/>} label={t("nav.following")} active={!personCoversNav && view === "following"} badge={followingBadge} onClick={() => requestView("following")}/>
       <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length} onClick={() => requestView("downloads")}/>
-      <Nav secondary icon={<PackagePlus/>} label={t("nav.addons")} active={!personCoversNav && view === "addons"} onClick={() => requestView("addons")}/>
       <Nav secondary icon={<Settings/>} label={t("nav.settings")} active={!personCoversNav && view === "settings"} onClick={() => requestView("settings")}/>
       {/* `/api/stats` is administrator-only, so for anybody else this is a tab that loads an
           error. */}
@@ -4259,7 +4259,11 @@ export function App() {
           // An ordinary account seeing no catalogue has not been granted an addon, and
           // cannot add one: the invitation would lead to a screen it may not use.
           ? <Empty icon={<PackagePlus/>} title={t("onboarding.title")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
-          : <Onboarding onOpen={() => { navigated.current = true; setView("addons"); }}/>) : <>
+          : <Onboarding onOpen={() => {
+            navigated.current = true;
+            openSettingsSection(addonsSectionFor(admin));
+            requestView("settings");
+          }}/>) : <>
           {/* The head sits on the same columns as the panels below it: search spans both, so it ends
               with the sources panel, and the filters keep to the first, so they end with the results. */}
           <div className="catalog-head"><div className={`fold${catalogCompact ? " closed" : ""}${suggestions.length ? " suggesting" : ""}`}><form className="searchbar" onSubmit={submitSearch}>
@@ -4759,7 +4763,6 @@ export function App() {
         </div>
         </div>}
       </section>}
-      {view === "addons" && <AddonManager addons={addons} libraries={libraries} restricted={restricted} admin={admin} onChanged={async () => { await refresh(); }} onNotify={notify} onError={fail}/>} 
       {view === "resume" && <ResumeView
         filter={resumeFilter} onFilter={setResumeFilter}
         items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
@@ -4778,7 +4781,7 @@ export function App() {
       {view === "downloads" && <Downloads jobs={downloads} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail} restricted={restricted}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <FollowingPage canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={(item) => void openFromCatalog(item)} onNotify={notify}/>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup) => {
         const restored = await api.importSettings(backup);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);

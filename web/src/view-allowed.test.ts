@@ -11,7 +11,7 @@ const context = {
 
 describe("viewAllowed", () => {
   it("allows ordinary views", () => {
-    for (const view of ["catalog", "library", "search", "resume", "favorites", "following", "downloads", "addons", "settings"] as View[]) {
+    for (const view of ["catalog", "library", "search", "resume", "favorites", "following", "downloads", "settings"] as View[]) {
       expect(viewAllowed(view, context)).toBe(true);
     }
   });

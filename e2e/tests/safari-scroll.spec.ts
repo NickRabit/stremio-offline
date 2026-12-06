@@ -32,10 +32,10 @@ test("Safari landscape sidebar accepts touch navigation from every page", async 
   await page.goto("/");
   // isVisible below does not wait, so the shell has to be drawn before the first look at More.
   await expect(page.locator("aside.sidebar nav")).toBeVisible();
-  for (const name of ["Nastavení", "Knihovna", "Stahování", "Doplňky", "Statistiky", "Katalog"]) {
+  for (const name of ["Nastavení", "Knihovna", "Stahování", "Statistiky", "Katalog"]) {
     const more = page.locator(".sidebar nav .nav-more");
     const behindMore = (await more.isVisible()) && !["Knihovna", "Stahování", "Katalog"].includes(name);
-    // Following, Add-ons, Settings and Statistics sit behind More in this orientation; the
+    // Following, Settings and Statistics sit behind More in this orientation; the
     // trigger carries the active state while one of them is open.
     const button = behindMore ? more : page.locator(".sidebar").getByRole("button", { name, exact: true });
     await expect(button).toBeInViewport();

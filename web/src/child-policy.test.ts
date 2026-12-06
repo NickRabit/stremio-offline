@@ -93,7 +93,7 @@ describe("childRefuses", () => {
 describe("childViewAllowed", () => {
   const allowedViews: View[] = ["home", "library", "search"];
   const catalogueView: View[] = ["catalog"];
-  const refusedViews: View[] = ["resume", "favorites", "following", "lists", "downloads", "stats", "addons", "settings"];
+  const refusedViews: View[] = ["resume", "favorites", "following", "lists", "downloads", "stats", "settings"];
 
   it("allows the three always-available views in both catalogue states", () => {
     for (const view of allowedViews) {

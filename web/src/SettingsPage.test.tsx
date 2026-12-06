@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { SettingsPage } from "./SettingsPage";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
-import type { Session, Settings as AppSettings, SourceProfile } from "./types";
+import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./types";
 import { DEFAULT_SUBTITLE_STYLE } from "./subtitle-style";
 import { SETTINGS_SECTION_EVENT, openSettingsSection } from "./settings-sections";
 
@@ -35,6 +35,19 @@ const sourceProfiles: SourceProfile[] = [
   { id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 1, operations: ["downloadToLibrary", "play"], policy: {} as SourceProfile["policy"] },
   { id: "best", nameKey: "rules.preset.best", template: "rules", revision: 1, operations: ["downloadToLibrary", "play"], policy: {} as SourceProfile["policy"] },
   { id: "my-language", nameKey: "rules.preset.myLanguage", template: "rules", revision: 1, operations: ["downloadToLibrary", "play"], policy: {} as SourceProfile["policy"] },
+];
+
+const addonFixtures: Addon[] = [
+  {
+    key: "both", role: "both", enabled: true, globalSearch: true,
+    displayUrl: "https://both.test/manifest.json",
+    manifest: { id: "org.both", name: "Both addon", version: "1.0.0", resources: ["catalog", "stream"], catalogs: [{ id: "top", type: "movie" }] },
+  },
+  {
+    key: "catalog", role: "catalog", enabled: true, globalSearch: true,
+    displayUrl: "https://catalog.test/manifest.json",
+    manifest: { id: "org.catalog", name: "Catalogue addon", version: "1.0.0", resources: ["catalog"], catalogs: [{ id: "new", type: "series" }] },
+  },
 ];
 
 let root: Root;
@@ -69,13 +82,15 @@ afterEach(() => {
 
 const render = async (over: Partial<AppSettings> = {}, restricted = false, role: Session["role"] = "user", profiles: SourceProfile[] | null = sourceProfiles) => {
   const onSave = vi.fn(() => Promise.resolve());
+  const onAddonsChanged = vi.fn(() => Promise.resolve());
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
-      onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]}
+      onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
-      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onNotify={vi.fn()} onError={vi.fn()}/>);
+      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
+      onNotify={vi.fn()} onError={vi.fn()}/>);
   });
-  return { onSave };
+  return { onSave, onAddonsChanged };
 };
 
 const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
@@ -122,6 +137,7 @@ const adminSections = [
   "Notifications",
   "Account",
   "Libraries",
+  "Addons",
   "Source selection rules",
   "Downloads",
   "Users",
@@ -133,11 +149,15 @@ const adminSections = [
 const userSections = adminSections.slice(0, 8);
 
 describe("SettingsPage tabs", () => {
-  it("shows an administrator all sixteen grouped sections", async () => {
+  it("shows an administrator all seventeen grouped sections with Addons after Libraries", async () => {
     await render({}, false, "admin");
     expect([...settingsTabs()].map((candidate) =>
       document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim()))
       .toEqual(adminSections);
+    const names = [...settingsTabs()].map((candidate) =>
+      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim());
+    expect(names.indexOf("Addons")).toBe(names.indexOf("Libraries") + 1);
+    expect(names.indexOf("Addons")).toBe(names.indexOf("Source selection rules") - 1);
     expect([...host.querySelectorAll(".settings-group-label")].map((label) => label.textContent))
       .toEqual(["My preferences", "Server administration"]);
     expect(selectedTab()?.id).toBe("settings-tab-general");
@@ -151,11 +171,38 @@ describe("SettingsPage tabs", () => {
     expect(host.querySelector(".settings-group-server")).toBeNull();
   });
 
+  it("shows the administrator addons list, refresh interval and add toggle", async () => {
+    await render({}, false, "admin");
+    await selectTab("Addons");
+    const section = host.querySelector<HTMLElement>(".addons-section")!;
+    expect(section.textContent).toContain("Both addon");
+    expect(section.textContent).toContain("Catalogue addon");
+    expect(section.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).not.toBeNull();
+    expect(section.querySelector("form.addon-form")).toBeNull();
+    const add = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["addons.addAddon"])!;
+    expect(add.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { add.click(); });
+    expect(add.getAttribute("aria-expanded")).toBe("true");
+    expect(section.querySelector("form.addon-form input")).not.toBeNull();
+  });
+
+  it("keeps Addons visible but read-only for a restricted administrator", async () => {
+    await render({}, true, "admin");
+    await selectTab("Addons");
+    const section = host.querySelector<HTMLElement>(".addons-section")!;
+    expect(section.textContent).toContain("Both addon");
+    expect([...section.querySelectorAll("button")].some((button) => button.textContent?.trim() === en["addons.addAddon"])).toBe(false);
+    expect(section.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).toBeNull();
+    expect(section.querySelector("form.addon-form")).toBeNull();
+  });
+
   it("keeps restricted sections entirely out of the index", async () => {
     await render({}, true, "admin");
     const names = [...settingsTabs()].map((candidate) =>
       document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim());
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(13);
+    expect(names).toContain("Addons");
     for (const hidden of ["Notifications", "Source selection rules", "Backup", "Diagnostics"]) {
       expect(names).not.toContain(hidden);
     }
@@ -309,6 +356,12 @@ describe("SettingsPage tabs", () => {
     expect(selectedTab()?.id).toBe("settings-tab-general");
   });
 
+  it("no longer puts the manifest refresh interval in Services", async () => {
+    await render({}, false, "admin");
+    await selectTab("Services and notification channels");
+    expect(host.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).toBeNull();
+  });
+
   it("reopens a remembered Sources tab", async () => {
     sessionStorage.setItem("stremio-offline-settings-tab", "sources");
     await render();
@@ -415,6 +468,14 @@ describe("SettingsPage search and external opens", () => {
     await act(async () => { hit!.click(); await Promise.resolve(); });
     expect(selectedTab()?.id).toBe("settings-tab-rules");
     expect(host.querySelector(".credentials-section")?.classList.contains("settings-reveal")).toBe(true);
+  });
+
+  it("finds Addons by the manifest URL setting", async () => {
+    await render({}, false, "admin");
+    await search("manifest");
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.section.addons"]));
+    expect(hit).toBeTruthy();
   });
 
   it("reports no matching setting and hides administrator terms from an ordinary account", async () => {
@@ -596,6 +657,31 @@ describe("SettingsPage sources section", () => {
     const sections = [...host.querySelectorAll<HTMLElement>(".settings-grid > section")];
     expect(sections.indexOf(defaults)).toBeLessThan(sections.indexOf(sourceOrder));
     expect(sections.indexOf(sourceOrder)).toBeLessThan(sections.indexOf(downloadTitle));
+  });
+
+  it("shows an ordinary account the addons available to it in Sources and downloads", async () => {
+    stubSourceProfiles();
+    await render();
+    await selectTab("Sources and downloads");
+    const section = host.querySelector<HTMLElement>(".my-addons-section")!;
+    expect(section.textContent).toContain(en["settings.myAddonsTitle"]);
+    expect(section.textContent).toContain("Both addon");
+    expect(section.textContent).toContain("Catalogue addon");
+    expect([...settingsTabs()].some((candidate) =>
+      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() === "Addons")).toBe(false);
+  });
+
+  it("lets an administrator open Addons from Sources and downloads", async () => {
+    stubSourceProfiles();
+    await render({}, false, "admin");
+    await selectTab("Sources and downloads");
+    const section = host.querySelector<HTMLElement>(".admin-addon-order-section")!;
+    expect(section.textContent).toContain(en["settings.adminAddonOrder"]);
+    const open = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["settings.openAddons"])!;
+    await act(async () => { open.click(); });
+    expect(selectedTab()?.id).toBe("settings-tab-addons");
+    expect(host.querySelector(".addons-section")).not.toBeNull();
   });
 
   it("saves the rule download and follow defaults and the source order", async () => {

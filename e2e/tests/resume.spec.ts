@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView, openSettingsSection } from "./nav";
+import { goToView, openSettings, openSettingsSection } from "./nav";
 
 test("resume collection includes every existing local file and supports paging and filters", async ({ request }) => {
   const directory = path.resolve("e2e/.tmp/downloads/resume-test");
@@ -102,7 +102,7 @@ test("an addon kept out of Continue watching hides its titles and keeps their po
     .find((entry: { key: string }) => entry.key === addon.key).showInContinueWatching as boolean;
   // The switch is staged in the addon dialog, so flipping it is two steps: set and save.
   const setContinueWatching = async (on: boolean) => {
-    await page.getByRole("button", { name: "Doplňky", exact: true }).click();
+    await openSettings(page, "Doplňky");
     await card().getByRole("button", { name: "Upravit doplněk" }).click();
     await expect(toggle()).toBeVisible();
     await expect(toggle()).toBeChecked({ checked: !on });

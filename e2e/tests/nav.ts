@@ -27,3 +27,9 @@ export async function openSettingsSection(page: Page, name: string): Promise<voi
   // On a phone the index hides once the section opens, so the tab is checked by its id.
   await expect(page.locator(`[id="${id}"]`)).toHaveAttribute("aria-selected", "true");
 }
+
+/** Settings, then a section by its exact name (see openSettingsSection). */
+export async function openSettings(page: Page, section: string, settings = "Nastavení"): Promise<void> {
+  await goToView(page, settings);
+  await openSettingsSection(page, section);
+}

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { catalogTrigger, chooseCatalog } from "./catalog-picker";
-import { openSettingsSection } from "./nav";
+import { openSettings, openSettingsSection } from "./nav";
 
 const signIn = async (page: import("@playwright/test").Page) => {
   await page.goto("/");
@@ -89,11 +89,11 @@ test.describe("restricted mode", () => {
     await expect(page.locator(".player-overlay")).toBeVisible();
     await page.locator(".player-overlay").getByRole("button", { name: "Close player" }).click();
 
-    await page.getByRole("button", { name: "Addons", exact: true }).click();
+    await openSettings(page, "Addons", "Settings");
     await expect(page.getByText("This instance is in restricted mode.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "E2E doplněk" })).toBeVisible();
     await expect(page.locator(".addon-form")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add addon", exact: true })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openSettingsSection(page, "Libraries");

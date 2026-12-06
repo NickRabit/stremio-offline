@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSettingsSection } from "./nav";
+import { openSettings } from "./nav";
 
 // The stored manifest is what decides which catalogues are offered and which addons
 // are asked for streams, so both the per-addon button and the one for the whole list
@@ -8,7 +8,7 @@ import { openSettingsSection } from "./nav";
 test.describe("addons", () => {
   const openAddons = async (page: import("@playwright/test").Page) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Doplňky", exact: true }).click();
+    await openSettings(page, "Doplňky");
     await expect(page.getByRole("heading", { name: "E2E doplněk" })).toBeVisible();
   };
   const openEditor = async (page: import("@playwright/test").Page) => {
@@ -37,16 +37,14 @@ test.describe("addons", () => {
 
   test("the refresh interval is a setting and survives a reload", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-    await openSettingsSection(page, "Služby a kanály oznámení");
+    await openSettings(page, "Doplňky");
 
     const interval = page.getByRole("combobox", { name: "Jak často se obnovují manifesty" });
     await interval.selectOption("0");
     await expect(page.getByText("Nastavení uloženo.")).toBeVisible();
 
     await page.reload();
-    await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-    await openSettingsSection(page, "Služby a kanály oznámení");
+    await openSettings(page, "Doplňky");
     await expect(page.getByRole("combobox", { name: "Jak často se obnovují manifesty" })).toHaveValue("0");
 
     await page.getByRole("combobox", { name: "Jak často se obnovují manifesty" }).selectOption("24");

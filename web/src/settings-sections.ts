@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Library,
   ListFilter,
+  PackagePlus,
   Plug,
   Search,
   ShieldCheck,
@@ -21,7 +22,7 @@ import type { Key } from "./i18n";
 
 export type SettingsSectionId =
   | "general" | "appearance" | "home" | "playback" | "sources" | "privacy" | "notify" | "account"
-  | "libraries" | "rules" | "downloads" | "users" | "security" | "services" | "backup" | "diagnostics";
+  | "libraries" | "addons" | "rules" | "downloads" | "users" | "security" | "services" | "backup" | "diagnostics";
 
 export type SettingsSection = {
   id: SettingsSectionId;
@@ -82,7 +83,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: ListFilter,
     title: "settings.section.sources",
     text: "settings.section.sourcesText",
-    terms: ["settings.streamSort", "settings.defaultRulesDownloads", "settings.defaultRulesFollows", "settings.downloadTitleLanguage"],
+    terms: ["settings.streamSort", "settings.defaultRulesDownloads", "settings.defaultRulesFollows", "settings.downloadTitleLanguage", "settings.myAddonsTitle"],
   },
   {
     id: "privacy",
@@ -116,6 +117,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     title: "settings.section.libraries",
     text: "settings.section.librariesText",
     terms: ["settings.localLibrariesTitle", "mediaServer.title", "settings.autoScan", "settings.scanDuringDownload"],
+  },
+  {
+    id: "addons",
+    group: "server",
+    icon: PackagePlus,
+    title: "settings.section.addons",
+    text: "settings.section.addonsText",
+    terms: ["addons.refreshAll", "addons.manifestUrl", "addons.streamSources", "settings.addonRefresh"],
   },
   {
     id: "rules",
@@ -156,7 +165,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: Plug,
     title: "settings.section.services",
     text: "settings.section.servicesText",
-    terms: ["tmdb.title", "notifyAdmin.title", "settings.addonRefresh"],
+    terms: ["tmdb.title", "notifyAdmin.title"],
   },
   {
     id: "backup",
@@ -203,6 +212,10 @@ export function storedSettingsSection(opts: { admin: boolean; restricted: boolea
   else mapped = SETTINGS_SECTIONS.some((section) => section.id === stored) ? stored as SettingsSectionId : null;
 
   return mapped && visibleSettingsSections(opts).some((section) => section.id === mapped) ? mapped : null;
+}
+
+export function addonsSectionFor(admin: boolean): SettingsSectionId {
+  return admin ? "addons" : "sources";
 }
 
 export function consumePendingSettingsSection(): SettingsSectionId | null {

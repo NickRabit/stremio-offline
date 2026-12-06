@@ -83,6 +83,34 @@ it("restricted mode renders the summary without the switch or the editor", async
   expect(button("Edit addon")).toBeUndefined();
 });
 
+it("embedded mode has no page heading and reveals the add form from its button", async () => {
+  await render([], { embedded: true });
+  expect(host.querySelector(".addon-manager.embedded")).not.toBeNull();
+  expect(host.querySelector(".heading")).toBeNull();
+  const add = button("Add addon") as HTMLButtonElement;
+  expect(add.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector("form.addon-form")).toBeNull();
+  await act(async () => { add.click(); });
+  expect(add.getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector<HTMLInputElement>("form.addon-form input")).not.toBeNull();
+});
+
+it("embedded mode closes the add form after a successful add", async () => {
+  await render([], { embedded: true });
+  await act(async () => { button("Add addon")!.click(); });
+  const form = host.querySelector<HTMLFormElement>("form.addon-form")!;
+  const url = form.querySelector<HTMLInputElement>("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(url, "https://addon.test/manifest.json");
+    url.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  fetchMock.mockResolvedValue(json(addon()));
+  await act(async () => { form.querySelector<HTMLButtonElement>("button.primary")!.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(host.querySelector("form.addon-form")).toBeNull();
+  expect(button("Add addon")?.getAttribute("aria-expanded")).toBe("false");
+});
+
 it("an ordinary user reorders their own list and is told the order is theirs alone", async () => {
   const second = addon({ key: "a2", manifest: { ...addon().manifest, id: "org.test2", name: "Second source" } });
   await render([addon(), second], { admin: false });

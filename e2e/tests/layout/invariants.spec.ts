@@ -7,7 +7,7 @@ import { goToView, menuItem, openSettingsSection } from "../nav";
 // screen sideways, controls too small to hit, the wrong navigation for the size --
 // and unlike screenshots they never need refreshing.
 
-const VIEWS = ["Domů", "Katalog", "Knihovna", "Oblíbené", "Pokračovat ve sledování", "Stahování", "Doplňky", "Nastavení", "Statistiky"] as const;
+const VIEWS = ["Domů", "Katalog", "Knihovna", "Oblíbené", "Pokračovat ve sledování", "Stahování", "Nastavení", "Statistiky"] as const;
 // What the compact navigation keeps on screen; the rest sits behind More.
 const COMPACT = ["Domů", "Katalog", "Knihovna", "Stahování", "Více"] as const;
 
@@ -235,12 +235,11 @@ test.describe("layout invariants", () => {
     await expect(page.locator("aside.sidebar nav button:visible")).toHaveCount(COMPACT.length);
     await more.click();
     await expect(more).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Oblíbené", "Seznamy", "Pokračovat ve sledování", "Sledované", "Doplňky", "Nastavení", "Statistiky"]) {
+    for (const name of ["Oblíbené", "Seznamy", "Pokračovat ve sledování", "Sledované", "Nastavení", "Statistiky"]) {
       await expect(menuItem(page, name), `${name} is in More`).toBeVisible();
     }
     await expect(menuItem(page, "Odhlásit")).toHaveCount(0);
-    // A badge in More asks for attention; the number of installed add-ons never does.
-    await expect(page.getByRole("menuitem", { name: "Doplňky", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Doplňky", exact: true })).toHaveCount(0);
     const menu = (await page.getByRole("menu").boundingBox())!;
     const viewport = page.viewportSize()!;
     expect(menu.x).toBeGreaterThanOrEqual(-1);
@@ -299,7 +298,8 @@ test.describe("layout invariants", () => {
         .map(({ element, box }) => ({ label: element.getAttribute("aria-label") || element.textContent?.trim().slice(0, 20) || element.tagName, box: { x: box.x, y: box.y, width: box.width, height: box.height }, small: box.width < size || box.height < size })),
     [selector, minimum] as const);
 
-    await goToView(page, "Doplňky");
+    await openView(page, "Nastavení");
+    await openSettingsSection(page, "Doplňky");
     await expect(page.locator(".addon-order button").first()).toBeVisible();
     const arrows = await measure(".addon-card .addon-order button");
     expect(arrows.length, "two addons show their priority arrows").toBeGreaterThanOrEqual(2);
@@ -326,8 +326,8 @@ test.describe("layout invariants", () => {
   // It guards the width, not the clipping that a scrolling dialog body can also cause:
   // that one depends on how tall the dialog's content happens to be.
   for (const dialog of [
-    { view: "Nastavení", open: "Upravit knihovnu", card: ".library-edit-card" },
-    { view: "Doplňky", open: "Upravit doplněk", card: ".addon-edit-card" },
+    { section: "Knihovny", open: "Upravit knihovnu", card: ".library-edit-card" },
+    { section: "Doplňky", open: "Upravit doplněk", card: ".addon-edit-card" },
   ] as const) {
     test(`removal options stay inside the ${dialog.open} dialog`, async ({ page }) => {
       if (dialog.open === "Upravit doplněk") {
@@ -341,8 +341,8 @@ test.describe("layout invariants", () => {
           ] });
         });
       }
-      await openView(page, dialog.view);
-      if (dialog.view === "Nastavení") await openSettingsSection(page, "Knihovny");
+      await openView(page, "Nastavení");
+      await openSettingsSection(page, dialog.section);
       await page.getByRole("button", { name: dialog.open }).first().click();
       const card = page.locator(dialog.card);
       await expect(card).toBeVisible();

@@ -2,6 +2,7 @@ import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { api } from "./api";
+import { AddonManager } from "./AddonManager";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
 import { AccountSettings } from "./Login";
 import { LibraryManager } from "./LibraryManager";
@@ -12,7 +13,7 @@ import { NotificationChannelSettings, NotificationSettings } from "./Notificatio
 import { Heading, SettingControl, SettingsSectionHead } from "./settings-ui";
 import { LOCALES, LOCALE_NAMES, languageName, localeTag, t, useI18n, type Key, type Locale } from "./i18n";
 import { sourceProfileName } from "./source-profile-copy";
-import type { BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, UpNextAt } from "./types";
+import type { Addon, BuildInfo, LibraryView, SearchState, Session, Settings as AppSettings, SettingsPatch, SourceProfile, UpNextAt } from "./types";
 import { resolveSourceProfile } from "./SeriesDownloadDialog";
 import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
@@ -288,7 +289,7 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
 const normalizeSearchText = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
 
-export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], session, onSession, onSave, onImported, onLibrariesChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
@@ -602,6 +603,15 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           </select>
         </SettingControl>
       </section>
+      {!admin && <section className="panel settings-section my-addons-section">
+        <SettingsSectionHead icon={<PackagePlus/>} title={t("settings.myAddonsTitle")} text={t("settings.myAddonsText")}/>
+        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={false}
+          onChanged={onAddonsChanged} onNotify={onNotify} onError={onError}/>
+      </section>}
+      {admin && <section className="panel settings-section admin-addon-order-section">
+        <SettingsSectionHead icon={<PackagePlus/>} title={t("settings.section.addons")} text={t("settings.adminAddonOrder")}/>
+        <button type="button" onClick={() => selectSection("addons")}>{t("settings.openAddons")}</button>
+      </section>}
       </>}
       {section === "rules" && <>
         {!restricted && <SourceProfilesSettings languages={languages} titleKey="settings.sourceRulesTitle" hintKey="settings.sourceRulesHint" {...(onSourceProfilesChanged ? { onChanged: onSourceProfilesChanged } : {})}/>}
@@ -610,12 +620,6 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       {section === "services" && <>
       <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
-      <section className="panel settings-section"><SettingsSectionHead icon={<PackagePlus/>} title={t("settings.addonsTitle")} text={t("settings.addonsText")}/>
-        <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
-          <select aria-label={t("settings.addonRefreshLabel")} disabled={restricted} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>
-            {REFRESH_HOURS.map((hours) => <option key={hours} value={hours}>{refreshIntervalLabel(hours)}</option>)}
-          </select></SettingControl>
-      </section>
       </>}
       {section === "account" && <>
         <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
@@ -637,6 +641,15 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           </SettingControl>
         </section>
       </>}
+      {section === "addons" && <section className="panel settings-section addons-section">
+        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={admin}
+          onChanged={onAddonsChanged} onNotify={onNotify} onError={onError}
+          {...(!restricted ? { refreshSetting: <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
+            <select aria-label={t("settings.addonRefreshLabel")} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>
+              {REFRESH_HOURS.map((hours) => <option key={hours} value={hours}>{refreshIntervalLabel(hours)}</option>)}
+            </select>
+          </SettingControl> } : {})}/>
+      </section>}
       {section === "downloads" && <section className="panel settings-section download-settings-section">
         <SettingControl title={t("settings.concurrent")} text={t("settings.concurrentHint")}>
           <select aria-label={t("settings.concurrent")} disabled={restricted || !admin} value={settings.concurrentDownloads} onChange={(event) => void onSave({ concurrentDownloads: Number(event.target.value) })}>

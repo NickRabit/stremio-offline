@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState, useRef } from "react";
+import { FormEvent, useEffect, useState, useRef, type ReactNode } from "react";
 import { useDialogFocus } from "./dialog-focus";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, FileJson, PackagePlus, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "./api";
@@ -39,10 +39,11 @@ const cloneDownloadSettings = (value: AddonDownloadSettings): AddonDownloadSetti
 /** The addon page: a summary card per addon and one dialog that owns its settings.
  *  Only the two list actions -- the on/off switch and the priority arrows -- write
  *  straight away; everything else is staged in the dialog and saved in one PATCH. */
-export function AddonManager({ addons, libraries = [], restricted = false, admin = true, onChanged, onNotify, onError }:
-  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; onChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
+export function AddonManager({ addons, libraries = [], restricted = false, admin = true, embedded = false, refreshSetting, onChanged, onNotify, onError }:
+  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; embedded?: boolean; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
   useI18n();
   const [url, setUrl] = useState(""); const [role, setRole] = useState<Addon["role"]>("both");
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
@@ -69,7 +70,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
-    try { await api.addAddon(url, role); setUrl(""); await onChanged(); onNotify(t("addons.added")); }
+    try { await api.addAddon(url, role); setUrl(""); setAdding(false); await onChanged(); onNotify(t("addons.added")); }
     catch (error) { onError(error); }
     finally { setBusy(false); }
   };
@@ -98,37 +99,59 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   ].filter((group) => group.list.length > 0);
   const anyMatch = groups.some((group) => group.list.some(matches));
 
+  const form = manages && <form className="panel addon-form" onSubmit={submit}>
+    <label><span>{t("addons.manifestUrl")}</span>
+      <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…/manifest.json" required/></label>
+    <label><span>{t("addons.role")}</span>
+      <RoleSwitch roles={ROLES} current={role} busy={busy} set={setRole}/></label>
+    <button className="primary" disabled={busy}><Plus/> {t("common.add")}</button>
+  </form>;
+  const toolContent = <>
+    {addons.length > 8 && <input className="addon-filter" value={filter} aria-label={t("addons.filter")}
+      placeholder={t("addons.filterPlaceholder")} onChange={(event) => setFilter(event.target.value)}/>}
+    {manages && <button disabled={refreshing} onClick={() => void refreshAll()}><RefreshCw/> {t(refreshing ? "common.loading" : "addons.refreshAll")}</button>}
+  </>;
+  const groupsView = groups.map((group) => {
+    const visible = group.list.filter(matches);
+    if (!visible.length) return null;
+    return <div className="addon-group" key={group.key}>
+      <div className="subhead"><h3>{group.title}</h3><span>{group.text}</span></div>
+      <div className="addon-grid">{visible.map((addon) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
+        index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle}
+        onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void move(addon, direction)}
+        onEdit={() => setEditingKey(addon.key)}/>)}</div>
+    </div>;
+  });
+  const editDialog = editing && <AddonEditDialog key={editing.key} addon={editing} libraries={libraries}
+    onClose={() => setEditingKey(null)} onChanged={onChanged} onNotify={onNotify} onError={onError}
+    onRemoved={() => setEditingKey(null)}/>;
+
+  if (embedded) return <div className="addon-manager embedded">
+    {manages && <p className="setting-note">{t("addons.leadBefore")} <code>manifest.json</code>. {t("addons.leadAfter")}</p>}
+    {(addons.length > 0 || manages) && <div className="addon-tools">
+      {manages && <button type="button" className="primary" aria-expanded={adding} onClick={() => setAdding((current) => !current)}>
+        <Plus/> {t("addons.addAddon")}
+      </button>}
+      {toolContent}
+    </div>}
+    {refreshSetting}
+    {manages && adding && form}
+    {groupsView}
+    {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
+    {editDialog}
+  </div>;
+
   return <section><Heading eyebrow={t("addons.eyebrow")} title={t("addons.title")}/>
     <p className="lead">{t("addons.leadBefore")} <code>manifest.json</code>. {t("addons.leadAfter")}</p>
     {restricted && <p className="notice">{t("restricted.notice")}</p>}
     {!restricted && <p className="addon-order-note">{t(admin ? "addons.orderGlobal" : "addons.orderPersonal")}</p>}
-    {manages && <form className="panel addon-form" onSubmit={submit}>
-      <label><span>{t("addons.manifestUrl")}</span>
-        <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…/manifest.json" required/></label>
-      <label><span>{t("addons.role")}</span>
-        <RoleSwitch roles={ROLES} current={role} busy={busy} set={setRole}/></label>
-      <button className="primary" disabled={busy}><Plus/> {t("common.add")}</button>
-    </form>}
+    {form}
     {addons.length > 0 && <div className="addon-tools">
-      {addons.length > 8 && <input className="addon-filter" value={filter} aria-label={t("addons.filter")}
-        placeholder={t("addons.filterPlaceholder")} onChange={(event) => setFilter(event.target.value)}/>}
-      {manages && <button disabled={refreshing} onClick={() => void refreshAll()}><RefreshCw/> {t(refreshing ? "common.loading" : "addons.refreshAll")}</button>}
+      {toolContent}
     </div>}
-    {groups.map((group) => {
-      const visible = group.list.filter(matches);
-      if (!visible.length) return null;
-      return <div className="addon-group" key={group.key}>
-        <div className="subhead"><h3>{group.title}</h3><span>{group.text}</span></div>
-        <div className="addon-grid">{visible.map((addon) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
-          index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle}
-          onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void move(addon, direction)}
-          onEdit={() => setEditingKey(addon.key)}/>)}</div>
-      </div>;
-    })}
+    {groupsView}
     {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
-    {editing && <AddonEditDialog key={editing.key} addon={editing} libraries={libraries}
-      onClose={() => setEditingKey(null)} onChanged={onChanged} onNotify={onNotify} onError={onError}
-      onRemoved={() => setEditingKey(null)}/>}
+    {editDialog}
   </section>;
 }
 
