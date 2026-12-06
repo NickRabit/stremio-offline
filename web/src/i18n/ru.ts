@@ -1627,7 +1627,7 @@ export const ru: Catalog = {
   "settings.resumeOpenHint": "Что делает карточка в «Продолжить просмотр» — на главной и в отдельном разделе.",
   "settings.resumeOpenDetail": "Открыть карточку тайтла",
   "settings.resumeOpenPlay": "Воспроизвести с места остановки",
-  "settings.shape.poster": "Вертикальный (по умолчанию)",
+  "settings.shape.poster": "Вертикальный",
   "settings.shape.wide": "Горизонтальный",
   "settings.tileSize": "Размер плиток",
   "settings.tileSizeHint": "Размер плиток на главной странице, в каталоге, библиотеке, избранном и разделе продолжения просмотра.",

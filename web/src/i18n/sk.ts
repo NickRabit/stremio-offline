@@ -1627,7 +1627,7 @@ export const sk: Catalog = {
   "settings.resumeOpenHint": "Čo urobí karta v Pokračujte v sledovaní, na Domov aj v samostatnej sekcii.",
   "settings.resumeOpenDetail": "Otvoriť detail titulu",
   "settings.resumeOpenPlay": "Prehrať od miesta, kde ste skončili",
-  "settings.shape.poster": "Na výšku (predvolené)",
+  "settings.shape.poster": "Na výšku",
   "settings.shape.wide": "Na šírku",
   "settings.tileSize": "Veľkosť dlaždíc",
   "settings.tileSizeHint": "Veľkosť dlaždíc na domovskej stránke, v katalógu, knižnici, obľúbených a pokračovaní v sledovaní.",

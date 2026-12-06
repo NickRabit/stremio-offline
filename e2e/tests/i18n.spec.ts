@@ -45,7 +45,7 @@ test.describe("language", () => {
     await openSettings(page, "Doplňky");
     await page.getByRole("button", { name: "Přidat doplněk", exact: true }).click();
     await page.getByLabel("URL manifestu").fill("not-a-url");
-    await page.getByRole("button", { name: "Přidat" }).click();
+    await page.getByRole("button", { name: "Přidat", exact: true }).click();
     await expect(page.locator(".toast.error")).toContainText("Neplatná URL.");
   });
 });

@@ -1625,7 +1625,7 @@ export const it: Catalog = {
   "settings.resumeOpenHint": "Cosa fa una scheda di Continua a guardare, nella Home e nella sua sezione.",
   "settings.resumeOpenDetail": "Apri la scheda del titolo",
   "settings.resumeOpenPlay": "Riproduci da dove avevi interrotto",
-  "settings.shape.poster": "Verticale (predefinito)",
+  "settings.shape.poster": "Verticale",
   "settings.shape.wide": "Orizzontale",
   "settings.tileSize": "Dimensione delle tessere",
   "settings.tileSizeHint": "Dimensione in home, catalogo, libreria, preferiti e continua a guardare.",

@@ -1625,7 +1625,7 @@ export const ptBR: Catalog = {
   "settings.resumeOpenHint": "O que um cartão de Continuar assistindo faz, no Início e na própria seção.",
   "settings.resumeOpenDetail": "Abrir a página do título",
   "settings.resumeOpenPlay": "Reproduzir de onde você parou",
-  "settings.shape.poster": "Vertical (padrão)",
+  "settings.shape.poster": "Vertical",
   "settings.shape.wide": "Horizontal",
   "settings.tileSize": "Tamanho dos cartões",
   "settings.tileSizeHint": "Tamanho na página inicial, catálogo, biblioteca, favoritos e continuar assistindo.",

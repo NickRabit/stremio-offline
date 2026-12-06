@@ -1625,7 +1625,7 @@ export const fr: Catalog = {
   "settings.resumeOpenHint": "Ce que fait une carte de Continuer à regarder, sur l'accueil et dans sa propre section.",
   "settings.resumeOpenDetail": "Ouvrir la fiche du titre",
   "settings.resumeOpenPlay": "Lire là où vous vous êtes arrêté",
-  "settings.shape.poster": "Portrait (par défaut)",
+  "settings.shape.poster": "Portrait",
   "settings.shape.wide": "Paysage",
   "settings.tileSize": "Taille des vignettes",
   "settings.tileSizeHint": "Taille sur l’accueil, le catalogue, la bibliothèque, les favoris et la reprise.",

@@ -1701,7 +1701,7 @@ export const cs: Catalog = {
   "settings.resumeOpenHint": "Co udělá karta v Pokračovat ve sledování, na Domů i v samostatné sekci.",
   "settings.resumeOpenDetail": "Otevřít detail titulu",
   "settings.resumeOpenPlay": "Přehrát od místa, kde jste skončili",
-  "settings.shape.poster": "Na výšku (výchozí)",
+  "settings.shape.poster": "Na výšku",
   "settings.shape.wide": "Na šířku",
   "settings.tileSize": "Velikost dlaždic",
   "settings.tileSizeHint": "Velikost dlaždic na domovské stránce, v katalogu, knihovně, oblíbených a pokračování ve sledování.",

@@ -1625,7 +1625,7 @@ export const de: Catalog = {
   "settings.resumeOpenHint": "Was eine Karte unter Weiterschauen tut, auf der Startseite und im eigenen Bereich.",
   "settings.resumeOpenDetail": "Titeldetails öffnen",
   "settings.resumeOpenPlay": "Dort weiterspielen, wo du aufgehört hast",
-  "settings.shape.poster": "Hochformat (Standard)",
+  "settings.shape.poster": "Hochformat",
   "settings.shape.wide": "Querformat",
   "settings.tileSize": "Kachelgröße",
   "settings.tileSizeHint": "Größe der Kacheln auf der Startseite, in Katalog, Bibliothek, Favoriten und Weiterschauen.",

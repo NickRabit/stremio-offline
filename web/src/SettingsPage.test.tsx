@@ -638,6 +638,16 @@ describe("SettingsPage search and external opens", () => {
   });
 
   it("finds blocked sign-in addresses in Security", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url === "/api/users/two-factor-requirement") return Promise.resolve(json({ required: false }));
+      if (url === "/api/security/rules") return Promise.resolve(json({
+        available: true, bans: [], exceptions: [], currentAddress: "192.0.2.1", canCreateBan: true,
+      }));
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
     await render({}, false, "admin");
     const search = host.querySelector<HTMLInputElement>(".settings-search")!;
     await act(async () => {
@@ -645,7 +655,25 @@ describe("SettingsPage search and external opens", () => {
       search.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const hits = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")];
-    expect(hits.some((hit) => hit.textContent?.includes(en["settings.section.security"]))).toBe(true);
+    const hit = hits.find((candidate) => candidate.textContent?.includes(en["settings.section.security"]));
+    expect(hit).toBeTruthy();
+    await act(async () => { hit!.click(); await Promise.resolve(); });
+    // The term is a heading inside the blocking card, not a control label, and still gets revealed.
+    await vi.waitFor(() => expect(host.querySelector(".sign-in-rules-settings")?.classList.contains("settings-reveal")).toBe(true));
+  });
+
+  it("reveals the tile shape block searched in Appearance", async () => {
+    await render();
+    const input = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "tile shape");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.tileShapes"]));
+    expect(hit).toBeTruthy();
+    await act(async () => { hit!.click(); await Promise.resolve(); });
+    expect(host.querySelector(".tile-shapes-heading")?.classList.contains("settings-reveal")).toBe(true);
   });
 
   it("shows the poster and media-server counters in Diagnostics for an administrator", async () => {
@@ -775,10 +803,8 @@ describe("SettingsPage appearance section", () => {
       .filter((select) => select.getAttribute("aria-label")?.startsWith(`${en["settings.tileShapes"]}: `));
 
     expect(controls.map((select) => select.getAttribute("aria-label"))).toEqual(shapeLabels);
-    expect([...controls[0]!.options].map((option) => option.textContent)).toEqual([
-      en["settings.shape.poster"],
-      en["settings.shape.wide"],
-    ]);
+    // Home starts in landscape and the other pages in portrait, so no option claims to be the default.
+    expect([...controls[0]!.options].map((option) => option.textContent)).toEqual(["Portrait", "Landscape"]);
     expect(section.textContent).toContain(en["settings.tileShapesHint"]);
 
     const favorites = controls.find((select) => select.getAttribute("aria-label") === shapeLabels[3])!;

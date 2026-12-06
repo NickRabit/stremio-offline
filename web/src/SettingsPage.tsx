@@ -393,9 +393,13 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
   useEffect(() => {
     if (!reveal || reveal.section !== section) return;
     const term = t(reveal.term).trim();
-    const find = () => [...document.querySelectorAll<HTMLElement>("#settings-panel .setting-control strong, #settings-panel .settings-section-head strong")]
-      .find((candidate) => candidate.textContent?.trim() === term)
-      ?.closest<HTMLElement>(".setting-control, .settings-section") ?? null;
+    // A term names a control's label, a card's head, or a heading inside a card (blocked
+    // addresses, poster counters, tile shapes), so every one of those is a target.
+    const find = () => {
+      const match = [...document.querySelectorAll<HTMLElement>("#settings-panel strong, #settings-panel h3, #settings-panel h4")]
+        .find((candidate) => candidate.textContent?.trim() === term);
+      return match?.closest<HTMLElement>(".setting-control, .tile-shapes-heading, .settings-section, section, details") ?? null;
+    };
     const show = (container: HTMLElement) => {
       revealElement.current?.classList.remove("settings-reveal");
       revealElement.current = container;

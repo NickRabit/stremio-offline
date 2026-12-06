@@ -1704,7 +1704,7 @@ export const en = {
   "settings.resumeOpenHint": "What a card in Continue watching does, on Home and in its own section.",
   "settings.resumeOpenDetail": "Open the title detail",
   "settings.resumeOpenPlay": "Play from where you stopped",
-  "settings.shape.poster": "Portrait (default)",
+  "settings.shape.poster": "Portrait",
   "settings.shape.wide": "Landscape",
   "settings.tileSize": "Tile size",
   "settings.tileSizeHint": "Size of tiles across the home page, catalog, library, favorites and continue watching.",

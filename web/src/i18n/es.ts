@@ -1625,7 +1625,7 @@ export const es: Catalog = {
   "settings.resumeOpenHint": "Qué hace una tarjeta de Seguir viendo, en Inicio y en su propia sección.",
   "settings.resumeOpenDetail": "Abrir la ficha del título",
   "settings.resumeOpenPlay": "Reproducir desde donde lo dejaste",
-  "settings.shape.poster": "Vertical (predeterminado)",
+  "settings.shape.poster": "Vertical",
   "settings.shape.wide": "Apaisado",
   "settings.tileSize": "Tamaño de las tarjetas",
   "settings.tileSizeHint": "Tamaño de las tarjetas en inicio, catálogo, biblioteca, favoritos y continuar viendo.",

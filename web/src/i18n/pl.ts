@@ -1627,7 +1627,7 @@ export const pl: Catalog = {
   "settings.resumeOpenHint": "Co robi karta w Kontynuuj oglądanie, na stronie głównej i we własnej sekcji.",
   "settings.resumeOpenDetail": "Otwórz szczegóły tytułu",
   "settings.resumeOpenPlay": "Odtwórz od miejsca, w którym skończono",
-  "settings.shape.poster": "Pionowy (domyślnie)",
+  "settings.shape.poster": "Pionowy",
   "settings.shape.wide": "Poziomy",
   "settings.tileSize": "Rozmiar kafelków",
   "settings.tileSizeHint": "Rozmiar na stronie głównej, w katalogu, bibliotece, ulubionych i kontynuuj oglądanie.",
