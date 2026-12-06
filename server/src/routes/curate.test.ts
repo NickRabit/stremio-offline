@@ -508,6 +508,32 @@ test("GET next and previous step through one folder from the one registration", 
   assert.deepEqual(await (await api(harness.base, `/api/library/next/${remote}`)).json(), null, "a stream that is not a library file has no neighbour");
 });
 
+test("GET next and previous cross into the neighbouring season folder", async (t) => {
+  const root = await makeRoot("stremio-curate-seasons-");
+  await put(root, "Show/Season 1/E01.mkv");
+  await put(root, "Show/Season 1/E02.mkv");
+  await put(root, "Show/Season 2/E01.mkv");
+  await put(root, "Show/Season 2/E02.mkv");
+  // A library rooted at a season folder: its siblings lie outside it.
+  await put(root, "Outside/Season 1/Only.mkv");
+  await put(root, "Outside/Season 2/Hidden.mkv");
+  const harness = await mount({ libraries: [library("lib_00000001", path.join(root, "Show")), library("lib_00000002", path.join(root, "Outside", "Season 1"))] });
+  t.after(async () => { await harness.close(); await rm(root, { recursive: true, force: true }); });
+
+  const owner: ResourceOwner = { userId: "usr_00000001", sid: "sid-1", expiresAt: Date.now() + 60_000 };
+  const lastOfFirst = mediaResources.add({ url: "file://lib_00000001/Season 1/E02.mkv" }, owner, "source");
+  assert.deepEqual(await (await api(harness.base, `/api/library/next/${lastOfFirst}`)).json(), { path: "lib_00000001/Season 2/E01.mkv", title: "E01.mkv" });
+
+  const firstOfSecond = mediaResources.add({ url: "file://lib_00000001/Season 2/E01.mkv" }, owner, "source");
+  assert.deepEqual(await (await api(harness.base, `/api/library/previous/${firstOfSecond}`)).json(), { path: "lib_00000001/Season 1/E02.mkv", title: "E02.mkv" });
+
+  const lastOfShow = mediaResources.add({ url: "file://lib_00000001/Season 2/E02.mkv" }, owner, "source");
+  assert.deepEqual(await (await api(harness.base, `/api/library/next/${lastOfShow}`)).json(), null);
+
+  const atRoot = mediaResources.add({ url: "file://lib_00000002/Only.mkv" }, owner, "source");
+  assert.deepEqual(await (await api(harness.base, `/api/library/next/${atRoot}`)).json(), null, "the library's own root never reaches past itself");
+});
+
 test("POST /api/library/match binds the metadata in the caller's own language", async (t) => {
   const harness = await mount({
     units: [{ key: "lib_00000001/Films/Heat.mkv", kind: "movie", relative: "Films/Heat.mkv", sampleFiles: ["Films/Heat.mkv"] }],
