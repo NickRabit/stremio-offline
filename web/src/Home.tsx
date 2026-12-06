@@ -149,7 +149,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   return <>
     {heading}
     {confirmError}
-    {askedRows.filter((row) => row !== "confirm").map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
+    {askedRows.filter((row) => row !== "confirm").map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays && row === "resume"} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
     {items.length > 0 && <section className="home-row">
       <div className="subhead">
         <div className="home-head"><h3>{t("home.downloads")}</h3><span className="count">{summary}</span></div>

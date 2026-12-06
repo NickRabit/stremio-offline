@@ -257,6 +257,8 @@ export type HomeCard = (
       /** The wire path of the library file that wrote the row, when it is a video: the card plays
        *  that file the way a library card plays its own. */
       path?: string;
+      /** What the position was played from, so a card deep in the paged list plays that source. */
+      stableKey?: string; remote?: ResumeWriter;
       updatedAt: string; forgetKeys: string[] }
   | { kind: "completed"; key: string; title: string; poster?: string; wide?: string;
       path: string; completedAt: string; season?: number; episode?: number; seriesPath?: string }
@@ -366,7 +368,12 @@ export interface ResumeCatalogueItem {
   /** The wire path of the library file that wrote the row, when that file is a video the caller
    *  may see: the card plays it the way a library file plays. */
   path?: string;
+  /** The source the position was played from, and the media-server version that wrote it. */
+  stableKey?: string;
+  remote?: ResumeWriter;
 }
+
+export type ResumeWriter = { libraryId: string; itemId: string; mediaSourceId: string };
 
 /** One input per source, already permission-filtered by the caller of the builder. */
 export interface ResumeSources {
@@ -453,6 +460,8 @@ function cardFor(candidates: ResumeCandidate[]): ResumeCard {
     ...(item.path ? { path: item.path } : {}),
     ...(item.pending ? { pending: true as const } : item.progress ? { progress: item.progress } : {}),
     ...(item.addonKey ? { addonKey: item.addonKey } : {}),
+    ...(item.stableKey ? { stableKey: item.stableKey } : {}),
+    ...(item.remote ? { remote: item.remote } : {}),
     updatedAt: item.updatedAt, forgetKeys,
   };
 }

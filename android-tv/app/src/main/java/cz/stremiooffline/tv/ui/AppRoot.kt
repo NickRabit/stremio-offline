@@ -223,7 +223,9 @@ class SessionViewModel(
         return@launch
       }
       val api = ApiClient(address, CookieStore(address.origin, store))
-      val start = if (me.child) Section.Home else startSection(settingsOf(api))
+      // Read for a child too: its own spoiler and Continue watching choices replace the last profile's.
+      val startView = settingsOf(api)
+      val start = if (me.child) Section.Home else startSection(startView)
       appContext?.let { WatchNextPublisher.clear(it) }
       state = SessionState.SignedIn(
         username = me.username,
@@ -309,7 +311,8 @@ class SessionViewModel(
     }
 
   private suspend fun signedInState(me: MeResult.SignedIn, api: ApiClient): SessionState.SignedIn {
-    val start = if (me.child) Section.Home else startSection(settingsOf(api))
+    val startView = settingsOf(api)
+    val start = if (me.child) Section.Home else startSection(startView)
     return SessionState.SignedIn(
       username = me.username,
       language = me.language,

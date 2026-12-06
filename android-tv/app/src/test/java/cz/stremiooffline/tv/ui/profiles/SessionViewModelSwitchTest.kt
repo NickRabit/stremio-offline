@@ -13,6 +13,7 @@ import cz.stremiooffline.tv.data.ServerAddress
 import cz.stremiooffline.tv.data.SessionStore
 import cz.stremiooffline.tv.ui.SessionState
 import cz.stremiooffline.tv.ui.SessionViewModel
+import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import cz.stremiooffline.tv.ui.shell.Section
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,6 +26,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -153,13 +155,16 @@ class SessionViewModelSwitchTest {
   }
 
   @Test
-  fun `a child starts on Home instead of the stored start view`() {
+  fun `a child starts on Home instead of the stored start view and reads its own choices`() {
     server.start()
     val address = ServerAddress.parse(server.url("/").toString())!!
     val store = MemoryStore(context)
     store.serverUrl = address.display
     store.saveSession(address.origin, "token")
+    // The previous profile, an adult, played Continue watching cards at once.
+    ResumeOpenSetting.lastKnown = true
     server.enqueue(MockResponse().setBody("""{"username":"kid","language":"en","child":true}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"library","resumeOpen":"detail"}"""))
 
     val session = session(store)
 
@@ -167,7 +172,8 @@ class SessionViewModelSwitchTest {
     assertEquals("kid", signedIn.username)
     assertEquals(Section.Home, signedIn.start)
     assertTrue(signedIn.child)
-    assertEquals(1, server.requestCount)
+    assertEquals(2, server.requestCount)
+    assertFalse(ResumeOpenSetting.lastKnown)
   }
 
   @Test
@@ -185,6 +191,7 @@ class SessionViewModelSwitchTest {
     assertEquals("ondra", initial.username)
 
     server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs","child":true,"catalogue":true}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
     session.refreshPolicy()
     val child = signedIn(session)
     assertTrue(child.child)
@@ -195,7 +202,7 @@ class SessionViewModelSwitchTest {
     server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs","child":true,"catalogue":true}"""))
     session.refreshPolicy()
     assertSame(child.api, signedIn(session).api)
-    assertEquals(4, server.requestCount)
+    assertEquals(5, server.requestCount)
   }
 
   @Test

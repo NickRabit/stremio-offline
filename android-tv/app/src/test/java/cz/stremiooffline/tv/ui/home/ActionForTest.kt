@@ -286,4 +286,12 @@ class ActionForTest {
   fun `play at once leaves the other kinds alone`() {
     assertTrue(actionFor(favorite(itemKind = "folder"), resumePlays = true) is HomeAction.OpenLibrary)
   }
+
+  @Test
+  fun `with play at once a catalogue card keeps the file that wrote it`() {
+    val args = (actionFor(catalogue(path = "browse/A.mkv"), resumePlays = true) as HomeAction.OpenCatalog).args
+
+    assertEquals(true, args.autoPlay)
+    assertEquals("browse/A.mkv", args.preferredLocalPath)
+  }
 }

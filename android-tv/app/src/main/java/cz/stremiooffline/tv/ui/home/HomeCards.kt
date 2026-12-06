@@ -205,6 +205,7 @@ fun actionFor(card: HomeCard, resumePlays: Boolean = ResumeOpenSetting.lastKnown
       },
       forgetKeys = card.forgetKeys,
       autoPlay = resumePlays && !card.pending,
+      preferredLocalPath = card.path,
     ),
   )
   is HomeCard.Episode -> HomeAction.OpenCatalog(

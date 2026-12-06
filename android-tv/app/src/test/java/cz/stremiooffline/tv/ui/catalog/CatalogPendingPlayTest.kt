@@ -143,6 +143,9 @@ class CatalogPendingPlayTest {
     compose.waitUntil(5_000) { played.isNotEmpty() }
     compose.waitForIdle()
     assertEquals(listOf("srcB"), played.map { it.sourceId })
+    // No position has been read for the title yet: the player is still told to look one up,
+    // so a slow progress answer never starts a Continue watching title from the beginning.
+    assertTrue(played.single().resume)
   }
 
   @Test

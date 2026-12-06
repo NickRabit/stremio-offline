@@ -363,7 +363,7 @@ export function App() {
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [remoteCompact, setRemoteCompact] = useState(false);
   const [remoteRootsPresent, setRemoteRootsPresent] = useState(false);
-  const [remoteTarget, setRemoteTarget] = useState<{ libraryId: string; itemId: string; nonce: number; play?: boolean } | null>(null);
+  const [remoteTarget, setRemoteTarget] = useState<{ libraryId: string; itemId: string; nonce: number; play?: boolean; mediaSourceId?: string } | null>(null);
   const remoteAbortRef = useRef<AbortController | null>(null);
   const remoteEpochRef = useRef(0);
   /** The title a remote-source load was opened for, with the resolved name hint so a retry sends
@@ -3324,9 +3324,13 @@ export function App() {
     if (card.kind === "resume-catalogue") {
       // The row names what wrote it: a media-server version plays in its own browser, a library
       // file plays now over the title's detail, and an addon row is pressed by the detail itself.
+      // The card names its own source; the progress list is only a fallback, since it holds the
+      // newest rows and the Continue watching section pages past them.
       const entry = resume.find((candidate) => candidate.key === card.key);
-      if (entry?.remote && !card.path && (!entry.stableKey || entry.stableKey.startsWith("m:"))) {
-        openRemoteCard(entry.remote, true);
+      const writer = card.remote ?? entry?.remote;
+      const stableKey = card.stableKey ?? entry?.stableKey;
+      if (writer && !card.path && (!stableKey || stableKey.startsWith("m:"))) {
+        openRemoteCard(writer, true);
         return;
       }
       homeOpen(card, true);
@@ -3401,7 +3405,7 @@ export function App() {
       return;
     }
     if (card.kind !== "resume-catalogue") return;
-    openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}), ...(!autoplay || card.path || card.pending ? {} : { resume: { ...(resumeKeyOf(card.key) ? { stableKey: resumeKeyOf(card.key)! } : {}), ...(card.progress ? { position: card.progress.position } : {}) } }),
+    openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}), ...(!autoplay || card.path || card.pending ? {} : { resume: { ...((card.stableKey ?? resumeKeyOf(card.key)) ? { stableKey: (card.stableKey ?? resumeKeyOf(card.key))! } : {}), ...(card.progress ? { position: card.progress.position } : {}) } }),
       ...(card.season != null && card.episode != null ? { season: card.season, episode: card.episode } : {}) });
   };
   const homeShowAll = (target: ShowAllTarget) => {
@@ -3414,10 +3418,11 @@ export function App() {
     else if (target === "confirm") setSuggestionsOpen(true);
   };
   /** Opens a remote card's item in the Library's native browser. */
-  const openRemoteCard = (card: { libraryId: string; itemId: string }, play = false) => {
+  const openRemoteCard = (card: { libraryId: string; itemId: string; mediaSourceId?: string }, play = false) => {
     navigated.current = true;
     remoteTargetNonce.current += 1;
-    setRemoteTarget({ libraryId: card.libraryId, itemId: card.itemId, nonce: remoteTargetNonce.current, ...(play ? { play: true } : {}) });
+    setRemoteTarget({ libraryId: card.libraryId, itemId: card.itemId, nonce: remoteTargetNonce.current,
+      ...(play ? { play: true, ...(card.mediaSourceId ? { mediaSourceId: card.mediaSourceId } : {}) } : {}) });
     setView("library");
   };
   /** The one shared detail a catalogue title opens: the body the libraries use, over this page.

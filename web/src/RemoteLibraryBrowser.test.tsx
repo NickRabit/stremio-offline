@@ -2049,6 +2049,18 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(host.querySelector(".player-overlay")).not.toBeNull();
   });
 
+  it("plays the version a Continue watching card names, not the default one", async () => {
+    item = () => json({ item: movie("m1", "One"), capabilities });
+    browse = () => json(page([]));
+    const version = (id: string, name: string) => ({ sourceId: `src-${id}`, kind: "remote", playable: true, name, provider: "jellyfin",
+      remoteItem: { libraryId: "rlib_a", itemId: "m1", mediaSourceId: id, progressKey: "k" } });
+    sources = () => json({ streams: [version("ms1", "Theatrical"), version("ms2", "Director's cut")] });
+    await render({ initialTarget: { libraryId: "rlib_a", itemId: "m1", nonce: 1, play: true, mediaSourceId: "ms2" } });
+    await flush();
+    expect(host.querySelector(".player-overlay")).not.toBeNull();
+    expect(playbackCalls.at(-1)?.sourceId).toBe("src-ms2");
+  });
+
 
   const saveView = (over: Partial<LibraryView> = {}): LibraryView => ({
     id: "lib_1", name: "Films", type: "mixed", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z",

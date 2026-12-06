@@ -21,6 +21,8 @@ import cz.stremiooffline.tv.diagnostics.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The personal settings the Settings screen shows and edits. */
 data class SettingsState(
@@ -408,6 +410,9 @@ class SettingsViewModel(
     }
   }
 
+  /** Presses are written in order, so the server ends on the last one. */
+  private val resumeWrites = Mutex()
+
   fun toggleResumePlays() {
     val before = state.resumePlays
     val next = !before
@@ -415,10 +420,15 @@ class SettingsViewModel(
     ResumeOpenSetting.lastKnown = next
     viewModelScope.launch {
       try {
-        val answer = ResumeOpenSetting.of(api.updateSettings("resumeOpen", if (next) "play" else "detail").resumeOpen)
+        val answer = resumeWrites.withLock {
+          ResumeOpenSetting.of(api.updateSettings("resumeOpen", if (next) "play" else "detail").resumeOpen)
+        }
+        // Only the newest press decides: a slower reply to an earlier one never flips the row back.
+        if (state.resumePlays != next) return@launch
         state = state.copy(resumePlays = answer)
         ResumeOpenSetting.lastKnown = answer
       } catch (error: ApiError) {
+        if (state.resumePlays != next) return@launch
         state = state.copy(resumePlays = before, error = error.failure)
         ResumeOpenSetting.lastKnown = before
       }

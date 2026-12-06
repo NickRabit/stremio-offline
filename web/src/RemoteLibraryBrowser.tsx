@@ -65,7 +65,8 @@ interface Props {
   /** The item this browser should open once its libraries are known; a new nonce opens it again. */
   /** An item to open; `play` starts the version the detail selects as soon as it can play, the way
    *  a Continue watching card plays whatever wrote it. */
-  initialTarget?: { libraryId: string; itemId: string; nonce: number; play?: boolean };
+  /** `mediaSourceId` names the version a Play should start: the one the viewer stopped in. */
+  initialTarget?: { libraryId: string; itemId: string; nonce: number; play?: boolean; mediaSourceId?: string };
   /** A favourite, a watched flag or a position changed here, so Home and the shelf re-read. */
   onPersonalChange?: () => void;
   /** The reader's interface language, so the catalogue is asked in it. */
@@ -315,6 +316,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [resumeStableKey, setResumeStableKey] = useState<string | undefined>(undefined);
   /** The item a Continue watching card asked to play, until its detail can. */
   const autoPlay = useRef<string | null>(null);
+  const autoPlayVersion = useRef<string | undefined>(undefined);
   const [nextBusy, setNextBusy] = useState(false);
   const [targetError, setTargetError] = useState("");
   const [targetAttempt, setTargetAttempt] = useState(0);
@@ -860,6 +862,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (!library) { setTargetError(t("mediaServer.itemUnavailable")); return; }
     setTargetError("");
     autoPlay.current = target.play ? `${target.libraryId}\u0000${target.itemId}` : null;
+    autoPlayVersion.current = target.play ? target.mediaSourceId : undefined;
     const epoch = ++targetEpoch.current;
     const controller = new AbortController();
     openLibrary(library);
@@ -898,7 +901,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     autoPlay.current = null;
     // The row the detail holds when it is one of this item's versions, else the default it offers:
     // a selection left over from the previous item is never what plays.
-    const held = detailStream && sources.some((stream) => stream.sourceId === detailStream.sourceId) ? detailStream : defaultSource(sources);
+    // A card that names its version plays that one, whether or not its saved state has arrived.
+    const named = autoPlayVersion.current ? sources.find((stream) => stream.remoteItem?.mediaSourceId === autoPlayVersion.current && stream.playable) : undefined;
+    autoPlayVersion.current = undefined;
+    const held = named ?? (detailStream && sources.some((stream) => stream.sourceId === detailStream.sourceId) ? detailStream : defaultSource(sources));
     if (held?.playable) playDetailStream(held);
   });
 

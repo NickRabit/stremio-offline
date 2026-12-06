@@ -662,6 +662,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
           ...(row.path && isVideo(posixBase(row.path)) ? { path: row.path } : {}),
           ...(row.pending ? { pending: true as const } : { progress: { position: row.position, duration: row.duration } }),
           ...(row.addonKey ? { addonKey: row.addonKey } : {}),
+          ...(row.stableKey ? { stableKey: row.stableKey } : {}),
+          ...(row.remote ? { remote: row.remote } : {}),
           ...(identity ? { identity } : {}),
         };
       });

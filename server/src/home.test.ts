@@ -424,3 +424,16 @@ test("an episode card names its show and the episode, whatever wrote its title",
   const loose = withEpisodeNaming({ kind: "resume-file", key: "g", title: "Pilot", path: "lib/b.mkv", progress: { position: 1, duration: 4 }, season: 1, episode: 1, updatedAt: "", forgetKeys: [] });
   assert.equal(loose.series, undefined);
 });
+
+test("a catalogue card names the source and media-server version that wrote it", () => {
+  const remote = { libraryId: "rlib_a", itemId: "i1", mediaSourceId: "ms2" };
+  const { items } = mergeResume({
+    files: [],
+    catalogue: [catalogue({ key: "movie:tt9", type: "movie", id: "tt9", stableKey: "m:abc", remote, progress: { position: 50, duration: 100 } })],
+  });
+  const card = items[0]!;
+  assert.equal(card.kind, "resume-catalogue");
+  if (card.kind !== "resume-catalogue") return;
+  assert.equal(card.stableKey, "m:abc");
+  assert.deepEqual(card.remote, remote);
+});

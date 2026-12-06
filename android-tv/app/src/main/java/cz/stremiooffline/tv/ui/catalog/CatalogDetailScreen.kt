@@ -943,7 +943,9 @@ fun CatalogDetailScreen(
         PlayTarget(
           key = activeRemoteItem?.progressKey?.takeIf { !args.backend.catalogue } ?: progressKey,
           title = playerTitle,
-          resume = resuming,
+          // A Continue watching card that plays at once can beat its own progress read: the
+          // controller then looks the position up itself.
+          resume = resuming || args.autoPlay,
           sourceId = stream.sourceId,
           stableKey = stream.stableKey,
           poster = args.meta.poster ?: meta.poster,
