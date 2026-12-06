@@ -301,6 +301,7 @@ main.view-catalog .catalog-layout{flex:1 1 auto;min-height:340px;height:auto}
 .rules-check input[type=checkbox]:disabled:checked{appearance:none;width:13px;height:13px;margin:3px;border-radius:3px;opacity:.55;background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat}
 /* Headings and status lines of blocks that used to live on the Statistics page or stand alone. */
 .sign-in-rules-settings h3,.two-factor-section h3{margin:22px 0 6px;font-size:14px}
+.sign-in-rules-settings .stats-rules-form>h4{font-size:13px}
 .sign-in-rules-settings h3:first-child,.sign-in-rules-settings .settings-section-head+h3{margin-top:0}
 .sign-in-rules-settings p:not([class]),.two-factor-section p:not([class]){margin:4px 0;font-size:13px;color:var(--muted)}
 .stats-breakdown ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
