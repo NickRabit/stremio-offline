@@ -16,7 +16,7 @@ import type { LibraryHealth } from "../library-probe.js";
 import { scanView, type LibraryScan } from "../library-scan.js";
 import { isPathWithin, isVideo } from "../library.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
-import { nextVideoFile } from "../next-file.js";
+import { adjacentSeasonVideo, nextVideoFile } from "../next-file.js";
 import { assertUsableName } from "../naming.js";
 import type { UserPrefs } from "../store.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
@@ -347,8 +347,17 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     if (!source.url?.startsWith("file://")) return void res.json(null);
     const relative = source.url.slice(7);
     const target = await libraryTarget(relative, currentUser(req));
-    const next = await nextVideoFile(target, req.path.startsWith("/api/library/previous/") ? -1 : 1);
-    res.json(next ? { path: path.posix.join(path.posix.dirname(relative), next), title: next } : null);
+    const direction = req.path.startsWith("/api/library/previous/") ? -1 : 1;
+    const next = await nextVideoFile(target, direction);
+    if (next) return void res.json({ path: path.posix.join(posixDir(relative), next), title: next });
+    // A show kept one folder per season goes on in the next season's folder. The season folder
+    // must lie inside the library: a library rooted at "Season 1" has no siblings of its own.
+    const show = posixDir(posixDir(relative));
+    if (!posixDir(parseLibraryPath(relative)?.relative ?? "")) return void res.json(null);
+    const viewer = currentUser(req);
+    const found = await adjacentSeasonVideo(target, direction, async (folder, name) =>
+      Boolean(await libraryTarget(path.posix.join(show, folder, name), viewer).catch(() => undefined)));
+    res.json(found ? { path: path.posix.join(show, found.folder, found.name), title: found.name } : null);
   }));
 
   app.post("/api/library/source", asyncRoute(async (req, res) => {
