@@ -1452,7 +1452,7 @@ export const ru: Catalog = {
   "settings.tab.account": "Учётная запись",
   "tvAddon.title": "Ссылка на ТВ-дополнение",
   "tvAddon.allGenres": "Все",
-  "tvAddon.hint": "Создайте приватную ссылку на локальные фильмы и эпизоды.",
+  "tvAddon.hint": "Показывайте свои библиотеки, библиотеки Jellyfin и Emby и каталоги дополнений в Stremio или Nuvio по приватной ссылке. Всё воспроизводится через этот сервер.",
   "tvAddon.account": "Профиль библиотеки",
   "tvAddon.accountHint": "Создайте ссылку для себя или для управляемой детской учётной записи.",
   "tvAddon.self": "Я ({username})",

@@ -1450,7 +1450,7 @@ export const es: Catalog = {
   "settings.tab.account": "Cuenta",
   "tvAddon.title": "Enlace del complemento de TV",
   "tvAddon.allGenres": "Todos",
-  "tvAddon.hint": "Crea un enlace privado a tus películas y episodios locales.",
+  "tvAddon.hint": "Muestra tus bibliotecas, las bibliotecas de Jellyfin y Emby y los catálogos de complementos en Stremio o Nuvio mediante un enlace privado. Todo se reproduce a través de este servidor.",
   "tvAddon.account": "Perfil de biblioteca",
   "tvAddon.accountHint": "Crea un enlace para ti o para una cuenta infantil que administres.",
   "tvAddon.self": "Yo ({username})",

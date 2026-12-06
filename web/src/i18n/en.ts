@@ -1529,7 +1529,7 @@ export const en = {
   "settings.tab.account": "Account",
   "tvAddon.title": "TV add-on link",
   "tvAddon.allGenres": "All",
-  "tvAddon.hint": "Create a private link to your local films and episodes.",
+  "tvAddon.hint": "Show your libraries, Jellyfin and Emby libraries and addon catalogues in Stremio or Nuvio through a private link. Everything plays through this server.",
   "tvAddon.account": "Library profile",
   "tvAddon.accountHint": "Create a link for yourself or for a child account you manage.",
   "tvAddon.self": "Me ({username})",

@@ -1526,7 +1526,7 @@ export const cs: Catalog = {
   "settings.tab.account": "Účet",
   "tvAddon.title": "Odkaz na TV addon",
   "tvAddon.allGenres": "Vše",
-  "tvAddon.hint": "Vytvořte soukromý odkaz na filmy a epizody z místní knihovny.",
+  "tvAddon.hint": "Zobrazte své knihovny, knihovny z Jellyfinu a Emby a katalogy doplňků ve Stremiu nebo Nuviu přes soukromý odkaz. Vše se přehrává přes tento server.",
   "tvAddon.account": "Profil knihovny",
   "tvAddon.accountHint": "Vytvořte odkaz pro sebe nebo pro spravovaný dětský účet.",
   "tvAddon.self": "Já ({username})",
