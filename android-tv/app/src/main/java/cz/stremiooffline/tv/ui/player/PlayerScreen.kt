@@ -835,6 +835,32 @@ fun PlayerScreen(
     }
   }
 
+  // The error panel takes the remote while it is up. A side panel keeps the remote inside itself,
+  // so an error closes it -- otherwise neither the error nor anything else could be reached. A
+  // retry that clears the error takes the panel and its focus away together, so the remote goes
+  // back to the next-episode card or the player -- otherwise the D-pad drives the screen the player
+  // was opened from, still composed underneath.
+  var errorShown by remember { mutableStateOf(false) }
+  LaunchedEffect(state.error) {
+    if (state.error != null) {
+      errorShown = true
+      tracksOpen = false
+      diagnosticsOpen = false
+      sourcesOpen = false
+      qualityOpen = false
+      chaptersOpen = false
+      return@LaunchedEffect
+    }
+    if (!errorShown) return@LaunchedEffect
+    errorShown = false
+    if (nextCard && currentNext != null) {
+      awaitFrame()
+      runCatching { nextFocus.requestFocus() }
+    } else {
+      reclaimFocus++
+    }
+  }
+
   // A switch the server refused while the running session stayed: an expired id is looked up in a
   // fresh list once, anything else leaves the viewer on what is playing.
   LaunchedEffect(state.switchKept) {
@@ -1131,7 +1157,7 @@ fun PlayerScreen(
           resumed = true
           startPaused = true
           nextCard = false
-          controller.retry()
+          controller.retryAfterWake()
         }
         else -> Unit
       }
@@ -1286,7 +1312,7 @@ fun PlayerScreen(
       mediaKey(event.key, exoPlayer, playing, onExit) ?: false
     },
     topLayer = {
-      if (tracksOpen) {
+      if (tracksOpen && state.error == null) {
         PlayerTracksPanel(
           audioTracks = state.audioTracks,
           audioTrackIndex = state.audioTrackIndex,
@@ -1307,7 +1333,7 @@ fun PlayerScreen(
         )
       }
 
-      if (diagnosticsOpen) {
+      if (diagnosticsOpen && state.error == null) {
         PlayerDiagnosticsPanel(
           path = diagPath(state.mode, state.copyAudio),
           container = null,
@@ -1333,7 +1359,7 @@ fun PlayerScreen(
         )
       }
 
-      if (sourcesOpen) {
+      if (sourcesOpen && state.error == null) {
         val chips = sourceFilterChips(filters, lists.options, sourceFilters.profiles)
         SourcesPanel(
           streams = panelSources,
@@ -1365,7 +1391,7 @@ fun PlayerScreen(
         )
       }
 
-      if (qualityOpen) {
+      if (qualityOpen && state.error == null) {
         PlayerQualityPanel(
           choice = quality,
           onOriginal = { chooseQuality(null) },
@@ -1383,7 +1409,7 @@ fun PlayerScreen(
         )
       }
 
-      if (chaptersOpen) {
+      if (chaptersOpen && state.error == null) {
         PlayerChaptersPanel(
           chapters = state.chapters,
           position = position,
@@ -1433,7 +1459,7 @@ fun PlayerScreen(
             } else {
               scope.launch {
                 playerRetry(
-                  started = state.started,
+                  started = state.started || controller.hasPlayed,
                   readAccount = { readAccount() },
                   restart = { controller.retry(addonSubtitles, settings.audioLanguage, settings.subtitleLanguage) },
                   startOver = { attempt++ },
