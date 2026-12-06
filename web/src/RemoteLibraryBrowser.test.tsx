@@ -2049,6 +2049,25 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(host.querySelector(".player-overlay")).not.toBeNull();
   });
 
+  it("waits for an episode's series before a Continue watching card plays it", async () => {
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
+    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    let releaseShow: () => void = () => undefined;
+    const showAnswer = new Promise<Response>((resolve) => { releaseShow = () => resolve(json({ item: show, capabilities })); });
+    item = (url) => url.pathname.endsWith("/show") ? showAnswer : json({ item: pilot, capabilities });
+    browse = () => json(page([]));
+    sources = () => json({ streams: [{ sourceId: "src-ms1", kind: "remote", playable: true, name: "1080p", provider: "jellyfin",
+      remoteItem: { libraryId: "rlib_a", itemId: "e1", mediaSourceId: "ms1", progressKey: "k" } }] });
+    await render({ initialTarget: { libraryId: "rlib_a", itemId: "e1", nonce: 1, play: true, mediaSourceId: "ms1" } });
+    await flush();
+    // The series names the catalogue episode whose position the player reads and writes.
+    expect(playbackCalls).toHaveLength(0);
+
+    releaseShow();
+    await flush();
+    expect(playbackCalls.at(-1)?.sourceId).toBe("src-ms1");
+  });
+
   it("plays the version a Continue watching card names, not the default one", async () => {
     item = () => json({ item: movie("m1", "One"), capabilities });
     browse = () => json(page([]));

@@ -134,6 +134,7 @@ internal fun originRow(args: CatalogDetailArgs, rows: List<StreamDto>): StreamDt
   args.preferredRemote?.let {
     Streams.originRemoteRow(rows, it.libraryId, it.itemId, it.mediaSourceId)
   } ?: args.preferredLocalPath?.let { Streams.originLocalRow(rows, it) }
+    ?: args.preferredStableKey?.takeIf { it.isNotBlank() }?.let { key -> rows.firstOrNull { it.stableKey == key } }
 
 /** The row a stored position names, only while that position is still worth resuming. */
 internal fun storedResumeRow(
@@ -560,6 +561,8 @@ fun CatalogDetailScreen(
     val id = streamVideoId
     if (id == null) return@LaunchedEffect
     if (!args.backend.catalogue) return@LaunchedEffect
+    // The library list is asked too: until it answers, the version a card names may still be out.
+    remote.pending = 1
     val foundLibraries = try {
       withTimeoutOrNull(REMOTE_DISCOVERY_TIMEOUT_MS) { api.remoteLibraries() }
     } catch (cancelled: CancellationException) {
@@ -569,6 +572,7 @@ fun CatalogDetailScreen(
     }
     if (request != remote.request) return@LaunchedEffect
     if (foundLibraries == null) {
+      remote.pending = 0
       remote.discoveryFailed = true
       return@LaunchedEffect
     }

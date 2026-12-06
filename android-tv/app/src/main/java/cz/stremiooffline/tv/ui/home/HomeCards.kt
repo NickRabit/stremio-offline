@@ -205,7 +205,9 @@ fun actionFor(card: HomeCard, resumePlays: Boolean = ResumeOpenSetting.lastKnown
       },
       forgetKeys = card.forgetKeys,
       autoPlay = resumePlays && !card.pending,
+      preferredRemote = card.remote?.let { RemoteItemRef(it.libraryId, it.itemId, it.mediaSourceId) },
       preferredLocalPath = card.path,
+      preferredStableKey = card.stableKey,
     ),
   )
   is HomeCard.Episode -> HomeAction.OpenCatalog(

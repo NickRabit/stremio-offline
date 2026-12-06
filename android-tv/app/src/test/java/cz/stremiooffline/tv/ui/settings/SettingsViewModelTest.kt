@@ -17,6 +17,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import org.junit.Before
 import org.junit.Test
 
@@ -101,5 +103,45 @@ class SettingsViewModelTest {
     assertEquals(2, api.homeLayoutPatches.size)
     assertEquals(listOf("resume"), api.homeLayoutPatches[0]!!.hidden)
     assertEquals(listOf("tonight", "resume", "favorites"), api.homeLayoutPatches[1]!!.order)
+  }
+
+  @Test
+  fun `a slow first read does not undo a Continue watching choice that landed`() = runTest(dispatcher) {
+    val api = fake()
+    val languages = CompletableDeferred<Unit>()
+    api.languagesGate = languages
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    viewModel.toggleResumePlays()
+    advanceUntilIdle()
+    assertEquals(listOf("resumeOpen" to "play"), api.settingsPatches)
+
+    // The settings were read before the press; that older answer must not win now.
+    languages.complete(Unit)
+    advanceUntilIdle()
+
+    assertTrue(viewModel.state.resumePlays)
+    assertTrue(ResumeOpenSetting.lastKnown)
+  }
+
+  @Test
+  fun `a failed early press never leaves the row against the server`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val first = CompletableDeferred<Unit>()
+    api.settingsPatchGates[0] = first
+    api.settingsPatchFailuresAt[0] = ApiFailure.Generic
+
+    viewModel.toggleResumePlays() // Play, fails
+    viewModel.toggleResumePlays() // Detail
+    viewModel.toggleResumePlays() // Play
+    first.complete(Unit)
+    advanceUntilIdle()
+
+    assertEquals("play", api.settingsValue.resumeOpen)
+    assertTrue("the row shows what the server keeps", viewModel.state.resumePlays)
+    assertTrue(ResumeOpenSetting.lastKnown)
   }
 }

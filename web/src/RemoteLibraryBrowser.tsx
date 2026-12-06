@@ -317,6 +317,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   /** The item a Continue watching card asked to play, until its detail can. */
   const autoPlay = useRef<string | null>(null);
   const autoPlayVersion = useRef<string | undefined>(undefined);
+  /** True while a target episode's series is still being read, which its autoplay waits for. */
+  const [seriesLookup, setSeriesLookup] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
   const [targetError, setTargetError] = useState("");
   const [targetAttempt, setTargetAttempt] = useState(0);
@@ -864,6 +866,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     autoPlay.current = target.play ? `${target.libraryId}\u0000${target.itemId}` : null;
     autoPlayVersion.current = target.play ? target.mediaSourceId : undefined;
     const epoch = ++targetEpoch.current;
+    setSeriesLookup(false);
     const controller = new AbortController();
     openLibrary(library);
     void api.remoteItem(library.id, target.itemId, controller.signal)
@@ -887,9 +890,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         }
         setDetail(item);
         if (item.type !== "episode" || !item.seriesId) return;
+        setSeriesLookup(true);
         void api.remoteItem(library.id, item.seriesId, controller.signal)
           .then(({ item: parent }) => { if (epoch === targetEpoch.current && parent.type === "series") setSeries(parent); })
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => { if (epoch === targetEpoch.current) setSeriesLookup(false); });
       })
       .catch((value) => { if (epoch === targetEpoch.current && !aborted(value)) setTargetError(t("mediaServer.itemUnavailable")); });
     return () => controller.abort();
@@ -898,6 +903,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // its detail has selected a row; an item without a playable version stays on its detail.
   useEffect(() => {
     if (!autoPlay.current || !selected || !detail || `${selected.id}\u0000${detail.id}` !== autoPlay.current || sources === null) return;
+    // An episode plays under its series' catalogue identity, so its position is read and written
+    // there: the play waits until that series has answered or failed.
+    if (seriesLookup) return;
     autoPlay.current = null;
     // The row the detail holds when it is one of this item's versions, else the default it offers:
     // a selection left over from the previous item is never what plays.

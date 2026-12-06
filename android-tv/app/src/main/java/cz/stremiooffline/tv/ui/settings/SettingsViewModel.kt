@@ -15,6 +15,7 @@ import cz.stremiooffline.tv.data.ClientLogBundleDto
 import cz.stremiooffline.tv.data.HomeLayoutDto
 import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.SearchStateDto
+import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.diagnostics.AppLog
@@ -137,7 +138,7 @@ class SettingsViewModel(
         upNextAt = settings?.upNextAt,
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
-        resumePlays = ResumeOpenSetting.of(settings?.resumeOpen).also { if (settings != null) ResumeOpenSetting.lastKnown = it },
+        resumePlays = resumeAfterRead(settings),
         serverVersion = version,
       )
     }
@@ -412,10 +413,26 @@ class SettingsViewModel(
 
   /** Presses are written in order, so the server ends on the last one. */
   private val resumeWrites = Mutex()
+  /** Counts the presses, so only the newest one decides what the row shows. */
+  private var resumePresses = 0
+  /** What the server last said it keeps, which a failed newest press goes back to. */
+  private var confirmedResumePlays = false
+
+  /** The first read answers from before any press made while the rest of the screen loaded, so a
+   *  press since then wins over it. */
+  private fun resumeAfterRead(settings: SettingsResponse?): Boolean {
+    if (resumePresses > 0) return state.resumePlays
+    val value = ResumeOpenSetting.of(settings?.resumeOpen)
+    if (settings != null) {
+      confirmedResumePlays = value
+      ResumeOpenSetting.lastKnown = value
+    }
+    return value
+  }
 
   fun toggleResumePlays() {
-    val before = state.resumePlays
-    val next = !before
+    val next = !state.resumePlays
+    val press = ++resumePresses
     state = state.copy(resumePlays = next, error = null)
     ResumeOpenSetting.lastKnown = next
     viewModelScope.launch {
@@ -423,14 +440,14 @@ class SettingsViewModel(
         val answer = resumeWrites.withLock {
           ResumeOpenSetting.of(api.updateSettings("resumeOpen", if (next) "play" else "detail").resumeOpen)
         }
-        // Only the newest press decides: a slower reply to an earlier one never flips the row back.
-        if (state.resumePlays != next) return@launch
+        confirmedResumePlays = answer
+        if (press != resumePresses) return@launch
         state = state.copy(resumePlays = answer)
         ResumeOpenSetting.lastKnown = answer
       } catch (error: ApiError) {
-        if (state.resumePlays != next) return@launch
-        state = state.copy(resumePlays = before, error = error.failure)
-        ResumeOpenSetting.lastKnown = before
+        if (press != resumePresses) return@launch
+        state = state.copy(resumePlays = confirmedResumePlays, error = error.failure)
+        ResumeOpenSetting.lastKnown = confirmedResumePlays
       }
     }
   }

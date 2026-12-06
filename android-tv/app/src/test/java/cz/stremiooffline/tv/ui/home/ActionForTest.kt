@@ -2,6 +2,7 @@ package cz.stremiooffline.tv.ui.home
 
 import cz.stremiooffline.tv.catalog.ResumeEpisode
 import cz.stremiooffline.tv.data.HomeCard
+import cz.stremiooffline.tv.data.HomeCardsJson
 import cz.stremiooffline.tv.data.HomeProgress
 import cz.stremiooffline.tv.data.TitleRefDto
 import cz.stremiooffline.tv.playback.Progress
@@ -293,5 +294,19 @@ class ActionForTest {
 
     assertEquals(true, args.autoPlay)
     assertEquals("browse/A.mkv", args.preferredLocalPath)
+  }
+
+  @Test
+  fun `a catalogue card hands on the source and media-server version that wrote it`() {
+    val card = HomeCardsJson.decodeFromString(
+      HomeCard.serializer(),
+      """{"kind":"resume-catalogue","key":"series:tt1:1:2","type":"series","id":"tt1","name":"Show","season":1,"episode":2,
+        "stableKey":"addon:cut-2","remote":{"libraryId":"rlib_a","itemId":"e2","mediaSourceId":"ms2"}}""",
+    )
+
+    val args = (actionFor(card, resumePlays = true) as HomeAction.OpenCatalog).args
+
+    assertEquals(RemoteItemRef("rlib_a", "e2", "ms2"), args.preferredRemote)
+    assertEquals("addon:cut-2", args.preferredStableKey)
   }
 }

@@ -123,6 +123,10 @@ sealed interface HomeCard {
     /** The show an episode belongs to and the episode's own name, as the server split them. */
     val series: String? = null,
     val episodeName: String? = null,
+    /** The source that wrote the position, so the detail starts the same one. */
+    val stableKey: String? = null,
+    /** The media-server version that wrote the position, when one did. */
+    val remote: ResumeWriterDto? = null,
   ) : HomeCard
 
   @Serializable
@@ -374,6 +378,10 @@ val HomeCard.progressFraction: Float?
   }
 
 /** The Home JSON with `kind` as the discriminator; a card of an unknown kind decodes to null. */
+/** The media-server version a Continue watching catalogue card was written from. */
+@Serializable
+data class ResumeWriterDto(val libraryId: String, val itemId: String, val mediaSourceId: String? = null)
+
 val HomeCardsJson: Json = Json { classDiscriminator = "kind"; ignoreUnknownKeys = true }
 
 /** Decodes one row's cards, dropping the unknown kinds rather than failing the row. */

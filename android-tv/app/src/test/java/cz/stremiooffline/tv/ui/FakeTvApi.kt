@@ -211,6 +211,11 @@ open class FakeTvApi : TvApi {
   var settingFlagPatches: MutableList<Pair<String, Boolean>> = mutableListOf()
   /** When set, every `updateSettings()` throws it instead of answering. */
   var settingsFailure: ApiFailure? = null
+  /** Keyed by the 0-based `updateSettings()` call: that one call waits for its gate, then fails. */
+  val settingsPatchGates: MutableMap<Int, CompletableDeferred<Unit>> = mutableMapOf()
+  val settingsPatchFailuresAt: MutableMap<Int, ApiFailure> = mutableMapOf()
+  /** Held open until the test releases it, so the Settings screen's first read can land late. */
+  var languagesGate: CompletableDeferred<Unit>? = null
   var sourceProfilesValue: List<SourceProfileDto> = emptyList()
   var sourceProfilesFailure: ApiFailure? = null
   var sourceProfilesCalls = 0
@@ -729,7 +734,10 @@ open class FakeTvApi : TvApi {
     return settingsValue
   }
 
-  override suspend fun languages(): List<LanguageDto> = languagesValue
+  override suspend fun languages(): List<LanguageDto> {
+    languagesGate?.let { withContext(currentCoroutineContext()) { it.await() } }
+    return languagesValue
+  }
 
   override suspend fun avatarPresets(): List<String> {
     avatarPresetCalls += 1
@@ -752,7 +760,10 @@ open class FakeTvApi : TvApi {
   override suspend fun serverVersion(): String = serverVersionValue
 
   override suspend fun updateSettings(field: String, value: String): SettingsResponse {
+    val call = settingsPatches.size
     settingsPatches += field to value
+    settingsPatchGates[call]?.let { withContext(currentCoroutineContext()) { it.await() } }
+    settingsPatchFailuresAt[call]?.let { throw ApiError(it) }
     settingsFailure?.let { throw ApiError(it) }
     settingsValue = when (field) {
       "uiLanguage" -> settingsValue.copy(uiLanguage = value)
