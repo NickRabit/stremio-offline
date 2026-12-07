@@ -19,9 +19,11 @@ let archiveRoot = "";
 let server: SpawnedServer | undefined;
 let cookie = "";
 
-const skip = typeof process.getuid === "function" && process.getuid() === 0
-  ? "root ignores directory permissions, so the probe cannot be refused"
-  : false;
+const skip = process.platform === "win32"
+  ? "a directory mode does not make a Windows folder read-only, so the probe cannot be refused"
+  : typeof process.getuid === "function" && process.getuid() === 0
+    ? "root ignores directory permissions, so the probe cannot be refused"
+    : false;
 
 const api = (pathname: string, init: { method?: string; body?: unknown } = {}) =>
   fetch(`${server!.base}${pathname}`, {
