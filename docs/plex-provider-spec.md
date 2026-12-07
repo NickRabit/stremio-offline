@@ -29,9 +29,12 @@ The same contract as Jellyfin and Emby, unchanged:
   accounts never sign in to Plex.
 - **Every byte goes through this server.** Metadata, artwork, subtitles and the
   original file are fetched by the server and served from its own origin. No
-  browser, TV or desktop app ever receives a Plex address, a Plex token or a
-  `plex.direct` name. The administrator's own browser opens `app.plex.tv` once,
-  to approve the sign-in; nothing else does.
+  client ever receives a Plex token, and no member's browser, TV or desktop
+  app ever receives a Plex address or a `plex.direct` name. The administrator
+  sees the server's addresses in the sign-in dialog and the connection view,
+  and the metadata export carries the chosen address, exactly as for a
+  Jellyfin `baseUrl` today. The administrator's own browser opens
+  `app.plex.tv` once, to approve the sign-in; nothing else does.
 - **Read only.** Nothing is renamed, moved, deleted, rated, scrobbled or
   re-scanned on the Plex server.
 - **History stays here.** Position, watched state and favourites belong to each
@@ -200,10 +203,9 @@ one-time code already filled in; the dialog waits and shows a countdown.
 Once the administrator approves there, the dialog lists the Plex servers that
 account **owns** (name, version, and whether each address is on the local
 network), and for the chosen server its HTTPS addresses: local first, then
-remote. Relay addresses and plain-HTTP addresses are not offered, and there is
-no free-text address field: a PMS reachable under its own name publishes that
-name through **Custom server access URLs** in its network settings, and it
-then appears in this list like any other address. The administrator picks
+remote. Only `https://…plex.direct` addresses are offered. Relay addresses,
+plain-HTTP addresses and custom names are not, and there is no free-text
+address field. The administrator picks
 one, the server checks it, and the libraries list appears exactly as for
 Jellyfin and Emby.
 
@@ -215,11 +217,16 @@ binds the address to the owned resource. A name the administrator typed
 would be authenticated by its certificate but not bound to the resource — a
 stale or misdirected host could relay the genuine `/identity` answer and
 receive the token on the next request — so the token is only ever sent to an
-exact HTTPS address that plex.tv advertised for the selected owned resource.
+exact `*.plex.direct` HTTPS address that plex.tv advertised for the selected
+owned resource. A custom name published through **Custom server access URLs**
+is excluded too: it can change hands after sign-in, and a new holder with a
+valid certificate could repeat the unauthenticated `/identity` answer and
+receive the token at the next check. A custom name would need the server's
+TLS public key pinned at sign-in and fresh approval when it changes; that is a
+later slice.
 Plain HTTP, including `http://<lan-ip>:32400`, is refused for Plex in v1.
 A router whose DNS-rebinding protection blocks `plex.direct` must allow that
-domain (Plex documents the setting), or the PMS needs a custom certificate and
-a published custom access URL. This is stricter than Jellyfin and Emby, which
+domain (Plex documents the setting). This is stricter than Jellyfin and Emby, which
 accept HTTP today.
 
 Servers shared *to* the account by somebody else, and Plex Home managed users,
@@ -469,7 +476,14 @@ requires both to match. A key whose `uuid` changed, or a section without a
 `uuid`, disables the attachment and asks for an explicit reattachment with
 empty grants, so a grant made for one library never lands on another. Whether
 `uuid` is present and stable on 1.43.6 is measured in slice 1; without it,
-Plex does not ship.
+Plex does not ship. Because the section list is cached for 30 seconds, the
+key check on rows is not enough on its own: a section replaced while the
+session is warm would pass. Every page and detail must therefore also prove
+the `uuid` from the **same** response — the container's or the row's
+`librarySectionUUID` — before rows are published or proofs cached. Where PMS
+omits it, the section list is re-read fresh after the page and compared
+before publishing. A test replaces a section between warming the session and
+fetching the next page.
 
 **Strict Part paths.** `Part.key` is upstream text, not a trusted URL. The
 transport accepts only `/library/parts/{id}/{changestamp}/{file}` where `id`
@@ -605,37 +619,36 @@ model is not.
   code typed at `plex.tv/link` on another device; the TV uses only the short
   code. They poll every 2 s, back off to 15 s after network errors, treat a
   `404` on a fresh PIN as "still waiting", and keep making new codes for up to
-  10 minutes ([`PlexSignInFlow.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlexSignInFlow.kt),
-  `runCode`, `awaitLink`; TV:
+  10 minutes ([`PlexSignInFlow.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlexSignInFlow.kt);
+  TV:
   [`PlexSignInFlow.kt`](https://github.com/NuvioMedia/NuvioTV/blob/622c6b0f258fcc147cbcf5d0405dee9c632552c8/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlexSignInFlow.kt)). On mobile
   a waiting PIN (id and code) is saved to app storage so it survives the app
-  being closed while the browser is open (`PendingPlexPin`).
+  being closed while the browser is open.
 - **Client identity and headers.** One client identifier per installation,
-  shared with their sync code (`SyncClientIdentity`). Headers:
+  shared with their sync code. Headers:
   `X-Plex-Product: Nuvio`, `X-Plex-Version`, `X-Plex-Client-Identifier`,
   `X-Plex-Platform`, `X-Plex-Device`, `X-Plex-Device-Name`,
   `X-Plex-Provides: player`, `Accept: application/json`; the token in the
-  `X-Plex-Token` header for API calls (`PlexClient.headers`, `execute`).
+  `X-Plex-Token` header for API calls.
 - **Discovery and connection choice.** `GET clients.plex.tv/api/v2/resources`
   with `includeHttps`, `includeRelay` **and** `includeIPv6`; servers that
   `provide` `server`. Each resource's `accessToken` is used, and for an owned
-  server without one, the **account token** instead (`servers`). For every
+  server without one, the **account token** instead. For every
   local connection they add a plain `http://<ip>:<port>` address, because
-  routers often block `plex.direct` names (`addresses`). They probe every
+  routers often block `plex.direct` names. They probe every
   address at once (5 in flight, 8 s each) and keep the best one whose
   `/identity` answers the right `machineIdentifier`, preferring the
   **internet** address, then home, then relay; plain HTTP only on the home
-  network (`reach`).
+  network.
 - **What is stored.** A connection with address, server id, user id and the
   server token. That token is also part of the server record **synced to the
-  user's Nuvio account** ([`ServerSync.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/ServerSync.kt),
-  `SyncedServer.token`; Plex does not override `tokenForAccount`).
+  user's Nuvio account** ([`ServerSync.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/ServerSync.kt));
+  the Plex provider does not change what is uploaded.
 - **Home and shared servers.** Shared servers (`owned: false`) are offered
   with their own resource token. Plex Home users are listed from
   `clients.plex.tv/api/v2/home/users`; choosing one calls
   `…/home/users/{uuid}/switch` with the optional PIN, and then the resource
-  list again with that user's token to get the server token for that user
-  (`homeUsers`, `switchUser`, `PlexProvider.serverFor`). The app then acts as
+  list again with that user's token to get the server token for that user. The app then acts as
   that Plex user, and Plex's own restriction profile applies.
 - **Libraries and metadata.** `/library/sections` (movie and show only);
   `/library/sections/{key}/all?type=…&includeGuids=1` paged with
@@ -643,33 +656,31 @@ model is not.
   search with `title=` per section in parallel; detail
   `/library/metadata/{ratingKey}?includeGuids=1&includeExtras=0`; all
   episodes at once with `/allLeaves`; catalogue matching by title and year,
-  then comparing the `Guid` ids, with the legacy-agent `guid` as fallback
-  (`PlexMapper`, `legacyGuidIds`). A 30 s item cache and a 60 s episode cache.
+  then comparing the `Guid` ids, with the legacy-agent `guid` as fallback. A 30 s item cache and a 60 s episode cache.
 - **Images.** `/photo/:/transcode` with width, height, `minSize=1`,
   `upscale=1` and the item's `thumb` or `art` path as `url`. Saved links carry
   only a mark naming the connection; an image-loader interceptor adds the
-  current address and the token **as a query parameter** when it downloads
-  (`PlexArtworkLink.signed`). Artwork that is already an `http(s)` URL is
-  loaded directly from that outside host (`picture`).
+  current address and the token **as a query parameter** when it downloads.
+  Artwork that is already an `http(s)` URL is loaded directly from that
+  outside host.
 - **Playback.** Direct play of `Part.key` when the container and codecs suit
   the device's player, else Plex's **universal transcoder**: `decision`, then
   `start.m3u8` with `protocol=hls`, `directStream=1`, `copyts`, a
-  `X-Plex-Client-Profile-Extra` profile, and `transcode/universal/stop` at the
-  end (`preparePlayback`, `transcodeQuery`, `decide`). Before direct play they
+  client profile sent in `X-Plex-Client-Profile-Extra`, and
+  `transcode/universal/stop` at the end. Before direct play they
   read the first byte of the Part with `Range: bytes=0-0`; a `403` there is
-  reported as "remote playback needs a Plex pass" (`checkReadable`). A chosen
+  reported as "remote playback needs a Plex pass". A chosen
   audio or subtitle track is stored on Plex with
   `PUT /library/parts/{id}?audioStreamID=&subtitleStreamID=&allParts=1`
-  (`chooseStreams`). Text subtitles (SRT, ASS, VTT, SMI) are fetched from the
-  stream's `key` with the token header (`externalSubtitles`). The player gets
+  Text subtitles (SRT, ASS, VTT, SMI) are fetched from the stream's `key`
+  with the token header. The player gets
   the PMS URL and the token header itself.
 - **Watch state.** Written to Plex: `/:/timeline` with `state`, `time`,
   `duration` and `X-Plex-Session-Identifier` during play, skipped for a stop
-  that never started so it does not clear the resume point (`report`);
-  `/:/scrobble` and `/:/unscrobble` when the user marks something watched
-  (`setPlayed`). Continue watching is read from
+  that never started so it does not clear the resume point;
+  `/:/scrobble` and `/:/unscrobble` when the user marks something watched. Continue watching is read from
   `/hubs/continueWatching/items`, with `/library/onDeck` as a fallback, and
-  filtered to the selected sections by `librarySectionID` (`resumeItems`).
+  filtered to the selected sections by `librarySectionID`.
 
 ### What we take from it
 
@@ -696,13 +707,13 @@ model is not.
 | --- | --- | --- |
 | The device talks to PMS and gets the token, the PMS address and artwork from outside hosts | The browser and TV get same-origin paths only | Every byte goes through our proxy; no client holds a Plex credential or address |
 | Artwork token in the query string | Token only in the `X-Plex-Token` header | Query tokens end up in logs and caches |
-| Owned server falls back to the account token | Only the resource token; the account token is dropped after discovery | Narrowest credential; no account-wide token at rest |
+| Owned server without a resource `accessToken` falls back to the account token | Such a resource is listed as unavailable and cannot be attached; the account token is dropped after discovery | No account-wide token stored by choice |
 | Server token synced to the user's cloud account | Token only in the local encrypted vault | Nothing leaves the NAS |
 | Waiting PIN saved to storage | PIN only in memory, bound to the admin session | No credential material written to disk; fewer NAS writes |
 | Plain `http://<lan-ip>` addresses added and relay offered | HTTPS addresses advertised for the resource only, no relay | A plain or relayed address cannot be bound to the resource, and HTTP shows the token on the network |
 | Internet address preferred | The administrator picks; local listed first | The server sits beside PMS; the internet path would make PMS treat it as remote |
 | Plex Home users and shared servers supported, Plex restrictions enforced by PMS | Owner-only v1, local grants enforced here | One Plex identity serves many local accounts; Plex's restrictions cannot stand in for ours |
-| Plex universal transcoder | Original only, converted by our FFmpeg | No Plex transcode sessions, no `location` question, no Plex Pass dependency |
+| Plex universal transcoder | Original only, converted by our FFmpeg; the Plex vocabulary has no transcoder operation, so nothing can start (or need to stop) a Plex transcode session | No Plex transcode sessions, no `location` question, no Plex Pass dependency |
 | Track choice saved with `PUT /library/parts/{id}` | Never | Read only: that writes the Plex user's preference |
 | `/:/timeline`, `/:/scrobble`, `/:/unscrobble`; Continue watching from Plex | No writes; local history | History stays here; one owner token would mix every local account into the owner's Plex history |
 | Rows of other sections dropped only from Continue watching | Every row checked for its section before use | Per-library grants are the security boundary here |
@@ -712,7 +723,7 @@ model is not.
 | Feature | v1 | Later | Not planned |
 | --- | --- | --- | --- |
 | Sign-in with the plex.tv PIN, owned servers | ✓ | | |
-| A server's own name, published through *Custom server access URLs* | ✓ | | |
+| A server's own name, published through *Custom server access URLs* | | ✓ with the TLS key pinned | |
 | A free-text server address | | | ✗ (cannot be bound to the resource) |
 | Servers shared by a friend | | ✓ after measuring filters | |
 | Plex Home managed users, one per local account | | possible | |
@@ -750,7 +761,7 @@ No SQL migration. Everything lives where Jellyfin and Emby already live.
   `machineIdentifier`; `accountId` = the plex.tv user id; `baseUrl` = the
   chosen address; `allowLan` / `allowLoopback` as today (a `local` Plex
   address normally needs `allowLan`). One new optional field,
-  `endpoint?: "local" | "remote" | "custom"`, for the admin view only; absent
+  `endpoint?: "local" | "remote"`, for the admin view only; absent
   on Jellyfin and Emby records, so their shape does not change. A failover
   list of addresses is deliberately not stored in v1.
 - **`remoteLibraries`**: `remoteId` = section key; one new optional
@@ -808,7 +819,7 @@ Points the implementation of each slice must show in its tests:
   playback and copy guards, and a failure drops the whole runtime; the
   foreign-credential matrix is a one-off release qualification (see
   [Which account](#which-plex-account-and-whose-grants-apply)).
-- A token is sent only to an HTTPS address plex.tv advertised for the
+- A token is sent only to a `*.plex.direct` HTTPS address plex.tv advertised for the
   selected owned resource; a valid but unrelated HTTPS host answering the
   right identity receives zero authenticated requests.
 - Remote artwork and mosaics are revalidated by the browser on every use.
@@ -837,7 +848,7 @@ Points the implementation of each slice must show in its tests:
 | `ratingKey` changes after a library rebuild | Local history detaches | `guid` stored for a later reconciliation |
 | Range not honoured on some PMS builds | No seeking, no read-ahead, no resume | Measure; refuse rather than serve unseekable |
 | `includeGuids=1` is not in the 1.2.5 specification | No external ids, no catalogue matching | Measure; fall back to the detail read, which carries `Guid[]` on agent-matched items |
-| `plex.direct` names blocked by router DNS-rebinding protection | Local HTTPS address fails, and plain HTTP is refused | The administrator allows `plex.direct` in the router (Plex documents it) or gives PMS a custom certificate; the message says so |
+| `plex.direct` names blocked by router DNS-rebinding protection | Local HTTPS address fails, and plain HTTP is refused | The administrator allows `plex.direct` in the router (Plex documents it); the message says so |
 | No owner-only read survives the negative controls, or sections have no stable `uuid` | Ownership or library identity cannot be proved per session | Release gate: Plex does not ship until both are measured to hold |
 | The stored resource token may be the owner's account token | A leaked state + vault + key set gives the owner's Plex account | Treated as an account-wide credential until measured; the set is already documented as a credential |
 | Removing the device in Plex may not kill the resource token | A leaked vault stays useful upstream | Measure; the removal dialog says what was measured |
@@ -899,7 +910,26 @@ Section title pages, season and episode pages, library search, detail with
 external ids, the membership proof, artwork through the photo transcoder and
 the image cache, the mosaic. Plex libraries become visible to granted accounts
 on the web, desktop, Android TV and the Samsung TV addon mirror (all read the
-same routes). Size: M.
+same routes). Two requirements reach beyond the Plex adapter:
+
+- **No outside image hosts for Plex bytes.** A Plex `thumb` or `art` that is
+  an outside `http(s)` URL is fetched only through the photo transcoder on
+  PMS, never handed to a client, and cast photos from Plex are dropped. The
+  detail view can still show catalogue enrichment (TMDB posters, cast photos)
+  for a matched title; those follow the existing secure-mode setting exactly
+  as for Jellyfin and Emby, and the documentation says so rather than
+  promising that a Plex detail page loads nothing from outside. Whether
+  enrichment images should always be proxied is a separate, provider-wide
+  decision.
+- **Android TV memory cache.** The TV app revalidates artwork over HTTP
+  (`CacheControlCacheStrategy` in `AppRoot.kt`), but a decoded poster in the
+  image loader's memory cache is shown without asking the server. Grant-
+  protected remote artwork must skip memory-cache reads, or the cache must be
+  cleared when the account's grants change, so a revoked library's posters
+  are not redrawn. This applies to Jellyfin and Emby too and is tested with a
+  warm loader.
+
+Size: M.
 
 ### Slice 3 — playback
 
@@ -953,7 +983,7 @@ before the slice that depends on it:
 | Is `GET /library/sections` the same as the documented `GET /library/sections/all`? | 1 |
 | Is there a side-effect-free owner-only read (`GET /security/resources`?) that passes every negative control listed under the ownership proof? **Release gate.** | 1 |
 | Does every section carry a `uuid`, and does it stay the same across a PMS restart and change on a re-created library? **Release gate.** | 1 |
-| Do `children`, `grandchildren`, `/all` and search rows all carry `librarySectionID`? | 2 |
+| Do `children`, `grandchildren`, `/all` and search rows all carry `librarySectionID`, and the container or rows `librarySectionUUID`? | 2 |
 | For an owned server, is the resource `accessToken` equal to the account token, and can it call plex.tv? | 1 |
 | Does removing the device under Authorized Devices invalidate the resource `accessToken`? | 1 |
 | What does a strong PIN's `expiresIn` say today, and what does polling an expired PIN return? | 1 |
