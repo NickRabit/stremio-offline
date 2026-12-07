@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -31,6 +33,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.ui.catalog.episodeCardTag
@@ -46,6 +51,7 @@ import cz.stremiooffline.tv.ui.catalog.seasonChipTag
 import cz.stremiooffline.tv.ui.catalog.seasonsOf
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.WideCard
+import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
 
 @Composable
@@ -72,9 +78,12 @@ internal fun SeriesRows(
   cardProgress: ((VideoDto) -> Float?)? = null,
   cardCompleted: ((VideoDto) -> Boolean)? = null,
   hideSpoilers: Boolean = false,
+  seasonPosters: Map<Int, String> = emptyMap(),
+  ratings: Map<String, EpisodeRating> = emptyMap(),
 ) {
   val seasons = seasonsOf(videos)
   val current = season ?: seasons.firstOrNull()
+  val posterTabs = seasons.any { seasonPosters[it] != null }
   val seasonState = remember { LazyListState() }
   var focusedSeason by remember { mutableIntStateOf(seasons.indexOf(current)) }
   LaunchedEffect(focusedSeason) {
@@ -97,11 +106,15 @@ internal fun SeriesRows(
     itemsIndexed(seasons, key = { _, value -> value }) { index, value ->
       SeasonTab(
         text = if (value == 0) stringResource(R.string.episodes_specials) else stringResource(R.string.episodes_season_number, value.toString()),
+        number = value,
+        poster = seasonPosters[value],
+        posterTabs = posterTabs,
+        imageUrl = imageUrl,
         current = value == current,
         onClick = { onSeason(value) },
         modifier = Modifier
           .testTag(seasonChipTag(value))
-          .then(if (index == focusedSeason) Modifier.focusRequester(seasonFocus) else Modifier)
+          .then(if (value == current) Modifier.focusRequester(seasonFocus) else Modifier)
           .onFocusChanged { if (it.hasFocus) focusedSeason = index },
       )
     }
@@ -141,7 +154,10 @@ internal fun SeriesRows(
       } else {
         null
       }
-      val completed = cardCompleted?.invoke(video) ?: (resumeIndex >= 0 && index < resumeIndex)
+      val ownCompleted = cardCompleted?.invoke(video)
+      val completed = ownCompleted ?: (resumeIndex >= 0 && index < resumeIndex)
+      val spoilerHidden = hideSpoilers && ownCompleted != true && (progress == null || progress <= 0f)
+      val rating = if (spoilerHidden) null else video.id?.let(ratings::get)
       WideCard(
         label = video.numbered ?: video.label,
         caption = video.title ?: video.name,
@@ -150,7 +166,8 @@ internal fun SeriesRows(
         completed = completed,
         // Only the episode's own mark or progress reveals it: the finished mark guessed from
         // the resume position says nothing about episodes a viewer may have skipped.
-        spoilerHidden = hideSpoilers && cardCompleted?.invoke(video) != true && (progress == null || progress <= 0f),
+        spoilerHidden = spoilerHidden,
+        ratingLabel = rating?.let { ratingText(it.rating, LocalConfiguration.current.locales[0]) },
         cardTag = cardTag(video),
         selected = index == focusIndex,
         onClick = { onSelect(video) },
@@ -176,11 +193,22 @@ internal fun SeriesRows(
 }
 private val SeasonTabPadding = 14.dp
 
+internal fun seasonPosterTag(season: Int): String = "season_poster_$season"
+
 /** One season in the picker: plain text, the current season underlined, the focused one filled. */
 @Composable
-private fun SeasonTab(text: String, current: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SeasonTab(
+  text: String,
+  number: Int,
+  poster: String?,
+  posterTabs: Boolean,
+  imageUrl: (String?) -> String?,
+  current: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   var focused by remember { mutableStateOf(false) }
-  val shape = RoundedCornerShape(999.dp)
+  val shape = RoundedCornerShape(if (posterTabs) 8.dp else 999.dp)
   Surface(
     onClick = onClick,
     modifier = modifier.onFocusChanged { focused = it.isFocused },
@@ -192,9 +220,32 @@ private fun SeasonTab(text: String, current: Boolean, onClick: () -> Unit, modif
     ),
   ) {
     Column(
-      Modifier.padding(horizontal = SeasonTabPadding, vertical = 6.dp),
+      Modifier.padding(horizontal = if (posterTabs) 6.dp else SeasonTabPadding, vertical = 6.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+      if (posterTabs) {
+        Box(
+          Modifier
+            .width(56.dp)
+            .height(84.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Tokens.Panel2),
+          contentAlignment = Alignment.Center,
+        ) {
+          if (poster == null) {
+            Text(number.toString(), color = if (focused || current) Tokens.Text else Tokens.Muted, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+          } else {
+            AsyncImage(
+              model = imageUrl(poster),
+              contentDescription = null,
+              imageLoader = sessionImageLoader(),
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize().testTag(seasonPosterTag(number)),
+            )
+          }
+        }
+        Spacer(Modifier.height(5.dp))
+      }
       Text(
         text,
         color = if (focused || current) Tokens.Text else Tokens.Muted,

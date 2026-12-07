@@ -27,6 +27,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,7 +47,13 @@ const val NEXT_EPISODE_COUNTDOWN_S = 5
  * next episode over at zero. The picture keeps playing behind it.
  */
 @Composable
-fun NextEpisodeOffer(title: String, onPlay: () -> Unit, onDismiss: () -> Unit, focus: FocusRequester? = null) {
+fun NextEpisodeOffer(
+  title: String,
+  onPlay: () -> Unit,
+  onDismiss: () -> Unit,
+  focus: FocusRequester? = null,
+  rating: String? = null,
+) {
   var seconds by remember(title) { mutableIntStateOf(NEXT_EPISODE_COUNTDOWN_S) }
   BackHandler { onDismiss() }
   LaunchedEffect(title) {
@@ -55,7 +63,7 @@ fun NextEpisodeOffer(title: String, onPlay: () -> Unit, onDismiss: () -> Unit, f
     }
     onPlay()
   }
-  NextEpisodeCard(title = title, seconds = seconds, onPlay = onPlay, focus = focus)
+  NextEpisodeCard(title = title, seconds = seconds, onPlay = onPlay, focus = focus, rating = rating)
 }
 
 /**
@@ -63,8 +71,15 @@ fun NextEpisodeOffer(title: String, onPlay: () -> Unit, onDismiss: () -> Unit, f
  * down five seconds, and OK starts it at once; Back dismisses it, which the shell owns.
  */
 @Composable
-fun NextEpisodeCard(title: String, seconds: Int, onPlay: () -> Unit, focus: FocusRequester? = null) {
+fun NextEpisodeCard(
+  title: String,
+  seconds: Int,
+  onPlay: () -> Unit,
+  focus: FocusRequester? = null,
+  rating: String? = null,
+) {
   val ownedFocus = remember { FocusRequester() }
+  val ratingDescription = rating?.let { stringResource(R.string.episodes_rating, it) }
   LaunchedEffect(focus) { focus?.let { runCatching { it.requestFocus() } } }
   Column(
     modifier = Modifier
@@ -81,11 +96,13 @@ fun NextEpisodeCard(title: String, seconds: Int, onPlay: () -> Unit, focus: Focu
       }
       .background(Brush.verticalGradient(listOf(Tokens.Panel, Color(0xFF11161E))), RoundedCornerShape(14.dp))
       .border(1.5.dp, Tokens.Accent2, RoundedCornerShape(14.dp))
+      .then(if (ratingDescription != null) Modifier.semantics { contentDescription = ratingDescription } else Modifier)
       .padding(horizontal = 22.dp, vertical = 18.dp),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Text(stringResource(R.string.player_up_next), color = Tokens.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
     Text(title, color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
+    if (rating != null) Text("★ $rating", color = Tokens.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     Text(stringResource(R.string.player_up_next_countdown, seconds.toString()), color = Tokens.Muted, fontSize = 12.sp)
     Text(stringResource(R.string.player_play_now), color = Tokens.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
   }

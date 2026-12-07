@@ -89,7 +89,10 @@ import cz.stremiooffline.tv.ui.detail.TitleExtraFacts
 import cz.stremiooffline.tv.ui.detail.TitleExtrasRows
 import cz.stremiooffline.tv.ui.detail.TitleExtrasState
 import cz.stremiooffline.tv.ui.detail.InspectedTitleTechBlock
+import cz.stremiooffline.tv.ui.detail.CatalogueNextOfferEffect
 import cz.stremiooffline.tv.ui.detail.downIntoExtras
+import cz.stremiooffline.tv.ui.detail.rememberEpisodeRatings
+import cz.stremiooffline.tv.ui.detail.seasonPosterMap
 import cz.stremiooffline.tv.ui.detail.scrollToTopOnFocus
 import cz.stremiooffline.tv.ui.library.RemoteSeriesBulkHost
 import cz.stremiooffline.tv.ui.sessionImageLoader
@@ -1226,12 +1229,24 @@ fun CatalogDetailScreen(
   }
 
   // The player above moves on to the episode after the selected one, picked by this detail's rules.
-  LaunchedEffect(nextBridge, pick.selectedVideo?.id, meta.videos, baseTitle) {
-    val bridge = nextBridge ?: return@LaunchedEffect
-    bridge.offer = catalogueEpisodeAfter(meta.videos.orEmpty(), pick.selectedVideo)?.let { video ->
-      CatalogueNextOffer("$baseTitle · ${episodeLine(video)}", { selectVideo(video); pick.season = video.season ?: pick.season; armPendingPlay() }, { cancelPendingPlay() })
-    }
-  }
+  CatalogueNextOfferEffect(
+    api = api,
+    bridge = nextBridge,
+    seriesId = args.meta.id,
+    videos = meta.videos.orEmpty(),
+    currentVideo = pick.selectedVideo,
+    enabled = access.extras && ui.extras.extras != null,
+    hideSpoilers = settings.hideSpoilers,
+    offerKey = baseTitle,
+    offer = { video, rating ->
+      CatalogueNextOffer(
+        title = "$baseTitle · ${episodeLine(video)}",
+        advance = { selectVideo(video); pick.season = video.season ?: pick.season; armPendingPlay() },
+        cancel = { cancelPendingPlay() },
+        rating = rating,
+      )
+    },
+  )
 
   // The deadline starts when OK arms the wait, not when the first stream lands.
   LaunchedEffect(pendingPlay) {
@@ -1606,6 +1621,14 @@ fun CatalogDetailScreen(
             { video -> ownEpisodeCompleted(ui.episodeProgress, video.id) }
           } else null,
           hideSpoilers = rememberHideSpoilers(api, args.meta.id),
+          seasonPosters = ui.extras.extras?.seasons.orEmpty().seasonPosterMap(),
+          ratings = rememberEpisodeRatings(
+            api = api,
+            seriesId = args.meta.id,
+            season = pick.season ?: defaultSeason(videos),
+            videos = videos,
+            enabled = access.extras && ui.extras.extras != null,
+          ),
         )
       }
       if (access.extras) {
