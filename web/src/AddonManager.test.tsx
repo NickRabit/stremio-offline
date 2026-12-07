@@ -315,8 +315,8 @@ it("Cinemeta cannot be switched off, demoted to sources, or removed", async () =
   const roles = [...host.querySelectorAll<HTMLButtonElement>(".addon-edit-card .addon-role-switch button")].map((item) => item.textContent);
   expect(roles).not.toContain("Sources only");
   expect(button("Remove addon")).toBeUndefined();
-  // Cinemeta is everybody's, so there is no access list to edit and no count on its card.
-  expect(section("Access")).toBeUndefined();
+  // Cinemeta still serves catalogues to the accounts granted it, so its access list stays editable.
+  expect(section("Access")).toBeDefined();
   expect(host.querySelector(".addon-card")?.textContent).not.toContain("Administrators only");
 });
 

@@ -396,7 +396,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
             </label>;
           })}</div>
         </details>}
-        {!addon.essential && <details className="addon-edit-section">
+        <details className="addon-edit-section">
           <summary><h3>{t("addons.sectionAccess")}</h3><small className="addon-edit-summary">{accessSummary}</small></summary>
           <p>{t("addons.accessHint")}</p>
           <div className="addon-feed-list addon-access-list">
@@ -414,7 +414,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
             })}
           </div>
           {accounts && visibleAccounts.length === 0 && <p className="identify-hint">{t("addons.accessNoAccounts")}</p>}
-        </details>}
+        </details>
         {streams && <details className="addon-edit-section">
           <summary><h3>{t("addons.whereToStore")}</h3></summary>
           <p>{t("addons.whereToStoreHint")}</p>

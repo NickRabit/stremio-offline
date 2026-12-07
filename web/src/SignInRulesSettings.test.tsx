@@ -168,11 +168,11 @@ it("shows a new block in the attempts card once the rules card announces it", as
   expect(badge()?.textContent).toBe(en["stats.rules.blocked"]);
 });
 
-it("offers the sign-in periods up to 90 days only", async () => {
+it("offers the sign-in periods from the last hour up to 90 days", async () => {
   fetchMock.mockImplementation(attemptsFetch("192.0.2.9"));
   await renderSecurity();
   const labels = [...host.querySelectorAll(".sign-in-attempts-settings .stats-periods button")].map((button) => button.textContent);
-  expect(labels).toEqual([en["stats.period.day"], en["stats.period.week"], en["stats.period.month"], en["stats.period.quarter"]]);
+  expect(labels).toEqual([en["stats.period.hour"], en["stats.period.day"], en["stats.period.week"], en["stats.period.month"], en["stats.period.quarter"]]);
 });
 
 it("keeps a half-typed reason when another card on the page changes the rules", async () => {

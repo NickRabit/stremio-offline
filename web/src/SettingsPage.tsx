@@ -249,6 +249,7 @@ function SubtitleAppearanceSettings({ settings, restricted, onSave }: {
 }
 
 const SETTINGS_PANEL_ID = "settings-panel";
+const SETTINGS_HEADING_ID = "settings-section-heading";
 
 const DOWNLOAD_WINDOW_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -334,6 +335,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
   const [reveal, setReveal] = useState<{ section: SettingsSectionId; term: Key; nonce: number } | null>(null);
   const indexScrollTop = useRef(0);
   const focusSelectedOnIndex = useRef(false);
+  // On a phone the index tab disappears when a section opens, so focus moves to the section heading.
+  const focusDetailHeading = useRef(false);
   const revealElement = useRef<HTMLElement | null>(null);
   const revealTimer = useRef<number | undefined>(undefined);
 
@@ -359,6 +362,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     setReveal(term ? { section: next, term, nonce: Date.now() } : null);
     try { sessionStorage.setItem(SETTINGS_SECTION_KEY, next); } catch { /* private mode may refuse storage */ }
     if (narrow) {
+      focusDetailHeading.current = true;
       setDetail(true);
       scrollWindow(0);
     }
@@ -381,6 +385,12 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
     window.addEventListener(SETTINGS_SECTION_EVENT, onOpen);
     return () => window.removeEventListener(SETTINGS_SECTION_EVENT, onOpen);
   });
+
+  useEffect(() => {
+    if (!narrow || !detail || !focusDetailHeading.current) return;
+    focusDetailHeading.current = false;
+    document.getElementById(SETTINGS_HEADING_ID)?.focus({ preventScroll: true });
+  }, [detail, narrow, section]);
 
   useEffect(() => {
     if (!narrow || detail || !focusSelectedOnIndex.current) return;
@@ -527,11 +537,11 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         {narrow && <button type="button" className="settings-back" onClick={returnToIndex}><ChevronLeft aria-hidden="true"/>{t("settings.back")}</button>}
         <header className="settings-section-header">
           <i>{(() => { const Icon = selectedSection.icon; return <Icon aria-hidden="true"/>; })()}</i>
-          <div><h2>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
+          <div><h2 id={SETTINGS_HEADING_ID} tabIndex={-1}>{t(selectedSection.title)}</h2><p>{t(selectedSection.text)}</p></div>
           <span className={`scope-badge settings-scope-${selectedSection.group}`}>{t(`settings.scope.${selectedSection.group}` as Key)}</span>
         </header>
         <SettingsSectionTitle.Provider value={t(selectedSection.title)}>
-        <div className="settings-grid" id={SETTINGS_PANEL_ID} role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
+        <div className="settings-grid" id={SETTINGS_PANEL_ID} role="tabpanel" aria-labelledby={SETTINGS_HEADING_ID}>
       {section === "general" && <section className="panel settings-section language-section">
         <SettingControl title={t("settings.uiLanguage")} text={t("settings.uiLanguageHint")}>
           <select aria-label={t("settings.uiLanguage")} disabled={restricted} value={locale} onChange={(event) => {
@@ -716,7 +726,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
           </select>
         </SettingControl>
       </section>}
-      {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onNotify={onNotify} onError={onError}/></section>}
+      {section === "users" && <section className="panel settings-section user-manager-section"><SettingsSectionHead icon={<Users/>} title={t("users.title")} text={t("users.hint")}/><UserManager session={session} restricted={restricted} onChanged={onLibrariesChanged} onAddonsChanged={() => void onAddonsChanged().catch(onError)} onAccountsChanged={() => { void api.me().then((next) => { if (!("setup" in next)) { const updated = { ...session, ...next }; if (!("avatar" in next)) delete updated.avatar; onSession(updated); } }).catch(() => undefined); }} onNotify={onNotify} onError={onError}/></section>}
       {section === "security" && <>
         <section className="panel settings-section sign-in-settings">
           <SettingsSectionHead icon={<ShieldCheck/>} title={t("settings.signInTitle")}/>

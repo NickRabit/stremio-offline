@@ -55,10 +55,10 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onAddonsChanged, onNotify = vi.fn(), onError = vi.fn() }:
   { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
     lists?: Array<{ id: string; name: string; own?: boolean }>; locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean; tvAddonActive?: boolean;
-    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onNotify?: (message: string) => void;
+    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onAddonsChanged?: () => void; onNotify?: (message: string) => void;
     onError?: (error: unknown) => void }) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if ((init?.method ?? "GET") !== "GET") {
@@ -80,7 +80,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     }
     return json({});
   });
-  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onError={onError} onNotify={onNotify}/>); });
+  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onAddonsChanged={onAddonsChanged} onError={onError} onNotify={onNotify}/>); });
   await flush();
 };
 
@@ -820,4 +820,22 @@ it("still lets an administrator add accounts when the sign-in locks cannot be re
   const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === "Add account");
   expect(add?.disabled).toBe(false);
   expect(onError).toHaveBeenCalledTimes(1);
+});
+
+it("an addon grant changed here tells the shared addon list to catch up", async () => {
+  // The Add-ons editor submits the whole grant list from the shared copy, so a stale copy would
+  // quietly hand back access revoked here.
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
+  const onAddonsChanged = vi.fn();
+  await mount({
+    session: admin, users: [account(), bob],
+    addons: [addon({ allowedUsers: ["usr_00000002"] })],
+    onWrite: (url) => url.startsWith("/api/addons/") ? addon({ allowedUsers: [] }) : undefined,
+    onAddonsChanged,
+  });
+  await editAccount("bob");
+  await openPane("Addons");
+  await clickBox("Alpha is available to this account");
+  await flush();
+  expect(onAddonsChanged).toHaveBeenCalledTimes(1);
 });

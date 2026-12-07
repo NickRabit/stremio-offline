@@ -51,8 +51,10 @@ const remoteGrantLabel = (remote: AdminRemoteLibrary, libraries: AdminRemoteLibr
 
 /** The accounts of this instance. Only an administrator renders it; an ordinary user is
  *  never shown the rows, let alone offered a control the API would refuse. */
-export function UserManager({ session, restricted = false, onChanged, onAccountsChanged, onNotify, onError }: {
+export function UserManager({ session, restricted = false, onChanged, onAccountsChanged, onAddonsChanged, onNotify, onError }: {
   session: Session; restricted?: boolean; onChanged?: () => void;
+  /** An addon grant changed here: the shared addon list the Add-ons editor submits from must catch up. */
+  onAddonsChanged?: () => void;
   /** An account was edited or removed: who may switch profiles, this session included, may have changed. */
   onAccountsChanged?: () => void;
   onNotify: (message: string) => void; onError: (error: unknown) => void;
@@ -206,6 +208,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       onAddonUpdated={(addon) => {
         updateGrantCounts("addons", addons.find((row) => row.key === addon.key)?.allowedUsers ?? [], addon.allowedUsers ?? []);
         setAddons((rows) => rows.map((row) => row.key === addon.key ? addon : row));
+        onAddonsChanged?.();
       }}
       onChanged={onChanged} onRemove={remove} onNotify={onNotify} onError={onError}/>}
   </div>;

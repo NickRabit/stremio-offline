@@ -78,6 +78,7 @@ export function SignInRulesSettings({ onError }: { onError(error: unknown): void
 
 /** The sign-in log kept by the server: attempts are kept 30 days, summaries 90, so the periods stop there. */
 const ATTEMPT_PERIODS = [
+  { hours: 1, key: "stats.period.hour" },
   { hours: 24, key: "stats.period.day" },
   { hours: 168, key: "stats.period.week" },
   { hours: 720, key: "stats.period.month" },

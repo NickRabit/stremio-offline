@@ -3232,6 +3232,8 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
 .subtitle-preview{position:relative;width:100%;max-width:480px;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:linear-gradient(160deg,#18202b,#030507 72%)}.subtitle-preview{container-type:inline-size}.subtitle-preview .player-subtitles{left:5%;right:5%;bottom:calc(var(--player-bottom-height,0px) + 12px + var(--sub-lift,0px));font-size:calc(clamp(12px,4cqw,28px) * var(--sub-scale,1))}
 .subtitle-preview-sticky{position:sticky;top:82px;z-index:2;display:grid;gap:8px;padding:12px 0;background:#161b24;border-bottom:1px solid var(--line)}
 @media(max-width:700px){.subtitle-preview-sticky{top:66px}}
+/* A landscape phone has no room for a pinned preview and the controls under it. */
+@media(max-height:560px){.subtitle-preview-sticky{position:static}}
 .two-factor-card{width:min(480px,100%)}
 .desktop-recovery-card{width:min(520px,100%)}
 .desktop-recovery-key{padding:12px;border-radius:10px;background:var(--panel2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;user-select:all}

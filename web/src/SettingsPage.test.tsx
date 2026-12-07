@@ -533,6 +533,9 @@ describe("SettingsPage search and external opens", () => {
     await selectTab("Account");
     expect(index.hidden).toBe(true);
     expect(content.hidden).toBe(false);
+    // The index tab just disappeared, so focus lands on the heading of what opened.
+    expect(document.activeElement?.id).toBe("settings-section-heading");
+    expect(document.activeElement?.textContent).toBe("Account");
     const back = host.querySelector<HTMLButtonElement>(".settings-back")!;
     expect(back.textContent?.trim()).toBe(en["settings.back"]);
     await act(async () => { back.click(); });
@@ -580,7 +583,8 @@ describe("SettingsPage search and external opens", () => {
     await render({}, false, "user");
     expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`), "a server control must not stay on screen").toBeNull();
     expect(selectedTab()?.id).toBe("settings-tab-general");
-    expect(host.querySelector("#settings-panel")?.getAttribute("aria-labelledby")).toBe("settings-tab-general");
+    expect(host.querySelector("#settings-panel")?.getAttribute("aria-labelledby")).toBe("settings-section-heading");
+    expect(host.querySelector("#settings-section-heading")?.textContent).toBe("General");
   });
 
   it("moves administrator sign-in controls into Security and privacy in order", async () => {
