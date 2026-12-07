@@ -6,6 +6,7 @@ specification 1.2.5 published at [developer.plex.tv/pms](https://developer.plex.
 Roadmap row: [Plex as a third media server](roadmap.md#rechecked-on-2026-12-03).
 
 Related: [Jellyfin and Emby libraries](media-server-libraries-spec.md),
+[how Nuvio does it](#how-nuvio-does-it),
 [media-server management](media-server-management.md),
 [desktop media-server credentials](desktop-media-servers.md),
 [accounts and child accounts](users.md).
@@ -572,6 +573,139 @@ old prefix and the new suffix are the same file. The owner may always download; 
 the documented `403` on a Part (the owner forbids downloads) maps to the
 existing "the media server does not allow downloading" refusal. External SRT
 subtitles are copied as sidecars. Copies are never transcoded upstream.
+
+## How Nuvio does it
+
+Nuvio added Plex in Nuvio Mobile 1.1 and NuvioTV 1.2. Both apps are open source
+under the **GPL-3.0**, so this section describes their approach and links to
+it; none of their code is copied here or into this repository. Read on
+2026-12-07 at [NuvioMobile `30f3990`](https://github.com/NuvioMedia/NuvioMobile/tree/30f3990fe1dd0edccc4d067780153c6fcf323bbb)
+and [NuvioTV `622c6b0`](https://github.com/NuvioMedia/NuvioTV/tree/622c6b0f258fcc147cbcf5d0405dee9c632552c8).
+The two implementations are nearly the same; the mobile paths are given first.
+
+The basic difference matters more than any detail. Nuvio is a **player on the
+viewer's own device** that talks to PMS directly, with one Plex identity per
+device. This server is a **proxy for several local accounts**, and no client
+ever talks to Plex. So Nuvio's request mapping is a good guide, but its trust
+model is not.
+
+### What they do
+
+- **Code layout.** A Plex client for headers and status mapping
+  ([`PlexClient.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/plex/PlexClient.kt)), a plex.tv client
+  ([`PlexAccountClient.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/plex/PlexAccountClient.kt)), the
+  provider behind their shared media-server interface
+  ([`PlexProvider.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/plex/PlexProvider.kt),
+  [`ServerProvider.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/ServerProvider.kt)), a mapper
+  ([`PlexMapper.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/plex/PlexMapper.kt)) and artwork signing
+  ([`PlexArtwork.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/plex/PlexArtwork.kt)). TV:
+  [`data/mediaserver/plex/`](https://github.com/NuvioMedia/NuvioTV/tree/622c6b0f258fcc147cbcf5d0405dee9c632552c8/app/src/main/java/com/nuvio/tv/data/mediaserver/plex).
+- **Sign-in.** The legacy plex.tv PIN, not the JWT one. Mobile uses a strong
+  code and the `app.plex.tv/auth` page in the phone's browser, or a short
+  code typed at `plex.tv/link` on another device; the TV uses only the short
+  code. They poll every 2 s, back off to 15 s after network errors, treat a
+  `404` on a fresh PIN as "still waiting", and keep making new codes for up to
+  10 minutes ([`PlexSignInFlow.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlexSignInFlow.kt),
+  `runCode`, `awaitLink`; TV:
+  [`PlexSignInFlow.kt`](https://github.com/NuvioMedia/NuvioTV/blob/622c6b0f258fcc147cbcf5d0405dee9c632552c8/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlexSignInFlow.kt)). On mobile
+  a waiting PIN (id and code) is saved to app storage so it survives the app
+  being closed while the browser is open (`PendingPlexPin`).
+- **Client identity and headers.** One client identifier per installation,
+  shared with their sync code (`SyncClientIdentity`). Headers:
+  `X-Plex-Product: Nuvio`, `X-Plex-Version`, `X-Plex-Client-Identifier`,
+  `X-Plex-Platform`, `X-Plex-Device`, `X-Plex-Device-Name`,
+  `X-Plex-Provides: player`, `Accept: application/json`; the token in the
+  `X-Plex-Token` header for API calls (`PlexClient.headers`, `execute`).
+- **Discovery and connection choice.** `GET clients.plex.tv/api/v2/resources`
+  with `includeHttps`, `includeRelay` **and** `includeIPv6`; servers that
+  `provide` `server`. Each resource's `accessToken` is used, and for an owned
+  server without one, the **account token** instead (`servers`). For every
+  local connection they add a plain `http://<ip>:<port>` address, because
+  routers often block `plex.direct` names (`addresses`). They probe every
+  address at once (5 in flight, 8 s each) and keep the best one whose
+  `/identity` answers the right `machineIdentifier`, preferring the
+  **internet** address, then home, then relay; plain HTTP only on the home
+  network (`reach`).
+- **What is stored.** A connection with address, server id, user id and the
+  server token. That token is also part of the server record **synced to the
+  user's Nuvio account** ([`ServerSync.kt`](https://github.com/NuvioMedia/NuvioMobile/blob/30f3990fe1dd0edccc4d067780153c6fcf323bbb/composeApp/src/commonMain/kotlin/com/nuvio/app/features/servers/ServerSync.kt),
+  `SyncedServer.token`; Plex does not override `tokenForAccount`).
+- **Home and shared servers.** Shared servers (`owned: false`) are offered
+  with their own resource token. Plex Home users are listed from
+  `clients.plex.tv/api/v2/home/users`; choosing one calls
+  `…/home/users/{uuid}/switch` with the optional PIN, and then the resource
+  list again with that user's token to get the server token for that user
+  (`homeUsers`, `switchUser`, `PlexProvider.serverFor`). The app then acts as
+  that Plex user, and Plex's own restriction profile applies.
+- **Libraries and metadata.** `/library/sections` (movie and show only);
+  `/library/sections/{key}/all?type=…&includeGuids=1` paged with
+  `X-Plex-Container-Start` / `-Size`, sorted `addedAt:desc` or `titleSort`;
+  search with `title=` per section in parallel; detail
+  `/library/metadata/{ratingKey}?includeGuids=1&includeExtras=0`; all
+  episodes at once with `/allLeaves`; catalogue matching by title and year,
+  then comparing the `Guid` ids, with the legacy-agent `guid` as fallback
+  (`PlexMapper`, `legacyGuidIds`). A 30 s item cache and a 60 s episode cache.
+- **Images.** `/photo/:/transcode` with width, height, `minSize=1`,
+  `upscale=1` and the item's `thumb` or `art` path as `url`. Saved links carry
+  only a mark naming the connection; an image-loader interceptor adds the
+  current address and the token **as a query parameter** when it downloads
+  (`PlexArtworkLink.signed`). Artwork that is already an `http(s)` URL is
+  loaded directly from that outside host (`picture`).
+- **Playback.** Direct play of `Part.key` when the container and codecs suit
+  the device's player, else Plex's **universal transcoder**: `decision`, then
+  `start.m3u8` with `protocol=hls`, `directStream=1`, `copyts`, a
+  `X-Plex-Client-Profile-Extra` profile, and `transcode/universal/stop` at the
+  end (`preparePlayback`, `transcodeQuery`, `decide`). Before direct play they
+  read the first byte of the Part with `Range: bytes=0-0`; a `403` there is
+  reported as "remote playback needs a Plex pass" (`checkReadable`). A chosen
+  audio or subtitle track is stored on Plex with
+  `PUT /library/parts/{id}?audioStreamID=&subtitleStreamID=&allParts=1`
+  (`chooseStreams`). Text subtitles (SRT, ASS, VTT, SMI) are fetched from the
+  stream's `key` with the token header (`externalSubtitles`). The player gets
+  the PMS URL and the token header itself.
+- **Watch state.** Written to Plex: `/:/timeline` with `state`, `time`,
+  `duration` and `X-Plex-Session-Identifier` during play, skipped for a stop
+  that never started so it does not clear the resume point (`report`);
+  `/:/scrobble` and `/:/unscrobble` when the user marks something watched
+  (`setPlayed`). Continue watching is read from
+  `/hubs/continueWatching/items`, with `/library/onDeck` as a fallback, and
+  filtered to the selected sections by `librarySectionID` (`resumeItems`).
+
+### What we take from it
+
+- The plex.tv calls and their order: PIN, `user`, `resources`; a 2 s poll; a
+  `404` on a fresh PIN counted as waiting; a PIN lifetime floor. Their code
+  also shows that plex.tv may briefly answer `404` for a fresh PIN, which the
+  PIN-expiry open question must account for.
+- `/identity` as the first request to every candidate address and the
+  `machineIdentifier` comparison — the same check this spec puts first.
+- The request mapping: `type=1|2` on `/all`, `includeGuids=1` (they rely on it
+  on current servers, which lowers the risk listed above), `title=` search per
+  section, the `Guid` list with the legacy `guid` fallback for older agents,
+  and `/allLeaves` for one-request episode matching.
+- `/photo/:/transcode` with `minSize=1` and `upscale=1` for fixed sizes.
+- Reading the first byte of a Part as a cheap check before a playback starts,
+  and reading a `403` on a Part as Plex's remote-playback block, which gives
+  the administrator a clear message instead of a generic failure.
+- Treating Plex JSON leniently where versions differ (a tag id as a number in
+  one release and a string in another), while keeping our response size caps.
+
+### What we deliberately do differently
+
+| Nuvio | Here | Why |
+| --- | --- | --- |
+| The device talks to PMS and gets the token, the PMS address and artwork from outside hosts | The browser and TV get same-origin paths only | Every byte goes through our proxy; no client holds a Plex credential or address |
+| Artwork token in the query string | Token only in the `X-Plex-Token` header | Query tokens end up in logs and caches |
+| Owned server falls back to the account token | Only the resource token; the account token is dropped after discovery | Narrowest credential; no account-wide token at rest |
+| Server token synced to the user's cloud account | Token only in the local encrypted vault | Nothing leaves the NAS |
+| Waiting PIN saved to storage | PIN only in memory, bound to the admin session | No credential material written to disk; fewer NAS writes |
+| Plain `http://<lan-ip>` addresses added and relay offered | HTTPS addresses advertised for the resource only, no relay | A plain or relayed address cannot be bound to the resource, and HTTP shows the token on the network |
+| Internet address preferred | The administrator picks; local listed first | The server sits beside PMS; the internet path would make PMS treat it as remote |
+| Plex Home users and shared servers supported, Plex restrictions enforced by PMS | Owner-only v1, local grants enforced here | One Plex identity serves many local accounts; Plex's restrictions cannot stand in for ours |
+| Plex universal transcoder | Original only, converted by our FFmpeg | No Plex transcode sessions, no `location` question, no Plex Pass dependency |
+| Track choice saved with `PUT /library/parts/{id}` | Never | Read only: that writes the Plex user's preference |
+| `/:/timeline`, `/:/scrobble`, `/:/unscrobble`; Continue watching from Plex | No writes; local history | History stays here; one owner token would mix every local account into the owner's Plex history |
+| Rows of other sections dropped only from Continue watching | Every row checked for its section before use | Per-library grants are the security boundary here |
 
 ## Feature matrix
 
