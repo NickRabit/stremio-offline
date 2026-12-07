@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -23,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The season picker and episode row a series detail draws under its actions. */
 @RunWith(RobolectricTestRunner::class)
@@ -87,7 +90,16 @@ class SeriesRowsTest {
     mount(null, ratings = mapOf("s1e1" to EpisodeRating(8.5, 123)))
 
     compose.onNodeWithText("★ 8.5", substring = true).assertExists()
-    compose.onNodeWithText("Episode 1  ★ 8.5").assertContentDescriptionEquals("Episode 1, Rating 8.5 out of 10, TMDB")
+    compose.onNodeWithText("★ 8.5", substring = true).assertContentDescriptionEquals("Episode 1, Rating 8.5 out of 10, TMDB")
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE) // real text measuring, so the long title takes its true width
+  fun `a long episode title shortens and keeps the rating visible`() {
+    val long = VideoDto(id = "s1e1", title = "...And the Bag's in the River and Then Some More Words", season = 1, episode = 1)
+    mount(null, ratings = mapOf("s1e1" to EpisodeRating(8.5, 123)), episodeVideos = listOf(long))
+
+    compose.onNodeWithText("★ 8.5", useUnmergedTree = true).assertIsDisplayed().assertWidthIsAtLeast(20.dp)
   }
 
   @Test
