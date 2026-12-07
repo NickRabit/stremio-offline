@@ -136,6 +136,7 @@
   <string name="favorite_add">Pridať k obľúbeným</string>
   <string name="favorite_remove">Odstrániť z obľúbených</string>
   <string name="episodes_season_number">sezóna %1$s</string>
+  <string name="episodes_rating">Hodnotenie %1$s z 10, TMDB</string>
   <string name="downloads_waiting_debrid">Čakanie na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrent nie je možné prehrať priamo. Pridajte ho do knižnice.</string>
   <string name="err_download_library_not_allowed">Tento účet sa nemusí stiahnuť do knižnice.</string>

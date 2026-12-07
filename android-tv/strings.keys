@@ -135,6 +135,7 @@ player.sourceKept
 favorite.add
 favorite.remove
 episodes.seasonNumber
+episodes.rating
 downloads.waitingDebrid
 err.torrentNotPlayable
 err.downloadLibraryNotAllowed

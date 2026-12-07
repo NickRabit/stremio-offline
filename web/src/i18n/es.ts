@@ -733,6 +733,8 @@ export const es: Catalog = {
   "episodes.season": "Temporada",
   "episodes.seasonNumber": "Temporada {season}",
   "episodes.seasonShort": "Temporada {season}",
+  "episodes.rating": "Valoración {rating} de 10, TMDB",
+  "episodes.ratingVotes": "TMDB, votos: {votes}",
   "episodes.specials": "Episodios especiales",
   "episodes.wholeShow": "Toda la serie",
   "episodes.downloadSeason": "Descargar toda la temporada {season}",

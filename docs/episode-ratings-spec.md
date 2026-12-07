@@ -1,6 +1,6 @@
 # Episode ratings and season posters
 
-Status: proposed (roadmap row *Episode ratings and season posters*, rechecked
+Status: accepted 2026-12-07, in progress (roadmap row *Episode ratings and season posters*, rechecked
 on 2026-12-03). Builds on [title-detail-spec.md](title-detail-spec.md).
 
 ## Goal
@@ -158,7 +158,7 @@ Lessons taken over:
 - IMDb, Rotten Tomatoes or Trakt episode ratings (belongs to *More ratings*
   through MDBList, later).
 - Ratings or season posters in the catalogue side panel, on Home cards, in
-  the player's Up next card or in the Samsung TV addon.
+  the web player's Up next card or in the Samsung TV addon.
 - The local-library series view without a catalogue identity
   (`LocalSeriesDetail.tsx`): it has no TMDB series id to ask with.
 - Sorting or filtering episodes by rating; a rating heatmap.
@@ -183,16 +183,19 @@ at the end):
    test a missing date on either side and reordered same-day releases: show
    the rating only with a matching TMDB episode ID. Also cover a conflicting
    ID, a unique date within tolerance, and a matched season 0 special.
-3. **Android TV**: the same on `SeriesRows`. Robolectric tests for the rating
+3. **Android TV**: the same on `SeriesRows`, and the rating on the player's
+   Up next card. Robolectric tests for the rating
    text and the poster tab, then a D-pad walk on the API 31 and API 34 TV
    emulators: move along the season tabs, down into the episodes, back up.
 4. **Docs**: [Title detail](title-detail-spec.md), the roadmap row moved to
    *Implemented*, and a patch version bump.
 
-## Open questions for the owner
+## Owner decisions (2026-12-07)
 
-1. Season tiles on the web instead of the dropdown (recommended), or keep the
-   dropdown and only show the current season's poster beside it?
-2. Is 5 votes the right floor, or show every TMDB rating?
-3. Should ratings also appear in the player's episode list on the TV, or only
-   in the detail (proposed: only the detail)?
+1. The web replaces the season dropdown with season tiles when TMDB has
+   posters (decision 6).
+2. Episodes with fewer than 5 votes show no rating (decision 3).
+3. The rating also appears in the Android TV player: the Up next card shows
+   the next episode's rating beside its title, under the same match and
+   spoiler rules. The TV player has no episode list of its own, so the card
+   is the one place it applies.

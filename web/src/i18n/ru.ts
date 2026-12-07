@@ -735,6 +735,8 @@ export const ru: Catalog = {
   "episodes.season": "Сезон",
   "episodes.seasonNumber": "Сезон {season}",
   "episodes.seasonShort": "Сезон {season}",
+  "episodes.rating": "Оценка {rating} из 10, TMDB",
+  "episodes.ratingVotes": "TMDB, голосов: {votes}",
   "episodes.specials": "Специальные эпизоды",
   "episodes.wholeShow": "Вся серия",
   "episodes.downloadSeason": "Скачать весь сезон {season}",

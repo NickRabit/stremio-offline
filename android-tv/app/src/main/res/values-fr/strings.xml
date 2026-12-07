@@ -136,6 +136,7 @@
   <string name="favorite_add">Ajouter aux favoris</string>
   <string name="favorite_remove">Supprimer des favoris</string>
   <string name="episodes_season_number">Saison %1$s</string>
+  <string name="episodes_rating">Note %1$s sur 10, TMDB</string>
   <string name="downloads_waiting_debrid">En attendant Real-Debrid.</string>
   <string name="err_torrent_not_playable">Un torrent ne peut pas être lu directement. Ajoutez-le avec À la bibliothèque.</string>
   <string name="err_download_library_not_allowed">Ce compte ne peut pas être téléchargé vers la bibliothèque.</string>
