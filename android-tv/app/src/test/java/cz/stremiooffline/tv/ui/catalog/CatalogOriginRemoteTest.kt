@@ -131,7 +131,7 @@ class CatalogOriginRemoteTest {
     remoteGate.complete(Unit)
     compose.waitUntil(5_000) { api.remoteMatchesInFlight == 0 }
     compose.waitForIdle()
-    compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("jellyfin", substring = true)
+    compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("Jellyfin", substring = true)
 
     play()
 

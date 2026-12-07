@@ -3,6 +3,8 @@ package cz.stremiooffline.tv.catalog
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.AddonDto
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
+import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.roundToLong
@@ -348,7 +350,8 @@ object Streams {
     val streams: List<StreamDto> = emptyList(),
   ) {
     /** The filter bar's name for this group, `provider · library`. */
-    val label: String get() = listOf(provider, libraryName).filter { it.isNotBlank() }.joinToString(" · ")
+    fun label(unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL): String =
+      mediaServerJoinedLabel(provider, libraryName, unknownProviderLabel)
   }
 
   /** The versions of one remote item: only streams with the same library id and item id. */
@@ -555,6 +558,7 @@ object Streams {
     localCount: Int = 0,
     remote: List<RemoteGroup> = emptyList(),
     origins: Origins = Origins(),
+    unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL,
   ): SourceFilterOptions {
     val byLanguage = if (filters.language.isEmpty()) listed
     else listed.filter { streamLanguages(it, titleLanguage).contains(filters.language) }
@@ -592,7 +596,7 @@ object Streams {
       ?.let { RemoteGroupCount(remoteFilter(it), origins.label, origins.rows.size) }
     val remoteGroups = listOfNotNull(ownGroup) + remote
       .filter { it.streams.isNotEmpty() || chosenRemote == it.libraryId }
-      .map { RemoteGroupCount(remoteFilter(it.libraryId), it.label, it.streams.size) }
+      .map { RemoteGroupCount(remoteFilter(it.libraryId), it.label(unknownProviderLabel), it.streams.size) }
     return SourceFilterOptions(addons, languages, localCount, remoteGroups)
   }
 
@@ -621,6 +625,7 @@ object Streams {
     local: List<StreamDto> = emptyList(),
     remote: List<RemoteGroup> = emptyList(),
     origins: Origins = Origins(),
+    unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL,
   ): SourceLists {
     val offered = offeredStreams(streams)
     val priority = addons.mapIndexed { index, addon -> addon.manifest.name to index }.toMap()
@@ -640,6 +645,7 @@ object Streams {
         localCount = local.size + origins.rows.count { isLocalStream(it) },
         remote = remote,
         origins = origins,
+        unknownProviderLabel = unknownProviderLabel,
       ),
       rows = catalogSourceList(local, visible, filters, preferredLanguage, priority, titleLanguage, remote, origins),
     )

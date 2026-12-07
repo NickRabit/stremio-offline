@@ -6,13 +6,9 @@ import { useDialogViewport } from "./dialog-viewport";
 import { api, describeError } from "./api";
 import { DownloadRuleEditor, type DownloadRuleKind } from "./DownloadRuleEditor";
 import { t, useI18n } from "./i18n";
+import { MEDIA_SERVER_PROVIDERS, mediaServerLabel, mediaServerLabelKey } from "./media-server-kinds";
 import type { AddonDownloadSettings, AdminRemoteLibrary, DownloadTargetSettings, LibraryType, LibraryView, MediaServerConnection, MediaServerProvider, MediaServerStatus, ProviderLibrary, RemoteBrowseMode, UserAccount } from "./types";
 import { PasswordInput } from "./PasswordInput";
-
-const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
-  jellyfin: "mediaServer.provider.jellyfin",
-  emby: "mediaServer.provider.emby",
-};
 
 const STATUS_KEY: Record<MediaServerStatus, "mediaServer.status.disabled" | "mediaServer.status.available" | "mediaServer.status.unavailable" | "mediaServer.status.reauthentication-required" | "mediaServer.status.identity-changed"> = {
   disabled: "mediaServer.status.disabled",
@@ -201,7 +197,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
             <small className="library-admin-root" title={connection.baseUrl}>{connection.baseUrl}</small>
           </div>
           <span className="library-admin-flags">
-            <i className="library-badge">{t(PROVIDER_KEY[connection.provider])}</i>
+            <i className="library-badge">{mediaServerLabel(connection.provider)}</i>
             <i className={`library-badge ${statusClass(connection.status)}`}>{t(STATUS_KEY[connection.status])}</i>
           </span>
         </div>
@@ -355,8 +351,7 @@ function ConnectionDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
     <form id="media-server-connect" className="media-server-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label><span>{t("mediaServer.provider")}</span>
         <select value={provider} aria-label={t("mediaServer.provider")} disabled={busy} onChange={(event) => setProvider(event.target.value as MediaServerProvider)}>
-          <option value="jellyfin">{t("mediaServer.provider.jellyfin")}</option>
-          <option value="emby">{t("mediaServer.provider.emby")}</option>
+          {MEDIA_SERVER_PROVIDERS.map((kind) => <option key={kind} value={kind}>{t(mediaServerLabelKey(kind))}</option>)}
         </select>
       </label>
       <label><span>{t("mediaServer.name")}</span>

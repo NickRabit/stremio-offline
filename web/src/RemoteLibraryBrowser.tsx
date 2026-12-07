@@ -8,6 +8,7 @@ import { useChildMode } from "./child-mode";
 import { relativeAge } from "./home-cards";
 import { formatRuntime } from "./runtime-format";
 import { localeTag, t, useI18n } from "./i18n";
+import { mediaServerLabel } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -43,7 +44,7 @@ import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtr
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import type { SaveTarget } from "./save-target";
-import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, MediaServerProvider, RemoteBrowseMode, RemoteBulkRequest, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
+import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
 
 interface Props {
   onRootPresenceChange?: (visible: boolean) => void;
@@ -199,8 +200,6 @@ const emptyStatus = (): Status => ({ items: [], total: 0, loading: false, error:
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 const isStale = (error: unknown) => error instanceof ApiError && (error.status === 409 || error.messageKey === "err.mediaServerStale");
 
-const providerKey = (provider: MediaServerProvider) =>
-  provider === "emby" ? "mediaServer.provider.emby" as const : "mediaServer.provider.jellyfin" as const;
 const libraryTypeKey = (type: LibraryType) =>
   type === "movie" ? "mediaServer.type.movie" as const : type === "series" ? "mediaServer.type.series" as const : "library.libraryTypeMixed" as const;
 const itemTypeKey = (type: RemoteItemType) =>
@@ -1366,7 +1365,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   titleScopeRef.current = titleScope;
   // What this item's own versions are called, in the detail's menu and above the rows the player
   // leads with: the provider and the library they belong to.
-  const ownLabel = selected ? `${t(providerKey(selected.provider))} · ${selected.name}` : "";
+  const ownLabel = selected ? `${mediaServerLabel(selected.provider)} · ${selected.name}` : "";
   // No row selected, and the list on screen has already said so: the title's catalogue record
   // is the one a non-file version wrote, the same key the selected-row read uses.
   const selectionSettled = sources !== null && decidedSources === sources;
@@ -2006,7 +2005,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           const key = `root:${library.id}`;
           return <LibraryTile key={library.id} path={library.id}
             name={library.name}
-            meta={[t(providerKey(library.provider)), t(libraryTypeKey(library.type)), t("mediaServer.readOnly")].join(" · ")}
+            meta={[mediaServerLabel(library.provider), t(libraryTypeKey(library.type)), t("mediaServer.readOnly")].join(" · ")}
             fallback={<HardDrive/>}
             enabled={library.enabled}
             action={library.enabled ? <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></> : t("library.disabled")}
@@ -2165,7 +2164,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             {...(!child ? { onDownloadToDevice: (stream: Stream) => void (isLocalStream(stream) && stream.localPath
               ? saveLibraryFileToDevice(stream.localPath)
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
-            sourceBadge={() => t(providerKey(selected!.provider))}
+            sourceBadge={() => mediaServerLabel(selected!.provider)}
           />
           {stateError && <div className="remote-error" role="alert">
             <span>{stateError}</span>

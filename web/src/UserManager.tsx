@@ -4,18 +4,15 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { api } from "./api";
 import { t, localeTag, useI18n } from "./i18n";
+import { mediaServerLabel } from "./media-server-kinds";
 import { useRovingTabs } from "./use-roving-tabs";
 import { libraryTypeLabel } from "./LibraryManager";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
-import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, MediaServerProvider, Session, UserAccount, UserPermissions, UserRole } from "./types";
+import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, Session, UserAccount, UserPermissions, UserRole } from "./types";
 import { PasswordInput } from "./PasswordInput";
 import { TvAddonSettings } from "./TvAddonSettings";
 
-const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
-  jellyfin: "mediaServer.provider.jellyfin",
-  emby: "mediaServer.provider.emby",
-};
 const SESSION_LIFETIME_DAYS = [1, 7, 30, 90, 365, 0] as const;
 const SESSION_LIFETIME_KEYS = {
   0: "users.sessionLifetime0",
@@ -44,7 +41,7 @@ const isLastAdmin = (account: UserAccount, accounts: UserAccount[]) =>
 const duplicateRemoteName = (remote: AdminRemoteLibrary, libraries: AdminRemoteLibrary[]) =>
   libraries.some((row) => row.id !== remote.id && row.name === remote.name && row.provider === remote.provider);
 const remoteGrantLabel = (remote: AdminRemoteLibrary, libraries: AdminRemoteLibrary[]) => {
-  const context = [remote.provider && t(PROVIDER_KEY[remote.provider]),
+  const context = [remote.provider && mediaServerLabel(remote.provider),
     duplicateRemoteName(remote, libraries) && (remote.connectionName || remote.connectionId)].filter(Boolean).join(" · ");
   return t("users.grantLibrary", { library: context ? `${remote.name} (${context})` : remote.name });
 };
@@ -599,7 +596,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                     (value) => account ? setLibraryGrant(library, value) : pick(libraryKey(library.id), value)))}
                 {remoteLibraries.length > 0 && <div className="user-grant-head">{t("mediaServer.remoteTitle")}</div>}
                 {remoteLibraries.map((remote) =>
-                  grant(duplicateRemoteName(remote, remoteLibraries) ? `${remote.name} (${remote.connectionName || remote.connectionId})` : remote.name, <>{remote.provider && <i className="library-badge">{t(PROVIDER_KEY[remote.provider])}</i>}
+                  grant(duplicateRemoteName(remote, remoteLibraries) ? `${remote.name} (${remote.connectionName || remote.connectionId})` : remote.name, <>{remote.provider && <i className="library-badge">{mediaServerLabel(remote.provider)}</i>}
                     <i className="library-badge">{libraryTypeLabel(remote.type)}</i>
                     {!remote.enabled && <i className="library-badge off">{t("library.disabled")}</i>}</>,
                     account ? remote.allowedUsers.includes(account.id) : willGrant(remoteKey(remote.id), remote.enabled),

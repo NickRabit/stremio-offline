@@ -4,6 +4,7 @@ import { api, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
+import { mediaServerLabel } from "./media-server-kinds";
 import { galleryPayload, gridArt } from "./meta";
 import { catalogueGalleryImages } from "./gallery-images";
 import { SaveTargetFields } from "./SaveTargetFields";
@@ -328,7 +329,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
             <label className={sourceMode === "library" ? "selected" : ""}>
               <input type="radio" name="series-bulk-source" value="library" checked={sourceMode === "library"} onChange={() => setSourceMode("library")}/>
               <span><strong>{t("seriesBulk.fromLibrary", {
-                provider: t(request.provider === "emby" ? "mediaServer.provider.emby" : "mediaServer.provider.jellyfin"),
+                provider: mediaServerLabel(request.provider),
                 library: request.libraryName,
               })}</strong><small>{t("seriesBulk.fromLibraryHint")}</small></span>
             </label>

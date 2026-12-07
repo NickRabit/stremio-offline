@@ -7,7 +7,7 @@ import { setLocale, t } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import { CrewLine } from "./detail-copy";
 import { isTagLine, synopsisOf, TitleExtraFacts, TitleExtrasActions, TitleExtrasRows, trailerFromExtras, type TitleExtrasActionsValue } from "./TitleExtras";
-import type { FilmSeries, TitleExtras } from "./types";
+import type { FilmSeries, FilmSeriesPart, TitleExtras } from "./types";
 
 class RecordingIntersectionObserver {
   static instances: RecordingIntersectionObserver[] = [];
@@ -186,6 +186,16 @@ describe("TitleExtrasRows", () => {
     expect(state(tiles[4]!).classList.contains("available")).toBe(true);
     expect(tiles[0]!.querySelector(".state.watched")!.textContent).toBe(t("filmSeries.watched"));
     expect(tiles[1]!.querySelector(".state.watched")).toBeNull();
+  });
+
+  it("shows one remote label for a provider the client does not know", () => {
+    const available = ["local", "plex", "emby", "plex"] as unknown as FilmSeriesPart["available"];
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "Remote", released: true, current: false, available, watched: false },
+      { tmdbId: 2, id: "tt2", name: "Other", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    const state = host.querySelector(".film-series-part .state")!;
+    expect(state.textContent).toBe(`${t("filmSeries.local")}, ${t("filmSeries.remote")}, ${t("filmSeries.emby")}`);
   });
 
   it("renders a two-part film series when no people, videos or related titles exist", () => {

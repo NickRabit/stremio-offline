@@ -513,6 +513,7 @@
   <string name="media_server_group_failed">Не удалось загрузить %1$s.</string>
   <string name="media_server_personal_empty">Здесь пока ничего нет.</string>
   <string name="media_server_personal_partial">Некоторые элементы не удалось загрузить.</string>
+  <string name="media_server_provider_unknown">Медиасервер</string>
   <string name="err_media_server_format_unknown">Медиасервер не указал поддерживаемый формат исходного файла.</string>
   <string name="sources_load_addons">Источники из аддонов</string>
   <string name="sources_load_provider">Загрузить источники</string>
@@ -582,6 +583,7 @@
   <string name="film_series_local">В библиотеке</string>
   <string name="film_series_jellyfin">В Jellyfin</string>
   <string name="film_series_emby">В Emby</string>
+  <string name="film_series_remote">На медиасервере</string>
   <string name="film_series_watched">Просмотрен</string>
   <string name="film_series_unreleased">Ещё не вышел</string>
   <string name="film_series_unknown">Не удалось проверить доступность</string>

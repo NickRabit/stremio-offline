@@ -73,6 +73,7 @@ internal fun filmSeriesStateLine(part: FilmSeriesPartDto): StateLine {
     R.string.film_series_local.takeIf { "local" in part.available },
     R.string.film_series_jellyfin.takeIf { "jellyfin" in part.available },
     R.string.film_series_emby.takeIf { "emby" in part.available },
+    R.string.film_series_remote.takeIf { part.available.any { it != "local" && it != "jellyfin" && it != "emby" } },
   )
   val labels = when {
     confirmed.isNotEmpty() -> confirmed

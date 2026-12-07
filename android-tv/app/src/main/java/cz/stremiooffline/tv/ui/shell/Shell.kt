@@ -821,9 +821,11 @@ fun Shell(
     // A play from the library asks the addons about the title its file is bound to. The loading
     // runs beside the session, never before it: Play starts at once and the list arrives under
     // it. Leaving the player takes the effect out of the composition and cancels the loading.
+    val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
     LaunchedEffect(openPlayer, librarySourcesRetry) {
       librarySources = OfferedSources()
-      LibraryPlaySources(api, catalogue = !child || childCatalogue).load(openPlayer) { librarySources = it }
+      LibraryPlaySources(api, catalogue = !child || childCatalogue, unknownProviderLabel = unknownProviderLabel)
+        .load(openPlayer) { librarySources = it }
     }
     val sourcesNow = playerSourcesFor(openPlayer, playerSources, librarySources)
     // The next episode had nothing playable: the player closes on its detail, which shows why.

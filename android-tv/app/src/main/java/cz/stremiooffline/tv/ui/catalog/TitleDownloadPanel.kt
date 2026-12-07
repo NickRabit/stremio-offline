@@ -254,7 +254,7 @@ internal fun TitleDownloadPanel(
       TitleDownloadScreen.Main -> {
         PanelOption(
           text = stringResource(R.string.rules_selected_source),
-          supportingText = willPlayText(stream).ifBlank { null },
+          supportingText = willPlayText(stream, stringResource(R.string.media_server_provider_unknown)).ifBlank { null },
           onClick = {
             restoreOpener.value = false
             onUseSelected()

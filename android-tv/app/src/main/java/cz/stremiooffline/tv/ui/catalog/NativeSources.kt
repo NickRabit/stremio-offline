@@ -16,6 +16,8 @@ import cz.stremiooffline.tv.data.CatalogApi
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.RemoteLibraryApi
 import cz.stremiooffline.tv.data.RemoteLibraryDto
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
+import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.StreamDto
@@ -93,6 +95,7 @@ class NativeSources(
   /** The resolved catalogue title the provider's own name filter takes: a series name for an
    *  episode, never the episode's own. */
   private val nameHint: String?,
+  private val unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL,
 ) {
   private val type = identity.first
   private val id = identity.second
@@ -328,7 +331,7 @@ class NativeSources(
         remoteLoads.values.any { it == SourceGroupLoad.Loading },
       failedLabels = libraryList
         .filter { remoteLoads[it.id] == SourceGroupLoad.Failed }
-        .map { listOf(it.provider, it.name).filter { name -> name.isNotBlank() }.joinToString(" · ") } +
+        .map { mediaServerJoinedLabel(it.provider, it.name, unknownProviderLabel) } +
         providerList.filter { providerLoads[it.key] == SourceGroupLoad.Failed }.map { it.name.ifBlank { it.key } },
       unnamedFailure = localLoad == SourceGroupLoad.Failed ||
         settingsLoad == SourceGroupLoad.Failed ||
@@ -498,14 +501,15 @@ fun NativeSourcesPanel(
   }
   // The item's own rows: they lead the recommended order, and a media-server item names the library
   // they belong to so the source choice can single them out.
-  val originSources = remember(originals, originLibrary) {
+  val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
+  val originSources = remember(originals, originLibrary, unknownProviderLabel) {
     Streams.Origins(
       rows = originals,
       libraryId = originLibrary?.libraryId,
-      label = originLibrary?.label.orEmpty(),
+      label = originLibrary?.label(unknownProviderLabel).orEmpty(),
     )
   }
-  val lists = remember(state, filters, localRows, originSources) {
+  val lists = remember(state, filters, localRows, originSources, unknownProviderLabel) {
     Streams.sourceLists(
       streams = state.addonRows,
       addons = state.addons,
@@ -518,6 +522,7 @@ fun NativeSourcesPanel(
       local = localRows,
       remote = state.remoteGroups,
       origins = originSources,
+      unknownProviderLabel = unknownProviderLabel,
     )
   }
   val rows = lists.rows

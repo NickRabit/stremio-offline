@@ -444,6 +444,7 @@ mediaServer.stateError
 mediaServer.groupFailed
 mediaServer.personalEmpty
 mediaServer.personalPartial
+mediaServer.provider.unknown
 
 err.mediaServerFormatUnknown
 
@@ -502,6 +503,7 @@ filmSeries.current
 filmSeries.local
 filmSeries.jellyfin
 filmSeries.emby
+filmSeries.remote
 filmSeries.watched
 filmSeries.unreleased
 filmSeries.unknown

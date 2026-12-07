@@ -8,7 +8,8 @@ import { sourceRowKey } from "./library-detail-sources";
 import { sourceProfileName } from "./source-profile-copy";
 import { bytes } from "./settings-ui";
 import { isLocalStream, isRemoteStream, resolveStreamSort, sortRuleId, streamBadge, streamLanguages, streamSize, type StreamSort } from "./streams";
-import type { MediaServerProvider, SourceProfile, Stream } from "./types";
+import { mediaServerLabel } from "./media-server-kinds";
+import type { SourceProfile, Stream } from "./types";
 import type { SourceFilterChoice } from "./library-sources";
 
 /** The name a row shows, exactly as the catalogue's own list reads it: a local copy leads with the
@@ -20,8 +21,7 @@ export const streamLabel = (stream: Stream): string =>
     : stream.name || stream.title?.split("\n")[0] || stream.description?.split("\n")[0] || t("tv.version");
 
 /** The one label a provider is named by, wherever a row or a filter names it. */
-export const providerLabel = (provider: MediaServerProvider): string =>
-  t(provider === "emby" ? "mediaServer.provider.emby" : "mediaServer.provider.jellyfin");
+export const providerLabel = (provider: string | undefined): string => mediaServerLabel(provider);
 
 /** The class a lone row belongs to, named the way `useLibrarySources` names its groups: a place
  *  that leads a chooser with one row labels it as the group that row would have joined. */

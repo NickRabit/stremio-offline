@@ -62,6 +62,8 @@ import cz.stremiooffline.tv.data.BulkMediaDto
 import cz.stremiooffline.tv.data.DownloadTargetDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
+import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.ProgressDto
 import cz.stremiooffline.tv.data.ProgressEntryDto
@@ -629,10 +631,11 @@ fun CatalogDetailScreen(
   }
 
   val filters = sourceFilters.filters(settings.streamSort)
+  val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
   // Merged, sorted and filtered once per change of the raw list or the filters, never on a
   // focus-driven recomposition: parsing hundreds of sizes and languages on every move is what
   // ground the real TV to a halt.
-  val lists = remember(pick.streams, addons, settings, meta.language, filters, pick.localStreams, remote.groups) {
+  val lists = remember(pick.streams, addons, settings, meta.language, filters, pick.localStreams, remote.groups, unknownProviderLabel) {
     Streams.sourceLists(
       streams = pick.streams,
       addons = addons,
@@ -642,6 +645,7 @@ fun CatalogDetailScreen(
       metaLanguage = meta.language,
       local = pick.localStreams,
       remote = remote.groups.map { it.group() },
+      unknownProviderLabel = unknownProviderLabel,
     )
   }
   val offered = lists.offered
@@ -652,7 +656,7 @@ fun CatalogDetailScreen(
   // way the web does (Streams.catalogSourceList); counts and notices keep using the addon streams.
   val rows = lists.rows
   val playbackFilters = filters.copy(addon = "", language = "")
-  val playbackRows = remember(pick.streams, addons, settings, meta.language, playbackFilters, pick.localStreams, remote.groups) {
+  val playbackRows = remember(pick.streams, addons, settings, meta.language, playbackFilters, pick.localStreams, remote.groups, unknownProviderLabel) {
     Streams.sourceLists(
       streams = pick.streams,
       addons = addons,
@@ -662,6 +666,7 @@ fun CatalogDetailScreen(
       metaLanguage = meta.language,
       local = pick.localStreams,
       remote = remote.groups.map { it.group() },
+      unknownProviderLabel = unknownProviderLabel,
     ).rows
   }
   // The row of the source last played leads, so Resume continues in it. A rule with verdicts
@@ -695,7 +700,7 @@ fun CatalogDetailScreen(
   )
   val remoteAsking = remote.pending > 0
   val remoteStreams = remote.groups.flatMap { it.streams }
-  val remoteFailedLabels = remote.groups.filter { it.failed }.map { it.label }
+  val remoteFailedLabels = remote.groups.filter { it.failed }.map { it.label(unknownProviderLabel) }
   val remoteFailed = remote.discoveryFailed || remoteFailedLabels.isNotEmpty()
   // Asking covers both "the addon list has not answered" and "some addon still owes a list".
   val sourcesAsking = !pick.sourcesFailed && (!pick.sourcesLoaded || pick.pendingSources > 0)
@@ -2161,7 +2166,8 @@ data class RemoteMatch(
   val streams: List<StreamDto> = emptyList(),
   val failed: Boolean = false,
 ) {
-  val label: String get() = listOf(provider, libraryName).filter { it.isNotBlank() }.joinToString(" · ")
+  fun label(unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL): String =
+    mediaServerJoinedLabel(provider, libraryName, unknownProviderLabel)
   fun group(): Streams.RemoteGroup = Streams.RemoteGroup(libraryId, provider, libraryName, streams)
 }
 
@@ -2227,10 +2233,9 @@ private class LibrarySaveState {
 
 /** The group a stream belongs to, for the caption: the library for a local copy, `provider ·
  *  library` for a remote version, the addon otherwise. */
-internal fun sourceGroupName(stream: StreamDto): String? = when {
+internal fun sourceGroupName(stream: StreamDto, unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL): String? = when {
   Streams.isLocalStream(stream) -> stream.libraryName
-  Streams.isRemoteStream(stream) ->
-    listOfNotNull(stream.provider, stream.libraryName).filter { it.isNotBlank() }.joinToString(" · ")
+  Streams.isRemoteStream(stream) -> mediaServerJoinedLabel(stream.provider, stream.libraryName, unknownProviderLabel)
   else -> stream.addonName
 }.takeIf { !it.isNullOrBlank() }
 

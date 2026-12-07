@@ -1,4 +1,5 @@
 import type { Locale } from "./i18n";
+import type { KnownMediaServerProvider } from "./media-server-kinds";
 import type {
   DownloadBulkAction, DownloadBulkOutcome, DownloadBulkResponse, DownloadBulkResult,
   DownloadSnapshot as ServerDownloadSnapshot, DownloadWindow, DownloadWindowState, PublicDownload,
@@ -325,7 +326,7 @@ export interface Stream {
   rules?: Record<string, SourceRuleVerdict>;
 }
 
-export type MediaServerProvider = "jellyfin" | "emby";
+export type MediaServerProvider = KnownMediaServerProvider;
 export type MediaServerStatus = "disabled" | "available" | "unavailable" | "reauthentication-required" | "identity-changed";
 /** How a native remote listing walks the upstream tree. `folders` keeps the provider's own
  *  hierarchy; `titles` flattens one directory and hides folders. */

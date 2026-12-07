@@ -276,11 +276,25 @@ function FilmSeriesRow({ series, onOpen }: {
   </div>;
 }
 
+/** Known kinds keep their own phrase. Any other token is one shared remote label, in list order. */
+function filmSeriesAvailability(available: readonly string[]): string {
+  const labels: string[] = [];
+  let remote = false;
+  for (const kind of available) {
+    if (kind === "local" || kind === "jellyfin" || kind === "emby") labels.push(t(`filmSeries.${kind}`));
+    else if (!remote) {
+      labels.push(t("filmSeries.remote"));
+      remote = true;
+    }
+  }
+  return labels.join(", ");
+}
+
 function FilmSeriesTile({ part, onOpen }: {
   part: FilmSeriesPart;
   onOpen: (title: TitleExtrasTarget) => void;
 }) {
-  const available = part.available.map((kind) => t(`filmSeries.${kind}`)).join(", ");
+  const available = filmSeriesAvailability(part.available);
   // A confirmed copy always shows: one server that could not be asked must not hide the library.
   const state = available ? { text: available, kind: "available" }
     : !part.released ? { text: t("filmSeries.unreleased"), kind: "" }

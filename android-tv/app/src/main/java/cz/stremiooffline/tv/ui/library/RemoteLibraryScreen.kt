@@ -59,6 +59,7 @@ import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.DownloadTargetDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
+import cz.stremiooffline.tv.data.mediaServerLabel
 import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.StreamDto
@@ -995,14 +996,10 @@ private fun RemoteErrorPanel(kind: RemoteErrorKind?, onRetry: () -> Unit, focus:
 
 @Composable
 internal fun libraryCaption(provider: String): String =
-  listOfNotNull(providerLabel(provider).takeIf { it.isNotBlank() }, stringResource(R.string.media_server_read_only))
-    .joinToString(" · ")
-
-private fun providerLabel(provider: String): String = when (provider.lowercase()) {
-  "jellyfin" -> "Jellyfin"
-  "emby" -> "Emby"
-  else -> provider
-}
+  listOfNotNull(
+    provider.takeIf { it.isNotBlank() }?.let { mediaServerLabel(it) },
+    stringResource(R.string.media_server_read_only),
+  ).joinToString(" · ")
 
 private fun episodeCaption(item: RemoteItemDto): String =
   if (item.season != null || item.episode != null) "S${item.season ?: 0} · E${item.episode ?: 0}" else ""

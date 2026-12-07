@@ -62,6 +62,18 @@ class FilmSeriesStateTest {
   }
 
   @Test
+  fun `an unknown provider is one remote label`() {
+    val line = filmSeriesStateLine(
+      FilmSeriesPartDto(
+        released = true,
+        available = listOf("plex"),
+      ),
+    )
+
+    assertEquals(listOf(R.string.film_series_remote), line.labels)
+  }
+
+  @Test
   fun `watched is independent from every availability line`() {
     val states = listOf(
       FilmSeriesPartDto(released = false) to R.string.film_series_unreleased,

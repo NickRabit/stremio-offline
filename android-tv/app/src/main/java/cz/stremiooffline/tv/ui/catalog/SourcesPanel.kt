@@ -58,6 +58,8 @@ import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.CatalogApi
 import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
+import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -535,8 +537,7 @@ internal fun SourceRow(
   // A remote version names the server and library it comes from, so a viewer sees which account
   // and which collection a row belongs to before playing it.
   val sourceName = when {
-    remote -> listOfNotNull(stream.provider?.takeIf { it.isNotBlank() }, stream.libraryName?.takeIf { it.isNotBlank() })
-      .joinToString(" · ")
+    remote -> mediaServerJoinedLabel(stream.provider, stream.libraryName, stringResource(R.string.media_server_provider_unknown))
     local -> stream.libraryName.orEmpty()
     else -> stream.addonName.orEmpty()
   }
@@ -705,11 +706,11 @@ internal fun streamLabel(stream: StreamDto): String =
  * · size`: the same parts the catalogue detail has always drawn for its own pick, so all three
  * details name a chosen row the same way.
  */
-internal fun chosenSourceCaption(stream: StreamDto): List<String> {
+internal fun chosenSourceCaption(stream: StreamDto, unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL): List<String> {
   val local = Streams.isLocalStream(stream)
   val label = if (local) stream.behaviorHints?.filename ?: streamLabel(stream) else streamLabel(stream)
   return listOfNotNull(
-    sourceGroupName(stream)?.takeIf { it.isNotBlank() },
+    sourceGroupName(stream, unknownProviderLabel)?.takeIf { it.isNotBlank() },
     label.takeIf { it.isNotBlank() },
     formatSize(Streams.streamSize(stream)),
   )

@@ -41,4 +41,13 @@ class FavoritesTest {
     assertNull((items[1] as FavoriteItemDto.Library).title)
     assertNull((items[2] as FavoriteItemDto.Library).title)
   }
+
+  @Test
+  fun `a remote favourite without a provider is unknown`() {
+    val page = FavoritesJson.decodeFromString<FavoritesPageDto>(
+      """{"items":[{"kind":"remote","libraryId":"rlib","itemId":"i1","title":"Heat"}],"total":1}"""
+    )
+    val remote = favoriteItems(page).single() as FavoriteItemDto.Remote
+    assertEquals("", remote.provider)
+  }
 }

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { api } from "./api";
 import { Downloads } from "./DownloadsPage";
-import { setLocale } from "./i18n";
+import { setLocale, t } from "./i18n";
 import type { Download, DownloadBulkResponse, DownloadWindowState, DownloadsViewPrefs } from "./types";
 
 const prefs: DownloadsViewPrefs = {
@@ -105,6 +105,13 @@ const changeInput = async (input: HTMLInputElement, value: string) => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+
+describe("Downloads origin", () => {
+  it("labels an unknown remote origin as a media server", async () => {
+    await renderDownloads([job({ origin: { remote: "plex" as "jellyfin" } })]);
+    expect(row("job-1").textContent).toContain(t("downloads.source", { source: t("mediaServer.provider.unknown") }));
+  });
+});
 
 describe("Downloads download window", () => {
   it("shows the closed window and marks waiting rows", async () => {

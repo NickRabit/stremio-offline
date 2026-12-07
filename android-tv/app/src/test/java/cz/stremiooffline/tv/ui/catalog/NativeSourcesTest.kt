@@ -276,7 +276,7 @@ class NativeSourcesTest {
     advanceTimeBy(REMOTE_MATCH_TIMEOUT_MS + 1)
     runCurrent()
 
-    assertEquals(listOf("jellyfin · Serialy"), sources.state.failedLabels)
+    assertEquals(listOf("Jellyfin · Serialy"), sources.state.failedLabels)
     assertFalse(sources.state.asking)
     assertTrue(sources.state.remoteGroups.isEmpty())
   }
@@ -296,7 +296,7 @@ class NativeSourcesTest {
     sources.open(scope)
     advanceUntilIdle()
 
-    assertEquals(listOf("jellyfin · Serialy", "Beta"), sources.state.failedLabels)
+    assertEquals(listOf("Jellyfin · Serialy", "Beta"), sources.state.failedLabels)
     assertEquals(listOf("srcA"), sources.state.addonRows.map { it.sourceId })
     assertEquals(listOf("rlibC"), sources.state.remoteGroups.map { it.libraryId })
 

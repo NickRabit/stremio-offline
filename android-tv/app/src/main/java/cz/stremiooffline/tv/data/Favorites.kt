@@ -56,7 +56,7 @@ sealed class FavoriteItemDto {
     val libraryId: String = "",
     val itemId: String = "",
     val title: String = "",
-    val provider: String = "jellyfin",
+    val provider: String = "",
     val libraryName: String = "",
     val itemType: String = "movie",
     val poster: String? = null,

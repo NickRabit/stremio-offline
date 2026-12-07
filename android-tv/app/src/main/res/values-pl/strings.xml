@@ -513,6 +513,7 @@
   <string name="media_server_group_failed">Nie udało się wczytać: %1$s.</string>
   <string name="media_server_personal_empty">Jeszcze nic tu nie ma.</string>
   <string name="media_server_personal_partial">Nie udało się wczytać niektórych elementów.</string>
+  <string name="media_server_provider_unknown">Serwer multimediów</string>
   <string name="err_media_server_format_unknown">Serwer multimediów nie podał obsługiwanego formatu oryginalnego pliku.</string>
   <string name="sources_load_addons">Źródła z dodatków</string>
   <string name="sources_load_provider">Załaduj źródła</string>
@@ -582,6 +583,7 @@
   <string name="film_series_local">W bibliotece</string>
   <string name="film_series_jellyfin">W Jellyfin</string>
   <string name="film_series_emby">W Emby</string>
+  <string name="film_series_remote">Na serwerze multimediów</string>
   <string name="film_series_watched">Obejrzany</string>
   <string name="film_series_unreleased">Jeszcze nie wydany</string>
   <string name="film_series_unknown">Nie udało się sprawdzić dostępności</string>

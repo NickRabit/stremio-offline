@@ -45,6 +45,7 @@ import cz.stremiooffline.tv.data.DownloadProfileRefDto
 import cz.stremiooffline.tv.data.DownloadSelectionDto
 import cz.stremiooffline.tv.data.DownloadTargetDto
 import cz.stremiooffline.tv.data.LibraryDto
+import cz.stremiooffline.tv.data.mediaServerLabel
 import cz.stremiooffline.tv.data.RuleSummaryPart
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
@@ -301,15 +302,16 @@ internal fun SeriesDownloadPanel(
     "unreleased" to scopedEpisodes.count { it.status == "unreleased" },
     "unnumbered" to scopedEpisodes.count { it.status == "unnumbered" || it.status == "invalid" },
   )
+  val libraryProvider = remoteOrigin?.provider?.takeIf { it.isNotBlank() }?.let { mediaServerLabel(it) }.orEmpty()
   val sourceNames = stringResource(
     R.string.series_bulk_from_library,
-    remoteOrigin?.provider?.replaceFirstChar { it.uppercase() }.orEmpty(),
+    libraryProvider,
     remoteOrigin?.libraryName.orEmpty(),
   )
   val sourceValue = if (useCatalogueSource) {
     stringResource(R.string.series_bulk_from_catalogue)
   } else {
-    stringResource(R.string.series_bulk_from_library, remoteOrigin?.provider?.replaceFirstChar { it.uppercase() }.orEmpty(), remoteOrigin?.libraryName.orEmpty())
+    sourceNames
   }
 
   fun readyCount(scope: DownloadScope, season: Int? = chosenSeason, episode: BulkPreparedEpisodeDto? = selectedPrepared): Int =

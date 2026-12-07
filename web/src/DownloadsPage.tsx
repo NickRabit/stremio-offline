@@ -15,6 +15,7 @@ import {
   type DownloadSection,
 } from "./downloads-selection";
 import { label } from "./languages";
+import { mediaServerLabel } from "./media-server-kinds";
 import { queueDestination } from "./queue-target";
 import { Heading } from "./settings-ui";
 import { localeTag, serverText, t } from "./i18n";
@@ -378,7 +379,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     if (!job.origin) return "";
     const source = [
       job.origin.addon,
-      job.origin.remote === "jellyfin" ? "Jellyfin" : job.origin.remote === "emby" ? "Emby" : undefined,
+      job.origin.remote ? mediaServerLabel(job.origin.remote) : undefined,
       job.origin.debrid ? "Real-Debrid" : undefined,
       job.origin.localCopy ? t("downloads.sourceLocalCopy") : undefined,
     ].filter(Boolean).join(" · ");

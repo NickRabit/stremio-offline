@@ -327,7 +327,7 @@ class TitleExtrasTest {
       kind = "remote",
       playable = true,
       name = "Movie.2026.2160p.HEVC.HDR10.DTS-HD.MA.5.1.mkv",
-      provider = "Cineshare",
+      provider = "plex",
       libraryName = "Tišnov",
       remoteItem = RemoteItemContext(libraryId = "l1", itemId = "i1", progressKey = "remote:l1:i1"),
       audioLanguages = listOf("cs", "en"),
@@ -340,7 +340,7 @@ class TitleExtrasTest {
     }
     compose.waitForIdle()
 
-    compose.onNodeWithText("Cineshare", substring = true).assertExists()
+    compose.onNodeWithText("Media server", substring = true).assertExists()
     compose.onNodeWithText("6.7 GB", substring = true).assertExists()
     compose.onNodeWithText("2160p", substring = true).assertExists()
     compose.onNodeWithText("HDR10", substring = true).assertExists()
