@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { AppError } from "./errors.js";
 import type { Role } from "./users.js";
 
 /** `lib_` + 8 lowercase hex. Never derived from the path, never reused. */
@@ -207,6 +208,27 @@ export function queuedArtworkKey(job: { target: string; libraryId?: string }): s
   if (!job.target) return undefined;
   if (parseLibraryPath(job.target)) return job.target;
   return job.libraryId ? libraryPath(job.libraryId, job.target) : undefined;
+}
+
+/** The stored flag and the latest probe both count: either one saying read-only is enough to
+ *  refuse a change, because a refused write costs a retry and an attempted one may half-land. */
+export const libraryReadOnly = (library: LibraryRecord, health: { readOnly?: boolean }): boolean =>
+  Boolean(library.readOnly || health.readOnly);
+
+export function assertLibraryWritable(library: LibraryRecord, health: { readOnly?: boolean }): void {
+  if (libraryReadOnly(library, health)) {
+    throw new AppError("This library is read-only. Nothing in it can be changed, deleted or added.", "err.libraryReadOnly", 409);
+  }
+}
+
+/** The record as the latest probe sees it. A library can turn read-only or drop off after it
+ *  was set up (a NAS remounted read-only), and the stored flags only record the last check, so
+ *  whatever decides where a download goes reads them through this. Without a probe yet the
+ *  record stays as stored. */
+export function withProbedAccess(library: LibraryRecord, health: { readOnly: boolean; unreachable: boolean } | undefined): LibraryRecord {
+  if (!health) return library;
+  if (Boolean(library.readOnly) === health.readOnly && Boolean(library.unreachable) === health.unreachable) return library;
+  return { ...library, readOnly: health.readOnly, unreachable: health.unreachable };
 }
 
 export function libraryFor(libraries: LibraryRecord[], id: string): LibraryRecord | undefined {

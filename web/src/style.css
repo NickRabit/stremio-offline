@@ -3223,7 +3223,7 @@ main.view-title-detail.person-open > .person-view{flex:1 1 auto;min-height:0;ove
   .list-detail-actions>button{justify-content:center;min-width:0;padding:10px 8px;font-size:13px;white-space:nowrap}
   .list-detail-actions>button svg{flex:none}
 }
-.move-up{transform:rotate(180deg)}
+.list-move-up-icon{transform:rotate(180deg)}
 .add-to-list-card,.list-edit-card,.list-share-card{width:min(560px,100%)}
 .add-to-list-new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:14px}
 .list-edit-card textarea{min-height:120px;resize:vertical}

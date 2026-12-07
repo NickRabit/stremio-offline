@@ -796,7 +796,7 @@ export function App() {
     if (!wanted || wanted === label) return;
     try { await api.renameLibraryItem(itemPath, wanted); notify(t("library.renamed")); await loadBrowse(browsePath); } catch (error) { fail(error); }
   };
-  const openMove = (itemPath: string, label: string, type?: "movie" | "series") => { setMenuFor(null); setMovePath({ path: itemPath, label, type }); };
+  const openMove = (itemPath: string, label: string, type?: "movie" | "series", copy = false) => { setMenuFor(null); setMovePath({ path: itemPath, label, type, ...(copy ? { copy } : {}) }); };
   const openIdentify = (itemPath: string) => { setMenuFor(null); setIdentifyPath(itemPath); };
   const unmatchItem = async (itemPath: string) => {
     setMenuFor(null);
@@ -838,6 +838,9 @@ export function App() {
     ? libraries[0]?.id
     : libraries.find((library) => browsePath === library.id || browsePath.startsWith(`${library.id}/`))?.id;
   const currentLibrary = currentLibraryId ? libraries.find((library) => library.id === currentLibraryId) : undefined;
+  // The files of a read-only library can be read and copied elsewhere, never changed in place.
+  const libraryReadOnly = Boolean(currentLibrary?.readOnly);
+  const copyTargets = libraries.some((library) => library.id !== currentLibraryId && library.enabled && !library.unreachable && !library.readOnly);
   const startScan = async (options: { force?: boolean } = {}) => {
     try {
       scanWanted.current = true;
@@ -4574,7 +4577,7 @@ export function App() {
                 <button title={t("library.recheckAutomaticHint")} onClick={() => void recheckAutomatic()} disabled={scanning || !currentLibraryId}>
                   <ShieldQuestion/> {t("library.recheckAutomatic")}
                 </button>
-                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); void createFolder(); }}>
+                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && !libraryReadOnly && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); void createFolder(); }}>
                   <Plus/> {t("library.createFolder")}
                 </button>}
                 {/* One library is one thing to manage: the settings section holds it, and the
@@ -4606,9 +4609,9 @@ export function App() {
         </div>}
         {selectionMode && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
           <strong>{t("library.selectedCount", { count: selectedPaths.size })}</strong>
-          <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(false)}><FolderInput/> {t("library.move")}</button>
-          <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(true)}><Copy/> {t("library.copy")}</button>
-          <button disabled={!selectedPaths.size} onClick={() => setRenamePaths([...selectedPaths])}><PenLine/> {t("library.renamePattern")}</button>
+          {!libraryReadOnly && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(false)}><FolderInput/> {t("library.move")}</button>}
+          {(!libraryReadOnly || copyTargets) && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(true)}><Copy/> {t("library.copy")}</button>}
+          {!libraryReadOnly && <button disabled={!selectedPaths.size} onClick={() => setRenamePaths([...selectedPaths])}><PenLine/> {t("library.renamePattern")}</button>}
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "favorite", items: [...selectedPaths], favorite: true })}><Star/> {t("favorite.add")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "favorite", items: [...selectedPaths], favorite: false })}><Star/> {t("favorite.remove")}</button>
           <button disabled={!selectedPaths.size} onClick={() => setBulkIdentifyPaths([...selectedPaths])}><Sparkles/> {t("library.identify")}</button>
@@ -4619,7 +4622,7 @@ export function App() {
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "mosaic", items: [...selectedPaths], mosaic: true })}><Images/> {t("library.mosaicShow")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "artwork", items: [...selectedPaths] })}><Images/> {t("library.regenerateArtwork")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "forget", items: [...selectedPaths] })}><RotateCcw/> {t("library.markUnwatched")}</button>
-          <button className="danger" disabled={!selectedPaths.size} onClick={deleteBulk}><Trash2/> {t("common.delete")}</button>
+          {!libraryReadOnly && <button className="danger" disabled={!selectedPaths.size} onClick={deleteBulk}><Trash2/> {t("common.delete")}</button>}
           <button onClick={leaveSelection}><X/> {t("common.cancel")}</button>
         </div>}
         </div>
@@ -4711,11 +4714,13 @@ export function App() {
                       {admin && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
-                      {admin && <>
-                        <button onClick={() => void renameItem(item.path, item.name)}><Pencil/> {t("library.rename")}</button>
-                        <button onClick={() => openMove(item.path, item.name, item.titleType)}><FolderInput/> {t("library.move")}</button>
-                        <button className="danger" onClick={() => void removeItem(item.path, item.name, true)}><Trash2/> {t("common.delete")}</button>
-                      </>}
+                      {admin && (libraryReadOnly
+                        ? copyTargets && <button onClick={() => openMove(item.path, item.name, item.titleType, true)}><Copy/> {t("library.copy")}</button>
+                        : <>
+                          <button onClick={() => void renameItem(item.path, item.name)}><Pencil/> {t("library.rename")}</button>
+                          <button onClick={() => openMove(item.path, item.name, item.titleType)}><FolderInput/> {t("library.move")}</button>
+                          <button className="danger" onClick={() => void removeItem(item.path, item.name, true)}><Trash2/> {t("common.delete")}</button>
+                        </>)}
                     </LibraryItemMenu>}
                   </LibraryItem>
                 : item.kind === "series"
@@ -4746,11 +4751,13 @@ export function App() {
                       {item.progress && <button onClick={() => revealInLibrary(item.path)}><HardDrive/> {t("library.showInLibrary")}</button>}
                       {item.progress && <button onClick={() => void forgetWatched(item.path)}><RotateCcw/> {t("library.markUnwatched")}</button>}
                       {!child && <button onClick={() => { setMenuFor(null); void downloadLibraryFile(item.path); }}><Download/> {t("library.downloadToDevice")}</button>}
-                      {admin && <>
-                        <button onClick={() => void renameItem(item.path, item.label)}><Pencil/> {t("library.rename")}</button>
-                        <button onClick={() => openMove(item.path, item.label, item.titleType)}><FolderInput/> {t("library.move")}</button>
-                        <button className="danger" onClick={() => void removeItem(item.path, item.label, false)}><Trash2/> {t("common.delete")}</button>
-                      </>}
+                      {admin && (libraryReadOnly
+                        ? copyTargets && <button onClick={() => openMove(item.path, item.label, item.titleType, true)}><Copy/> {t("library.copy")}</button>
+                        : <>
+                          <button onClick={() => void renameItem(item.path, item.label)}><Pencil/> {t("library.rename")}</button>
+                          <button onClick={() => openMove(item.path, item.label, item.titleType)}><FolderInput/> {t("library.move")}</button>
+                          <button className="danger" onClick={() => void removeItem(item.path, item.label, false)}><Trash2/> {t("common.delete")}</button>
+                        </>)}
                     </LibraryItemMenu>}
                   </LibraryItem>)}
             </div>

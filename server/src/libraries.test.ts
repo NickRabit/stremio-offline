@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, parseLibraryPath, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
+import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, parseLibraryPath, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
 
 const library = (over: Partial<LibraryRecord> = {}): LibraryRecord => ({
   id: "lib_ab12cd34", name: "Filmy", type: "movie", root: "/media/filmy", enabled: true,
@@ -325,4 +325,13 @@ test("parseLibraryPath reads a key the same as splitting it on every separator d
     "lib_ab12cd34/Show/01 serie/01.mkv", "lib_ab12cd34\\Show\\01.mkv", "lib_AB12CD34/Show", "lib_ab12cd345/x",
     "Show/lib_ab12cd34", "", "/", "dir:lib_ab12cd34/Show",
   ]) assert.deepEqual(parseLibraryPath(key), split(key), JSON.stringify(key));
+});
+
+test("the latest probe overrides the stored read-only and unreachable flags", () => {
+  const stored: LibraryRecord = { id: "lib_aaaaaaaa", name: "NAS", type: "mixed", root: "/media", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: false };
+  assert.equal(withProbedAccess(stored, undefined), stored, "no probe yet keeps the record");
+  assert.equal(withProbedAccess(stored, { readOnly: false, unreachable: false }), stored, "an agreeing probe keeps the record");
+  assert.deepEqual(withProbedAccess(stored, { readOnly: true, unreachable: false }), { ...stored, readOnly: true, unreachable: false });
+  assert.equal(withProbedAccess({ ...stored, readOnly: true }, { readOnly: false, unreachable: false }).readOnly, false, "a disk made writable again counts");
+  assert.equal(withProbedAccess(stored, { readOnly: false, unreachable: true }).unreachable, true);
 });

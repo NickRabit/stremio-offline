@@ -190,3 +190,38 @@ it("keeps the chips and the confirm button outside the one scrolling region", as
   expect(confirm.closest(".dialog-foot"), "the action is pinned outside the scroller").toBeTruthy();
   expect(confirm.closest(".dialog-body")).toBeNull();
 });
+
+it("a copy out of a read-only library opens in a library that takes it and never offers the source", async () => {
+  fetchMock.mockImplementation((url: string, options?: RequestInit) =>
+    Promise.resolve(options?.method === "POST" ? json({ id: "job-1" }, 202) : folders("Archive")));
+  const libraries = [
+    library("lib_rrrrrrrr", "Archive", "mixed", { readOnly: true }),
+    library("lib_aaaaaaaa", "Films", "movie"),
+    library("lib_cccccccc", "Mixed", "mixed"),
+  ];
+  await act(async () => {
+    root.render(<MoveDialog path="lib_rrrrrrrr/Heat/Heat.mkv" label="Heat" itemType="movie" copy libraries={libraries} onClose={vi.fn()} onQueued={vi.fn()}/>);
+  });
+  await settle();
+
+  const chips = [...host.querySelectorAll(".move-libraries button")];
+  expect(chips.map((chip) => chip.textContent)).toEqual(["Films", "Mixed"]);
+  expect(fetchMock.mock.calls[0]?.[0]).toContain("path=lib_aaaaaaaa");
+  expect(confirmButton()).toBeUndefined();
+  const copyHere = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Copy here"))!;
+  expect(copyHere.disabled).toBe(false);
+  expect(host.textContent).toContain("Copies into Films.");
+});
+
+it("refuses a destination inside a read-only library and says why", async () => {
+  fetchMock.mockResolvedValue(folders("Season 1"));
+  await act(async () => {
+    root.render(<MoveDialog path="Friends/pilot.mkv" label="pilot" libraries={[library("lib_rrrrrrrr", "Archive", "mixed", { readOnly: true })]}
+      onClose={vi.fn()} onQueued={vi.fn()}/>);
+  });
+  await settle();
+  await click([...host.querySelectorAll(".move-list button")].find((button) => button.textContent?.includes("Season 1"))!);
+  await settle();
+  expect(confirmButton().disabled).toBe(true);
+  expect(host.textContent).toContain("Nothing can be moved or copied into a read-only library.");
+});

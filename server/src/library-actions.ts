@@ -8,7 +8,7 @@ import { foldersBetween, holdsLibraryRoot, isPathWithin, isVideo, moveDestinatio
 import { comparableTitle, dropKeyed, isAutomaticRecord, knownEntryForUnit, knownTitleEntry, unitFor, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
 import type { LibraryMetaStore } from "./library-meta-store.js";
 import type { LibraryHealth } from "./library-probe.js";
-import { libraryPath, parseLibraryPath, posixBase, posixDir, posixJoin, resolveLibraryPath, toPosix, type LibraryRecord } from "./libraries.js";
+import { assertLibraryWritable, libraryPath, libraryReadOnly, parseLibraryPath, posixBase, posixDir, posixJoin, resolveLibraryPath, toPosix, type LibraryRecord } from "./libraries.js";
 import { transferLibraryPath, type TransferProgress } from "./library-transfer.js";
 import { log } from "./logger.js";
 import { captureTransferIdentity, hasEvidence, reconcileTransfer, recoveryConflict, type RecoveryEvidence } from "./library-recovery.js";
@@ -256,6 +256,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
   const deleteLibraryItem = async (relative: string) => {
     const resolved = relative ? await resolveLibraryPath(store.libraries(), relative) : undefined;
     if (!resolved || !resolved.relative) throw new AppError("Invalid path.", "err.invalidPath");
+    assertLibraryWritable(resolved.library, healthOf(resolved.library));
     const info = await stat(resolved.absolute).catch(() => undefined);
     if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing");
     // A recursive remove would take the nested library with it. The fold comes from the volume
@@ -546,6 +547,12 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     if (!folderInfo?.isDirectory()) {
       if (recorded) throw recoveryConflict();
       throw new AppError("The destination folder does not exist.", "err.targetMissing");
+    }
+    assertLibraryWritable(folderResolved.library, healthOf(folderResolved.library));
+    // A move out of a read-only library would copy the item and then fail to remove the source,
+    // leaving it in both places under a "moved" that is not true.
+    if (!copy && libraryReadOnly(resolved.library, healthOf(resolved.library))) {
+      throw new AppError("This library is read-only, so its items cannot be moved out. Copy them instead.", "err.libraryReadOnlyMove", 409);
     }
 
     // Into another library the item simply keeps its name: the two folders have nothing to

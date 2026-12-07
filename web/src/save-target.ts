@@ -28,11 +28,13 @@ export function sourceTargetRule(stream: { downloadTarget?: DownloadTargetSettin
   return { movie: entry(), series: entry() };
 }
 
-/** Where the addon rule puts it; libraryId falls back to the library flagged defaultMovie/defaultSeries. */
+/** Where the addon rule puts it; libraryId falls back to the library flagged defaultMovie/defaultSeries,
+ *  as long as a download can land there -- the queue passes over a read-only, switched-off or
+ *  absent one, and so does the preview. */
 export function ruleTarget(settings: AddonDownloadSettings | undefined, kind: SaveKind, libraries: LibraryView[]): Partial<SaveTarget> & { subfolder: string; layout: "structured" | "flat" } {
   const rule = settings?.[kind];
   const libraryId = rule?.libraryId
-    ?? libraries.find((library) => kind === "movie" ? library.defaultMovie : library.defaultSeries)?.id;
+    ?? libraries.find((library) => usable(library) && (kind === "movie" ? library.defaultMovie : library.defaultSeries))?.id;
   return { ...(libraryId ? { libraryId } : {}), subfolder: rule?.subfolder ?? "", layout: rule?.layout ?? "structured" };
 }
 
