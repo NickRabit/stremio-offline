@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { homeCatalogRowId } from "../../server/src/home";
 import type { HomeCard, HomeOrderEntry } from "../../server/src/home";
 import type { HomeRows, HomeRowState } from "./home-state";
-import { clearHomeCache, HOME_CACHE_FORMAT, HOME_CACHE_MAX_BYTES, HOME_CACHE_PREFIX, readHomeCache, writeHomeCache } from "./home-cache";
+import { clearHomeCache, HOME_CACHE_FORMAT, HOME_CACHE_MAX_BYTES, HOME_CACHE_PREFIX, readHomeCache, redactCachedHome, writeHomeCache, type CachedHome } from "./home-cache";
 
 const at = "2026-01-01T00:00:00.000Z";
 const movie = homeCatalogRowId("cinemeta", "movie", "top");
@@ -134,11 +134,17 @@ describe("home cache", () => {
     expect(readHomeCache("alice")).toBeNull();
   });
 
-  it("round-trips one valid card of each kind", () => {
+  it("round-trips one valid card of each kind, and a remote card does not survive the read", () => {
     expect(new Set(samples.map((item) => item.kind)).size).toBe(11);
     for (const item of samples) {
       writeHomeCache("alice", order, rows([item]));
-      expect(readHomeCache("alice")?.rows.resume?.items, item.kind).toEqual([item]);
+      const read = readHomeCache("alice")?.rows.resume?.items;
+      if (item.kind === "remote") {
+        expect(read, item.kind).toBeUndefined();
+        expect(JSON.parse(stored()!).rows.resume.items).toEqual([item]);
+      } else {
+        expect(read, item.kind).toEqual([item]);
+      }
     }
   });
 
@@ -150,6 +156,102 @@ describe("home cache", () => {
     expect(stored("alice")).toBeNull();
     expect(stored("bob")).toBeNull();
     expect(localStorage.getItem("player-volume")).toBe("0.5");
+  });
+
+  describe("redactCachedHome", () => {
+    const remoteWriter = { libraryId: "rlib", itemId: "i1", mediaSourceId: "src" };
+    const remoteKey = `m:${"ab".repeat(12)}`;
+    const fileKey = `f:${"cd".repeat(12)}`;
+    const itemArt = "/api/remote-libraries/rlib/items/i1/artwork/Primary?tag=p.1~x";
+    const libraryArt = "/api/remote-libraries/rlib/artwork/Backdrop?tag=b-2";
+    const remote: HomeCard = {
+      kind: "remote", key: "remote:1", title: "R", provider: "plex", libraryId: "rlib", libraryName: "Plex",
+      itemId: "i1", itemType: "movie", updatedAt: at, poster: itemArt, wide: libraryArt,
+    };
+    const localWithArt: HomeCard = {
+      kind: "resume-file", key: "file:a", title: "A", path: "Films/A.mkv",
+      poster: itemArt, wide: libraryArt,
+      progress: { position: 1, duration: 4 }, updatedAt: at, forgetKeys: ["file:a"],
+    };
+    const resumeRemote: HomeCard = {
+      kind: "resume-catalogue", key: "movie:tt1", title: "C", type: "movie", id: "tt1", name: "C",
+      poster: "https://images.example/c.jpg", progress: { position: 10, duration: 100 },
+      stableKey: remoteKey, remote: remoteWriter, updatedAt: at, forgetKeys: ["movie:tt1"],
+    };
+    const resumeFileSource: HomeCard = {
+      kind: "resume-catalogue", key: "movie:tt2", title: "File", type: "movie", id: "tt2", name: "File",
+      progress: { position: 3, duration: 9 }, stableKey: fileKey, remote: remoteWriter,
+      updatedAt: at, forgetKeys: ["movie:tt2"],
+    };
+    const listed: HomeCard = {
+      kind: "list-title", key: "list:lst:movie:tt1", type: "movie", id: "tt1", name: "Film", title: "Film",
+      poster: "https://images.example/film.jpg",
+      available: ["local", "jellyfin", "emby", "plex"],
+      local: { path: "Films/Film.mkv", itemKind: "file", libraryId: "lib_local" },
+      remote: { provider: "plex", libraryId: "rlib", itemId: "i1", itemType: "movie" },
+    };
+    const onlyRemote: HomeCard = {
+      kind: "list-title", key: "list:lst:movie:tt9", type: "movie", id: "tt9", name: "Only", title: "Only",
+      available: ["plex"], remoteOrigins: ["rlib_a", "rlib_b"],
+    };
+    const catalogue: HomeCard = {
+      kind: "discovery", key: "d", type: "movie", id: "tt3", name: "Disc", title: "Disc",
+      poster: "https://cdn.example/x.jpg?next=/api/remote-libraries/rlib/items/i/artwork/Primary",
+    };
+    const home = (items: HomeCard[]): CachedHome => ({ order, rows: rows(items) });
+
+    it("removes a remote card and strips grant-dependent fields from the cards that stay", () => {
+      const cached = home([remote, localWithArt, resumeRemote, resumeFileSource, listed, onlyRemote, catalogue]);
+      const snapshot = structuredClone(cached);
+      const result = redactCachedHome(cached);
+
+      expect(cached).toEqual(snapshot);
+      expect(result.order).toEqual(order);
+      expect(result.rows[movie]).toEqual(cached.rows[movie]);
+      expect(result.rows.resume?.items).toEqual([
+        {
+          kind: "resume-file", key: "file:a", title: "A", path: "Films/A.mkv",
+          progress: { position: 1, duration: 4 }, updatedAt: at, forgetKeys: ["file:a"],
+        },
+        {
+          kind: "resume-catalogue", key: "movie:tt1", title: "C", type: "movie", id: "tt1", name: "C",
+          poster: "https://images.example/c.jpg", progress: { position: 10, duration: 100 },
+          updatedAt: at, forgetKeys: ["movie:tt1"],
+        },
+        {
+          kind: "resume-catalogue", key: "movie:tt2", title: "File", type: "movie", id: "tt2", name: "File",
+          progress: { position: 3, duration: 9 }, stableKey: fileKey,
+          updatedAt: at, forgetKeys: ["movie:tt2"],
+        },
+        {
+          kind: "list-title", key: "list:lst:movie:tt1", type: "movie", id: "tt1", name: "Film", title: "Film",
+          poster: "https://images.example/film.jpg", available: ["local"],
+          local: { path: "Films/Film.mkv", itemKind: "file", libraryId: "lib_local" },
+        },
+        catalogue,
+      ]);
+    });
+
+    it("drops a suggestion poster that points at media-server artwork and keeps the card", () => {
+      const suggestion: HomeCard = {
+        kind: "confirm", key: "s", libraryId: "lib", library: "Films", label: "guess.mkv", path: "Films/guess.mkv",
+        candidate: { name: "Real", poster: itemArt }, wide: libraryArt,
+      };
+      const result = redactCachedHome(home([suggestion]));
+      expect(result.rows.resume?.items).toEqual([
+        { kind: "confirm", key: "s", libraryId: "lib", library: "Films", label: "guess.mkv", path: "Films/guess.mkv", candidate: { name: "Real" } },
+      ]);
+    });
+
+    it("leaves local and catalogue cards unchanged", () => {
+      const localList: HomeCard = {
+        kind: "list-title", key: "list:lst:movie:tt4", type: "movie", id: "tt4", name: "Local", title: "Local",
+        available: ["local"], poster: "/api/library/thumb?path=Films/Local.mkv",
+      };
+      const favourite: HomeCard = { kind: "favorite-catalogue", key: "series:tt2", type: "series", id: "tt2", name: "Show", poster: "/poster.jpg" };
+      const cached = home([card, catalogue, favourite, localList]);
+      expect(redactCachedHome(cached)).toEqual(cached);
+    });
   });
 
   it("does not write a payload over the limit", () => {

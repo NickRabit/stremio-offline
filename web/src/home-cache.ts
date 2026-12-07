@@ -5,6 +5,10 @@ export interface CachedHome { order: HomeOrderEntry[]; rows: HomeRows }
 
 export const HOME_CACHE_PREFIX = "home-cache:";
 export const HOME_CACHE_MAX_BYTES = 600_000;
+// `remoteArtworkPath`, `remoteLibraryArtworkPath` and the library mosaic all start here.
+const REMOTE_ARTWORK_PREFIX = "/api/remote-libraries/";
+// `stableKeyOfRemote` is the only builder of an `m:` key. `f:`, `t:`, `a:` and `u:` name another source.
+const namesRemoteWriter = (stableKey: string): boolean => stableKey.startsWith("m:");
 // Raise it by hand whenever the stored shape (the JSON written by `writeHomeCache` or the `HomeCard` fields the page reads) changes.
 export const HOME_CACHE_FORMAT = 2;
 
@@ -56,9 +60,77 @@ function validCard(item: unknown): boolean {
   return OPTIONAL_NUMBERS.every((name) => item[name] === undefined || typeof item[name] === "number");
 }
 
+const isRemoteArtwork = (value: string): boolean => {
+  try {
+    return new URL(value, "https://cache.invalid").pathname.startsWith(REMOTE_ARTWORK_PREFIX);
+  } catch {
+    return false;
+  }
+};
+
+function withoutRemoteArtwork(card: HomeCard): HomeCard {
+  let next = card;
+  if ("poster" in next && typeof next.poster === "string" && isRemoteArtwork(next.poster)) {
+    const { poster: _poster, ...rest } = next;
+    next = rest;
+  }
+  if (typeof next.wide === "string" && isRemoteArtwork(next.wide)) {
+    const { wide: _wide, ...rest } = next;
+    next = rest;
+  }
+  return next;
+}
+
+function redactResumeCatalogue(card: Extract<HomeCard, { kind: "resume-catalogue" }>): HomeCard {
+  const dropKey = card.stableKey !== undefined && namesRemoteWriter(card.stableKey);
+  if (card.remote === undefined && !dropKey) return card;
+  const { remote: _remote, stableKey, ...rest } = card;
+  return !dropKey && stableKey !== undefined ? { ...rest, stableKey } : rest;
+}
+
+function redactListTitle(card: Extract<HomeCard, { kind: "list-title" }>): HomeCard | undefined {
+  // These libraries alone make the title visible. Until the row answers, it stays hidden.
+  if (card.remoteOrigins !== undefined && card.remoteOrigins.length > 0) return undefined;
+  const available = card.available.filter((entry) => entry === "local");
+  if (card.remote === undefined && available.length === card.available.length) return withoutRemoteArtwork(card);
+  const { remote: _remote, ...rest } = card;
+  return withoutRemoteArtwork({ ...rest, available });
+}
+
+function redactCard(card: HomeCard): HomeCard | undefined {
+  if (card.kind === "remote") return undefined;
+  if (card.kind === "list-title") return redactListTitle(card);
+  if (card.kind === "resume-catalogue") return withoutRemoteArtwork(redactResumeCatalogue(card));
+  if (card.kind === "confirm" && typeof card.candidate.poster === "string" && isRemoteArtwork(card.candidate.poster)) {
+    const { poster: _poster, ...candidate } = card.candidate;
+    return withoutRemoteArtwork({ ...card, candidate });
+  }
+  return withoutRemoteArtwork(card);
+}
+
+/** The cached Home with every grant-dependent part removed. A media-server card, target or
+ *  picture is drawn again only when that row's own answer brings it back. */
+export function redactCachedHome(home: CachedHome): CachedHome {
+  const rows: HomeRows = {};
+  let changed = false;
+  for (const [id, row] of Object.entries(home.rows)) {
+    if (!row) continue;
+    const items = row.items.flatMap((item) => {
+      const redacted = redactCard(item);
+      return redacted === undefined ? [] : [redacted];
+    });
+    const same = items.length === row.items.length && items.every((item, index) => item === row.items[index]);
+    if (!same) changed = true;
+    // A row the redaction emptied is left out, so it waits for its answer instead of reading as empty.
+    if (items.length === 0 && row.items.length > 0) continue;
+    rows[id as HomeRowId] = same ? row : { ...row, items };
+  }
+  return changed ? { order: home.order, rows } : home;
+}
+
 /** The account's last Home, or null when there is none, it is from another format, or
  *  storage is unavailable or holds something unreadable. Every returned row is "ok", settled and
- *  request 0. */
+ *  request 0. Grant-dependent parts are omitted from the result; the stored payload is left as written. */
 export function readHomeCache(account: string): CachedHome | null {
   try {
     const stored = localStorage.getItem(keyFor(account));
@@ -87,7 +159,7 @@ export function readHomeCache(account: string): CachedHome | null {
         settled: true,
       };
     }
-    return { order, rows };
+    return redactCachedHome({ order, rows });
   } catch { return null; }
 }
 
