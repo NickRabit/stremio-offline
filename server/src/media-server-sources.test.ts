@@ -10,7 +10,7 @@ import { MediaServerIndex } from "./media-server-index.js";
 import { isRemoteDownloadReference, type RemoteDownloadReference } from "./media-server-download.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { remoteIdsMatch } from "./media-server-match.js";
-import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderVersion, RemoteAccountPolicy } from "./media-server-provider.js";
+import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderTarget, ProviderVersion, RemoteAccountPolicy } from "./media-server-provider.js";
 import { openRemoteContent } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import { MediaServerSources } from "./media-server-sources.js";
@@ -50,7 +50,7 @@ class FakeServer {
   items: Record<string, ProviderItem[]> = {};
   directories: Record<string, ProviderItem[]> = {};
   directoryPages: Record<string, Array<{ items: ProviderItem[]; total: number; cursor?: string }>> = {};
-  directoryRequests: Array<{ parentId: string; options: Record<string, unknown> | undefined }> = [];
+  directoryRequests: Array<{ parentId: string; target: ProviderTarget; options: Record<string, unknown> | undefined }> = [];
   directoryFailureAt?: number;
   onDirectoryPage?: (index: number) => void;
   originalCalls = 0;
@@ -73,12 +73,12 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
   logout: async () => { await server.run(); },
   currentAccount: async () => { await server.run(); return { accountId: server.accountId, policy: clone(server.policy) }; },
   listLibraries: async () => { await server.run(); return clone(server.libraries); },
-  pageItems: async (_token, _account, libraryId) => { await server.run(); return { items: clone(server.items[libraryId] ?? []), total: (server.items[libraryId] ?? []).length }; },
-  pageDirectory: async (_token, _account, parentId, options) => {
+  pageItems: async (_token, _account, target) => { await server.run(); return { items: clone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
+  pageDirectory: async (_token, _account, target, options) => {
     await server.run();
-    server.directoryRequests.push({ parentId, options: options as unknown as Record<string, unknown> | undefined });
-    const pages = server.directoryPages[parentId];
-    if (!pages) return { items: clone(server.directories[parentId] ?? []), total: (server.directories[parentId] ?? []).length };
+    server.directoryRequests.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> | undefined });
+    const pages = server.directoryPages[target.id];
+    if (!pages) return { items: clone(server.directories[target.id] ?? []), total: (server.directories[target.id] ?? []).length };
     const index = options?.cursor === undefined
       ? 0
       : pages.findIndex((_page, candidate) => candidate > 0 && pages[candidate - 1]?.cursor === options.cursor);
@@ -87,9 +87,9 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (server.directoryFailureAt === pageIndex) throw new MediaServerError("unavailable", "page failed");
     return clone(pages[pageIndex] ?? { items: [], total: 0 });
   },
-  findByProviderIds: async (_token, _account, libraryId, ids, type) => {
+  findByProviderIds: async (_token, _account, target, ids, type) => {
     await server.run();
-    return clone((server.items[libraryId] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
+    return clone((server.items[target.id] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
   },
   detail: async (_token, _account, itemId) => {
     await server.run();

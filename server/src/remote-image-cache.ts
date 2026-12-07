@@ -47,6 +47,7 @@ function evictionFloor(cap: number): number {
 
 export function remoteImageKey(parts: {
   connectionId: string;
+  targetKind: "library" | "item";
   itemId: string;
   imageType: "Primary" | "Backdrop" | "Thumb";
   size: "" | "tile" | "detail";
@@ -54,7 +55,7 @@ export function remoteImageKey(parts: {
   tag: string;
 }): string {
   return createHash("sha256")
-    .update([parts.connectionId, parts.itemId, parts.imageType, parts.size, parts.tag].join("\u0000"))
+    .update([parts.connectionId, parts.targetKind, parts.itemId, parts.imageType, parts.size, parts.tag].join("\u0000"))
     .digest("hex");
 }
 

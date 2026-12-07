@@ -13,6 +13,7 @@ import {
   validateMediaServerToken,
   type MediaServerKind,
 } from "./media-server-types.js";
+import type { ProviderTarget } from "./media-server-provider.js";
 import { build } from "./build.js";
 import { noteProviderCall } from "./provider-stats.js";
 
@@ -68,11 +69,11 @@ export interface MediaServerTransport {
   close(): Promise<void>;
 }
 
-/** The only artwork request the transport can make: a fixed image role for one opaque item id, at
+/** The only artwork request the transport can make: a fixed image role for one typed target, at
  *  most one validated tag and at most one of the two fixed size variants. A URL, query, header,
  *  method, arbitrary dimension or output format is never caller text. */
 export interface ArtworkRequest {
-  itemId: string;
+  target: ProviderTarget;
   imageType: "Primary" | "Backdrop" | "Thumb";
   tag?: string;
   /** One of the two fixed widths: the listing tile or the full detail; never an arbitrary
@@ -592,9 +593,9 @@ function checkAssetRequest(args: unknown): MediaServerAssetRequest {
   return { kind: "subtitle", itemId, mediaSourceId, index };
 }
 
-const ARTWORK_REQUEST_KEYS: readonly string[] = ["itemId", "imageType", "tag", "size"];
+const ARTWORK_REQUEST_KEYS: readonly string[] = ["target", "imageType", "tag", "size"];
 
-/** A plain object with exactly the artwork fields: one bounded item id, one fixed image role, at
+/** A plain object with exactly the artwork fields: one bounded typed target, one fixed image role, at
  *  most one validated tag and at most one fixed size, `tile` or `detail`. A symbol key, an
  *  accessor, an inherited or spoofed prototype, an unknown field, a wrong-typed value, an invalid
  *  tag or an unsupported size is refused before any DNS or network work. */
@@ -615,10 +616,28 @@ function checkArtworkRequest(args: unknown): ArtworkRequest {
       throw invalid("The media-server artwork request has an unknown argument.");
     }
   }
-  if (!Object.hasOwn(record, "itemId") || !Object.hasOwn(record, "imageType")) {
+  if (!Object.hasOwn(record, "target") || !Object.hasOwn(record, "imageType")) {
     throw invalid("The media-server artwork request is missing an argument.");
   }
-  const itemId = pathSegment(record.itemId, "itemId");
+  const rawTarget = record.target;
+  if (typeof rawTarget !== "object" || rawTarget === null || Array.isArray(rawTarget)
+    || ![Object.prototype, null].includes(Object.getPrototypeOf(rawTarget))) {
+    throw invalid("The media-server artwork target is malformed.");
+  }
+  const targetRecord = rawTarget as Record<string, unknown>;
+  const targetKeys = Reflect.ownKeys(targetRecord);
+  if (targetKeys.length !== 2 || !Object.hasOwn(targetRecord, "kind") || !Object.hasOwn(targetRecord, "id")) {
+    throw invalid("The media-server artwork target is malformed.");
+  }
+  for (const key of targetKeys) {
+    const descriptor = typeof key === "string" ? Object.getOwnPropertyDescriptor(targetRecord, key) : undefined;
+    if (typeof key !== "string" || (key !== "kind" && key !== "id") || !descriptor || !("value" in descriptor)) {
+      throw invalid("The media-server artwork target is malformed.");
+    }
+  }
+  const kind = targetRecord.kind;
+  if (kind !== "library" && kind !== "item") throw invalid("The media-server artwork target is malformed.");
+  const target: ProviderTarget = { kind, id: pathSegment(targetRecord.id, "itemId") };
   const imageType = record.imageType;
   if (imageType !== "Primary" && imageType !== "Backdrop" && imageType !== "Thumb") throw invalid("The media-server image type is not allowed.");
   const rawSize = record.size;
@@ -626,7 +645,7 @@ function checkArtworkRequest(args: unknown): ArtworkRequest {
   const size: ArtworkRequest["size"] = rawSize === "tile" || rawSize === "detail" ? rawSize : undefined;
   const tag = record.tag === undefined ? undefined : validateArtworkTag(record.tag);
   return {
-    itemId,
+    target,
     imageType,
     ...(tag === undefined ? {} : { tag }),
     ...(size === undefined ? {} : { size }),
@@ -1559,7 +1578,7 @@ export function createMediaServerTransport(
     query.set("MaxWidth", artworkMaxWidth(request));
     query.set("Quality", "85");
     query.set("Format", "Jpg");
-    const url = `${baseUrl}/Items/${encodeURIComponent(request.itemId)}/Images/${request.imageType}?${query.toString()}`;
+    const url = `${baseUrl}/Items/${encodeURIComponent(request.target.id)}/Images/${request.imageType}?${query.toString()}`;
 
     if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
     const cooling = coolingError();

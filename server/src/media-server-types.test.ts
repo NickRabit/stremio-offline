@@ -19,6 +19,7 @@ import {
   publicRemoteLibrary,
   publicRemoteItem,
   remoteArtworkPath,
+  remoteLibraryArtworkPath,
   remoteProgressKey,
   validateArtworkTag,
   validateMediaServerToken,
@@ -66,6 +67,8 @@ test("the media-server kind guard accepts only the registered kinds", () => {
 
 test("unknown media-server kinds have no capabilities", () => {
   assert.equal(capabilitiesOf("plex"), undefined);
+  assert.equal(capabilitiesOf("jellyfin")?.distinctLibraryIds, true);
+  assert.equal(capabilitiesOf("emby")?.distinctLibraryIds, true);
 });
 
 test("the progress key is a hashed ordered tuple, not a JSON object", () => {
@@ -250,6 +253,10 @@ test("remoteArtworkPath encodes a tag defensively and accepts no library or role
     `/api/remote-libraries/${libraryId}/items/i/artwork/Primary?tag=a%26b`,
   );
   assert.equal(remoteArtworkPath(libraryId, "i", "Backdrop"), `/api/remote-libraries/${libraryId}/items/i/artwork/Backdrop`);
+  assert.equal(
+    remoteLibraryArtworkPath(libraryId, "Primary", "a&b"),
+    `/api/remote-libraries/${libraryId}/artwork/Primary?tag=a%26b`,
+  );
 });
 
 test("a wide tile draws the Thumb when the row has one and the Backdrop otherwise", () => {

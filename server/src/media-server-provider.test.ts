@@ -7,6 +7,9 @@ import { createMediaServerProvider, type MediaServerProvider } from "./media-ser
 import { remoteSourceEvidence } from "./source-remote-evidence.js";
 import { sourceVideoFacts } from "./source-rule-verdict.js";
 
+const library = (id: string) => ({ kind: "library" as const, id });
+const item = (id: string) => ({ kind: "item" as const, id });
+
 interface Call {
   operation: string;
   args: Record<string, unknown>;
@@ -189,35 +192,35 @@ test("pageItems builds a bounded cursor and rejects mismatch, bad totals and ove
       ? { Items: Array.from({ length: Math.min(Number(args.limit ?? 100), total - Number(args.startIndex ?? 0)) }, (_, index) => ({ Id: `i${index}`, Name: `N${index}`, Type: "Movie" })), TotalRecordCount: total }
       : {};
   });
-  const first = await provider.pageItems("tok", "user-1", "lib-1", { limit: 2 });
+  const first = await provider.pageItems("tok", "user-1", library("lib-1"), { limit: 2 });
   assert.equal(first.total, 3);
   assert.equal(first.items.length, 2);
   assert.equal(lastArgs.includeItemTypes, "Movie,Series,Season,Episode,MusicVideo");
   assert.equal(lastArgs.startIndex, 0);
   assert.ok(first.cursor);
-  const second = await provider.pageItems("tok", "user-1", "lib-1", { limit: 2, cursor: first.cursor });
+  const second = await provider.pageItems("tok", "user-1", library("lib-1"), { limit: 2, cursor: first.cursor });
   assert.equal(second.items.length, 1);
   assert.equal(second.cursor, undefined, "a short final page has no continuation");
 
-  const otherLibrary = Buffer.from(JSON.stringify({ o: 2, a: "user-1", l: "lib-2", s: "" }), "utf8").toString("base64url");
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { cursor: otherLibrary }), { code: "invalid-input" });
-  const nonCanonical = Buffer.from(JSON.stringify({ a: "user-1", o: 0, l: "lib-1", s: "" }), "utf8").toString("base64url");
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { cursor: nonCanonical }), { code: "invalid-input" });
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { limit: 0 }), { code: "invalid-input" });
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { limit: 201 }), { code: "invalid-input" });
+  const otherLibrary = Buffer.from(JSON.stringify({ o: 2, a: "user-1", k: "library", l: "lib-2", s: "" }), "utf8").toString("base64url");
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { cursor: otherLibrary }), { code: "invalid-input" });
+  const nonCanonical = Buffer.from(JSON.stringify({ a: "user-1", o: 0, k: "library", l: "lib-1", s: "" }), "utf8").toString("base64url");
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { cursor: nonCanonical }), { code: "invalid-input" });
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { limit: 0 }), { code: "invalid-input" });
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { limit: 201 }), { code: "invalid-input" });
 
   // A known position reads its page directly, never together with a cursor and never out of range.
-  const atOffset = await provider.pageItems("tok", "user-1", "lib-1", { limit: 2, offset: 2 });
+  const atOffset = await provider.pageItems("tok", "user-1", library("lib-1"), { limit: 2, offset: 2 });
   assert.equal(lastArgs.startIndex, 2);
   assert.equal(atOffset.items.length, 1);
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { offset: 2, cursor: first.cursor }), { code: "invalid-input" });
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { offset: -1 }), { code: "invalid-input" });
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { offset: 1.5 }), { code: "invalid-input" });
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { offset: 2, cursor: first.cursor }), { code: "invalid-input" });
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { offset: -1 }), { code: "invalid-input" });
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { offset: 1.5 }), { code: "invalid-input" });
 
   const badTotal = fixture(() => ({ Items: [], TotalRecordCount: -1 }));
-  await assert.rejects(badTotal.provider.pageItems("tok", "user-1", "lib-1"), { code: "invalid-response" });
+  await assert.rejects(badTotal.provider.pageItems("tok", "user-1", library("lib-1")), { code: "invalid-response" });
   const oversized = fixture(() => ({ Items: [{ Id: "a", Name: "a", Type: "Movie" }, { Id: "b", Name: "b", Type: "Movie" }], TotalRecordCount: 9 }));
-  await assert.rejects(oversized.provider.pageItems("tok", "user-1", "lib-1", { limit: 1 }), { code: "invalid-response" });
+  await assert.rejects(oversized.provider.pageItems("tok", "user-1", library("lib-1"), { limit: 1 }), { code: "invalid-response" });
 });
 
 test("pageItems admits only the closed playable type set for a shuffle pool", async () => {
@@ -226,33 +229,33 @@ test("pageItems admits only the closed playable type set for a shuffle pool", as
     lastArgs = args;
     return operation === "items" ? { Items: [], TotalRecordCount: 0 } : {};
   });
-  await provider.pageItems("tok", "user-1", "folder-1", { limit: 200, includeItemTypes: "Movie,Episode,MusicVideo" });
+  await provider.pageItems("tok", "user-1", library("folder-1"), { limit: 200, includeItemTypes: "Movie,Episode,MusicVideo" });
   assert.equal(lastArgs.includeItemTypes, "Movie,Episode,MusicVideo");
   assert.equal(lastArgs.parentId, "folder-1");
   await assert.rejects(
-    provider.pageItems("tok", "user-1", "folder-1", { includeItemTypes: "Movie,Series" as never }),
+    provider.pageItems("tok", "user-1", library("folder-1"), { includeItemTypes: "Movie,Series" as never }),
     { code: "invalid-input" },
   );
 });
 
 test("paging boundaries never emit an unusable cursor or silently truncate inconsistent totals", async () => {
-  const cursor = (offset: number) => Buffer.from(JSON.stringify({ o: offset, a: "user-1", l: "lib-1", s: "" })).toString("base64url");
+  const cursor = (offset: number) => Buffer.from(JSON.stringify({ o: offset, a: "user-1", k: "library", l: "lib-1", s: "" })).toString("base64url");
   const item = { Id: "last", Name: "Last", Type: "Movie" };
   const { provider } = fixture(() => ({ Items: [item], TotalRecordCount: 1_000_000_000 }));
-  const page = await provider.pageItems("tok", "user-1", "lib-1", { limit: 1, cursor: cursor(999_999_998) });
+  const page = await provider.pageItems("tok", "user-1", library("lib-1"), { limit: 1, cursor: cursor(999_999_998) });
   assert.equal(page.cursor, cursor(999_999_999));
-  const last = await provider.pageItems("tok", "user-1", "lib-1", { limit: 1, cursor: page.cursor });
+  const last = await provider.pageItems("tok", "user-1", library("lib-1"), { limit: 1, cursor: page.cursor });
   assert.equal(last.cursor, undefined);
   const end = fixture(() => ({ Items: [], TotalRecordCount: 1_000_000_000 }));
-  assert.equal((await end.provider.pageItems("tok", "user-1", "lib-1", { cursor: cursor(1_000_000_000) })).cursor, undefined);
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { cursor: cursor(1_000_000_001) }), { code: "invalid-input" });
+  assert.equal((await end.provider.pageItems("tok", "user-1", library("lib-1"), { cursor: cursor(1_000_000_000) })).cursor, undefined);
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { cursor: cursor(1_000_000_001) }), { code: "invalid-input" });
   for (const response of [
     { Items: [item], TotalRecordCount: 1_000_000_001 },
     { Items: [item], TotalRecordCount: 0 },
     { Items: [], TotalRecordCount: 1 },
   ]) {
     const bad = fixture(() => response);
-    await assert.rejects(bad.provider.pageItems("tok", "user-1", "lib-1"), { code: "invalid-response" });
+    await assert.rejects(bad.provider.pageItems("tok", "user-1", library("lib-1")), { code: "invalid-response" });
   }
 });
 
@@ -264,7 +267,7 @@ test("provider ids are normalized leniently and one malformed entry never fails 
     ],
     TotalRecordCount: 2,
   }));
-  const page = await provider.pageItems("tok", "user-1", "lib-1");
+  const page = await provider.pageItems("tok", "user-1", library("lib-1"));
   assert.deepEqual(page.items[0].providerIds, { imdb: "tt0133093", tmdb: "603" });
   assert.deepEqual(page.items[1].providerIds, { tmdb: "7" }, "an over-long provider id is dropped");
 });
@@ -634,21 +637,21 @@ test("a cursor survives maximum-length multi-byte account, library and search bi
     const count = Math.min(limit, total - start);
     return { Items: Array.from({ length: count }, (_, index) => ({ Id: `i${start + index}`, Name: "N", Type: "Movie" })), TotalRecordCount: total };
   });
-  const first = await provider.pageItems("tok", accountId, libraryId, { limit: 2, search });
+  const first = await provider.pageItems("tok", accountId, library(libraryId), { limit: 2, search });
   assert.ok(first.cursor, "a full page carries a cursor");
   assert.ok(first.cursor.length > 512, "the old 512 bound cannot hold the generated cursor");
   assert.ok(first.cursor.length <= 8192);
-  const second = await provider.pageItems("tok", accountId, libraryId, { limit: 2, cursor: first.cursor, search });
+  const second = await provider.pageItems("tok", accountId, library(libraryId), { limit: 2, cursor: first.cursor, search });
   assert.equal(second.items.length, 1);
   assert.equal(second.cursor, undefined);
 });
 
 test("a cursor whose decoded binding is out of range is refused", async () => {
   const { provider } = fixture(() => ({ Items: [], TotalRecordCount: 0 }));
-  const oversize = Buffer.from(JSON.stringify({ o: 0, a: "x".repeat(4096), l: "y", s: "" }), "utf8").toString("base64url");
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { cursor: oversize }), { code: "invalid-input" });
+  const oversize = Buffer.from(JSON.stringify({ o: 0, a: "x".repeat(4096), k: "library", l: "y", s: "" }), "utf8").toString("base64url");
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { cursor: oversize }), { code: "invalid-input" });
   const tooLong = "A".repeat(8193);
-  await assert.rejects(provider.pageItems("tok", "user-1", "lib-1", { cursor: tooLong }), { code: "invalid-input" });
+  await assert.rejects(provider.pageItems("tok", "user-1", library("lib-1"), { cursor: tooLong }), { code: "invalid-input" });
 });
 
 test("the item type lookup ignores inherited object members and the provider kind is validated", async () => {
@@ -793,7 +796,7 @@ test("music videos browse and open as standalone media without catalogue movie m
     }
     return item;
   });
-  const page = await provider.pageItems("tok", "user-1", "music-library");
+  const page = await provider.pageItems("tok", "user-1", library("music-library"));
   assert.equal(page.items[0].type, "movie");
   assert.equal(page.items[0].musicVideo, true);
   assert.equal(page.items[0].durationTicks, 1200000000);
@@ -813,7 +816,7 @@ test("pageDirectory pins Recursive and the type set to the mode and admits a Fol
       TotalRecordCount: 2,
     };
   });
-  const folders = await provider.pageDirectory("tok", "user-1", "library-1", { mode: "folders" });
+  const folders = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "folders" });
   assert.equal(seen[0].recursive, false, "folders mode is not recursive");
   assert.ok(String(seen[0].includeItemTypes).split(",").includes("Folder"), "folders mode admits Folder");
   assert.equal(seen[0].sortBy, "SortName");
@@ -821,7 +824,7 @@ test("pageDirectory pins Recursive and the type set to the mode and admits a Fol
   assert.equal(folders.items[0].type, "folder", "a Folder row normalizes to the folder type");
   assert.equal(folders.items[1].type, "movie");
 
-  await provider.pageDirectory("tok", "user-1", "series-1", { mode: "titles", type: "episode", limit: 5, sort: "added", order: "desc" });
+  await provider.pageDirectory("tok", "user-1", library("series-1"), { mode: "titles", type: "episode", limit: 5, sort: "added", order: "desc" });
   assert.equal(seen[1].recursive, true, "titles mode is recursive");
   assert.equal(seen[1].includeItemTypes, "Episode", "an explicit type narrows the listing");
   assert.ok(!String(seen[1].includeItemTypes).includes("Folder"), "titles mode excludes Folder");
@@ -839,20 +842,21 @@ test("pageDirectory records only a real Primary image tag and rejects a foreign 
     ],
     TotalRecordCount: 10,
   }));
-  const page = await provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 3 });
+  const page = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 3 });
   assert.equal(page.items[0].hasPrimaryImage, true);
   assert.equal(page.items[1].hasPrimaryImage, undefined, "a row with no tag carries no flag");
   assert.equal(page.items[2].hasPrimaryImage, false, "an empty tag proves the image is absent");
   assert.ok(page.cursor, "a short page offers a continuation");
 
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "grid" as never }), { code: "invalid-input" });
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", type: "folder" as never }), { code: "invalid-input" });
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", sort: "date" as never }), { code: "invalid-input" });
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", order: "up" as never }), { code: "invalid-input" });
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 0 }), { code: "invalid-input" });
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", cursor: page.cursor!.slice(0, -1) + (page.cursor!.endsWith("A") ? "B" : "A") }), { code: "invalid-input" });
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "other-library", { mode: "titles", limit: 3, cursor: page.cursor }), { code: "invalid-input" }, "a cursor from another parent is refused");
-  await assert.rejects(provider.pageDirectory("tok", "user-1", "library-1", { mode: "folders", limit: 3, cursor: page.cursor }), { code: "invalid-input" }, "a cursor from another mode is refused");
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "grid" as never }), { code: "invalid-input" });
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", type: "folder" as never }), { code: "invalid-input" });
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", sort: "date" as never }), { code: "invalid-input" });
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", order: "up" as never }), { code: "invalid-input" });
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 0 }), { code: "invalid-input" });
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", cursor: page.cursor!.slice(0, -1) + (page.cursor!.endsWith("A") ? "B" : "A") }), { code: "invalid-input" });
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("other-library"), { mode: "titles", limit: 3, cursor: page.cursor }), { code: "invalid-input" }, "a cursor from another parent is refused");
+  await assert.rejects(provider.pageDirectory("tok", "user-1", item("library-1"), { mode: "titles", limit: 3, cursor: page.cursor }), { code: "invalid-input" }, "a cursor for another target kind is refused");
+  await assert.rejects(provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "folders", limit: 3, cursor: page.cursor }), { code: "invalid-input" }, "a cursor from another mode is refused");
 });
 
 test("backdrop presence is read from BackdropImageTags, then ImageTags.Backdrop, and stays unknown without metadata", async () => {
@@ -868,7 +872,7 @@ test("backdrop presence is read from BackdropImageTags, then ImageTags.Backdrop,
     ],
     TotalRecordCount: 7,
   }));
-  const page = await provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 7 });
+  const page = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 7 });
   assert.equal(page.items[0].hasBackdropImage, true, "a non-empty BackdropImageTags entry proves presence");
   assert.equal(page.items[1].hasBackdropImage, false, "an empty BackdropImageTags proves absence");
   assert.equal(page.items[2].hasBackdropImage, true, "ImageTags.Backdrop is a legacy presence signal");
@@ -888,7 +892,7 @@ test("a Thumb tag is read from ImageTags with the same alphabet a Primary tag is
     ],
     TotalRecordCount: 4,
   }));
-  const page = await provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 4 });
+  const page = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 4 });
   assert.equal(page.items[0].thumbImageTag, "th.1~x");
   assert.equal(page.items[0].hasThumbImage, true);
   assert.equal(page.items[1].thumbImageTag, undefined, "a blank thumb is never captured");
@@ -903,11 +907,11 @@ test("a Thumb tag is read from ImageTags with the same alphabet a Primary tag is
 test("native movie filters retain music videos and folders, and episode pages use numeric order", async () => {
   const calls: Array<Record<string, unknown>> = [];
   const { provider } = fixture((_operation, args) => { calls.push(args); return { Items: [], TotalRecordCount: 0 }; });
-  await provider.pageDirectory("tok", "account", "library", { mode: "titles", type: "movie" });
+  await provider.pageDirectory("tok", "account", library("library"), { mode: "titles", type: "movie" });
   assert.equal(calls[0].includeItemTypes, "Movie,MusicVideo");
-  await provider.pageDirectory("tok", "account", "library", { mode: "folders", type: "movie" });
+  await provider.pageDirectory("tok", "account", library("library"), { mode: "folders", type: "movie" });
   assert.equal(calls[1].includeItemTypes, "Folder,Movie,MusicVideo");
-  await provider.pageDirectory("tok", "account", "series", { mode: "titles", type: "episode", limit: 1 });
+  await provider.pageDirectory("tok", "account", library("series"), { mode: "titles", type: "episode", limit: 1 });
   assert.equal(calls[2].sortBy, "ParentIndexNumber,IndexNumber,SortName", "numeric episode order must apply before pagination");
 });
 
@@ -969,7 +973,7 @@ test("pageDirectory records a bounded child count and the exact image tags", asy
     ],
     TotalRecordCount: 4,
   }));
-  const page = await provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 4 });
+  const page = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 4 });
   assert.equal(page.items[0].childCount, 12);
   assert.equal(page.items[0].primaryImageTag, "p1");
   assert.equal(page.items[0].backdropImageTag, "b1");
@@ -987,12 +991,12 @@ test("pageDirectory sends EnableTotalRecordCount only on the first page and keep
       ? { Items: [{ Id: "e1", Name: "E1", Type: "Episode" }] }
       : { Items: [{ Id: "e1", Name: "E1", Type: "Episode" }], TotalRecordCount: 5 };
   });
-  const first = await provider.pageDirectory("tok", "user-1", "series-1", { mode: "titles", type: "episode", limit: 1, season: 2 });
+  const first = await provider.pageDirectory("tok", "user-1", library("series-1"), { mode: "titles", type: "episode", limit: 1, season: 2 });
   assert.equal(seen[0].enableTotalRecordCount, true);
   assert.equal(seen[0].parentIndexNumber, 2, "the season becomes a bounded ParentIndexNumber");
   assert.equal(first.total, 5);
   assert.ok(first.cursor);
-  const second = await provider.pageDirectory("tok", "user-1", "series-1", { mode: "titles", type: "episode", limit: 1, season: 2, cursor: first.cursor });
+  const second = await provider.pageDirectory("tok", "user-1", library("series-1"), { mode: "titles", type: "episode", limit: 1, season: 2, cursor: first.cursor });
   assert.equal(seen[1].enableTotalRecordCount, false, "a continuation never asks for another count");
   assert.equal(second.total, 5, "the continuation keeps the initial total when upstream omits it");
   assert.ok(second.cursor);
@@ -1001,12 +1005,12 @@ test("pageDirectory sends EnableTotalRecordCount only on the first page and keep
 test("pageDirectory bounds the season and binds it into the cursor", async () => {
   const { provider } = fixture(() => ({ Items: [{ Id: "e", Name: "E", Type: "Episode" }], TotalRecordCount: 4 }));
   for (const season of [-1, 1.5, 10_001, "2"]) {
-    await assert.rejects(provider.pageDirectory("tok", "u", "series-1", { mode: "titles", season: season as never }), { code: "invalid-input" }, String(season));
+    await assert.rejects(provider.pageDirectory("tok", "u", library("series-1"), { mode: "titles", season: season as never }), { code: "invalid-input" }, String(season));
   }
-  const page = await provider.pageDirectory("tok", "u", "series-1", { mode: "titles", type: "episode", limit: 1, season: 3 });
+  const page = await provider.pageDirectory("tok", "u", library("series-1"), { mode: "titles", type: "episode", limit: 1, season: 3 });
   assert.ok(page.cursor);
   await assert.rejects(
-    provider.pageDirectory("tok", "u", "series-1", { mode: "titles", type: "episode", limit: 1, season: 4, cursor: page.cursor }),
+    provider.pageDirectory("tok", "u", library("series-1"), { mode: "titles", type: "episode", limit: 1, season: 4, cursor: page.cursor }),
     { code: "invalid-input" },
     "a cursor from another season is refused",
   );
@@ -1019,7 +1023,7 @@ test("findByProviderIds issues one exact Emby query and re-checks every id local
       { Id: "m2", Name: "Other", Type: "Movie", ProviderIds: { Imdb: "tt9999999" } },
     ],
   }), "emby");
-  const found = await provider.findByProviderIds("tok", "user-1", "lib-1", { imdb: "tt0078748" }, "movie");
+  const found = await provider.findByProviderIds("tok", "user-1", library("lib-1"), { imdb: "tt0078748" }, "movie");
   assert.deepEqual(found.map((item) => item.id), ["m1"], "a row carrying a different id is filtered locally");
   assert.equal(calls.length, 1, "exactly one list query, no scan");
   assert.equal(calls[0].operation, "match");
@@ -1037,7 +1041,7 @@ test("findByProviderIds narrows Jellyfin by title and verifies the exact id in o
       { Id: "wrong", Name: "Alien Resurrection", Type: "Movie", ProviderIds: {} },
     ],
   }), "jellyfin");
-  const found = await provider.findByProviderIds("tok", "user-1", "lib-1", { tmdb: "603" }, "movie", "Alien");
+  const found = await provider.findByProviderIds("tok", "user-1", library("lib-1"), { tmdb: "603" }, "movie", "Alien");
   assert.deepEqual(found.map((item) => item.id), ["want"]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].operation, "match");
@@ -1050,7 +1054,7 @@ test("findByProviderIds without a title makes one bounded Has-id page and never 
   const { calls, provider } = fixture(() => ({
     Items: [{ Id: "m1", Name: "Alien", Type: "Movie", ProviderIds: { Imdb: "tt0078748" } }],
   }), "jellyfin");
-  const found = await provider.findByProviderIds("tok", "user-1", "lib-1", { imdb: "tt0078748" }, "movie");
+  const found = await provider.findByProviderIds("tok", "user-1", library("lib-1"), { imdb: "tt0078748" }, "movie");
   assert.deepEqual(found.map((item) => item.id), ["m1"]);
   assert.equal(calls.length, 1);
   assert.equal("searchTerm" in calls[0].args, false, "no title is sent when the caller has none");
@@ -1059,14 +1063,14 @@ test("findByProviderIds without a title makes one bounded Has-id page and never 
 
 test("findByProviderIds prefers a usable id, queries nothing without one and refuses an oversized page", async () => {
   const { calls, provider } = fixture(() => ({ Items: [] }), "emby");
-  await provider.findByProviderIds("tok", "u", "lib", { imdb: "not-an-id", tmdb: "603" }, "movie");
+  await provider.findByProviderIds("tok", "u", library("lib"), { imdb: "not-an-id", tmdb: "603" }, "movie");
   assert.equal(calls.length, 1);
   assert.equal(calls[0].args.providerName, "tmdb", "the first usable id names the filter");
-  await provider.findByProviderIds("tok", "u", "lib", { imdb: "tt", tmdb: "0" }, "movie");
+  await provider.findByProviderIds("tok", "u", library("lib"), { imdb: "tt", tmdb: "0" }, "movie");
   assert.equal(calls.length, 1, "no usable id means no query at all");
-  await assert.rejects(provider.findByProviderIds("tok", "u", "lib", { imdb: "tt1" }, "episode" as never), { code: "invalid-input" });
+  await assert.rejects(provider.findByProviderIds("tok", "u", library("lib"), { imdb: "tt1" }, "episode" as never), { code: "invalid-input" });
   const oversized = fixture(() => ({ Items: Array.from({ length: 201 }, (_, index) => ({ Id: `m${index}`, Name: "n", Type: "Movie", ProviderIds: { Imdb: "tt1" } })) }), "emby");
-  await assert.rejects(oversized.provider.findByProviderIds("tok", "u", "lib", { imdb: "tt1" }, "movie"), { code: "invalid-response" });
+  await assert.rejects(oversized.provider.findByProviderIds("tok", "u", library("lib"), { imdb: "tt1" }, "movie"), { code: "invalid-response" });
 });
 
 test("searchTypes pins the recursive type set, ordering and mode", async () => {
@@ -1081,7 +1085,7 @@ test("searchTypes pins the recursive type set, ordering and mode", async () => {
       ["series", "Series,Episode"],
       ["all", "Movie,MusicVideo,Series,Episode,Folder"],
     ] as const) {
-      await provider.pageDirectory("tok", "user-1", "library-1", {
+      await provider.pageDirectory("tok", "user-1", library("library-1"), {
         mode: "titles", search: "alien", searchTypes,
       });
       const args = seen.at(-1)!;
@@ -1100,11 +1104,11 @@ test("a filter in a folder searches everything beneath it", async () => {
     seen.push(args);
     return { Items: [{ Id: "c1", Name: "Initial Casting", Type: "MusicVideo" }], TotalRecordCount: 1 };
   });
-  const page = await provider.pageDirectory("tok", "user-1", "folder-1", { mode: "folders", search: "casting", limit: 10 });
+  const page = await provider.pageDirectory("tok", "user-1", library("folder-1"), { mode: "folders", search: "casting", limit: 10 });
   assert.deepEqual(page.items.map((item) => item.name), ["Initial Casting"]);
   assert.equal(seen.at(-1)!.recursive, true);
   assert.equal(seen.at(-1)!.parentId, "folder-1");
-  await provider.pageDirectory("tok", "user-1", "folder-1", { mode: "folders", limit: 10 });
+  await provider.pageDirectory("tok", "user-1", library("folder-1"), { mode: "folders", limit: 10 });
   assert.equal(seen.at(-1)!.recursive, false, "browsing a folder still lists only its children");
 });
 
@@ -1118,26 +1122,26 @@ test("a search Emby answers with a total of 0 still lists its matches and pages 
   });
 
   for (const mode of ["folders", "titles"] as const) {
-    const first = await provider.pageDirectory("tok", "user-1", "library-1", { mode, search: "al", limit: 2 });
+    const first = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode, search: "al", limit: 2 });
     assert.deepEqual(first.items.map((item) => item.name), ["Alenka", "Alita"]);
     assert.equal(first.total, 2);
     assert.ok(first.cursor, "a full page may have another behind it");
-    const second = await provider.pageDirectory("tok", "user-1", "library-1", { mode, search: "al", limit: 2, cursor: first.cursor });
+    const second = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode, search: "al", limit: 2, cursor: first.cursor });
     assert.deepEqual(second.items.map((item) => item.name), ["Alvin"]);
     assert.equal(second.total, 3);
     assert.equal(second.cursor, undefined);
   }
 
-  const items = await provider.pageItems("tok", "user-1", "library-1", { search: "al", limit: 2 });
+  const items = await provider.pageItems("tok", "user-1", library("library-1"), { search: "al", limit: 2 });
   assert.equal(items.items.length, 2);
   assert.ok(items.cursor);
-  const rest = await provider.pageItems("tok", "user-1", "library-1", { search: "al", limit: 2, cursor: items.cursor });
+  const rest = await provider.pageItems("tok", "user-1", library("library-1"), { search: "al", limit: 2, cursor: items.cursor });
   assert.deepEqual(rest.items.map((item) => item.name), ["Alvin"]);
   assert.equal(rest.cursor, undefined);
 
   // Without a search the same short total is still a broken answer.
   const broken = fixture(() => ({ Items: [{ Id: "a", Name: "a", Type: "Movie" }], TotalRecordCount: 0 }));
-  await assert.rejects(broken.provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 2 }), { code: "invalid-response" });
+  await assert.rejects(broken.provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 2 }), { code: "invalid-response" });
 });
 
 test("searchTypes cursors bind the type set and refuse browse or another search", async () => {
@@ -1146,12 +1150,12 @@ test("searchTypes cursors bind the type set and refuse browse or another search"
     calls += 1;
     return { Items: [{ Id: `m${calls}`, Name: "Alien", Type: "Movie" }], TotalRecordCount: 2 };
   });
-  const first = await provider.pageDirectory("tok", "user-1", "library-1", {
+  const first = await provider.pageDirectory("tok", "user-1", library("library-1"), {
     mode: "titles", search: "alien", searchTypes: "movie", limit: 1,
   });
   assert.ok(first.cursor);
   await assert.rejects(
-    provider.pageDirectory("tok", "user-1", "library-1", {
+    provider.pageDirectory("tok", "user-1", library("library-1"), {
       mode: "titles", search: "alien", searchTypes: "series", limit: 1, cursor: first.cursor,
     }),
     (error: MediaServerError) => {
@@ -1162,31 +1166,31 @@ test("searchTypes cursors bind the type set and refuse browse or another search"
     "a cursor from another type set is refused",
   );
   await assert.rejects(
-    provider.pageDirectory("tok", "user-1", "library-1", {
+    provider.pageDirectory("tok", "user-1", library("library-1"), {
       mode: "titles", search: "other", searchTypes: "movie", limit: 1, cursor: first.cursor,
     }),
     { code: "invalid-input" },
     "a cursor from another search is refused",
   );
 
-  const browse = await provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles", limit: 1 });
+  const browse = await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles", limit: 1 });
   assert.ok(browse.cursor);
   await assert.rejects(
-    provider.pageDirectory("tok", "user-1", "library-1", {
+    provider.pageDirectory("tok", "user-1", library("library-1"), {
       mode: "titles", search: "alien", searchTypes: "movie", limit: 1, cursor: browse.cursor,
     }),
     { code: "invalid-input" },
     "an ordinary browse cursor cannot be replayed as a search",
   );
   await assert.rejects(
-    provider.pageDirectory("tok", "user-1", "library-1", {
+    provider.pageDirectory("tok", "user-1", library("library-1"), {
       mode: "folders", search: "alien", searchTypes: "movie",
     }),
     { code: "invalid-input" },
     "a search must stay in titles mode",
   );
   await assert.rejects(
-    provider.pageDirectory("tok", "user-1", "library-1", {
+    provider.pageDirectory("tok", "user-1", library("library-1"), {
       mode: "titles", type: "movie", searchTypes: "movie",
     }),
     { code: "invalid-input" },
@@ -1200,7 +1204,7 @@ test("ordinary browse without searchTypes keeps its current type set", async () 
     seen.push(args);
     return { Items: [], TotalRecordCount: 0 };
   });
-  await provider.pageDirectory("tok", "user-1", "library-1", { mode: "titles" });
+  await provider.pageDirectory("tok", "user-1", library("library-1"), { mode: "titles" });
   assert.equal(seen[0]!.includeItemTypes, "Movie,Series,MusicVideo");
   assert.equal(seen[0]!.recursive, true);
   assert.equal(seen[0]!.sortBy, "SortName");

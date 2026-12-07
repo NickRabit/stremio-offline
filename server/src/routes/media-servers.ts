@@ -410,7 +410,7 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   // keep a successful response for a year, and it is immutable only when the `tag` query equals
   // the membership proof's tag. An If-None-Match that does arrive is a local 304 once the
   // manager's checks still hold.
-  app.get("/api/remote-libraries/:id/items/:itemId/artwork/:imageType", asyncRoute(async (req, res) => {
+  const artworkRoute = (targetKind: "library" | "item") => asyncRoute(async (req, res) => {
     let response: Response;
     try {
       response = await guardRequest(req, res, true, (request, authority, signal) => {
@@ -426,12 +426,15 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
           throw malformed("The image surface is not supported.");
         }
         const ifNoneMatch = request.header("if-none-match");
-        return mediaServers.readArtwork(authority, request.params.id, request.params.itemId, String(request.params.imageType), signal, {
+        const artworkOptions = {
           ...(tag === undefined ? {} : { tag }),
           ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
           ...(size === undefined ? {} : { size }),
           ...(surface === undefined ? {} : { surface }),
-        });
+        };
+        return targetKind === "library"
+          ? mediaServers.readLibraryArtwork(authority, request.params.id, String(request.params.imageType), signal, artworkOptions)
+          : mediaServers.readArtwork(authority, request.params.id, request.params.itemId, String(request.params.imageType), signal, artworkOptions);
       });
     } catch (error) {
       if (error instanceof ClientGone) return;
@@ -495,7 +498,9 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     res.setHeader("content-length", String(bytes.length));
     res.end(bytes);
     logPoster({ kind: "remote", surface, asked, from: imageFrom(response), status: response.status, bytes: bytes.length, cache });
-  }));
+  });
+  app.get("/api/remote-libraries/:id/artwork/:imageType", artworkRoute("library"));
+  app.get("/api/remote-libraries/:id/items/:itemId/artwork/:imageType", artworkRoute("item"));
   app.get("/api/remote-libraries/:id/items/:itemId/state", handle(async (req, authority, signal) => {
     assertNoBody(req);
     assertNoQuery(req.query);

@@ -117,6 +117,8 @@ export interface ProviderPage {
   cursor?: string;
 }
 
+export type ProviderTarget = { kind: "library"; id: string } | { kind: "item"; id: string };
+
 export interface ProviderVersion {
   id: string;
   name?: string;
@@ -163,10 +165,10 @@ export interface MediaServerProvider {
   logout(token: string, signal?: AbortSignal): Promise<void>;
   currentAccount(token: string, accountId: string, signal?: AbortSignal): Promise<{ accountId: string; policy: RemoteAccountPolicy }>;
   listLibraries(token: string, accountId: string, signal?: AbortSignal): Promise<ProviderLibrary[]>;
-  pageItems(token: string, accountId: string, libraryId: string, options?: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES }, signal?: AbortSignal): Promise<ProviderPage>;
-  /** One native browse page of `parentId`: a folder's children or a library's titles. The
+  pageItems(token: string, accountId: string, target: ProviderTarget, options?: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES }, signal?: AbortSignal): Promise<ProviderPage>;
+  /** One native browse page of `target`: a folder's children or a library's titles. The
    *  options map strictly onto the fixed transport operation; one page per request, no scan. */
-  pageDirectory(token: string, accountId: string, parentId: string, options: ProviderDirectoryOptions, signal?: AbortSignal): Promise<ProviderPage>;
+  pageDirectory(token: string, accountId: string, target: ProviderTarget, options: ProviderDirectoryOptions, signal?: AbortSignal): Promise<ProviderPage>;
   detail(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderItem>;
   /** Whether `itemId` lies inside the library `libraryRemoteId` for this account. */
   inLibrary(token: string, accountId: string, itemId: string, libraryRemoteId: string, signal?: AbortSignal): Promise<boolean>;
@@ -189,7 +191,7 @@ export interface MediaServerProvider {
   findByProviderIds(
     token: string,
     accountId: string,
-    libraryId: string,
+    target: ProviderTarget,
     ids: { imdb?: string; tmdb?: string; tvdb?: string },
     type: "movie" | "series",
     nameHint?: string,
@@ -574,12 +576,22 @@ function accountLimits(policy: Record<string, unknown>): { bitrateLimit?: number
 interface CursorBinding {
   offset: number;
   accountId: string;
-  libraryId: string;
+  target: ProviderTarget;
   search: string;
 }
 
+function targetId(target: ProviderTarget): string {
+  if ((target?.kind !== "library" && target?.kind !== "item")
+    || typeof target.id !== "string"
+    || target.id.length === 0
+    || target.id.length > MEDIA_SERVER_LIMITS.upstreamId) {
+    throw invalid("The media-server parent target is missing or malformed.");
+  }
+  return target.id;
+}
+
 function encodeCursor(binding: CursorBinding): string {
-  return Buffer.from(JSON.stringify({ o: binding.offset, a: binding.accountId, l: binding.libraryId, s: binding.search }), "utf8").toString("base64url");
+  return Buffer.from(JSON.stringify({ o: binding.offset, a: binding.accountId, k: binding.target.kind, l: binding.target.id, s: binding.search }), "utf8").toString("base64url");
 }
 
 const cursorString = (value: unknown, max: number, allowEmpty: boolean): value is string =>
@@ -595,14 +607,15 @@ function decodeCursor(cursor: unknown): CursorBinding {
   try { parsed = JSON.parse(json.toString("utf8")); }
   catch { throw invalid("The media-server paging cursor is malformed."); }
   if (typeof parsed !== "object" || parsed === null) throw invalid("The media-server paging cursor is malformed.");
-  const { o, a, l, s } = parsed as Record<string, unknown>;
+  const { o, a, k, l, s } = parsed as Record<string, unknown>;
   if (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0 || o > CURSOR_OFFSET_MAX
     || !cursorString(a, MEDIA_SERVER_LIMITS.upstreamId, false)
+    || (k !== "library" && k !== "item")
     || !cursorString(l, MEDIA_SERVER_LIMITS.upstreamId, false)
     || !cursorString(s, SEARCH_MAX, true)) {
     throw invalid("The media-server paging cursor is malformed.");
   }
-  const decoded: CursorBinding = { offset: o, accountId: a, libraryId: l, search: s };
+  const decoded: CursorBinding = { offset: o, accountId: a, target: { kind: k, id: l }, search: s };
   if (encodeCursor(decoded) !== cursor) throw invalid("The media-server paging cursor is not canonical.");
   return decoded;
 }
@@ -613,6 +626,7 @@ function decodeCursor(cursor: unknown): CursorBinding {
 interface DirectoryCursorBinding {
   o: number;
   a: string;
+  k: ProviderTarget["kind"];
   p: string;
   m: string;
   t: string;
@@ -636,9 +650,10 @@ function decodeDirectoryCursor(cursor: unknown): DirectoryCursorBinding {
   try { parsed = JSON.parse(json.toString("utf8")); }
   catch { throw invalid("The media-server paging cursor is malformed."); }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw invalid("The media-server paging cursor is malformed.");
-  const { o, a, p, m, t, q, s, r, i, y, n } = parsed as Record<string, unknown>;
+  const { o, a, k, p, m, t, q, s, r, i, y, n } = parsed as Record<string, unknown>;
   if (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0 || o > CURSOR_OFFSET_MAX
     || !cursorString(a, MEDIA_SERVER_LIMITS.upstreamId, false)
+    || (k !== "library" && k !== "item")
     || !cursorString(p, MEDIA_SERVER_LIMITS.upstreamId, false)
     || !cursorString(m, 16, false)
     || !cursorString(t, 32, true)
@@ -650,7 +665,7 @@ function decodeDirectoryCursor(cursor: unknown): DirectoryCursorBinding {
     || typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > CURSOR_OFFSET_MAX) {
     throw invalid("The media-server paging cursor is malformed.");
   }
-  const decoded: DirectoryCursorBinding = { o, a, p, m, t, q, s, r, i, y, n };
+  const decoded: DirectoryCursorBinding = { o, a, k, p, m, t, q, s, r, i, y, n };
   if (encodeDirectoryCursor(decoded) !== cursor) throw invalid("The media-server paging cursor is not canonical.");
   return decoded;
 }
@@ -770,12 +785,13 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   async function pageItems(
     token: string,
     accountId: string,
-    libraryId: string,
+    target: ProviderTarget,
     /** `offset` reads a page at a known position without a cursor, so a caller that already knows
      *  the total can read the remaining pages side by side. It never comes with a cursor. */
     options: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES } = {},
     signal?: AbortSignal,
   ): Promise<ProviderPage> {
+    targetId(target);
     const limit = options.limit ?? 100;
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw invalid("The media-server page limit is out of range.");
     const search = options.search;
@@ -793,14 +809,14 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }
     if (options.cursor !== undefined) {
       const decoded = decodeCursor(options.cursor);
-      if (decoded.accountId !== accountId || decoded.libraryId !== libraryId || decoded.search !== (search ?? "")) {
+      if (decoded.accountId !== accountId || decoded.target.kind !== target.kind || decoded.target.id !== target.id || decoded.search !== (search ?? "")) {
         throw invalid("The media-server paging cursor does not belong to this query.");
       }
       offset = decoded.offset;
     }
     const args = {
       userId: accountId,
-      parentId: libraryId,
+      parentId: target.id,
       includeItemTypes: itemTypes,
       startIndex: offset,
       limit,
@@ -819,7 +835,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }
     const page: ProviderPage = { items, total };
     if (items.length > 0 && (open ? items.length === limit : offset + items.length < total)) {
-      page.cursor = encodeCursor({ offset: offset + items.length, accountId, libraryId, search: search ?? "" });
+      page.cursor = encodeCursor({ offset: offset + items.length, accountId, target, search: search ?? "" });
     }
     return page;
   }
@@ -829,13 +845,11 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   async function pageDirectory(
     token: string,
     accountId: string,
-    parentId: string,
+    target: ProviderTarget,
     options: ProviderDirectoryOptions,
     signal?: AbortSignal,
   ): Promise<ProviderPage> {
-    if (typeof parentId !== "string" || parentId.length === 0 || parentId.length > MEDIA_SERVER_LIMITS.upstreamId) {
-      throw invalid("The media-server parent id is missing or too long.");
-    }
+    targetId(target);
     const mode = options?.mode;
     if (mode !== "folders" && mode !== "titles") throw invalid("The media-server browse mode is not supported.");
     const limit = options.limit ?? DIRECTORY_LIMIT_DEFAULT;
@@ -878,7 +892,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     let storedTotal = 0;
     if (continuation) {
       const decoded = decodeDirectoryCursor(options.cursor);
-      if (decoded.a !== accountId || decoded.p !== parentId || decoded.m !== mode || decoded.t !== (type ?? "")
+      if (decoded.a !== accountId || decoded.k !== target.kind || decoded.p !== target.id || decoded.m !== mode || decoded.t !== (type ?? "")
         || decoded.q !== (search ?? "") || decoded.s !== sort || decoded.r !== order || decoded.i !== seasonKey
         || decoded.y !== (searchTypes ?? "")) {
         throw invalid("The media-server paging cursor does not belong to this query.");
@@ -901,7 +915,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
             : mode === "folders" ? `Folder,${filteredTypes}` : filteredTypes;
     const args = {
       userId: accountId,
-      parentId,
+      parentId: target.id,
       includeItemTypes,
       // A filter in a folder looks through everything beneath it, not only its own children.
       recursive: mode === "titles" || search !== undefined,
@@ -935,7 +949,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }
     const page: ProviderPage = { items, total };
     if (items.length > 0 && (open ? items.length === limit : offset + items.length < total)) {
-      page.cursor = encodeDirectoryCursor({ o: offset + items.length, a: accountId, p: parentId, m: mode, t: type ?? "", q: search ?? "", s: sort, r: order, i: seasonKey, y: searchTypes ?? "", n: total });
+      page.cursor = encodeDirectoryCursor({ o: offset + items.length, a: accountId, k: target.kind, p: target.id, m: mode, t: type ?? "", q: search ?? "", s: sort, r: order, i: seasonKey, y: searchTypes ?? "", n: total });
     }
     return page;
   }
@@ -962,12 +976,13 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   async function findByProviderIds(
     token: string,
     accountId: string,
-    libraryId: string,
+    target: ProviderTarget,
     ids: { imdb?: string; tmdb?: string; tvdb?: string },
     type: "movie" | "series",
     nameHint?: string,
     signal?: AbortSignal,
   ): Promise<ProviderItem[]> {
+    targetId(target);
     if (type !== "movie" && type !== "series") throw invalid("The media-server match type is not supported.");
     let providerName: "imdb" | "tmdb" | "tvdb" | undefined;
     let providerId: string | undefined;
@@ -984,7 +999,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }
     const response = asObject(await transport.requestJson("match", {
       userId: accountId,
-      parentId: libraryId,
+      parentId: target.id,
       provider: kind,
       providerName,
       providerId,

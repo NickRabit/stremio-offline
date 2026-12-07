@@ -57,14 +57,17 @@ export interface MediaServerKindCapabilities {
   browseModes: readonly RemoteBrowseMode[];
   /** Directory sorts the kind supports, in menu order. Never empty. */
   sorts: readonly ProviderSort[];
+  /** Whether an item id can never equal a library id. Compatibility treats a requested
+   *  parent equal to the library's own id as the library root only when this is true. */
+  distinctLibraryIds: boolean;
   /** False while the kind's provider cannot yet serve members: its libraries are
    *  administrator-setup-only and no content path answers for them. */
   ready: boolean;
 }
 
 export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
-  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], ready: true },
-  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], ready: true },
+  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true },
+  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true },
 };
 
 export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>
@@ -282,6 +285,11 @@ export function validateArtworkTag(value: unknown): string {
 
 export const remoteArtworkPath = (libraryId: string, itemId: string, imageType: "Primary" | "Backdrop" | "Thumb", tag?: string): string => {
   const path = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/artwork/${imageType}`;
+  return tag === undefined ? path : `${path}?tag=${encodeURIComponent(tag)}`;
+};
+
+export const remoteLibraryArtworkPath = (libraryId: string, imageType: "Primary" | "Backdrop" | "Thumb", tag?: string): string => {
+  const path = `/api/remote-libraries/${encodeURIComponent(libraryId)}/artwork/${imageType}`;
   return tag === undefined ? path : `${path}?tag=${encodeURIComponent(tag)}`;
 };
 
