@@ -25,7 +25,7 @@ import { contentOf } from "../revocation.js";
 import { cancelResponseBody } from "../response-body.js";
 import type { UserPrefs } from "../store.js";
 import { trailerFor } from "../trailers.js";
-import { titleExtras } from "../title-extras.js";
+import { seasonRatings, titleExtras } from "../title-extras.js";
 import { tmdbExternalIdResult, tmdbGallery } from "../tmdb.js";
 import { tmdbIds } from "../tmdb-ids.js";
 import type { MetaItem, StreamItem } from "../types.js";
@@ -237,6 +237,32 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       if (disconnect.signal.aborted) return;
       requireAccess(req);
       res.json(imageProxy.rewriteExtras(extras));
+    } catch (error) {
+      if (disconnect.signal.aborted) return;
+      throw error;
+    } finally {
+      disconnect.dispose();
+    }
+  }));
+  app.get("/api/meta/series/:id/seasons/:season/ratings", asyncRoute(async (req, res) => {
+    const rawSeason = String(req.params.season);
+    if (!/^\d{1,3}$/.test(rawSeason)) throw malformedPersonRequest();
+    const season = Number(rawSeason);
+    const language = normalizeLanguage(String(req.query.language ?? "")) ?? prefsOf(req).uiLanguage;
+    const disconnect = routeDisconnectSignal(req, res);
+    try {
+      if (disconnect.signal.aborted) return;
+      const id = String(req.params.id);
+      const viewer = viewerOf(currentUser(req));
+      const apiKey = store.settings().tmdbApiKey;
+      const ratings = await seasonRatings(id, season, {
+        ...(apiKey ? { tmdb: { apiKey, language } } : {}),
+        meta: () => cachedMeta("series", id, language, viewer, { artwork: true, signal: disconnect.signal }),
+        signal: disconnect.signal,
+      });
+      if (disconnect.signal.aborted) return;
+      requireAccess(req);
+      res.json(ratings);
     } catch (error) {
       if (disconnect.signal.aborted) return;
       throw error;

@@ -149,6 +149,7 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/meta/movie/tt1254207"],
   ["GET", "/meta/movie/tt1254207/extras"],
   ["GET", "/meta/series/tt1254207/extras"],
+  ["GET", "/meta/series/tt1254207/seasons/1/ratings"],
   ["GET", "/meta/movie/tt1254207/film-series"],
   ["GET", "/person/search"],
   ["GET", "/person/138"],
@@ -410,6 +411,7 @@ const CHILD_REFUSED: Array<[string, string]> = [
   ["GET", "/library/trailer"],
   ["GET", "/meta/movie/tt1254207/extras"],
   ["GET", "/meta/series/tt1254207/extras"],
+  ["GET", "/meta/series/tt1254207/seasons/1/ratings"],
   ["GET", "/meta/movie/tt1254207/film-series"],
   ["GET", "/person/search"],
   ["GET", "/person/search"],
@@ -753,7 +755,7 @@ const ADMIN_ONLY = new Set([
 ]);
 
 /** A concrete value for a route parameter whose rule accepts only some values. */
-const SAMPLE_PARAMS: Record<string, string> = { imageType: "Primary", tmdbId: "138", type: "movie", userId: "usr_0000000a" };
+const SAMPLE_PARAMS: Record<string, string> = { imageType: "Primary", season: "1", tmdbId: "138", type: "movie", userId: "usr_0000000a" };
 
 const registeredRoutes = async (): Promise<string[]> => {
   const root = path.dirname(fileURLToPath(import.meta.url));
