@@ -38,9 +38,9 @@ test("the queue keeps its sort, filter and page size across a section switch and
   await resetViews(request);
   await page.goto("/");
   await page.getByRole("button", { name: "Stahování", exact: true }).click();
-  const filters = page.locator(".queue-filters");
-  const tools = page.locator(".queue-tools");
-  await filters.locator("summary").click();
+  const filters = page.getByRole("button", { name: /^Další filtry/ });
+  const tools = page.locator(".dl-filters");
+  await filters.click();
   const saved = viewsSaved(page);
   await tools.getByRole("combobox", { name: "Řadit podle", exact: true }).selectOption("titleSort");
   await tools.getByRole("combobox", { name: "Stav", exact: true }).selectOption("completed");
@@ -49,7 +49,7 @@ test("the queue keeps its sort, filter and page size across a section switch and
 
   await page.getByRole("button", { name: "Katalog", exact: true }).click();
   await page.getByRole("button", { name: "Stahování", exact: true }).click();
-  await filters.locator("summary").click();
+  await filters.click();
   await expect(tools.getByRole("combobox", { name: "Řadit podle", exact: true })).toHaveValue("titleSort");
   await expect(tools.getByRole("combobox", { name: "Stav", exact: true })).toHaveValue("completed");
   await expect(tools.getByRole("combobox", { name: "Položek na stránce", exact: true })).toHaveValue("50");
@@ -57,7 +57,7 @@ test("the queue keeps its sort, filter and page size across a section switch and
 
   await page.reload();
   await page.getByRole("button", { name: "Stahování", exact: true }).click();
-  await filters.locator("summary").click();
+  await filters.click();
   await expect(tools.getByRole("combobox", { name: "Řadit podle", exact: true })).toHaveValue("titleSort");
   await expect(tools.getByRole("combobox", { name: "Stav", exact: true })).toHaveValue("completed");
   await expect(tools.getByRole("combobox", { name: "Položek na stránce", exact: true })).toHaveValue("50");

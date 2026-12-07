@@ -66,6 +66,17 @@ The queue survives a restart, resumes a `.part` file with HTTP Range, and
 supports pause, resume, retry, reorder, remove, and 1–8 concurrent downloads.
 Removing a finished job from history does not delete the file.
 
+### Downloads page
+
+The web queue groups jobs into needs attention, active, queued, paused and
+completed sections. Search and filters narrow each section, while row details,
+per-job actions and device transfers remain available in place. Selecting rows
+opens a persistent bulk-action bar for pause, resume, retry, removal and, for
+administrators, moving the selected queue block to the top or bottom.
+The bar always stays one row: wide windows show each action as an icon with
+its label and count, narrower ones drop the labels, and a phone moves the two
+reorder actions into the bar's **More** menu.
+
 A source that dies mid-transfer is retried from the partial file; a full disk
 pauses the whole queue and starts it again when space is free. Once a transfer
 is moving again, the retry budget is restored.

@@ -1762,6 +1762,18 @@ test("bulk actions replay one account's request without sharing it with another 
   assert.deepEqual(harness.actions, ["pause:job"], "the new state made the action ineligible rather than a replay");
 });
 
+test("a requestId reused with a different body is refused instead of replayed", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [{ id: "job", ownerUserId: BOB, status: "queued" }, { id: "other", ownerUserId: BOB, status: "queued" }],
+  });
+  t.after(harness.close);
+  await api(harness.base, "/api/downloads/actions", { method: "POST", body: { action: "pause", ids: ["job"], requestId: "reused" } });
+  const mismatch = await api(harness.base, "/api/downloads/actions", { method: "POST", body: { action: "pause", ids: ["other"], requestId: "reused" } });
+  assert.equal(mismatch.status, 400);
+  assert.deepEqual(harness.actions, ["pause:job"]);
+});
+
 test("concurrent bulk action replays wait for one execution", async (t) => {
   let started!: () => void;
   let release!: () => void;

@@ -27,12 +27,12 @@ test("queues a source and the job reaches the download list", async ({ page }) =
   expect((await queued).ok()).toBe(true);
 
   await page.getByRole("button", { name: "Stahování", exact: true }).click();
-  await page.locator(".queue-history-toggle").click();
-  const row = page.locator(".download-row", { hasText: "Zkušební film" });
+  await page.locator(".dl-sec-toggle").click();
+  const row = page.locator(".dl-row", { hasText: "Zkušební film" });
   await expect(row).toBeVisible();
   // The sample file is a few kilobytes, so it is finished long before the poll
   // interval matters.
-  await expect(row.locator(".job-status")).toHaveText("Dokončeno", { timeout: 20_000 });
+  await expect(row.locator(".dl-cell-status .dl-pill")).toHaveText("Dokončeno", { timeout: 20_000 });
 
   await row.locator(".job-link").click();
   const focused = page.locator(".browse-item.focused");

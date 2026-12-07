@@ -229,7 +229,7 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
   const automaticTarget = automaticRemoteTargetFor(deps);
   const parseSelection = createSelectionParser(deps);
   const now = () => deps.now?.() ?? Date.now();
-  const bulkReplay = new Map<string, { expiresAt: number; promise: Promise<DownloadBulkResponse> }>();
+  const bulkReplay = new Map<string, { expiresAt: number; fingerprint: string; promise: Promise<DownloadBulkResponse> }>();
   const bulkBody = (value: unknown): Record<string, unknown> =>
     value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const runBulkAction = async (
@@ -884,15 +884,17 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     const requestId = body.requestId as string;
     const cacheKey = JSON.stringify([viewer.id, requestId]);
     const currentTime = now();
+    const fingerprint = JSON.stringify([action, [...new Set(ids)].sort()]);
     const cached = bulkReplay.get(cacheKey);
     if (cached && cached.expiresAt > currentTime) {
+      if (cached.fingerprint !== fingerprint) throw invalidDownloadRequest();
       res.json(await cached.promise);
       return;
     }
     if (cached) bulkReplay.delete(cacheKey);
 
     const promise = runBulkAction(viewer, action, ids);
-    const entry = { expiresAt: currentTime + 10 * 60_000, promise };
+    const entry = { expiresAt: currentTime + 10 * 60_000, fingerprint, promise };
     bulkReplay.set(cacheKey, entry);
     void promise.catch(() => {
       if (bulkReplay.get(cacheKey) === entry) bulkReplay.delete(cacheKey);

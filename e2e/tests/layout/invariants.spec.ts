@@ -80,7 +80,7 @@ test.describe("layout invariants", () => {
     expect(await smallFields(page), "Library").toEqual([]);
 
     await openView(page, "Stahování");
-    await page.getByText(/^Filtry a řazení/).first().click();
+    await page.getByRole("button", { name: /^Další filtry/ }).click();
     await expect(page.getByLabel("Hledat název nebo cestu")).toBeVisible();
     expect(await smallFields(page), "Downloads filters").toEqual([]);
 
@@ -309,11 +309,13 @@ test.describe("layout invariants", () => {
     expect(up!.box.x + up!.box.width, "the two arrows overlap").toBeLessThanOrEqual(down!.box.x + 0.5);
 
     await goToView(page, "Stahování");
-    const toggle = page.locator(".queue-history-toggle").first();
+    const toggle = page.locator(".dl-sec-toggle").first();
     await expect(toggle).toBeVisible();
-    expect((await measure(".queue-history-toggle")).filter((entry) => entry.small), "finished downloads disclosure").toEqual([]);
-    await expect(page.locator(".queue-priority").first()).toBeVisible();
-    expect((await measure(".queue-priority")).filter((entry) => entry.small), "download queue order arrows").toEqual([]);
+    expect((await measure(".dl-sec-toggle")).filter((entry) => entry.small), "finished downloads disclosure").toEqual([]);
+    await page.locator("#dl-paused .dl-menu-btn").first().click();
+    await expect(page.getByRole("menuitem", { name: "Na začátek fronty", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect((await measure(".dl-menu-btn")).filter((entry) => entry.small), "download row menu buttons").toEqual([]);
 
     await goToView(page, "Domů");
     const shelf = page.locator(".home-catalog-link").first();
