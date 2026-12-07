@@ -939,7 +939,7 @@ Points the implementation of each slice must show in its tests:
 | The Jellyfin/Emby boundary refactor in slice 0 regresses them | Existing users lose remote libraries | Slice 0 is behaviour-neutral, keeps every existing test green, and ships alone |
 | Plex rate limits on plex.tv (`429`, code 1003) | Sign-in fails | plex.tv is touched only during sign-in; poll at most every 2 s; cool-down on `429` |
 | Existing UI copy says nothing reaches the remote server, while Jellyfin and Emby do receive session reports | Misleading text, unrelated to Plex | Separate follow-up; Plex itself sends no reports |
-| Inherited cache gaps (long-lived artwork caching in browsers and the TV addon, mosaic sent after an unguarded composition, cached remote Home cards) | A revoked grant keeps showing posters or titles for a while | Server-side ones fixed in slice 0 for every provider; the Home cache is an owner decision before slice 4 |
+| Inherited cache gaps (long-lived artwork caching in browsers and the TV addon, mosaic sent after an unguarded composition, cached remote Home cards) | A revoked grant keeps showing posters or titles for a while | Server-side ones fixed in slice 0 for every provider; the Home cache rule (approved 2026-12-07) lands in slice 4 for every provider |
 
 ## Slice plan
 
@@ -1036,20 +1036,20 @@ the Home rows; retention; Plex copies as sources of catalogue titles and
 episodes (external-id matching); lists and film-series availability with a
 Plex label. No writes to Plex. Size: M.
 
-One inherited gap needs the owner's decision first: the web client keeps the
+One inherited gap is closed in this slice: the web client keeps the
 whole Home, remote cards included, in `localStorage` per account
 (`home-cache.ts`) and draws it after sign-in but before the first Home
 response. A member who lost a library grant on another device sees that
 library's cards again for a moment on the next load. By the design principle
-this cannot be a Plex-only rule. **Proposal, for the owner to confirm before
-slice 4:** the cached Home is drawn with every grant-dependent part redacted
+this cannot be a Plex-only rule. **Decision, approved by the owner on
+2026-12-07:** the cached Home is drawn with every grant-dependent part redacted
 — remote playback targets (a `resume-catalogue` card can carry one), remote
 artwork borrowed by a file or catalogue card, and remote availability — and
 each part returns only when **its own row** response confirms it, since Home
 refreshes rows in separate requests. Local and addon content still draws at
 once. A test revokes a grant, delays that row's response and checks a merged
-catalogue card shows no remote target or artwork meanwhile. This changes the first paint the owner tuned earlier, which is
-why it needs the owner's yes.
+catalogue card shows no remote target or artwork meanwhile. This changes the first paint the owner tuned earlier; the owner
+accepted that for every server kind.
 
 ### Slice 5 — copies to a library or a device
 
