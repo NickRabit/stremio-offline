@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -975,6 +975,8 @@ test("a disk entry written without seasons is still served without a TMDB reques
       videos: [],
     },
   }));
+  const original = await readFile(file, "utf8");
+  const originalMtime = (await stat(file)).mtimeMs;
 
   let requests = 0;
   const result = await titleExtras("series", "tmdb:60", "cs", deps(async () => {
@@ -985,7 +987,9 @@ test("a disk entry written without seasons is still served without a TMDB reques
   assert.deepEqual(result.people, [{ id: 7, name: "Stored person", role: "cast" }]);
   assert.equal("seasons" in result, false);
   assert.equal(requests, 0);
-  assert.equal("seasons" in (JSON.parse(await readFile(file, "utf8")) as { value: object }).value, false);
+  await flushTitleExtrasDisk();
+  assert.equal(await readFile(file, "utf8"), original);
+  assert.equal((await stat(file)).mtimeMs, originalMtime);
 });
 
 test("seasonRatings needs TMDB and resolves an addon id through the meta IMDb id", async (t) => {

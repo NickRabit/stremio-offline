@@ -54,9 +54,15 @@ interface SeasonCacheEntry { at: number; episodes: Map<number, SeasonEpisodeRow>
 /** `${tmdbId}:${season}` against the episode rows it answered, so a check that runs every
  *  few minutes does not ask TMDB again for a season it just read. */
 const seasonCache = new Map<string, SeasonCacheEntry>();
+const seasonLoads = new Map<string, Promise<Map<number, SeasonEpisodeRow> | undefined>>();
 
 /** Test seam only: forgets the imdb -> tmdb id map and the cached season rows. */
-export function clearTmdbCache(): void { movieReleaseCache.clear(); tmdbIds.clear(); seasonCache.clear(); }
+export function clearTmdbCache(): void {
+  movieReleaseCache.clear();
+  tmdbIds.clear();
+  seasonCache.clear();
+  seasonLoads.clear();
+}
 
 /** A refused title search turns into a wait rather than a retry per title: the scan
  *  asks about hundreds of them, and a 429 answered hundreds of times is what got it
@@ -965,39 +971,61 @@ async function loadTmdbSeason(
   const key = `${tmdbId}:${season}`;
   const cached = seasonCache.get(key);
   if (cached && Date.now() - cached.at < SEASON_CACHE_TTL_MS) return cached.episodes;
+  const inFlight = seasonLoads.get(key);
+  if (inFlight) return inFlight;
 
-  let response: Response;
+  const load = (async () => {
+    let response: Response;
+    try {
+      response = await request(`/tv/${tmdbId}/season/${season}`, { api_key: config.apiKey, language: config.language }, fetchImpl);
+    } catch (error) {
+      log("WARN", "TMDB season lookup failed", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
+      return undefined;
+    }
+    if (!response.ok) {
+      log("WARN", "TMDB season lookup failed", { operation: "season", season, status: response.status });
+      return undefined;
+    }
+    let body: unknown;
+    try { body = await readTmdbJson<unknown>(response); }
+    catch (error) {
+      log("WARN", "TMDB answered with malformed JSON", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
+      return undefined;
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray((body as TmdbSeason).episodes)) {
+      log("WARN", "TMDB answered with malformed JSON", {
+        operation: "season",
+        season,
+        reason: "TMDB season response has no episodes array.",
+      });
+      return undefined;
+    }
+
+    const episodes = new Map<number, SeasonEpisodeRow>();
+    for (const value of (body as TmdbSeason).episodes!) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const row = value as TmdbSeasonEpisode;
+      const episode = row.episode_number;
+      if (typeof episode !== "number" || !Number.isInteger(episode) || episode < 1) continue;
+      episodes.set(episode, {
+        airDate: typeof row.air_date === "string" && row.air_date.trim() ? row.air_date.trim() : null,
+        ...(typeof row.id === "number" && Number.isInteger(row.id) && row.id > 0 ? { tmdbEpisodeId: row.id } : {}),
+        ...(typeof row.vote_average === "number" && Number.isFinite(row.vote_average) && row.vote_average >= 0 && row.vote_average <= 10
+          ? { voteAverage: row.vote_average }
+          : {}),
+        ...(typeof row.vote_count === "number" && Number.isInteger(row.vote_count) && row.vote_count >= 0 ? { voteCount: row.vote_count } : {}),
+      });
+    }
+    if (seasonCache.size > SEASON_CACHE_LIMIT) seasonCache.clear();
+    seasonCache.set(key, { at: Date.now(), episodes });
+    return episodes;
+  })();
+  seasonLoads.set(key, load);
   try {
-    response = await request(`/tv/${tmdbId}/season/${season}`, { api_key: config.apiKey, language: config.language }, fetchImpl);
-  } catch (error) {
-    log("WARN", "TMDB season lookup failed", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
-    return undefined;
+    return await load;
+  } finally {
+    if (seasonLoads.get(key) === load) seasonLoads.delete(key);
   }
-  if (!response.ok) {
-    log("WARN", "TMDB season lookup failed", { operation: "season", season, status: response.status });
-    return undefined;
-  }
-  let body: TmdbSeason;
-  try { body = await readTmdbJson<TmdbSeason>(response); }
-  catch (error) {
-    log("WARN", "TMDB answered with malformed JSON", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
-    return undefined;
-  }
-
-  const episodes = new Map<number, SeasonEpisodeRow>();
-  for (const row of body.episodes ?? []) {
-    const episode = row.episode_number;
-    if (typeof episode !== "number" || !Number.isInteger(episode) || episode < 1) continue;
-    episodes.set(episode, {
-      airDate: typeof row.air_date === "string" && row.air_date.trim() ? row.air_date.trim() : null,
-      ...(typeof row.id === "number" && Number.isInteger(row.id) && row.id > 0 ? { tmdbEpisodeId: row.id } : {}),
-      ...(typeof row.vote_average === "number" && Number.isFinite(row.vote_average) ? { voteAverage: row.vote_average } : {}),
-      ...(typeof row.vote_count === "number" && Number.isInteger(row.vote_count) && row.vote_count >= 0 ? { voteCount: row.vote_count } : {}),
-    });
-  }
-  if (seasonCache.size > SEASON_CACHE_LIMIT) seasonCache.clear();
-  seasonCache.set(key, { at: Date.now(), episodes });
-  return episodes;
 }
 
 /** The per-episode `air_date`s of the named seasons, keyed `${season}:${episode}`. A value is
@@ -1426,6 +1454,7 @@ export async function tmdbTitleExtras(
   });
   const seasons = type === "series" && Array.isArray(body.seasons)
     ? body.seasons.flatMap((row) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return [];
       if (typeof row.season_number !== "number" || !Number.isInteger(row.season_number) || row.season_number < 0) return [];
       return [{
         season: row.season_number,
