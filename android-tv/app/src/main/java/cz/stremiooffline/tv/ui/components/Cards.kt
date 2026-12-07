@@ -333,11 +333,6 @@ fun WideCard(
   var artIndex by remember(imageUrl, fallbackImageUrl) { mutableIntStateOf(0) }
   val art = candidates.getOrNull(artIndex)
   val shape = RoundedCornerShape(10.dp)
-  val shownCaption = when {
-    caption == null -> ratingLabel?.let { "★ $it" }
-    ratingLabel == null -> caption
-    else -> "$caption  ★ $ratingLabel"
-  }
   val ratingDescription = ratingLabel?.let { stringResource(R.string.episodes_rating, it) }
     ?.let { rating -> if (caption == null) rating else "$caption, $rating" }
   Column(modifier) {
@@ -424,19 +419,43 @@ fun WideCard(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.width(190.dp).alpha(if (focused || selected) 1f else 0.75f),
     )
-    if (shownCaption != null) {
-      Text(
-        shownCaption,
-        color = Tokens.Muted,
-        fontSize = 12.5.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    if (caption != null || ratingLabel != null) {
+      // The rating is its own text so a long episode title shortens and the rating stays visible.
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
           .width(190.dp)
           .padding(top = 1.dp)
           .alpha(if (focused || selected) 1f else 0.9f)
-          .then(if (ratingDescription != null) Modifier.semantics { contentDescription = ratingDescription } else Modifier),
-      )
+          .then(
+            if (ratingDescription != null) {
+              Modifier.semantics(mergeDescendants = true) { contentDescription = ratingDescription }
+            } else {
+              Modifier
+            },
+          ),
+      ) {
+        if (caption != null) {
+          Text(
+            caption,
+            color = Tokens.Muted,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+        }
+        if (ratingLabel != null) {
+          Text(
+            "★ $ratingLabel",
+            color = Tokens.Muted,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(start = if (caption != null) 8.dp else 0.dp),
+          )
+        }
+      }
     }
   }
 }
