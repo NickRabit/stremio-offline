@@ -73,8 +73,8 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
   logout: async () => { await server.run(); },
   currentAccount: async () => { await server.run(); return { accountId: server.accountId, policy: clone(server.policy) }; },
   listLibraries: async () => { await server.run(); return clone(server.libraries); },
-  pageItems: async (_token, _account, target) => { await server.run(); return { items: clone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
-  pageDirectory: async (_token, _account, target, options) => {
+  pageItems: async (_token, _account, target, _library) => { await server.run(); return { items: clone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
+  pageDirectory: async (_token, _account, target, _library, options) => {
     await server.run();
     server.directoryRequests.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> | undefined });
     const pages = server.directoryPages[target.id];
@@ -87,7 +87,7 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (server.directoryFailureAt === pageIndex) throw new MediaServerError("unavailable", "page failed");
     return clone(pages[pageIndex] ?? { items: [], total: 0 });
   },
-  findByProviderIds: async (_token, _account, target, ids, type) => {
+  findByProviderIds: async (_token, _account, target, _library, ids, type) => {
     await server.run();
     return clone((server.items[target.id] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
   },
@@ -97,9 +97,9 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "no such item");
     return clone(item);
   },
-  inLibrary: async (_token, _account, itemId, libraryRemoteId) => {
+  inLibrary: async (_token, _account, itemId, library) => {
     await server.run();
-    return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+    return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
   },
   versions: async (_token, _account, itemId) => {
     await server.run();

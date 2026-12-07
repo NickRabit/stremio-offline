@@ -64,9 +64,9 @@ const provider = (server: FakeServer): MediaServerProvider => {
     pageDirectory: async () => { throw new MediaServerError("not-found", "unused"); },
     findByProviderIds: async () => { throw new MediaServerError("not-found", "unused"); },
     detail: async (_t, _a, itemId) => { await run("detail"); const item = server.detailOf[itemId]; if (!item) throw new MediaServerError("not-found", "missing"); return structuredClone(item); },
-    inLibrary: async (_t, _a, itemId, libraryRemoteId) => {
+    inLibrary: async (_t, _a, itemId, library) => {
       await run("ancestors");
-      return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+      return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
     },
     versions: async (_t, _a, itemId) => { await run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
     playbackInfo: async () => { throw new MediaServerError("invalid-input", "unused"); },

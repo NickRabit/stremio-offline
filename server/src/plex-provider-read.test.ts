@@ -1,0 +1,439 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { createPlexProvider } from "./plex-provider.js";
+import type { MediaServerTransport } from "./media-server-security.js";
+import { MediaServerError } from "./media-server-types.js";
+import type { PlexOperationArgs } from "./plex-vocabulary.js";
+
+const fixture = async (name: string): Promise<Record<string, any>> =>
+  JSON.parse(await readFile(new URL(`./test-fixtures/plex/${name}.json`, import.meta.url), "utf8")) as Record<string, any>;
+
+const films = { remoteId: "1", uuid: "c07adaeb-12cf-4fa0-9127-576cd6a378f2" };
+const shows = { remoteId: "2", uuid: "747db8b9-7370-4dfa-a86d-fde13d67cf7a" };
+
+interface Call {
+  operation: keyof PlexOperationArgs;
+  args: any;
+  token?: string;
+}
+
+type Reply = unknown | { body: unknown; headers?: Headers | Record<string, string> };
+
+function transport(handler: (call: Call) => Reply): {
+  calls: Call[];
+  provider: ReturnType<typeof createPlexProvider>;
+} {
+  const calls: Call[] = [];
+  const value: MediaServerTransport<PlexOperationArgs> = {
+    requestJson: async (operation, args, token) => {
+      const reply = handler({ operation, args: structuredClone(args), ...(token === undefined ? {} : { token }) });
+      return isEnvelope(reply) ? reply.body : reply;
+    },
+    requestJsonWithHeaders: async (operation, args, token) => {
+      const call = { operation, args: structuredClone(args), ...(token === undefined ? {} : { token }) };
+      calls.push(call);
+      const reply = handler(call);
+      if (isEnvelope(reply)) {
+        return { body: reply.body, headers: reply.headers instanceof Headers ? reply.headers : new Headers(reply.headers) };
+      }
+      return { body: reply, headers: new Headers() };
+    },
+    requestOriginal: async () => { throw new Error("unused original transport"); },
+    requestArtwork: async () => { throw new Error("unused artwork transport"); },
+    requestAsset: async () => { throw new Error("unused asset transport"); },
+    noteRateLimit: () => undefined,
+    close: async () => undefined,
+  };
+  return { calls, provider: createPlexProvider(value) };
+}
+
+const isEnvelope = (value: Reply): value is { body: unknown; headers?: Headers | Record<string, string> } =>
+  typeof value === "object" && value !== null && Object.hasOwn(value, "body");
+
+const emptyPage = (section: { remoteId: string; uuid: string }, type = 2) => ({
+  MediaContainer: {
+    size: 0,
+    totalSize: 0,
+    offset: 0,
+    librarySectionID: Number(section.remoteId),
+    librarySectionUUID: section.uuid,
+    Metadata: [],
+  },
+});
+
+const showDetail = (section = shows) => ({
+  MediaContainer: {
+    size: 1,
+    librarySectionID: Number(section.remoteId),
+    librarySectionUUID: section.uuid,
+    Metadata: [{
+      ratingKey: "3",
+      type: "show",
+      title: "Test Show",
+      librarySectionID: Number(section.remoteId),
+    }],
+  },
+});
+
+const plexTransport = async (): Promise<{
+  calls: Call[];
+  provider: ReturnType<typeof createPlexProvider>;
+  filmsData: Record<string, any>;
+  movieDetail: Record<string, any>;
+  childrenData: Record<string, any>;
+  leavesData: Record<string, any>;
+  episodesData: Record<string, any>;
+  sectionsData: Record<string, any>;
+  showData: Record<string, any>;
+}> => {
+  const filmsData = await fixture("films-all");
+  const movieDetail = await fixture("movie-detail");
+  const childrenData = await fixture("show-children");
+  const leavesData = await fixture("show-allleaves");
+  const episodesData = await fixture("shows-episodes");
+  const sectionsData = await fixture("sections");
+  const showData = showDetail();
+  const made = transport(({ operation, args }) => {
+    if (operation === "sections") return structuredClone(sectionsData);
+    if (operation === "metadata") {
+      if (args.ratingKey === "2") return structuredClone(movieDetail);
+      if (args.ratingKey === "3") return structuredClone(showData);
+      const row = filmsData.MediaContainer.Metadata.find((item: Record<string, unknown>) => item.ratingKey === args.ratingKey);
+      return {
+        MediaContainer: {
+          ...filmsData.MediaContainer,
+          Metadata: row ? [row] : [],
+        },
+      };
+    }
+    if (operation === "children") {
+      return {
+        body: structuredClone(childrenData),
+        headers: { "x-plex-container-total-size": "1" },
+      };
+    }
+    if (operation === "allLeaves") return structuredClone(leavesData);
+    if (operation === "sectionAll") {
+      if (args.type === 1) return structuredClone(filmsData);
+      if (args.type === 4) return structuredClone(episodesData);
+      return emptyPage(films);
+    }
+    throw new Error(`unexpected Plex operation ${operation}`);
+  });
+  return {
+    ...made,
+    filmsData,
+    movieDetail,
+    childrenData,
+    leavesData,
+    episodesData,
+    sectionsData,
+    showData,
+  };
+};
+
+test("Plex maps film, season and episode fixtures without exposing paths", async () => {
+  const made = await plexTransport();
+  await made.provider.listLibraries("token", "account");
+  const filmsPage = await made.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+    mode: "titles",
+    limit: 20,
+    sort: "name",
+    order: "asc",
+  });
+  assert.deepEqual(filmsPage.items.map((item) => item.id), ["1", "2"]);
+  assert.equal(filmsPage.total, 2);
+  assert.equal(filmsPage.items[1]!.durationTicks, 120_230_000);
+  assert.deepEqual(filmsPage.items[1]!.providerIds, { imdb: "tt0000002", tmdb: "2002" });
+  assert.equal(filmsPage.items[1]!.primaryImageTag, "1796682614");
+  assert.equal(filmsPage.items[1]!.backdropImageTag, "1796682614");
+  assert.equal(filmsPage.items[1]!.plexGuid, "tv.plex.agents.none://2");
+  assert.equal(JSON.stringify(filmsPage).includes("/data/"), false);
+  assert.equal(JSON.stringify(filmsPage).includes("/library/"), false);
+
+  await made.provider.detail("token", "account", "3");
+  const children = await made.provider.pageDirectory("token", "account", { kind: "item", id: "3" }, shows, {
+    mode: "titles",
+    limit: 20,
+  });
+  assert.deepEqual(children.items[0], {
+    id: "4",
+    name: "Season 1",
+    type: "season",
+    parentId: "3",
+    season: 1,
+    providerIds: {},
+    hasPrimaryImage: false,
+    hasBackdropImage: false,
+    childCount: 2,
+  });
+  const leaves = await made.provider.pageDirectory("token", "account", { kind: "item", id: "3" }, shows, {
+    mode: "titles",
+    type: "episode",
+    limit: 20,
+  });
+  assert.deepEqual(leaves.items.map((item) => ({
+    id: item.id,
+    seriesId: item.seriesId,
+    seriesName: item.seriesName,
+    parentId: item.parentId,
+    season: item.season,
+    episode: item.episode,
+    primaryImageTag: item.primaryImageTag,
+    thumbImageTag: item.thumbImageTag,
+  })), [
+    {
+      id: "5", seriesId: "3", seriesName: "Test Show", parentId: "4", season: 1, episode: 1,
+      primaryImageTag: "1796682614", thumbImageTag: "1796682614",
+    },
+    {
+      id: "6", seriesId: "3", seriesName: "Test Show", parentId: "4", season: 1, episode: 2,
+      primaryImageTag: "1796682614", thumbImageTag: "1796682614",
+    },
+  ]);
+});
+
+test("Plex omits artwork outside its own verified metadata path", async () => {
+  const made = await plexTransport();
+  made.filmsData.MediaContainer.Metadata[1].thumb = "https://image.tmdb.org/t/p/original/poster.jpg";
+  made.filmsData.MediaContainer.Metadata[1].art = "/:/resources/movie-fanart.jpg";
+  const page = await made.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+    mode: "titles",
+    limit: 20,
+  });
+  assert.equal(page.items[1]!.hasPrimaryImage, false);
+  assert.equal(page.items[1]!.hasBackdropImage, false);
+  assert.equal(page.items[1]!.primaryImageTag, undefined);
+  assert.equal(JSON.stringify(page).includes("image.tmdb.org"), false);
+});
+
+test("Plex refuses a foreign page, a UUID mismatch and foreign parent rows", async () => {
+  const foreign = await plexTransport();
+  foreign.filmsData.MediaContainer.librarySectionID = 9;
+  await assert.rejects(
+    foreign.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, { mode: "titles" }),
+    { code: "not-found", message: "That item is not in this library." },
+  );
+
+  const uuidMismatch = await plexTransport();
+  uuidMismatch.filmsData.MediaContainer.librarySectionUUID = "00000000-0000-4000-8000-000000000000";
+  await assert.rejects(
+    uuidMismatch.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, { mode: "titles" }),
+    { code: "not-found" },
+  );
+
+  const parent = await plexTransport();
+  parent.childrenData.MediaContainer.Metadata[0].parentRatingKey = "9";
+  await parent.provider.detail("token", "account", "3");
+  const page = await parent.provider.pageDirectory("token", "account", { kind: "item", id: "3" }, shows, {
+    mode: "titles",
+  });
+  assert.deepEqual(page.items, []);
+});
+
+test("Plex shuffle drops an episode whose show is in another section", async () => {
+  const made = await plexTransport();
+  await made.provider.listLibraries("token", "account");
+  made.showData.MediaContainer.Metadata[0].librarySectionID = 9;
+  made.episodesData.MediaContainer.Metadata = made.episodesData.MediaContainer.Metadata.slice(0, 1);
+  made.episodesData.MediaContainer.totalSize = 1;
+  made.episodesData.MediaContainer.size = 1;
+  const page = await made.provider.pageItems("token", "account", { kind: "library", id: "2" }, shows, {
+    limit: 10,
+    includeItemTypes: "Movie,Episode,MusicVideo",
+  });
+  assert.deepEqual(page.items, []);
+  assert.equal(made.calls.some((call) => call.operation === "metadata" && call.args.ratingKey === "3"), true);
+});
+
+test("Plex versions omit split media, map single parts and index external subtitles by position", async () => {
+  const made = await plexTransport();
+  assert.deepEqual(await made.provider.versions("token", "account", "1"), []);
+  const detail = made.movieDetail.MediaContainer.Metadata[0];
+  detail.Media[0].Part[0].Stream.push({
+    id: 99,
+    streamType: 3,
+    codec: "srt",
+    key: "/library/streams/99",
+    languageCode: "ces",
+    title: "Czech external",
+  });
+  const versions = await made.provider.versions("token", "account", "2");
+  assert.equal(versions.length, 1);
+  assert.deepEqual(versions[0], {
+    id: "3",
+    container: "mkv",
+    size: 335288,
+    bitrate: 223000,
+    videoWidth: 320,
+    videoHeight: 240,
+    videoCodec: "h264",
+    audioLanguages: ["en"],
+    externalSubtitles: [
+      { index: 0, language: "en", title: "English (SRT External)" },
+      { index: 1, language: "cs", title: "Czech external" },
+    ],
+  });
+  assert.equal(await made.provider.subtitlePath!("token", "account", "2", "3", 0), "/library/streams/5");
+  assert.equal(await made.provider.subtitlePath!("token", "account", "2", "3", 1), "/library/streams/99");
+});
+
+test("Plex originalPath returns only one validated part path", async () => {
+  const cases: Array<[label: string, key: string, code: string]> = [
+    ["good", "/library/parts/3/1796682542/file.mkv", ""],
+    ["wrong id", "/library/parts/4/1796682542/file.mkv", "not-found"],
+    ["dot segment", "/library/parts/3/1796682542/../file.mkv", "not-found"],
+    ["encoded slash", "/library/parts/3/1796682542/file%2Fmkv", "not-found"],
+    ["query", "/library/parts/3/1796682542/file.mkv?download=1", "not-found"],
+    ["non-digit stamp", "/library/parts/3/not-a-stamp/file.mkv", "not-found"],
+  ];
+  for (const [label, key, code] of cases) {
+    const made = await plexTransport();
+    made.movieDetail.MediaContainer.Metadata[0].Media[0].Part[0].key = key;
+    const result = made.provider.originalPath!("token", "account", "2", "3");
+    if (code === "") assert.equal(await result, key, label);
+    else await assert.rejects(result, { code }, label);
+  }
+});
+
+test("Plex paging sends starts and sizes, uses totalSize or its response header, and binds cursors", async () => {
+  const data = await fixture("films-all");
+  data.MediaContainer.Metadata = data.MediaContainer.Metadata.slice(0, 1);
+  data.MediaContainer.size = 1;
+  delete data.MediaContainer.totalSize;
+  const made = transport(() => ({ body: data, headers: { "x-plex-container-total-size": "2" } }));
+  const page = await made.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+    mode: "titles",
+    type: "movie",
+    limit: 1,
+  });
+  assert.equal(page.total, 2);
+  assert.ok(page.cursor);
+  const call = made.calls.at(-1)!;
+  assert.equal(call.operation, "sectionAll");
+  assert.equal(call.args.start, 0);
+  assert.equal(call.args.size, 1);
+  await assert.rejects(
+    made.provider.pageDirectory("token", "account", { kind: "item", id: "1" }, films, {
+      mode: "titles",
+      type: "movie",
+      limit: 1,
+      cursor: page.cursor,
+    }),
+    { code: "invalid-input" },
+  );
+});
+
+test("Plex matching narrows by GUID, title or a reusable bounded index and verifies every candidate", async () => {
+  const filmsData = await fixture("films-all");
+  const movieDetail = await fixture("movie-detail");
+  const row1 = filmsData.MediaContainer.Metadata[0];
+  const row2 = filmsData.MediaContainer.Metadata[1];
+  const made = transport(({ operation, args }) => {
+    if (operation === "sectionAll") {
+      if (args.guid !== undefined) {
+        if (!String(args.guid).startsWith("imdb://")) {
+          return {
+            MediaContainer: {
+              ...filmsData.MediaContainer,
+              size: 0,
+              totalSize: 0,
+              Metadata: [],
+            },
+          };
+        }
+        return {
+          MediaContainer: {
+            ...filmsData.MediaContainer,
+            size: 2,
+            totalSize: 2,
+            Metadata: [row1, row2],
+          },
+        };
+      }
+      if (args.title !== undefined) {
+        return {
+          MediaContainer: {
+            ...filmsData.MediaContainer,
+            size: 1,
+            totalSize: 1,
+            Metadata: [row2],
+          },
+        };
+      }
+      return structuredClone(filmsData);
+    }
+    if (operation === "metadata") {
+      if (args.ratingKey === "2") return structuredClone(movieDetail);
+      return {
+        MediaContainer: {
+          ...filmsData.MediaContainer,
+          size: 1,
+          totalSize: 1,
+          Metadata: [row1],
+        },
+      };
+    }
+    throw new Error(`unexpected ${operation}`);
+  });
+  const provider = made.provider;
+
+  const byGuid = await provider.findByProviderIds(
+    "token", "account", { kind: "library", id: "1" }, films, { imdb: "tt0000002" }, "movie",
+  );
+  assert.deepEqual(byGuid.map((item) => item.id), ["2"]);
+  assert.equal(made.calls.some((call) => call.args.guid === "imdb://tt0000002"), true);
+
+  const byTitle = await provider.findByProviderIds(
+    "token", "account", { kind: "library", id: "1" }, films, { tmdb: "2002" }, "movie", "Test Movie One",
+  );
+  assert.deepEqual(byTitle.map((item) => item.id), ["2"]);
+  assert.equal(made.calls.some((call) => call.args.title === "Test Movie One"), true);
+
+  const byIndex = await provider.findByProviderIds(
+    "token", "account", { kind: "library", id: "1" }, films, { tmdb: "2002" }, "movie",
+  );
+  assert.deepEqual(byIndex.map((item) => item.id), ["2"]);
+  const indexCalls = made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined && call.args.title === undefined).length;
+  assert.equal(indexCalls, 1);
+  await provider.findByProviderIds("token", "account", { kind: "library", id: "1" }, films, { tmdb: "2002" }, "movie");
+  assert.equal(
+    made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined && call.args.title === undefined).length,
+    indexCalls,
+  );
+});
+
+test("Plex matching gives no answer for an index over its row cap", async () => {
+  const data = await fixture("films-all");
+  data.MediaContainer.totalSize = 20_001;
+  data.MediaContainer.Metadata = data.MediaContainer.Metadata.slice(0, 1);
+  const made = transport(({ operation, args }) => {
+    if (operation === "sectionAll") {
+      if (args.guid !== undefined) {
+        return {
+          MediaContainer: {
+            ...data.MediaContainer,
+            size: 0,
+            totalSize: 0,
+            Metadata: [],
+          },
+        };
+      }
+      return data;
+    }
+    throw new MediaServerError("not-found", "unexpected metadata");
+  });
+  assert.deepEqual(
+    await made.provider.findByProviderIds("token", "account", { kind: "library", id: "1" }, films, { imdb: "tt0000002" }, "movie"),
+    [],
+  );
+  assert.deepEqual(
+    await made.provider.findByProviderIds("token", "account", { kind: "library", id: "1" }, films, { imdb: "tt0000002" }, "movie"),
+    [],
+  );
+  assert.equal(
+    made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined && call.args.title === undefined).length,
+    1,
+  );
+});

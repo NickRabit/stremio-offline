@@ -1,0 +1,19 @@
+{
+  "MediaContainer": {
+    "size": 1,
+    "key": "3",
+    "librarySectionID": 2,
+    "librarySectionUUID": "747db8b9-7370-4dfa-a86d-fde13d67cf7a",
+    "Metadata": [
+      {
+        "ratingKey": "4",
+        "type": "season",
+        "title": "Season 1",
+        "index": 1,
+        "parentRatingKey": "3",
+        "parentTitle": "Test Show",
+        "leafCount": 2
+      }
+    ]
+  }
+}

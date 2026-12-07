@@ -1,16 +1,47 @@
 import { log } from "./logger.js";
+import { normalizeLanguage } from "./language.js";
 import {
   MediaServerError,
   MEDIA_SERVER_LIMITS,
   validateMediaServerToken,
   type RemoteLibraryType,
 } from "./media-server-types.js";
-import type { MediaServerProvider, ProviderLibrary, RemoteAccountPolicy } from "./media-server-provider.js";
+import {
+  decodeCursor,
+  encodeCursor,
+  providerVideoCodec,
+  validatedProviderId,
+  type MediaServerProvider,
+  type ProviderDirectoryOptions,
+  type ProviderItem,
+  type ProviderItemType,
+  type ProviderLibrary,
+  type ProviderLibraryScope,
+  type ProviderPage,
+  type ProviderTarget,
+  type ProviderVersion,
+  type RemoteAccountPolicy,
+} from "./media-server-provider.js";
 import type { MediaServerTransport } from "./media-server-security.js";
-import type { PlexOperationArgs } from "./plex-vocabulary.js";
+import {
+  isPlexPartPath,
+  isPlexSubtitlePath,
+  type PlexOperationArgs,
+} from "./plex-vocabulary.js";
 
 const MINIMUM_VERSION = [1, 43, 3, 10861] as const;
 const VERSION = /^(\d+)\.(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z]+)?$/;
+const DIGITS = /^\d{1,20}$/;
+const STREAM_PATH = /^\/library\/streams\/\d{1,20}$/;
+const PAGE_MAX = 200;
+const INDEX_MAX = 20_000;
+const INDEX_TTL_MS = 10 * 60_000;
+const METADATA_TTL_MS = 2_000;
+const METADATA_CACHE_MAX = 32;
+const ITEM_TYPES_MAX = 4_096;
+const VERSIONS_MAX = 200;
+const STREAMS_MAX = 64;
+const SUBTITLE_INDEX_MAX = 1023;
 
 export const OWNER_POLICY: RemoteAccountPolicy = Object.freeze({
   disabled: false,
@@ -23,7 +54,8 @@ export const OWNER_POLICY: RemoteAccountPolicy = Object.freeze({
 
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const invalidResponse = (message: string): MediaServerError => new MediaServerError("invalid-response", message);
-const unavailable = (): MediaServerError => new MediaServerError("unavailable", "Not yet supported for Plex.");
+const notFoundVersion = (): MediaServerError => new MediaServerError("not-found", "The Plex version is unavailable.");
+const notInLibrary = (): MediaServerError => new MediaServerError("not-found", "That item is not in this library.");
 
 const asObject = (value: unknown, context: string): Record<string, unknown> => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalidResponse(`${context} is malformed.`);
@@ -35,6 +67,31 @@ const requiredString = (value: unknown, max: number, field: string): string => {
     throw invalidResponse(`The Plex ${field} is missing or too long.`);
   }
   return value;
+};
+
+const optionalString = (value: unknown, max: number): string | undefined =>
+  typeof value === "string" && value.length > 0 && value.length <= max ? value : undefined;
+
+const optionalSafeInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
+const requiredDigits = (value: unknown, field: string): string => {
+  if (typeof value !== "string" || !DIGITS.test(value)) throw invalidResponse(`The Plex ${field} is malformed.`);
+  return value;
+};
+
+const optionalDigits = (value: unknown): string | undefined =>
+  typeof value === "string" && DIGITS.test(value) ? value : undefined;
+
+const partId = (value: unknown): string | undefined => {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  return optionalDigits(value);
+};
+
+const sectionNumber = (value: unknown): string | undefined => {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  if (typeof value === "string" && /^\d{1,20}$/.test(value)) return value;
+  return undefined;
 };
 
 const parseVersion = (version: string): number[] => {
@@ -60,7 +117,74 @@ const authenticationFailure = (error: unknown): MediaServerError | undefined =>
 const sectionType = (value: unknown): RemoteLibraryType | undefined =>
   value === "movie" ? "movie" : value === "show" ? "series" : undefined;
 
+const itemType = (value: unknown): ProviderItemType | undefined => {
+  if (value === "movie") return "movie";
+  if (value === "show") return "series";
+  if (value === "season") return "season";
+  if (value === "episode") return "episode";
+  return undefined;
+};
+
+const artworkStamp = (value: unknown, ratingKey: string, role: "thumb" | "art"): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const match = new RegExp(`^/library/metadata/${ratingKey}/${role}/(\\d{1,20})$`).exec(value);
+  return match?.[1];
+};
+
+const dateFromSeconds = (value: unknown): string | undefined => {
+  const seconds = typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : typeof value === "string" && /^\d{1,12}$/.test(value) ? Number(value) : undefined;
+  if (seconds === undefined) return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+};
+
+const dateFromString = (value: unknown): string | undefined => {
+  const raw = optionalString(value, 64);
+  if (raw === undefined) return undefined;
+  const date = new Date(raw);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+};
+
+interface IndexEntry {
+  ids: Map<string, string[]>;
+  at: number;
+}
+
+interface SectionPage extends ProviderPage {
+  rawCount: number;
+}
+
 export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>): MediaServerProvider {
+  const sectionTypes = new Map<string, RemoteLibraryType>();
+  const itemTypes = new Map<string, ProviderItemType>();
+  const metadataCache = new Map<string, { body: unknown; at: number }>();
+  const indexes = new Map<string, IndexEntry>();
+  const indexWarnings = new Set<string>();
+
+  const requestRoot = plex.requestJson as (
+    operation: keyof PlexOperationArgs,
+    args: unknown,
+    token?: string,
+    signal?: AbortSignal,
+  ) => Promise<unknown>;
+  const requestWithHeaders = plex.requestJsonWithHeaders as ((
+    operation: keyof PlexOperationArgs,
+    args: unknown,
+    token?: string,
+    signal?: AbortSignal,
+  ) => Promise<{ body: unknown; headers: Headers }>) | undefined;
+
+  async function requestJson(
+    operation: keyof PlexOperationArgs,
+    args: unknown,
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<{ body: unknown; headers: Headers }> {
+    if (requestWithHeaders) return requestWithHeaders.call(plex, operation, args, token, signal);
+    return { body: await requestRoot.call(plex, operation, args, token, signal), headers: new Headers() };
+  }
 
   async function verifyIdentity(signal?: AbortSignal): Promise<{ serverId: string; version: string }> {
     const response = asObject(await plex.requestJson("identity", {}, undefined, signal), "The Plex identity");
@@ -121,12 +245,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       const directory = asObject(raw, "The Plex library entry");
       const type = sectionType(directory.type);
       if (!type) continue;
+      const id = requiredDigits(directory.key, "library id");
       if (typeof directory.uuid !== "string" || directory.uuid.length === 0 || directory.uuid.length > MEDIA_SERVER_LIMITS.upstreamId) {
         missingUuid += 1;
         continue;
       }
+      sectionTypes.set(id, type);
       libraries.push({
-        id: requiredString(directory.key, MEDIA_SERVER_LIMITS.upstreamId, "library id"),
+        id,
         name: requiredString(directory.title, MEDIA_SERVER_LIMITS.name, "library name"),
         type,
         uuid: directory.uuid,
@@ -136,6 +262,719 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return libraries;
   }
 
+  function libraryScope(library: ProviderLibraryScope): ProviderLibraryScope {
+    if (typeof library !== "object" || library === null || Array.isArray(library) || !DIGITS.test(library.remoteId)
+      || (library.uuid !== undefined && (typeof library.uuid !== "string" || library.uuid.length === 0 || library.uuid.length > MEDIA_SERVER_LIMITS.upstreamId))) {
+      throw invalid("The Plex library scope is malformed.");
+    }
+    return library;
+  }
+
+  function rememberItemType(item: ProviderItem): void {
+    if (itemTypes.size >= ITEM_TYPES_MAX && !itemTypes.has(item.id)) itemTypes.delete(itemTypes.keys().next().value as string);
+    itemTypes.set(item.id, item.type);
+  }
+
+  function mapItem(raw: unknown): ProviderItem | undefined {
+    const row = asObject(raw, "The Plex metadata row");
+    const type = itemType(row.type);
+    const id = optionalDigits(row.ratingKey);
+    const name = optionalString(row.title, MEDIA_SERVER_LIMITS.name);
+    if (!type || id === undefined || name === undefined) return undefined;
+
+    const result: ProviderItem = { id, name, type, providerIds: {} };
+    const duration = optionalSafeInt(row.duration);
+    if (duration !== undefined && duration <= Math.floor(Number.MAX_SAFE_INTEGER / 10_000)) {
+      result.durationTicks = duration * 10_000;
+    }
+    if (type === "episode") {
+      const seriesId = optionalDigits(row.grandparentRatingKey);
+      const seriesName = optionalString(row.grandparentTitle, MEDIA_SERVER_LIMITS.name);
+      const parentId = optionalDigits(row.parentRatingKey);
+      const season = optionalSafeInt(row.parentIndex);
+      const episode = optionalSafeInt(row.index);
+      if (seriesId !== undefined) result.seriesId = seriesId;
+      if (seriesName !== undefined) result.seriesName = seriesName;
+      if (parentId !== undefined) result.parentId = parentId;
+      if (season !== undefined) result.season = season;
+      if (episode !== undefined) result.episode = episode;
+    } else if (type === "season") {
+      const parentId = optionalDigits(row.parentRatingKey);
+      const season = optionalSafeInt(row.index);
+      if (parentId !== undefined) result.parentId = parentId;
+      if (season !== undefined) result.season = season;
+    }
+
+    const year = optionalSafeInt(row.year);
+    if (year !== undefined && year >= 1800 && year <= 3000) result.year = year;
+    const overview = optionalString(row.summary, 4096);
+    if (overview !== undefined) result.overview = overview;
+    if (Array.isArray(row.Genre)) {
+      const genres = row.Genre.slice(0, 20).flatMap((entry) => {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+        const tag = optionalString((entry as Record<string, unknown>).tag, 128);
+        return tag === undefined ? [] : [tag];
+      });
+      if (genres.length) result.genres = [...new Set(genres)];
+    }
+    const addedAt = dateFromSeconds(row.addedAt);
+    if (addedAt !== undefined) result.addedAt = addedAt;
+    const premiereDate = dateFromString(row.originallyAvailableAt);
+    if (premiereDate !== undefined) result.premiereDate = premiereDate;
+    const childCount = optionalSafeInt(row.childCount) ?? optionalSafeInt(row.leafCount);
+    if (childCount !== undefined) result.childCount = childCount;
+    const originalTitle = optionalString(row.originalTitle, MEDIA_SERVER_LIMITS.name);
+    if (originalTitle !== undefined) result.originalTitle = originalTitle;
+
+    if (Array.isArray(row.Guid)) {
+      for (const entry of row.Guid) {
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+        const guid = (entry as Record<string, unknown>).id;
+        if (typeof guid !== "string") continue;
+        const match = /^(imdb|tmdb|tvdb):\/\/(.+)$/.exec(guid);
+        if (!match) continue;
+        const provider = match[1] as "imdb" | "tmdb" | "tvdb";
+        const value = validatedProviderId(provider, match[2]);
+        if (value !== undefined && result.providerIds[provider] === undefined) result.providerIds[provider] = value;
+      }
+    }
+    if (typeof row.guid === "string" && row.guid.length <= 512
+      && (row.guid.startsWith("plex://") || row.guid.startsWith("tv.plex.agents.none://"))) {
+      result.plexGuid = row.guid;
+    }
+
+    const thumb = artworkStamp(row.thumb, id, "thumb");
+    result.hasPrimaryImage = thumb !== undefined;
+    if (thumb !== undefined) result.primaryImageTag = thumb;
+    const art = artworkStamp(row.art, id, "art");
+    result.hasBackdropImage = art !== undefined;
+    if (art !== undefined) result.backdropImageTag = art;
+    if (type === "episode" && thumb !== undefined) {
+      result.hasThumbImage = true;
+      result.thumbImageTag = thumb;
+    }
+
+    rememberItemType(result);
+    return result;
+  }
+
+  function containerFrom(body: unknown, context: string): Record<string, unknown> {
+    return asObject(asObject(body, context).MediaContainer, `${context} container`);
+  }
+
+  function assertContainerSection(container: Record<string, unknown>, library: ProviderLibraryScope): void {
+    if (sectionNumber(container.librarySectionID) !== library.remoteId
+      || (library.uuid !== undefined && container.librarySectionUUID !== library.uuid)) {
+      throw notInLibrary();
+    }
+  }
+
+  function metadataResponse(token: string, ratingKey: string, signal?: AbortSignal): Promise<{ body: unknown; headers: Headers }> {
+    const cached = metadataCache.get(ratingKey);
+    if (cached && Date.now() - cached.at <= METADATA_TTL_MS) {
+      return Promise.resolve({ body: structuredClone(cached.body), headers: new Headers() });
+    }
+    return requestJson("metadata", { ratingKey }, token, signal).then((response) => {
+      metadataCache.set(ratingKey, { body: structuredClone(response.body), at: Date.now() });
+      while (metadataCache.size > METADATA_CACHE_MAX) metadataCache.delete(metadataCache.keys().next().value as string);
+      return response;
+    });
+  }
+
+  function metadataRow(body: unknown, ratingKey: string): Record<string, unknown> {
+    const container = containerFrom(body, "The Plex metadata response");
+    if (!Array.isArray(container.Metadata)) throw invalidResponse("The Plex metadata response has no row array.");
+    const rows = container.Metadata.map((raw) => asObject(raw, "The Plex metadata row"));
+    const row = rows.find((candidate) => candidate.ratingKey === ratingKey);
+    if (!row) throw new MediaServerError("not-found", "The Plex item does not exist.");
+    return row;
+  }
+
+  function totalFrom(container: Record<string, unknown>, headers: Headers): number {
+    const raw = container.totalSize ?? headers.get("x-plex-container-total-size");
+    const total = typeof raw === "number" ? raw
+      : typeof raw === "string" && /^\d{1,10}$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(total) || total < 0 || total > 1_000_000_000) {
+      throw invalidResponse("The Plex page has no supported total.");
+    }
+    return total;
+  }
+
+  async function sectionPage(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    library: ProviderLibraryScope,
+    operation: "sectionAll" | "children" | "allLeaves",
+    args: Record<string, unknown>,
+    start: number,
+    size: number,
+    search: string,
+    signal?: AbortSignal,
+    parent?: { field: "parentRatingKey" | "grandparentRatingKey"; id: string },
+    filter?: (item: ProviderItem) => boolean,
+  ): Promise<SectionPage> {
+    const response = await requestJson(operation, args, token, signal);
+    const container = containerFrom(response.body, `The Plex ${operation} response`);
+    assertContainerSection(container, library);
+    if (!Array.isArray(container.Metadata)) throw invalidResponse("The Plex page has no row array.");
+    if (container.Metadata.length > size) throw invalidResponse("The Plex page returned more rows than requested.");
+    let sectionMismatch = 0;
+    let parentMismatch = 0;
+    const items: ProviderItem[] = [];
+    for (const raw of container.Metadata) {
+      const row = asObject(raw, "The Plex page row");
+      const rowSection = row.librarySectionID;
+      if (rowSection !== undefined && sectionNumber(rowSection) !== library.remoteId) {
+        sectionMismatch += 1;
+        continue;
+      }
+      if (parent !== undefined && row[parent.field] !== parent.id) {
+        parentMismatch += 1;
+        continue;
+      }
+      const item = mapItem(row);
+      if (item !== undefined && (filter === undefined || filter(item))) items.push(item);
+    }
+    if (sectionMismatch > 0 || parentMismatch > 0) {
+      log("WARN", "Plex rows outside the requested section were dropped", {
+        sectionMismatch,
+        parentMismatch,
+      });
+    }
+    const rawCount = container.Metadata.length;
+    const total = totalFrom(container, response.headers);
+    if (rawCount === 0 && start < total) throw invalidResponse("The Plex page is inconsistent with its total.");
+    if (start + rawCount > total) throw invalidResponse("The Plex page is inconsistent with its total.");
+    const page: SectionPage = { items, total, rawCount };
+    if (rawCount > 0 && start + rawCount < total) {
+      page.cursor = encodeCursor({ offset: start + rawCount, accountId, target, search });
+    }
+    return page;
+  }
+
+  function sectionTypesForDirectory(library: ProviderLibraryScope, type: ProviderItemType | undefined): number[] {
+    if (type === "movie") return [1];
+    if (type === "series" || type === "season") return [2];
+    if (type === "episode") return [4];
+    const known = sectionTypes.get(library.remoteId);
+    return known === "movie" ? [1] : known === "series" ? [2] : [1, 2];
+  }
+
+  function sortValue(options: ProviderDirectoryOptions): "titleSort" | "addedAt:desc" {
+    const sort = options.sort ?? "name";
+    if (sort === "name") return "titleSort";
+    if (sort === "added") return "addedAt:desc";
+    throw invalid("The Plex sort is not supported.");
+  }
+
+  function pageOffset(options: { cursor?: string }, accountId: string, target: ProviderTarget, search: string): number {
+    if (options.cursor === undefined) return 0;
+    const decoded = decodeCursor(options.cursor);
+    if (decoded.accountId !== accountId || decoded.target.kind !== target.kind || decoded.target.id !== target.id || decoded.search !== search) {
+      throw invalid("The Plex paging cursor does not belong to this query.");
+    }
+    return decoded.offset;
+  }
+
+  async function pageDirectory(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    rawLibrary: ProviderLibraryScope,
+    options: ProviderDirectoryOptions,
+    signal?: AbortSignal,
+  ): Promise<ProviderPage> {
+    const library = libraryScope(rawLibrary);
+    if (typeof target !== "object" || target === null || Array.isArray(target)
+      || (target.kind !== "library" && target.kind !== "item") || !DIGITS.test(target.id)) {
+      throw invalid("The Plex parent target is malformed.");
+    }
+    if (typeof options !== "object" || options === null || Array.isArray(options)) throw invalid("The Plex browse options are malformed.");
+    if (options.mode !== "titles") throw invalid("The Plex browse mode is not supported.");
+    const limit = options.limit ?? 60;
+    if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_MAX) throw invalid("The Plex page limit is out of range.");
+    const searchOption = options.search;
+    if (searchOption !== undefined && (typeof searchOption !== "string" || searchOption.length > 256
+      || /[\u0000-\u001f\u007f]/.test(searchOption))) throw invalid("The Plex search term is not allowed.");
+    const search = searchOption ?? "";
+    if (options.order !== undefined && options.order !== "asc" && options.order !== "desc") throw invalid("The Plex sort order is not supported.");
+    if (options.type !== undefined && !["movie", "series", "season", "episode"].includes(options.type)) {
+      throw invalid("The Plex item type is not supported.");
+    }
+    if (options.searchTypes !== undefined
+      && options.searchTypes !== "movie" && options.searchTypes !== "series" && options.searchTypes !== "all") {
+      throw invalid("The Plex search type set is not supported.");
+    }
+    if (options.season !== undefined
+      && (typeof options.season !== "number" || !Number.isSafeInteger(options.season) || options.season < 0)) {
+      throw invalid("The Plex season is out of range.");
+    }
+    if (options.searchTypes !== undefined && options.type !== undefined) throw invalid("A Plex search cannot also name one item type.");
+    const sort = options.searchTypes === undefined ? sortValue(options) : "titleSort";
+    const start = pageOffset(options, accountId, target, search);
+    const page: ProviderPage = { items: [], total: 0 };
+
+    if (target.kind === "item") {
+      const parentType = itemTypes.get(target.id);
+      const useLeaves = options.type === "episode" && parentType === "series";
+      const operation = useLeaves ? "allLeaves" : "children";
+      const args = {
+        ratingKey: target.id,
+        start,
+        size: limit,
+      };
+      const result = await sectionPage(
+        token, accountId, target, library, operation, args, start, limit, search, signal,
+        { field: useLeaves ? "grandparentRatingKey" : "parentRatingKey", id: target.id },
+        (item) => (options.type === undefined || item.type === options.type)
+          && (options.season === undefined || item.season === options.season),
+      );
+      return result;
+    }
+
+    const types = options.searchTypes === "movie" ? [1]
+      : options.searchTypes === "series" ? [2]
+      : options.searchTypes === "all" ? [1, 2]
+      : sectionTypesForDirectory(library, options.type);
+    let total = 0;
+    let rawCount = 0;
+    for (const type of types) {
+      const result = await sectionPage(
+        token,
+        accountId,
+        target,
+        library,
+        "sectionAll",
+        {
+          key: library.remoteId,
+          type,
+          sort,
+          start,
+          size: limit,
+          ...(search.length === 0 ? {} : { title: search }),
+        },
+        start,
+        limit,
+        search,
+        signal,
+        undefined,
+        (item) => options.type === undefined || item.type === options.type,
+      );
+      page.items.push(...result.items);
+      total += result.total;
+      rawCount += result.rawCount;
+    }
+    page.items.sort((left, right) => left.name.localeCompare(right.name));
+    page.items = page.items.slice(0, limit);
+    page.total = total;
+    if (rawCount > 0 && start + limit < total) {
+      page.cursor = encodeCursor({ offset: start + limit, accountId, target, search });
+    }
+    return page;
+  }
+
+  async function pageItems(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    rawLibrary: ProviderLibraryScope,
+    options: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: "Movie,Episode,MusicVideo" } = {},
+    signal?: AbortSignal,
+  ): Promise<ProviderPage> {
+    const library = libraryScope(rawLibrary);
+    if (typeof target !== "object" || target === null || Array.isArray(target)
+      || (target.kind !== "library" && target.kind !== "item") || !DIGITS.test(target.id)) {
+      throw invalid("The Plex parent target is malformed.");
+    }
+    if (typeof options !== "object" || options === null || Array.isArray(options)) throw invalid("The Plex page options are malformed.");
+    const limit = options.limit ?? 100;
+    if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_MAX) throw invalid("The Plex page limit is out of range.");
+    const searchOption = options.search;
+    if (searchOption !== undefined && (typeof searchOption !== "string" || searchOption.length > 256
+      || /[\u0000-\u001f\u007f]/.test(searchOption))) throw invalid("The Plex search term is not allowed.");
+    const search = searchOption ?? "";
+    if (options.includeItemTypes !== undefined && options.includeItemTypes !== "Movie,Episode,MusicVideo") {
+      throw invalid("The Plex item types are not allowed.");
+    }
+    let start = 0;
+    if (options.offset !== undefined) {
+      if (options.cursor !== undefined || !Number.isSafeInteger(options.offset) || options.offset < 0 || options.offset > 1_000_000_000) {
+        throw invalid("The Plex page offset is out of range.");
+      }
+      start = options.offset;
+    }
+    if (options.cursor !== undefined) {
+      const decoded = decodeCursor(options.cursor);
+      if (decoded.accountId !== accountId || decoded.target.kind !== target.kind || decoded.target.id !== target.id || decoded.search !== search) {
+        throw invalid("The Plex paging cursor does not belong to this query.");
+      }
+      start = decoded.offset;
+    }
+    const known = sectionTypes.get(library.remoteId);
+    const types = known === "movie" ? [1] : known === "series" ? [4] : [1, 4];
+    const items: ProviderItem[] = [];
+    let total = 0;
+    let rawCount = 0;
+    for (const type of types) {
+      const result = await sectionPage(
+        token,
+        accountId,
+        target,
+        library,
+        "sectionAll",
+        {
+          key: library.remoteId,
+          type,
+          sort: "addedAt:desc",
+          start,
+          size: limit,
+          ...(search.length === 0 ? {} : { title: search }),
+        },
+        start,
+        limit,
+        search,
+        signal,
+      );
+      items.push(...result.items);
+      total += result.total;
+      rawCount += result.rawCount;
+    }
+    const shows = new Map<string, boolean>();
+    const playable: ProviderItem[] = [];
+    for (const item of items) {
+      if (item.type !== "movie" && item.type !== "episode") continue;
+      if (item.type === "episode") {
+        const showId = item.seriesId;
+        if (showId === undefined) continue;
+        let member = shows.get(showId);
+        if (member === undefined) {
+          member = await inLibrary(token, accountId, showId, library, signal);
+          shows.set(showId, member);
+        }
+        if (!member) continue;
+      }
+      playable.push(item);
+      if (playable.length >= limit) break;
+    }
+    const page: ProviderPage = { items: playable, total };
+    if (rawCount > 0 && start + limit < total) {
+      page.cursor = encodeCursor({ offset: start + limit, accountId, target, search });
+    }
+    return page;
+  }
+
+  async function detail(token: string, _accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderItem> {
+    const key = requiredDigits(itemId, "item id");
+    const row = metadataRow((await metadataResponse(token, key, signal)).body, key);
+    const item = mapItem(row);
+    if (!item) throw new MediaServerError("not-found", "The Plex item does not exist.");
+    return item;
+  }
+
+  async function inLibrary(
+    token: string,
+    _accountId: string,
+    itemId: string,
+    rawLibrary: ProviderLibraryScope,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const key = requiredDigits(itemId, "item id");
+    const library = libraryScope(rawLibrary);
+    const body = (await metadataResponse(token, key, signal)).body;
+    const container = containerFrom(body, "The Plex metadata response");
+    if (library.uuid !== undefined && container.librarySectionUUID !== library.uuid) return false;
+    const row = metadataRow(body, key);
+    return sectionNumber(row.librarySectionID) === library.remoteId;
+  }
+
+  function partDocuments(body: unknown, itemId: string): Array<{ media: Record<string, unknown>; part: Record<string, unknown> }> {
+    const container = containerFrom(body, "The Plex metadata response");
+    const row = metadataRow(body, itemId);
+    if (!Array.isArray(row.Media) || row.Media.length > VERSIONS_MAX) throw invalidResponse("The Plex media array is malformed.");
+    return row.Media.flatMap((raw) => {
+      const media = asObject(raw, "The Plex media entry");
+      if (!Array.isArray(media.Part) || media.Part.length !== 1) return [];
+      return [{ media, part: asObject(media.Part[0], "The Plex media part") }];
+    });
+  }
+
+  function externalSubtitles(part: Record<string, unknown>): Array<{ index: number; language?: string; title?: string }> {
+    if (!Array.isArray(part.Stream)) return [];
+    const subtitles: Array<{ index: number; language?: string; title?: string }> = [];
+    for (const raw of part.Stream) {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+      const stream = raw as Record<string, unknown>;
+      if (stream.streamType !== 3 || typeof stream.codec !== "string" || stream.codec.toLowerCase() !== "srt"
+        || typeof stream.key !== "string" || !STREAM_PATH.test(stream.key)) continue;
+      if (subtitles.length >= STREAMS_MAX) throw invalidResponse("The Plex version offers too many subtitles.");
+      const subtitle: { index: number; language?: string; title?: string } = { index: subtitles.length };
+      const language = normalizeLanguage(typeof stream.languageCode === "string" ? stream.languageCode : undefined);
+      if (language !== undefined) subtitle.language = language;
+      const title = optionalString(stream.title, MEDIA_SERVER_LIMITS.name) ?? optionalString(stream.displayTitle, MEDIA_SERVER_LIMITS.name);
+      if (title !== undefined) subtitle.title = title;
+      subtitles.push(subtitle);
+    }
+    return subtitles;
+  }
+
+  function streams(part: Record<string, unknown>): Pick<ProviderVersion, "audioLanguages" | "embeddedSubtitleLanguages"> {
+    if (!Array.isArray(part.Stream)) return {};
+    const audioLanguages: Array<string | undefined> = [];
+    const embeddedSubtitleLanguages: Array<string | undefined> = [];
+    for (const raw of part.Stream) {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+      const stream = raw as Record<string, unknown>;
+      if (stream.streamType === 2) {
+        if (audioLanguages.length >= STREAMS_MAX) throw invalidResponse("The Plex version offers too many audio streams.");
+        audioLanguages.push(normalizeLanguage(typeof stream.languageCode === "string" ? stream.languageCode : undefined));
+      } else if (stream.streamType === 3 && stream.key === undefined) {
+        if (embeddedSubtitleLanguages.length >= STREAMS_MAX) throw invalidResponse("The Plex version offers too many embedded subtitles.");
+        embeddedSubtitleLanguages.push(normalizeLanguage(typeof stream.languageCode === "string" ? stream.languageCode : undefined));
+      }
+    }
+    return {
+      ...(audioLanguages.length ? { audioLanguages } : {}),
+      ...(embeddedSubtitleLanguages.length ? { embeddedSubtitleLanguages } : {}),
+    };
+  }
+
+  async function versions(token: string, _accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderVersion[]> {
+    const key = requiredDigits(itemId, "item id");
+    const body = (await metadataResponse(token, key, signal)).body;
+    const versions: ProviderVersion[] = [];
+    for (const { media, part } of partDocuments(body, key)) {
+      const id = partId(part.id);
+      if (id === undefined) continue;
+      const version: ProviderVersion = { id };
+      const container = optionalString(media.container, 64);
+      if (container !== undefined) version.container = container;
+      const fileSize = optionalSafeInt(part.size);
+      if (fileSize !== undefined) version.size = fileSize;
+      const duration = optionalSafeInt(part.duration) ?? optionalSafeInt(media.duration);
+      if (duration !== undefined && duration <= Math.floor(Number.MAX_SAFE_INTEGER / 10_000)) version.durationTicks = duration * 10_000;
+      const bitrate = optionalSafeInt(media.bitrate);
+      if (bitrate !== undefined && bitrate > 0 && bitrate <= Math.floor(Number.MAX_SAFE_INTEGER / 1000)) version.bitrate = bitrate * 1000;
+      const width = optionalSafeInt(media.width);
+      const height = optionalSafeInt(media.height);
+      if (width !== undefined && width > 0) version.videoWidth = width;
+      if (height !== undefined && height > 0) version.videoHeight = height;
+      const codec = providerVideoCodec(media.videoCodec);
+      if (codec !== undefined) version.videoCodec = codec;
+      Object.assign(version, streams(part));
+      const subtitles = externalSubtitles(part);
+      if (subtitles.length) version.externalSubtitles = subtitles;
+      versions.push(version);
+    }
+    return versions;
+  }
+
+  function findPart(body: unknown, itemId: string, mediaSourceId: string): Record<string, unknown> {
+    if (!DIGITS.test(mediaSourceId)) throw notFoundVersion();
+    const part = partDocuments(body, itemId)
+      .map((entry) => entry.part)
+      .find((candidate) => partId(candidate.id) === mediaSourceId);
+    if (!part) throw notFoundVersion();
+    return part;
+  }
+
+  async function originalPath(
+    token: string,
+    _accountId: string,
+    itemId: string,
+    mediaSourceId: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const key = requiredDigits(itemId, "item id");
+    const body = (await metadataResponse(token, key, signal)).body;
+    const part = findPart(body, key, mediaSourceId);
+    if (!isPlexPartPath(part.key, mediaSourceId)) throw notFoundVersion();
+    return part.key;
+  }
+
+  async function subtitlePath(
+    token: string,
+    _accountId: string,
+    itemId: string,
+    mediaSourceId: string,
+    index: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (!Number.isSafeInteger(index) || index < 0 || index > SUBTITLE_INDEX_MAX) throw notFoundVersion();
+    const key = requiredDigits(itemId, "item id");
+    const body = (await metadataResponse(token, key, signal)).body;
+    const part = findPart(body, key, mediaSourceId);
+    if (!Array.isArray(part.Stream)) throw notFoundVersion();
+    const streams = part.Stream.flatMap((raw) => {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+      const stream = raw as Record<string, unknown>;
+      return stream.streamType === 3 && typeof stream.codec === "string" && stream.codec.toLowerCase() === "srt"
+        && typeof stream.key === "string" && STREAM_PATH.test(stream.key)
+        ? [stream] : [];
+    });
+    const stream = streams[index];
+    if (!stream || !isPlexSubtitlePath(stream.key)) throw notFoundVersion();
+    return stream.key;
+  }
+
+  async function matchingPage(
+    token: string,
+    accountId: string,
+    library: ProviderLibraryScope,
+    type: "movie" | "series",
+    args: { title?: string; guid?: string },
+    signal?: AbortSignal,
+  ): Promise<ProviderItem[]> {
+    const target: ProviderTarget = { kind: "library", id: library.remoteId };
+    const result = await sectionPage(
+      token,
+      accountId,
+      target,
+      library,
+      "sectionAll",
+      {
+        key: library.remoteId,
+        type: type === "movie" ? 1 : 2,
+        sort: "titleSort",
+        start: 0,
+        size: 200,
+        ...args,
+      },
+      0,
+      PAGE_MAX,
+      "",
+      signal,
+    );
+    return result.items.filter((item) => item.type === type);
+  }
+
+  async function buildIndex(
+    token: string,
+    accountId: string,
+    library: ProviderLibraryScope,
+    type: "movie" | "series",
+    signal?: AbortSignal,
+  ): Promise<IndexEntry | undefined> {
+    const key = `${library.remoteId}:${library.uuid ?? ""}:${type}`;
+    const cached = indexes.get(key);
+    if (cached && Date.now() - cached.at <= INDEX_TTL_MS) return cached;
+    const target: ProviderTarget = { kind: "library", id: library.remoteId };
+    const ids = new Map<string, string[]>();
+    let read = 0;
+    let total: number | undefined;
+    for (let start = 0; total === undefined || start < total; start += PAGE_MAX) {
+      const page = await sectionPage(
+        token,
+        accountId,
+        target,
+        library,
+        "sectionAll",
+        {
+          key: library.remoteId,
+          type: type === "movie" ? 1 : 2,
+          sort: "titleSort",
+          start,
+          size: PAGE_MAX,
+        },
+        start,
+        PAGE_MAX,
+        "",
+        signal,
+      );
+      total = page.total;
+      if (total > INDEX_MAX) {
+        if (!indexWarnings.has(key)) {
+          indexWarnings.add(key);
+          log("WARN", "Plex provider-id index exceeded its row cap", { count: INDEX_MAX });
+        }
+        indexes.set(key, { ids: new Map(), at: Date.now() });
+        return undefined;
+      }
+      read += page.rawCount;
+      if (read > INDEX_MAX) return undefined;
+      for (const item of page.items) {
+        if (item.type !== type) continue;
+        for (const [scheme, value] of Object.entries(item.providerIds)) {
+          if (value === undefined) continue;
+          const id = `${scheme}:${value}`;
+          const keys = ids.get(id) ?? [];
+          if (!keys.includes(item.id)) keys.push(item.id);
+          ids.set(id, keys);
+        }
+      }
+      if (page.rawCount === 0) break;
+    }
+    const entry: IndexEntry = { ids, at: Date.now() };
+    indexes.set(key, entry);
+    return entry;
+  }
+
+  async function findByProviderIds(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    rawLibrary: ProviderLibraryScope,
+    ids: { imdb?: string; tmdb?: string; tvdb?: string },
+    type: "movie" | "series",
+    nameHint?: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderItem[]> {
+    const library = libraryScope(rawLibrary);
+    if (typeof target !== "object" || target === null || Array.isArray(target)
+      || (target.kind !== "library" && target.kind !== "item") || target.id !== library.remoteId) {
+      throw invalid("The Plex match target is malformed.");
+    }
+    if (type !== "movie" && type !== "series") throw invalid("The Plex match type is not supported.");
+    if (nameHint !== undefined && (typeof nameHint !== "string" || nameHint.length === 0
+      || nameHint.length > 256 || /[\u0000-\u001f\u007f]/.test(nameHint))) {
+      throw invalid("The Plex match name is not allowed.");
+    }
+    const valid: Array<[scheme: "imdb" | "tmdb" | "tvdb", value: string]> = [];
+    for (const scheme of ["imdb", "tmdb", "tvdb"] as const) {
+      const value = validatedProviderId(scheme, ids?.[scheme]);
+      if (value !== undefined) valid.push([scheme, value]);
+    }
+    if (valid.length === 0) return [];
+
+    let candidates: ProviderItem[] = [];
+    for (const [scheme, value] of valid) {
+      candidates = await matchingPage(token, accountId, library, type, { guid: `${scheme}://${value}` }, signal);
+      if (candidates.length > 0) break;
+    }
+    if (candidates.length === 0 && nameHint !== undefined) {
+      candidates = await matchingPage(token, accountId, library, type, { title: nameHint }, signal);
+    }
+    if (candidates.length === 0 && nameHint === undefined) {
+      const index = await buildIndex(token, accountId, library, type, signal);
+      if (index) {
+        const keys: string[] = [];
+        for (const [scheme, value] of valid) {
+          for (const key of index.ids.get(`${scheme}:${value}`) ?? []) {
+            if (!keys.includes(key)) keys.push(key);
+          }
+        }
+        candidates = keys.map((id) => ({ id, name: "", type, providerIds: {} }));
+      }
+    }
+
+    const wanted = valid.map(([scheme, value]) => `${scheme}:${value}`);
+    const found: ProviderItem[] = [];
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+      if (seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      const body = (await metadataResponse(token, candidate.id, signal)).body;
+      const item = mapItem(metadataRow(body, candidate.id));
+      if (!item || item.type !== type) continue;
+      const actual = Object.entries(item.providerIds).flatMap(([scheme, value]) =>
+        typeof value === "string" ? [`${scheme}:${value}`] : []);
+      if (!actual.some((id) => wanted.includes(id))) continue;
+      if (!(await inLibrary(token, accountId, item.id, library, signal))) continue;
+      found.push(item);
+    }
+    return found;
+  }
+
   return {
     verifyIdentity,
     authenticate: async () => { throw invalid("Plex does not accept a password sign-in."); },
@@ -143,13 +982,13 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     logout: async () => undefined,
     currentAccount,
     listLibraries,
-    pageItems: async () => { throw unavailable(); },
-    pageDirectory: async () => { throw unavailable(); },
-    detail: async () => { throw unavailable(); },
-    inLibrary: async () => { throw unavailable(); },
-    versions: async () => { throw unavailable(); },
-    playbackInfo: async () => { throw unavailable(); },
-    reportPlayback: async () => { throw unavailable(); },
-    findByProviderIds: async () => { throw unavailable(); },
+    pageItems,
+    pageDirectory,
+    detail,
+    inLibrary,
+    versions,
+    originalPath,
+    subtitlePath,
+    findByProviderIds,
   };
 }

@@ -110,6 +110,8 @@ export interface ProviderItem {
   /** Internal only: the exact Thumb image tag the row reported, read from the legacy
    *  ImageTags.Thumb. Never part of a client projection. */
   thumbImageTag?: string;
+  /** Internal only: Plex's stable metadata GUID for this row, never projected. */
+  plexGuid?: string;
   /** The bounded number of children the row reports, when the server calculates one. */
   childCount?: number;
 }
@@ -121,6 +123,11 @@ export interface ProviderPage {
 }
 
 export type ProviderTarget = { kind: "library"; id: string } | { kind: "item"; id: string };
+
+export interface ProviderLibraryScope {
+  remoteId: string;
+  uuid?: string;
+}
 
 export interface ProviderVersion {
   id: string;
@@ -173,14 +180,16 @@ export interface MediaServerProvider {
   logout(token: string, signal?: AbortSignal): Promise<void>;
   currentAccount(token: string, accountId: string, signal?: AbortSignal): Promise<{ accountId: string; policy: RemoteAccountPolicy }>;
   listLibraries(token: string, accountId: string, signal?: AbortSignal): Promise<ProviderLibrary[]>;
-  pageItems(token: string, accountId: string, target: ProviderTarget, options?: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES }, signal?: AbortSignal): Promise<ProviderPage>;
+  pageItems(token: string, accountId: string, target: ProviderTarget, library: ProviderLibraryScope, options?: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES }, signal?: AbortSignal): Promise<ProviderPage>;
   /** One native browse page of `target`: a folder's children or a library's titles. The
    *  options map strictly onto the fixed transport operation; one page per request, no scan. */
-  pageDirectory(token: string, accountId: string, target: ProviderTarget, options: ProviderDirectoryOptions, signal?: AbortSignal): Promise<ProviderPage>;
+  pageDirectory(token: string, accountId: string, target: ProviderTarget, library: ProviderLibraryScope, options: ProviderDirectoryOptions, signal?: AbortSignal): Promise<ProviderPage>;
   detail(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderItem>;
   /** Whether `itemId` lies inside the library `libraryRemoteId` for this account. */
-  inLibrary(token: string, accountId: string, itemId: string, libraryRemoteId: string, signal?: AbortSignal): Promise<boolean>;
+  inLibrary(token: string, accountId: string, itemId: string, library: ProviderLibraryScope, signal?: AbortSignal): Promise<boolean>;
   versions(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderVersion[]>;
+  originalPath?(token: string, accountId: string, itemId: string, mediaSourceId: string, signal?: AbortSignal): Promise<string>;
+  subtitlePath?(token: string, accountId: string, itemId: string, mediaSourceId: string, index: number, signal?: AbortSignal): Promise<string>;
   playbackInfo?(
     token: string,
     accountId: string,
@@ -200,6 +209,7 @@ export interface MediaServerProvider {
     token: string,
     accountId: string,
     target: ProviderTarget,
+    library: ProviderLibraryScope,
     ids: { imdb?: string; tmdb?: string; tvdb?: string },
     type: "movie" | "series",
     nameHint?: string,
@@ -319,19 +329,22 @@ function readBackdropTag(backdropTags: unknown, imageTags: unknown): string | un
   return undefined;
 }
 
+export function validatedProviderId(name: "imdb" | "tmdb" | "tvdb", value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > PROVIDER_ID_MAX) return undefined;
+  if (name === "imdb") return /^tt\d+$/i.test(trimmed) ? trimmed.toLowerCase() : undefined;
+  return /^[1-9][0-9]*$/.test(trimmed) ? trimmed : undefined;
+}
+
 function readProviderIds(raw: unknown): { imdb?: string; tmdb?: string; tvdb?: string } {
   const result: { imdb?: string; tmdb?: string; tvdb?: string } = {};
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return result;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof value !== "string") continue;
-    const trimmed = value.trim();
-    if (trimmed.length === 0 || trimmed.length > PROVIDER_ID_MAX) continue;
     const name = key.toLowerCase();
-    if (name === "imdb") {
-      if (/^tt\d+$/i.test(trimmed)) result.imdb = trimmed.toLowerCase();
-    } else if (name === "tmdb" || name === "tvdb") {
-      if (/^[1-9][0-9]*$/.test(trimmed)) result[name] = trimmed;
-    }
+    if (name !== "imdb" && name !== "tmdb" && name !== "tvdb") continue;
+    const checked = validatedProviderId(name, value);
+    if (checked !== undefined) result[name] = checked;
   }
   return result;
 }
@@ -434,7 +447,7 @@ function readExternalSubtitles(source: Record<string, unknown>): Array<{ index: 
 type MediaStreamFacts = Pick<ProviderVersion,
   "videoWidth" | "videoHeight" | "videoCodec" | "videoRange" | "audioLanguages" | "embeddedSubtitleLanguages">;
 
-const providerVideoCodec = (value: unknown): VideoCodec | "other" | undefined => {
+export const providerVideoCodec = (value: unknown): VideoCodec | "other" | undefined => {
   if (typeof value !== "string" || value.trim() === "") return undefined;
   const codec = value.trim().toLowerCase();
   if (codec === "hevc" || codec === "h265") return "hevc";
@@ -581,7 +594,7 @@ function accountLimits(policy: Record<string, unknown>): { bitrateLimit?: number
   };
 }
 
-interface CursorBinding {
+export interface CursorBinding {
   offset: number;
   accountId: string;
   target: ProviderTarget;
@@ -598,7 +611,7 @@ function targetId(target: ProviderTarget): string {
   return target.id;
 }
 
-function encodeCursor(binding: CursorBinding): string {
+export function encodeCursor(binding: CursorBinding): string {
   return Buffer.from(JSON.stringify({ o: binding.offset, a: binding.accountId, k: binding.target.kind, l: binding.target.id, s: binding.search }), "utf8").toString("base64url");
 }
 
@@ -607,7 +620,7 @@ const cursorString = (value: unknown, max: number, allowEmpty: boolean): value i
 
 /** Strict, canonical decode: bounded base64url, bounded JSON bytes, bounded offset and bounded
  *  binding strings, then a re-encode equality check so no two spellings share one cursor. */
-function decodeCursor(cursor: unknown): CursorBinding {
+export function decodeCursor(cursor: unknown): CursorBinding {
   if (typeof cursor !== "string" || cursor.length === 0 || cursor.length > CURSOR_MAX) throw invalid("The media-server paging cursor is malformed.");
   const json = Buffer.from(cursor, "base64url");
   if (json.length === 0 || json.length > CURSOR_JSON_BYTES_MAX) throw invalid("The media-server paging cursor is malformed.");
@@ -794,6 +807,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     token: string,
     accountId: string,
     target: ProviderTarget,
+    _library: ProviderLibraryScope,
     /** `offset` reads a page at a known position without a cursor, so a caller that already knows
      *  the total can read the remaining pages side by side. It never comes with a cursor. */
     options: { cursor?: string; offset?: number; limit?: number; search?: string; includeItemTypes?: typeof SHUFFLE_ITEM_TYPES } = {},
@@ -854,6 +868,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     token: string,
     accountId: string,
     target: ProviderTarget,
+    _library: ProviderLibraryScope,
     options: ProviderDirectoryOptions,
     signal?: AbortSignal,
   ): Promise<ProviderPage> {
@@ -985,6 +1000,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     token: string,
     accountId: string,
     target: ProviderTarget,
+    _library: ProviderLibraryScope,
     ids: { imdb?: string; tmdb?: string; tvdb?: string },
     type: "movie" | "series",
     nameHint?: string,
@@ -1152,8 +1168,8 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }, token, signal);
   }
 
-  async function inLibrary(token: string, accountId: string, itemId: string, libraryRemoteId: string, signal?: AbortSignal): Promise<boolean> {
-    return (await ancestors(token, accountId, itemId, signal)).includes(libraryRemoteId);
+  async function inLibrary(token: string, accountId: string, itemId: string, library: ProviderLibraryScope, signal?: AbortSignal): Promise<boolean> {
+    return (await ancestors(token, accountId, itemId, signal)).includes(library.remoteId);
   }
 
   return { verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, inLibrary, versions, playbackInfo, reportPlayback };

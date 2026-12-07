@@ -62,6 +62,7 @@ export interface MediaServerVocabulary<Ops> {
   original(baseUrl: string, request: OriginalMediaRequest): string;
   artwork(baseUrl: string, request: ArtworkRequest): string;
   asset(baseUrl: string, request: MediaServerAssetRequest): string;
+  assetContentTypes?(kind: "artwork" | "subtitle"): readonly string[];
   /** Every header the request carries, including the token when given. */
   headers(deviceId: string, token: string | undefined, kind: "json" | "original" | "artwork" | "asset", assetKind?: "artwork" | "subtitle"): Record<string, string>;
 }
@@ -73,6 +74,12 @@ export interface MediaServerTransport<Ops = MediaServerOperationArgs> {
     token?: string,
     signal?: AbortSignal,
   ): Promise<unknown>;
+  requestJsonWithHeaders?<O extends keyof Ops>(
+    operation: O,
+    args: Ops[O],
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<{ body: unknown; headers: Headers }>;
   requestOriginal(args: OriginalMediaRequest, token: string, signal?: AbortSignal): Promise<Response>;
   requestArtwork(args: ArtworkRequest, token: string, signal?: AbortSignal): Promise<Response>;
   requestAsset(request: MediaServerAssetRequest, token: string, signal?: AbortSignal): Promise<MediaServerAsset>;
@@ -101,14 +108,15 @@ export interface OriginalMediaRequest {
   method: "GET" | "HEAD";
   range?: string;
   playSessionId?: string;
+  path?: string;
 }
 
 /** The only binary assets the transport can fetch: fixed official artwork and one subtitle track.
  *  The caller names an item and a fixed image role or subtitle index; a URL, query, header,
  *  method or output format is never part of the request. */
 export type MediaServerAssetRequest =
-  | { kind: "artwork"; itemId: string; imageType: "Primary" | "Backdrop" | "Thumb" }
-  | { kind: "subtitle"; itemId: string; mediaSourceId: string; index: number };
+  | { kind: "artwork"; itemId: string; imageType: "Primary" | "Backdrop" | "Thumb"; tag?: string }
+  | { kind: "subtitle"; itemId: string; mediaSourceId: string; index: number; path?: string };
 
 export interface MediaServerAsset {
   bytes: Uint8Array;
@@ -488,7 +496,7 @@ const directoryRecursive = (value: unknown): "true" | "false" => {
   return value ? "true" : "false";
 };
 
-const ORIGINAL_ARGUMENT_KEYS: readonly string[] = ["itemId", "mediaSourceId", "method", "range", "playSessionId"];
+const ORIGINAL_ARGUMENT_KEYS: readonly string[] = ["itemId", "mediaSourceId", "method", "range", "playSessionId", "path"];
 const ORIGINAL_REQUIRED_KEYS: readonly string[] = ["itemId", "mediaSourceId", "method"];
 const CANONICAL_DECIMAL = /^(0|[1-9][0-9]*)$/;
 const BYTE_RANGE = /^bytes=(\d*)-(\d*)$/;
@@ -544,12 +552,22 @@ function checkOriginalRequest(args: unknown): OriginalMediaRequest {
   if (record.method !== "GET" && record.method !== "HEAD") throw invalid("The media-server request method is not allowed.");
   const range = record.range === undefined ? undefined : originalRange(record.range);
   const playSessionId = record.playSessionId === undefined ? undefined : playbackSessionId(record.playSessionId);
+  let path: string | undefined;
+  if (record.path !== undefined) {
+    if (typeof record.path !== "string" || record.path.length === 0 || record.path.length > 2048
+      || !record.path.startsWith("/") || CONTROL.test(record.path)
+      || record.path.includes("?") || record.path.includes("#")) {
+      throw invalid("The media-server original path is not allowed.");
+    }
+    path = record.path;
+  }
   return {
     itemId,
     mediaSourceId,
     method: record.method,
     ...(range === undefined ? {} : { range }),
     ...(playSessionId === undefined ? {} : { playSessionId }),
+    ...(path === undefined ? {} : { path }),
   };
 }
 
@@ -557,8 +575,8 @@ const ASSET_TYPE_MAX = 256;
 const ASSET_ARTWORK_MAX_BYTES = 5 * 1024 * 1024;
 const ASSET_SUBTITLE_MAX_BYTES = 1 * 1024 * 1024;
 const ASSET_SUBTITLE_MAX_INDEX = 1023;
-const ASSET_ARTWORK_KEYS: readonly string[] = ["kind", "itemId", "imageType"];
-const ASSET_SUBTITLE_KEYS: readonly string[] = ["kind", "itemId", "mediaSourceId", "index"];
+const ASSET_ARTWORK_KEYS: readonly string[] = ["kind", "itemId", "imageType", "tag"];
+const ASSET_SUBTITLE_KEYS: readonly string[] = ["kind", "itemId", "mediaSourceId", "index", "path"];
 const ARTWORK_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const SUBTITLE_TYPES = new Set(["text/plain", "application/x-subrip", "application/srt", "text/srt", "application/octet-stream"]);
 const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
@@ -584,24 +602,37 @@ function checkAssetRequest(args: unknown): MediaServerAssetRequest {
   const kind = Object.hasOwn(record, "kind") ? record.kind : undefined;
   if (kind !== "artwork" && kind !== "subtitle") throw invalid("The media-server asset request kind is not allowed.");
   const allowed = kind === "artwork" ? ASSET_ARTWORK_KEYS : ASSET_SUBTITLE_KEYS;
+  const required = kind === "artwork"
+    ? ["kind", "itemId", "imageType"]
+    : ["kind", "itemId", "mediaSourceId", "index"];
   for (const key of Reflect.ownKeys(record)) {
     if (typeof key !== "string" || !allowed.includes(key)) throw invalid("The media-server asset request has an unknown argument.");
   }
-  for (const key of allowed) {
+  for (const key of required) {
     if (!Object.hasOwn(record, key)) throw invalid(`The media-server asset request is missing ${key}.`);
   }
   const itemId = pathSegment(record.itemId, "itemId");
   if (kind === "artwork") {
     const imageType = record.imageType;
     if (imageType !== "Primary" && imageType !== "Backdrop" && imageType !== "Thumb") throw invalid("The media-server image type is not allowed.");
-    return { kind: "artwork", itemId, imageType };
+    const tag = record.tag === undefined ? undefined : validateArtworkTag(record.tag);
+    return { kind: "artwork", itemId, imageType, ...(tag === undefined ? {} : { tag }) };
   }
   const mediaSourceId = pathSegment(record.mediaSourceId, "mediaSourceId");
   const index = record.index;
   if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || index > ASSET_SUBTITLE_MAX_INDEX) {
     throw invalid("The media-server subtitle index is out of range.");
   }
-  return { kind: "subtitle", itemId, mediaSourceId, index };
+  let path: string | undefined;
+  if (record.path !== undefined) {
+    if (typeof record.path !== "string" || record.path.length === 0 || record.path.length > 2048
+      || !record.path.startsWith("/") || CONTROL.test(record.path)
+      || record.path.includes("?") || record.path.includes("#")) {
+      throw invalid("The media-server subtitle path is not allowed.");
+    }
+    path = record.path;
+  }
+  return { kind: "subtitle", itemId, mediaSourceId, index, ...(path === undefined ? {} : { path }) };
 }
 
 const ARTWORK_REQUEST_KEYS: readonly string[] = ["target", "imageType", "tag", "size"];
@@ -686,9 +717,13 @@ function assetContentType(value: string | null): string {
   return type;
 }
 
-function assetTypeAllowed(kind: "artwork" | "subtitle", mediaType: string): void {
-  const allowed = kind === "artwork" ? ARTWORK_TYPES : SUBTITLE_TYPES;
-  if (!allowed.has(mediaType)) {
+function assetTypeAllowed(
+  kind: "artwork" | "subtitle",
+  mediaType: string,
+  vocabulary: Pick<MediaServerVocabulary<unknown>, "assetContentTypes">,
+): void {
+  const allowed = vocabulary.assetContentTypes?.(kind) ?? [...(kind === "artwork" ? ARTWORK_TYPES : SUBTITLE_TYPES)];
+  if (!allowed.includes(mediaType)) {
     throw invalidResponse(`The media server declared an unsupported ${kind} type.`);
   }
 }
@@ -807,6 +842,8 @@ export interface BuiltRequest {
   body?: string;
   /** What the transport may do with a token for this operation. */
   token?: "forbidden" | "required" | "optional";
+  /** Operation-owned request headers. Values are fixed by the vocabulary. */
+  headers?: Record<string, string>;
 }
 
 const PLAY_SESSION_ID = /^[0-9a-f]{32}$/;
@@ -1086,6 +1123,7 @@ export const jellyfinVocabulary: MediaServerVocabulary<MediaServerOperationArgs>
     };
   },
   original(baseUrl, request) {
+    if (request.path !== undefined) throw invalid("The Jellyfin original request does not accept a path.");
     const query = new URLSearchParams({ Static: "true", MediaSourceId: request.mediaSourceId });
     if (request.playSessionId !== undefined) query.set("PlaySessionId", request.playSessionId);
     return `${baseUrl}/Videos/${encodeURIComponent(request.itemId)}/stream?${query.toString()}`;
@@ -1099,6 +1137,9 @@ export const jellyfinVocabulary: MediaServerVocabulary<MediaServerOperationArgs>
     return `${baseUrl}/Items/${encodeURIComponent(request.target.id)}/Images/${request.imageType}?${query.toString()}`;
   },
   asset(baseUrl, request) {
+    if (request.kind === "subtitle" && request.path !== undefined) {
+      throw invalid("The Jellyfin subtitle request does not accept a path.");
+    }
     return request.kind === "artwork"
       ? `${baseUrl}/Items/${encodeURIComponent(request.itemId)}/Images/${request.imageType}?MaxWidth=${request.imageType === "Backdrop" ? "1920" : "640"}&Quality=85&Format=Jpg`
       : `${baseUrl}/Videos/${encodeURIComponent(request.itemId)}/${encodeURIComponent(request.mediaSourceId)}/Subtitles/${request.index}/Stream.srt`;
@@ -1309,12 +1350,12 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
     return Buffer.concat(chunks).toString("utf8");
   }
 
-  async function requestJson<O extends keyof Ops>(
+  async function requestJsonResponse<O extends keyof Ops>(
     operation: O,
     args: Ops[O],
     token?: string,
     signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<{ body: unknown; headers: Headers }> {
     const built = vocabulary.json(baseUrl, operation, args);
     const bearer = token === undefined ? undefined : validateMediaServerToken(token);
     if (built.token === "forbidden" && bearer !== undefined) {
@@ -1344,7 +1385,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
       if (controller.signal.aborted) throw abortError(isTimedOut());
 
-      const headers = vocabulary.headers(deviceId, bearer, "json");
+      const headers = { ...vocabulary.headers(deviceId, bearer, "json"), ...built.headers };
       if (built.body !== undefined) headers["content-type"] = "application/json";
       const init: RequestInit = { method: built.method, headers, redirect: "error" };
       if (built.body !== undefined) init.body = built.body;
@@ -1384,10 +1425,10 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       }
       if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout") {
         void response.body?.cancel().catch(() => undefined);
-        return null;
+        return { body: null, headers: new Headers(response.headers) };
       }
       const text = await readBounded(response, controller.signal, isTimedOut);
-      try { return JSON.parse(text); }
+      try { return { body: JSON.parse(text), headers: new Headers(response.headers) }; }
       catch { throw new MediaServerError("invalid-response", "The media server did not answer with JSON."); }
     } finally {
       clearTimeout(timeout);
@@ -1399,6 +1440,15 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         agents.delete(agent);
       }
     }
+  }
+
+  async function requestJson<O extends keyof Ops>(
+    operation: O,
+    args: Ops[O],
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    return (await requestJsonResponse(operation, args, token, signal)).body;
   }
 
   const originalHeaderMs = seamDeadline(seams.originalHeaderMs, ORIGINAL_HEADER_MS);
@@ -1428,6 +1478,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         mediaSourceId: request.mediaSourceId,
         method: "HEAD",
         ...(request.playSessionId === undefined ? {} : { playSessionId: request.playSessionId }),
+        ...(request.path === undefined ? {} : { path: request.path }),
       }, bearer, signal);
       const rawLength = head.headers.get("content-length");
       if (rawLength === null) throw invalidResponse("The media server did not provide the original length.");
@@ -1740,7 +1791,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         throw new MediaServerError("response-too-large", "The media server image is too large.");
       }
       const mediaType = assetContentType(upstream.get("content-type"));
-      assetTypeAllowed("artwork", mediaType);
+      assetTypeAllowed("artwork", mediaType, vocabulary);
 
       // Only a validated image content type and its declared length leave the transport; the
       // upstream ETag/Last-Modified, server identity and every other header are dropped.
@@ -1931,7 +1982,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
           throw new MediaServerError("response-too-large", "The media server asset is too large.");
         }
         mediaType = assetContentType(upstream.get("content-type"));
-        assetTypeAllowed(checked.kind, mediaType);
+        assetTypeAllowed(checked.kind, mediaType, vocabulary);
       } catch (error) {
         void response.body?.cancel().catch(() => undefined);
         throw error;
@@ -1969,6 +2020,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
 
   return {
     requestJson,
+    requestJsonWithHeaders: requestJsonResponse,
     requestOriginal,
     requestArtwork,
     requestAsset,

@@ -79,8 +79,8 @@ const provider = (server: FakeServer): MediaServerProvider => ({
   logout: async () => { await server.run("logout"); },
   currentAccount: async () => { await server.run("user"); return { accountId: server.accountId, policy: structuredClone(server.policy) }; },
   listLibraries: async () => { await server.run("views"); return structuredClone(server.libraries); },
-  pageItems: async (_token, _account, target) => { await server.run("items"); return { items: structuredClone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
-  pageDirectory: async (_token, _account, target, options) => {
+  pageItems: async (_token, _account, target, _library) => { await server.run("items"); return { items: structuredClone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
+  pageDirectory: async (_token, _account, target, _library, options) => {
     await server.run("directory");
     server.directoryCalls.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> });
     const base = server.directories[target.id] ?? server.items[target.id] ?? [];
@@ -91,15 +91,15 @@ const provider = (server: FakeServer): MediaServerProvider => ({
       && (needle === undefined || needle.length === 0 || item.name.toLowerCase().includes(needle)));
     return { items: structuredClone(all), total: all.length };
   },
-  findByProviderIds: async (_token, _account, target, ids, type, nameHint) => {
+  findByProviderIds: async (_token, _account, target, _library, ids, type, nameHint) => {
     await server.run("find");
     server.matchCalls.push({ ids: structuredClone(ids), type, ...(nameHint === undefined ? {} : { nameHint }) });
     return structuredClone((server.items[target.id] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
   },
   detail: async (_token, _account, itemId) => { await server.run("detail"); const item = server.detailOf[itemId]; if (!item) throw new MediaServerError("not-found", "missing"); return structuredClone(item); },
-  inLibrary: async (_token, _account, itemId, libraryRemoteId) => {
+  inLibrary: async (_token, _account, itemId, library) => {
     await server.run("ancestors");
-    return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+    return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
   },
   versions: async (_token, _account, itemId) => { await server.run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
   playbackInfo: async (_token, _account, itemId) => {

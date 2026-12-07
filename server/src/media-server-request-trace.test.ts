@@ -250,8 +250,8 @@ const providerFor = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "missing");
     return clone(item);
   }),
-  inLibrary: (_token, _accountId, itemId, libraryRemoteId) =>
-    server.run("ancestors", () => (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId)),
+  inLibrary: (_token, _accountId, itemId, library) =>
+    server.run("ancestors", () => (server.ancestorsOf[itemId] ?? []).includes(library.remoteId)),
   versions: (_token, _accountId, itemId) => server.run("versions", () => clone(server.versionsOf[itemId] ?? [])),
   playbackInfo: (_token, _accountId, itemId) => server.run("playback-info", () => clone(server.playbackInfoOf[itemId] ?? {
     mediaSources: (server.versionsOf[itemId] ?? []).map((version) => ({

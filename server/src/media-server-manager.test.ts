@@ -144,7 +144,7 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
   },
   currentAccount: async () => { await server.run("user"); return { accountId: server.accountId, policy: clone(server.policy) }; },
   listLibraries: async () => { await server.run("views"); return clone(server.libraries); },
-  pageItems: async (_token, _account, target, options) => {
+  pageItems: async (_token, _account, target, _library, options) => {
     await server.run("items");
     if (server.pageOverride) return server.pageOverride(options ?? {});
     const all = server.items[target.id] ?? [];
@@ -154,7 +154,7 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     const next = offset + slice.length < all.length ? Buffer.from(String(offset + slice.length), "utf8").toString("base64url") : undefined;
     return { items: clone(slice), total: all.length, ...(next === undefined ? {} : { cursor: next }) };
   },
-  pageDirectory: async (_token, _account, target, options) => {
+  pageDirectory: async (_token, _account, target, _library, options) => {
     await server.run("directory");
     server.directoryCalls.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> });
     if (server.directoryOverride) return server.directoryOverride(target.id, options);
@@ -170,7 +170,7 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     const next = offset + slice.length < all.length ? Buffer.from(String(offset + slice.length), "utf8").toString("base64url") : undefined;
     return { items: clone(slice), total: all.length, ...(next === undefined ? {} : { cursor: next }) };
   },
-  findByProviderIds: async (_token, _account, target, ids, type, nameHint) => {
+  findByProviderIds: async (_token, _account, target, _library, ids, type, nameHint) => {
     await server.run("find");
     server.matchCalls.push({ ids: clone(ids), type, ...(nameHint === undefined ? {} : { nameHint }) });
     if (server.findOverride) return clone(server.findOverride(ids, type, nameHint));
@@ -182,9 +182,9 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "no such item");
     return clone(item);
   },
-  inLibrary: async (_token, _account, itemId, libraryRemoteId) => {
+  inLibrary: async (_token, _account, itemId, library) => {
     await server.run("ancestors");
-    return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+    return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
   },
   versions: async (_token, _account, itemId) => { await server.run("versions"); return clone(server.versionsOf[itemId] ?? []); },
   playbackInfo: async (token, accountId, itemId, options) => {

@@ -6,8 +6,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
+import { openRemoteContent, remoteSecretStamp, sealRemoteContent, type RemoteContentRef } from "./media-server-reference.js";
 import type { MediaServerTransport } from "./media-server-security.js";
-import { MediaServerError } from "./media-server-types.js";
+import { MEDIA_SERVER_CAPABILITIES, MediaServerError } from "./media-server-types.js";
 import type { UserRecord } from "./users.js";
 import { emptyUserData } from "./users.js";
 import { Store } from "./store.js";
@@ -40,6 +41,7 @@ interface FakePlexServer {
   sections: { MediaContainer: { Directory: Array<Record<string, unknown>> } };
   ownerTokenFailure?: 401 | 403;
   requests: Array<{ operation: string; token?: string }>;
+  originalRequests: Array<{ path?: string }>;
   transport: MediaServerTransport;
 }
 
@@ -48,10 +50,14 @@ const fakeServer = async (): Promise<FakePlexServer> => {
     identity: await fixture("identity") as FakePlexServer["identity"],
     sections: await fixture("sections") as FakePlexServer["sections"],
     requests: [],
+    originalRequests: [],
     transport: undefined as never,
   };
+  const films = await fixture("films-all");
+  const movieDetail = await fixture("movie-detail");
+  const episodes = await fixture("shows-episodes");
   state.transport = {
-    requestJson: async (operation, _args, token) => {
+    requestJson: async (operation, args, token) => {
       state.requests.push({ operation: String(operation), ...(token === undefined ? {} : { token }) });
       if (operation as string === "identity") return structuredClone(state.identity);
       if (operation as string === "ownerProbe") {
@@ -62,9 +68,30 @@ const fakeServer = async (): Promise<FakePlexServer> => {
         return {};
       }
       if (operation as string === "sections") return structuredClone(state.sections);
+      if (operation as string === "sectionAll") {
+        const input = args as { type?: number };
+        if (input.type === 1) return structuredClone(films);
+        if (input.type === 4) return structuredClone(episodes);
+        return {
+          MediaContainer: {
+            size: 0,
+            totalSize: 0,
+            offset: 0,
+            librarySectionID: 1,
+            librarySectionUUID: "c07adaeb-12cf-4fa0-9127-576cd6a378f2",
+            Metadata: [],
+          },
+        };
+      }
+      if (operation as string === "metadata" && (args as { ratingKey?: string }).ratingKey === "2") {
+        return structuredClone(movieDetail);
+      }
       throw new Error("unexpected Plex server operation");
     },
-    requestOriginal: async () => { throw new Error("unused"); },
+    requestOriginal: async (request) => {
+      state.originalRequests.push(structuredClone(request));
+      return new Response("video", { status: 200, headers: { "content-type": "video/mp4" } });
+    },
     requestArtwork: async () => { throw new Error("unused"); },
     requestAsset: async () => { throw new Error("unused"); },
     noteRateLimit: () => undefined,
@@ -105,7 +132,7 @@ const fakeTv = async (): Promise<FakeTv> => {
   return state;
 };
 
-const setup = async () => {
+const setup = async (options: { plexReady?: boolean } = {}) => {
   const dir = await mkdtemp(path.join(tmpdir(), "plex-manager-"));
   const users = [admin, member];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -128,6 +155,11 @@ const setup = async () => {
     transportFactory: () => server.transport,
     plexTvTransportFactory: () => tv.transport,
     networkStartIntervalMs: 0,
+    ...(options.plexReady === true
+      ? { capabilities: (kind) => kind === "plex"
+        ? { ...MEDIA_SERVER_CAPABILITIES.plex, ready: true }
+        : MEDIA_SERVER_CAPABILITIES[kind] }
+      : {}),
   });
   await manager.initialize();
   return {
@@ -252,6 +284,50 @@ test("Plex attachment keeps its section UUID and readiness keeps members out", a
     assert.equal(replaced.find((item) => item.id === "1")!.uuid, "11111111-1111-4111-8111-111111111111");
     const replacement = await harness.manager.attachLibrary(authority(), connection.id, { remoteId: "1" });
     assert.notEqual(replacement.id, library.id, "the same key with a new UUID is a replacement, not already attached");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a granted member browses, opens, lists versions and fetches a Plex original with its validated path", async () => {
+  const harness = await setup({ plexReady: true });
+  try {
+    const pin = await linkedPin(harness.manager, "create");
+    const connection = await harness.manager.createPlexConnection(authority(), {
+      provider: "plex", pin, resource: 0, connection: 0, allowLan: false, allowLoopback: false,
+    });
+    const library = await harness.manager.attachLibrary(authority(), connection.id, { remoteId: "1" });
+    await harness.manager.patchLibrary(authority(), library.id, { allowedUsers: [member.id] });
+
+    const browse = await harness.manager.browseDirectory(authority(member), library.id, { limit: "10" });
+    assert.deepEqual(browse.items.map((item) => item.id), ["1", "2"]);
+    const detail = await harness.manager.itemDetail(authority(member), library.id, "2");
+    assert.equal(detail.item.name, "Test Movie One (2020)");
+    const versions = await harness.manager.itemVersions(authority(member), library.id, "2");
+    assert.deepEqual(versions.versions.map((version) => version.id), ["3"]);
+
+    const stored = harness.store.mediaConnections().find((candidate) => candidate.id === connection.id)!;
+    const sealed = sealRemoteContent({
+      provider: "plex",
+      serverId: stored.serverId,
+      accountId: stored.accountId,
+      itemId: "2",
+      connectionId: stored.id,
+      libraryId: library.id,
+      generation: stored.generation,
+      mediaSourceId: "3",
+      owner: {
+        userId: member.id,
+        sid: `${member.id}-plex-read`,
+        expiresAt: Date.now() + 3_600_000,
+        secretStamp: remoteSecretStamp(member.secret),
+      },
+    });
+    const ref = openRemoteContent(sealed)!;
+    const response = await harness.manager.openOriginal(authority(member), ref, { method: "GET" });
+    await response.body?.cancel();
+    assert.equal(response.status, 200);
+    assert.equal(harness.server.originalRequests.at(-1)!.path, "/library/parts/3/1796682542/file.mkv");
   } finally {
     await harness.close();
   }

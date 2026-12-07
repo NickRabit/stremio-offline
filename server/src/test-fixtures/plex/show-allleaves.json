@@ -1,0 +1,60 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "totalSize": 2,
+    "offset": 0,
+    "key": "3",
+    "librarySectionID": 2,
+    "librarySectionUUID": "747db8b9-7370-4dfa-a86d-fde13d67cf7a",
+    "Metadata": [
+      {
+        "ratingKey": "5",
+        "type": "episode",
+        "title": "Episode 1",
+        "index": 1,
+        "parentIndex": 1,
+        "parentRatingKey": "4",
+        "grandparentRatingKey": "3",
+        "grandparentTitle": "Test Show",
+        "duration": 6000,
+        "thumb": "/library/metadata/5/thumb/1796682614",
+        "Media": [
+          {
+            "id": 3,
+            "Part": [
+              {
+                "id": 4,
+                "key": "/library/parts/4/1796682543/file.mp4",
+                "size": 565661
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "ratingKey": "6",
+        "type": "episode",
+        "title": "Episode 2",
+        "index": 2,
+        "parentIndex": 1,
+        "parentRatingKey": "4",
+        "grandparentRatingKey": "3",
+        "grandparentTitle": "Test Show",
+        "duration": 6000,
+        "thumb": "/library/metadata/6/thumb/1796682614",
+        "Media": [
+          {
+            "id": 4,
+            "Part": [
+              {
+                "id": 5,
+                "key": "/library/parts/5/1796682543/file.mp4",
+                "size": 565661
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

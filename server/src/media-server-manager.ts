@@ -29,6 +29,7 @@ import {
   type ProviderItem,
   type ProviderItemType,
   type ProviderLibrary,
+  type ProviderLibraryScope,
   type ProviderPage,
   type ProviderPlaybackInfo,
   type ProviderPlaybackReport,
@@ -387,6 +388,11 @@ const providerTarget = (
 ): ProviderTarget => requestedId === undefined || (distinctLibraryIds && requestedId === libraryRemoteId)
   ? { kind: "library", id: libraryRemoteId }
   : { kind: "item", id: requestedId };
+
+const providerLibraryScope = (library: Pick<RemoteLibraryRecord, "remoteId" | "remoteUuid">): ProviderLibraryScope => ({
+  remoteId: library.remoteId,
+  ...(library.remoteUuid === undefined ? {} : { uuid: library.remoteUuid }),
+});
 
 const parseCursor = (value: string | undefined): string | undefined => {
   if (value === undefined || value === "") return undefined;
@@ -1464,16 +1470,11 @@ export class MediaServerManager {
     return this.adminMutation(async () => {
       // A library the administrator is attaching may have appeared after the cache was filled,
       // so the view list is proved afresh before the attachment is verified against it.
-      const session = connection.provider === "plex"
-        ? await this.liveSession(authority, connection, { refresh: true }, request)
-        : await this.liveSession(authority, connection, { libraryRemoteId: remoteId, refresh: true }, request);
+      const session = await this.liveSession(authority, connection, { refresh: true }, request);
       const discovered = session.libraries.find((library) => library.id === remoteId);
       if (!discovered) throw notFound("That remote library is not visible to the account.");
-      const remoteUuid = connection.provider === "plex" ? discovered.uuid : undefined;
-      if (connection.provider === "plex" && remoteUuid === undefined) throw notFound("That remote library has no stable identifier.");
-      if (connection.provider === "plex") {
-        await this.liveSession(authority, connection, { libraryRemoteId: remoteId, libraryRemoteUuid: remoteUuid }, request);
-      }
+      const remoteUuid = discovered.uuid;
+      await this.liveSession(authority, connection, { libraryRemoteId: remoteId, libraryRemoteUuid: remoteUuid }, request);
       this.recheckConnection(authority, request, connection);
       let installed!: RemoteLibraryRecord;
       await this.store.update((state) => {
@@ -1843,7 +1844,7 @@ export class MediaServerManager {
     if (target.kind === "item" && (cursor === undefined || parentProofExpired)) {
       await this.proveParent(authority, request, library, connection, session, target.id);
     }
-    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, {
+    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
       mode,
       limit,
       sort,
@@ -1905,6 +1906,7 @@ export class MediaServerManager {
       session.token,
       connection.accountId,
       target,
+      providerLibraryScope(library),
       { limit: SHUFFLE_PAGE, includeItemTypes: SHUFFLE_ITEM_TYPES, offset },
       lane,
     )).then((page) => {
@@ -2027,7 +2029,7 @@ export class MediaServerManager {
     if (target.kind === "item") {
       await this.proveParent(authority, request, library, connection, session, target.id);
     }
-    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, {
+    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
       mode: "titles",
       limit: 20,
       search,
@@ -2092,7 +2094,7 @@ export class MediaServerManager {
         versions: [],
       };
     }
-    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, {
+    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
       mode: preferChildren && target.kind === "library" && library.type !== "mixed" ? "titles" : "folders",
       ...(preferChildren && target.kind === "library" && library.type !== "mixed" ? { type: library.type } : {}),
       limit: 12,
@@ -2105,7 +2107,7 @@ export class MediaServerManager {
     // A show the server never identified has no picture of its own and seasons without one either,
     // yet its episodes carry stills: the fan is drawn from those rather than left empty.
     if (posters.length === 0 && parentType === "series") {
-      const episodes = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, {
+      const episodes = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
         mode: "titles",
         type: "episode",
         limit: 12,
@@ -2451,7 +2453,7 @@ export class MediaServerManager {
     this.recheckRef(authority, request, ref);
     if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
     if (!(await this.upstream(connection, request, () =>
-      session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, request)))) {
+      session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), request)))) {
       throw notFound("That item is not in this library.");
     }
     this.recheckRef(authority, request, ref);
@@ -2461,7 +2463,7 @@ export class MediaServerManager {
     if (!versions.some((version) => version.id === ref.mediaSourceId && version.externalSubtitles?.some((entry) => entry.index === index))) {
       throw notFound("That media-server subtitle is no longer available.");
     }
-    const asset = await this.upstream(connection, request, () => session.transport.requestAsset({ kind: "subtitle", itemId: ref.itemId, mediaSourceId: ref.mediaSourceId, index }, session.token, request));
+    const asset = await this.requestSubtitleAsset(connection, session, ref.itemId, ref.mediaSourceId, index, request);
     this.recheckRef(authority, request, ref);
     return { bytes: new Uint8Array(asset.bytes), contentType: asset.contentType };
   }
@@ -2513,7 +2515,7 @@ export class MediaServerManager {
       this.recheckRef(authority, request, ref);
       if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
       if (!(await this.upstream(connection, request, () =>
-        session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, request)))) {
+        session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), request)))) {
         throw notFound("That item is not in this library.");
       }
       this.recheckRef(authority, request, ref);
@@ -2576,7 +2578,7 @@ export class MediaServerManager {
       checkpoint();
       if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
       const inLibrary = await this.upstream(connection, inner, () =>
-        session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, inner));
+        session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), inner));
       checkpoint();
       if (!inLibrary) throw notFound("That item is not in this library.");
       const versions = await this.upstream(connection, inner, () =>
@@ -2674,17 +2676,17 @@ export class MediaServerManager {
     const slot = this.quota.reserve(connection.id, `${user.id}:${ref.itemId}:${ref.mediaSourceId}`, session.policy);
     let response: Response;
     try {
-      response = await this.originalUpstream(connection, request, () => session.transport.requestOriginal(
-        {
-          itemId: ref.itemId,
-          mediaSourceId: ref.mediaSourceId,
-          method: args.method,
-          ...(args.range === undefined ? {} : { range: args.range }),
-          ...(proof.playSessionId === undefined ? {} : { playSessionId: proof.playSessionId }),
-        },
-        session.token,
+      response = await this.requestOriginalWithPath(
+        connection,
+        session,
+        library,
+        ref.itemId,
+        ref.mediaSourceId,
+        args.method,
+        args.range,
+        proof.playSessionId,
         request,
-      ));
+      );
     } catch (error) {
       slot.release();
       throw error;
@@ -2748,7 +2750,7 @@ export class MediaServerManager {
     this.recheckDownloadRef(authority, signal, reference);
     if (item.id !== reference.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
     if (!(await this.upstream(connection, signal, () =>
-      session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, signal)))) {
+      session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), signal)))) {
       throw notFound("That item is not in this library.");
     }
     this.recheckDownloadRef(authority, signal, reference);
@@ -2815,17 +2817,17 @@ export class MediaServerManager {
     const slot = this.quota.reserve(connection.id, `${user.id}:${reference.itemId}:${reference.mediaSourceId}`, session.policy);
     let response: Response;
     try {
-      response = await this.originalUpstream(connection, request, () => session.transport.requestOriginal(
-        {
-          itemId: reference.itemId,
-          mediaSourceId: reference.mediaSourceId,
-          method: args.method,
-          ...(args.range === undefined ? {} : { range: args.range }),
-          ...(proof.playSessionId === undefined ? {} : { playSessionId: proof.playSessionId }),
-        },
-        session.token,
+      response = await this.requestOriginalWithPath(
+        connection,
+        session,
+        library,
+        reference.itemId,
+        reference.mediaSourceId,
+        args.method,
+        args.range,
+        proof.playSessionId,
         request,
-      ));
+      );
     } catch (error) {
       slot.release();
       throw error;
@@ -3320,7 +3322,7 @@ export class MediaServerManager {
     this.recheckContent(authority, signal, library.id, connection);
     if (item.id !== target.id) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
     if (!(await this.upstream(connection, signal, () =>
-      session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, signal)))) {
+      session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), signal)))) {
       throw notFound("That item is not in this library.");
     }
     this.recheckContent(authority, signal, library.id, connection);
@@ -3351,6 +3353,54 @@ export class MediaServerManager {
       if (error instanceof MediaServerError && error.code === "authentication-required") this.markReauthentication(connection);
       throw error;
     }
+  }
+
+  private async requestOriginalWithPath(
+    connection: MediaConnectionRecord,
+    session: LiveSession,
+    library: RemoteLibraryRecord,
+    itemId: string,
+    mediaSourceId: string,
+    method: "GET" | "HEAD",
+    range: string | undefined,
+    playSessionId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const path = session.provider.originalPath
+      ? await this.upstream(connection, signal, () => session.provider.originalPath!(
+        session.token, connection.accountId, itemId, mediaSourceId, signal,
+      ))
+      : undefined;
+    return this.originalUpstream(connection, signal, () => session.transport.requestOriginal({
+      itemId,
+      mediaSourceId,
+      method,
+      ...(range === undefined ? {} : { range }),
+      ...(playSessionId === undefined ? {} : { playSessionId }),
+      ...(path === undefined ? {} : { path }),
+    }, session.token, signal));
+  }
+
+  private async requestSubtitleAsset(
+    connection: MediaConnectionRecord,
+    session: LiveSession,
+    itemId: string,
+    mediaSourceId: string,
+    index: number,
+    signal: AbortSignal,
+  ): Promise<MediaServerAsset> {
+    const path = session.provider.subtitlePath
+      ? await this.upstream(connection, signal, () => session.provider.subtitlePath!(
+        session.token, connection.accountId, itemId, mediaSourceId, index, signal,
+      ))
+      : undefined;
+    return this.upstream(connection, signal, () => session.transport.requestAsset({
+      kind: "subtitle",
+      itemId,
+      mediaSourceId,
+      index,
+      ...(path === undefined ? {} : { path }),
+    }, session.token, signal));
   }
 
   /** The image body as a private response the browser may keep for a year. A request that
@@ -3451,7 +3501,7 @@ export class MediaServerManager {
     this.recheckContent(authority, signal, library.id, connection);
     if (parent.id !== parentId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
     if (!(await this.upstream(connection, signal, () =>
-      session.provider.inLibrary(session.token, connection.accountId, parent.id, library.remoteId, signal)))) {
+      session.provider.inLibrary(session.token, connection.accountId, parent.id, providerLibraryScope(library), signal)))) {
       throw notFound("That item is not in this library.");
     }
     this.recheckContent(authority, signal, library.id, connection);
@@ -3544,7 +3594,7 @@ export class MediaServerManager {
       if (item.id !== itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
       if (!proved) {
         if (!(await call(() =>
-          session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, inner)))) {
+          session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), inner)))) {
           throw notFound("That item is not in this library.");
         }
       }
@@ -3590,7 +3640,7 @@ export class MediaServerManager {
     const items: ProviderItem[] = [];
     if (target.type === "movie") {
       const candidates = await this.upstream(connection, request, () =>
-        session.provider.findByProviderIds(session.token, connection.accountId, { kind: "library", id: library.remoteId }, target.ids, "movie", nameHint, request));
+        session.provider.findByProviderIds(session.token, connection.accountId, { kind: "library", id: library.remoteId }, providerLibraryScope(library), target.ids, "movie", nameHint, request));
       this.recheckContent(authority, request, library.id, connection);
       for (const candidate of candidates) {
         const fresh = await this.verifiedDetail(authority, request, library, connection, session, candidate.id);
@@ -3599,7 +3649,7 @@ export class MediaServerManager {
       return { session, items };
     }
     const seriesCandidates = await this.upstream(connection, request, () =>
-      session.provider.findByProviderIds(session.token, connection.accountId, { kind: "library", id: library.remoteId }, target.ids, "series", nameHint, request));
+      session.provider.findByProviderIds(session.token, connection.accountId, { kind: "library", id: library.remoteId }, providerLibraryScope(library), target.ids, "series", nameHint, request));
     this.recheckContent(authority, request, library.id, connection);
     let examined = 0;
     for (const candidate of seriesCandidates) {
@@ -3607,7 +3657,7 @@ export class MediaServerManager {
       examined += 1;
       const series = await this.verifiedDetail(authority, request, library, connection, session, candidate.id);
       if (series.type !== "series" || !remoteIdsMatch(target.ids, series.providerIds)) continue;
-      const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, { kind: "item", id: series.id }, {
+      const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, { kind: "item", id: series.id }, providerLibraryScope(library), {
         mode: "titles",
         type: "episode",
         season: target.season,
@@ -3719,9 +3769,9 @@ export class MediaServerManager {
     library: RemoteLibraryRecord,
     user: Pick<UserRecord, "id" | "role">,
   ): boolean {
-    if (!remoteLibraryVisibleTo(connections, library, user)) return false;
     const connection = connections.find((candidate) => candidate.id === library.connectionId);
-    return connection !== undefined && isMediaServerKind(connection.provider) && this.capabilities(connection.provider).ready;
+    const ready = connection !== undefined && isMediaServerKind(connection.provider) && this.capabilities(connection.provider).ready;
+    return remoteLibraryVisibleTo(connections, library, user, ready);
   }
 
   private effectiveBrowseMode(record: RemoteLibraryRecord, kind: MediaServerKind): RemoteBrowseMode {
@@ -3949,7 +3999,7 @@ export class MediaServerManager {
       if (this.runtimes.get(connection.id) === runtime) this.markAvailable(connection);
       if (options.libraryRemoteId !== undefined) {
         const library = facts.libraries.find((candidate) => candidate.id === options.libraryRemoteId
-          && (connection.provider !== "plex" || candidate.uuid === options.libraryRemoteUuid));
+          && (options.libraryRemoteUuid === undefined || candidate.uuid === options.libraryRemoteUuid));
         if (!library) throw notFound("That remote library is not visible to the account.");
         if (!policy.allFolders && !policy.folderIds.includes(options.libraryRemoteId)) {
           throw new MediaServerError("forbidden", "The media-server account cannot reach that library.");

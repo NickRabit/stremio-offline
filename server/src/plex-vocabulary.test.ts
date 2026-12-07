@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMediaServerTransport, createMediaServerTransportFor, type MediaServerFetch } from "./media-server-security.js";
+import { jellyfinVocabulary } from "./media-server-security.js";
 import { plexTvVocabulary, plexVocabulary } from "./plex-vocabulary.js";
 
 const host = "192-168-1-5.0123456789abcdef0123456789abcdef.plex.direct";
@@ -44,15 +45,151 @@ test("the Plex factory refuses non-direct and insecure addresses", () => {
   }
 });
 
-test("Plex original, artwork and asset requests are explicitly unsupported", async () => {
+test("Plex builds only validated original, artwork and subtitle URLs", async () => {
+  const section = plexVocabulary.json("https://plex.example", "sectionAll", {
+    key: "1",
+    type: 1,
+    sort: "titleSort",
+    start: 20,
+    size: 200,
+    title: "Alien",
+  });
+  assert.equal(
+    section.url,
+    "https://plex.example/library/sections/1/all?type=1&sort=titleSort&includeGuids=1&title=Alien",
+  );
+  assert.deepEqual(section.headers, {
+    "x-plex-container-start": "20",
+    "x-plex-container-size": "200",
+  });
+  assert.throws(
+    () => plexVocabulary.json("https://plex.example", "sectionAll", {
+      key: "1/2", type: 1, sort: "titleSort", start: 0, size: 1,
+    } as never),
+    { code: "invalid-input" },
+  );
+  assert.throws(
+    () => plexVocabulary.json("https://plex.example", "sectionAll", {
+      key: "1", type: 1, sort: "titleSort", start: 0, size: 1, guid: "https://evil.example/x",
+    } as never),
+    { code: "invalid-input" },
+  );
+
+  assert.equal(
+    plexVocabulary.original("https://plex.example", {
+      itemId: "2",
+      mediaSourceId: "3",
+      method: "GET",
+      path: "/library/parts/3/1796682542/file.mkv",
+    }),
+    "https://plex.example/library/parts/3/1796682542/file.mkv",
+  );
+  assert.throws(
+    () => plexVocabulary.original("https://plex.example", { itemId: "2", mediaSourceId: "3", method: "GET" }),
+    { code: "invalid-input" },
+  );
+  assert.throws(
+    () => plexVocabulary.original("https://plex.example", {
+      itemId: "2", mediaSourceId: "4", method: "GET", path: "/library/parts/3/1796682542/file.mkv",
+    }),
+    { code: "invalid-input" },
+  );
+  assert.throws(
+    () => jellyfinVocabulary.original("http://jelly.example", {
+      itemId: "2", mediaSourceId: "3", method: "GET", path: "/library/parts/3/1796682542/file.mkv",
+    }),
+    { code: "invalid-input" },
+  );
+
+  for (const [imageType, size, expected] of [
+    ["Primary", "tile", "url=/library/metadata/2/thumb/1796682614&width=300&height=450"],
+    ["Primary", "detail", "url=/library/metadata/2/thumb/1796682614&width=600&height=900"],
+    ["Backdrop", "tile", "url=/library/metadata/2/art/1796682614&width=640&height=360"],
+    ["Backdrop", "detail", "url=/library/metadata/2/art/1796682614&width=1920&height=1080"],
+    ["Thumb", "tile", "url=/library/metadata/2/thumb/1796682614&width=300&height=450"],
+  ] as const) {
+    const url = plexVocabulary.artwork("https://plex.example", {
+      target: { kind: "item", id: "2" },
+      imageType,
+      tag: "1796682614",
+      size,
+    });
+    assert.equal(url, `https://plex.example/photo/:/transcode?${expected}&minSize=1&upscale=0&format=jpg`);
+  }
+  assert.throws(
+    () => plexVocabulary.artwork("https://plex.example", { target: { kind: "item", id: "2" }, imageType: "Primary" }),
+    { code: "invalid-input" },
+  );
+  assert.throws(
+    () => plexVocabulary.artwork("https://plex.example", {
+      target: { kind: "library", id: "1" }, imageType: "Primary", tag: "1796682614",
+    }),
+    { code: "invalid-input" },
+  );
+  assert.throws(
+    () => jellyfinVocabulary.asset("http://jelly.example", {
+      kind: "subtitle", itemId: "2", mediaSourceId: "3", index: 0, path: "/library/streams/5",
+    }),
+    { code: "invalid-input" },
+  );
+});
+
+test("Plex subtitle assets accept text/html but still require SubRip timing", async () => {
+  const responses = [
+    new Response("1\n00:00:01,000 --> 00:00:02,000\nHello\n", {
+      headers: { "content-type": "text/html" },
+    }),
+    new Response("<html>not a subtitle</html>", {
+      headers: { "content-type": "text/html" },
+    }),
+  ];
   const transport = createMediaServerTransport(
     { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
-    { lookupAll, fetch: async () => { throw new Error("network must not be reached"); } },
+    { lookupAll, fetch: async () => responses.shift()! },
     plexVocabulary,
   );
-  await assert.rejects(transport.requestOriginal({ itemId: "1", mediaSourceId: "2", method: "GET" }, "token"), { code: "unavailable" });
-  await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "1" }, imageType: "Primary" }, "token"), { code: "unavailable" });
-  await assert.rejects(transport.requestAsset({ kind: "subtitle", itemId: "1", mediaSourceId: "2", index: 0 }, "token"), { code: "unavailable" });
+  const asset = await transport.requestAsset({
+    kind: "subtitle", itemId: "2", mediaSourceId: "3", index: 0, path: "/library/streams/5",
+  }, "token");
+  assert.equal(asset.contentType, "application/x-subrip");
+  await assert.rejects(transport.requestAsset({
+    kind: "subtitle", itemId: "2", mediaSourceId: "3", index: 0, path: "/library/streams/7",
+  }, "token"), { code: "invalid-response" });
+  await transport.close();
+});
+
+test("a Plex suffix range reuses the validated original path on its HEAD probe and GET", async () => {
+  const requests: Array<{ method: string; range: string | null; path: string }> = [];
+  const transport = createMediaServerTransport(
+    { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
+    {
+      lookupAll,
+      fetch: async (url, init) => {
+        const headers = new Headers(init.headers);
+        requests.push({ method: String(init.method), range: headers.get("range"), path: new URL(url).pathname });
+        if (init.method === "HEAD") return new Response(null, { headers: { "content-length": "10" } });
+        return new Response("x", {
+          status: 206,
+          headers: { "content-range": "bytes 9-9/10", "content-length": "1", "content-type": "video/mp4" },
+        });
+      },
+    },
+    plexVocabulary,
+  );
+  const response = await transport.requestOriginal({
+    itemId: "2",
+    mediaSourceId: "3",
+    method: "GET",
+    range: "bytes=-1",
+    path: "/library/parts/3/1796682542/file.mkv",
+  }, "token");
+  await response.body?.cancel();
+  assert.deepEqual(requests.map((request) => request.method), ["HEAD", "GET"]);
+  assert.deepEqual(requests.map((request) => request.path), [
+    "/library/parts/3/1796682542/file.mkv",
+    "/library/parts/3/1796682542/file.mkv",
+  ]);
+  assert.deepEqual(requests.map((request) => request.range), [null, "bytes=9-9"]);
   await transport.close();
 });
 
