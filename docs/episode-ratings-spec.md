@@ -1,6 +1,6 @@
 # Episode ratings and season posters
 
-Status: accepted 2026-12-07, in progress (roadmap row *Episode ratings and season posters*, rechecked
+Status: implemented in 0.7.209 (roadmap row *Episode ratings and season posters*, rechecked
 on 2026-12-03). Builds on [title-detail-spec.md](title-detail-spec.md).
 
 ## Goal

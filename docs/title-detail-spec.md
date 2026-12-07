@@ -210,6 +210,9 @@ interface TitleExtras {
   /** The episode with the earliest valid release date after now, from the
    *  meta's videos; season 0 (specials) and unparseable dates are ignored. */
   nextEpisode?: { season: number; episode: number; name?: string; released: string };
+  /** A series' seasons from TMDB with their own posters (proxied in secure mode);
+   *  absent without TMDB or from an older cache entry. */
+  seasons?: Array<{ season: number; poster?: string; episodes?: number }>;
   /** Where people and related came from, for the client's empty states. */
   source: "tmdb" | "addon";
 }
@@ -237,6 +240,25 @@ interface RelatedTitle {
 
 The answer is always 200 with whatever was found. A title nobody knows
 answers `{ people: [], related: [], source: "addon" }`.
+
+### `GET /api/meta/series/:id/seasons/:season/ratings`
+
+TMDB ratings of one season's episodes, asked by the full detail for the season
+on screen. Ordinary accounts only, never children. Always 200; without a TMDB
+key or for an unknown title every list is empty. The client shows a rating
+only for an episode it can match safely; see
+[Episode ratings and season posters](episode-ratings-spec.md).
+
+```ts
+interface SeasonRatings {
+  /** Episodes with at least 5 votes, rating rounded to one decimal. */
+  episodes: Array<{ episode: number; airDate: string | null; tmdbEpisodeId: number; rating: number; votes: number }>;
+  /** Every dated TMDB episode of the season, rated or not. */
+  seasonAirDates: Array<{ episode: number; airDate: string }>;
+  /** Every episode number TMDB lists in the season. */
+  episodeNumbers: number[];
+}
+```
 
 ### Where each field comes from
 
