@@ -2111,6 +2111,13 @@ export class DownloadQueue {
     return job ? this.publicJob(job) : undefined;
   }
 
+  /** One job by id, with the same order `list()` reports. */
+  find(id: string): PublicDownload | undefined {
+    const index = this.jobs.findIndex((job) => job.id === id);
+    const job = this.jobs[index];
+    return job ? { ...this.publicJob(job), order: index } : undefined;
+  }
+
   /** History can be cleared, but the files stay. A free name therefore has to be looked for on
    *  disk as well, or a finished film would be quietly overwritten by downloading the same title. */
   private async uniqueTarget(library: LibraryRecord | undefined, directory: string, base: string, extension: string) {
@@ -2568,6 +2575,25 @@ export class DownloadQueue {
     const next = Math.max(0, Math.min(this.jobs.length - 1, index + direction));
     if (next !== index) { const [job] = this.jobs.splice(index, 1); this.jobs.splice(next, 0, job); await this.save(); }
     this.pump();
+  }
+
+  async moveBlock(ids: readonly string[], position: "top" | "bottom"): Promise<number> {
+    // Only waiting work has a queue place; running and finished jobs stay where they are.
+    const movable = (job: DownloadJob) => job.status !== "checking" && job.status !== "downloading" && job.status !== "completed";
+    const wanted = new Set(this.jobs.filter((job) => ids.includes(job.id) && movable(job)).map((job) => job.id));
+    const block = this.jobs.filter((job) => wanted.has(job.id));
+    if (!block.length) {
+      this.pump();
+      return 0;
+    }
+    const remainder = this.jobs.filter((job) => !wanted.has(job.id));
+    const next = position === "top" ? [...block, ...remainder] : [...remainder, ...block];
+    if (next.some((job, index) => job !== this.jobs[index])) {
+      this.jobs = next;
+      await this.save();
+    }
+    this.pump();
+    return block.length;
   }
 
   /** Finished jobs, for seeding the statistics from the queue. */

@@ -150,6 +150,27 @@ export interface PublicDownload {
   order: number;
 }
 
+export type DownloadBulkAction = "pause" | "resume" | "retry" | "remove";
+export type DownloadBulkOutcome = "applied" | "skipped" | "failed" | "notFound";
+
+export interface DownloadBulkResult {
+  id: string;
+  outcome: DownloadBulkOutcome;
+  /** Status after the action, when the job still exists. Absent for notFound and removed jobs. */
+  status?: DownloadStatus;
+  errorKey?: string;
+  error?: string;
+  errorVars?: Record<string, string | number>;
+}
+
+export interface DownloadBulkResponse {
+  applied: number;
+  skipped: number;
+  failed: number;
+  notFound: number;
+  results: DownloadBulkResult[];
+}
+
 export interface DownloadSnapshot {
   jobs: PublicDownload[];
   halt: QueueHalt | null;

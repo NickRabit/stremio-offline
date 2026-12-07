@@ -66,6 +66,17 @@ The queue survives a restart, resumes a `.part` file with HTTP Range, and
 supports pause, resume, retry, reorder, remove, and 1–8 concurrent downloads.
 Removing a finished job from history does not delete the file.
 
+### Downloads page
+
+The web queue groups jobs into needs attention, active, queued, paused and
+completed sections. Search and filters narrow each section, while row details,
+per-job actions and device transfers remain available in place. Selecting rows
+opens a persistent bulk-action bar for pause, resume, retry, removal and, for
+administrators, moving the selected queue block to the top or bottom.
+The bar always stays one row: wide windows show each action as an icon with
+its label and count, narrower ones drop the labels, and a phone moves the two
+reorder actions into the bar's **More** menu.
+
 A source that dies mid-transfer is retried from the partial file; a full disk
 pauses the whole queue and starts it again when space is free. Once a transfer
 is moving again, the retry budget is restored.
@@ -94,6 +105,27 @@ says who or what is holding it.
 | `paused` (`schedule`) | The configured download window closed while the job was running. Its partial transfer is kept for the next window; a person, storage or an access rule can still hold it separately. |
 | `completed` | The transfer finished and the file was published into the library. |
 | `failed` | The job gave up: an error that will not get better, or the retry budget is spent. |
+
+### Bulk actions
+
+`POST /api/downloads/actions` applies `pause`, `resume`, `retry` or `remove` to
+up to 1000 jobs and reports each result. A job is acted on only when its current
+status fits the action:
+
+| Action | Eligible statuses |
+| --- | --- |
+| `pause` | `queued`, `waiting`, `checking`, `downloading` |
+| `resume` | `paused` |
+| `retry` | `failed` |
+| `remove` | any status |
+
+An account may act only on its own jobs; an administrator may act on every job.
+A job owned by another account and an id that does not exist both answer
+`notFound`. Other ineligible jobs answer `skipped`.
+
+`POST /api/downloads/reorder` moves a block of jobs to the `top` or `bottom`
+of the queue in one write, keeping the block's current queue order. Unknown ids
+are ignored. Reordering is administrator-only.
 
 | From | To | Trigger | Side effects |
 | --- | --- | --- | --- |

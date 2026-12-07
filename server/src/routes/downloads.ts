@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import type express from "express";
 import { allowedAddons } from "../addons.js";
+import type { DownloadBulkAction, DownloadBulkResponse, DownloadBulkResult } from "../api-types.js";
 import { bulkEpisodeIsReleased, episodeKey, episodesInBulkScope, episodesInTarget } from "../bulk-target.js";
 import type { DeviceTransfers } from "../device-transfers.js";
 import { NoLibraryForKindError, REMOTE_ITEM_VIDEO_PREFIX, isRemoteDownloadSource, ownerMayDownload, remoteDownloadRefused, remoteDownloadStream, type DownloadJob, type DownloadQueue, type DownloadSelection, type DownloadStatus, type PendingAdmissionRequest } from "../downloads.js";
@@ -15,6 +16,7 @@ import { openRemoteContent } from "../media-server-reference.js";
 import { REMOTE_LIBRARY_ID, type RemoteLibraryRecord } from "../media-server-types.js";
 import { titleLanguage } from "../ranking.js";
 import type { ResourceOwner } from "../media-resources.js";
+import { ForbiddenError } from "../roles.js";
 import { SourceAdmissionRejected, type SourceAdmissionSnapshotV1 } from "../source-admission.js";
 import type { UserPrefs } from "../store.js";
 import type { DownloadTargetSettings, MetaItem, StreamItem } from "../types.js";
@@ -49,6 +51,24 @@ export interface DownloadsDeps extends RouteContext {
 const ACTIVE_DOWNLOAD_STATUSES: ReadonlySet<DownloadStatus> = new Set([
   "downloading", "checking", "waiting", "queued", "paused",
 ]);
+const BULK_ACTION_IDS_MAX = 1000;
+const BULK_ACTION_ELIGIBLE: Record<DownloadBulkAction, ReadonlySet<DownloadStatus>> = {
+  pause: new Set(["queued", "waiting", "checking", "downloading"]),
+  resume: new Set(["paused"]),
+  retry: new Set(["failed"]),
+  remove: new Set(["queued", "waiting", "checking", "downloading", "paused", "completed", "failed"]),
+};
+
+const invalidDownloadRequest = () =>
+  new AppError("The request was not understood.", "err.invalidRequest", 400);
+
+const validDownloadIds = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > BULK_ACTION_IDS_MAX
+    || value.some((id) => typeof id !== "string" || id.length === 0 || id.length > 200)) {
+    throw invalidDownloadRequest();
+  }
+  return value as string[];
+};
 
 type BulkEpisodeOutcome = "queued" | "alreadyQueued" | "presentLocally" | "unresolved" | "inTarget" | "invalid";
 
@@ -209,6 +229,87 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
   const automaticTarget = automaticRemoteTargetFor(deps);
   const parseSelection = createSelectionParser(deps);
   const now = () => deps.now?.() ?? Date.now();
+  // A request id replays its first answer. Entries expire ten minutes after the work settles,
+  // and a running entry is never evicted, so a retry cannot start the same batch twice.
+  const bulkReplay = new Map<string, { expiresAt: number; fingerprint: string; promise: Promise<DownloadBulkResponse> }>();
+  const bulkBody = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const runBulkAction = async (
+    viewer: Viewer,
+    action: DownloadBulkAction,
+    ids: string[],
+  ): Promise<DownloadBulkResponse> => {
+    const owners = new Map(queue.list().map((job) => [job.id, job.ownerUserId]));
+    const results: DownloadBulkResult[] = [];
+    const uniqueIds = [...new Set(ids)];
+    for (const id of uniqueIds) {
+      const ownerUserId = owners.get(id);
+      if (!owners.has(id) || (viewer.role !== "admin" && ownerUserId !== viewer.id)) {
+        results.push({ id, outcome: "notFound" });
+        continue;
+      }
+      const current = queue.find(id);
+      if (!current) {
+        results.push({ id, outcome: "notFound" });
+        continue;
+      }
+      if (!BULK_ACTION_ELIGIBLE[action].has(current.status)) {
+        results.push({ id, outcome: "skipped", status: current.status });
+        continue;
+      }
+      try {
+        switch (action) {
+          case "pause": await queue.pause(id); break;
+          case "resume": await queue.resume(id); break;
+          case "retry": await queue.retry(id); break;
+          case "remove": await queue.remove(id); break;
+        }
+        const after = queue.find(id);
+        const status = after?.status;
+        // A resume the queue refused (the owner lost the right, the library is away)
+        // returns normally with the job paused again: that is not "applied".
+        if ((action === "resume" || action === "retry") && status === "paused" && (after?.pauseReason === "permission" || after?.pauseReason === "library")) {
+          const refused: DownloadBulkResult = after?.pauseReason === "library"
+            ? { id, outcome: "failed", status, errorKey: "err.libraryNotWritable", error: "The library this download goes to is not available right now." }
+            : { id, outcome: "failed", status, errorKey: after?.errorKey ?? "err.cannotResume", error: after?.error ?? "This item cannot be resumed." };
+          results.push(refused);
+          continue;
+        }
+        results.push({
+          id,
+          outcome: "applied",
+          ...(status === undefined ? {} : { status }),
+        });
+      } catch (error) {
+        const status = queue.find(id)?.status;
+        const failed: DownloadBulkResult = {
+          id,
+          outcome: "failed",
+          ...(status === undefined ? {} : { status }),
+        };
+        if (error instanceof AppError) {
+          failed.errorKey = error.messageKey;
+          failed.error = error.message;
+          if (error.vars !== undefined) failed.errorVars = error.vars;
+        } else {
+          log("WARN", "A bulk download action failed", {
+            action,
+            id,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          failed.error = "The action failed.";
+        }
+        results.push(failed);
+      }
+    }
+    return {
+      applied: results.filter((result) => result.outcome === "applied").length,
+      skipped: results.filter((result) => result.outcome === "skipped").length,
+      failed: results.filter((result) => result.outcome === "failed").length,
+      notFound: results.filter((result) => result.outcome === "notFound").length,
+      results,
+    };
+  };
   const targetNestedHidden = (settings: DownloadTargetSettings, kind: "movie" | "series", viewer: Viewer): boolean => {
     const library = settings.libraryId
       ? store.libraries().find((candidate) => candidate.id === settings.libraryId)
@@ -774,6 +875,60 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     const skipped = results.length - added;
     log("INFO", "Bulk addition to the queue", { title, added, skipped });
     res.status(201).json({ added, skipped, results });
+  }));
+  app.post("/api/downloads/actions", asyncRoute(async (req, res) => {
+    const body = bulkBody(req.body);
+    const action = body.action;
+    if (action !== "pause" && action !== "resume" && action !== "retry" && action !== "remove") {
+      throw invalidDownloadRequest();
+    }
+    const ids = validDownloadIds(body.ids);
+    const hasRequestId = Object.hasOwn(body, "requestId");
+    if (hasRequestId && (typeof body.requestId !== "string" || body.requestId.length < 1 || body.requestId.length > 100)) {
+      throw invalidDownloadRequest();
+    }
+    const viewer = viewerOf(currentUser(req));
+    if (!hasRequestId) {
+      res.json(await runBulkAction(viewer, action, ids));
+      return;
+    }
+
+    const requestId = body.requestId as string;
+    // The role is part of the key: an account whose role changed is answered under its current rights.
+    const cacheKey = JSON.stringify([viewer.id, viewer.role, requestId]);
+    const currentTime = now();
+    const fingerprint = JSON.stringify([action, [...new Set(ids)].sort()]);
+    const cached = bulkReplay.get(cacheKey);
+    if (cached && cached.expiresAt > currentTime) {
+      if (cached.fingerprint !== fingerprint) throw invalidDownloadRequest();
+      res.json(await cached.promise);
+      return;
+    }
+    if (cached) bulkReplay.delete(cacheKey);
+
+    const promise = runBulkAction(viewer, action, ids);
+    const entry = { expiresAt: Number.POSITIVE_INFINITY, fingerprint, promise };
+    bulkReplay.set(cacheKey, entry);
+    const trim = () => {
+      for (const [key, candidate] of bulkReplay) {
+        if (bulkReplay.size <= 500) break;
+        if (candidate.expiresAt !== Number.POSITIVE_INFINITY) bulkReplay.delete(key);
+      }
+    };
+    void promise.then(
+      () => { entry.expiresAt = now() + 10 * 60_000; trim(); },
+      () => { if (bulkReplay.get(cacheKey) === entry) bulkReplay.delete(cacheKey); },
+    );
+    trim();
+    res.json(await promise);
+  }));
+  app.post("/api/downloads/reorder", asyncRoute(async (req, res) => {
+    const viewer = viewerOf(currentUser(req));
+    if (viewer.role !== "admin") throw new ForbiddenError();
+    const body = bulkBody(req.body);
+    if (body.position !== "top" && body.position !== "bottom") throw invalidDownloadRequest();
+    const ids = validDownloadIds(body.ids);
+    res.json({ moved: await queue.moveBlock(ids, body.position) });
   }));
   app.post("/api/downloads/:id/pause", asyncRoute(async (req, res) => { await queue.pause(requireOwnJob(req, String(req.params.id))); res.status(204).end(); }));
   app.post("/api/downloads/:id/resume", asyncRoute(async (req, res) => { await queue.resume(requireOwnJob(req, String(req.params.id))); res.status(204).end(); }));

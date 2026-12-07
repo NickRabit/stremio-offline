@@ -203,6 +203,7 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/downloads"],
   ["POST", "/downloads/bulk"],
   ["POST", "/downloads/bulk/prepare"],
+  ["POST", "/downloads/actions"],
   ["POST", "/downloads/job-1/pause"],
   ["POST", "/downloads/job-1/resume"],
   ["POST", "/downloads/job-1/retry"],
@@ -261,6 +262,7 @@ const REFUSED: Array<[string, string]> = [
   ["GET", "/stats/activity"],
   ["GET", "/settings/export"],
   ["POST", "/downloads/job-1/move"],
+  ["POST", "/downloads/reorder"],
   ["DELETE", "/downloads"],
 ];
 
@@ -397,6 +399,7 @@ const CHILD_REFUSED: Array<[string, string]> = [
   ["POST", "/downloads"],
   ["POST", "/downloads/bulk"],
   ["POST", "/downloads/bulk/prepare"],
+  ["POST", "/downloads/actions"],
   ["POST", "/downloads/job-1/pause"],
   ["POST", "/downloads/job-1/resume"],
   ["POST", "/downloads/job-1/retry"],
@@ -746,7 +749,7 @@ const ADMIN_ONLY = new Set([
   "POST /library/match", "POST /library/rename", "POST /library/rename-plan", "POST /library/move", "POST /library/folder",
   "DELETE /library/item", "GET /library/scan", "POST /library/scan", "POST /library/scan/stop",
   "GET /library/ops", "POST /library/ops", "DELETE /library/ops/:id",
-  "DELETE /downloads", "POST /downloads/:id/move",
+  "DELETE /downloads", "POST /downloads/:id/move", "POST /downloads/reorder",
   // Media-server administration.
   "GET /media-servers", "POST /media-servers", "PATCH /media-servers/:id", "DELETE /media-servers/:id",
   "GET /media-servers/:id/libraries", "POST /media-servers/:id/libraries",

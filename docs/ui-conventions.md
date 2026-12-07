@@ -37,6 +37,10 @@ Every dialog is the same shell:
   top; the shell does that for any `identify-card`, no per-card rule is needed.
 - Full-screen things that are not dialogs (gallery, trailer, player) follow the
   same safe-area rule below.
+- Row and overflow menus on the Downloads page are portalled to `document.body`.
+  They follow their trigger when the page scrolls and close only once the
+  trigger leaves the viewport, so a browser scrolling an item into view does
+  not shut the menu under the finger.
 
 ## Safe areas
 

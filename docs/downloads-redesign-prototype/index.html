@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Downloads redesign prototype</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+<div class="proto-switch" role="toolbar" aria-label="Prototype">
+  <span>Prototyp stránky Stahování</span>
+  <div class="seg" data-group="device">
+    <button data-value="desktop" class="on">Počítač</button>
+    <button data-value="mobile">Mobil</button>
+  </div>
+  <div class="seg" data-group="role">
+    <button data-value="admin" class="on">Správce</button>
+    <button data-value="user">Běžný účet</button>
+  </div>
+  <div class="seg" data-group="scenario">
+    <button data-value="normal" class="on">Fronta</button>
+    <button data-value="select">S výběrem</button>
+    <button data-value="window">Mimo okno</button>
+    <button data-value="halt">Plný disk</button>
+    <button data-value="empty">Prázdná</button>
+  </div>
+</div>
+<div class="stage">
+  <div class="frame" id="frame"><div class="app" id="app"></div></div>
+</div>
+<script src="proto.js"></script>
+</body>
+</html>

@@ -98,8 +98,8 @@ test("automatic downloads queue each episode once and removing a job skips it", 
   await expect.poll(async () => (await followJobs(request, followId)).length, { timeout: 15_000 }).toBe(3);
 
   await page.getByRole("button", { name: "Stahování", exact: true }).click();
-  const row = page.locator(".download-row", { hasText: seriesName }).first();
-  await expect(row.locator(".follow-job-pill")).toHaveText("Automaticky");
+  const row = page.locator(".dl-row", { hasText: seriesName }).first();
+  await expect(row.locator(".dl-follow-pill")).toHaveText("Automaticky");
 
   for (const job of await followJobs(request, followId)) await request.delete(`/api/downloads/${job.id}`);
   // Removing a running or queued automatic job skips the episode; removing one that had

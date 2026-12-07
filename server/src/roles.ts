@@ -212,6 +212,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/downloads$/ },
   { method: "POST", pattern: /^\/downloads\/bulk$/ },
   { method: "POST", pattern: /^\/downloads\/bulk\/prepare$/ },
+  { method: "POST", pattern: /^\/downloads\/actions$/ },
   { method: "POST", pattern: /^\/downloads\/[^/]+\/(pause|resume|retry|now)$/ },
   { method: "DELETE", pattern: /^\/downloads\/[^/]+$/ },
   // Settings: allowed at the path level, guarded per key inside the handler.
