@@ -199,7 +199,11 @@ to land before Plex can. The generalisations, in dependency order, are
     `listLibraries`, and `openLiveSession` compares the server id only
     afterwards. The comparison moves between the identity read and the first
     token-bearing request, for every provider; a mismatch must produce zero
-    authenticated requests (a test counts them). This also hardens Jellyfin
+    authenticated requests (a test counts them). The best-effort sign-out on
+    removal (`logoutTokens`) builds a fresh transport and sends the stored
+    token today without any identity check; it carries the expected server id
+    and verifies it first, and a test removes a connection after an identity
+    change and counts zero authenticated requests. This also hardens Jellyfin
     and Emby.
 11. **Sections and items are different targets.** `proveArtwork` grants a
     folder proof whenever `itemId === library.remoteId`, and `readArtwork`
@@ -275,8 +279,9 @@ accept plex.tv JWTs as of Plex staff posts on 3–4 November 2026, and the
 resource `accessToken` it hands out is the legacy kind either way.
 
 1. `POST /api/media-servers/plex/pins` (administrator only) creates a pending
-   sign-in: a fresh connection id (`mconn_…`, reused as the Plex client
-   identifier), then `POST https://plex.tv/api/v2/pins?strong=true` with the
+   sign-in: for a new connection a fresh connection id (`mconn_…`, reused as
+   the Plex client identifier); for reauthentication the existing
+   connection's id, so Plex keeps one device per connection. Then `POST https://plex.tv/api/v2/pins?strong=true` with the
    fixed `X-Plex-*` headers. The answer to the browser is an opaque local
    handle, the expiry, and the `https://app.plex.tv/auth#?clientID=…&code=…&context[device][product]=…`
    address. The PIN `id`, `code` and everything plex.tv returned stay in
@@ -297,15 +302,17 @@ resource `accessToken` it hands out is the legacy kind either way.
    per HTTPS connection an index, `local`, and the host and port for the
    administrator to recognise. No token, no raw resource object.
 4. `POST /api/media-servers` with `{ provider: "plex", pin: handle,
-   resource: index, connection: index }` creates the connection. The server
+   resource: index, connection: index, allowLan, allowLoopback }` creates the connection. The server
    takes the resource and the `uri` from its **own** held list by index; a
    URL in the request is refused. The `uri` still goes through
    `normalizeMediaServerUrl` and must be `https://`.
    Then, in this order, with no token sent until step (d):
    - (a) refuses a resource that is not eligible (see
      [Which account](#which-plex-account-and-whose-grants-apply));
-   - (b) applies the address policy (`allowLan`, `allowLoopback`) to the
-     chosen URL exactly as for Jellyfin, and requires a TLS handshake whose
+   - (b) applies the address policy to the chosen URL exactly as for
+     Jellyfin; the dialog keeps the shared *allow local network* and *allow
+     this computer* switches (both off by default, as today), shown after the
+     address choice so the choice and the switches go together, and requires a TLS handshake whose
      certificate is valid for that name;
    - (c) calls `GET /identity` without a token and requires
      `machineIdentifier` to equal the resource `clientIdentifier`; refuses a
@@ -342,8 +349,10 @@ today. A reauthentication whose connection generation moved while the
 administrator was approving at plex.tv is refused, so an old approval cannot
 replace a newer credential.
 
-**Route hygiene.** The PIN routes use the existing same-origin and JSON-only
-guards (`sameOriginOnly`, `jsonOnly`), answer with `Cache-Control: no-store`,
+**Route hygiene.** The PIN routes use the existing same-origin guard
+(`sameOriginOnly`); the mutations also use `jsonOnly`, but the poll does not,
+because `jsonOnly` rejects a bodyless `GET` with `415` (it checks `req.is`); a
+test polls without a body. All of them answer with `Cache-Control: no-store`,
 and are denied in restricted mode, the poll included (it goes into
 `DENIED_GETS`; the mutations are denied by default). Logs name the route
 template, never the handle. The PIN `code` appears exactly once, inside the
@@ -371,8 +380,11 @@ the documentation says so; it never claims more than was measured.
 
 Removing a connection cannot sign the device out at plex.tv (that would need
 the account token kept). The removal uses the same dialog as Jellyfin and
-Emby. Its hint (`mediaServer.removeConnectionHint`) today names Jellyfin and
-Emby only; it becomes kind-neutral, and when a provider reports that it cannot
+Emby. Its hints today name Jellyfin and Emby only
+(`mediaServer.removeConnectionHint`, the always-shown
+`mediaServer.forgetLocalHint`, and `mediaServer.removeLibraryHint` for
+detaching a library), as do the Settings introduction and the Samsung TV
+addon hint; all of them become kind-neutral in all ten catalogues, and when a provider reports that it cannot
 sign the device out upstream, the dialog adds one sentence saying where to
 remove the device on the server (for Plex, **Authorized Devices**), worded
 after whatever slice 1 measures. No Plex-only dialog or step.
@@ -473,33 +485,41 @@ on the connection's verified base URL, all with the token in a header.
 | Interface | Plex request | Notes |
 | --- | --- | --- |
 | `verifyIdentity` | `GET /identity` | `machineIdentifier`, `version` |
-| account check | the ownership proof (owner-only read, see above) | 401 → `authentication-required` (*Sign in again*); 403 → `unsupported-policy` |
+| account check | the ownership proof (owner-only read, see above) | 401, 403 or an answered no-token control → one shared provider result for lost credentials or authority, which the manager handles like `authentication-required` today (facts evicted, live content invalidated, *Sign in again*) before logging the diagnostic reason |
 | `listLibraries` | `GET /library/sections` | `movie` and `show` only; `Location` paths are dropped on parse |
 | `pageDirectory` (titles) | `GET /library/sections/{key}/all?type=1\|2&sort=…&X-Plex-Container-Start=&X-Plex-Container-Size=&includeGuids=1` | sort `titleSort`, `addedAt`; `size` is not a reported sort, so the shared sort menu leaves it out |
-| season / episode pages | `GET /library/metadata/{ratingKey}/children` | always paged; Plex returns only 20 rows when no size is sent |
+| immediate children (seasons of a show, episodes of a season) | `GET /library/metadata/{ratingKey}/children` | always paged; Plex returns only 20 rows when no size is sent |
+| all episodes of a show (the web detail asks with the show as parent) | `GET /library/metadata/{ratingKey}/allLeaves` | paged; to be measured in slice 2 |
+| section-wide episodes (series search, *Play random*) | `GET /library/sections/{key}/all?type=4` (with `title=` for search) | paged; each row's show (`grandparentRatingKey`) is proved in the section, see below |
 | search in a library | `…/all?type=…&title=<term>` | bounded term; one section; `/hubs/search` (3 per hub by default, ranked) is not used for library search |
 | `detail` | `GET /library/metadata/{ratingKey}?includeGuids=1` | |
 | membership proof | the detail's `librarySectionID` (and for an episode, its show's) | replaces `ancestors` |
 | `versions` | the detail's `Media[]` → `Part[]` → `Stream[]` | `Part.file` (an absolute path on the Plex host) is **never** projected or logged |
-| `findByProviderIds` | `…/all?type=…&title=<name hint>` then re-check `Guid[]` locally | the same "narrow, then verify every row" rule as Jellyfin; whether PMS filters by `guid` directly is to be measured |
+| `findByProviderIds` | a `guid` filter on `…/all` if PMS supports it (measured in slice 1), else `…/all?type=…&title=<name hint>`; then re-check `Guid[]` on a fresh detail | Home, film-series availability and `matchingItems` pass **no** name hint today; without a `guid` filter those callers use a bounded per-section index of external ids, built from the paged title list with `includeGuids=1`, kept in memory only and rebuilt when the section's `updatedAt` moves. Every hit is re-checked on a fresh detail |
 | original | `GET {Part.key}` re-read from a fresh verified detail, with `Range` | never a caller-built path; the changestamp and file name come from the detail |
 | artwork | `GET /photo/:/transcode?url=/library/metadata/{ratingKey}/{thumb\|art}/{stamp}&width=&height=&format=jpg` | fixed widths only (tile, detail); the inner `url` is built from the verified rating key and a digits-only stamp; 302 is refused |
-| subtitle | `GET /library/streams/{id}.srt` for a `streamType=3` stream that has a `key` | sidecar SRT only in v1; ASS and image subtitles later |
+| subtitle | `GET /library/streams/{id}.srt` for a `streamType=3` stream that has a `key` | sidecar SRT only in v1; ASS and image subtitles later. The `subtitleIndex` in sealed and download references is the stream's **position** among the verified Part's sidecar streams (well under the shared cap of 1023), never the server-wide stream id, which can exceed it; the id is re-resolved from a fresh detail of the same Part and changestamp |
 
 Artwork roles: `Primary` → `thumb` (poster for films and shows, still for
 episodes), `Backdrop` → `art`, `Thumb` (landscape) → an episode's `thumb`.
-Season posters, `clearLogo` and `banner` are not used in v1. Section artwork
-(`/library/sections/{key}/composite/…`) is not fetched: a Plex library tile
-uses the existing mosaic of its titles, and a library-kind artwork target is
-refused for Plex.
+A season's verified `thumb` fills the existing season `poster` field, which
+web and Android TV already show. `clearLogo` and `banner` are not used in v1.
+A `thumb` or `art` that is not a verified item path with a digits-only stamp
+(for example an outside URL) is omitted and the shared fallback is drawn; it
+is never fetched. Section artwork (`/library/sections/{key}/composite/…`) is
+not fetched: a Plex library tile follows the shared order unchanged (the
+mosaic of its titles' artwork, respecting the *preview artwork* off setting,
+then the shared icon), and a library-kind artwork target is refused for Plex.
 
 **Every row proves its own section.** A row from `/all`, `/children`,
 `/grandchildren` or a search is projected, cached, used in the mosaic or
 recorded as a membership proof only when it carries `librarySectionID` equal
-to the attached section key. For an episode or a season, its
-`grandparentRatingKey` / `parentRatingKey` must also be the show or season
-the page was asked for, and that show must itself be proved in the same
-section. A row with the field missing, a different section, or a
+to the attached section key. For an episode or a season read under a
+parent, its `grandparentRatingKey` / `parentRatingKey` must also be the show
+or season the page was asked for, and that show must itself be proved in the
+same section. For section-wide episode reads (search, shuffle) there is no
+requested parent: each row's show is proved in the same section (one cached
+detail per show) before the row is published. A row with the field missing, a different section, or a
 contradicting parent is dropped and counted, never shown; the same rule holds
 for shuffle and catalogue matching. The direct detail check stays, but it is
 no longer the first place a foreign row could be caught.
@@ -509,7 +529,12 @@ or restored Plex database can hand to a different library. The attachment
 therefore stores the section's `uuid` beside the key, and every session
 requires both to match. A key whose `uuid` changed, or a section without a
 `uuid`, disables the attachment and asks for an explicit reattachment with
-empty grants, so a grant made for one library never lands on another. Whether
+empty grants, so a grant made for one library never lands on another. In
+Settings the replaced section is offered as a new library to attach (the
+shared discovery compares key **and** `uuid`, not the key alone), and the old
+attachment stays disabled with its history kept. A test replaces a section,
+attaches it with empty grants, writes new progress and checks the old history
+is intact. Whether
 `uuid` is present and stable on 1.43.6 is measured in slice 1; without it,
 Plex does not ship. Because the section list is cached for 30 seconds, the
 key check on rows is not enough on its own: a section replaced while the
@@ -530,9 +555,11 @@ stream listed under **that** Part, so a global stream id from elsewhere cannot
 be requested.
 
 Versions: a Plex `Media` with exactly one `Part` is one version. A `Media` with
-several parts (a film split into CD1/CD2) is listed as unavailable with a
-reason, not joined: joining needs the Plex transcoder or local concatenation,
-both out of v1.
+several parts (a film split into CD1/CD2) is **omitted**, as the shared
+providers already omit files they cannot serve, and never reaches
+`MediaServerSources` (which would seal it as playable). Joining needs the Plex
+transcoder or local concatenation, both out of v1; a provider-neutral
+"unavailable version" row would be a later feature for every kind.
 
 ## Playback
 
@@ -584,7 +611,10 @@ Plex libraries to viewers outside the home.
 
 Local, per account, exactly as for Jellyfin and Emby: `remoteMedia` rows in
 `personal_rows`, keyed by `remoteProgressKey(provider, serverId, accountId,
-itemId)` with `itemId` = `ratingKey`.
+itemId)` with `itemId` = `ratingKey`. Because a rebuilt section can reuse
+rating keys, a provider that reports reusable item ids adds a library
+namespace (the section `uuid`) to the key, so new progress never overwrites an
+orphaned row of the old section; Jellyfin and Emby keys are unchanged.
 
 **Nothing is written to Plex** — no `/:/timeline`, no `/:/scrobble`, no
 `/:/progress`, no `PUT /library/parts/{id}` stream choice. Every one of those
@@ -771,7 +801,8 @@ model is not.
 | Collections and playlists as rows | | only if built for every kind | |
 | Plex hubs (Recently added, On Deck) | | | ✗ (Home uses local rules) |
 | Posters, backgrounds, episode stills | ✓ | | |
-| Clear logos, banners, season posters | | only if built for every kind | |
+| Season posters (the existing season poster field) | ✓ | | |
+| Clear logos, banners | | only if built for every kind | |
 | Matching catalogue titles by IMDb / TMDB / TVDB | ✓ | | |
 | Direct original playback with local conversion | ✓ | | |
 | Plex server-side transcoding | | | ✗ (conversion stays local) |
@@ -783,7 +814,7 @@ model is not.
 | Writing watch state or ratings to Plex | | | ✗ |
 | Copies to a library or a device | ✓ | | |
 | Android TV, desktop apps, Samsung TV addon mirror | ✓ (the kind label only; no Plex-specific screens) | | |
-| Statistics (provider calls, library counts) | ✓ under the same panels | | |
+| Statistics (provider calls, as Jellyfin and Emby have today) | ✓ under the same panel; each Plex request, both reads of the ownership proof included, counts in the existing categories | | |
 | Music and photo libraries | | | ✗ (as for Jellyfin and Emby) |
 | Live TV and DVR | | | ✗ |
 | Per-library content-rating ceiling for child accounts | | ✓ as a local feature for every provider | |
@@ -797,12 +828,12 @@ a capability any provider can report; none is a Plex-only branch.
 | --- | --- | --- | --- |
 | Add media server | Address, user name, password | plex.tv code, then server and address choice | The same dialog with a different sign-in step |
 | Library setting *Browse* (Folders / All titles) | Both | All titles only | The field shows *All titles* and cannot be changed (today it always offers both; slice 0 makes it follow the provider's reported modes) |
-| Sort menu | Name, date added, size | Name, date added | *Size* is not offered for that library |
-| Library tile picture | The view's own poster, else the mosaic | The mosaic | The same tile; no section artwork is fetched |
-| Version list in sources | Every file version | Single-file versions; a split film (CD1/CD2) shows as unavailable with its reason | The same unavailable row the sources list uses today |
+| Sort menu | Name, date added, size | Name, date added | *Size* is not offered for that library; a saved sort or a restored listing snapshot is normalised to a reported sort before the first request, and the server refuses an unreported one |
+| Library tile picture | The shared order: mosaic of title artwork (unless preview artwork is off), then the icon | The same order | The same tile; no section artwork is fetched |
+| Version list in sources | Every servable version | Single-file versions; a split film (CD1/CD2) is left out | The same list; a title with only a split version shows no remote source |
 | External subtitles | SRT | SRT | The same |
 | Server-side session reports | Sent | Not sent | Nothing visible |
-| Removal | Signs the token out upstream | Cannot; one added sentence says where to remove the device | The same dialog with a kind-neutral hint |
+| Removal | Attempts an upstream sign-out, logs a failure and removes locally anyway | Cannot sign out; one added sentence says where to remove the device | The same dialog with kind-neutral hints |
 | Plain-HTTP or typed address | Allowed | Not offered | The address step lists only the server's HTTPS addresses |
 
 ## Data model and migration
@@ -828,7 +859,8 @@ No SQL migration. Everything lives where Jellyfin and Emby already live.
   match on the section `uuid` as well as the key, so a section that reused an
   old key never shows the old section's titles on anybody's Home.
 - **`download_jobs.data` `remoteDownload`**: provider `plex`,
-  `mediaSourceId` = Part id; subtitle indexes = Plex stream ids; plus the
+  `mediaSourceId` = Part id; subtitle indexes = positions among the Part's
+  sidecar streams (see the request mapping); plus the
   Part's changestamp and size when the partial file was started, for the
   resume check. The `schemaVersion` stays; old jobs simply lack the optional
   fields.
@@ -860,8 +892,8 @@ Points the implementation of each slice must show in its tests:
 - A resource or connection index from the request selects only from the
   server's own held list; a URL in the same request is ignored.
 - `/identity` must match before the token is ever sent to a base URL
-  (identity first, token second), at attach, at reauthentication and at every
-  session start; a mismatch produces zero authenticated requests.
+  (identity first, token second), at attach, at reauthentication, at every
+  session start and before the sign-out on removal; a mismatch produces zero authenticated requests.
 - Plex base URLs are HTTPS with a certificate valid for their name; plain
   HTTP is refused.
 - The ownership proof's runtime protocol (owner read succeeds, no-token read
@@ -872,13 +904,14 @@ Points the implementation of each slice must show in its tests:
 - A token is sent only to a `*.plex.direct` HTTPS address plex.tv advertised for the
   selected owned resource; a valid but unrelated HTTPS host answering the
   right identity receives zero authenticated requests.
-- Remote artwork and mosaics are revalidated by the browser on every use.
+- Remote artwork and mosaics are revalidated by the browser on every use, under
+  versioned URLs so old `immutable` copies are never reused.
 - A Part path verified for one playback is never served to another.
 - Every projected, cached or proved row carries the attached section; a row
   of another section is dropped. Section key and `uuid` both match.
 - Section and item ids are typed targets; a section key never reaches an item
   request.
-- The PIN routes are same-origin, JSON-only, `no-store`, session-bound,
+- The PIN routes are same-origin, `no-store` (mutations also JSON-only), session-bound,
   single-use and denied in restricted mode.
 - A PMS `302` on artwork or originals is refused, not followed.
 - Every new route under `/api/media-servers/plex/…` is administrator-only by
@@ -910,7 +943,12 @@ Points the implementation of each slice must show in its tests:
 
 ## Slice plan
 
-Each slice ships on its own, behind no flag, with tests that fail without it.
+Slice 0 ships on its own. Slices 1–5 are merged one by one, each with tests
+that fail without it, but the provider stays unready (slice 0, item 12) and
+the **Plex** choice is not offered until slices 1–5 are merged and slice 6's
+Android TV checks pass: a Plex library that can be browsed but not played,
+resumed or copied would be a Plex-only state on screen. No feature flag beyond
+that readiness check.
 Every slice that adds an `/api` route keeps it administrator-only; every slice
 that adds text writes it into all ten web catalogues and, for TV, through the
 generated strings.
@@ -937,7 +975,11 @@ mirror's own artwork responses (`routes/tv-addon.ts`, which set
 `mosaics.compose` step inside the guarded operation, so the final actor,
 grant and generation checks run after composition and immediately before the
 bytes are sent (today a grant revoked while a composition is queued still
-gets the image). Jellyfin and Emby behave
+gets the image). A header change does not reach images a browser already
+holds as `immutable` for a year, so the protected artwork and mosaic URLs also
+get a new version segment, including URLs restored from the clients' preview
+caches; a test upgrades with a warm old cache, and the existing header
+assertions change explicitly. Jellyfin and Emby behave
 exactly as before; every existing test stays green. Size: L, server mostly.
 
 ### Slice 1 — sign in and attach libraries
@@ -945,13 +987,9 @@ exactly as before; every existing test stays green. Size: L, server mostly.
 plex.tv transport; PIN routes; the sign-in step inside the existing **Add
 media server** dialog; owned-server and address choice; identity, version and
 token checks; vault write; library discovery and attach with grants;
-reauthentication; the kind-neutral removal hint (all ten catalogues). Slices 1 and 2 are built as separate
-changes but **released together** in one pull request: a Plex library that can
-be attached but not browsed would be a Plex-only state on screen. Until slice
-2 is in the same branch, the shared access predicate (slice 0, item 12) keeps
-the provider unready on every path, and the **Plex** choice in the kind list
-is offered only by the release that contains both; tests try each path with a
-granted member and expect a refusal while the provider is unready.
+reauthentication; the kind-neutral Settings, removal and detach texts (all ten
+catalogues). The provider stays unready (see the slice plan's opening), so
+tests try each path with a granted member and expect a refusal.
 Before coding, the open questions marked *slice 1* are measured on a local test
 PMS (never against a third-party server). Size: L.
 
@@ -960,14 +998,15 @@ PMS (never against a third-party server). Size: L.
 Section title pages, season and episode pages, library search, detail with
 external ids, the membership proof, artwork through the photo transcoder and
 the image cache, the mosaic, and the provider-call statistics under the same
-panel (its hint text stops naming only Jellyfin and Emby). Released together
-with slice 1. Plex libraries become visible to granted accounts on the web,
+panel (each Plex wire request mapped to an existing counter category, both
+ownership-proof reads counted) (its hint text stops naming only Jellyfin and Emby). When the provider
+becomes ready, Plex libraries are visible to granted accounts on the web,
 desktop, Android TV and the Samsung TV addon mirror (all read the same routes).
 Two requirements reach beyond the Plex adapter:
 
 - **No outside image hosts for Plex bytes.** A Plex `thumb` or `art` that is
-  an outside `http(s)` URL is fetched only through the photo transcoder on
-  PMS, never handed to a client, and cast photos from Plex are dropped. The
+  an outside `http(s)` URL is omitted (see the request mapping), never handed
+  to a client, and cast photos from Plex are dropped. The
   detail view can still show catalogue enrichment (TMDB posters, cast photos)
   for a matched title; those follow the existing secure-mode setting exactly
   as for Jellyfin and Emby, and the documentation says so rather than
@@ -1003,10 +1042,13 @@ whole Home, remote cards included, in `localStorage` per account
 response. A member who lost a library grant on another device sees that
 library's cards again for a moment on the next load. By the design principle
 this cannot be a Plex-only rule. **Proposal, for the owner to confirm before
-slice 4:** cached cards from *every* remote library are drawn only once the
-current Home response confirms them; local and addon cards still draw at
-once, and a test delays the Home response after a revocation and checks the
-first render. This changes the first paint the owner tuned earlier, which is
+slice 4:** the cached Home is drawn with every grant-dependent part redacted
+— remote playback targets (a `resume-catalogue` card can carry one), remote
+artwork borrowed by a file or catalogue card, and remote availability — and
+each part returns only when **its own row** response confirms it, since Home
+refreshes rows in separate requests. Local and addon content still draws at
+once. A test revokes a grant, delays that row's response and checks a merged
+catalogue card shows no remote target or artwork meanwhile. This changes the first paint the owner tuned earlier, which is
 why it needs the owner's yes.
 
 ### Slice 5 — copies to a library or a device
