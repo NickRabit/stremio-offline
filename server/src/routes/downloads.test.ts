@@ -1816,7 +1816,10 @@ test("a resume the queue refuses is reported as failed, not applied", async (t) 
   const summary = await response.json() as DownloadBulkResponse;
   assert.equal(summary.applied, 1);
   assert.equal(summary.failed, 1);
-  assert.deepEqual(summary.results.find((result) => result.id === "held"), { id: "held", outcome: "failed", status: "paused", errorKey: "err.cannotResume", error: "This item cannot be resumed." });
+  const held = summary.results.find((result) => result.id === "held");
+  assert.equal(held?.outcome, "failed");
+  assert.equal(held?.status, "paused");
+  assert.equal(held?.errorKey, "err.cannotResume");
 });
 
 test("POST /api/downloads/reorder is administrator-only and moves one block", async (t) => {

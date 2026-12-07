@@ -82,10 +82,20 @@ export function DownloadRowMenu({ open, label, groups, trigger, onClose }: {
 
   // A poll can move the row away (into a collapsed section, another page):
   // a menu whose trigger is gone must not keep offering its actions.
+  // The trigger the menu opened from; a row that re-renders into another section
+  // gets a new button, and a menu left at the old one's place must go.
+  const openedFrom = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      openedFrom.current = null;
+      return;
+    }
     const button = trigger.current;
-    if (!button || !button.isConnected) onClose(false);
+    if (!openedFrom.current) openedFrom.current = button;
+    if (button && button.isConnected && button === openedFrom.current) return;
+    const hadFocus = menu.current?.contains(document.activeElement) || document.activeElement === document.body;
+    onClose(false);
+    if (hadFocus && button?.isConnected) button.focus({ preventScroll: true });
   });
 
   const navigate = (event: ReactKeyboardEvent<HTMLDivElement>) => {

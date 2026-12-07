@@ -671,7 +671,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
               {key === "attention" && failed > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("retry", items.filter(eligible.retry).map((job) => job.id))}>{t("downloads.action.retryFailed", { count: failed })}</button>}
               {key === "active" && <span className="dl-live">{speed(sectionSpeed)}</span>}
               {key === "paused" && manualPaused > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("resume", items.filter((job) => job.pauseReason === "user").map((job) => job.id))}>{t("downloads.action.resumeManual", { count: manualPaused })}</button>}
-              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => grouped.completed.length < jobs.filter((job) => sectionOf(job) === "completed").length ? openRemove(grouped.completed.map((job) => job.id)) : void runAction(api.clearCompleted)}>{t("downloads.clearCompleted")}</button>}
+              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => query || status || from || to ? openRemove(grouped.completed.map((job) => job.id)) : void runAction(api.clearCompleted)}>{t("downloads.clearCompleted")}</button>}
             </div>
             {body && <div className="dl-section-body" id={key === "completed" ? "dl-completed-content" : undefined}>{body}</div>}
           </section>;

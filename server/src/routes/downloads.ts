@@ -269,7 +269,10 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
         // A resume the queue refused (the owner lost the right, the library is away)
         // returns normally with the job paused again: that is not "applied".
         if ((action === "resume" || action === "retry") && status === "paused" && (after?.pauseReason === "permission" || after?.pauseReason === "library")) {
-          results.push({ id, outcome: "failed", status, errorKey: "err.cannotResume", error: "This item cannot be resumed." });
+          const refused: DownloadBulkResult = after?.pauseReason === "library"
+            ? { id, outcome: "failed", status, errorKey: "err.libraryNotWritable", error: "The library this download goes to is not available right now." }
+            : { id, outcome: "failed", status, errorKey: after?.errorKey ?? "err.cannotResume", error: after?.error ?? "This item cannot be resumed." };
+          results.push(refused);
           continue;
         }
         results.push({
@@ -906,14 +909,17 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     const promise = runBulkAction(viewer, action, ids);
     const entry = { expiresAt: Number.POSITIVE_INFINITY, fingerprint, promise };
     bulkReplay.set(cacheKey, entry);
+    const trim = () => {
+      for (const [key, candidate] of bulkReplay) {
+        if (bulkReplay.size <= 500) break;
+        if (candidate.expiresAt !== Number.POSITIVE_INFINITY) bulkReplay.delete(key);
+      }
+    };
     void promise.then(
-      () => { entry.expiresAt = now() + 10 * 60_000; },
+      () => { entry.expiresAt = now() + 10 * 60_000; trim(); },
       () => { if (bulkReplay.get(cacheKey) === entry) bulkReplay.delete(cacheKey); },
     );
-    for (const [key, candidate] of bulkReplay) {
-      if (bulkReplay.size <= 500) break;
-      if (candidate.expiresAt !== Number.POSITIVE_INFINITY) bulkReplay.delete(key);
-    }
+    trim();
     res.json(await promise);
   }));
   app.post("/api/downloads/reorder", asyncRoute(async (req, res) => {

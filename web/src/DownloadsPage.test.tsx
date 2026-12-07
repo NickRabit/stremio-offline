@@ -424,6 +424,29 @@ describe("Downloads page", () => {
     expect(document.body.querySelector(".dl-menu")).toBeNull();
   });
 
+  it("closes a row menu whose row moves to another section and keeps focus on the new trigger", async () => {
+    await renderDownloads([job({ status: "downloading" })]);
+    await click(host.querySelector('button[aria-label="Actions: Film"]'));
+    const menu = document.body.querySelector<HTMLElement>(".dl-menu")!;
+    await vi.waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+    await renderDownloads([job({ status: "failed", error: "Source unavailable" })]);
+    expect(document.body.querySelector(".dl-menu")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('button[aria-label="Actions: Film"]'));
+  });
+
+  it("clears only the matching finished downloads even when the search matches all of them", async () => {
+    const clear = vi.spyOn(api, "clearCompleted").mockResolvedValue(undefined);
+    await renderDownloads([
+      job({ id: "alpha", title: "Alpha", status: "completed", completedAt: "2026-01-02T00:00:00.000Z" }),
+      job({ id: "beta", title: "Beta", status: "downloading", order: 1 }),
+    ], { admin: true });
+    await changeInput(host.querySelector<HTMLInputElement>('input[aria-label="Search title or path"]')!, "Alpha");
+    const clearButton = [...host.querySelectorAll<HTMLButtonElement>(".dl-sec-action")].find((button) => button.textContent === "Clear completed");
+    await click(clearButton ?? null);
+    expect(clear).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".dl-remove-card")).not.toBeNull();
+  });
+
   it("moves through the row menu with the arrow keys and leaves it on Tab", async () => {
     await renderDownloads([job({ status: "paused", pauseReason: "user" })]);
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Actions: Film"]')!;
