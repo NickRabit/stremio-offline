@@ -115,6 +115,14 @@ Lessons taken over:
      `seasonAirDates` from all dated TMDB episodes, including those below
      the vote floor, so both clients can perform this check. Reordered episodes
      released together stay unrated unless their IDs confirm the pairing.
+   - **Whole-season releases.** A streaming season often airs every episode on
+     the same day, so dates cannot tell its episodes apart and the rule above
+     would leave the whole season unrated. Such a season is confirmed by its
+     shape instead: when the provider's season and TMDB's season list the same
+     episode numbers (every number on one side exists on the other, and the
+     counts are equal) and every dated pair is within two calendar days, the
+     number match counts as confirmed for every episode of that season. A
+     season whose numbers or counts differ falls back to the rules above.
    - If more than half of the season's number-matched rating rows fail these
      checks, hide every rating in that season. Apply spoiler preferences after
      counting matches.
