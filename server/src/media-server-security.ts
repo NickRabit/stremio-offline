@@ -15,7 +15,8 @@ import {
 } from "./media-server-types.js";
 import type { ProviderTarget } from "./media-server-provider.js";
 import { build } from "./build.js";
-import { noteProviderCall } from "./provider-stats.js";
+import { noteProviderCall, type ProviderCallKind } from "./provider-stats.js";
+import { plexVocabulary } from "./plex-vocabulary.js";
 
 /** Requests the metadata transport is allowed to make, with the exact argument fields each
  *  one accepts. Anything else -- a raw path, a header, a stream or artwork URL -- is refused. */
@@ -55,10 +56,20 @@ export interface PlaybackOperationArgs {
 
 export type MediaServerAddressPolicy = AddressPolicy;
 
-export interface MediaServerTransport {
-  requestJson<O extends MediaServerOperationName>(
+export interface MediaServerVocabulary<Ops> {
+  /** Validates the arguments and builds a JSON request; throws invalid-input otherwise. */
+  json<O extends keyof Ops>(baseUrl: string, operation: O, args: Ops[O]): BuiltRequest;
+  original(baseUrl: string, request: OriginalMediaRequest): string;
+  artwork(baseUrl: string, request: ArtworkRequest): string;
+  asset(baseUrl: string, request: MediaServerAssetRequest): string;
+  /** Every header the request carries, including the token when given. */
+  headers(deviceId: string, token: string | undefined, kind: "json" | "original" | "artwork" | "asset", assetKind?: "artwork" | "subtitle"): Record<string, string>;
+}
+
+export interface MediaServerTransport<Ops = MediaServerOperationArgs> {
+  requestJson<O extends keyof Ops>(
     operation: O,
-    args: MediaServerOperationArgs[O],
+    args: Ops[O],
     token?: string,
     signal?: AbortSignal,
   ): Promise<unknown>;
@@ -790,11 +801,12 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   logout: [],
 };
 
-interface BuiltRequest {
+export interface BuiltRequest {
   method: "GET" | "POST";
   url: string;
-  token?: string;
   body?: string;
+  /** What the transport may do with a token for this operation. */
+  token?: "forbidden" | "required" | "optional";
 }
 
 const PLAY_SESSION_ID = /^[0-9a-f]{32}$/;
@@ -1031,6 +1043,71 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
   }
 }
 
+const jellyfinHeaders = (
+  deviceId: string,
+  token: string | undefined,
+  kind: "json" | "original" | "artwork" | "asset",
+  assetKind?: "artwork" | "subtitle",
+): Record<string, string> => {
+  const authorization = `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${deviceId}", Version="${CLIENT_VERSION}"`;
+  if (kind === "json") {
+    return {
+      accept: "application/json",
+      authorization: token === undefined ? authorization : `${authorization}, Token="${token}"`,
+      ...(token === undefined ? {} : { "x-emby-token": token }),
+    };
+  }
+  if (kind === "original") {
+    return {
+      accept: "application/octet-stream",
+      "accept-encoding": "identity",
+      authorization: `${authorization}, Token="${token}"`,
+      "x-emby-token": token as string,
+    };
+  }
+  return {
+    accept: kind === "artwork" || assetKind === "artwork" ? "image/*" : "text/plain",
+    "accept-encoding": "identity",
+    authorization: `${authorization}, Token="${token}"`,
+    "x-emby-token": token as string,
+  };
+};
+
+/** The original Jellyfin/Emby request vocabulary. The transport's security checks are shared;
+ *  only these fixed paths and headers vary by kind. */
+export const jellyfinVocabulary: MediaServerVocabulary<MediaServerOperationArgs> = {
+  json(baseUrl, operation, args) {
+    if (!Object.hasOwn(ARGUMENT_KEYS, operation)) throw invalid("The media-server operation is not allowed.");
+    const checked = checkArgs(operation, args);
+    for (const key of REQUIRED_KEYS[operation]) if (!Object.hasOwn(checked, key)) throw invalid(`The media-server request is missing ${key}.`);
+    return {
+      ...buildRequest(baseUrl, operation, checked),
+      token: operation === "info" || operation === "login" ? "optional" : "required",
+    };
+  },
+  original(baseUrl, request) {
+    const query = new URLSearchParams({ Static: "true", MediaSourceId: request.mediaSourceId });
+    if (request.playSessionId !== undefined) query.set("PlaySessionId", request.playSessionId);
+    return `${baseUrl}/Videos/${encodeURIComponent(request.itemId)}/stream?${query.toString()}`;
+  },
+  artwork(baseUrl, request) {
+    const query = new URLSearchParams();
+    if (request.tag !== undefined) query.set("tag", request.tag);
+    query.set("MaxWidth", artworkMaxWidth(request));
+    query.set("Quality", "85");
+    query.set("Format", "Jpg");
+    return `${baseUrl}/Items/${encodeURIComponent(request.target.id)}/Images/${request.imageType}?${query.toString()}`;
+  },
+  asset(baseUrl, request) {
+    return request.kind === "artwork"
+      ? `${baseUrl}/Items/${encodeURIComponent(request.itemId)}/Images/${request.imageType}?MaxWidth=${request.imageType === "Backdrop" ? "1920" : "640"}&Quality=85&Format=Jpg`
+      : `${baseUrl}/Videos/${encodeURIComponent(request.itemId)}/${encodeURIComponent(request.mediaSourceId)}/Subtitles/${request.index}/Stream.srt`;
+  },
+  headers(deviceId, token, kind, assetKind) {
+    return jellyfinHeaders(deviceId, token, kind, assetKind);
+  },
+};
+
 /** Map any transport failure -- DNS, socket, redirect or a body stream error -- to a fixed
  *  MediaServerError. A raw upstream message or cause never reaches the caller. */
 const mapTransportError = (error: unknown, signal: AbortSignal, timedOut: () => boolean): MediaServerError => {
@@ -1046,10 +1123,11 @@ const mapTransportError = (error: unknown, signal: AbortSignal, timedOut: () => 
   return new MediaServerError("unavailable", "The media server could not be reached.");
 };
 
-export function createMediaServerTransport(
+export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
   config: MediaServerTransportConfig,
   seams: MediaServerTransportSeams = {},
-): MediaServerTransport {
+  vocabulary: MediaServerVocabulary<Ops> = jellyfinVocabulary as unknown as MediaServerVocabulary<Ops>,
+): MediaServerTransport<Ops> {
   const policy: MediaServerAddressPolicy = checkPolicy({ allowLan: config.allowLan, allowLoopback: config.allowLoopback });
   const baseUrl = normalizeMediaServerUrl(config.baseUrl);
   const deviceId = config.deviceId ?? DEVICE_ID;
@@ -1231,20 +1309,20 @@ export function createMediaServerTransport(
     return Buffer.concat(chunks).toString("utf8");
   }
 
-  async function requestJson<O extends MediaServerOperationName>(
+  async function requestJson<O extends keyof Ops>(
     operation: O,
-    args: MediaServerOperationArgs[O],
+    args: Ops[O],
     token?: string,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    if (!Object.hasOwn(ARGUMENT_KEYS, operation)) throw invalid("The media-server operation is not allowed.");
-    const checked = checkArgs(operation, args);
-    for (const key of REQUIRED_KEYS[operation]) if (!Object.hasOwn(checked, key)) throw invalid(`The media-server request is missing ${key}.`);
+    const built = vocabulary.json(baseUrl, operation, args);
     const bearer = token === undefined ? undefined : validateMediaServerToken(token);
-    if (bearer === undefined && operation !== "info" && operation !== "login") {
+    if (built.token === "forbidden" && bearer !== undefined) {
+      throw invalid("The media-server operation does not accept a token.");
+    }
+    if (bearer === undefined && built.token === "required") {
       throw new MediaServerError("authentication-required", "The media-server request needs a token.");
     }
-    const built = buildRequest(baseUrl, operation, checked);
 
     if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
     const cooling = coolingError();
@@ -1266,15 +1344,8 @@ export function createMediaServerTransport(
       if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
       if (controller.signal.aborted) throw abortError(isTimedOut());
 
-      const headers: Record<string, string> = {
-        accept: "application/json",
-        authorization: `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${deviceId}", Version="${CLIENT_VERSION}"`,
-      };
+      const headers = vocabulary.headers(deviceId, bearer, "json");
       if (built.body !== undefined) headers["content-type"] = "application/json";
-      if (bearer !== undefined) {
-        headers.authorization += `, Token="${bearer}"`;
-        headers["x-emby-token"] = bearer;
-      }
       const init: RequestInit = { method: built.method, headers, redirect: "error" };
       if (built.body !== undefined) init.body = built.body;
 
@@ -1294,7 +1365,15 @@ export function createMediaServerTransport(
         // Counted here, not where the call was asked for: past the cooling re-check and about to
         // reach the socket. A request that then fails to connect or answers 404 is still a call
         // that left this process, and the counter is for those.
-        noteProviderCall(operation === "playing" || operation === "playingProgress" || operation === "playingStopped" ? "playback" : operation);
+        const rawOperation = String(operation);
+        const callKind = rawOperation === "playing" || rawOperation === "playingProgress" || rawOperation === "playingStopped"
+          ? "playback"
+          : rawOperation === "info" || rawOperation === "login" || rawOperation === "user" || rawOperation === "views"
+            || rawOperation === "items" || rawOperation === "directory" || rawOperation === "match" || rawOperation === "detail"
+            || rawOperation === "ancestors" || rawOperation === "versions" || rawOperation === "playbackInfo" || rawOperation === "logout"
+            ? rawOperation as ProviderCallKind
+            : "info";
+        noteProviderCall(callKind);
         response = await guard(sendFetch(built.url, { ...init, signal: controller.signal }), controller.signal, isTimedOut);
       } catch (error) {
         throw mapTransportError(error, controller.signal, isTimedOut);
@@ -1356,9 +1435,7 @@ export function createMediaServerTransport(
       if (length === 0) return new Response(null, { status: 416, headers: { "content-range": "bytes */0" } });
       request = { ...request, range: `bytes=${Math.max(0, length - Number(request.range.slice(7)))}-${length - 1}` };
     }
-    const query = new URLSearchParams({ Static: "true", MediaSourceId: request.mediaSourceId });
-    if (request.playSessionId !== undefined) query.set("PlaySessionId", request.playSessionId);
-    const url = `${baseUrl}/Videos/${encodeURIComponent(request.itemId)}/stream?${query.toString()}`;
+    const url = vocabulary.original(baseUrl, request);
 
     if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
     const cooling = coolingError();
@@ -1431,12 +1508,7 @@ export function createMediaServerTransport(
       if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
       if (controller.signal.aborted) throw failure ?? new MediaServerError("cancelled", "The media-server request was cancelled.");
 
-      const headers: Record<string, string> = {
-        accept: "application/octet-stream",
-        "accept-encoding": "identity",
-        authorization: `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${deviceId}", Version="${CLIENT_VERSION}", Token="${bearer}"`,
-        "x-emby-token": bearer,
-      };
+      const headers = vocabulary.headers(deviceId, bearer, "original");
       if (request.range !== undefined) headers.range = request.range;
       const init: RequestInit = { method: request.method, headers, redirect: "error" };
 
@@ -1573,12 +1645,7 @@ export function createMediaServerTransport(
   async function requestArtwork(args: ArtworkRequest, token: string, signal?: AbortSignal): Promise<Response> {
     const request = checkArtworkRequest(args);
     const bearer = validateMediaServerToken(token);
-    const query = new URLSearchParams();
-    if (request.tag !== undefined) query.set("tag", request.tag);
-    query.set("MaxWidth", artworkMaxWidth(request));
-    query.set("Quality", "85");
-    query.set("Format", "Jpg");
-    const url = `${baseUrl}/Items/${encodeURIComponent(request.target.id)}/Images/${request.imageType}?${query.toString()}`;
+    const url = vocabulary.artwork(baseUrl, request);
 
     if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
     const cooling = coolingError();
@@ -1644,12 +1711,7 @@ export function createMediaServerTransport(
       if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
       if (controller.signal.aborted) throw failure ?? new MediaServerError("cancelled", "The media-server request was cancelled.");
 
-      const headers: Record<string, string> = {
-        accept: "image/*",
-        "accept-encoding": "identity",
-        authorization: `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${deviceId}", Version="${CLIENT_VERSION}", Token="${bearer}"`,
-        "x-emby-token": bearer,
-      };
+      const headers = vocabulary.headers(deviceId, bearer, "artwork");
       const init: RequestInit = { method: "GET", headers, redirect: "error" };
       const dispatcher = ensureImageAgent();
       const sendFetch: MediaServerFetch = seams.fetch ?? ((target, options) =>
@@ -1800,9 +1862,7 @@ export function createMediaServerTransport(
     const checked = checkAssetRequest(request);
     const bearer = validateMediaServerToken(token);
     const limit = checked.kind === "artwork" ? ASSET_ARTWORK_MAX_BYTES : ASSET_SUBTITLE_MAX_BYTES;
-    const url = checked.kind === "artwork"
-      ? `${baseUrl}/Items/${encodeURIComponent(checked.itemId)}/Images/${checked.imageType}?MaxWidth=${checked.imageType === "Backdrop" ? "1920" : "640"}&Quality=85&Format=Jpg`
-      : `${baseUrl}/Videos/${encodeURIComponent(checked.itemId)}/${encodeURIComponent(checked.mediaSourceId)}/Subtitles/${checked.index}/Stream.srt`;
+    const url = vocabulary.asset(baseUrl, checked);
 
     if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
     const cooling = coolingError();
@@ -1831,12 +1891,7 @@ export function createMediaServerTransport(
       if (closed) throw new MediaServerError("closed", "The media-server transport is closed.");
       if (controller.signal.aborted) throw failure ?? abortError(isTimedOut());
 
-      const headers: Record<string, string> = {
-        accept: checked.kind === "artwork" ? "image/*" : "text/plain",
-        "accept-encoding": "identity",
-        authorization: `MediaBrowser Client="${CLIENT}", Device="${DEVICE}", DeviceId="${deviceId}", Version="${CLIENT_VERSION}", Token="${bearer}"`,
-        "x-emby-token": bearer,
-      };
+      const headers = vocabulary.headers(deviceId, bearer, "asset", checked.kind);
       const init: RequestInit = { method: "GET", headers, redirect: "error" };
 
       if (!seams.fetch) {
@@ -1937,6 +1992,14 @@ export function createMediaServerTransportFor(
     case "jellyfin":
     case "emby":
       return createMediaServerTransport(config);
+    case "plex": {
+      const baseUrl = normalizeMediaServerUrl(config.baseUrl);
+      const url = new URL(baseUrl);
+      if (url.protocol !== "https:" || !url.hostname.endsWith(".plex.direct")) {
+        throw invalid("The Plex media-server address must be an HTTPS .plex.direct address.");
+      }
+      return createMediaServerTransport(config, {}, plexVocabulary) as unknown as MediaServerTransport;
+    }
     default: {
       const unsupported: never = kind;
       throw invalid(`The media-server transport kind is not supported: ${String(unsupported)}.`);

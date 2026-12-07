@@ -122,7 +122,7 @@ const remoteReference = (over: Partial<RemoteDownloadReference> = {}): RemoteDow
 });
 
 test("the unknown-provider reference guard accepts only an otherwise valid bounded provider", () => {
-  const unknown = { ...remoteReference(), provider: "plex" };
+  const unknown = { ...remoteReference(), provider: "future" };
   assert.equal(isRemoteDownloadReference(unknown), false);
   assert.equal(isUnknownProviderRemoteDownloadReference(unknown), true);
   assert.equal(isUnknownProviderRemoteDownloadReference(remoteReference()), false);

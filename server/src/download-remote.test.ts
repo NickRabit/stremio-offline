@@ -428,7 +428,7 @@ test("an unknown-provider remote download is kept failed and never retried or re
   const downloads = path.join(directory, "downloads");
   const data = path.join(directory, "data");
   const root = library(downloads);
-  const unknown = { ...reference(), provider: "plex" };
+  const unknown = { ...reference(), provider: "future" };
   const segments = [{ start: 0, end: 99, received: 40 }];
   const target = `${LIBRARY_ID}/Future/Future.mkv`;
   const partial = path.join(downloads, relativeWithin(LIBRARY_ID, target)) + ".part";

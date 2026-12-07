@@ -42,6 +42,7 @@ export interface ExportedRemoteLibrary {
   id: string;
   connectionId: string;
   remoteId: string;
+  remoteUuid?: string;
   name: string;
   type: RemoteLibraryType;
   order: number;
@@ -81,9 +82,9 @@ const nextGeneration = (generation: number): number => {
 };
 
 export const CONNECTION_KEYS = ["provider", "name", "baseUrl", "allowLan", "allowLoopback", "serverId", "accountId", "enabled"];
-export const LIBRARY_KEYS = ["remoteId", "name", "type", "enabled", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadSettings"];
+export const LIBRARY_KEYS = ["remoteId", "remoteUuid", "name", "type", "enabled", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadSettings"];
 export const EXPORT_CONNECTION_KEYS = ["id", "provider", "name", "baseUrl", "allowLan", "allowLoopback", "serverId", "accountId"];
-export const EXPORT_LIBRARY_KEYS = ["id", "connectionId", "remoteId", "name", "type", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
+export const EXPORT_LIBRARY_KEYS = ["id", "connectionId", "remoteId", "remoteUuid", "name", "type", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
 const DOWNLOAD_SETTINGS_KEYS = ["movie", "series"];
 const DOWNLOAD_TARGET_KEYS = ["subfolder", "layout", "libraryId"];
 export const LIBRARY_TYPES: readonly RemoteLibraryType[] = ["movie", "series", "mixed"];
@@ -141,8 +142,12 @@ export function readLibraryFields(record: Record<string, unknown>) {
   const showInSearch = record.showInSearch === undefined ? undefined : bool(record.showInSearch, "showInSearch");
   const downloadLibraryId = record.downloadLibraryId === undefined ? undefined : libraryHandle(record.downloadLibraryId);
   const downloadSettings = record.downloadSettings === undefined ? undefined : readDownloadSettings(record.downloadSettings);
+  const remoteUuid = record.remoteUuid === undefined
+    ? undefined
+    : boundedString(record.remoteUuid, MEDIA_SERVER_LIMITS.upstreamId, "library UUID");
   return {
     remoteId: boundedString(record.remoteId, MEDIA_SERVER_LIMITS.upstreamId, "library id"),
+    ...(remoteUuid === undefined ? {} : { remoteUuid }),
     name: boundedString(record.name, MEDIA_SERVER_LIMITS.name, "library name"),
     type: remoteType(record.type),
     order: order(record.order),
@@ -348,6 +353,7 @@ export class MediaServerConfiguration {
         id: library.id,
         connectionId: library.connectionId,
         remoteId: library.remoteId,
+        ...(library.remoteUuid === undefined ? {} : { remoteUuid: library.remoteUuid }),
         name: library.name,
         type: library.type,
         order: library.order,

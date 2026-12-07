@@ -25,7 +25,7 @@ import {
 import { openRemoteContent, remoteSecretStamp, sealRemoteContent, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
-import { MediaServerError, remoteProgressKey, type MediaServerKindCapabilities } from "./media-server-types.js";
+import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "./media-server-types.js";
 import type { LibraryRecord } from "./libraries.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import { Store } from "./store.js";
@@ -335,9 +335,9 @@ const mount = async (options: {
   cacheRemoteImages?: boolean;
   logoutTimeoutMs?: number;
   omitPlaybackMethods?: boolean;
-  providerFactory?: (kind: "jellyfin" | "emby", transport: MediaServerTransport) => MediaServerProvider;
-  transportFactory?: (kind: "jellyfin" | "emby", config: MediaServerTransportConfig) => MediaServerTransport;
-  capabilities?: (kind: "jellyfin" | "emby") => MediaServerKindCapabilities;
+  providerFactory?: (kind: MediaServerKind, transport: MediaServerTransport) => MediaServerProvider;
+  transportFactory?: (kind: MediaServerKind, config: MediaServerTransportConfig) => MediaServerTransport;
+  capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "media-manager-"));
   const users = options.users ?? [admin, bob, carol];
@@ -507,7 +507,7 @@ test("createConnection validates every field before any network call", async () 
   await withHarness(async (harness) => {
     const calls = harness.server.calls.length;
     for (const bad of [
-      { provider: "plex" },
+      { provider: "future" },
       { name: "" },
       { baseUrl: "ftp://media.example" },
       { allowLan: "false" },
@@ -709,7 +709,7 @@ test("an imported, disabled connection can bind its first credential and then be
 test("an unknown stored provider is unavailable and never listed to members", async () => {
   const connection = {
     id: "mconn_0000000000000000000000000000000a",
-    provider: "plex",
+    provider: "future",
     name: "Future",
     baseUrl: "http://plex.example",
     allowLan: false,
@@ -736,7 +736,7 @@ test("an unknown stored provider is unavailable and never listed to members", as
   await withHarness(async (harness) => {
     assert.deepEqual(await harness.manager.visibleLibraries(harness.bob), []);
     const listed = await harness.manager.listConnections(harness.admin);
-    assert.equal(listed.connections[0]?.provider, "plex");
+    assert.equal(listed.connections[0]?.provider, "future");
     assert.equal(listed.connections[0]?.status, "unavailable");
   }, { connections: [connection], libraries: [library] });
 });
@@ -3321,7 +3321,7 @@ test("manager capabilities gate content, browse defaults, browse writes and sort
     await harness.manager.browseDirectory(harness.admin, library.id, {});
     assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "titles", "the capabilities' first mode is the default");
   }, {
-    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, ready: true }),
+    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, ready: true, upstreamSignOut: true }),
   });
 });
 
@@ -3335,7 +3335,7 @@ test("manager readiness capabilities hide content while administrator setup rema
     assert.equal((await harness.manager.listAdminLibraries(harness.admin)).length, 1);
     assert.equal(harness.store.mediaConnections()[0]!.id, connection.id);
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: false }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: false, upstreamSignOut: true }),
   });
 });
 
@@ -3518,7 +3518,7 @@ test("a kind without distinct library ids treats a same-id parent and item artwo
     assert.deepEqual(page.items.map((item) => item.id), ["m1"]);
     assert.deepEqual(harness.server.directoryCalls.at(-1)!.target, { kind: "item", id: "7" });
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, ready: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, ready: true, upstreamSignOut: true }),
   });
 });
 
@@ -4217,6 +4217,7 @@ test("a browse cursor bound to the library kind is refused for an item with the 
       sorts: ["name", "added", "size"],
       distinctLibraryIds,
       ready: true,
+      upstreamSignOut: true,
     }),
   });
 });

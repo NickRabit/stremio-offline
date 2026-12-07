@@ -660,7 +660,7 @@ test("the item type lookup ignores inherited object members and the provider kin
     await assert.rejects(provider.detail("tok", "user-1", "x"), { code: "invalid-response" }, type);
   }
   const transport = { requestJson: async () => ({}), close: async () => undefined } as never;
-  assert.throws(() => createMediaServerProvider("plex" as never, transport), { code: "invalid-input" });
+  assert.throws(() => createMediaServerProvider("future" as never, transport), { code: "invalid-input" });
   for (const kind of ["jellyfin", "emby"] as const) {
     const { provider } = fixture(() => ({ Id: "i", Name: "n", Type: "Movie" }), kind);
     assert.equal((await provider.detail("tok", "user-1", "i")).type, "movie");

@@ -59,6 +59,22 @@ const withRetryAfter = (text: string, key: string, retryAfterMs: number | undefi
  *  maps to a fixed key; an unknown one falls back to a plain 502 rather than leaking a raw
  *  status or message. An upstream 401 becomes a local 502, never a session 401. */
 export const toHttpError = (error: MediaServerError): AppError => {
+  if (error.message === "The Plex Media Server is too old.") {
+    return new AppError("The media server is too old. Update it and try again.", "err.mediaServerTooOld", 403);
+  }
+  if (error.message === "The Plex server lets this address in without sign-in.") {
+    return new AppError(
+      "The media server lets this address in without sign-in. Remove it from the server's list of networks allowed without authorisation.",
+      "err.mediaServerOpenAccess",
+      403,
+    );
+  }
+  if (error.message === "The Plex sign-in code expired. Start again.") {
+    return new AppError("The sign-in code expired. Start again.", "err.plexSignInExpired", 410);
+  }
+  if (error.message === "Sign in with the account that owns the server.") {
+    return new AppError("Sign in with the account that owns the server.", "err.plexNotOwner", 403);
+  }
   switch (error.code) {
     case "invalid-input":
       return new AppError(TEXTS.invalidRequest, "err.invalidRequest", 400);
@@ -100,6 +116,18 @@ export const toHttpError = (error: MediaServerError): AppError => {
 };
 
 const malformed = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
+
+const jsonOnly: express.RequestHandler = (req, _res, next) => {
+  if (typeof req.is(["application/json", "application/*+json"]) !== "string") {
+    return next(new AppError("This request must be JSON.", "err.invalidRequest", 415));
+  }
+  next();
+};
+
+const noStore: express.RequestHandler = (_req, res, next) => {
+  res.setHeader("cache-control", "no-store");
+  next();
+};
 
 /** The client went away before an answer could be written: nothing is sent and nothing is
  *  logged beyond the debug line, so a disconnect never becomes a 500. */
@@ -304,8 +332,20 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   }));
   app.post("/api/media-servers/import", handle(async (req, authority, signal) =>
     mediaServers.importConfiguration(authority, body(req), signal), 201));
-  app.post("/api/media-servers", handle(async (req, authority, signal) =>
-    mediaServers.createConnection(authority, body(req), signal), 201));
+  app.post("/api/media-servers/plex/pins", noStore, jsonOnly, handle(async (req, authority, signal) =>
+    mediaServers.createPlexPin(authority, body(req), signal), 201));
+  app.get("/api/media-servers/plex/pins/:handle", noStore, handle(async (req, authority, signal) => {
+    assertNoBody(req);
+    assertNoQuery(req.query);
+    return mediaServers.pollPlexPin(authority, req.params.handle, signal);
+  }));
+  app.post("/api/media-servers", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    const input = body(req);
+    if (typeof input === "object" && input !== null && !Array.isArray(input) && (input as { provider?: unknown }).provider === "plex") {
+      return mediaServers.createPlexConnection(authority, input, signal);
+    }
+    return mediaServers.createConnection(authority, input, signal);
+  }, 201));
   app.post("/api/media-servers/:id/reauthenticate", handle(async (req, authority, signal) =>
     mediaServers.reauthenticate(authority, req.params.id, body(req), signal)));
   app.get("/api/media-servers/:id/libraries", handle(async (req, authority, signal) => {

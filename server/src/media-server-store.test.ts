@@ -69,6 +69,22 @@ test("a beforeWrite guard runs inside every mutating update and refuses the whol
   });
 });
 
+test("a remote library UUID is bounded, exported and restored without entering member projections", async () => {
+  await run(async ({ config }) => {
+    const connection = await config.addConnection(connectionInput());
+    const library = await config.attachLibrary(connection.id, libraryInput({ remoteUuid: "section-uuid" }));
+    assert.equal(library.remoteUuid, "section-uuid");
+    const exported = config.exportConfiguration();
+    assert.equal(exported.libraries[0]!.remoteUuid, "section-uuid");
+    const prepared = prepareMediaServerConfiguration(exported);
+    assert.equal(prepared.libraries[0]!.remoteUuid, "section-uuid");
+    await assert.rejects(
+      config.attachLibrary(connection.id, libraryInput({ remoteId: "remote-lib-2", remoteUuid: "x".repeat(513) })),
+      { code: "invalid-input" },
+    );
+  });
+});
+
 test("hasPersistedState tracks a real read or write, not a speculative mutation", async () => {
   await run(async ({ dataDir, store, config }) => {
     assert.equal(store.hasPersistedState(), false, "load() swallowed a missing file");
@@ -138,7 +154,7 @@ test("the filesystem library state is untouched by the media configuration", asy
 test("unknown stored providers survive reloads and writes but are not visible to members", async () => {
   await run(async ({ dataDir, downloadDir, store }) => {
     const connection = {
-      id: newConnectionId(), provider: "plex", name: "Future server", baseUrl: "https://plex.example",
+      id: newConnectionId(), provider: "future", name: "Future server", baseUrl: "https://future.example",
       allowLan: false, allowLoopback: false, serverId: "server-1", accountId: "account-1",
       enabled: true, generation: 4, secretRef: `msecret_${"f".repeat(32)}`, addedAt: "2026-01-01T00:00:00.000Z",
     };
@@ -178,7 +194,7 @@ test("addConnection refuses unknown or injected keys and malformed input", async
       await assert.rejects(config.addConnection(connectionInput({ [injected]: "x" }) as never), { code: "invalid-input" });
     }
     await assert.rejects(config.addConnection(connectionInput({ baseUrl: "http://user:pass@media.example" }) as never), { code: "invalid-input" });
-    await assert.rejects(config.addConnection(connectionInput({ provider: "plex" }) as never), { code: "invalid-input" });
+    await assert.rejects(config.addConnection(connectionInput({ provider: "future" }) as never), { code: "invalid-input" });
     await assert.rejects(config.addConnection(connectionInput({ name: "a".repeat(257) }) as never), { code: "invalid-input" });
   });
 });

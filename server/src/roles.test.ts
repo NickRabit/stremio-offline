@@ -761,7 +761,8 @@ const ADMIN_ONLY = new Set([
   "GET /media-servers", "POST /media-servers", "PATCH /media-servers/:id", "DELETE /media-servers/:id",
   "GET /media-servers/:id/libraries", "POST /media-servers/:id/libraries",
   "POST /media-servers/:id/reauthenticate", "GET /media-servers/export", "POST /media-servers/import",
-  "GET /media-servers/libraries", "PATCH /remote-libraries/:id", "DELETE /remote-libraries/:id",
+  "GET /media-servers/libraries", "POST /media-servers/plex/pins",
+  "GET /media-servers/plex/pins/:handle", "PATCH /remote-libraries/:id", "DELETE /remote-libraries/:id",
 ]);
 
 /** A concrete value for a route parameter whose rule accepts only some values. */

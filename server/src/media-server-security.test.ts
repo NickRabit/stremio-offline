@@ -1824,7 +1824,7 @@ test("artwork and match refuse raw fields, paths and tokens before any network w
       () => transport.requestArtwork({ itemId: "i" } as never, "tok"),
       () => transport.requestArtwork(null as never, "tok"),
       () => transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, 'bad"token'),
-      () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "plex", providerName: "imdb", providerId: "tt1", includeItemTypes: "Movie" } as never, "tok"),
+      () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "unknown", providerName: "imdb", providerId: "tt1", includeItemTypes: "Movie" } as never, "tok"),
       () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "emby", providerName: "tvrage", providerId: "1", includeItemTypes: "Movie" } as never, "tok"),
       () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "emby", providerName: "imdb", providerId: "not-an-id", includeItemTypes: "Movie" } as never, "tok"),
       () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "emby", providerName: "imdb", providerId: "tt1", includeItemTypes: "Episode" } as never, "tok"),

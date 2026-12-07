@@ -218,7 +218,7 @@ test("a remote search locator still accepts registered kinds and rejects an unkn
   const locator = { kind: "remote" as const, libraryId: "rlib_ab12cd34", itemId: "item-1", itemType: "movie" };
   assert.equal(projectRecord(record({ locator: { ...locator, provider: "jellyfin" } }))?.locator.kind, "remote");
   assert.equal(projectRecord(record({ locator: { ...locator, provider: "emby" } }))?.locator.kind, "remote");
-  assert.equal(projectRecord(record({ locator: { ...locator, provider: "plex" } as never })), undefined);
+  assert.equal(projectRecord(record({ locator: { ...locator, provider: "future" } as never })), undefined);
 });
 
 test("search errors carry fixed catalogue keys and no query text", () => {

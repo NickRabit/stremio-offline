@@ -60,13 +60,15 @@ const library = (over: Partial<RemoteLibraryRecord> = {}): RemoteLibraryRecord =
 test("the media-server kind guard accepts only the registered kinds", () => {
   assert.equal(isMediaServerKind("jellyfin"), true);
   assert.equal(isMediaServerKind("emby"), true);
-  for (const value of ["plex", "", undefined, 1, "Jellyfin"]) {
+  assert.equal(isMediaServerKind("plex"), true);
+  for (const value of ["", undefined, 1, "Jellyfin"]) {
     assert.equal(isMediaServerKind(value), false, String(value));
   }
 });
 
 test("unknown media-server kinds have no capabilities", () => {
-  assert.equal(capabilitiesOf("plex"), undefined);
+  assert.equal(capabilitiesOf("unknown"), undefined);
+  assert.equal(capabilitiesOf("plex")?.ready, false);
   assert.equal(capabilitiesOf("jellyfin")?.distinctLibraryIds, true);
   assert.equal(capabilitiesOf("emby")?.distinctLibraryIds, true);
 });
@@ -128,14 +130,16 @@ test("the admin projection keeps verified identity and address policy but never 
 });
 
 test("the remote-library projection never spreads the record and always carries capabilities", () => {
-  const injected = { ...library(), root: "/etc", writeArtwork: true, secretRef: "x" };
+  const injected = { ...library({ remoteUuid: "section-uuid" }), root: "/etc", writeArtwork: true, secretRef: "x" };
   const projected = publicRemoteLibrary(injected);
   assert.equal("root" in projected, false);
   assert.equal("writeArtwork" in projected, false);
   assert.equal("secretRef" in projected, false);
   assert.deepEqual(projected.capabilities, READ_ONLY_MEDIA_CAPABILITIES);
   assert.equal("allowedUsers" in projected, false);
+  assert.equal("remoteUuid" in projected, false);
   const admin = adminRemoteLibrary(injected);
+  assert.equal(admin.remoteUuid, "section-uuid");
   assert.deepEqual(admin.allowedUsers, ["u1"]);
   admin.allowedUsers.push("mutated");
   assert.deepEqual(library().allowedUsers, ["u1"], "the projection copies the grant list");

@@ -235,7 +235,7 @@ test("unknown-provider personal rows survive map-wide writes and overflow evicti
     const unknownKey = "future-provider-row";
     const unknown = {
       key: unknownKey,
-      provider: "plex",
+      provider: "future",
       serverId: "server-future",
       accountId: "account-future",
       itemId: "item-future",

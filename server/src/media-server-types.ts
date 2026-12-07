@@ -2,8 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type { ProviderItem, ProviderSort } from "./media-server-provider.js";
 import type { AddonDownloadSettings } from "./types.js";
 
-export type MediaServerKind = "jellyfin" | "emby";
-export const MEDIA_SERVER_KINDS: readonly MediaServerKind[] = ["jellyfin", "emby"];
+export type MediaServerKind = "jellyfin" | "emby" | "plex";
+export const MEDIA_SERVER_KINDS: readonly MediaServerKind[] = ["jellyfin", "emby", "plex"];
 export const isMediaServerKind = (value: unknown): value is MediaServerKind =>
   typeof value === "string" && (MEDIA_SERVER_KINDS as readonly string[]).includes(value);
 
@@ -63,11 +63,14 @@ export interface MediaServerKindCapabilities {
   /** False while the kind's provider cannot yet serve members: its libraries are
    *  administrator-setup-only and no content path answers for them. */
   ready: boolean;
+  /** Whether removing the local connection can also revoke its upstream credential. */
+  upstreamSignOut: boolean;
 }
 
 export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
-  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true },
-  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true },
+  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true, upstreamSignOut: true },
+  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true, upstreamSignOut: true },
+  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, ready: false, upstreamSignOut: false },
 };
 
 export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>
@@ -92,6 +95,8 @@ export interface RemoteLibraryRecord {
   id: string;
   connectionId: string;
   remoteId: string;
+  /** The provider's stable section identifier where the kind has one. Never a member field. */
+  remoteUuid?: string;
   name: string;
   type: RemoteLibraryType;
   enabled: boolean;
@@ -254,8 +259,12 @@ export const publicRemoteLibrary = (record: RemoteLibraryRecord, provider?: Medi
   ...(provider === undefined ? {} : { provider }),
 });
 
-export const adminRemoteLibrary = (record: RemoteLibraryRecord, provider?: MediaServerKind): PublicRemoteLibrary & { allowedUsers: string[] } => ({
+export const adminRemoteLibrary = (
+  record: RemoteLibraryRecord,
+  provider?: MediaServerKind,
+): PublicRemoteLibrary & { allowedUsers: string[]; remoteUuid?: string } => ({
   ...publicRemoteLibrary(record, provider),
+  ...(record.remoteUuid === undefined ? {} : { remoteUuid: record.remoteUuid }),
   allowedUsers: [...record.allowedUsers],
 });
 

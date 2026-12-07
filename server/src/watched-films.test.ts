@@ -12,7 +12,7 @@ test("watched catalogue films come from known media-server rows only", () => {
     watchedTitles: { "movie:tt2": {} },
     remoteMedia: {
       known: row("jellyfin", "tt3"),
-      unknown: row("plex", "tt4"),
+      unknown: row("future", "tt4"),
     },
   });
   assert.deepEqual([...watched].sort(), ["tt2", "tt3"]);

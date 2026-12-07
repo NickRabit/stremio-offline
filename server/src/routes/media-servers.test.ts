@@ -19,7 +19,7 @@ import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderTarget
 import { MediaServerSources } from "../media-server-sources.js";
 import { MediaServerSecrets } from "../media-server-secrets.js";
 import type { MediaServerTransport } from "../media-server-security.js";
-import { MediaServerError, remoteProgressKey, type MediaServerKindCapabilities } from "../media-server-types.js";
+import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "../media-server-types.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "../library-candidates.js";
 import { roleMiddleware } from "../roles.js";
 import { restrictedMiddleware } from "../restricted.js";
@@ -167,7 +167,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-const mount = async (options: { remoteMatchTimeoutMs?: number; capabilities?: (kind: "jellyfin" | "emby") => MediaServerKindCapabilities } = {}): Promise<Harness> => {
+const mount = async (options: { remoteMatchTimeoutMs?: number; capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-media-servers-"));
   const users = [admin, bob];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -880,7 +880,7 @@ test("without distinct library ids the item route proves an item while the libra
       tag: "root-tag",
     });
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, ready: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, ready: true, upstreamSignOut: true }),
   });
 });
 
@@ -909,6 +909,23 @@ test("administration is administrator-only and the member list refuses an ungran
     assert.equal((await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items`, { user: BOB })).status, 404, "the same 404 as a missing library");
     assert.equal((await api(harness.base, `/api/remote-libraries/rlib_00000000000000000000000000000009/items`, { user: BOB })).status, 404);
     assert.equal((await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1`, { user: BOB })).status, 404);
+  });
+});
+
+test("Plex sign-in administration routes are administrator-only, bodyless when polled and uncached", async () => {
+  await withHarness(async (harness) => {
+    for (const [method, path] of [
+      ["POST", "/api/media-servers/plex/pins"],
+      ["GET", `/api/media-servers/plex/pins/${"a".repeat(43)}`],
+      ["POST", "/api/media-servers"],
+    ] as const) {
+      const body = method === "POST" ? { purpose: "create", provider: "plex" } : undefined;
+      const denied = await api(harness.base, path, { method, user: BOB, ...(body === undefined ? {} : { body }) });
+      assert.equal(denied.status, 403, `${method} ${path}`);
+    }
+    const polled = await api(harness.base, `/api/media-servers/plex/pins/${"a".repeat(43)}`);
+    assert.notEqual(polled.status, 415);
+    assert.equal(polled.headers.get("cache-control"), "no-store");
   });
 });
 
@@ -956,7 +973,7 @@ test("restricted mode denies the admin media-server reads whatever the casing or
   process.env.RESTRICTED_MODE = "1";
   t.after(() => { if (previous === undefined) delete process.env.RESTRICTED_MODE; else process.env.RESTRICTED_MODE = previous; });
   await withHarness(async (harness) => {
-    for (const path of ["/api/media-servers", "/api/Media-Servers/", "/api/media-servers/export", "/api/MEDIA-SERVERS/EXPORT/", `/api/media-servers/${harness.connectionId}/libraries/`]) {
+    for (const path of ["/api/media-servers", "/api/Media-Servers/", "/api/media-servers/export", "/api/MEDIA-SERVERS/EXPORT/", `/api/media-servers/${harness.connectionId}/libraries/`, `/api/media-servers/plex/pins/${"a".repeat(43)}`]) {
       const response = await api(harness.base, path);
       assert.equal(response.status, 403, path);
       assert.equal(((await response.json()) as { messageKey?: string }).messageKey, "err.restricted", path);
@@ -989,6 +1006,10 @@ test("every internal failure maps to a fixed status and key, and its internal te
       [new MediaServerError("stale-generation", sentinel), 409, "err.mediaServerStale"],
       [new MediaServerError("identity-changed", sentinel), 409, "err.mediaServerIdentity"],
       [new MediaServerError("unsupported-policy", sentinel), 403, "err.mediaServerRestricted"],
+      [new MediaServerError("unsupported-policy", "The Plex Media Server is too old."), 403, "err.mediaServerTooOld"],
+      [new MediaServerError("unsupported-policy", "The Plex server lets this address in without sign-in."), 403, "err.mediaServerOpenAccess"],
+      [new MediaServerError("invalid-input", "The Plex sign-in code expired. Start again."), 410, "err.plexSignInExpired"],
+      [new MediaServerError("unsupported-policy", "Sign in with the account that owns the server."), 403, "err.plexNotOwner"],
       [new MediaServerError("playback-not-allowed", sentinel), 403, "err.mediaServerPlaybackNotAllowed"],
       [new MediaServerError("no-compatible-stream", sentinel), 422, "err.mediaServerNoCompatibleStream"],
       [new MediaServerError("bitrate-limit", sentinel), 403, "err.mediaServerBitrateLimit"],

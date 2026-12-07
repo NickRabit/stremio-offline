@@ -70,7 +70,7 @@ test("validation refuses unknown keys, a missing owner and a prototype trick", (
 });
 
 test("validation refuses malformed identifiers, generations and owner fields", () => {
-  assert.equal(isRemoteContentRef(base({ provider: "plex" as never })), false);
+  assert.equal(isRemoteContentRef(base({ provider: "future" as never })), false);
   assert.equal(isRemoteContentRef(base({ itemId: "a/b" })), false);
   assert.equal(isRemoteContentRef(base({ itemId: ".." })), false);
   assert.equal(isRemoteContentRef(base({ mediaSourceId: "%2e%2e" })), false);

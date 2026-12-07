@@ -146,7 +146,7 @@ test("forget deletes the rows of every account for the scope at once", () => {
 
 test("a malformed row is never marked, recovered or purged", () => {
   const wrongKey = row({ key: `remote:${"0".repeat(64)}` });
-  const badProvider = row({ provider: "plex" });
+  const badProvider = row({ provider: "future" });
   const shortItem = row({ itemId: "" });
   const notARecord = "nonsense";
   const state = mount({
@@ -167,7 +167,7 @@ test("a malformed row is never marked, recovered or purged", () => {
 
 test("maintenance removes expired known history and leaves an unknown provider row untouched", () => {
   const expiredAt = new Date(NOW - REMOTE_HISTORY_RETENTION_MS - DAY).toISOString();
-  const unknown = row({ provider: "plex", orphanedAt: expiredAt });
+  const unknown = row({ provider: "future", orphanedAt: expiredAt });
   const expired = row({ itemId: "m2", orphanedAt: expiredAt });
   const state = mount({
     [ADA]: {

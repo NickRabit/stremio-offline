@@ -9,6 +9,7 @@ import {
   type RemoteLibraryType,
 } from "./media-server-types.js";
 import type { MediaServerTransport } from "./media-server-security.js";
+import { createPlexProvider } from "./plex-provider.js";
 import type { VideoCodec, VideoRange } from "./source-policy.js";
 
 /** Facts read from a remote account policy. This is not an authorization decision: an unknown
@@ -33,6 +34,8 @@ export interface ProviderLibrary {
   id: string;
   name: string;
   type: RemoteLibraryType;
+  /** A provider section identity that remains stable when its display key changes. */
+  uuid?: string;
   /** The view's own Primary image tag, when the server reports one, so a library tile can prefer
    *  its own poster without traversing a child. Never part of a client projection. */
   primaryImageTag?: string;
@@ -162,6 +165,11 @@ export interface ProviderPlaybackReport {
 export interface MediaServerProvider {
   verifyIdentity(signal?: AbortSignal): Promise<{ serverId: string; version: string }>;
   authenticate(username: string, password: string, signal?: AbortSignal): Promise<{ serverId: string; accountId: string; token: string }>;
+  adoptToken?(
+    token: string,
+    expected: { serverId: string; accountId: string },
+    signal?: AbortSignal,
+  ): Promise<{ serverId: string; accountId: string; token: string }>;
   logout(token: string, signal?: AbortSignal): Promise<void>;
   currentAccount(token: string, accountId: string, signal?: AbortSignal): Promise<{ accountId: string; policy: RemoteAccountPolicy }>;
   listLibraries(token: string, accountId: string, signal?: AbortSignal): Promise<ProviderLibrary[]>;
@@ -1156,6 +1164,8 @@ export function createMediaServerProvider(kind: MediaServerKind, transport: Medi
     case "jellyfin":
     case "emby":
       return createJellyfinCompatibleProvider(kind, transport);
+    case "plex":
+      return createPlexProvider(transport as unknown as import("./media-server-security.js").MediaServerTransport<import("./plex-vocabulary.js").PlexOperationArgs>);
     default: {
       const unsupported: never = kind;
       throw invalid(`The media-server provider kind is not supported: ${String(unsupported)}.`);
