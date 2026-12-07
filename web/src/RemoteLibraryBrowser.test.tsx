@@ -1332,6 +1332,19 @@ describe("RemoteLibraryBrowser preferences and detail", () => {
     expect(onPersistPrefs).toHaveBeenCalledWith("rlib_a", { sort: "size", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" });
   });
 
+  it("replaces a saved size sort for a plex library before the first request", async () => {
+    libraries = [library({ provider: "plex" })];
+    const views = emptyViews();
+    views.libraries["rlib_a"] = { sort: "size", order: "desc", favoritesOnly: false, groupSeries: false, view: "grid" };
+    browse = () => json(page([movie("m1", "One")]));
+    await render({ views });
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    expect(calls.browse[0]!.searchParams.get("sort")).toBe("name");
+    const sorting = host.querySelector<HTMLSelectElement>('select[aria-label="Sorting"]')!;
+    expect([...sorting.options].map((option) => option.value)).toEqual(["name", "added"]);
+    expect(sorting.textContent).not.toContain("By size");
+  });
+
   it("opens a film's detail with its versions and toggles its favourite", async () => {
     browse = () => json(page([movie("m1", "One")]));
     sources = () => json({ streams: [

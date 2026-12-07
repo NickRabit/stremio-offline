@@ -486,6 +486,7 @@
   <string name="media_server_personal_empty">Hier ist noch nichts.</string>
   <string name="media_server_personal_partial">Einige Einträge konnten nicht geladen werden.</string>
   <string name="media_server_provider_unknown">Medienserver</string>
+  <string name="media_server_provider_plex">Plex</string>
   <string name="err_media_server_format_unknown">Der Medienserver hat kein unterstütztes Format der Originaldatei angegeben.</string>
   <string name="sources_load_addons">Quellen aus Add-ons</string>
   <string name="sources_load_provider">Quellen laden</string>
@@ -549,6 +550,7 @@
   <string name="film_series_local">In der Mediathek</string>
   <string name="film_series_jellyfin">In Jellyfin</string>
   <string name="film_series_emby">In Emby</string>
+  <string name="film_series_plex">In Plex</string>
   <string name="film_series_remote">Auf einem Medienserver</string>
   <string name="film_series_watched">Gesehen</string>
   <string name="film_series_unreleased">Noch nicht erschienen</string>

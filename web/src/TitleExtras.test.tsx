@@ -188,14 +188,18 @@ describe("TitleExtrasRows", () => {
     expect(tiles[1]!.querySelector(".state.watched")).toBeNull();
   });
 
-  it("shows one remote label for a provider the client does not know", () => {
-    const available = ["local", "plex", "emby", "plex"] as unknown as FilmSeriesPart["available"];
+  it("names plex itself and folds an unknown provider into one remote label", () => {
+    const unknown = ["local", "kodi", "emby", "kodi"] as unknown as FilmSeriesPart["available"];
     mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
-      { tmdbId: 1, id: "tt1", name: "Remote", released: true, current: false, available, watched: false },
-      { tmdbId: 2, id: "tt2", name: "Other", released: true, current: false, available: [], watched: false },
+      { tmdbId: 1, id: "tt1", name: "Remote", released: true, current: false, available: unknown, watched: false },
+      { tmdbId: 3, id: "tt3", name: "Other", released: true, current: false, available: [], watched: false },
     ])}/>);
-    const state = host.querySelector(".film-series-part .state")!;
-    expect(state.textContent).toBe(`${t("filmSeries.local")}, ${t("filmSeries.remote")}, ${t("filmSeries.emby")}`);
+    expect(host.querySelector(".film-series-part .state")!.textContent).toBe(`${t("filmSeries.local")}, ${t("filmSeries.remote")}, ${t("filmSeries.emby")}`);
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 2, id: "tt2", name: "Plex", released: true, current: false, available: ["emby", "plex", "local"], watched: false },
+      { tmdbId: 4, id: "tt4", name: "Other", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    expect(host.querySelector(".film-series-part .state")!.textContent).toBe(`${t("filmSeries.emby")}, ${t("filmSeries.plex")}, ${t("filmSeries.local")}`);
   });
 
   it("renders a two-part film series when no people, videos or related titles exist", () => {

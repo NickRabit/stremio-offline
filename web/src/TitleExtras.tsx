@@ -281,7 +281,7 @@ function filmSeriesAvailability(available: readonly string[]): string {
   const labels: string[] = [];
   let remote = false;
   for (const kind of available) {
-    if (kind === "local" || kind === "jellyfin" || kind === "emby") labels.push(t(`filmSeries.${kind}`));
+    if (kind === "local" || kind === "jellyfin" || kind === "emby" || kind === "plex") labels.push(t(`filmSeries.${kind}`));
     else if (!remote) {
       labels.push(t("filmSeries.remote"));
       remote = true;

@@ -514,6 +514,7 @@
   <string name="media_server_personal_empty">Zatím tu nic není.</string>
   <string name="media_server_personal_partial">Některé položky se nepodařilo načíst.</string>
   <string name="media_server_provider_unknown">Mediální server</string>
+  <string name="media_server_provider_plex">Plex</string>
   <string name="err_media_server_format_unknown">Server neposkytl podporovaný formát původního souboru.</string>
   <string name="sources_load_addons">Zdroje z doplňků</string>
   <string name="sources_load_provider">Načíst zdroje</string>
@@ -583,6 +584,7 @@
   <string name="film_series_local">V knihovně</string>
   <string name="film_series_jellyfin">V Jellyfinu</string>
   <string name="film_series_emby">V Emby</string>
+  <string name="film_series_plex">V Plexu</string>
   <string name="film_series_remote">Na mediálním serveru</string>
   <string name="film_series_watched">Zhlédnuto</string>
   <string name="film_series_unreleased">Ještě nevyšlo</string>

@@ -12,6 +12,7 @@ const val UNKNOWN_MEDIA_SERVER_LABEL = "Media server"
 fun mediaServerLabel(provider: String?, unknownLabel: String): String = when (provider?.lowercase()) {
   "jellyfin" -> "Jellyfin"
   "emby" -> "Emby"
+  "plex" -> "Plex"
   else -> unknownLabel
 }
 

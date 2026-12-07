@@ -514,6 +514,7 @@
   <string name="media_server_personal_empty">Jeszcze nic tu nie ma.</string>
   <string name="media_server_personal_partial">Nie udało się wczytać niektórych elementów.</string>
   <string name="media_server_provider_unknown">Serwer multimediów</string>
+  <string name="media_server_provider_plex">Plex</string>
   <string name="err_media_server_format_unknown">Serwer multimediów nie podał obsługiwanego formatu oryginalnego pliku.</string>
   <string name="sources_load_addons">Źródła z dodatków</string>
   <string name="sources_load_provider">Załaduj źródła</string>
@@ -583,6 +584,7 @@
   <string name="film_series_local">W bibliotece</string>
   <string name="film_series_jellyfin">W Jellyfin</string>
   <string name="film_series_emby">W Emby</string>
+  <string name="film_series_plex">W Plex</string>
   <string name="film_series_remote">Na serwerze multimediów</string>
   <string name="film_series_watched">Obejrzany</string>
   <string name="film_series_unreleased">Jeszcze nie wydany</string>

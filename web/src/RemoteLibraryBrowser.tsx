@@ -8,7 +8,7 @@ import { useChildMode } from "./child-mode";
 import { relativeAge } from "./home-cards";
 import { formatRuntime } from "./runtime-format";
 import { localeTag, t, useI18n } from "./i18n";
-import { mediaServerLabel } from "./media-server-kinds";
+import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -249,6 +249,9 @@ const mergeDetailMeta = (base: RemoteItem, full: RemoteItem): RemoteItem => {
 const sortFor = (sort: LibraryViewPrefs["sort"]): RemoteItemSort =>
   sort === "added" || sort === "size" ? sort : "name";
 type RemoteItemSort = "name" | "added" | "size";
+const SORT_LABEL: Record<MediaServerSort, "library.sortName" | "library.sortAdded" | "library.sortSize"> = {
+  name: "library.sortName", added: "library.sortAdded", size: "library.sortSize",
+};
 const defaultPrefs = (): LibraryViewPrefs => ({ sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
 
 /** Carry-over key: the provider's version name alone, so a title or a library label can never match. */
@@ -939,7 +942,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setStack([]);
     setSearchInput("");
     setQuery("");
-    setSort(sortFor(prefs.sort));
+    setSort(clampMediaServerSort(sortFor(prefs.sort), memberMediaServerSorts(library.provider)));
     setDesc(prefs.order === "desc");
     setView(prefs.view);
     setNonce(0);
@@ -1071,7 +1074,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       pendingFocus.current = snapshot.focusId;
       setSearchInput(snapshot.searchInput);
       setQuery(snapshot.query);
-      setSort(snapshot.sort);
+      setSort(clampMediaServerSort(snapshot.sort, memberMediaServerSorts(library.provider)));
       setDesc(snapshot.desc);
       setStack(stack.slice(0, depth));
       return;
@@ -2052,9 +2055,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             <div className={`fold browse-fold${compact ? " closed" : ""}`}><div className="browse-fold-inner">
               {!detail && <div className="search-input"><Search/><input value={searchInput} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setSearchInput(event.target.value)}/></div>}
               {!detail && <select aria-label={t("common.sorting")} value={sort} onChange={(event) => changeSort(event.target.value as RemoteItemSort)}>
-                <option value="name">{t("library.sortName")}</option>
-                <option value="added">{t("library.sortAdded")}</option>
-                <option value="size">{t("library.sortSize")}</option>
+                {memberMediaServerSorts(selected.provider).map((value) => <option key={value} value={value}>{t(SORT_LABEL[value])}</option>)}
               </select>}
               {!detail && <button title={t(desc ? "common.descending" : "common.ascending")} aria-label={t(desc ? "common.descending" : "common.ascending")} aria-pressed={desc}
                 onClick={() => { const next = !desc; setDesc(next); persistPrefs({ order: next ? "desc" : "asc" }); }}>{desc ? <ArrowDown/> : <ArrowUp/>}</button>}

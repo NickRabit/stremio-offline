@@ -135,7 +135,7 @@ export interface FilmSeriesPart {
   poster?: string;
   released: boolean;
   current: boolean;
-  available: Array<"local" | "jellyfin" | "emby">;
+  available: Array<"local" | "jellyfin" | "emby" | "plex">;
   availabilityUnknown?: true;
   watched: boolean;
 }
@@ -333,6 +333,15 @@ export type MediaServerStatus = "disabled" | "available" | "unavailable" | "reau
 export type RemoteBrowseMode = "folders" | "titles";
 export type RemoteBrowseSort = "name" | "added" | "size";
 export type RemoteBrowseOrder = "asc" | "desc";
+/** One Plex resource the pin projection lists, with the addresses the dialog may pick. */
+export interface PlexResourceConnection { index: number; local: boolean; host: string; port: number }
+export interface PlexResource {
+  index: number; name: string; productVersion: string; eligible: boolean;
+  reason?: "shared" | "restricted";
+  connections: PlexResourceConnection[];
+}
+export interface PlexPin { handle: string; expiresAt: string; authUrl: string }
+export interface PlexPinStatus { state: "pending" | "expired" | "linked"; resources?: PlexResource[] }
 /** One connection as the administrator list answers it, runtime status included. */
 export interface MediaServerConnection {
   id: string; provider: MediaServerProvider; name: string; baseUrl: string;

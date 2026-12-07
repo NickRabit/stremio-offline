@@ -2218,6 +2218,11 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .media-server-form{display:grid;gap:12px}
 .media-server-form label,.media-server-field{display:grid;gap:6px;min-width:0}
 .media-server-form label>span,.media-server-field>span{font-size:10px;color:var(--muted)}
+.media-server-form .media-server-plex-choice{display:grid;gap:6px;margin:0;padding:0;border:0;min-width:0}
+.media-server-form .media-server-plex-choice>legend{font-size:10px;color:var(--muted);padding:0}
+.media-server-form .media-server-plex-option{display:flex;align-items:flex-start;gap:8px;font-size:12px}
+.media-server-form .media-server-plex-option small{display:block;color:var(--muted);font-size:10px}
+.media-server-plex-link{font-size:12px}
 .media-server-advanced{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--line)}
 .media-server-advanced>summary{font-size:11px;color:var(--muted);cursor:pointer}
 .media-server-discover{display:grid;gap:8px}

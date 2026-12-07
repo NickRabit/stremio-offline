@@ -340,7 +340,7 @@ class TitleExtrasTest {
     }
     compose.waitForIdle()
 
-    compose.onNodeWithText("Media server", substring = true).assertExists()
+    compose.onNodeWithText("Plex", substring = true).assertExists()
     compose.onNodeWithText("6.7 GB", substring = true).assertExists()
     compose.onNodeWithText("2160p", substring = true).assertExists()
     compose.onNodeWithText("HDR10", substring = true).assertExists()

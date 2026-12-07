@@ -108,7 +108,7 @@ const changeInput = async (input: HTMLInputElement, value: string) => {
 
 describe("Downloads origin", () => {
   it("labels an unknown remote origin as a media server", async () => {
-    await renderDownloads([job({ origin: { remote: "plex" as "jellyfin" } })]);
+    await renderDownloads([job({ origin: { remote: "kodi" as "jellyfin" } })]);
     expect(row("job-1").textContent).toContain(t("downloads.source", { source: t("mediaServer.provider.unknown") }));
   });
 });
