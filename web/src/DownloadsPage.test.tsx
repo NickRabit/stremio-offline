@@ -52,7 +52,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const render = async (jobs: Download[], window: DownloadWindowState | null, refresh = vi.fn(() => Promise.resolve()), speedLimitMbps: number | null = null) => {
+const render = async (
+  jobs: Download[],
+  window: DownloadWindowState | null,
+  refresh = vi.fn(() => Promise.resolve()),
+  speedLimitMbps: number | null = null,
+  admin = false,
+  onOpenSettings?: () => void,
+) => {
   await act(async () => {
     root.render(<Downloads
       jobs={jobs}
@@ -61,12 +68,13 @@ const render = async (jobs: Download[], window: DownloadWindowState | null, refr
       halt={null}
       queueWindow={window}
       speedLimitMbps={speedLimitMbps}
-      admin={false}
+      admin={admin}
       refresh={refresh}
       onError={vi.fn()}
       onReveal={vi.fn()}
       prefs={prefs}
       onPrefs={vi.fn()}
+      onOpenSettings={onOpenSettings}
     />);
   });
   return refresh;
@@ -106,6 +114,22 @@ describe("Downloads download window", () => {
     expect(now).toHaveBeenCalledWith("job-1", "now");
     expect(refresh).toHaveBeenCalledOnce();
   });
+
+  it("lets an administrator open Settings from the closed-window notice", async () => {
+    const onOpenSettings = vi.fn();
+    await render([], closed, undefined, null, true, onOpenSettings);
+    const button = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((candidate) => candidate.textContent?.trim() === "Change")!;
+
+    expect(button).not.toBeUndefined();
+    await act(async () => { button.click(); });
+    expect(onOpenSettings).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the Settings shortcut away from an ordinary account", async () => {
+    await render([], closed, undefined, 20);
+    expect(host.textContent).not.toContain("Change");
+  });
 });
 
 describe("Downloads speed limit", () => {
@@ -117,5 +141,18 @@ describe("Downloads speed limit", () => {
   it("says nothing while downloads are not limited", async () => {
     await render([], null);
     expect(host.textContent).not.toContain("Download speed is limited");
+  });
+
+  it("lets an administrator open Settings from the speed-limit notice", async () => {
+    const onOpenSettings = vi.fn();
+    await render([], null, undefined, 20, true, onOpenSettings);
+    const notice = [...host.querySelectorAll<HTMLElement>(".queue-info")]
+      .find((candidate) => candidate.textContent?.includes("Download speed is limited"))!;
+    const button = [...notice.querySelectorAll<HTMLButtonElement>("button")]
+      .find((candidate) => candidate.textContent?.trim() === "Change")!;
+
+    expect(button).not.toBeUndefined();
+    await act(async () => { button.click(); });
+    expect(onOpenSettings).toHaveBeenCalledOnce();
   });
 });

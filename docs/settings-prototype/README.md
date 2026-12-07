@@ -20,7 +20,7 @@ Every setting lives in one place. Other screens link to it rather than repeating
 | --- | --- |
 | Doplňky, Nastavení, Statistiky in the sidebar and the phone's **Více** menu | Nastavení and, for administrators, Statistiky. Doplňky becomes a section of Správa serveru. |
 | Seven tabs that scroll sideways on a phone | Desktop: a section index with its own scroll beside the content. Phone: the index is the first screen, and each row shows its current values. A section opens full screen, and back returns to the list at the same place with focus on the row. |
-| No search | **Hledat v nastavení** searches section names and every control name, for example “real” finds Real-Debrid under Pravidla výběru zdroje. A result opens the section and highlights the control. |
+| No search | **Hledat v nastavení** searches section names and every control name, for example “real” finds Real-Debrid under Služby a kanály oznámení. A result opens the section and highlights the control. |
 | The account menu opens whichever tab was used last | The account menu opens **Účet**. |
 
 ## Sections
@@ -30,8 +30,8 @@ Every setting lives in one place. Other screens link to it rather than repeating
 **Správa serveru:** Knihovny · Doplňky · Pravidla výběru zdroje · Stahování · Uživatelé · Zabezpečení a soukromí · Služby a kanály oznámení · Záloha · Diagnostika
 
 **Statistiky:**
-- **Provoz:** live playback, the selected period and all time, the graph with its series picker, breakdowns, and recent activity with its filters and pages.
-- **Přihlášení:** seven totals, worst sources with block and unblock, and attempts with filter and pages. Its periods stop at 90 days, the retention of the sign-in log.
+- Traffic only: live playback, the selected period and all time, the graph with its series picker, breakdowns, and recent activity with its filters and pages.
+- Sign-in attempts (seven totals, worst sources with block and unblock, attempts with filter and pages) live in **Zabezpečení a soukromí**, next to the address rules. Their periods stop at 90 days, the retention of the sign-in log.
 
 ## Who sees what
 
@@ -39,13 +39,14 @@ Every setting lives in one place. Other screens link to it rather than repeating
 | --- | --- | --- | --- | --- |
 | Moje předvolby | yes | yes | no (as today) | Search, interface size and signing out of this device still work. Everything else is read-only. Oznámení is hidden. |
 | Správa serveru | yes | no | no | Read-only. Pravidla výběru zdroje, Záloha and Diagnostika are hidden, as today. |
-| Statistiky | yes | no | no | Provoz only |
+| Statistiky | yes | no | no | yes (traffic only) |
 
 The add-on order works differently for the two roles. The server ignores an administrator's personal add-on order (`orderFor`), so an administrator sets the default order for everyone in Doplňky. An ordinary user gets **Doplňky dostupné vašemu účtu** under Zdroje a stahování. It shows their own source order, catalogue-only add-ons, and a name filter, and it is read-only in the restricted build.
 
 ## Moves that fix a defect
 
-- Blocked addresses and the never-block list leave Statistiky for Zabezpečení a soukromí. **Zablokovat…** in Statistiky opens that form with the address filled in. The reason is still required.
+- Sign-in attempts, blocked addresses and the never-block list leave Statistiky for Zabezpečení a soukromí. **Zablokovat…** on an attempt source fills the block form on the same page. The reason is still required.
+- Real-Debrid stays in Služby a kanály oznámení, next to TMDB: both are accounts connected with a token.
 - The artwork privacy switch (`secureMode`) leaves the personal Účet tab. It applies to every viewer.
 - The automatic manifest refresh moves next to **Obnovit vše**.
 - An add-on's Home feeds become **Výchozí řady Domova pro účty s přístupem**. They are defaults for Home screens nobody has edited. An account can still add or remove a catalogue in its own Domovská obrazovka.
@@ -61,7 +62,7 @@ The add-on order works differently for the two roles. The server ignores an admi
 ## Implementation notes
 
 - **Old links.** Keep the `addons` view as an alias. An administrator lands on Správa serveru → Doplňky; others land on Zdroje a stahování. This covers the empty-catalogue onboarding, a view restored after an update, and bookmarks. Map the old `stremio-offline-settings-tab` values to the new section ids.
-- **The “only torrents” hint in a title** sends an administrator to Real-Debrid. Others are told an administrator has to connect it.
+- **The “only torrents” hint in a title** sends an administrator to Real-Debrid in Služby a kanály oznámení. Others are told an administrator has to connect it.
 - **API.** Server routes and field names stay as they are. The Android TV client reads `/api/settings`, `/api/addons`, `/api/source-profiles` and `/api/home/layout`, and writes `/api/settings`.
 - **Tests.** `SettingsPage.test.tsx`, `title-detail-app.test.tsx`, `e2e/tests/settings.spec.ts` and the settings screenshot baselines name today's tabs. They move to the index, the section and back.
 - **Decided.** **Jazyk názvů ke stažení** stays visible to every account, as today, including accounts that may not download.

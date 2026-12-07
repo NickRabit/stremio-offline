@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
 import { appUrl } from "../../playwright.config";
+import { openSettingsSection } from "./nav";
 
 test("a signed-in phone approves an independent TV session and a lost poll can replay it", async ({ request, browser, playwright }) => {
   const username = `pair-${Date.now()}`;
@@ -36,7 +37,7 @@ test("a signed-in phone approves an independent TV session and a lost poll can r
     const pairing = await started.json() as { code: string; pollToken: string };
 
     await phone.getByRole("button", { name: "Settings", exact: true }).click();
-    await phone.getByRole("tab", { name: "Account", exact: true }).click();
+    await openSettingsSection(phone, "Account");
     await phone.getByRole("button", { name: "Pair a device", exact: true }).click();
     const dialog = phone.getByRole("dialog", { name: "Pair a device" });
     await dialog.getByLabel("Code on the device").fill(`${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`);

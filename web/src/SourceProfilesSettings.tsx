@@ -335,7 +335,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   };
 
   return <section className="panel settings-section source-profiles-section">
-    <SettingsSectionHead icon={<ListFilter/>} title={t(titleKey)} text={t(hintKey)}/>
+    <SettingsSectionHead icon={<ListFilter/>} title={t(titleKey)} text={t(hintKey)} keepLead/>
     {loading && <p className="identify-hint">{t("common.loading")}</p>}
     {loadError && <p className="login-error" role="alert">{loadError}</p>}
     {!loading && <ul className="source-profile-list">{profiles.map((profile) => {

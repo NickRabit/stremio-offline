@@ -16,3 +16,20 @@ export async function goToView(page: Page, name: string, more = "Více") {
   await page.locator("aside.sidebar nav").getByRole("button", { name: more, exact: true }).click();
   await menuItem(page, name).click();
 }
+
+/** Opens a Settings section by its exact name; on a phone returns to the index first. */
+export async function openSettingsSection(page: Page, name: string): Promise<void> {
+  const back = page.locator(".settings-back");
+  if (await back.isVisible()) await back.click();
+  const section = page.getByRole("tab", { name, exact: true });
+  const id = await section.getAttribute("id");
+  await section.click();
+  // On a phone the index hides once the section opens, so the tab is checked by its id.
+  await expect(page.locator(`[id="${id}"]`)).toHaveAttribute("aria-selected", "true");
+}
+
+/** Settings, then a section by its exact name (see openSettingsSection). */
+export async function openSettings(page: Page, section: string, settings = "Nastavení"): Promise<void> {
+  await goToView(page, settings);
+  await openSettingsSection(page, section);
+}

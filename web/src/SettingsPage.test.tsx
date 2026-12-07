@@ -4,8 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { SettingsPage } from "./SettingsPage";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
-import type { Session, Settings as AppSettings, SourceProfile } from "./types";
+import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./types";
 import { DEFAULT_SUBTITLE_STYLE } from "./subtitle-style";
+import { SETTINGS_SECTION_EVENT, openSettingsSection } from "./settings-sections";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -34,6 +35,19 @@ const sourceProfiles: SourceProfile[] = [
   { id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 1, operations: ["downloadToLibrary", "play"], policy: {} as SourceProfile["policy"] },
   { id: "best", nameKey: "rules.preset.best", template: "rules", revision: 1, operations: ["downloadToLibrary", "play"], policy: {} as SourceProfile["policy"] },
   { id: "my-language", nameKey: "rules.preset.myLanguage", template: "rules", revision: 1, operations: ["downloadToLibrary", "play"], policy: {} as SourceProfile["policy"] },
+];
+
+const addonFixtures: Addon[] = [
+  {
+    key: "both", role: "both", enabled: true, globalSearch: true,
+    displayUrl: "https://both.test/manifest.json",
+    manifest: { id: "org.both", name: "Both addon", version: "1.0.0", resources: ["catalog", "stream"], catalogs: [{ id: "top", type: "movie" }] },
+  },
+  {
+    key: "catalog", role: "catalog", enabled: true, globalSearch: true,
+    displayUrl: "https://catalog.test/manifest.json",
+    manifest: { id: "org.catalog", name: "Catalogue addon", version: "1.0.0", resources: ["catalog"], catalogs: [{ id: "new", type: "series" }] },
+  },
 ];
 
 let root: Root;
@@ -68,18 +82,22 @@ afterEach(() => {
 
 const render = async (over: Partial<AppSettings> = {}, restricted = false, role: Session["role"] = "user", profiles: SourceProfile[] | null = sourceProfiles) => {
   const onSave = vi.fn(() => Promise.resolve());
+  const onAddonsChanged = vi.fn(() => Promise.resolve());
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
-      onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]}
+      onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
-      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onNotify={vi.fn()} onError={vi.fn()}/>);
+      onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
+      onNotify={vi.fn()} onError={vi.fn()}/>);
   });
-  return { onSave };
+  return { onSave, onAddonsChanged };
 };
 
+const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
+
 const tab = (name: string) => {
-  const button = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    .find((candidate) => candidate.textContent?.trim() === name);
+  const button = [...settingsTabs()]
+    .find((candidate) => candidate.querySelector("span > span")?.textContent?.trim() === name);
   expect(button, `the ${name} tab is on screen`).toBeTruthy();
   return button!;
 };
@@ -87,6 +105,8 @@ const tab = (name: string) => {
 const selectTab = async (name: string) => {
   await act(async () => { tab(name).click(); await Promise.resolve(); });
 };
+
+const selectedTab = () => [...settingsTabs()].find((candidate) => candidate.getAttribute("aria-selected") === "true");
 
 const stubSourceProfiles = () => {
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
@@ -107,40 +127,87 @@ const stubSourceProfiles = () => {
 
 const startView = () => host.querySelector<HTMLSelectElement>('select[aria-label="Start page"]')!;
 
+const adminSections = [
+  "General",
+  "Appearance and browsing",
+  "Home screen",
+  "Playback and subtitles",
+  "Sources and downloads",
+  "Search and history",
+  "Notifications",
+  "Account",
+  "Libraries",
+  "Addons",
+  "Source selection rules",
+  "Downloads",
+  "Users",
+  "Security and privacy",
+  "Services and notification channels",
+  "Backup",
+  "Diagnostics",
+];
+const userSections = adminSections.slice(0, 8);
+
 describe("SettingsPage tabs", () => {
-  it("shows an administrator seven tabs and keeps the instance services out of Downloads", async () => {
-    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-      const url = String(input);
-      const notifications = notificationStub(url);
-      if (notifications) return notifications;
-      if (url.includes("/api/media-servers/libraries")) return Promise.resolve(json({ libraries: [] }));
-      if (url.includes("/api/media-servers")) return Promise.resolve(json({ connections: [], keyConfigured: true }));
-      if (url.includes("/api/libraries")) return Promise.resolve(json([]));
-      return Promise.resolve(json({}));
-    }));
-
+  it("shows an administrator all seventeen grouped sections with Addons after Libraries", async () => {
     await render({}, false, "admin");
-    expect([...host.querySelectorAll('.section-filter [role="tab"]')].map((candidate) => candidate.textContent))
-      .toEqual(["Libraries", "Home", "Playback", "Sources", "Downloads", "Services", "Account"]);
-
-    await selectTab("Downloads");
-    expect(host.querySelectorAll(".credentials-section")).toHaveLength(0);
-    expect(host.querySelector(".source-profiles-section")).toBeNull();
-    expect(host.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).toBeNull();
-
-    await selectTab("Services");
-    expect(host.querySelectorAll(".credentials-section")).toHaveLength(3);
-    expect(host.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).not.toBeNull();
+    expect([...settingsTabs()].map((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim()))
+      .toEqual(adminSections);
+    const names = [...settingsTabs()].map((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim());
+    expect(names.indexOf("Addons")).toBe(names.indexOf("Libraries") + 1);
+    expect(names.indexOf("Addons")).toBe(names.indexOf("Source selection rules") - 1);
+    expect([...host.querySelectorAll(".settings-group-label")].map((label) => label.textContent))
+      .toEqual(["My preferences", "Server administration"]);
+    expect(selectedTab()?.id).toBe("settings-tab-general");
   });
 
-  it("shows an ordinary account six tabs without Services", async () => {
+  it("shows an ordinary account exactly the eight personal sections", async () => {
     await render();
-    expect([...host.querySelectorAll('.section-filter [role="tab"]')].map((candidate) => candidate.textContent))
-      .toEqual(["Libraries", "Home", "Playback", "Sources", "Downloads", "Account"]);
-    expect([...host.querySelectorAll('.section-filter [role="tab"]')].some((candidate) => candidate.textContent === "Services")).toBe(false);
+    expect([...settingsTabs()].map((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim()))
+      .toEqual(userSections);
+    expect(host.querySelector(".settings-group-server")).toBeNull();
   });
 
-  const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('.section-filter [role="tab"]');
+  it("shows the administrator addons list, refresh interval and add toggle", async () => {
+    await render({}, false, "admin");
+    await selectTab("Addons");
+    const section = host.querySelector<HTMLElement>(".addons-section")!;
+    expect(section.textContent).toContain("Both addon");
+    expect(section.textContent).toContain("Catalogue addon");
+    expect(section.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).not.toBeNull();
+    expect(section.querySelector("form.addon-form")).toBeNull();
+    const add = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["addons.addAddon"])!;
+    expect(add.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { add.click(); });
+    expect(add.getAttribute("aria-expanded")).toBe("true");
+    expect(section.querySelector("form.addon-form input")).not.toBeNull();
+  });
+
+  it("keeps Addons visible but read-only for a restricted administrator", async () => {
+    await render({}, true, "admin");
+    await selectTab("Addons");
+    const section = host.querySelector<HTMLElement>(".addons-section")!;
+    expect(section.textContent).toContain("Both addon");
+    expect([...section.querySelectorAll("button")].some((button) => button.textContent?.trim() === en["addons.addAddon"])).toBe(false);
+    expect(section.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).toBeNull();
+    expect(section.querySelector("form.addon-form")).toBeNull();
+  });
+
+  it("keeps restricted sections entirely out of the index", async () => {
+    await render({}, true, "admin");
+    const names = [...settingsTabs()].map((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim());
+    expect(names).toHaveLength(13);
+    expect(names).toContain("Addons");
+    for (const hidden of ["Notifications", "Source selection rules", "Backup", "Diagnostics"]) {
+      expect(names).not.toContain(hidden);
+    }
+  });
+
   const pressTab = async (target: HTMLButtonElement, key: string) => {
     await act(async () => {
       target.focus();
@@ -148,7 +215,7 @@ describe("SettingsPage tabs", () => {
     });
   };
 
-  it("moves an administrator along the tab strip with the arrow keys and End", async () => {
+  it("uses vertical arrow keys and Home and End with one roving tab stop", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       const notifications = notificationStub(url);
@@ -162,39 +229,49 @@ describe("SettingsPage tabs", () => {
     }));
 
     await render({}, false, "admin");
-    const tabs = settingsTabs();
-    expect([...tabs].filter((candidate) => candidate.tabIndex === 0)).toHaveLength(1);
-    expect(tabs[0].textContent).toBe("Libraries");
-    expect(tabs[0].tabIndex).toBe(0);
-
-    await pressTab(tabs[0], "ArrowRight");
-    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(tabs[1]);
-    expect(tabs[1].tabIndex).toBe(0);
     expect([...settingsTabs()].filter((candidate) => candidate.tabIndex === 0)).toHaveLength(1);
-    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("home");
+    await pressTab(tab("General"), "ArrowDown");
+    expect(tab("Appearance and browsing").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Appearance and browsing"));
+    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("appearance");
 
-    await pressTab(tabs[1], "End");
-    const last = settingsTabs()[settingsTabs().length - 1];
-    expect(last.textContent).toBe("Account");
-    expect(last.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(last);
-    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("account");
+    await pressTab(tab("Appearance and browsing"), "ArrowUp");
+    expect(tab("General").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("General"));
+
+    await pressTab(tab("General"), "End");
+    expect(tab("Diagnostics").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Diagnostics"));
+    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("diagnostics");
+    await pressTab(tab("Diagnostics"), "Home");
+    expect(tab("General").getAttribute("aria-selected")).toBe("true");
+    expect(sessionStorage.getItem("stremio-offline-settings-tab")).toBe("general");
+    expect([...settingsTabs()].filter((candidate) => candidate.tabIndex === 0)).toHaveLength(1);
   });
 
-  it("ends on the last of the six tabs for an ordinary account", async () => {
+  it("maps old stored section ids to the visible personal sections", async () => {
+    stubSourceProfiles();
+    sessionStorage.setItem("stremio-offline-settings-tab", "services");
     await render();
-    const tabs = settingsTabs();
-    expect([...tabs].map((candidate) => candidate.textContent))
-      .toEqual(["Libraries", "Home", "Playback", "Sources", "Downloads", "Account"]);
-    expect([...tabs].filter((candidate) => candidate.tabIndex === 0)).toHaveLength(1);
+    expect(selectedTab()?.id).toBe("settings-tab-general");
 
-    await pressTab(tabs[0], "End");
-    const last = settingsTabs()[5];
-    expect(last.textContent).toBe("Account");
-    expect(last.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(last);
-    expect([...settingsTabs()].some((candidate) => candidate.textContent === "Services")).toBe(false);
+    sessionStorage.setItem("stremio-offline-settings-tab", "downloads");
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await render();
+    expect(selectedTab()?.id).toBe("settings-tab-sources");
+
+    sessionStorage.setItem("stremio-offline-settings-tab", "libraries");
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await render();
+    expect(selectedTab()?.id).toBe("settings-tab-appearance");
+
+    sessionStorage.setItem("stremio-offline-settings-tab", "libraries");
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await render({}, false, "admin");
+    expect(selectedTab()?.id).toBe("settings-tab-libraries");
   });
 
   it("configures the download window for an administrator only", async () => {
@@ -260,47 +337,53 @@ describe("SettingsPage tabs", () => {
 
   it("does not show the speed limit to an ordinary account", async () => {
     await render({}, false, "user");
-    await selectTab("Downloads");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === "Downloads")).toBe(false);
     expect(host.querySelector(`select[aria-label="${en["settings.speedLimit"]}"]`)).toBeNull();
   });
 
   it("does not show the download window to an ordinary account", async () => {
     await render({}, false, "user");
-    await selectTab("Downloads");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === "Downloads")).toBe(false);
     expect(host.querySelector(`select[aria-label="${en["settings.downloadWindow"]}"]`)).toBeNull();
     expect(host.querySelector(`input[aria-label="${en["settings.downloadWindowFrom"]}"]`)).toBeNull();
   });
 
-  it("opens a stored Services tab on Libraries for an ordinary account", async () => {
+  it("falls back to General for a stored Services tab on an ordinary account", async () => {
     sessionStorage.setItem("stremio-offline-settings-tab", "services");
     await render();
-    expect(host.querySelector('.section-filter [role="tab"][aria-selected="true"]')?.textContent).toBe("Libraries");
+    expect(selectedTab()?.id).toBe("settings-tab-general");
+  });
+
+  it("no longer puts the manifest refresh interval in Services", async () => {
+    await render({}, false, "admin");
+    await selectTab("Services and notification channels");
+    expect(host.querySelector(`select[aria-label="${en["settings.addonRefreshLabel"]}"]`)).toBeNull();
   });
 
   it("reopens a remembered Sources tab", async () => {
     sessionStorage.setItem("stremio-offline-settings-tab", "sources");
     await render();
-    expect(host.querySelector('.section-filter [role="tab"][aria-selected="true"]')?.textContent).toBe("Sources");
+    expect(selectedTab()?.id).toBe("settings-tab-sources");
     expect(host.textContent).toContain(en["settings.defaultsTitle"]);
   });
 
-  it("moves the start page onto the Home tab and saves the choice", async () => {
+  it("puts the start page in General and saves the choice", async () => {
     const { onSave } = await render();
-    expect(startView(), "the start page is not on the tab the page opens on").toBeNull();
-    await selectTab("Home");
     const control = startView();
+    expect(control, "the start page is on the page's first section").not.toBeNull();
     expect(control.value).toBe("catalog");
     await act(async () => { control.value = "library"; control.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(onSave).toHaveBeenCalledWith({ startView: "library" });
   });
 
-  it("puts the device-local interface scale directly after tile size and reports a limited window", async () => {
+  it("puts the device-local interface scale after the start page and reports a limited window", async () => {
     const width = vi.spyOn(window, "innerWidth", "get").mockReturnValue(1920);
     const height = vi.spyOn(window, "innerHeight", "get").mockReturnValue(1080);
     const { onSave } = await render({}, true);
-    await selectTab("Home");
     const titles = [...host.querySelectorAll<HTMLElement>(".setting-control strong")].map((element) => element.textContent);
-    expect(titles.indexOf(en["settings.uiScale"])).toBe(titles.indexOf(en["settings.tileSize"]) + 1);
+    expect(titles.indexOf(en["settings.uiScale"])).toBe(titles.indexOf(en["settings.startView"]) + 1);
 
     const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.uiScale"]}"]`)!;
     expect(select.disabled).toBe(false);
@@ -321,7 +404,6 @@ describe("SettingsPage tabs", () => {
 
   it("is disabled for a restricted account", async () => {
     await render({}, true);
-    await selectTab("Home");
     expect(startView().disabled).toBe(true);
     await selectTab("Account");
     expect(host.textContent).not.toContain(en["pair.title"]);
@@ -335,15 +417,15 @@ describe("SettingsPage tabs", () => {
 
   it("reopens the tab the session stored", async () => {
     await render();
-    await selectTab("Home");
+    await selectTab("Home screen");
     await act(async () => { root.unmount(); });
     root = createRoot(host);
     await render();
-    expect(host.querySelector('.section-filter [role="tab"][aria-selected="true"]')?.textContent).toBe("Home");
-    expect(startView()).not.toBeNull();
+    expect(selectedTab()?.id).toBe("settings-tab-home");
+    expect(host.querySelector(".home-layout-section")).not.toBeNull();
   });
 
-  it("shows an administrator the Libraries tab, and Playback only once it is chosen", async () => {
+  it("shows an administrator the Libraries section and Playback only once it is chosen", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       const notifications = notificationStub(url);
@@ -356,38 +438,396 @@ describe("SettingsPage tabs", () => {
     }));
 
     await render({}, false, "admin");
-    expect(host.querySelector(".library-manager"), "the manager is on the tab the page opens on").not.toBeNull();
+    expect(host.querySelector(".library-manager")).toBeNull();
     expect(host.querySelector('select[aria-label="Preferred audio language"]')).toBeNull();
-    await selectTab("Playback");
+    await selectTab("Libraries");
+    expect(host.querySelector(".library-manager")).not.toBeNull();
+    await selectTab("Playback and subtitles");
     expect(host.querySelector('select[aria-label="Preferred audio language"]')).not.toBeNull();
     expect(host.querySelector(`select[aria-label="${en["settings.streamSort"]}"]`)).toBeNull();
   });
 });
 
-describe("SettingsPage Home tab", () => {
-  it("shows the Home section to an ordinary account", async () => {
-    await render();
-    await selectTab("Home");
-    expect(host.querySelector(".home-layout-section")).not.toBeNull();
+describe("SettingsPage search and external opens", () => {
+  const search = async (value: string) => {
+    const input = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  it("finds Real-Debrid through its control name under Services, next to TMDB", async () => {
+    stubSourceProfiles();
+    await render({}, false, "admin");
+    await search("real");
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.section.services"]));
+    expect(hit).toBeTruthy();
+    expect(hit?.textContent).toContain(en["debrid.title"]);
+    await act(async () => { hit!.click(); await Promise.resolve(); });
+    expect(selectedTab()?.id).toBe("settings-tab-services");
+    const debrid = [...host.querySelectorAll<HTMLElement>(".credentials-section")]
+      .find((section) => section.textContent?.includes(en["debrid.title"]));
+    expect(debrid?.classList.contains("settings-reveal")).toBe(true);
   });
 
-  it("orders the Home rows before Appearance and Search", async () => {
+  it("shows Real-Debrid in Services and not in Source selection rules", async () => {
+    stubSourceProfiles();
+    await render({}, false, "admin");
+    await selectTab(en["settings.section.rules"]);
+    const grid = () => host.querySelector(".settings-grid")?.textContent ?? "";
+    expect(grid()).not.toContain(en["debrid.title"]);
+    await selectTab(en["settings.section.services"]);
+    expect(grid()).toContain(en["debrid.title"]);
+    expect(grid()).toContain(en["tmdb.title"]);
+  });
+
+  it("finds Addons by the manifest URL setting", async () => {
+    await render({}, false, "admin");
+    await search("manifest");
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.section.addons"]));
+    expect(hit).toBeTruthy();
+  });
+
+  it("reports no matching setting and hides administrator terms from an ordinary account", async () => {
     await render();
-    await selectTab("Home");
-    const sections = [...host.querySelectorAll("section")];
-    expect(sections.indexOf(host.querySelector(".home-layout-section")!))
-      .toBeLessThan(sections.indexOf(host.querySelector(".language-section")!));
-    expect(sections.indexOf(host.querySelector(".language-section")!))
-      .toBeLessThan(sections.indexOf(host.querySelector(".search-settings")!));
+    await search("speed");
+    expect(host.querySelectorAll(".settings-search-hit")).toHaveLength(0);
+    expect(host.querySelector(".settings-search-empty")?.textContent).toBe(en["settings.searchEmpty"]);
+
+    await search("nothing-matches");
+    expect(host.querySelector(".settings-search-empty")?.textContent).toBe(en["settings.searchEmpty"]);
+  });
+
+  it("opens Account from a pending request and from a mounted-page event", async () => {
+    await act(async () => { openSettingsSection("account"); });
+    await render();
+    expect(selectedTab()?.id).toBe("settings-tab-account");
+
+    await selectTab("General");
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(SETTINGS_SECTION_EVENT, { detail: "account" }));
+    });
+    expect(selectedTab()?.id).toBe("settings-tab-account");
+  });
+
+  it("uses an index and full-section detail view on a phone", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      media: "(max-width: 700px)",
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }));
+    await render();
+    const index = host.querySelector<HTMLElement>(".settings-index")!;
+    const content = host.querySelector<HTMLElement>(".settings-content")!;
+    expect(index.hidden).toBe(false);
+    expect(content.hidden).toBe(true);
+
+    await selectTab("Account");
+    expect(index.hidden).toBe(true);
+    expect(content.hidden).toBe(false);
+    // The index tab just disappeared, so focus lands on the heading of what opened.
+    expect(document.activeElement?.id).toBe("settings-section-heading");
+    expect(document.activeElement?.textContent).toBe("Account");
+    const back = host.querySelector<HTMLButtonElement>(".settings-back")!;
+    expect(back.textContent?.trim()).toBe(en["settings.back"]);
+    await act(async () => { back.click(); });
+    expect(index.hidden).toBe(false);
+    expect(content.hidden).toBe(true);
+    expect(document.activeElement).toBe(tab("Account"));
+  });
+
+  it("uses the index and detail view on a tablet held upright too", async () => {
+    // A 768 px wide window: a query matches only when the width limit it names is at least that.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? 0) >= 768,
+      media: query, onchange: null,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+      addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+    }));
+    await render();
+    expect(host.querySelector<HTMLElement>(".settings-content")!.hidden).toBe(true);
+    await selectTab("Account");
+    expect(host.querySelector<HTMLElement>(".settings-index")!.hidden).toBe(true);
+    expect(host.querySelector(".settings-back")).not.toBeNull();
+  });
+
+  it("keeps the arrow keys on the phone index and opens a section only on activation", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true, media: "(max-width: 700px)", onchange: null,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+      addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
+    }));
+    await render();
+    const index = host.querySelector<HTMLElement>(".settings-index")!;
+    const first = tab("General");
+    await act(async () => { first.focus(); first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    expect(index.hidden, "an arrow key must not leave the index").toBe(false);
+    expect(document.activeElement).toBe(tab("Appearance and browsing"));
+    expect(tab("Appearance and browsing").getAttribute("aria-selected")).toBe("true");
+    await act(async () => { tab("Appearance and browsing").click(); });
+    expect(index.hidden).toBe(true);
+  });
+
+  it("falls back to a visible section when the account loses administration", async () => {
+    await render({}, false, "admin");
+    await selectTab("Security and privacy");
+    expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`)).not.toBeNull();
+    await render({}, false, "user");
+    expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`), "a server control must not stay on screen").toBeNull();
+    expect(selectedTab()?.id).toBe("settings-tab-general");
+    expect(host.querySelector("#settings-panel")?.getAttribute("aria-labelledby")).toBe("settings-section-heading");
+    expect(host.querySelector("#settings-section-heading")?.textContent).toBe("General");
+  });
+
+  it("moves administrator sign-in controls into Security and privacy in order", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url === "/api/users/two-factor-requirement") return Promise.resolve(json({ required: false }));
+      if (url === "/api/security/rules") return Promise.resolve(json({
+        available: true,
+        bans: [{ id: "ban", kind: "manual", range: "2001:db8::5/128", startedAt: 1, expiresAt: null, actor: "ada", reason: null }],
+        exceptions: [],
+        currentAddress: "192.0.2.1",
+        canCreateBan: true,
+      }));
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
+    await render({}, false, "admin");
+    await selectTab("Security and privacy");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const sections = [...host.querySelectorAll<HTMLElement>(".settings-grid > section")];
+    expect(sections.map((section) => section.className.split(" ").find((name) =>
+      ["sign-in-settings", "sign-in-attempts-settings", "sign-in-rules-settings", "security-privacy-section"].includes(name))))
+      .toEqual(["sign-in-settings", "sign-in-attempts-settings", "sign-in-rules-settings", "security-privacy-section"]);
+    expect(host.querySelectorAll(".settings-section-head strong").length)
+      .toBe(new Set([...host.querySelectorAll(".settings-section-head strong")].map((node) => node.textContent)).size);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')).not.toBeNull();
+    expect(host.querySelector(".stats-rules-ban-form")).not.toBeNull();
+    expect(host.textContent).toContain(en["stats.rules.bans"]);
+    expect(host.textContent).toContain(en["stats.rules.exceptions"]);
+  });
+
+  it("keeps sign-in attempts and rules out of restricted Security", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url === "/api/users/two-factor-requirement") return Promise.resolve(json({ required: false }));
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
+    await render({}, true, "admin");
+    await selectTab("Security and privacy");
+
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')?.disabled).toBe(true);
+    expect(host.querySelector(".sign-in-rules-settings")).toBeNull();
+    expect(host.querySelector(".sign-in-attempts-settings")).toBeNull();
+    expect(host.querySelector(`select[aria-label="${en["settings.secureModeLabel"]}"]`)).not.toBeNull();
+  });
+
+  it("finds blocked sign-in addresses in Security", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url === "/api/users/two-factor-requirement") return Promise.resolve(json({ required: false }));
+      if (url === "/api/security/rules") return Promise.resolve(json({
+        available: true, bans: [], exceptions: [], currentAddress: "192.0.2.1", canCreateBan: true,
+      }));
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
+    await render({}, false, "admin");
+    const search = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "blocked");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hits = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")];
+    const hit = hits.find((candidate) => candidate.textContent?.includes(en["settings.section.security"]));
+    expect(hit).toBeTruthy();
+    await act(async () => { hit!.click(); await Promise.resolve(); });
+    // The term is a heading inside the blocking card, not a control label, and still gets revealed.
+    await vi.waitFor(() => expect(host.querySelector(".sign-in-rules-settings")?.classList.contains("settings-reveal")).toBe(true));
+  });
+
+  it("reveals the tile shape block searched in Appearance", async () => {
+    await render();
+    const input = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "tile shape");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hit = [...host.querySelectorAll<HTMLButtonElement>(".settings-search-hit")]
+      .find((candidate) => candidate.textContent?.includes(en["settings.tileShapes"]));
+    expect(hit).toBeTruthy();
+    await act(async () => { hit!.click(); await Promise.resolve(); });
+    expect(host.querySelector(".tile-shapes-heading")?.classList.contains("settings-reveal")).toBe(true);
+  });
+
+  it("shows the poster and media-server counters in Diagnostics for an administrator", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url.startsWith("/api/stats?hours=")) return Promise.resolve(json({
+        images: {
+          remote: { memory: 1, disk: 2, upstream: 3 },
+          library: { memory: 4, disk: 5, upstream: 6 },
+          catalog: { memory: 7, disk: 8, upstream: 9 },
+          home: { memory: 10, disk: 11, upstream: 12 },
+        },
+        provider: {
+          info: 0, login: 0, user: 0, views: 0, items: 0, directory: 0, match: 0,
+          detail: 0, ancestors: 0, versions: 0, artwork: 0, subtitle: 0, original: 0, playback: 0,
+        },
+      }));
+      if (url.startsWith("/api/diagnostics")) return Promise.resolve(json({
+        version: "test", uptimeSeconds: 60, playback: { capabilities: "ready", sessions: [], ffmpeg: { version: "8" } },
+        downloads: { byStatus: {}, failed: [] }, outbound: [], storage: [], logLevel: "INFO",
+      }));
+      if (url.startsWith("/api/logs")) return Promise.resolve(new Response("", { status: 200 }));
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await render({}, false, "admin");
+    await selectTab("Diagnostics");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    const counters = host.querySelector<HTMLElement>(".diagnostics-counters")!;
+    expect(counters.textContent).toContain(en["diag.countersTitle"]);
+    expect(counters.textContent).toContain(en["stats.images.title"]);
+    expect(counters.textContent).toContain(en["stats.provider.title"]);
+    expect(counters.querySelector(".stats-columns")).not.toBeNull();
+    expect(counters.querySelector(".stats-cards")).not.toBeNull();
+    const month = [...counters.querySelectorAll<HTMLButtonElement>(".stats-periods button")]
+      .find((button) => button.textContent === en["stats.period.month"])!;
+    expect(month.getAttribute("aria-pressed")).toBe("true");
+    const week = [...counters.querySelectorAll<HTMLButtonElement>(".stats-periods button")]
+      .find((button) => button.textContent === en["stats.period.week"])!;
+    await act(async () => {
+      week.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/stats?hours=168"))).toBe(true);
+  });
+
+  it("reveals a searched control that renders after the section opens", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/notifications/settings") {
+        return new Promise((resolve) => setTimeout(() => resolve(json({
+          available: true, prefs: { events: {}, allAccounts: false, quiet: null }, destinations: [],
+          channels: { ntfy: true, push: false }, vapidPublicKey: null, admin: false,
+        })), 30));
+      }
+      return notificationStub(url) ?? Promise.resolve(json({}));
+    }));
+    await render();
+    const search = host.querySelector<HTMLInputElement>(".settings-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "quiet");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hit = host.querySelector<HTMLButtonElement>(".settings-search-hit")!;
+    expect(hit.textContent).toContain(en["settings.section.notify"]);
+    await act(async () => { hit.click(); });
+    const quiet = () => [...host.querySelectorAll(".setting-control strong, .settings-section-head strong")]
+      .find((element) => element.textContent?.trim() === en["notifySettings.quiet"]);
+    for (let attempt = 0; attempt < 50 && !quiet(); attempt += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(quiet(), "the notification settings loaded").toBeTruthy();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(quiet()!.closest(".settings-reveal"), "the control is highlighted once it appears").not.toBeNull();
+
+    await selectTab("General");
+    await selectTab("Notifications");
+    expect(host.querySelector(".settings-reveal"), "an ordinary visit does not repeat the old hit").toBeNull();
   });
 });
 
-describe("SettingsPage Libraries tab", () => {
+describe("SettingsPage Home screen", () => {
+  it("shows the Home section to an ordinary account", async () => {
+    await render();
+    await selectTab("Home screen");
+    expect(host.querySelector(".home-layout-section")).not.toBeNull();
+  });
+
+  it("renders only the Home rows editor in its own section", async () => {
+    await render();
+    await selectTab("Home screen");
+    expect(host.querySelector(".home-layout-section")).not.toBeNull();
+    expect(host.querySelector(".language-section")).toBeNull();
+    expect(host.querySelector(".search-settings")).toBeNull();
+  });
+});
+
+describe("SettingsPage appearance section", () => {
+  const shapeLabels = [
+    en["nav.home"],
+    en["nav.catalog"],
+    en["nav.library"],
+    en["nav.favorites"],
+    en["nav.resume"],
+    en["nav.following"],
+    en["nav.lists"],
+    en["searchAll.title"],
+  ].map((title) => `${en["settings.tileShapes"]}: ${title}`);
+
   it("shows an ordinary account the same-titles control and no manager", async () => {
     await render();
+    await selectTab("Appearance and browsing");
     expect(host.querySelector('select[aria-label="Identical titles"]')).not.toBeNull();
     expect(host.querySelector(".library-manager")).toBeNull();
     expect(host.querySelector(".media-server-manager")).toBeNull();
+  });
+
+  it("shows all eight page shapes and saves the Favourites row independently", async () => {
+    const { onSave } = await render();
+    await selectTab("Appearance and browsing");
+    const section = host.querySelector<HTMLElement>(".appearance-section")!;
+    const controls = [...section.querySelectorAll<HTMLSelectElement>("select")]
+      .filter((select) => select.getAttribute("aria-label")?.startsWith(`${en["settings.tileShapes"]}: `));
+
+    expect(controls.map((select) => select.getAttribute("aria-label"))).toEqual(shapeLabels);
+    // Home starts in landscape and the other pages in portrait, so no option claims to be the default.
+    expect([...controls[0]!.options].map((option) => option.textContent)).toEqual(["Portrait", "Landscape"]);
+    expect(section.textContent).toContain(en["settings.tileShapesHint"]);
+
+    const favorites = controls.find((select) => select.getAttribute("aria-label") === shapeLabels[3])!;
+    await act(async () => {
+      favorites.value = "wide";
+      favorites.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onSave).toHaveBeenCalledWith({ favoritesTileShape: "wide" });
+  });
+
+  it("hides the Home shape and disables the remaining shapes in restricted mode", async () => {
+    await render({}, true);
+    await selectTab("Appearance and browsing");
+    const controls = [...host.querySelectorAll<HTMLSelectElement>(".appearance-section select")]
+      .filter((select) => select.getAttribute("aria-label")?.startsWith(`${en["settings.tileShapes"]}: `));
+
+    expect(controls).toHaveLength(7);
+    expect(controls.some((select) => select.getAttribute("aria-label") === shapeLabels[0])).toBe(false);
+    expect(controls.every((select) => select.disabled)).toBe(true);
   });
 });
 
@@ -402,11 +842,11 @@ describe("SettingsPage library row", () => {
   });
 });
 
-describe("SettingsPage Sources tab", () => {
-  it("shows the defaults, source order and administrator rules in order", async () => {
+describe("SettingsPage sources section", () => {
+  it("shows defaults, source order and download titles in order", async () => {
     stubSourceProfiles();
     await render({}, false, "admin");
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
 
     const defaults = host.querySelector<HTMLElement>(".source-defaults-section")!;
     expect(defaults.textContent).toContain(en["settings.defaultsTitle"]);
@@ -427,20 +867,44 @@ describe("SettingsPage Sources tab", () => {
     ]);
     expect(order.value).toBe("rule:balanced");
     expect(sourceOrder.textContent).toContain(en["settings.defaultRulesHint"]);
-    const rules = host.querySelector<HTMLElement>(".source-profiles-section")!;
-    expect(rules.textContent).toContain(en["settings.sourceRulesTitle"]);
-    expect(rules.textContent).toContain(en["settings.sourceRulesHint"]);
-    expect(rules.textContent).toContain(en["rules.preset.balanced"]);
+    // The file-name language shares the order card; no card promises download limits here.
+    expect(sourceOrder.querySelector(`select[aria-label="${en["settings.downloadTitleLanguage"]}"]`)).not.toBeNull();
+    expect(host.querySelector(".download-title-section")).toBeNull();
+    expect(host.querySelector(".source-profiles-section")).toBeNull();
 
     const sections = [...host.querySelectorAll<HTMLElement>(".settings-grid > section")];
     expect(sections.indexOf(defaults)).toBeLessThan(sections.indexOf(sourceOrder));
-    expect(sections.indexOf(sourceOrder)).toBeLessThan(sections.indexOf(rules));
+  });
+
+  it("shows an ordinary account the addons available to it in Sources and downloads", async () => {
+    stubSourceProfiles();
+    await render();
+    await selectTab("Sources and downloads");
+    const section = host.querySelector<HTMLElement>(".my-addons-section")!;
+    expect(section.textContent).toContain(en["settings.myAddonsTitle"]);
+    expect(section.textContent).toContain("Both addon");
+    expect(section.textContent).toContain("Catalogue addon");
+    expect([...settingsTabs()].some((candidate) =>
+      candidate.querySelector("span > span")?.textContent?.trim() === "Addons")).toBe(false);
+  });
+
+  it("lets an administrator open Addons from Sources and downloads", async () => {
+    stubSourceProfiles();
+    await render({}, false, "admin");
+    await selectTab("Sources and downloads");
+    const section = host.querySelector<HTMLElement>(".admin-addon-order-section")!;
+    expect(section.textContent).toContain(en["settings.adminAddonOrder"]);
+    const open = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["settings.openAddons"])!;
+    await act(async () => { open.click(); });
+    expect(selectedTab()?.id).toBe("settings-tab-addons");
+    expect(host.querySelector(".addons-section")).not.toBeNull();
   });
 
   it("saves the rule download and follow defaults and the source order", async () => {
     stubSourceProfiles();
     const { onSave } = await render();
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
 
     const choices = [
       [en["settings.defaultRulesDownloads"], { downloadSourceProfile: "best" }],
@@ -460,7 +924,7 @@ describe("SettingsPage Sources tab", () => {
   it("uses stored download and follow defaults", async () => {
     stubSourceProfiles();
     await render({ downloadSourceProfile: "best", followSourceProfile: "best", streamSort: "rule:best" });
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.defaultRulesDownloads"]}"]`)!.value).toBe("best");
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.defaultRulesFollows"]}"]`)!.value).toBe("best");
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSort"]}"]`)!.value).toBe("rule:best");
@@ -469,7 +933,7 @@ describe("SettingsPage Sources tab", () => {
   it("shows defaults and source order without rules to a non-admin", async () => {
     stubSourceProfiles();
     await render();
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
     expect(host.querySelector(`select[aria-label="${en["settings.defaultRulesDownloads"]}"]`)).not.toBeNull();
     expect(host.querySelector(`select[aria-label="${en["settings.defaultRulesFollows"]}"]`)).not.toBeNull();
     expect(host.querySelector(`select[aria-label="${en["settings.streamSort"]}"]`)).not.toBeNull();
@@ -481,7 +945,7 @@ describe("SettingsPage Sources tab", () => {
     stubSourceProfiles();
     const playOnly = sourceProfiles.map((profile) => ({ ...profile, operations: ["play", "downloadToDevice"] as SourceProfile["operations"] }));
     await render({}, false, "user", playOnly);
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
     expect(host.querySelector(".source-defaults-section")).toBeNull();
     expect(host.querySelector(`select[aria-label="${en["settings.defaultRulesDownloads"]}"]`)).toBeNull();
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSort"]}"]`)!.value).toBe("rule:balanced");
@@ -492,7 +956,7 @@ describe("SettingsPage Sources tab", () => {
     const mixed = sourceProfiles.map((profile) => profile.id === "best"
       ? { ...profile, operations: ["play"] as SourceProfile["operations"] } : profile);
     await render({}, false, "user", mixed);
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
     const downloads = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.defaultRulesDownloads"]}"]`)!;
     expect([...downloads.options].map((option) => option.value)).toEqual(["balanced", "my-language"]);
   });
@@ -500,9 +964,9 @@ describe("SettingsPage Sources tab", () => {
   it("disables the source preferences when restricted", async () => {
     stubSourceProfiles();
     await render({}, true);
-    await selectTab("Sources");
+    await selectTab("Sources and downloads");
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".settings-grid select")];
-    expect(selects).toHaveLength(3);
+    expect(selects).toHaveLength(4);
     expect(selects.every((select) => select.disabled)).toBe(true);
   });
 });
@@ -510,7 +974,7 @@ describe("SettingsPage Sources tab", () => {
 describe("SettingsPage playback options", () => {
   it("shows and saves the next-episode and skip controls", async () => {
     const { onSave } = await render({ upNextAt: "sec120", skipSegmentsAuto: true });
-    await selectTab("Playback");
+    await selectTab("Playback and subtitles");
     const next = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.upNextAtLabel"]}"]`)!;
     const skip = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.skipSegmentsLabel"]}"]`)!;
     expect(next.value).toBe("sec120");
@@ -531,7 +995,7 @@ describe("SettingsPage playback options", () => {
 
   it("saves a whole subtitle style when the size changes", async () => {
     const { onSave } = await render();
-    await selectTab("Playback");
+    await selectTab("Playback and subtitles");
     const size = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.subtitleSize"]}"]`)!;
 
     await act(async () => {
@@ -545,12 +1009,30 @@ describe("SettingsPage playback options", () => {
     });
   });
 
+  it("labels which subtitle style the switch is editing", async () => {
+    await render({ subtitleStyleHdr: { ...DEFAULT_SUBTITLE_STYLE, textOpacity: 75 } });
+    await selectTab("Playback and subtitles");
+    const editing = () => host.querySelector<HTMLElement>(".subtitle-editing");
+    expect(editing()?.textContent).toBe(en["settings.subtitleEditingSdr"]);
+
+    const hdr = [...host.querySelectorAll<HTMLButtonElement>(".filter-tabs button")]
+      .find((button) => button.textContent?.trim() === en["settings.subtitlePreviewHdr"])!;
+    await act(async () => { hdr.click(); });
+    expect(editing()?.textContent).toBe(en["settings.subtitleEditingHdr"]);
+  });
+
+  it("omits the subtitle editing label without an HDR style", async () => {
+    await render();
+    await selectTab("Playback and subtitles");
+    expect(host.querySelector(".subtitle-editing")).toBeNull();
+  });
+
   it("resets both subtitle styles together", async () => {
     const { onSave } = await render({
       subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE, size: 125 },
       subtitleStyleHdr: { ...DEFAULT_SUBTITLE_STYLE, textOpacity: 75 },
     });
-    await selectTab("Playback");
+    await selectTab("Playback and subtitles");
     const reset = [...host.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.trim() === en["settings.subtitleStyleReset"])!;
 
@@ -565,7 +1047,7 @@ describe("SettingsPage playback options", () => {
       subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE, size: 125 },
       subtitleStyleHdr: { ...DEFAULT_SUBTITLE_STYLE, textOpacity: 75 },
     }, true);
-    await selectTab("Playback");
+    await selectTab("Playback and subtitles");
     const section = host.querySelector<HTMLElement>(".subtitle-style-section")!;
     const controls = [...section.querySelectorAll<HTMLSelectElement | HTMLButtonElement>("select, button")];
 
@@ -575,7 +1057,7 @@ describe("SettingsPage playback options", () => {
 
   it("creates a dimmer HDR copy from Own style", async () => {
     const { onSave } = await render({ subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE, size: 150, color: "green" } });
-    await selectTab("Playback");
+    await selectTab("Playback and subtitles");
     const hdr = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.subtitleHdr"]}"]`)!;
 
     await act(async () => {

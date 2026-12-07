@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { catalogTrigger, chooseCatalog } from "./catalog-picker";
+import { openSettings, openSettingsSection } from "./nav";
 
 const signIn = async (page: import("@playwright/test").Page) => {
   await page.goto("/");
@@ -88,23 +89,24 @@ test.describe("restricted mode", () => {
     await expect(page.locator(".player-overlay")).toBeVisible();
     await page.locator(".player-overlay").getByRole("button", { name: "Close player" }).click();
 
-    await page.getByRole("button", { name: "Addons", exact: true }).click();
+    await openSettings(page, "Addons", "Settings");
     await expect(page.getByText("This instance is in restricted mode.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "E2E doplněk" })).toBeVisible();
     await expect(page.locator(".addon-form")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add addon", exact: true })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openSettingsSection(page, "Libraries");
     // The library list is readable, without the controls the API would refuse.
     const manager = page.locator(".library-manager");
     await expect(manager.locator(".library-admin-row")).toHaveCount(1);
     await expect(manager.getByRole("button", { name: "Add library", exact: true })).toHaveCount(0);
     await expect(manager.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
 
-    await page.getByRole("tab", { name: "Home", exact: true }).click();
+    await openSettingsSection(page, "General");
     await expect(page.getByRole("combobox", { name: "Interface language" })).toBeDisabled();
 
-    await page.getByRole("tab", { name: "Account", exact: true }).click();
+    await openSettingsSection(page, "Account");
     await expect(page.locator("button.diagnostics-toggle")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Change credentials" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Change picture" })).toHaveCount(0);

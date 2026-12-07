@@ -1,4 +1,4 @@
-import type { ReactNode, SyntheticEvent } from "react";
+import { createContext, useContext, type ReactNode, type SyntheticEvent } from "react";
 
 export const bytes = (value?: number) => {
   if (!value) return "—";
@@ -8,8 +8,16 @@ export const bytes = (value?: number) => {
   return `${Math.round(value / 1e3)} kB`;
 };
 
-/** Shared by the settings page and the sign-in card, so both look the same. */
-export function SettingsSectionHead({ icon, title, text }: { icon: ReactNode; title: string; text?: string }) {
+/** The title of the Settings section on screen. A card whose own head repeats it would print
+ *  the same heading twice in a row, so such a head is left out (see `SettingsSectionHead`). */
+export const SettingsSectionTitle = createContext<string | null>(null);
+
+/** Shared by the settings page and the sign-in card, so both look the same. Under a section of
+ *  the same name the head is dropped; `keepLead` keeps its text as a plain lead paragraph when
+ *  that text says something the section header does not. */
+export function SettingsSectionHead({ icon, title, text, keepLead = false }: { icon: ReactNode; title: string; text?: string; keepLead?: boolean }) {
+  const sectionTitle = useContext(SettingsSectionTitle);
+  if (sectionTitle !== null && title === sectionTitle) return keepLead && text ? <p className="settings-card-lead">{text}</p> : null;
   return <div className="settings-section-head"><i>{icon}</i><span><strong>{title}</strong>{text && <small>{text}</small>}</span></div>;
 }
 
@@ -39,3 +47,6 @@ export const hideBroken = (event: SyntheticEvent<HTMLImageElement>) => {
 export function Heading({ eyebrow, title }: { eyebrow: string; title: string }) {
   return <div className="heading"><small>{eyebrow}</small><h2>{title}</h2></div>;
 }
+
+export const normalizeSearchText = (value: string) =>
+  value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();

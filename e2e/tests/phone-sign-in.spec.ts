@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { appUrl } from "../../playwright.config";
+import { openSettingsSection } from "./nav";
 
 // The web sign-in by phone: a signed-out browser shows a code, a phone approves it, and the
 // browser ends up with its own session. Every requesting browser and every phone is an isolated
@@ -238,7 +239,8 @@ test("on localhost there is no QR: the code is approved from a signed-in phone's
 /** Opens Settings → Account → Pair a device whatever the interface language is. */
 const openPairDialog = async (page: Page) => {
   await page.getByRole("button", { name: /^(Settings|Nastavení)$/ }).first().click();
-  await page.getByRole("tab", { name: /^(Account|Účet)$/ }).click();
+  const account = await page.getByRole("tab", { name: "Account", exact: true }).count() ? "Account" : "Účet";
+  await openSettingsSection(page, account);
   await page.getByRole("button", { name: /^(Pair a device|Spárovat zařízení)$/ }).click();
 };
 

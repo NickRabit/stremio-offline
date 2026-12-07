@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseCatalog } from "../catalog-picker";
-import { goToView } from "../nav";
+import { goToView, openSettingsSection } from "../nav";
 
 // Baselines catch what the invariants cannot measure: spacing, overlap, truncation,
 // a control that quietly moved. They are kept to four screens on purpose -- every
@@ -115,7 +115,8 @@ test.describe("screenshots", () => {
       })) });
     });
     await openView(page, "Nastavení");
-    // The shot is the tab the page opens on: the library manager and its rows.
+    await openSettingsSection(page, "Knihovny");
+    // The shot is the Libraries section: the library manager and its rows.
     // The media-server section on the same tab has its own primary button.
     await expect(page.locator(".library-manager-section .library-manager-actions button.primary")).toBeVisible();
     // The report count is different on every run, and at the narrow viewports its width

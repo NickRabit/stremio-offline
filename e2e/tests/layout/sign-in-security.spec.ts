@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { goToView } from "../nav";
+import { openSettings } from "../nav";
 
 test("sign-in security rows fit long names and addresses", async ({ page }) => {
   const typedName = "A".repeat(64);
@@ -59,8 +59,8 @@ test("sign-in security rows fit long names and addresses", async ({ page }) => {
   } }));
 
   await page.goto("/");
-  await goToView(page, "Statistiky");
-  await page.getByRole("button", { name: "Zabezpečení přihlášení", exact: true }).click();
+  // Attempts sit next to the address rules in Settings, not in Statistics.
+  await openSettings(page, "Zabezpečení a soukromí");
 
   const security = page.locator(".stats-signins");
   await expect(security.getByText(typedName)).toBeVisible();

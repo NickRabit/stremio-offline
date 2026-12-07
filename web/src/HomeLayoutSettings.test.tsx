@@ -75,6 +75,71 @@ describe("HomeLayoutSettings", () => {
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Show Ready to play"]')!.checked).toBe(false);
   });
 
+  it("starts the catalogue picker closed and names how many rows it offers", async () => {
+    await render();
+    const picker = host.querySelector<HTMLDetailsElement>("details.home-layout-add")!;
+    expect(picker).not.toBeNull();
+    expect(picker.open).toBe(false);
+    expect(picker.querySelector("summary")?.textContent).toBe("Add a catalogue (1 available)");
+  });
+
+  it("searches offered catalogues without requiring diacritics and reports no match", async () => {
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id: trending, kind: "feed", label: "Přírodní · Trending", shown: false, position: 1, added: false },
+      ],
+      layout: { order: ["resume"], hidden: [], feeds: [] },
+    });
+    await render();
+    const picker = host.querySelector<HTMLDetailsElement>("details.home-layout-add")!;
+    await act(async () => { picker.querySelector("summary")!.click(); });
+    const search = picker.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(search, "prirodni");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(picker.querySelectorAll("li")).toHaveLength(1);
+    expect(picker.textContent).not.toContain("No catalogue matches the search.");
+
+    await act(async () => {
+      setter.call(search, "missing");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(picker.querySelectorAll("li")).toHaveLength(0);
+    expect(picker.textContent).toContain("No catalogue matches the search.");
+  });
+
+  it("keeps the picker open and its search after adding a catalogue", async () => {
+    vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    await render();
+    const picker = host.querySelector<HTMLDetailsElement>("details.home-layout-add")!;
+    await act(async () => { picker.querySelector("summary")!.click(); });
+    const search = picker.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(search, "Extra");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      picker.querySelector<HTMLButtonElement>('button[aria-label="Add Extra · Trending (movie)"]')!.click();
+    });
+    // The server answers with the catalogue added, so nothing is left to offer.
+    homeLayout.mockImplementation(async () => {
+      const next = layout();
+      return { ...next, rows: next.rows.map((row) => row.id === trending ? { ...row, added: true, shown: true } : row),
+        layout: { ...next.layout, order: [...next.layout.order, trending], feeds: [homeFeedSelectionKey("extra", "movie", "trending")] } };
+    });
+    await flushSave();
+    expect(homeLayout).toHaveBeenCalledTimes(2);
+    const live = host.querySelector<HTMLDetailsElement>("details.home-layout-add");
+    expect(live).toBe(picker);
+    expect(live!.open).toBe(true);
+    expect(live!.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe("Extra");
+    expect(live!.textContent).toContain("No catalogue matches the search.");
+  });
+
   it("tells two catalogues of the same name apart by their type", async () => {
     const movieTop = homeCatalogRowId("cinemeta", "movie", "top");
     const seriesTop = homeCatalogRowId("cinemeta", "series", "top");

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { libraryTool } from "./library-tools";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { openSettingsSection } from "./nav";
 
 // Its own root, outside the download directory: the walk of the download library must not
 // see it, and the layout baselines are taken against the tree the journeys leave behind.
@@ -125,6 +126,7 @@ test("a granted root is added, previewed and revoked without losing what it reme
 
   // Renaming belongs with the library's other settings, and the row follows the saved dialog.
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+  await openSettingsSection(page, "Knihovny");
   const manager = page.locator(".library-manager");
   await expect(manager.locator(".library-admin-row")).toHaveCount(2);
   const grantedRow = manager.locator(".library-admin-row", { hasText: "Granted" });
@@ -237,6 +239,7 @@ test("each kind's default library is claimed and released from the library row",
   // The dialog carries both switches, and the one the type rules out is off and disabled.
   await page.goto("/");
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+  await openSettingsSection(page, "Knihovny");
   const row = page.locator(".library-manager .library-admin-row", { hasText: "Sklad" });
   await row.getByRole("button", { name: "Upravit knihovnu" }).click();
   const editor = page.getByRole("dialog", { name: "Upravit knihovnu" });

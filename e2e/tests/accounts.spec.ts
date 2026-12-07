@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { openSettingsSection } from "./nav";
 
 // Two accounts on one instance, both signed in at the same time: the administrator the setup
 // project created, and the ordinary account this spec makes through the Users dialog. What the
@@ -24,7 +25,7 @@ const signIn = async (page: Page, account: { name: string; password: string }) =
 
 const openUsers = async (page: Page) => {
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-  await page.getByRole("tab", { name: "Účet", exact: true }).click();
+  await openSettingsSection(page, "Uživatelé");
   await expect(page.locator(".user-manager-section")).toBeVisible();
 };
 
@@ -74,7 +75,7 @@ test.describe("accounts", () => {
       // An ordinary account, made through the dialog an administrator actually uses.
       await openUsers(page);
       await page.getByRole("button", { name: "Přidat účet" }).click();
-      const dialog = page.getByRole("dialog", { name: "Upravit účet" });
+      const dialog = page.getByRole("dialog", { name: "Přidat účet" });
       await dialog.getByLabel("Uživatelské jméno").fill(guest.name);
       await dialog.getByLabel("Heslo", { exact: true }).fill(guest.password);
 
@@ -102,7 +103,9 @@ test.describe("accounts", () => {
 
       await dialog.getByRole("button", { name: "Založit účet" }).click();
       await expect(page.getByText("Účet vytvořen.")).toBeVisible();
-      await dialog.getByRole("button", { name: "Zavřít" }).click();
+      // The created account stays open, and the editor now names itself after editing.
+      const editor = page.getByRole("dialog", { name: "Upravit účet" });
+      await editor.getByRole("button", { name: "Zavřít" }).click();
 
       const row = accountRow(page, guest.name);
       await expect(row.locator(".user-admin-state")).toHaveText("Uživatel");
@@ -112,12 +115,12 @@ test.describe("accounts", () => {
         .toHaveText("Vidí všechny knihovny i doplňky podle role.");
 
       await row.getByRole("button", { name: "Upravit" }).click();
-      await dialog.getByRole("tab", { name: /^Knihovny/ }).click();
-      const library = dialog.getByRole("checkbox", { name: libraryGrant(granted.name) });
+      await editor.getByRole("tab", { name: /^Knihovny/ }).click();
+      const library = editor.getByRole("checkbox", { name: libraryGrant(granted.name) });
       await library.click();
       await expect(library).toBeChecked();
       // The tick is what the administrator just did; the count is what the server says.
-      await dialog.getByRole("button", { name: "Zavřít" }).click();
+      await editor.getByRole("button", { name: "Zavřít" }).click();
       await page.locator(".user-manager-section").getByRole("button", { name: "Obnovit" }).click();
       await expect(row.locator(".library-admin-counts")).toHaveText("Knihovny: 1 · Doplňky: 0");
 
@@ -142,31 +145,33 @@ test.describe("accounts", () => {
       // what the instance runs, and the two credential panels would name the providers.
       // The panel head is a `strong`, not a heading, so the title is matched as exact text.
       const panel = (title: string) => guestPage.locator(`.settings-section .settings-section-head strong:text-is("${title}")`);
-      // Knihovny: the same-titles control is the account's own, the libraries are not.
-      await guestPage.getByRole("tab", { name: "Knihovny", exact: true }).click();
+      // Appearance: the same-titles control is the account's own, the libraries are not.
+      await openSettingsSection(guestPage, "Vzhled a procházení");
       for (const instanceOnly of ["Místní knihovny", "Úložiště"]) {
         await expect(panel(instanceOnly), `${instanceOnly} configures the instance, so an ordinary account is not shown it`).toHaveCount(0);
       }
-      await expect(panel("Knihovna"), `Knihovna is the account's own setting and stays`).toHaveCount(1);
+      await expect(guestPage.getByLabel("Stejné tituly"), "the same-titles control is the account's own setting and stays").toBeVisible();
       // An instance-wide control inside a panel the account does keep goes with it.
       await expect(guestPage.getByLabel("Automatické dohledání metadat")).toHaveCount(0);
 
       // Přehrávání: the playback defaults are personal.
-      await guestPage.getByRole("tab", { name: "Přehrávání", exact: true }).click();
+      await openSettingsSection(guestPage, "Přehrávání a titulky");
       await expect(panel("Přehrávání"), `Přehrávání is the account's own setting and stays`).toHaveCount(1);
 
       // Stahování: the title language is personal, the queue is not.
-      await guestPage.getByRole("tab", { name: "Stahování", exact: true }).click();
-      await expect(panel("Stahování"), `Stahování is the account's own setting and stays`).toHaveCount(1);
+      await openSettingsSection(guestPage, "Zdroje a stahování");
+      await expect(guestPage.locator(".setting-control strong", { hasText: "Jazyk názvů ke stažení" }), "the download title language is the account's own setting and stays").toHaveCount(1);
       await expect(guestPage.getByLabel("Souběžná stahování")).toHaveCount(0);
-      await expect(guestPage.getByRole("tab", { name: "Služby" }), "an ordinary account cannot see the instance services").toHaveCount(0);
+      await expect(guestPage.locator(".settings-group-label", { hasText: "Správa serveru" }), "an ordinary account cannot see server administration").toHaveCount(0);
+      await expect(guestPage.getByRole("tab", { name: "Uživatelé", exact: true }), "an ordinary account cannot see server users").toHaveCount(0);
 
-      // Domů: the appearance choices are personal.
-      await guestPage.getByRole("tab", { name: "Domů", exact: true }).click();
-      await expect(panel("Vzhled"), `Vzhled is the account's own setting and stays`).toHaveCount(1);
+      // Appearance: the tile choices are personal.
+      await openSettingsSection(guestPage, "Vzhled a procházení");
+      await expect(guestPage.getByRole("heading", { name: "Vzhled a procházení", exact: true }), "Appearance is the account's own setting and stays").toBeVisible();
+      await expect(guestPage.getByLabel("Stejné tituly")).toHaveCount(1);
 
       // Účet: the account's own sign-in, never the users, the privacy switch or the backups.
-      await guestPage.getByRole("tab", { name: "Účet", exact: true }).click();
+      await openSettingsSection(guestPage, "Účet");
       for (const instanceOnly of ["Soukromí", "Záloha konfigurace", "Diagnostika"]) {
         await expect(panel(instanceOnly), `${instanceOnly} configures the instance, so an ordinary account is not shown it`).toHaveCount(0);
       }
@@ -220,21 +225,21 @@ test.describe("accounts", () => {
       const [addon] = await page.request.get("/api/addons")
         .then((response) => response.json() as Promise<Array<{ manifest: { name: string } }>>);
       await row.getByRole("button", { name: "Upravit" }).click();
-      await dialog.getByRole("tab", { name: /^Doplňky/ }).click();
-      const addonBox = dialog.getByRole("checkbox", { name: addonGrant(addon.manifest.name) });
+      await editor.getByRole("tab", { name: /^Doplňky/ }).click();
+      const addonBox = editor.getByRole("checkbox", { name: addonGrant(addon.manifest.name) });
       await addonBox.click();
       await expect(addonBox).toBeChecked();
-      await dialog.getByRole("button", { name: "Zavřít" }).click();
+      await editor.getByRole("button", { name: "Zavřít" }).click();
       const seen = await guestPage.request.get("/api/addons")
         .then((response) => response.json() as Promise<Array<{ manifest: { name: string } }>>);
       expect(seen.map((entry) => entry.manifest.name)).toEqual([addon.manifest.name]);
 
       // Withdrawing the library reaches the account on its next read.
       await row.getByRole("button", { name: "Upravit" }).click();
-      await dialog.getByRole("tab", { name: /^Knihovny/ }).click();
+      await editor.getByRole("tab", { name: /^Knihovny/ }).click();
       await library.click();
       await expect(library).not.toBeChecked();
-      await dialog.getByRole("button", { name: "Zavřít" }).click();
+      await editor.getByRole("button", { name: "Zavřít" }).click();
       expect(await guestPage.request.get("/api/libraries").then((response) => response.json()),
         "the library is gone from the account's next read").toEqual([]);
 
@@ -252,14 +257,14 @@ test.describe("accounts", () => {
       // gets it back. What used to be the reason for sweeping still has to hold -- the very
       // next edit of that addon must go through, although the dashboard cannot name the id.
       await row.getByRole("button", { name: "Upravit" }).click();
-      await dialog.getByRole("tab", { name: /^Doplňky/ }).click();
+      await editor.getByRole("tab", { name: /^Doplňky/ }).click();
       // Granted further up and never withdrawn, so it is read rather than clicked: clicking
       // it here took the grant away and then asserted it was there.
       await expect(addonBox).toBeChecked();
-      await dialog.getByRole("tab", { name: /^Účet/ }).click();
-      await dialog.getByLabel("Role").selectOption("admin");
-      await expect(dialog.getByText("Vidí všechny knihovny i doplňky podle role.").first()).toBeVisible();
-      await dialog.getByRole("button", { name: "Zavřít" }).click();
+      await editor.getByRole("tab", { name: /^Účet/ }).click();
+      await editor.getByLabel("Role").selectOption("admin");
+      await expect(editor.getByText("Vidí všechny knihovny i doplňky podle role.").first()).toBeVisible();
+      await editor.getByRole("button", { name: "Zavřít" }).click();
 
       const guestId = await page.request.get("/api/users")
         .then((response) => response.json() as Promise<Array<{ id: string; username: string }>>)
@@ -280,10 +285,10 @@ test.describe("accounts", () => {
       // And back down: the panes return with the ticks the account had, so nothing has to be
       // rebuilt by hand.
       await row.getByRole("button", { name: "Upravit" }).click();
-      await dialog.getByLabel("Role").selectOption("user");
-      await dialog.getByRole("tab", { name: /^Doplňky/ }).click();
+      await editor.getByLabel("Role").selectOption("user");
+      await editor.getByRole("tab", { name: /^Doplňky/ }).click();
       await expect(addonBox, "the grant came back with the role").toBeChecked();
-      await dialog.getByRole("button", { name: "Zavřít" }).click();
+      await editor.getByRole("button", { name: "Zavřít" }).click();
     } finally {
       // The instance goes back to the state it was found in even when an assertion failed, and
       // a failure while cleaning up must not hide the one that brought the run here.

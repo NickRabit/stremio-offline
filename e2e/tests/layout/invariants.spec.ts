@@ -1,13 +1,13 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { chooseCatalog } from "../catalog-picker";
-import { goToView, menuItem } from "../nav";
+import { goToView, menuItem, openSettingsSection } from "../nav";
 
 // Assertions that hold in every viewport, checked without stored baselines. They
 // catch the class of bug this project keeps shipping -- content escaping the
 // screen sideways, controls too small to hit, the wrong navigation for the size --
 // and unlike screenshots they never need refreshing.
 
-const VIEWS = ["Domů", "Katalog", "Knihovna", "Oblíbené", "Pokračovat ve sledování", "Stahování", "Doplňky", "Nastavení", "Statistiky"] as const;
+const VIEWS = ["Domů", "Katalog", "Knihovna", "Oblíbené", "Pokračovat ve sledování", "Stahování", "Nastavení", "Statistiky"] as const;
 // What the compact navigation keeps on screen; the rest sits behind More.
 const COMPACT = ["Domů", "Katalog", "Knihovna", "Stahování", "Více"] as const;
 
@@ -85,13 +85,15 @@ test.describe("layout invariants", () => {
     expect(await smallFields(page), "Downloads filters").toEqual([]);
 
     await openView(page, "Nastavení");
-    for (const tab of await page.getByRole("tab").allTextContents()) {
-      await page.getByRole("tab", { name: tab, exact: true }).click();
-      await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
-      expect(await smallFields(page), `Settings ${tab}`).toEqual([]);
+    const settingsTabs = page.locator('.settings-index [role="tablist"] [role="tab"]');
+    const tabNames = await settingsTabs.evaluateAll((tabs) => tabs.map((tab) =>
+      tab.querySelector("span > span")?.textContent?.trim() ?? ""));
+    for (const name of tabNames) {
+      await openSettingsSection(page, name);
+      expect(await smallFields(page), `Settings ${name}`).toEqual([]);
     }
 
-    await page.getByRole("tab", { name: "Knihovny", exact: true }).click();
+    await openSettingsSection(page, "Knihovny");
     const libraryManager = page.locator(".library-manager-section");
     await libraryManager.getByRole("button", { name: "Upravit knihovnu", exact: true }).first().click();
     const libraryEdit = page.getByRole("dialog", { name: "Upravit knihovnu" });
@@ -146,9 +148,10 @@ test.describe("layout invariants", () => {
       return route.fulfill({ response, json: { ...body, rows: [...body.rows, row("arranged", true), row("offered", false)] } });
     });
     await openView(page, "Nastavení");
-    await page.getByRole("tab", { name: "Domů", exact: true }).click();
+    await openSettingsSection(page, "Domovská obrazovka");
     const list = page.locator(".home-layout-list");
     await expect(list.getByText(label)).toBeVisible();
+    await page.locator(".home-layout-add summary").click();
     await expect(page.locator(".home-layout-add").getByText(label)).toBeVisible();
 
     const { scrollWidth, clientWidth, offenders } = await horizontalOverflow(page);
@@ -170,7 +173,7 @@ test.describe("layout invariants", () => {
     const { code } = await started.json() as { code: string };
 
     await openView(page, "Nastavení");
-    await page.getByRole("tab", { name: "Účet", exact: true }).click();
+    await openSettingsSection(page, "Účet");
     await page.getByRole("button", { name: "Spárovat zařízení", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Spárovat zařízení" });
     await dialog.getByLabel("Kód na zařízení").fill(code);
@@ -233,12 +236,11 @@ test.describe("layout invariants", () => {
     await expect(page.locator("aside.sidebar nav button:visible")).toHaveCount(COMPACT.length);
     await more.click();
     await expect(more).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Oblíbené", "Seznamy", "Pokračovat ve sledování", "Sledované", "Doplňky", "Nastavení", "Statistiky"]) {
+    for (const name of ["Oblíbené", "Seznamy", "Pokračovat ve sledování", "Sledované", "Nastavení", "Statistiky"]) {
       await expect(menuItem(page, name), `${name} is in More`).toBeVisible();
     }
     await expect(menuItem(page, "Odhlásit")).toHaveCount(0);
-    // A badge in More asks for attention; the number of installed add-ons never does.
-    await expect(page.getByRole("menuitem", { name: "Doplňky", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Doplňky", exact: true })).toHaveCount(0);
     const menu = (await page.getByRole("menu").boundingBox())!;
     const viewport = page.viewportSize()!;
     expect(menu.x).toBeGreaterThanOrEqual(-1);
@@ -297,7 +299,8 @@ test.describe("layout invariants", () => {
         .map(({ element, box }) => ({ label: element.getAttribute("aria-label") || element.textContent?.trim().slice(0, 20) || element.tagName, box: { x: box.x, y: box.y, width: box.width, height: box.height }, small: box.width < size || box.height < size })),
     [selector, minimum] as const);
 
-    await goToView(page, "Doplňky");
+    await openView(page, "Nastavení");
+    await openSettingsSection(page, "Doplňky");
     await expect(page.locator(".addon-order button").first()).toBeVisible();
     const arrows = await measure(".addon-card .addon-order button");
     expect(arrows.length, "two addons show their priority arrows").toBeGreaterThanOrEqual(2);
@@ -324,8 +327,8 @@ test.describe("layout invariants", () => {
   // It guards the width, not the clipping that a scrolling dialog body can also cause:
   // that one depends on how tall the dialog's content happens to be.
   for (const dialog of [
-    { view: "Nastavení", open: "Upravit knihovnu", card: ".library-edit-card" },
-    { view: "Doplňky", open: "Upravit doplněk", card: ".addon-edit-card" },
+    { section: "Knihovny", open: "Upravit knihovnu", card: ".library-edit-card" },
+    { section: "Doplňky", open: "Upravit doplněk", card: ".addon-edit-card" },
   ] as const) {
     test(`removal options stay inside the ${dialog.open} dialog`, async ({ page }) => {
       if (dialog.open === "Upravit doplněk") {
@@ -339,10 +342,15 @@ test.describe("layout invariants", () => {
           ] });
         });
       }
-      await openView(page, dialog.view);
+      await openView(page, "Nastavení");
+      await openSettingsSection(page, dialog.section);
       await page.getByRole("button", { name: dialog.open }).first().click();
       const card = page.locator(dialog.card);
       await expect(card).toBeVisible();
+      if (dialog.open === "Upravit doplněk") {
+        await card.locator("details.addon-edit-section > summary")
+          .filter({ has: page.getByRole("heading", { name: "Akce", exact: true }) }).click();
+      }
 
       const disclosure = card.locator(".library-admin-danger");
       // The summary is styled `display:inline-flex`, which costs it the implicit button
@@ -400,7 +408,7 @@ test.describe("layout invariants", () => {
     await openView(page, "Nastavení");
     // The page tablist is the one outside the dialog that is opened below; the dialog has a
     // tab of the same name once it is up.
-    await page.getByRole("tab", { name: "Účet", exact: true }).click();
+    await openSettingsSection(page, "Uživatelé");
     const edit = page.locator(".user-manager-section").getByRole("button", { name: "Upravit", exact: true });
     await expect(edit).toBeVisible();
     await edit.click();

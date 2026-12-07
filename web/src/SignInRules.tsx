@@ -5,6 +5,11 @@ import type { BanDuration, SignInRules as SignInRulesValue } from "./types";
 
 const DURATIONS = ["hour", "day", "week", "permanent"] as const satisfies readonly BanDuration[];
 
+/** Fired after a block rule or an exception changes, so the attempts card and the rules card on
+ *  the same page read the new list instead of showing a stale "blocked" state. */
+export const SIGN_IN_RULES_EVENT = "stremio-offline:sign-in-rules";
+export const announceSignInRulesChanged = () => window.dispatchEvent(new Event(SIGN_IN_RULES_EVENT));
+
 export interface SignInRulesNotice {
   range: string;
   ranges: string;

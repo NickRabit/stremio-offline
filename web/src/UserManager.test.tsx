@@ -55,10 +55,10 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, onWrite, onNotify = vi.fn(), onError = vi.fn() }:
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onAddonsChanged, onNotify = vi.fn(), onError = vi.fn() }:
   { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
-    lists?: Array<{ id: string; name: string; own?: boolean }>; locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean;
-    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onNotify?: (message: string) => void;
+    lists?: Array<{ id: string; name: string; own?: boolean }>; locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean; tvAddonActive?: boolean;
+    onWrite?: (url: string, body: Record<string, unknown>) => unknown; onAddonsChanged?: () => void; onNotify?: (message: string) => void;
     onError?: (error: unknown) => void }) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if ((init?.method ?? "GET") !== "GET") {
@@ -72,6 +72,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     if (url === "/api/media-servers") return json({ connections: remoteLibraries.map((row) => ({ id: row.connectionId, name: row.connectionId })), keyConfigured: true });
     if (url === "/api/libraries") return json(libraries);
     if (url === "/api/addons") return json(addons);
+    if (url.startsWith("/api/tv-addon/installation")) return json({ active: tvAddonActive });
     if (url === "/api/security/locks") return failLocks ? json({ error: "down", messageKey: "err.signInUnavailable" }, 503) : json({ available: true, locks });
     if (url === "/api/media-servers/libraries") {
       if (failRemote) return json({ error: "The media servers could not be read.", messageKey: "err.mediaServerUnavailable" }, 502);
@@ -79,7 +80,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     }
     return json({});
   });
-  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onError={onError} onNotify={onNotify}/>); });
+  await act(async () => { root.render(<UserManager session={session} restricted={restricted} onAccountsChanged={onAccountsChanged} onAddonsChanged={onAddonsChanged} onError={onError} onNotify={onNotify}/>); });
   await flush();
 };
 
@@ -111,6 +112,17 @@ const fill = async (label: string, value: string) => {
   expect(input, `"${label}" is on screen`).toBeTruthy();
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   await act(async () => { setter.call(input, value); input!.dispatchEvent(new Event("input", { bubbles: true })); });
+};
+
+const editAccount = async (username: string) => {
+  const row = [...host.querySelectorAll<HTMLElement>(".user-admin-row")]
+    .find((candidate) => candidate.querySelector("strong")?.textContent === username);
+  expect(row, `the "${username}" row is on screen`).toBeTruthy();
+  const edit = [...row!.querySelectorAll<HTMLButtonElement>("button")]
+    .find((candidate) => candidate.textContent?.trim() === "Edit");
+  expect(edit, `"${username}" has an edit action`).toBeTruthy();
+  await act(async () => { edit!.click(); await Promise.resolve(); });
+  await flush();
 };
 
 it("shows the accounts to an administrator and nothing at all to an ordinary user", async () => {
@@ -209,6 +221,50 @@ it("a demoted account gets its grant panes back with the ticks it had", async ()
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Films is visible to this account"]')?.checked).toBe(true);
   await openPane("Addons");
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Alpha is available to this account"]')?.checked).toBe(true);
+});
+
+it("names the dialog after what it does: adding a new account or editing one", async () => {
+  await mount({ session: admin, users: [account()] });
+  const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Add account");
+  expect(add, "the add action is on screen").toBeTruthy();
+  await act(async () => { add!.click(); await Promise.resolve(); });
+  await flush();
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Add account");
+  await clickLabel("Close");
+  await editAccount(account().username);
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Edit account");
+});
+
+it("shows a managed child's TV link only for an enabled child account", async () => {
+  const child = account({ id: "usr_child", username: "kid", role: "user", child: true, disabled: false });
+  const adult = account({ id: "usr_adult", username: "adult", role: "user", child: false, disabled: false });
+  const disabledChild = account({ id: "usr_off", username: "off", role: "user", child: true, disabled: true });
+  await mount({ session: admin, users: [child, adult, disabledChild, account()] });
+
+  await editAccount("kid");
+  expect(host.querySelector(".user-edit-section.tv-addon-child")).not.toBeNull();
+  expect(host.textContent).toContain("TV add-on link");
+  await clickLabel("Close");
+
+  await editAccount("adult");
+  expect(host.querySelector(".user-edit-section.tv-addon-child")).toBeNull();
+  await clickLabel("Close");
+
+  await editAccount("off");
+  expect(host.querySelector(".user-edit-section.tv-addon-child")).toBeNull();
+});
+
+it("keeps the user editor open when Escape closes the child's reveal dialog", async () => {
+  const child = account({ id: "usr_child", username: "kid", role: "user", child: true, disabled: false });
+  await mount({ session: admin, users: [child, account()], tvAddonActive: true });
+  await editAccount("kid");
+  await vi.waitFor(() => expect(host.textContent).toContain("Link active for kid"));
+  await clickText("Show link");
+  expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  expect(host.querySelector(".user-edit-card")).not.toBeNull();
+  expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
 });
 
 it("a library tick writes the whole grant list back to the library", async () => {
@@ -652,34 +708,6 @@ it("a new account ticks the enabled remote libraries and can override that", asy
   expect(patched).toEqual([{ url: "/api/remote-libraries/rlib_off", body: { allowedUsers: ["usr_00000005"] } }]);
 });
 
-it("loads and saves the two-factor requirement, and puts a refused change back", async () => {
-  const writes: Array<{ url: string; body: Record<string, unknown> }> = [];
-  await mount({
-    session: admin, users: [account()],
-    onWrite: (url, body) => { writes.push({ url, body }); return { required: true }; },
-  });
-  const box = host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')!;
-  expect(box.checked).toBe(false);
-  expect(box.disabled).toBe(false);
-  await clickBox("Require two-factor sign-in for administrators");
-  await flush();
-
-  expect(writes).toEqual([{ url: "/api/users/two-factor-requirement", body: { required: true } }]);
-  expect(box.checked).toBe(true);
-
-  const onError = vi.fn();
-  await act(async () => root.unmount());
-  root = createRoot(host);
-  await mount({
-    session: admin, users: [account()], onError,
-    onWrite: () => json({ error: "Turn on two-factor sign-in for your own account first.", messageKey: "err.twoFactorSelfFirst" }, 409),
-  });
-  await clickBox("Require two-factor sign-in for administrators");
-  await flush();
-  expect(host.querySelector<HTMLInputElement>('input[aria-label="Require two-factor sign-in for administrators"]')?.checked).toBe(false);
-  expect(onError).toHaveBeenCalledTimes(1);
-});
-
 it("badges an account that has two-factor sign-in and turns it off after confirmation", async () => {
   const bob = account({ id: "usr_00000002", username: "bob", role: "user", twoFactor: true });
   const confirmMock = vi.fn(() => true);
@@ -792,4 +820,22 @@ it("still lets an administrator add accounts when the sign-in locks cannot be re
   const add = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === "Add account");
   expect(add?.disabled).toBe(false);
   expect(onError).toHaveBeenCalledTimes(1);
+});
+
+it("an addon grant changed here tells the shared addon list to catch up", async () => {
+  // The Add-ons editor submits the whole grant list from the shared copy, so a stale copy would
+  // quietly hand back access revoked here.
+  const bob = account({ id: "usr_00000002", username: "bob", role: "user" });
+  const onAddonsChanged = vi.fn();
+  await mount({
+    session: admin, users: [account(), bob],
+    addons: [addon({ allowedUsers: ["usr_00000002"] })],
+    onWrite: (url) => url.startsWith("/api/addons/") ? addon({ allowedUsers: [] }) : undefined,
+    onAddonsChanged,
+  });
+  await editAccount("bob");
+  await openPane("Addons");
+  await clickBox("Alpha is available to this account");
+  await flush();
+  expect(onAddonsChanged).toHaveBeenCalledTimes(1);
 });

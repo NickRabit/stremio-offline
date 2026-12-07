@@ -10,6 +10,7 @@ import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, MediaServerProvider, Session, UserAccount, UserPermissions, UserRole } from "./types";
 import { PasswordInput } from "./PasswordInput";
+import { TvAddonSettings } from "./TvAddonSettings";
 
 const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
   jellyfin: "mediaServer.provider.jellyfin",
@@ -50,8 +51,10 @@ const remoteGrantLabel = (remote: AdminRemoteLibrary, libraries: AdminRemoteLibr
 
 /** The accounts of this instance. Only an administrator renders it; an ordinary user is
  *  never shown the rows, let alone offered a control the API would refuse. */
-export function UserManager({ session, restricted = false, onChanged, onAccountsChanged, onNotify, onError }: {
+export function UserManager({ session, restricted = false, onChanged, onAccountsChanged, onAddonsChanged, onNotify, onError }: {
   session: Session; restricted?: boolean; onChanged?: () => void;
+  /** An addon grant changed here: the shared addon list the Add-ons editor submits from must catch up. */
+  onAddonsChanged?: () => void;
   /** An account was edited or removed: who may switch profiles, this session included, may have changed. */
   onAccountsChanged?: () => void;
   onNotify: (message: string) => void; onError: (error: unknown) => void;
@@ -66,16 +69,13 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
-  const [requirementKnown, setRequirementKnown] = useState(false);
 
   const load = async () => {
     setLoaded(false);
-    const [rows, nextLibraries, nextAddons, nextRemote, servers, requirement, nextLocks] = await Promise.allSettled([
+    const [rows, nextLibraries, nextAddons, nextRemote, servers, nextLocks] = await Promise.allSettled([
       api.users(), api.libraries(), api.addons(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
       restricted ? Promise.resolve({ connections: [], keyConfigured: true }) : api.mediaServers(),
-      api.twoFactorRequirement(),
       restricted ? Promise.resolve({ available: false } as const) : api.signInLocks(),
     ]);
     if (rows.status === "fulfilled") setAccounts(rows.value);
@@ -85,16 +85,12 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       ...library, connectionName: servers.status === "fulfilled"
         ? servers.value.connections.find((connection) => connection.id === library.connectionId)?.name : undefined,
     })));
-    if (requirement.status === "fulfilled") {
-      setTwoFactorRequired(requirement.value.required === true);
-      setRequirementKnown(true);
-    }
     if (nextLocks.status === "fulfilled") {
       setSignInLocks(nextLocks.value.available
         ? new Map(nextLocks.value.locks.map((lock) => [lock.userId, lock.until]))
         : new Map());
     }
-    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers, requirement]
+    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers]
       .find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
     setLoaded(true);
@@ -119,19 +115,6 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     setAccounts((rows) => rows.map((row) => row.role === "admin" ? row : {
       ...row, [field]: Math.max(0, (row[field] ?? 0) + Number(after.includes(row.id)) - Number(before.includes(row.id))),
     }));
-
-  const setRequirement = async (next: boolean) => {
-    const previous = twoFactorRequired;
-    setTwoFactorRequired(next);
-    setBusy(true);
-    try {
-      const answer = await api.setTwoFactorRequirement(next);
-      setTwoFactorRequired(answer.required === true);
-    } catch (error) {
-      setTwoFactorRequired(previous);
-      onError(error);
-    } finally { setBusy(false); }
-  };
 
   const remove = async (account: UserAccount) => {
     if (!confirm(t("users.deleteConfirm", { name: account.username }))) return;
@@ -159,11 +142,6 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   };
 
   return <div className="user-manager">
-    <label className="user-switch">
-      <span className="switch"><input type="checkbox" checked={twoFactorRequired} disabled={restricted || !requirementKnown || busy}
-        aria-label={t("users.twoFactorRequire")} onChange={(event) => void setRequirement(event.target.checked)}/><span/></span>
-      <span><strong>{t("users.twoFactorRequire")}</strong><small>{t("users.twoFactorRequireHint")}</small></span>
-    </label>
     {restricted
       ? <p className="identify-hint">{t("users.restrictedHint")}</p>
       : <div className="library-manager-actions">
@@ -230,6 +208,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       onAddonUpdated={(addon) => {
         updateGrantCounts("addons", addons.find((row) => row.key === addon.key)?.allowedUsers ?? [], addon.allowedUsers ?? []);
         setAddons((rows) => rows.map((row) => row.key === addon.key ? addon : row));
+        onAddonsChanged?.();
       }}
       onChanged={onChanged} onRemove={remove} onNotify={onNotify} onError={onError}/>}
   </div>;
@@ -261,6 +240,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
   const [avatarPicker, setAvatarPicker] = useState(false);
+  const [tvRevealOpen, setTvRevealOpen] = useState(false);
   const [homeLists, setHomeLists] = useState<Array<{ id: string; name: string }> | null>(null);
   /** What a new account will be granted the moment it exists. Everything switched on is
    *  ticked to begin with, because an account that can see nothing is a support call rather
@@ -286,10 +266,10 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const addonKey = (key: string) => `addon:${key}`;
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy && !avatarPicker) onClose(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy && !avatarPicker && !tvRevealOpen) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [avatarPicker, busy, onClose]);
+  }, [avatarPicker, busy, onClose, tvRevealOpen]);
 
   useEffect(() => {
     if (!account?.child) return;
@@ -480,7 +460,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
       <span><strong>{label}</strong>{hint && <small>{hint}</small>}</span>
     </label>;
 
-  return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("users.editAccount")}
+  return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t(creating ? "users.addAccount" : "users.editAccount")}
     onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div className="panel identify-card dialog-split user-edit-card">
       <div className="identify-head">
@@ -534,6 +514,10 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
               <small>{t("users.homeListHint")}</small>
             </label>}
           </>}
+          {account && currentRole === "user" && account.child && !account.disabled &&
+            <TvAddonSettings variant="embedded" child={{ id: account.id, username: account.username }}
+              session={session} restricted={restricted} onNotify={onNotify} onError={onError}
+              onRevealOpenChange={setTvRevealOpen}/>}
           {account && <>
             <label className="user-edit-field">
               <span>{t("users.sessionLifetime")}</span>

@@ -3,7 +3,6 @@ import { api } from "./api";
 import type { StatsActivityPage, ActiveStream, StatsBucket, StatsSeries, StatsSummary } from "./types";
 import { FilterTabs } from "./FilterTabs";
 import { localeTag, serverText, t, useI18n } from "./i18n";
-import { SignInSecurity } from "./SignInSecurity";
 
 const size = (value: number) => !value ? "0 B"
   : value >= 1e12 ? `${(value / 1e12).toFixed(2)} TB`
@@ -69,56 +68,6 @@ const stamp = (point: StatsSummary["points"][number], step: StatsSummary["step"]
   if (step === "day") return date.toLocaleDateString(localeTag(), { day: "numeric", month: "numeric" });
   return date.toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
 };
-
-function ImageCountsPanel({ images }: { images: NonNullable<StatsSummary["images"]> }) {
-  const columns = [
-    ["remote", "stats.images.remote"],
-    ["library", "stats.images.library"],
-    ["catalog", "stats.images.catalog"],
-    ["home", "stats.images.home"],
-  ] as const;
-  const rows = [
-    ["memory", "stats.images.memory"],
-    ["disk", "stats.images.disk"],
-    ["upstream", "stats.images.upstream"],
-  ] as const;
-  return <section className="panel stats-images">
-    <h3>{t("stats.images.title")}</h3>
-    <p className="stats-hint">{t("stats.images.hint")}</p>
-    <div className="stats-columns">
-      {columns.map(([key, label]) => <div key={key} className="stats-card">
-        <small>{t(label)}</small>
-        {rows.map(([from, row]) => <span key={from}>{t(row)}: {images[key][from].toLocaleString(localeTag())}</span>)}
-      </div>)}
-    </div>
-  </section>;
-}
-
-/** What the server asked Emby or Jellyfin for: every request that really left the process, by the
- *  operation behind it. A picture or a listing answered from a cache is not in here. */
-function ProviderCallsPanel({ provider }: { provider: NonNullable<StatsSummary["provider"]> }) {
-  const kinds = [
-    "directory", "items", "match",
-    "detail", "ancestors", "versions",
-    "artwork", "subtitle", "original", "playback",
-    "views", "user", "info", "login",
-  ] as const;
-  const total = kinds.reduce((sum, kind) => sum + provider[kind], 0);
-  return <section className="panel">
-    <h3>{t("stats.provider.title")}</h3>
-    <p className="stats-hint">{t("stats.provider.hint")}</p>
-    <div className="stats-cards">
-      <div className="stats-card">
-        <small>{t("stats.provider.total")}</small>
-        <strong>{total.toLocaleString(localeTag())}</strong>
-      </div>
-      {kinds.map((kind) => <div key={kind} className="stats-card">
-        <small>{t(`stats.provider.${kind}`)}</small>
-        <span>{provider[kind].toLocaleString(localeTag())}</span>
-      </div>)}
-    </div>
-  </section>;
-}
 
 function Card({ title, window }: { title: string; window: { bytes: number; count: number } }) {
   return <div className="stats-card">
@@ -313,11 +262,9 @@ function ActivityHistory({ hours, onError }: { hours: number; onError: (error: u
   </section>;
 }
 
-/** `restricted` drops the sign-in security section: a restricted instance refuses its reads
- *  and every rule change, so offering it would only produce errors. */
-export function StatsPanel({ onError, restricted = false }: { onError: (error: unknown) => void; restricted?: boolean }) {
+/** Traffic only: sign-in attempts live next to the address rules in Settings → Security. */
+export function StatsPanel({ onError }: { onError: (error: unknown) => void }) {
   const { t } = useI18n();
-  const [section, setSection] = useState<"traffic" | "signIns">("traffic");
   const [hours, setHours] = useState(720);
   const [displayed, setDisplayed] = useState<{ hours: number; data: StatsSummary } | null>(null);
   const displayedRef = useRef(displayed);
@@ -354,17 +301,21 @@ export function StatsPanel({ onError, restricted = false }: { onError: (error: u
     api.stats(hours)
       .then((data) => { if (alive) setDisplayed({ hours, data }); })
       .catch((error) => {
-        if (!alive || section !== "traffic") return;
+        if (!alive) return;
         onError(error);
         const shown = displayedRef.current;
         if (shown) setHours(shown.hours);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [hours, section]);
+  }, [hours]);
 
   const summary = displayed?.data ?? null;
   const stale = Boolean(displayed && loading && displayed.hours !== hours);
+  const period = summary?.points.reduce((total, point) => ({
+    bytes: total.bytes + point.bytes,
+    count: total.count + point.count,
+  }), { bytes: 0, count: 0 });
 
   const toggle = (id: string) => setChosen((current) => {
     const next = new Set(current);
@@ -388,44 +339,30 @@ export function StatsPanel({ onError, restricted = false }: { onError: (error: u
     });
     return { lines, colors };
   }, [summary, chosen]);
-  const periods = section === "signIns" ? PERIODS.filter((period) => period.hours <= 2160) : PERIODS;
 
   return <section className="stats-page">
     <div className="stats-head">
       <div>
-        <h2>{section === "signIns" ? t("stats.section.signIns") : t("stats.title")}</h2>
-        <p>{section === "signIns" ? "\u00a0" : summary?.since
+        <h2>{t("stats.title")}</h2>
+        <p>{summary?.since
           ? t("stats.lead", { since: new Date(summary.since).toLocaleDateString(localeTag()) })
           : summary ? t("stats.leadEmpty") : "\u00a0"}</p>
       </div>
       <div className="stats-head-controls">
-        {!restricted && <FilterTabs className="stats-sections" label={t("stats.section.group")} value={section} onChange={(value) => {
-          setSection(value);
-          if (value === "signIns" && hours > 2160) setHours(2160);
-        }} tabs={[
-          { value: "traffic", label: t("stats.section.traffic") },
-          { value: "signIns", label: t("stats.section.signIns") },
-        ]}/>}
         <FilterTabs className="stats-periods" label={t("stats.periodGroup")} value={String(hours)} onChange={(value) => setHours(Number(value))}
-          tabs={periods.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
+          tabs={PERIODS.map((period) => ({ value: String(period.hours), label: t(period.key) }))}/>
       </div>
     </div>
 
-    {section === "traffic" ? <>
+    <>
       <Live streams={streams} now={now}/>
 
       {!summary ? <p className="stats-empty">{loading ? t("common.loading") : t("stats.loadFailed")}</p> : <div
         className={stale ? "stats-body stats-stale" : "stats-body"} aria-busy={stale ? true : undefined}>
         <div className="stats-cards">
-          <Card title={t("stats.card.hour")} window={summary.hour}/>
-          <Card title={t("stats.card.day")} window={summary.day}/>
-          <Card title={t("stats.card.week")} window={summary.week}/>
-          <Card title={t("stats.card.month")} window={summary.month}/>
+          <Card title={t("stats.card.period")} window={period!}/>
           <Card title={t("stats.card.total")} window={summary.total}/>
         </div>
-
-        {summary.images && <ImageCountsPanel images={summary.images}/>}
-        {summary.provider && <ProviderCallsPanel provider={summary.provider}/>}
 
         <section className="panel stats-graph">
           <div className="stats-graph-head">
@@ -450,6 +387,6 @@ export function StatsPanel({ onError, restricted = false }: { onError: (error: u
           <Breakdown title={t("stats.bySource")} kind="source" items={summary.sources} chosen={chosen} onToggle={toggle} colors={colors}/>
         </div>
       </div>}
-    </> : <SignInSecurity hours={hours} onError={onError}/>}
+    </>
   </section>;
 }

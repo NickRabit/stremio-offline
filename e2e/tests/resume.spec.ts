@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView } from "./nav";
+import { goToView, openSettings, openSettingsSection } from "./nav";
 
 test("resume collection includes every existing local file and supports paging and filters", async ({ request }) => {
   const directory = path.resolve("e2e/.tmp/downloads/resume-test");
@@ -69,6 +69,7 @@ test("a library kept out of Continue watching hides its rows and keeps their pos
     await goToView(page, "Pokračovat ve sledování");
     await expect(card(), "the section drops it too").toHaveCount(0);
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+    await openSettingsSection(page, "Knihovny");
     const row = page.locator(".library-manager .library-admin-row", { hasText: library.name });
     await row.getByRole("button", { name: "Upravit knihovnu" }).click();
     const editor = page.getByRole("dialog", { name: "Upravit knihovnu" });
@@ -101,8 +102,10 @@ test("an addon kept out of Continue watching hides its titles and keeps their po
     .find((entry: { key: string }) => entry.key === addon.key).showInContinueWatching as boolean;
   // The switch is staged in the addon dialog, so flipping it is two steps: set and save.
   const setContinueWatching = async (on: boolean) => {
-    await page.getByRole("button", { name: "Doplňky", exact: true }).click();
+    await openSettings(page, "Doplňky");
     await card().getByRole("button", { name: "Upravit doplněk" }).click();
+    await dialog().locator("details.addon-edit-section > summary")
+      .filter({ has: page.getByRole("heading", { name: "Chování", exact: true }) }).click();
     await expect(toggle()).toBeVisible();
     await expect(toggle()).toBeChecked({ checked: !on });
     await toggle().click();

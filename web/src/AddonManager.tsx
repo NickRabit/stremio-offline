@@ -1,5 +1,6 @@
-import { FormEvent, useEffect, useState, useRef } from "react";
+import { FormEvent, useEffect, useState, useRef, type ReactNode } from "react";
 import { useDialogFocus } from "./dialog-focus";
+import { useDialogViewport } from "./dialog-viewport";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, FileJson, PackagePlus, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
@@ -7,7 +8,7 @@ import { DownloadRuleEditor } from "./DownloadRuleEditor";
 import { Heading, hideBroken } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
 import { t, useI18n } from "./i18n";
-import type { Addon, AddonDownloadSettings, LibraryView } from "./types";
+import type { Addon, AddonDownloadSettings, LibraryView, UserAccount } from "./types";
 import { homeCatalogSelectionKey } from "../../server/src/home";
 import { useUnsavedDraft } from "./unsaved-drafts";
 
@@ -39,10 +40,11 @@ const cloneDownloadSettings = (value: AddonDownloadSettings): AddonDownloadSetti
 /** The addon page: a summary card per addon and one dialog that owns its settings.
  *  Only the two list actions -- the on/off switch and the priority arrows -- write
  *  straight away; everything else is staged in the dialog and saved in one PATCH. */
-export function AddonManager({ addons, libraries = [], restricted = false, admin = true, onChanged, onNotify, onError }:
-  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; onChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
+export function AddonManager({ addons, libraries = [], restricted = false, admin = true, embedded = false, refreshSetting, onChanged, onNotify, onError }:
+  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; embedded?: boolean; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
   useI18n();
   const [url, setUrl] = useState(""); const [role, setRole] = useState<Addon["role"]>("both");
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
@@ -69,7 +71,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
-    try { await api.addAddon(url, role); setUrl(""); await onChanged(); onNotify(t("addons.added")); }
+    try { await api.addAddon(url, role); setUrl(""); setAdding(false); await onChanged(); onNotify(t("addons.added")); }
     catch (error) { onError(error); }
     finally { setBusy(false); }
   };
@@ -98,37 +100,59 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   ].filter((group) => group.list.length > 0);
   const anyMatch = groups.some((group) => group.list.some(matches));
 
+  const form = manages && <form className="panel addon-form" onSubmit={submit}>
+    <label><span>{t("addons.manifestUrl")}</span>
+      <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…/manifest.json" required/></label>
+    <label><span>{t("addons.role")}</span>
+      <RoleSwitch roles={ROLES} current={role} busy={busy} set={setRole}/></label>
+    <button className="primary" disabled={busy}><Plus/> {t("common.add")}</button>
+  </form>;
+  const toolContent = <>
+    {addons.length > 8 && <input className="addon-filter" value={filter} aria-label={t("addons.filter")}
+      placeholder={t("addons.filterPlaceholder")} onChange={(event) => setFilter(event.target.value)}/>}
+    {manages && <button disabled={refreshing} onClick={() => void refreshAll()}><RefreshCw/> {t(refreshing ? "common.loading" : "addons.refreshAll")}</button>}
+  </>;
+  const groupsView = groups.map((group) => {
+    const visible = group.list.filter(matches);
+    if (!visible.length) return null;
+    return <div className="addon-group" key={group.key}>
+      <div className="subhead"><h3>{group.title}</h3><span>{group.text}</span></div>
+      <div className="addon-grid">{visible.map((addon) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
+        index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle}
+        onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void move(addon, direction)}
+        onEdit={() => setEditingKey(addon.key)}/>)}</div>
+    </div>;
+  });
+  const editDialog = editing && <AddonEditDialog key={editing.key} addon={editing} libraries={libraries}
+    onClose={() => setEditingKey(null)} onChanged={onChanged} onNotify={onNotify} onError={onError}
+    onRemoved={() => setEditingKey(null)}/>;
+
+  if (embedded) return <div className="addon-manager embedded">
+    {manages && <p className="setting-note">{t("addons.leadBefore")} <code>manifest.json</code>. {t("addons.leadAfter")}</p>}
+    {(addons.length > 0 || manages) && <div className="addon-tools">
+      {manages && <button type="button" className="primary" aria-expanded={adding} onClick={() => setAdding((current) => !current)}>
+        <Plus/> {t("addons.addAddon")}
+      </button>}
+      {toolContent}
+    </div>}
+    {refreshSetting}
+    {manages && adding && form}
+    {groupsView}
+    {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
+    {editDialog}
+  </div>;
+
   return <section><Heading eyebrow={t("addons.eyebrow")} title={t("addons.title")}/>
     <p className="lead">{t("addons.leadBefore")} <code>manifest.json</code>. {t("addons.leadAfter")}</p>
     {restricted && <p className="notice">{t("restricted.notice")}</p>}
     {!restricted && <p className="addon-order-note">{t(admin ? "addons.orderGlobal" : "addons.orderPersonal")}</p>}
-    {manages && <form className="panel addon-form" onSubmit={submit}>
-      <label><span>{t("addons.manifestUrl")}</span>
-        <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…/manifest.json" required/></label>
-      <label><span>{t("addons.role")}</span>
-        <RoleSwitch roles={ROLES} current={role} busy={busy} set={setRole}/></label>
-      <button className="primary" disabled={busy}><Plus/> {t("common.add")}</button>
-    </form>}
+    {form}
     {addons.length > 0 && <div className="addon-tools">
-      {addons.length > 8 && <input className="addon-filter" value={filter} aria-label={t("addons.filter")}
-        placeholder={t("addons.filterPlaceholder")} onChange={(event) => setFilter(event.target.value)}/>}
-      {manages && <button disabled={refreshing} onClick={() => void refreshAll()}><RefreshCw/> {t(refreshing ? "common.loading" : "addons.refreshAll")}</button>}
+      {toolContent}
     </div>}
-    {groups.map((group) => {
-      const visible = group.list.filter(matches);
-      if (!visible.length) return null;
-      return <div className="addon-group" key={group.key}>
-        <div className="subhead"><h3>{group.title}</h3><span>{group.text}</span></div>
-        <div className="addon-grid">{visible.map((addon) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
-          index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle}
-          onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void move(addon, direction)}
-          onEdit={() => setEditingKey(addon.key)}/>)}</div>
-      </div>;
-    })}
+    {groupsView}
     {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
-    {editing && <AddonEditDialog key={editing.key} addon={editing} libraries={libraries}
-      onClose={() => setEditingKey(null)} onChanged={onChanged} onNotify={onNotify} onError={onError}
-      onRemoved={() => setEditingKey(null)}/>}
+    {editDialog}
   </section>;
 }
 
@@ -155,6 +179,9 @@ function AddonRow({ addon, manage, personal, index, total, reorderable, onToggle
       {catalogs > 0 && <i className="library-badge">{t("addons.badgeCatalogs", { count: catalogs })}</i>}
       {addon.manifest.behaviorHints?.p2p && <i className="library-badge p2p">P2P</i>}
       {addon.role !== "source" && !addon.globalSearch && <i className="library-badge">{t("addons.badgeNoGlobalSearch")}</i>}
+      {manage && !addon.essential && <i className="library-badge">
+        {addon.allowedUsers?.length ? t("addons.accessCount", { count: addon.allowedUsers.length }) : t("addons.accessAdminsOnly")}
+      </i>}
       {!addon.enabled && <i className="library-badge off">{t("addons.badgeOff")}</i>}
     </span>
     {(manage || personal) && <footer className="addon-card-footer">
@@ -189,6 +216,7 @@ type Draft = {
   url: string; role: Addon["role"]; globalSearch: boolean; showInContinueWatching: boolean;
   showOnHome: boolean;
   homeCatalogs: string[];
+  allowedUsers: string[];
   downloadSettings: AddonDownloadSettings;
 };
 
@@ -200,6 +228,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     onNotify: (message: string) => void; onError: (error: unknown) => void; onRemoved: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
+  useDialogViewport(dialog);
   useI18n();
   const stored = addon.downloadSettings ?? emptyDownloadSettings();
   const catalogDefinitions = addon.manifest.catalogs ?? [];
@@ -210,12 +239,21 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     showInContinueWatching: addon.showInContinueWatching !== false,
     showOnHome: addon.showOnHome !== false,
     homeCatalogs: savedHomeCatalogs,
+    allowedUsers: addon.allowedUsers ?? [],
     downloadSettings: cloneDownloadSettings(stored),
   }));
   // The address as the server knows it. Until it arrives the URL field stages nothing.
   const [loadedUrl, setLoadedUrl] = useState("");
+  const [accounts, setAccounts] = useState<UserAccount[] | null>(null);
   const [busy, setBusy] = useState(false);
   const streams = providesStreams(addon);
+  const urlChanged = Boolean(loadedUrl) && draft.url.trim() !== loadedUrl;
+  const storageChanged = streams && JSON.stringify(draft.downloadSettings) !== JSON.stringify(stored);
+  const homeCatalogsChanged = JSON.stringify([...draft.homeCatalogs].sort()) !== JSON.stringify([...savedHomeCatalogs].sort());
+  const accessChanged = JSON.stringify([...draft.allowedUsers].sort()) !== JSON.stringify([...(addon.allowedUsers ?? [])].sort());
+  const dirty = urlChanged || draft.role !== addon.role || draft.globalSearch !== addon.globalSearch
+    || draft.showInContinueWatching !== (addon.showInContinueWatching !== false)
+    || draft.showOnHome !== (addon.showOnHome !== false) || homeCatalogsChanged || accessChanged || storageChanged;
 
   useEffect(() => {
     let alive = true;
@@ -225,21 +263,24 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     return () => { alive = false; };
   }, [addon.key]);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
+    let alive = true;
+    api.users().then((rows) => {
+      if (alive) setAccounts(rows);
+    }, (error) => {
+      if (alive) onError(error);
+    });
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !dirty && !busy) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  }, [busy, dirty, onClose]);
 
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
   const changeRule = (kind: "movie" | "series", patch: Partial<AddonDownloadSettings["movie"]>) =>
     setDraft((current) => ({ ...current, downloadSettings: { ...current.downloadSettings, [kind]: { ...current.downloadSettings[kind], ...patch } } }));
 
-  const urlChanged = Boolean(loadedUrl) && draft.url.trim() !== loadedUrl;
-  const storageChanged = streams && JSON.stringify(draft.downloadSettings) !== JSON.stringify(stored);
-  const homeCatalogsChanged = JSON.stringify([...draft.homeCatalogs].sort()) !== JSON.stringify([...savedHomeCatalogs].sort());
-  const dirty = urlChanged || draft.role !== addon.role || draft.globalSearch !== addon.globalSearch
-    || draft.showInContinueWatching !== (addon.showInContinueWatching !== false)
-    || draft.showOnHome !== (addon.showOnHome !== false) || homeCatalogsChanged || storageChanged;
   const valid = !urlChanged || Boolean(draft.url.trim());
 
   const run = async (action: () => Promise<void>) => {
@@ -256,6 +297,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     if (draft.showInContinueWatching !== (addon.showInContinueWatching !== false)) patch.showInContinueWatching = draft.showInContinueWatching;
     if (draft.showOnHome !== (addon.showOnHome !== false)) patch.showOnHome = draft.showOnHome;
     if (homeCatalogsChanged) patch.homeCatalogs = draft.homeCatalogs;
+    if (accessChanged) patch.allowedUsers = draft.allowedUsers;
     if (storageChanged) patch.downloadSettings = draft.downloadSettings;
     await api.updateAddon(addon.key, patch);
     await onChanged();
@@ -289,8 +331,24 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
       <span>{labelText}</span>
     </label>;
 
+  const visibleAccounts = accounts?.filter((account) => account.role !== "admin")
+    .sort((left, right) => left.username.localeCompare(right.username)) ?? [];
+  const behaviourSummary = [
+    draft.globalSearch ? t("addons.globalSearch") : "",
+    draft.showInContinueWatching ? t("addons.showInContinueWatching") : "",
+    draft.showOnHome ? t("addons.showOnHome") : "",
+  ].filter(Boolean).join(", ");
+  // Counts the switches that are on; an id kept for an account without a switch (an
+  // administrator, who has access anyway) is saved but not counted.
+  const accessCount = accounts
+    ? visibleAccounts.filter((account) => draft.allowedUsers.includes(account.id)).length
+    : draft.allowedUsers.length;
+  const accessSummary = accessCount
+    ? t("addons.accessCount", { count: accessCount })
+    : t("addons.accessAdminsOnly");
+
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("addons.editAddon")}
-    onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    >
     <form className="panel identify-card dialog-split addon-edit-card" onSubmit={(event) => { event.preventDefault(); if (dirty && valid) void save(); }}>
       <div className="identify-head">
         <h2>{addon.manifest.name}</h2>
@@ -308,16 +366,19 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
           {addon.configurable && <a className="addon-configure" href={configureUrl(loadedUrl)} target="_blank" rel="noreferrer noopener">
             <ExternalLink/> {t("addons.configure")}</a>}
         </section>
-        {addon.role !== "source" && <section className="addon-edit-section">
-          <div className="library-picker-section-head"><h3>{t("addons.sectionBehaviour")}</h3></div>
+        {addon.role !== "source" && <details className="addon-edit-section">
+          <summary><h3>{t("addons.sectionBehaviour")}</h3><small className="addon-edit-summary">{behaviourSummary}</small></summary>
           <div className="library-edit-controls">
             {check("globalSearch", t("addons.globalSearch"), t("addons.globalSearchHint"))}
             {check("showInContinueWatching", t("addons.showInContinueWatching"), t("addons.showInContinueWatchingHint"))}
             {check("showOnHome", t("addons.showOnHome"), t("addons.showOnHomeHint"))}
           </div>
-        </section>}
-        {addon.role !== "source" && catalogDefinitions.length > 0 && <section className="addon-edit-section">
-          <div className="library-picker-section-head"><h3>{t("addons.homeFeeds")}</h3><p>{t("addons.homeFeedsHint")}</p></div>
+        </details>}
+        {addon.role !== "source" && catalogDefinitions.length > 0 && <details className="addon-edit-section">
+          <summary><h3>{t("addons.homeFeeds")}</h3><small className="addon-edit-summary">
+            {`${draft.homeCatalogs.length} / ${allHomeCatalogs.length}`}
+          </small></summary>
+          <p>{t("addons.homeFeedsHint")}</p>
           <div className="addon-feed-actions">
             <button type="button" disabled={busy} onClick={() => update({ homeCatalogs: allHomeCatalogs })}>{t("addons.homeFeedsAll")}</button>
             <button type="button" disabled={busy} onClick={() => update({ homeCatalogs: [] })}>{t("addons.homeFeedsNone")}</button>
@@ -334,13 +395,33 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
               <span>{label}</span>
             </label>;
           })}</div>
-        </section>}
-        {streams && <section className="addon-edit-section">
-          <div className="library-picker-section-head"><h3>{t("addons.whereToStore")}</h3><p>{t("addons.whereToStoreHint")}</p></div>
+        </details>}
+        <details className="addon-edit-section">
+          <summary><h3>{t("addons.sectionAccess")}</h3><small className="addon-edit-summary">{accessSummary}</small></summary>
+          <p>{t("addons.accessHint")}</p>
+          <div className="addon-feed-list addon-access-list">
+            {visibleAccounts.map((account) => {
+              const checked = draft.allowedUsers.includes(account.id);
+              return <label className="library-check" key={account.id}>
+                <span className="switch"><input type="checkbox" aria-label={t("addons.accessFor", { name: account.username })}
+                  checked={checked} disabled={busy} onChange={(event) => update({
+                    allowedUsers: event.target.checked
+                      ? [...draft.allowedUsers, account.id]
+                      : draft.allowedUsers.filter((id) => id !== account.id),
+                  })}/><span/></span>
+                <span>{account.username}</span>
+              </label>;
+            })}
+          </div>
+          {accounts && visibleAccounts.length === 0 && <p className="identify-hint">{t("addons.accessNoAccounts")}</p>}
+        </details>
+        {streams && <details className="addon-edit-section">
+          <summary><h3>{t("addons.whereToStore")}</h3></summary>
+          <p>{t("addons.whereToStoreHint")}</p>
           <DownloadRuleEditor settings={draft.downloadSettings} libraries={libraries} disabled={busy} onChange={changeRule}/>
-        </section>}
-        <section className="addon-edit-section">
-          <div className="library-picker-section-head"><h3>{t("addons.sectionActions")}</h3></div>
+        </details>}
+        <details className="addon-edit-section">
+          <summary><h3>{t("addons.sectionActions")}</h3></summary>
           <div className="addon-edit-actions">
             <button type="button" disabled={busy} onClick={() => void refresh()}><RefreshCw/> {t("addons.refresh")}</button>
             <button type="button" disabled={busy || !loadedUrl} onClick={() => void run(async () => { await copyText(draft.url); onNotify(t("addons.urlCopied")); })}><Copy/> {t("addons.copyUrl")}</button>
@@ -351,7 +432,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
             <div><button type="button" className="danger" disabled={busy} onClick={remove}><Trash2/> {t("addons.removeAddon")}</button></div>
           </details>}
           {addon.essential && <p className="identify-hint">{t("addons.essential")}</p>}
-        </section>
+        </details>
       </div>
       <footer className="dialog-foot addon-edit-footer">
         <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>

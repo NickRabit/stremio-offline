@@ -1,19 +1,19 @@
 import { expect, test } from "@playwright/test";
-import { goToView } from "../nav";
+import { goToView, openSettingsSection } from "../nav";
 
 test.afterEach(async ({ page }) => {
   await page.request.patch("/api/settings", { data: { uiLanguage: "cs" } });
 });
 
 const locales = [
-  { code: "sk", tag: "sk-SK", home: "Domov", more: "Viac", nav: ["Katalóg", "Knižnica", "Sledované", "Stiahnuté", "Doplnky", "Nastavenia", "Štatistiky"] },
-  { code: "de", tag: "de-DE", home: "Startseite", more: "Mehr", nav: ["Katalog", "Bibliothek", "Gefolgt", "Downloads", "Add-ons", "Einstellungen", "Statistiken"] },
-  { code: "es", tag: "es-ES", home: "Inicio", more: "Más", nav: ["Catálogo", "Biblioteca", "Siguiendo", "Descargas", "Complementos", "Configuración", "Estadísticas"] },
-  { code: "fr", tag: "fr-FR", home: "Accueil", more: "Plus", nav: ["Catalogue", "Bibliothèque", "Suivis", "Téléch.", "Modules", "Paramètres", "Statistiques"] },
-  { code: "it", tag: "it-IT", home: "Home", more: "Altro", nav: ["Catalogo", "Libreria", "Seguiti", "Download", "Add-on", "Impostazioni", "Statistiche"] },
-  { code: "pl", tag: "pl-PL", home: "Start", more: "Więcej", nav: ["Katalog", "Biblioteka", "Obserwowane", "Pobrane", "Dodatki", "Ustawienia", "Statystyki"] },
-  { code: "pt-BR", tag: "pt-BR", home: "Início", more: "Mais", nav: ["Catálogo", "Biblioteca", "Seguindo", "Downloads", "Complementos", "Configurações", "Estatísticas"] },
-  { code: "ru", tag: "ru-RU", home: "Главная", more: "Ещё", nav: ["Каталог", "Библиотека", "Отслеживаемые", "Загрузки", "Дополнения", "Настройки", "Статистика"] },
+  { code: "sk", tag: "sk-SK", home: "Domov", more: "Viac", nav: ["Katalóg", "Knižnica", "Sledované", "Stiahnuté", "Nastavenia", "Štatistiky"] },
+  { code: "de", tag: "de-DE", home: "Startseite", more: "Mehr", nav: ["Katalog", "Bibliothek", "Gefolgt", "Downloads", "Einstellungen", "Statistiken"] },
+  { code: "es", tag: "es-ES", home: "Inicio", more: "Más", nav: ["Catálogo", "Biblioteca", "Siguiendo", "Descargas", "Configuración", "Estadísticas"] },
+  { code: "fr", tag: "fr-FR", home: "Accueil", more: "Plus", nav: ["Catalogue", "Bibliothèque", "Suivis", "Téléch.", "Paramètres", "Statistiques"] },
+  { code: "it", tag: "it-IT", home: "Home", more: "Altro", nav: ["Catalogo", "Libreria", "Seguiti", "Download", "Impostazioni", "Statistiche"] },
+  { code: "pl", tag: "pl-PL", home: "Start", more: "Więcej", nav: ["Katalog", "Biblioteka", "Obserwowane", "Pobrane", "Ustawienia", "Statystyki"] },
+  { code: "pt-BR", tag: "pt-BR", home: "Início", more: "Mais", nav: ["Catálogo", "Biblioteca", "Seguindo", "Downloads", "Configurações", "Estatísticas"] },
+  { code: "ru", tag: "ru-RU", home: "Главная", more: "Ещё", nav: ["Каталог", "Библиотека", "Отслеживаемые", "Загрузки", "Настройки", "Статистика"] },
 ];
 
 for (const locale of locales) {
@@ -22,7 +22,7 @@ for (const locale of locales) {
     await page.goto("/");
     // Settings sits behind More at this width; the page is still in Czech here.
     await goToView(page, "Nastavení");
-    await page.getByRole("tab", { name: "Domů", exact: true }).click();
+    await openSettingsSection(page, "Obecné");
     await page.locator(".language-section select").first().selectOption(locale.code);
     await expect(page.locator("html")).toHaveAttribute("lang", locale.tag);
 

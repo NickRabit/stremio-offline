@@ -420,7 +420,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
       </div>
       {!restricted && <small className="setting-note">{t("auth.sessionNote")}</small>}
     </form>
-    {showTwoFactor && <section className="panel settings-section">
+    {showTwoFactor && <section className="panel settings-section two-factor-section">
       <SettingsSectionHead icon={<KeyRound/>} title={t("twoFactor.title")}/>
       {twoFactorStatus === null && !twoFactorFailed && <p className="identify-hint">{t("common.loading")}</p>}
       {twoFactorStatus && !twoFactorStatus.enabled && <>

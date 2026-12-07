@@ -429,9 +429,9 @@
   <string name="tv_series_bulk_season_picker">Série…</string>
   <string name="tv_series_bulk_seasons_title">Série</string>
   <string name="tv_series_bulk_skipped_row">Přeskočené (%1$s)</string>
-  <string name="rules_title">Pravidla stahování</string>
+  <string name="rules_title">Pravidla výběru zdroje</string>
   <string name="rules_selected_source">Vybraný zdroj</string>
-  <string name="rules_unavailable">Pravidla stahování nejsou k dispozici. Požádejte správce.</string>
+  <string name="rules_unavailable">Pravidla výběru zdroje nejsou k dispozici. Požádejte správce.</string>
   <string name="rules_preset_balanced">Vyvážené</string>
   <string name="rules_preset_best">Nejlepší kvalita</string>
   <string name="rules_preset_smaller">Menší soubory</string>

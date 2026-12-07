@@ -31,9 +31,11 @@ test("first run: pick a language, create the account and install an addon", asyn
   await expect(page.getByRole("heading", { name: "Co chcete sledovat?" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Přidejte první Stremio doplněk" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Doplňky", exact: true }).click();
+  await page.getByRole("button", { name: "Přidat manifest", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Doplňky", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Přidat doplněk", exact: true }).click();
   await page.getByLabel("URL manifestu").fill(addonManifest);
-  await page.getByRole("button", { name: "Přidat" }).click();
+  await page.getByRole("button", { name: "Přidat", exact: true }).click();
 
   await expect(page.getByText("Manifest byl přidán.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "E2E doplněk" })).toBeVisible();

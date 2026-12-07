@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { openSettingsSection } from "./nav";
 
 // One account of its own turns two-factor sign-in on through Settings, signs in with a recovery
 // code and with a code from the "app", and turns it off again. The shared administrator is never
@@ -56,7 +57,7 @@ const passwordStep = async (page: Page) => {
 
 const openAccount = async (page: Page) => {
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
-  await page.getByRole("tab", { name: "Účet", exact: true }).click();
+  await openSettingsSection(page, "Účet");
 };
 
 const cleanUp = async (page: Page) => {
