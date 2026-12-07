@@ -629,3 +629,48 @@ test("a job queued before libraries keeps its unqualified target under the downl
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("a queued job whose library turned read-only waits instead of spending its retries", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-dl-"));
+  const downloadDir = path.join(directory, "downloads");
+  const archiveRoot = path.join(directory, "archive");
+  const archive = { id: "lib_12345678", name: "Archive", type: "movie" as const, root: archiveRoot, enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z", writeArtwork: true };
+  // The NAS is remounted read-only while the first transfer is under way; the transfer breaks off.
+  let readOnly = false;
+  let requests = 0;
+  const size = 4096;
+  const { server, port } = await listen((req, res) => {
+    requests += 1;
+    if (requests === 1) {
+      readOnly = true;
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(200, { "content-length": String(size), "content-type": "video/mp4" });
+    void send(res, size).then(() => res.end());
+  });
+  const current = () => (readOnly ? { ...archive, readOnly: true } : archive);
+  const queue = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloadDir, {
+    stallInitialMs: 5_000, stallTransferMs: 5_000, libraryRetryMs: 30,
+    libraries: () => [current()],
+    defaultLibrary: () => current(),
+    libraryState: async (libraryId) => libraryId === archive.id ? current() : undefined,
+  });
+  await queue.load();
+  try {
+    await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` }, undefined, { subfolder: "", layout: "structured", libraryId: archive.id });
+    await waitFor(queue, () => queue.list()[0]?.status === "paused");
+    assert.equal((queue.list()[0] as { pauseReason?: string }).pauseReason, "library");
+    assert.equal(requests, 1, "no retry is spent on a library that refuses writes");
+
+    // Writable again: the job resumes by itself into the same library.
+    readOnly = false;
+    await waitFor(queue, () => queue.list()[0]?.status === "completed");
+    assert.equal(queue.list()[0]!.target, "lib_12345678/Film/Film.mp4");
+    assert.equal((await stat(path.join(archiveRoot, "Film", "Film.mp4"))).size, size);
+  } finally {
+    await queue.stop();
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

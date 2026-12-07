@@ -642,3 +642,23 @@ it("moves on to the next mixed library when the first holds one kind or was dism
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes("lib_first/split-plan"))).toBe(false);
   localStorage.removeItem("library-split-dismissed");
 });
+
+it("a read-only library cannot be switched on as a download default, but a stale default can be cleared", async () => {
+  const defaults = () => [...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")]
+    .filter((input) => /Default for (movies|series)/.test(input.closest("label")?.textContent ?? ""));
+
+  const show = async (row: LibraryView) => {
+    fetchMock.mockResolvedValue(json([row]));
+    await act(async () => { root.render(<LibraryManager onError={vi.fn()} onNotify={vi.fn()}/>); });
+    await act(async () => { await Promise.resolve(); });
+    await openEditor();
+  };
+  await show(library({ type: "mixed", readOnly: true, defaultMovie: false, defaultSeries: false }));
+  expect(defaults().map((input) => input.disabled)).toEqual([true, true]);
+  expect(host.textContent).toContain("Downloads are never saved to a read-only library, so it cannot be a default.");
+  act(() => root.unmount());
+  root = createRoot(host);
+
+  await show(library({ type: "mixed", readOnly: true, defaultMovie: true, defaultSeries: false }));
+  expect(defaults().map((input) => input.disabled)).toEqual([false, true]);
+});
