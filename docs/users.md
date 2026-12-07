@@ -146,7 +146,7 @@ address is ever banned automatically, and the account lock counts it as a
 single source. Docker on Linux, including Synology and Unraid, keeps the real
 client address with the default bridge network.
 
-- **History.** Administrators see **Statistics → Sign-in security**: totals per
+- **History.** Administrators see **Settings → Security and privacy → Sign-in attempts**: totals per
   outcome, the sources with the most failures, and a paged list of attempts with
   the time, outcome, address, the name as typed, the matching account and a
   coarse device description. A successful sign-in is marked when its address or

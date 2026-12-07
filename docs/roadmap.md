@@ -9,7 +9,7 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `b0a18df9` (0.7.199) on 2026-12-06.
+Rechecked against `origin/main` at `4a15b87c` (0.7.208) on 2026-12-07.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
@@ -58,7 +58,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | Episode ratings and season posters | A rating beside each episode and the season's own poster in the season tabs (NuvioTV 1.2). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), as Plex has promised. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
-| Implemented | Sign-in security: overview, bans and alerts | Since 0.7.182: the real client address behind a trusted proxy (`TRUST_PROXY`), **Statistics → Sign-in security** with the history of attempts, automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. Docker Desktop on macOS and Windows hides the client address behind its gateway, so bans only work on Linux Docker such as the NAS. See [Accounts → Sign-in security](users.md#sign-in-security). |
+| Implemented | Sign-in security: overview, bans and alerts | Since 0.7.182: the real client address behind a trusted proxy (`TRUST_PROXY`), the history of attempts (in **Settings → Security and privacy** since 0.7.208, beside address blocking), automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. Docker Desktop on macOS and Windows hides the client address behind its gateway, so bans only work on Linux Docker such as the NAS. See [Accounts → Sign-in security](users.md#sign-in-security). |
 | Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
 | Proposed | Idle screen on the television | A slideshow of library artwork when the TV app is left idle. See [Idle screen on the television](#idle-screen-on-the-television). |
@@ -93,6 +93,26 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **One Settings page** (0.7.208): Settings is grouped into sections with an
+  index, a search box and a detail view on a phone. Add-ons leave the
+  navigation: administrators manage them in **Settings → Add-ons**, other
+  accounts see theirs under Sources and downloads, and the add-on editor folds
+  its sections and keeps unsaved changes. Sign-in attempts move beside address
+  blocking, Statistics shows traffic only (poster and media-server counters
+  are in Diagnostics), Real-Debrid sits under Services, and a child's TV link
+  is in that child's account editor.
+  [Design](settings-prototype/README.md).
+- **Read-only libraries** (0.7.207): a library mounted read-only offers only
+  Copy; deleting, renaming, new folders and moves into or out of it are
+  refused with a clear message, it cannot be a download default, and a
+  download aimed at a library that turned read-only pauses until it is
+  writable again. [Libraries](libraries.md).
+- **TMDB key in the first-run setup** (0.7.207): after the first administrator
+  is created, the setup offers to paste a TMDB key or skip it.
+- **Next episode across season folders** (0.7.204): next and previous episode
+  in a library continue into the neighbouring season folder (`Season 2`,
+  `S02`, `Série 2`, `Staffel 2`, …), never into specials.
+
 - **Two-factor sign-in**: authenticator-app codes with recovery codes, optional
   for adults and mandatory for administrators when chosen, with recovery through
   `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**. The
@@ -101,7 +121,8 @@ Shipped in `main`; implementation details live in the linked guides.
   recovery key, created in **Settings → Account** (0.7.176).
   [Accounts](users.md#two-factor-sign-in), [specification](two-factor-spec.md).
 - **Sign-in security**: the real client address behind a trusted proxy, the
-  history of attempts in **Statistics → Sign-in security**, automatic and
+  history of attempts in **Settings → Security and privacy** (in Statistics
+  until 0.7.208), automatic and
   manual bans of an address or range, a temporary account lock with unlock in
   **Settings → Users**, recovery that clears them, and three administrator
   alerts through notifications (0.7.182).
