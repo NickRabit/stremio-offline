@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindMediaSession, mediaArtwork, mediaPositionState, mediaSession, type MediaAction } from "./player-media-session";
+import { bindMediaSession, claimMediaSession, clearMediaSession, mediaArtwork, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, type MediaAction } from "./player-media-session";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -9,8 +9,9 @@ function fakeSession(unsupported: MediaAction[] = []) {
     if (unsupported.includes(action as MediaAction)) throw new TypeError("unsupported action");
     handlers.set(action, handler);
   });
-  const session = { setActionHandler } as unknown as MediaSession;
-  return { session, setActionHandler, handlers };
+  const setPositionState = vi.fn();
+  const session = { setActionHandler, setPositionState } as unknown as MediaSession;
+  return { session, setActionHandler, setPositionState, handlers };
 }
 
 describe("mediaArtwork", () => {
@@ -22,6 +23,10 @@ describe("mediaArtwork", () => {
 
   it("has no artwork without a poster", () => {
     expect(mediaArtwork(undefined, "https://h.example/app/")).toEqual([]);
+  });
+
+  it("has no artwork for a malformed poster", () => {
+    expect(mediaArtwork("//[", "https://h.example/app/")).toEqual([]);
   });
 });
 
@@ -64,7 +69,7 @@ describe("bindMediaSession", () => {
     cleanup();
   });
 
-  it("does not register missing episode actions", () => {
+  it("clears missing episode actions", () => {
     const { session, setActionHandler, handlers } = fakeSession();
     const cleanup = bindMediaSession(session, {
       play: vi.fn(),
@@ -74,10 +79,10 @@ describe("bindMediaSession", () => {
     });
 
     expect(setActionHandler.mock.calls.map(([action]) => action)).toEqual([
-      "play", "pause", "seekbackward", "seekforward", "seekto",
+      "play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack",
     ]);
-    expect(handlers.has("previoustrack")).toBe(false);
-    expect(handlers.has("nexttrack")).toBe(false);
+    expect(handlers.get("previoustrack")).toBeNull();
+    expect(handlers.get("nexttrack")).toBeNull();
     cleanup();
   });
 
@@ -143,7 +148,7 @@ describe("bindMediaSession", () => {
     });
     cleanup();
 
-    expect([...handlers.values()]).toEqual(Array(6).fill(null));
+    expect([...handlers.values()]).toEqual(Array(7).fill(null));
   });
 });
 
@@ -160,5 +165,33 @@ describe("mediaSession", () => {
     vi.stubGlobal("navigator", isolatedNavigator);
     vi.stubGlobal("MediaMetadata", undefined);
     expect(mediaSession()).toBeNull();
+  });
+});
+
+describe("media session ownership", () => {
+  it("lets the latest owner take over and only that owner release it", () => {
+    const first = Symbol("first");
+    const second = Symbol("second");
+
+    claimMediaSession(first);
+    expect(ownsMediaSession(first)).toBe(true);
+    claimMediaSession(second);
+    expect(ownsMediaSession(first)).toBe(false);
+    expect(ownsMediaSession(second)).toBe(true);
+    expect(releaseMediaSession(first)).toBe(false);
+    expect(ownsMediaSession(second)).toBe(true);
+    expect(releaseMediaSession(second)).toBe(true);
+    expect(ownsMediaSession(second)).toBe(false);
+  });
+});
+
+describe("clearMediaSession", () => {
+  it("clears metadata, playback and position", () => {
+    const { session, setPositionState } = fakeSession();
+    clearMediaSession(session);
+
+    expect(session.metadata).toBeNull();
+    expect(session.playbackState).toBe("none");
+    expect(setPositionState).toHaveBeenCalledWith();
   });
 });

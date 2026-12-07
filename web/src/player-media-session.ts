@@ -9,6 +9,22 @@ export interface MediaSessionHandlers {
   next?: () => void;
 }
 
+let current: symbol | null = null;
+
+export function claimMediaSession(owner: symbol): void {
+  current = owner;
+}
+
+export function ownsMediaSession(owner: symbol): boolean {
+  return current === owner;
+}
+
+export function releaseMediaSession(owner: symbol): boolean {
+  if (current !== owner) return false;
+  current = null;
+  return true;
+}
+
 export function mediaSession(): MediaSession | null {
   if (typeof navigator === "undefined" || typeof window === "undefined") return null;
   if (typeof window.MediaMetadata !== "function") return null;
@@ -16,7 +32,12 @@ export function mediaSession(): MediaSession | null {
 }
 
 export function mediaArtwork(poster: string | undefined, base: string): MediaImage[] {
-  return poster ? [{ src: new URL(poster, base).href }] : [];
+  if (!poster) return [];
+  try {
+    return [{ src: new URL(poster, base).href }];
+  } catch {
+    return [];
+  }
 }
 
 export function bindMediaSession(session: MediaSession, handlers: MediaSessionHandlers): () => void {
@@ -29,7 +50,7 @@ export function bindMediaSession(session: MediaSession, handlers: MediaSessionHa
       return false;
     }
   };
-  const bind = (action: MediaAction, handler: MediaSessionActionHandler) => {
+  const bind = (action: MediaAction, handler: MediaSessionActionHandler | null) => {
     if (set(action, handler)) registered.push(action);
   };
 
@@ -40,8 +61,8 @@ export function bindMediaSession(session: MediaSession, handlers: MediaSessionHa
   bind("seekto", (details) => {
     if (Number.isFinite(details.seekTime)) handlers.seekTo(details.seekTime!);
   });
-  if (handlers.previous) bind("previoustrack", handlers.previous);
-  if (handlers.next) bind("nexttrack", handlers.next);
+  bind("previoustrack", handlers.previous ?? null);
+  bind("nexttrack", handlers.next ?? null);
 
   return () => {
     for (const action of registered) set(action, null);
@@ -69,4 +90,7 @@ export function setMediaMetadata(session: MediaSession, title: string, poster: s
 export function clearMediaSession(session: MediaSession): void {
   session.metadata = null;
   session.playbackState = "none";
+  try {
+    session.setPositionState();
+  } catch { /* the browser may not support position state */ }
 }

@@ -12,7 +12,7 @@ import { hostOf, report } from "./diagnostics";
 import { releaseMediaElement, AHEAD_CATCHUP_MS, HLS_PLAYER_CONFIG, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchRemuxStart, waitForSeekable } from "./player-hls";
 import { clampVolume, readVolume, writeVolume } from "./player-volume";
 import { applySpeed, formatSpeed, parseSpeed, readSpeed, SPEEDS, stepSpeed, writeSpeed, type Speed } from "./player-speed";
-import { bindMediaSession, clearMediaSession, mediaPositionState, mediaSession, setMediaMetadata } from "./player-media-session";
+import { bindMediaSession, claimMediaSession, clearMediaSession, mediaPositionState, mediaSession, ownsMediaSession, releaseMediaSession, setMediaMetadata } from "./player-media-session";
 import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
@@ -322,6 +322,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   nextBusyRef.current = nextBusy;
   const toggleRef = useRef<() => void>(() => undefined);
   const seekToRef = useRef<(target: number) => void>(() => undefined);
+  const mediaOwnerRef = useRef(Symbol("player"));
+  const mediaOpenedRef = useRef(false);
+  const mediaHandlersCleanupRef = useRef<(() => void) | null>(null);
   // Read when the player closes, where a stale prop would leak the last film's language.
   const preferenceDefaultsRef = useRef({ audioLanguage, subtitleLanguage });
   preferenceDefaultsRef.current = { audioLanguage, subtitleLanguage };
@@ -1646,13 +1649,27 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
 
   const lastMediaPositionAtRef = useRef(-Infinity);
   const mediaPositionKeyRef = useRef<string | null>(null);
+  const mediaPositionPublishedRef = useRef(false);
   const reportMediaPosition = () => {
+    const owner = mediaOwnerRef.current;
+    if (!ownsMediaSession(owner)) return;
     const session = mediaSession();
     if (!session) return;
     const state = mediaPositionState(timeRef.current, duration, speedRef.current);
-    if (!state) return;
+    if (!state) {
+      if (!mediaPositionPublishedRef.current) return;
+      try {
+        session.setPositionState();
+      } catch { /* the browser may not support position state */ }
+      finally {
+        mediaPositionPublishedRef.current = false;
+        lastMediaPositionAtRef.current = Date.now();
+      }
+      return;
+    }
     try {
       session.setPositionState(state);
+      mediaPositionPublishedRef.current = true;
     } catch { /* the browser can refuse a position it cannot represent */ }
     finally { lastMediaPositionAtRef.current = Date.now(); }
   };
@@ -1660,10 +1677,20 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   reportMediaPositionRef.current = reportMediaPosition;
 
   useEffect(() => {
-    if (!open) return;
+    const owner = mediaOwnerRef.current;
+    if (!open) {
+      mediaOpenedRef.current = false;
+      return;
+    }
+    if (!mediaOpenedRef.current) {
+      claimMediaSession(owner);
+      mediaOpenedRef.current = true;
+    }
+    if (!ownsMediaSession(owner)) return;
     const session = mediaSession();
     if (!session) return;
-    return bindMediaSession(session, {
+    mediaHandlersCleanupRef.current?.();
+    mediaHandlersCleanupRef.current = bindMediaSession(session, {
       play: () => { if (videoRef.current?.paused) toggleRef.current(); },
       pause: () => { if (videoRef.current && !videoRef.current.paused) toggleRef.current(); },
       seekBy: (delta) => { void seekToRef.current(timeRef.current + delta); },
@@ -1679,14 +1706,20 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
 
   useEffect(() => {
     if (!open) return;
+    const owner = mediaOwnerRef.current;
+    if (!ownsMediaSession(owner)) return;
     const session = mediaSession();
     if (session) setMediaMetadata(session, title, progressPoster, window.location.href);
   }, [open, title, progressPoster]);
 
   useEffect(() => {
     if (!open) return;
+    const owner = mediaOwnerRef.current;
+    if (!ownsMediaSession(owner)) return;
     const session = mediaSession();
-    if (session) session.playbackState = paused ? "paused" : "playing";
+    if (!session) return;
+    const video = videoRef.current;
+    session.playbackState = video ? (video.paused ? "paused" : "playing") : "paused";
   }, [open, paused]);
 
   useEffect(() => {
@@ -1714,13 +1747,21 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     return () => video.removeEventListener("seeked", seeked);
   }, [open]);
 
-  // Cleared only by the player that was open: a closed instance mounting beside another
-  // player (App keeps one mounted) must not wipe what that one publishes.
+  // Only the player holding the session may clear it; a losing player must leave the winner alone.
   useEffect(() => {
     if (!open) return;
-    const session = mediaSession();
-    if (!session) return;
-    return () => clearMediaSession(session);
+    const owner = mediaOwnerRef.current;
+    return () => {
+      if (!releaseMediaSession(owner)) return;
+      mediaHandlersCleanupRef.current?.();
+      mediaHandlersCleanupRef.current = null;
+      mediaPositionPublishedRef.current = false;
+      mediaOpenedRef.current = false;
+      lastMediaPositionAtRef.current = -Infinity;
+      mediaPositionKeyRef.current = null;
+      const session = mediaSession();
+      if (session) clearMediaSession(session);
+    };
   }, [open]);
 
   const clearControlsTimer = () => {

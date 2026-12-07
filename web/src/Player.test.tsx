@@ -375,7 +375,7 @@ const styledSubtitles = (over: Partial<SubtitleStyle> = {}): SubtitleStyle => ({
 
 function installMediaSession() {
   const handlers = new Map<MediaSessionAction, MediaSessionActionHandler | null>();
-  const positionStates: MediaPositionState[] = [];
+  const positionStates: Array<MediaPositionState | undefined> = [];
   const session = {
     metadata: null as MediaMetadata | null,
     playbackState: "none" as MediaSessionPlaybackState,
@@ -383,7 +383,7 @@ function installMediaSession() {
       handlers.set(action, handler);
     },
     setPositionState(state?: MediaPositionState) {
-      if (state) positionStates.push(state);
+      positionStates.push(state);
     },
   };
   class FakeMediaMetadata {
@@ -2738,6 +2738,22 @@ describe("Player picture in picture", () => {
 });
 
 describe("Player media session", () => {
+  const renderPlayers = async (
+    firstOver: Partial<Parameters<typeof Player>[0]> = {},
+    secondOver: Partial<Parameters<typeof Player>[0]> = {},
+  ) => {
+    const first = props({ title: "First player", ...firstOver });
+    const second = props({ title: "Second player", ...secondOver });
+    await act(async () => {
+      root.render(<ChildModeProvider child={false} catalogue>
+        <Player {...first}/>
+        <Player {...second}/>
+      </ChildModeProvider>);
+    });
+    await flush();
+    return { first, second };
+  };
+
   it("publishes the title, artist and absolute poster URL", async () => {
     const media = installMediaSession();
     await render({ title: "First title", progressPoster: "/api/image/poster" });
@@ -2758,7 +2774,7 @@ describe("Player media session", () => {
     const onNext = vi.fn(async () => true);
     await render({ onNext });
 
-    expect(media.handlers.has("previoustrack")).toBe(false);
+    expect(media.handlers.get("previoustrack")).toBeNull();
     await act(async () => { media.handlers.get("nexttrack")!({ action: "nexttrack" }); });
     expect(onNext).toHaveBeenCalledOnce();
 
@@ -2820,11 +2836,70 @@ describe("Player media session", () => {
     const media = installMediaSession();
     await render();
     const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = true;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
     expect(media.session.playbackState).toBe("paused");
+    paused = false;
     await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
     expect(media.session.playbackState).toBe("playing");
+    paused = true;
     await act(async () => { video.dispatchEvent(new Event("pause", { bubbles: true })); });
     expect(media.session.playbackState).toBe("paused");
+  });
+
+  it("publishes a known duration and clears a stale position when it becomes unknown", async () => {
+    const media = installMediaSession();
+    sessionShape = { duration: 0 };
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    Object.defineProperty(video, "duration", { configurable: true, get: () => 120 });
+
+    await act(async () => { video.dispatchEvent(new Event("durationchange", { bubbles: true })); });
+    await waitUntil(() => media.positionStates.some((state) => state?.duration === 120));
+    expect(media.positionStates).toContainEqual(expect.objectContaining({ duration: 120, position: 0, playbackRate: 1 }));
+
+    media.positionStates.length = 0;
+    await rerender({ stream: addonRow({ sourceId: "addon-2" }) });
+    expect(media.positionStates.filter((state) => state === undefined)).toHaveLength(1);
+  });
+
+  it("lets the latest player own the shared session", async () => {
+    const media = installMediaSession();
+    await renderPlayers({ onNext: vi.fn(async () => true) }, { title: "Second player" });
+    const [firstVideo, secondVideo] = [...host.querySelectorAll<HTMLVideoElement>("video")];
+    let firstPaused = true;
+    let secondPaused = true;
+    Object.defineProperty(firstVideo!, "paused", { configurable: true, get: () => firstPaused });
+    Object.defineProperty(secondVideo!, "paused", { configurable: true, get: () => secondPaused });
+    const firstPlay = vi.spyOn(firstVideo!, "play");
+    const secondPlay = vi.spyOn(secondVideo!, "play");
+
+    expect(media.handlers.get("nexttrack")).toBeNull();
+    await act(async () => { media.handlers.get("play")!({ action: "play" }); });
+    expect(firstPlay).not.toHaveBeenCalled();
+    expect(secondPlay).toHaveBeenCalledOnce();
+    expect((media.session.metadata as unknown as { title: string }).title).toBe("Second player");
+
+    await renderPlayers({ open: false }, { title: "Second player" });
+    expect(media.handlers.get("play")).not.toBeNull();
+    expect(media.session.metadata).not.toBeNull();
+    const playsBeforeAction = secondPlay.mock.calls.length;
+    await act(async () => { media.handlers.get("play")!({ action: "play" }); });
+    expect(secondPlay).toHaveBeenCalledTimes(playsBeforeAction + 1);
+
+    await renderPlayers({ open: false }, { open: false, title: "Second player" });
+    expect([...media.handlers.values()]).toEqual(Array(7).fill(null));
+    expect(media.session.metadata).toBeNull();
+    expect(media.session.playbackState).toBe("none");
+  });
+
+  it("opens with empty artwork when the poster is malformed", async () => {
+    const media = installMediaSession();
+
+    await render({ progressPoster: "//[" });
+
+    expect(host.querySelector(".player-error")).toBeNull();
+    expect((media.session.metadata as unknown as { artwork: MediaImage[] }).artwork).toEqual([]);
   });
 
   it("clears handlers, metadata and playback state when the player closes", async () => {
