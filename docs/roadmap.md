@@ -50,7 +50,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Subtitle sync, TV styling and ASS/SSA | Automatic alignment of addon subtitles to the audio; the web's subtitle styling on Android TV; styled ASS/SSA subtitles with their own fonts, colours and positions. Styling on the web shipped in 0.7.170. See [Subtitles](#subtitles). |
 | Proposed | Night audio on the television | Dynamic range compression and a centre-channel boost inside the Android TV player, so a quiet evening needs no server transcode. See [Night audio on the television](#night-audio-on-the-television). |
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Proposed | Media keys and lock-screen controls | Play, pause and seek from the keyboard's media keys, the macOS and Windows media overlays and the phone's lock screen, through the browser's Media Session API. Stremio's Windows app now answers media keys in the background. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -93,6 +93,11 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Media keys and lock-screen controls** (0.7.210): the web and desktop
+  player publishes its title and poster through the Media Session API, so
+  media keys, system media overlays, headphones and the phone's lock screen
+  play, pause, seek and skip episodes. See
+  [Media keys and system controls](playback.md#media-keys-and-system-controls).
 - **Episode ratings and season posters** (0.7.209): the full title detail of a
   series shows each episode's TMDB rating and picks the season by its own
   poster, on the web, desktop and Android TV; the TV player's Up next card
@@ -881,11 +886,11 @@ in the code today.
   short enough to leave the first row in view; a child account sees only its
   own libraries and addons.
 - **Media keys and lock-screen controls** (Stremio's Windows app answers the
-  play and pause keys in the background): set the browser's Media Session
+  play and pause keys in the background): implemented in 0.7.210: the browser's Media Session
   metadata and actions in the web player, so the keyboard's media keys, the
   macOS and Windows media overlays, headphones and the phone's lock screen can
   play, pause and seek, with the title and artwork shown. Nothing in the web
-  or desktop client uses `navigator.mediaSession` today.
+  or desktop client used `navigator.mediaSession` before.
 - **Addon order per resource** (Stremio, now free): separate orders for
   catalogues, search and streams. Today one order per account
   (`PUT /api/addons/order`) covers all three.

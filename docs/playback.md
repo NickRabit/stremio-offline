@@ -236,6 +236,17 @@ A title IntroDB does not know, or an unavailable service, simply shows no button
 | <kbd>c</kbd> | hide / show subtitles |
 | <kbd>,</kbd> / <kbd>.</kbd> | move subtitles earlier / later by 0.25 s |
 
+## Media keys and system controls
+
+While the player is open it publishes the title and poster through the
+browser's Media Session API. The keyboard's play/pause, next and previous keys
+then work even with the tab in the background, and the macOS Now Playing
+widget, the Windows media overlay, headphones and a phone's lock screen show
+the title with play, pause, ±10 s and scrubbing. Next and previous appear only
+when the player has a next or previous episode. Seeks from these controls go
+through the player's own timeline, so a converted stream seeks the same way as
+<kbd>←</kbd> <kbd>→</kbd>. Closing the player clears what it published.
+
 ## Audio tracks and subtitles
 
 The player lists audio tracks and subtitles, including off. Subtitles come from
