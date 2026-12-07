@@ -15,6 +15,7 @@ import {
   isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
+  progressIdentity,
   publicMediaConnection,
   publicRemoteLibrary,
   publicRemoteItem,
@@ -71,11 +72,15 @@ test("unknown media-server kinds have no capabilities", () => {
   assert.equal(capabilitiesOf("plex")?.ready, false);
   assert.equal(capabilitiesOf("jellyfin")?.distinctLibraryIds, true);
   assert.equal(capabilitiesOf("emby")?.distinctLibraryIds, true);
+  assert.equal(capabilitiesOf("jellyfin")?.namespacedItemIds, false);
+  assert.equal(capabilitiesOf("emby")?.namespacedItemIds, false);
+  assert.equal(capabilitiesOf("plex")?.namespacedItemIds, true);
 });
 
 test("the progress key is a hashed ordered tuple, not a JSON object", () => {
   const identity = { provider: "jellyfin" as const, serverId: "s", accountId: "a", itemId: "i" };
   const key = remoteProgressKey(identity);
+  assert.equal(key, "remote:7ec5bd3cabe8e0238b2b51256386b5bb56d57dd6f2ccefde97dde6b43f7aa708");
   assert.match(key, /^remote:[0-9a-f]{64}$/);
   assert.equal(key, remoteProgressKey({ ...identity }), "field order is stable");
   assert.notEqual(key, remoteProgressKey({ ...identity, accountId: "b" }));
@@ -84,6 +89,20 @@ test("the progress key is a hashed ordered tuple, not a JSON object", () => {
     remoteProgressKey({ ...identity, serverId: "a", accountId: "s" }),
     "a swap of the tuple order is a different key",
   );
+  assert.notEqual(key, remoteProgressKey({ ...identity, libraryNamespace: "section-a" }));
+});
+
+test("Plex progress identities include the section namespace and refuse a missing UUID", () => {
+  const plex = connection({ provider: "plex" });
+  assert.deepEqual(
+    progressIdentity(plex, library({ remoteUuid: "section-a" }), "item-1"),
+    { provider: "plex", serverId: "server-1", accountId: "user-1", itemId: "item-1", libraryNamespace: "section-a" },
+  );
+  assert.deepEqual(
+    progressIdentity(connection(), library({ remoteUuid: "section-a" }), "item-1"),
+    { provider: "jellyfin", serverId: "server-1", accountId: "user-1", itemId: "item-1" },
+  );
+  assert.throws(() => progressIdentity(plex, library(), "item-1"), { code: "not-found" });
 });
 
 test("generated handles use their prefixes and are disjoint from filesystem ids", () => {

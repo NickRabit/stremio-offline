@@ -557,7 +557,10 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     assertNoBody(req);
     assertNoQuery(req.query);
     const detail = await mediaServers.itemDetail(authority, req.params.id, req.params.itemId, signal);
-    return { ...detail, item: await remoteItems.enrich(String(req.params.id), detail.item, deps.language()) };
+    return {
+      item: await remoteItems.enrich(String(req.params.id), detail.item, deps.language()),
+      capabilities: detail.capabilities,
+    };
   }, 200, true));
   app.get("/api/remote-libraries/:id/items", handle(async (req, authority, signal) => {
     assertNoBody(req);

@@ -15,7 +15,7 @@ import { openRemoteContent } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import { MediaServerSources } from "./media-server-sources.js";
 import type { MediaServerTransport } from "./media-server-security.js";
-import { MediaServerError } from "./media-server-types.js";
+import { MEDIA_SERVER_CAPABILITIES, MediaServerError, remoteProgressKey } from "./media-server-types.js";
 import { Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
 import { emptyUserData, type UserRecord } from "./users.js";
@@ -156,7 +156,14 @@ interface Harness {
   close(): Promise<void>;
 }
 
-const mount = async (options: { contentDownloading?: boolean; clock?: () => number } = {}): Promise<Harness> => {
+interface MountOptions {
+  contentDownloading?: boolean;
+  clock?: () => number;
+  provider?: "jellyfin" | "emby" | "plex";
+  remoteUuid?: string;
+}
+
+const mount = async (options: MountOptions = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "media-sources-"));
   const users = [admin, bob, carol];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -169,6 +176,12 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   await store.load();
   const vault = new MediaServerSecrets(path.join(dir, "vault"), keyFile);
   const server = new FakeServer();
+  server.libraries = [{
+    id: "remote-1",
+    name: "Movies",
+    type: "movie",
+    ...(options.remoteUuid === undefined ? {} : { uuid: options.remoteUuid }),
+  }];
   // The fact is set before the connection is made, because the runtime caches the account policy
   // for a short window; a test that wants the permission must grant it before the first proof.
   if (options.contentDownloading !== undefined) {
@@ -179,6 +192,7 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
     transportFactory: (_kind) => stubTransport(server),
     index: new MediaServerIndex(),
     networkStartIntervalMs: 0,
+    capabilities: (kind) => kind === "plex" ? { ...MEDIA_SERVER_CAPABILITIES.plex, ready: true } : MEDIA_SERVER_CAPABILITIES[kind],
     ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
   await manager.initialize();
@@ -193,7 +207,7 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   const carolAuthority = authority(carol);
 
   const connection = await manager.createConnection(adminAuthority, {
-    provider: "jellyfin", name: "Home", baseUrl: "http://media.example", allowLan: false, allowLoopback: false,
+    provider: options.provider ?? "jellyfin", name: "Home", baseUrl: "http://media.example", allowLan: false, allowLoopback: false,
     username: "reader", password: "reader-password",
   });
   const attached = await manager.attachLibrary(adminAuthority, connection.id, { remoteId: "remote-1" });
@@ -217,7 +231,7 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   };
 };
 
-const withHarness = async (run: (harness: Harness) => Promise<void>, options: { contentDownloading?: boolean; clock?: () => number } = {}) => {
+const withHarness = async (run: (harness: Harness) => Promise<void>, options: MountOptions = {}) => {
   const harness = await mount(options);
   try { await run(harness); }
   finally { await harness.close(); }
@@ -247,6 +261,22 @@ test("list mints verified public sources without leaking the internal address", 
     assert.equal(JSON.stringify(listed).includes("media-server:"), false);
     assert.equal(openedRef(harness, first.sourceId)?.libraryId, harness.libraryId);
   });
+});
+
+test("a Plex sealed ref projects the same library-namespaced progress key as personal state", async () => {
+  const remoteUuid = "11111111-1111-4111-8111-111111111111";
+  await withHarness(async (harness) => {
+    const [listed] = await harness.sources.list(harness.adminAuthority, harness.owner, harness.libraryId, "item-1");
+    const expected = remoteProgressKey({
+      provider: "plex",
+      serverId: harness.server.serverId,
+      accountId: harness.server.accountId,
+      itemId: "item-1",
+      libraryNamespace: remoteUuid,
+    });
+    assert.equal(listed!.remoteItem!.progressKey, expected);
+    assert.equal(openedRef(harness, listed!.sourceId)?.libraryNamespace, remoteUuid);
+  }, { provider: "plex", remoteUuid });
 });
 
 test("a listed version carries its known audio and subtitle languages", async () => {

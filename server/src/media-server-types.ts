@@ -14,11 +14,14 @@ export interface RemoteIdentity {
   serverId: string;
   accountId: string;
   itemId: string;
+  libraryNamespace?: string;
 }
 
 export const remoteProgressKey = (identity: RemoteIdentity): string =>
   `remote:${createHash("sha256")
-    .update(JSON.stringify([identity.provider, identity.serverId, identity.accountId, identity.itemId]))
+    .update(JSON.stringify(identity.libraryNamespace === undefined
+      ? [identity.provider, identity.serverId, identity.accountId, identity.itemId]
+      : [identity.provider, identity.serverId, identity.accountId, identity.itemId, identity.libraryNamespace]))
     .digest("hex")}`;
 
 /** Local handles for remote records. `mconn_`/`rlib_` + 32 lowercase hex cannot pass the
@@ -60,6 +63,8 @@ export interface MediaServerKindCapabilities {
   /** Whether an item id can never equal a library id. Compatibility treats a requested
    *  parent equal to the library's own id as the library root only when this is true. */
   distinctLibraryIds: boolean;
+  /** Whether item ids are only unique within a library namespace. */
+  namespacedItemIds: boolean;
   /** False while the kind's provider cannot yet serve members: its libraries are
    *  administrator-setup-only and no content path answers for them. */
   ready: boolean;
@@ -68,9 +73,9 @@ export interface MediaServerKindCapabilities {
 }
 
 export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
-  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true, upstreamSignOut: true },
-  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: true, upstreamSignOut: true },
-  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, ready: false, upstreamSignOut: false },
+  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true },
+  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true },
+  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, namespacedItemIds: true, ready: false, upstreamSignOut: false },
 };
 
 export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>
@@ -121,6 +126,26 @@ export interface RemoteLibraryRecord {
    *  stored and is refused at the door rather than redirected elsewhere. */
   downloadSettings?: AddonDownloadSettings;
 }
+
+/** The progress identity of one item reached through one attachment. */
+export const progressIdentity = (
+  connection: Pick<MediaConnectionRecord, "provider" | "serverId" | "accountId">,
+  library: Pick<RemoteLibraryRecord, "remoteUuid">,
+  itemId: string,
+): RemoteIdentity => {
+  const identity: RemoteIdentity = {
+    provider: connection.provider,
+    serverId: connection.serverId,
+    accountId: connection.accountId,
+    itemId,
+  };
+  if (capabilitiesOf(connection.provider)?.namespacedItemIds !== true) return identity;
+  if (typeof library.remoteUuid !== "string" || library.remoteUuid.length === 0 || library.remoteUuid.length > MEDIA_SERVER_LIMITS.upstreamId) {
+    throw new MediaServerError("not-found", "That remote library does not exist.");
+  }
+  identity.libraryNamespace = library.remoteUuid;
+  return identity;
+};
 
 /** The effective browse mode of a record: an explicit choice wins, otherwise a mixed library
  *  (Emby Music, say) is a folder tree and a movie or series library is a flat title list. */

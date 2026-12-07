@@ -44,6 +44,7 @@ const REF_KEYS: readonly string[] = ["provider", "serverId", "accountId", "itemI
 const SUBTITLE_INDEX_KEY = "subtitleIndex";
 const SUBTITLE_INDEX_MAX = 1023;
 const COPY_KIND_KEY = "copyKind";
+const LIBRARY_NAMESPACE_KEY = "libraryNamespace";
 const COPY_KINDS: readonly ("movie" | "series")[] = ["movie", "series"];
 const OWNER_KEYS = ["userId", "sid", "expiresAt", "secretStamp"] as const;
 
@@ -78,7 +79,7 @@ const plainKeys = (record: Record<string, unknown>): string[] | undefined => {
 };
 
 /** The base keys exactly, plus the two optional extras: nothing else. */
-const REF_OPTIONAL_KEYS: readonly string[] = [SUBTITLE_INDEX_KEY, COPY_KIND_KEY];
+const REF_OPTIONAL_KEYS: readonly string[] = [SUBTITLE_INDEX_KEY, COPY_KIND_KEY, LIBRARY_NAMESPACE_KEY];
 const refKeysValid = (keys: readonly string[]): boolean =>
   keys.length >= REF_KEYS.length
   && REF_KEYS.every((key) => keys.includes(key))
@@ -122,6 +123,7 @@ export const isRemoteContentRef = (value: unknown): value is RemoteContentRef =>
   const owner = ownValue(value, "owner");
   const subtitleIndex = ownValue(value, SUBTITLE_INDEX_KEY);
   const copyKind = ownValue(value, COPY_KIND_KEY);
+  const libraryNamespace = ownValue(value, LIBRARY_NAMESPACE_KEY);
   return isMediaServerKind(provider)
     && isSegmentId(serverId) && isSegmentId(accountId) && isSegmentId(itemId) && isSegmentId(mediaSourceId)
     && typeof connectionId === "string" && MEDIA_CONNECTION_ID.test(connectionId)
@@ -129,6 +131,7 @@ export const isRemoteContentRef = (value: unknown): value is RemoteContentRef =>
     && typeof generation === "number" && Number.isSafeInteger(generation) && generation >= 0
     && (subtitleIndex === undefined || isSubtitleIndex(subtitleIndex))
     && (copyKind === undefined || COPY_KINDS.includes(copyKind as "movie" | "series"))
+    && (libraryNamespace === undefined || isSegmentId(libraryNamespace))
     && isOwner(owner);
 };
 
@@ -137,6 +140,7 @@ const canonical = (ref: RemoteContentRef): RemoteContentRef => ({
   serverId: ref.serverId,
   accountId: ref.accountId,
   itemId: ref.itemId,
+  ...(ref.libraryNamespace === undefined ? {} : { libraryNamespace: ref.libraryNamespace }),
   connectionId: ref.connectionId,
   libraryId: ref.libraryId,
   generation: ref.generation,

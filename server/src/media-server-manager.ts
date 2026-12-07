@@ -79,6 +79,7 @@ import {
   isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
+  progressIdentity,
   publicRemoteItem,
   publicRemoteLibrary,
   remoteArtworkPath,
@@ -127,6 +128,8 @@ export interface MediaServerBrowsePage {
 export interface MediaServerDetail {
   item: PublicRemoteItem;
   capabilities: RemoteCapabilities;
+  /** Internal provider metadata for local history writes. Never projected to a client. */
+  remoteGuid?: string;
 }
 
 export interface MediaServerShuffleItem {
@@ -1489,7 +1492,7 @@ export class MediaServerManager {
         // An attachment of the very same verified identity and upstream library takes its
         // history back: whatever removal started a countdown for it stops now.
         purgeExpiredHistory(state, this.clock());
-        retainHistoryOnAttach(state, connectionScope(connection), remoteId);
+        retainHistoryOnAttach(state, connectionScope(connection), remoteId, remoteUuid);
         installed = {
           id: newRemoteLibraryId(), connectionId: connection.id, remoteId, name: name ?? discovered.name,
           ...(remoteUuid === undefined ? {} : { remoteUuid }),
@@ -1654,7 +1657,11 @@ export class MediaServerManager {
         // A record whose connection is already gone has no verified identity to scope its
         // history by; the removal itself still goes through, as it always did.
         if (connection) {
-          const scope = { ...connectionScope(connection), remoteLibraryId: library.remoteId };
+          const scope = {
+            ...connectionScope(connection),
+            remoteLibraryId: library.remoteId,
+            ...(library.remoteUuid === undefined ? {} : { remoteUuid: library.remoteUuid }),
+          };
           if (forget) forgetRemovedHistory(state, scope);
           else markRemovedHistory(state, scope, this.clock(), { libraryIds: [libraryId] });
         }
@@ -1734,7 +1741,7 @@ export class MediaServerManager {
         purgeExpiredHistory(state, now);
         for (const library of prepared.libraries) {
           const connection = prepared.connections.find((candidate) => candidate.id === library.connectionId)!;
-          retainHistoryOnAttach(state, connectionScope(connection), library.remoteId);
+          retainHistoryOnAttach(state, connectionScope(connection), library.remoteId, library.remoteUuid);
         }
         markDetachedHistory(state, now);
         state.mediaSecretCleanup = this.appendCleanup(
@@ -2177,7 +2184,11 @@ export class MediaServerManager {
     const requested = requestItemId(itemId);
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     const item = await this.verifiedDetail(authority, request, library, connection, session, requested, "cached");
-    return { item: publicRemoteItem(structuredClone(item), library.id), capabilities: READ_ONLY_MEDIA_CAPABILITIES };
+    return {
+      item: publicRemoteItem(structuredClone(item), library.id),
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      ...(connection.provider === "plex" && item.plexGuid !== undefined ? { remoteGuid: item.plexGuid } : {}),
+    };
   }
 
   /** The legacy one-page episode list. It is a thin wrapper over `browseDirectory`: one
@@ -3701,7 +3712,7 @@ export class MediaServerManager {
     return {
       item: structuredClone(item),
       versions: versions.map((version) => ({ ...version })),
-      identity: { provider: connection.provider, serverId: connection.serverId, accountId: connection.accountId, itemId: item.id },
+      identity: progressIdentity(connection, library, item.id),
       connectionId: connection.id,
       libraryId: library.id,
       generation: connection.generation,
@@ -3721,6 +3732,7 @@ export class MediaServerManager {
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === ref.libraryId);
     if (!library || library.connectionId !== ref.connectionId) throw notFound("That remote library does not exist.");
+    if (ref.libraryNamespace !== undefined && library.remoteUuid !== ref.libraryNamespace) throw notFound("That remote library does not exist.");
     if (!this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     const connection = connections.find((candidate) => candidate.id === ref.connectionId);
     if (!connection || !connection.enabled || !connection.secretRef) throw invalid("That media-server connection is disabled.");

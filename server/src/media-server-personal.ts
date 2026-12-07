@@ -3,7 +3,7 @@ import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import type { RemoteHomeCard } from "./home.js";
 import { requestItemId, type MediaServerAuthority, type MediaServerDetail, type MediaServerManager } from "./media-server-manager.js";
 import type { ProviderItem, ProviderItemType } from "./media-server-provider.js";
-import { remoteArtworkPath, remoteProgressKey } from "./media-server-types.js";
+import { capabilitiesOf, progressIdentity, remoteArtworkPath, remoteProgressKey } from "./media-server-types.js";
 import {
   isMediaServerKind,
   MEDIA_SERVER_LIMITS,
@@ -43,6 +43,7 @@ interface RemoteMediaRecord {
   accountId: string;
   itemId: string;
   remoteLibraryId: string;
+  libraryUuid?: string;
   type: ProviderItemType;
   name: string;
   series?: RemoteSeries;
@@ -52,6 +53,7 @@ interface RemoteMediaRecord {
   duration: number;
   favorite: boolean;
   watched: boolean;
+  remoteGuid?: string;
   mediaSourceId?: string;
   /** A role the provider reported as absent. Only the true flag is stored: an unknown role
    *  keeps its legacy URL, and a later build clears the flag when the image appears. */
@@ -78,6 +80,7 @@ interface Resolved extends ResolvedBase {
   item: ProviderItem;
   key: string;
   playable: boolean;
+  remoteGuid?: string;
 }
 
 /** One account's projected remote cards, plus the private proof the route re-checks before the
@@ -109,6 +112,7 @@ interface CardProof {
     serverId: string;
     accountId: string;
     remoteId: string;
+    remoteUuid?: string;
     generation: number;
     secretRef: string | undefined;
   }>;
@@ -352,9 +356,11 @@ const validRecord = (value: unknown): RemoteMediaRecord | undefined => {
   const accountId = safeString(record.accountId, MEDIA_SERVER_LIMITS.upstreamId);
   const itemId = safeString(record.itemId, MEDIA_SERVER_LIMITS.upstreamId);
   const remoteLibraryId = safeString(record.remoteLibraryId, MEDIA_SERVER_LIMITS.upstreamId);
+  const libraryUuid = record.libraryUuid === undefined ? undefined : safeString(record.libraryUuid, MEDIA_SERVER_LIMITS.upstreamId);
   const name = safeString(record.name, MEDIA_SERVER_LIMITS.name);
   const type = record.type;
   if (!key || !serverId || !accountId || !itemId || !remoteLibraryId || !name) return undefined;
+  if (record.libraryUuid !== undefined && !libraryUuid) return undefined;
   if (type !== "movie" && type !== "series" && type !== "season" && type !== "episode") return undefined;
   const stored: RemoteMediaRecord = {
     key, provider, serverId, accountId, itemId, remoteLibraryId, type, name,
@@ -370,6 +376,9 @@ const validRecord = (value: unknown): RemoteMediaRecord | undefined => {
   if (title) stored.title = title;
   const mediaSourceId = safeString(record.mediaSourceId, MEDIA_SERVER_LIMITS.upstreamId);
   if (mediaSourceId !== undefined) stored.mediaSourceId = mediaSourceId;
+  if (libraryUuid !== undefined) stored.libraryUuid = libraryUuid;
+  const remoteGuid = safeString(record.remoteGuid, 512);
+  if (remoteGuid !== undefined) stored.remoteGuid = remoteGuid;
   if (record.primaryAbsent === true) stored.primaryAbsent = true;
   if (record.backdropAbsent === true) stored.backdropAbsent = true;
   if (record.thumbPresent === true) stored.thumbPresent = true;
@@ -381,7 +390,14 @@ const validRecord = (value: unknown): RemoteMediaRecord | undefined => {
 const projectableRecord = (mapKey: string, value: unknown): RemoteMediaRecord | undefined => {
   const record = validRecord(value);
   if (!record || record.key !== mapKey) return undefined;
-  if (record.key !== remoteProgressKey({ provider: record.provider, serverId: record.serverId, accountId: record.accountId, itemId: record.itemId })) return undefined;
+  const identity = {
+    provider: record.provider,
+    serverId: record.serverId,
+    accountId: record.accountId,
+    itemId: record.itemId,
+    ...(record.libraryUuid === undefined ? {} : { libraryNamespace: record.libraryUuid }),
+  };
+  if (record.key !== remoteProgressKey(identity)) return undefined;
   return record;
 };
 
@@ -401,7 +417,12 @@ const sameCapture = (left: Captured, right: Captured): boolean =>
   right.connection.id === left.connection.id && right.connection.generation === left.connection.generation
   && right.connection.secretRef === left.connection.secretRef && right.connection.provider === left.connection.provider
   && right.connection.serverId === left.connection.serverId && right.connection.accountId === left.connection.accountId
-  && right.library.id === left.library.id && right.library.remoteId === left.library.remoteId;
+  && right.library.id === left.library.id && right.library.remoteId === left.library.remoteId
+  && right.library.remoteUuid === left.library.remoteUuid;
+
+const recordAttachedTo = (record: RemoteMediaRecord, library: RemoteLibraryRecord): boolean =>
+  record.remoteLibraryId === library.remoteId
+  && (record.libraryUuid === undefined || record.libraryUuid === library.remoteUuid);
 
 const unstarTitle = (
   map: Record<string, unknown>,
@@ -478,8 +499,16 @@ export class MediaServerPersonal {
     authority.assertCurrent();
     const fresh = this.capture(before.library.id, before.user);
     if (!sameCapture(before, fresh)) throw notFound("That remote library does not exist.");
-    const key = remoteProgressKey({ provider: fresh.connection.provider, serverId: fresh.connection.serverId, accountId: fresh.connection.accountId, itemId: detail.item.id });
-    return { ...before, library: fresh.library, connection: fresh.connection, item: detail.item, key, playable: detail.item.type === "movie" || detail.item.type === "episode" };
+    const key = remoteProgressKey(progressIdentity(fresh.connection, fresh.library, detail.item.id));
+    return {
+      ...before,
+      library: fresh.library,
+      connection: fresh.connection,
+      item: detail.item,
+      key,
+      playable: detail.item.type === "movie" || detail.item.type === "episode",
+      ...(detail.remoteGuid === undefined ? {} : { remoteGuid: detail.remoteGuid }),
+    };
   }
 
   private async resolve(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<Resolved> {
@@ -490,7 +519,8 @@ export class MediaServerPersonal {
 
   async read(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<RemoteItemState> {
     const resolved = await this.resolve(authority, libraryId, itemId, signal);
-    const record = validRecord(this.mapOf(resolved.userId)[resolved.key]);
+    const stored = projectableRecord(resolved.key, this.mapOf(resolved.userId)[resolved.key]);
+    const record = stored && recordAttachedTo(stored, resolved.library) ? stored : undefined;
     authority.assertCurrent();
     const watchlist = watchlistOf(this.store.userData(resolved.userId));
     return record ? stateOf(record, watchlist) : { key: resolved.key, position: 0, duration: 0, favorite: false, watched: false };
@@ -527,15 +557,10 @@ export class MediaServerPersonal {
     } catch {
       throw gone;
     }
-    const key = remoteProgressKey({
-      provider: before.connection.provider,
-      serverId: before.connection.serverId,
-      accountId: before.connection.accountId,
-      itemId: requested,
-    });
+    const key = remoteProgressKey(progressIdentity(before.connection, before.library, requested));
     // The key names the item on the connection, not the library: a row stored through another
     // library of the same server must not be cleared through this one.
-    const ownRow = (record: RemoteMediaRecord | undefined) => record !== undefined && record.remoteLibraryId === before.library.remoteId;
+    const ownRow = (record: RemoteMediaRecord | undefined) => record !== undefined && recordAttachedTo(record, before.library);
     if (!ownRow(projectableRecord(key, this.mapOf(before.userId)[key]))) throw gone;
     const pathTitle = patch.favorite === false ? await this.titleOfPath?.() : undefined;
     authority.assertCurrent();
@@ -554,7 +579,7 @@ export class MediaServerPersonal {
         this.assertWrite(next, authority, proof);
         const map = this.mapOf(before.userId, next);
         const stored = projectableRecord(key, map[key]);
-        if (!stored || !ownRow(stored) || stored.remoteLibraryId !== fresh.library.remoteId) throw gone;
+        if (!stored || !ownRow(stored) || !recordAttachedTo(stored, fresh.library)) throw gone;
         const cleared = { ...stored, updatedAt: new Date().toISOString() };
         if (patch.position === 0 && patch.duration === 0) {
           cleared.position = 0;
@@ -606,7 +631,7 @@ export class MediaServerPersonal {
     const written = await this.titleOfWrite(authority, resolved.library.id, resolved.item, signal);
     const pathTitle = patch.favorite === false ? await this.titleOfPath?.() : undefined;
     authority.assertCurrent();
-    const previous = validRecord(this.mapOf(resolved.userId)[resolved.key]);
+    const previous = projectableRecord(resolved.key, this.mapOf(resolved.userId)[resolved.key]);
     const record = this.build(previous, resolved, patch, this.store.prefs(resolved.userId).trackProgress, written.title);
     // A star request also changes the title's shared watchlist, which the record alone does not
     // show: an episode can carry favorite: false while its show is starred through another item.
@@ -620,7 +645,7 @@ export class MediaServerPersonal {
     let state!: RemoteItemState;
     const apply = (next: State) => {
       this.assertWrite(next, authority, resolved);
-      const stored = validRecord(this.mapOf(resolved.userId, next)[resolved.key]);
+      const stored = projectableRecord(resolved.key, this.mapOf(resolved.userId, next)[resolved.key]);
       const built = this.build(stored, resolved, patch, this.trackProgressOf(next, resolved.userId), written.title);
       // An explicit change that changes nothing is judged here, in the store's chain, so a
       // concurrent write that failed and rolled back cannot make this one skip its own change.
@@ -673,11 +698,11 @@ export class MediaServerPersonal {
     const libraries = this.store.remoteLibraries();
     const watchlist = watchlistOf(this.store.userData(user.id));
     const out: RemoteItemState[] = [];
-    for (const value of Object.values(this.mapOf(user.id))) {
-      const record = validRecord(value);
+    for (const [key, value] of Object.entries(this.mapOf(user.id))) {
+      const record = projectableRecord(key, value);
       if (!record) continue;
       const connection = connections.find((candidate) => candidate.enabled && candidate.provider === record.provider && candidate.serverId === record.serverId && candidate.accountId === record.accountId);
-      const library = connection ? libraries.find((candidate) => candidate.connectionId === connection.id && candidate.remoteId === record.remoteLibraryId) : undefined;
+      const library = connection ? libraries.find((candidate) => candidate.connectionId === connection.id && recordAttachedTo(record, candidate)) : undefined;
       if (!library || !remoteLibraryVisibleTo(connections, library, user)) continue;
       out.push(stateOf(record, watchlist));
     }
@@ -717,7 +742,7 @@ export class MediaServerPersonal {
       // A title the caller draws elsewhere -- its own watchlist entry, or the library copy it is
       // folded onto -- is left out before anything is paged or counted.
       if (record.title && excluded?.has(titleKeyOf(record.title))) continue;
-      const attachment = attachments.find((entry) => entry.library.remoteId === record.remoteLibraryId
+      const attachment = attachments.find((entry) => recordAttachedTo(record, entry.library)
         && entry.connection.provider === record.provider && entry.connection.serverId === record.serverId && entry.connection.accountId === record.accountId);
       if (!attachment) continue;
       const bucket = groups.get(attachment.library.id);
@@ -776,6 +801,7 @@ export class MediaServerPersonal {
         serverId: group.connection.serverId,
         accountId: group.connection.accountId,
         remoteId: group.library.remoteId,
+        ...(group.library.remoteUuid === undefined ? {} : { remoteUuid: group.library.remoteUuid }),
         generation: group.connection.generation,
         secretRef: group.connection.secretRef,
       })),
@@ -897,7 +923,7 @@ export class MediaServerPersonal {
       if (!library || !connection || library.connectionId !== ref.connectionId || !connection.enabled || !connection.secretRef
         || connection.generation !== ref.generation || connection.secretRef !== ref.secretRef
         || connection.provider !== ref.provider || connection.serverId !== ref.serverId || connection.accountId !== ref.accountId
-        || library.remoteId !== ref.remoteId || !cardLibraryWanted(proof.filter, proof.onHome, library)
+        || library.remoteId !== ref.remoteId || library.remoteUuid !== ref.remoteUuid || !cardLibraryWanted(proof.filter, proof.onHome, library)
         || !remoteLibraryVisibleTo(connections, library, user)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
     }
   }
@@ -980,6 +1006,9 @@ export class MediaServerPersonal {
       accountId: resolved.connection.accountId,
       itemId: resolved.item.id,
       remoteLibraryId: resolved.library.remoteId,
+      ...(capabilitiesOf(resolved.connection.provider)?.namespacedItemIds === true
+        ? { libraryUuid: resolved.library.remoteUuid }
+        : {}),
       type: resolved.item.type,
       name: resolved.item.name,
       position: resolved.playable ? previous?.position ?? 0 : 0,
@@ -988,6 +1017,7 @@ export class MediaServerPersonal {
       watched: previous?.watched ?? false,
       updatedAt: new Date().toISOString(),
     };
+    if (resolved.remoteGuid !== undefined) record.remoteGuid = resolved.remoteGuid;
     if (shown.poster === undefined) record.primaryAbsent = true;
     if (shown.fanart === undefined) record.backdropAbsent = true;
     if (shown.wide !== undefined && shown.wide !== shown.fanart) record.thumbPresent = true;

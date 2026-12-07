@@ -3321,7 +3321,7 @@ test("manager capabilities gate content, browse defaults, browse writes and sort
     await harness.manager.browseDirectory(harness.admin, library.id, {});
     assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "titles", "the capabilities' first mode is the default");
   }, {
-    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, ready: true, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true }),
   });
 });
 
@@ -3335,7 +3335,7 @@ test("manager readiness capabilities hide content while administrator setup rema
     assert.equal((await harness.manager.listAdminLibraries(harness.admin)).length, 1);
     assert.equal(harness.store.mediaConnections()[0]!.id, connection.id);
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, ready: false, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: false, upstreamSignOut: true }),
   });
 });
 
@@ -3518,7 +3518,7 @@ test("a kind without distinct library ids treats a same-id parent and item artwo
     assert.deepEqual(page.items.map((item) => item.id), ["m1"]);
     assert.deepEqual(harness.server.directoryCalls.at(-1)!.target, { kind: "item", id: "7" });
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, ready: true, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true }),
   });
 });
 
@@ -4216,6 +4216,7 @@ test("a browse cursor bound to the library kind is refused for an item with the 
       browseModes: ["folders", "titles"],
       sorts: ["name", "added", "size"],
       distinctLibraryIds,
+      namespacedItemIds: false,
       ready: true,
       upstreamSignOut: true,
     }),
