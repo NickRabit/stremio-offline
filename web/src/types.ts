@@ -111,7 +111,14 @@ export interface TitleExtras {
   ratings?: TitleRatings;
   /** Absent on an answer from a server that predates the trailers row. */
   videos?: TitleVideo[];
+  /** Absent on an answer from a server that predates season posters. */
+  seasons?: Array<{ season: number; poster?: string; episodes?: number }>;
   source: "tmdb" | "addon";
+}
+export interface SeasonRatings {
+  episodes: Array<{ episode: number; airDate: string | null; tmdbEpisodeId: number; rating: number; votes: number }>;
+  seasonAirDates: Array<{ episode: number; airDate: string }>;
+  episodeNumbers: number[];
 }
 export interface FilmSeriesPart {
   tmdbId: number;

@@ -4,7 +4,8 @@ import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
 import { catalogueGalleryImages, galleryLabel, mergeGallery, type GalleryImage } from "./gallery-images";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
-import { EpisodePicker } from "./EpisodePicker";
+import { EpisodePicker, episodePickerSeason } from "./EpisodePicker";
+import { matchSeasonRatings, useSeasonRatings, type RatingCandidate } from "./episode-ratings";
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -118,6 +119,8 @@ export interface CatalogueTitleDetailProps {
   /** The episode the player opened from this detail is playing now. When it changes -- the player
    *  moved on to the next episode -- the detail selects it, so closing the player lands on it. */
   playingEpisode?: { season?: number; episode?: number; videoId?: string };
+  hideSpoilers?: boolean;
+  startedEpisodeIds?: ReadonlySet<string>;
 }
 
 /** One row per source id: an addon that repeats a source under two labels is still one thing. */
@@ -136,7 +139,7 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
@@ -472,6 +475,29 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     ...(episode.episode != null ? { episode: episode.episode } : {}),
     ...(episode.title || episode.name ? { title: episode.title || episode.name } : {}),
   }, ...catalogueEpisodes] : catalogueEpisodes;
+  const activeSeason = episodePickerSeason(pickerEpisodes, selectedKey, pickerSeason);
+  const seasonRatings = useSeasonRatings(id, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
+  const seasonPosters = useMemo(() => new Map((titleExtras.extras?.seasons ?? []).flatMap((season) =>
+    season.poster ? [[season.season, season.poster] as const] : [])), [titleExtras.extras?.seasons]);
+  const episodeRatings = useMemo(() => {
+    if (!seasonRatings || type !== "series") return undefined;
+    const candidates = videos.flatMap((video, index) => {
+      if (video.season !== activeSeason || typeof video.episode !== "number") return [];
+      const candidate: RatingCandidate = {
+        key: String(video.id ?? index),
+        episode: video.episode,
+        ...(video.released ? { released: String(video.released) } : {}),
+      };
+      return [{ candidate, videoId: video.id == null ? null : String(video.id) }];
+    });
+    const matched = matchSeasonRatings(candidates.map((row) => row.candidate), seasonRatings);
+    if (!hideSpoilers) return matched;
+    const visible = new Map(matched);
+    for (const { candidate, videoId } of candidates) {
+      if (videoId === null || !startedEpisodeIds?.has(videoId)) visible.delete(candidate.key);
+    }
+    return visible;
+  }, [seasonRatings, type, videos, activeSeason, hideSpoilers, startedEpisodeIds]);
   const episodePicker = type !== "series" ? undefined : <EpisodePicker
     episodes={pickerEpisodes}
     selectedKey={selectedKey}
@@ -484,6 +510,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     loading={snapshot === null && !metaError}
     season={pickerSeason}
     onSeason={setPickerSeason}
+    ratings={episodeRatings}
+    seasonPosters={seasonPosters}
     {...(!child && snapshot !== null && videos.length > 0 && onBulkDownload ? {
       bulk: {
         onSeason: (season: number) => onBulkDownload(bulkRequest("season", season)),

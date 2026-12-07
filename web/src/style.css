@@ -2513,9 +2513,18 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
 .catalogue-episodes .episode-list{max-height:clamp(220px,calc(40vh / var(--ui-scale, 1)),420px)}
 .catalogue-episodes .episode-list button,.catalogue-episodes .episode-current{background:#0d111788}
 .catalogue-episodes .episode-list button:hover,.catalogue-episodes .episode-list button:focus-visible,.catalogue-episodes .episode-list button.selected{border-color:var(--accent)}
+.catalogue-episodes .episode-list button:has(.episode-rating){grid-template-columns:46px 1fr auto auto}
+.catalogue-episodes .episode-rating{color:var(--muted);font-size:11px;white-space:nowrap}
+.catalogue-episodes .season-tiles{display:flex;flex:1 0 100%;width:100%;gap:8px;overflow-x:auto;padding:0 0 8px}
+.catalogue-episodes .season-tile{display:flex;flex:0 0 64px;flex-direction:column;align-items:center;gap:5px;width:64px;min-width:0;padding:4px;background:transparent;border:1px solid var(--line);border-radius:8px;color:var(--text)}
+.catalogue-episodes .season-tile.current{border-color:var(--accent)}
+.catalogue-episodes .season-tile>img{width:56px;aspect-ratio:2/3;object-fit:cover;border-radius:4px}
+.catalogue-episodes .season-tile-number{display:grid;place-items:center;width:56px;aspect-ratio:2/3;color:var(--muted);font-size:18px}
+.catalogue-episodes .season-tile>span:last-child{width:100%;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .catalogue-episodes .episode-current{grid-template-columns:auto auto minmax(0,1fr) auto;gap:9px;padding:8px 10px}
 .catalogue-episodes .episode-current small{color:var(--muted);font-size:9px}
 .catalogue-episodes .episode-current button{padding:5px 9px;color:var(--accent2);background:transparent;font-size:11px}
+@media(max-width:700px){.catalogue-episodes .episode-head:has(.season-tiles){flex-wrap:wrap}}
 @media(max-width:700px){
   body:has(main.view-title-detail){padding-bottom:0}
   main.view-title-detail{height:calc(calc(100dvh / var(--ui-scale, 1)) - 68px - env(safe-area-inset-bottom, 0px));padding-bottom:10px}

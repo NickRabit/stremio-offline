@@ -30,6 +30,7 @@ vi.mock("./SettingsPage", async () => {
   return vi.importActual<typeof import("./SettingsPage")>("./SettingsPage");
 });
 import { setLocale } from "./i18n";
+import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
 import type { Meta, SearchSnapshot, Settings } from "./types";
 import { emptyViews } from "./views";
@@ -77,6 +78,7 @@ const extrasFor = (id: string) => id === "tt1" ? {
 } : id === "tt9" ? {
   people: [{ name: "Show Runner", role: "director" }, { name: "Ada Lovelace", role: "cast", character: "Ada" }],
   related: [{ type: "movie", id: "tt4", name: "Plain", year: "2012" }],
+  seasons: [{ season: 1, poster: "/season-1.jpg", episodes: 2 }],
   source: "tmdb",
 } : id === "tt5000" ? {
   people: [
@@ -152,6 +154,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   clearTitleExtras();
+  clearSeasonRatingsCache();
   sessionStorage.clear();
   localStorage.clear();
   settings.startView = "catalog";
@@ -327,6 +330,9 @@ beforeEach(() => {
       extrasCalls.push(path);
       const id = decodeURIComponent(path.split("/")[4] ?? "");
       return json(extrasFor(id));
+    }
+    if (/^\/api\/meta\/series\/[^/]+\/seasons\/\d+\/ratings$/.test(path)) {
+      return json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
     }
     if (path.endsWith("/film-series")) return json({ series: null });
     if (path.startsWith("/api/meta/")) {
@@ -820,6 +826,8 @@ describe("title detail from the catalogue", () => {
     await openCatalog();
     await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
     await until(() => host.querySelectorAll(".detail-panel .episode-list button").length === 2);
+    expect(host.querySelector(".detail-panel .episode-list .episode-rating")).toBeNull();
+    expect(host.querySelector(".detail-panel .season-tiles")).toBeNull();
     await act(async () => { host.querySelector<HTMLButtonElement>(".detail-info")!.click(); });
     await until(() => host.querySelectorAll(".view-title-detail .catalogue-episodes .episode-list button").length === 2);
     const episodes = [...host.querySelectorAll<HTMLButtonElement>(".view-title-detail .catalogue-episodes .episode-list button")];
