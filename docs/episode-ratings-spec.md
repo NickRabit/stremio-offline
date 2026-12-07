@@ -73,30 +73,51 @@ Lessons taken over:
 
    ```
    GET /api/meta/series/:id/seasons/:season/ratings
-   → { episodes: Array<{ episode: number; rating: number; votes: number }> }
+   → {
+       episodes: Array<{ episode: number; airDate: string | null; tmdbEpisodeId: number; rating: number; votes: number }>;
+       seasonAirDates: Array<{ episode: number; airDate: string }>;
+     }
    ```
 
    reads the season through the same request and cache as
    `tmdbSeasonAirDates`. That cache entry grows from an air date per episode
-   to `{ airDate, rating, votes }`, so the follow check and the detail share
-   one TMDB request. Memory only, no disk.
+   to `{ tmdbEpisodeId, airDate, rating, votes }`, so the follow check and the detail share
+   one TMDB request. The
+   shared loader accepts season 0 for specials. The follow check keeps its
+   existing selection of regular seasons. Memory only, no disk.
 
    - The client asks for the season on screen, and for the next one when the
      viewer moves to it. It never asks for every season at once.
+   - Each rating row includes the TMDB episode ID and `airDate` as a calendar date
+     (`YYYY-MM-DD`) or `null` when absent or invalid.
    - `rating` is rounded to one decimal. An episode with fewer than **5**
      votes is left out; a handful of votes says nothing.
    - Without a TMDB key, or for a title TMDB does not know, the answer is
-     `{ episodes: [] }` with 200, not an error.
+     `{ episodes: [], seasonAirDates: [] }` with 200, not an error.
    - The route goes into `USER_ALLOWED` in `server/src/roles.ts` next to the
      extras route. Child accounts do not get it, as they do not get extras.
 
 4. **Only a checked match is shown.** Addon numbering and TMDB numbering do not
    always agree (anime, split or merged seasons, specials). The client joins
-   the addon's episode to TMDB's by season and episode number. The server
-   includes `airDate` in each row, and the client drops the rating when both
-   dates exist and differ by more than 2 days. When more than half of a
-   season's matched episodes fail that check, the whole season shows no
-   ratings. Better none than ratings on the wrong episodes.
+   the provider's episodes to the TMDB rows by season and episode number. Apply
+   the following checks on both web and Android TV before displaying ratings.
+
+   - If the provider supplies an explicit TMDB **episode** ID, it must match
+     `tmdbEpisodeId`. A series ID or a provider ID derived from season and
+     episode numbers cannot confirm identity.
+   - If both dates are valid and differ by more than two calendar days, drop
+     the rating. With an absent or invalid date on either side, require a
+     matching TMDB episode ID.
+   - For date-only confirmation, the two dates must identify a unique pair.
+     On each side, check the entire season for another episode airing within
+     two calendar days of the other side's date. If either side has another
+     candidate, require a matching TMDB episode ID. The response includes
+     `seasonAirDates` from all dated TMDB episodes, including those below
+     the vote floor, so both clients can perform this check. Reordered episodes
+     released together stay unrated unless their IDs confirm the pairing.
+   - If more than half of the season's number-matched rating rows fail these
+     checks, hide every rating in that season. Apply spoiler preferences after
+     counting matches.
 
 5. **Spoilers.** With `hideSpoilers` on, an episode that is neither finished
    nor started shows no rating, on every client. Episodes already watched keep
@@ -150,13 +171,18 @@ at the end):
 1. **Server**: `seasons` in extras, the season cache with rating and votes, the
    ratings route with its role rule. Tests: a season with mixed vote counts,
    no TMDB key, unknown title, a cached season read once for both the follow
-   check and the route, an older disk entry without `seasons`, and a
-   non-admin account reaching the route (403 before the rule is added).
+   check and the route, an older disk entry without `seasons`,
+   season 0 returning a rated special, dated and undated response rows, an
+   overlapping date on a below-threshold episode, and a non-admin account reaching
+   the route (403 before the rule is added).
 2. **Web**: ratings in `EpisodePicker`, season tiles, the date check, the
    spoiler rule. Tests that fail on today's code: a rating on a matched
    episode, none on a mismatched date, none on a season that mostly fails,
    none under `hideSpoilers` for an unwatched episode, the `<select>` kept
-   without posters, and the side panel's episode list unchanged.
+   without posters, and the side panel's episode list unchanged. On both clients,
+   test a missing date on either side and reordered same-day releases: show
+   the rating only with a matching TMDB episode ID. Also cover a conflicting
+   ID, a unique date within tolerance, and a matched season 0 special.
 3. **Android TV**: the same on `SeriesRows`. Robolectric tests for the rating
    text and the poster tab, then a D-pad walk on the API 31 and API 34 TV
    emulators: move along the season tabs, down into the episodes, back up.
