@@ -58,7 +58,7 @@ const emptyPage = (section: { remoteId: string; uuid: string }, type = 2) => ({
     offset: 0,
     librarySectionID: Number(section.remoteId),
     librarySectionUUID: section.uuid,
-    Metadata: [],
+    // A real Plex Media Server leaves Metadata out entirely when a page is empty.
   },
 });
 

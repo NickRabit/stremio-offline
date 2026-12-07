@@ -417,12 +417,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     const response = await requestJson(operation, args, token, signal);
     const container = containerFrom(response.body, `The Plex ${operation} response`);
     assertContainerSection(container, library);
-    if (!Array.isArray(container.Metadata)) throw invalidResponse("The Plex page has no row array.");
-    if (container.Metadata.length > size) throw invalidResponse("The Plex page returned more rows than requested.");
+    // An empty page (no search hits, an empty library) carries no Metadata key at all.
+    const rows: unknown[] | undefined = container.Metadata === undefined && container.size === 0 ? [] : container.Metadata as unknown[] | undefined;
+    if (!Array.isArray(rows)) throw invalidResponse("The Plex page has no row array.");
+    if (rows.length > size) throw invalidResponse("The Plex page returned more rows than requested.");
     let sectionMismatch = 0;
     let parentMismatch = 0;
     const items: ProviderItem[] = [];
-    for (const raw of container.Metadata) {
+    for (const raw of rows) {
       const row = asObject(raw, "The Plex page row");
       const rowSection = row.librarySectionID;
       if (rowSection !== undefined && sectionNumber(rowSection) !== library.remoteId) {
@@ -442,7 +444,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         parentMismatch,
       });
     }
-    const rawCount = container.Metadata.length;
+    const rawCount = rows.length;
     const total = totalFrom(container, response.headers);
     if (rawCount === 0 && start < total) throw invalidResponse("The Plex page is inconsistent with its total.");
     if (start + rawCount > total) throw invalidResponse("The Plex page is inconsistent with its total.");
