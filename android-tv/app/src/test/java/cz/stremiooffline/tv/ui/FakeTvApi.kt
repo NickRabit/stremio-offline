@@ -72,6 +72,7 @@ import cz.stremiooffline.tv.data.SearchStateDto
 import cz.stremiooffline.tv.data.SearchResultDto
 import cz.stremiooffline.tv.data.SearchScope
 import cz.stremiooffline.tv.data.SearchableCatalogDto
+import cz.stremiooffline.tv.data.SeasonRatingsDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.ShuffleNextDto
 import cz.stremiooffline.tv.data.ShuffleStartDto
@@ -162,6 +163,10 @@ open class FakeTvApi : TvApi {
   var titleExtrasValue: TitleExtrasDto = TitleExtrasDto()
   var titleExtrasFailure: ApiError? = null
   val titleExtrasRequests: MutableList<Triple<String, String, String?>> = mutableListOf()
+  var seasonRatingsValues: MutableMap<String, SeasonRatingsDto> = mutableMapOf()
+  var seasonRatingsGates: MutableMap<String, CompletableDeferred<Unit>> = mutableMapOf()
+  var seasonRatingsFailure: ApiError? = null
+  val seasonRatingsRequests: MutableList<Pair<String, Int>> = mutableListOf()
   var filmSeriesValue: FilmSeriesResponseDto = FilmSeriesResponseDto()
   var filmSeriesFailure: ApiError? = null
   var filmSeriesAnswer: (String, String, String?) -> FilmSeriesResponseDto = { _, _, _ -> filmSeriesValue }
@@ -661,6 +666,13 @@ open class FakeTvApi : TvApi {
     titleExtrasRequests += Triple(type, id, language)
     titleExtrasFailure?.let { throw it }
     return titleExtrasValue
+  }
+
+  override suspend fun seasonRatings(id: String, season: Int): SeasonRatingsDto {
+    seasonRatingsRequests += id to season
+    seasonRatingsGates["$id:$season"]?.await()
+    seasonRatingsFailure?.let { throw it }
+    return seasonRatingsValues["$id:$season"] ?: SeasonRatingsDto()
   }
 
   override suspend fun filmSeries(type: String, id: String, language: String?): FilmSeriesResponseDto {

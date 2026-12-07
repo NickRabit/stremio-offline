@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -38,12 +39,14 @@ class SeriesRowsTest {
     hideSpoilers: Boolean = false,
     seasonPosters: Map<Int, String> = emptyMap(),
     ratings: Map<String, EpisodeRating> = emptyMap(),
+    episodeVideos: List<VideoDto> = videos,
+    selectedSeason: Int = 1,
   ) {
     compose.setContent {
       Column {
         SeriesRows(
-          videos = videos,
-          season = 1,
+          videos = episodeVideos,
+          season = selectedSeason,
           onSeason = {},
           resumeEpisode = focusVideo,
           focusVideo = focusVideo,
@@ -84,7 +87,7 @@ class SeriesRowsTest {
     mount(null, ratings = mapOf("s1e1" to EpisodeRating(8.5, 123)))
 
     compose.onNodeWithText("★ 8.5", substring = true).assertExists()
-    compose.onNodeWithTag(episodeCardTag(videos.first())).assertContentDescriptionEquals("Rating 8.5 out of 10, TMDB")
+    compose.onNodeWithText("Episode 1  ★ 8.5").assertContentDescriptionEquals("Episode 1, Rating 8.5 out of 10, TMDB")
   }
 
   @Test
@@ -106,6 +109,29 @@ class SeriesRowsTest {
       .performKeyInput { pressKey(Key.DirectionDown) }
     compose.onNodeWithTag(episodeCardTag(videos.first())).assertIsFocused()
       .performKeyInput { pressKey(Key.DirectionUp) }
-    compose.onNodeWithTag(seasonChipTag(1)).assertIsFocused()
+    compose.onNodeWithTag(seasonChipTag(0)).assertIsFocused()
+  }
+
+  @Test
+  fun `Up from the episodes returns to the last focused off-screen season tab`() {
+    val manySeasons = (1..15).map { season ->
+      VideoDto(id = "s${season}e1", title = "Episode $season", season = season, episode = 1)
+    }
+    mount(null, episodeVideos = manySeasons, selectedSeason = 1)
+
+    compose.onNodeWithTag(seasonChipTag(1)).requestFocus()
+    repeat(12) {
+      compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(seasonChipTag(13)).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(episodeCardTag(manySeasons.first())).assertIsFocused()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(seasonChipTag(13)).assertIsFocused()
   }
 }

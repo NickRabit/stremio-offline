@@ -111,7 +111,7 @@ class PlayerNextCardTest {
     mount(rating = "8.4")
 
     compose.onNodeWithText("★ 8.4").assertExists()
-    compose.onNodeWithTag(TagNextCard).assertContentDescriptionEquals("Rating 8.4 out of 10, TMDB")
+      .assertContentDescriptionEquals("Rating 8.4 out of 10, TMDB")
   }
 
   @Test

@@ -49,26 +49,33 @@ fun rememberSeasonRatings(
   enabled: Boolean,
 ): SeasonRatingsDto? {
   val key = if (enabled && seriesId != null && season != null) "$seriesId:$season" else null
-  return produceState(initialValue = key?.let(::cachedSeasonRatings), seriesId, season, enabled) {
+  val state = produceState<Pair<String?, SeasonRatingsDto?>>(
+    initialValue = key to key?.let(::cachedSeasonRatings),
+    seriesId,
+    season,
+    enabled,
+  ) {
     if (key == null) {
-      value = null
+      value = null to null
       return@produceState
     }
     val requestSeriesId = seriesId ?: return@produceState
     val requestSeason = season ?: return@produceState
     cachedSeasonRatings(key)?.let {
-      value = it
+      value = key to it
       return@produceState
     }
-    value = null
-    value = try {
+    value = key to null
+    val answer = try {
       api.seasonRatings(requestSeriesId, requestSeason).also { rememberSeasonRatings(key, it) }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
       null
     }
-  }.value
+    value = key to answer
+  }
+  return state.value.takeIf { it.first == key }?.second ?: key?.let(::cachedSeasonRatings)
 }
 
 @Composable

@@ -339,13 +339,13 @@ fun WideCard(
     else -> "$caption  ★ $ratingLabel"
   }
   val ratingDescription = ratingLabel?.let { stringResource(R.string.episodes_rating, it) }
+    ?.let { rating -> if (caption == null) rating else "$caption, $rating" }
   Column(modifier) {
     Surface(
       onClick = onClick,
       modifier = Modifier
         .size(190.dp, 107.dp)
         .then(if (cardTag != null) Modifier.testTag(cardTag) else Modifier)
-        .then(if (ratingDescription != null) Modifier.semantics { contentDescription = ratingDescription } else Modifier)
         .onFocusChanged { focused = it.isFocused },
       shape = ClickableSurfaceDefaults.shape(shape = shape),
       scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
@@ -431,7 +431,11 @@ fun WideCard(
         fontSize = 12.5.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.width(190.dp).padding(top = 1.dp).alpha(if (focused || selected) 1f else 0.9f),
+        modifier = Modifier
+          .width(190.dp)
+          .padding(top = 1.dp)
+          .alpha(if (focused || selected) 1f else 0.9f)
+          .then(if (ratingDescription != null) Modifier.semantics { contentDescription = ratingDescription } else Modifier),
       )
     }
   }

@@ -15,8 +15,11 @@ import cz.stremiooffline.tv.data.BehaviorHintsDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.SeasonRatingEpisodeDto
+import cz.stremiooffline.tv.data.SeasonRatingsDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.StreamSourceDto
+import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -77,12 +80,29 @@ class CatalogueNextTest {
     return api
   }
 
-  private fun mount(api: FakeTvApi) {
+  private fun ratingApi(seriesId: String, hideSpoilers: Boolean): FakeTvApi {
+    val first = one.copy(id = "$seriesId:1:1")
+    val second = two.copy(id = "$seriesId:1:2")
+    return FakeTvApi().apply {
+      settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en", hideSpoilers = hideSpoilers)
+      metaValues["series:$seriesId"] = MetaDto(id = seriesId, type = "series", name = "Show", videos = listOf(first, second))
+      titleExtrasValue = TitleExtrasDto(source = "tmdb")
+      seasonRatingsValues["$seriesId:1"] = SeasonRatingsDto(
+        episodes = listOf(
+          SeasonRatingEpisodeDto(episode = 1, rating = 8.1, votes = 100),
+          SeasonRatingEpisodeDto(episode = 2, rating = 8.7, votes = 120),
+        ),
+        episodeNumbers = listOf(1, 2),
+      )
+    }
+  }
+
+  private fun mount(api: FakeTvApi, seriesId: String = "tt1") {
     bridge.onFailed = { failed++ }
     compose.setContent {
       CatalogDetailScreen(
         api = api,
-        args = CatalogDetailArgs(MetaDto(id = "tt1", type = "series", name = "Show"), "Cinemeta", "series"),
+        args = CatalogDetailArgs(MetaDto(id = seriesId, type = "series", name = "Show"), "Cinemeta", "series"),
         imageUrl = { null },
         onPlay = { if (bridge.take() || played.isEmpty()) played += it },
         onBack = {},
@@ -351,6 +371,24 @@ class CatalogueNextTest {
     assertFalse(bridge.take())
     bridge.cancel()
     assertEquals(1, cancelled)
+  }
+
+  @Test
+  fun `the next offer carries its rating when spoilers are visible`() {
+    mount(ratingApi("next-rating-visible", hideSpoilers = false), seriesId = "next-rating-visible")
+
+    compose.waitUntil(5_000) { bridge.offer?.rating == "8.7" }
+    assertEquals("Show · S1 · E2 · Two", bridge.offer?.title)
+  }
+
+  @Test
+  fun `the next offer hides its rating when spoilers are hidden`() {
+    val api = ratingApi("next-rating-hidden", hideSpoilers = true)
+    mount(api, seriesId = "next-rating-hidden")
+
+    compose.waitUntil(5_000) { api.seasonRatingsRequests.contains("next-rating-hidden" to 1) }
+    compose.waitForIdle()
+    assertNull(bridge.offer?.rating)
   }
 }
 

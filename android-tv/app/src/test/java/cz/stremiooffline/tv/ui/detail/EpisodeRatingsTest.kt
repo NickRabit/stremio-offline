@@ -152,6 +152,43 @@ class EpisodeRatingsTest {
   }
 
   @Test
+  fun `does not treat equal episode numbers as a whole season when one dated pair is five days apart`() {
+    val episodes = listOf(1, 2, 3, 4)
+    val season = answer(
+      episodes.map { episode ->
+        rating(episode, if (episode == 4) "2026-01-06" else "2026-01-01", 100L + episode, 8 + episode / 10.0)
+      },
+      episodes.map { episode -> seasonAirDate(episode, if (episode == 4) "2026-01-06" else "2026-01-01") },
+      episodes,
+    )
+
+    assertEquals(
+      emptyMap<String, EpisodeRating>(),
+      matchSeasonRatings(
+        episodes.map { episode -> candidate("episode-$episode", episode, "2026-01-01") },
+        season,
+      ),
+    )
+  }
+
+  @Test
+  fun `drops only the episode shifted by five days when the rest are weekly`() {
+    val episodes = listOf(1, 2, 3, 4)
+    val dates = listOf("2026-01-01", "2026-01-08", "2026-01-15", "2026-01-22")
+    val tmdbDates = listOf("2026-01-01", "2026-01-08", "2026-01-15", "2026-01-27")
+    val result = matchSeasonRatings(
+      episodes.map { episode -> candidate("episode-$episode", episode, dates[episode - 1]) },
+      answer(
+        episodes.map { episode -> rating(episode, tmdbDates[episode - 1], 100L + episode, 8 + episode / 10.0) },
+        episodes.map { episode -> seasonAirDate(episode, tmdbDates[episode - 1]) },
+        episodes,
+      ),
+    )
+
+    assertEquals(listOf("episode-1", "episode-2", "episode-3"), result.keys.toList())
+  }
+
+  @Test
   fun `hides the whole season when more than half of the number matches fail`() {
     val season = answer(
       listOf(

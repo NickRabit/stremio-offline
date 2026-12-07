@@ -96,13 +96,20 @@ fun NextEpisodeCard(
       }
       .background(Brush.verticalGradient(listOf(Tokens.Panel, Color(0xFF11161E))), RoundedCornerShape(14.dp))
       .border(1.5.dp, Tokens.Accent2, RoundedCornerShape(14.dp))
-      .then(if (ratingDescription != null) Modifier.semantics { contentDescription = ratingDescription } else Modifier)
       .padding(horizontal = 22.dp, vertical = 18.dp),
     verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Text(stringResource(R.string.player_up_next), color = Tokens.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
     Text(title, color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
-    if (rating != null) Text("★ $rating", color = Tokens.Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    if (rating != null) {
+      Text(
+        "★ $rating",
+        color = Tokens.Muted,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.semantics { contentDescription = ratingDescription.orEmpty() },
+      )
+    }
     Text(stringResource(R.string.player_up_next_countdown, seconds.toString()), color = Tokens.Muted, fontSize = 12.sp)
     Text(stringResource(R.string.player_play_now), color = Tokens.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
   }

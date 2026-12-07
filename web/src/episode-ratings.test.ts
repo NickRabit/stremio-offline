@@ -125,6 +125,36 @@ describe("matchSeasonRatings", () => {
     expect(matchSeasonRatings([...candidates, candidate("episode-9", 9, "2026-01-01")], whole)).toEqual(new Map());
   });
 
+  it("does not treat equal episode numbers as a whole season when one dated pair is five days apart", () => {
+    const episodes = [1, 2, 3, 4];
+    const season = answer(
+      episodes.map((episode) => rating(episode, episode === 4 ? "2026-01-06" : "2026-01-01", 100 + episode, 8 + episode / 10)),
+      episodes.map((episode) => ({ episode, airDate: episode === 4 ? "2026-01-06" : "2026-01-01" })),
+      episodes,
+    );
+
+    expect(matchSeasonRatings(
+      episodes.map((episode) => candidate(`episode-${episode}`, episode, "2026-01-01")),
+      season,
+    )).toEqual(new Map());
+  });
+
+  it("drops only the episode shifted by five days when the rest are weekly", () => {
+    const episodes = [1, 2, 3, 4];
+    const dates = ["2026-01-01", "2026-01-08", "2026-01-15", "2026-01-22"];
+    const tmdbDates = ["2026-01-01", "2026-01-08", "2026-01-15", "2026-01-27"];
+    const result = matchSeasonRatings(
+      episodes.map((episode) => candidate(`episode-${episode}`, episode, dates[episode - 1])),
+      answer(
+        episodes.map((episode) => rating(episode, tmdbDates[episode - 1], 100 + episode, 8 + episode / 10)),
+        episodes.map((episode) => ({ episode, airDate: tmdbDates[episode - 1] })),
+        episodes,
+      ),
+    );
+
+    expect([...result.keys()]).toEqual(["episode-1", "episode-2", "episode-3"]);
+  });
+
   it("hides the whole season when more than half of the number matches fail", () => {
     const season = answer(
       [

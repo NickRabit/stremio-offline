@@ -114,7 +114,7 @@ internal fun SeriesRows(
         onClick = { onSeason(value) },
         modifier = Modifier
           .testTag(seasonChipTag(value))
-          .then(if (value == current) Modifier.focusRequester(seasonFocus) else Modifier)
+          .then(if (index == focusedSeason) Modifier.focusRequester(seasonFocus) else Modifier)
           .onFocusChanged { if (it.hasFocus) focusedSeason = index },
       )
     }
