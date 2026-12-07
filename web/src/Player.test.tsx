@@ -128,6 +128,18 @@ let remoteAnswers: Record<string, unknown>;
 let playbackPosts: Array<Record<string, unknown>>;
 /** The answer of the next `/api/progress` write, when the test holds it open. */
 let heldWrite: Promise<Response> | null;
+let restoreNavigatorMediaSession: (() => void) | null = null;
+
+function overrideNavigatorMediaSession(value: MediaSession | undefined) {
+  if (!restoreNavigatorMediaSession) {
+    const original = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    restoreNavigatorMediaSession = () => {
+      if (original) Object.defineProperty(navigator, "mediaSession", original);
+      else Reflect.deleteProperty(navigator, "mediaSession");
+    };
+  }
+  Object.defineProperty(navigator, "mediaSession", { value, configurable: true });
+}
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -292,6 +304,8 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  restoreNavigatorMediaSession?.();
+  restoreNavigatorMediaSession = null;
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -358,6 +372,34 @@ const styledSubtitles = (over: Partial<SubtitleStyle> = {}): SubtitleStyle => ({
   position: 0,
   ...over,
 });
+
+function installMediaSession() {
+  const handlers = new Map<MediaSessionAction, MediaSessionActionHandler | null>();
+  const positionStates: Array<MediaPositionState | undefined> = [];
+  const session = {
+    metadata: null as MediaMetadata | null,
+    playbackState: "none" as MediaSessionPlaybackState,
+    setActionHandler(action: MediaSessionAction, handler: MediaSessionActionHandler | null) {
+      handlers.set(action, handler);
+    },
+    setPositionState(state?: MediaPositionState) {
+      positionStates.push(state);
+    },
+  };
+  class FakeMediaMetadata {
+    title: string;
+    artist: string;
+    artwork: MediaImage[];
+    constructor(init: MediaMetadataInit = {}) {
+      this.title = init.title ?? "";
+      this.artist = init.artist ?? "";
+      this.artwork = init.artwork ?? [];
+    }
+  }
+  overrideNavigatorMediaSession(session as unknown as MediaSession);
+  vi.stubGlobal("MediaMetadata", FakeMediaMetadata);
+  return { handlers, positionStates, session };
+}
 
 describe("Player subtitle appearance", () => {
   const showCues = async () => {
@@ -2692,5 +2734,206 @@ describe("Player picture in picture", () => {
       expect(event.defaultPrevented).toBe(false);
     }
     expect(requestPictureInPicture).not.toHaveBeenCalled();
+  });
+});
+
+describe("Player media session", () => {
+  const renderPlayers = async (
+    firstOver: Partial<Parameters<typeof Player>[0]> = {},
+    secondOver: Partial<Parameters<typeof Player>[0]> = {},
+  ) => {
+    const first = props({ title: "First player", ...firstOver });
+    const second = props({ title: "Second player", ...secondOver });
+    await act(async () => {
+      root.render(<ChildModeProvider child={false} catalogue>
+        <Player {...first}/>
+        <Player {...second}/>
+      </ChildModeProvider>);
+    });
+    await flush();
+    return { first, second };
+  };
+
+  it("publishes the title, artist and absolute poster URL", async () => {
+    const media = installMediaSession();
+    await render({ title: "First title", progressPoster: "/api/image/poster" });
+
+    let metadata = media.session.metadata as unknown as { title: string; artist: string; artwork: MediaImage[] };
+    expect(metadata.title).toBe("First title");
+    expect(metadata.artist).toBe("Stremio Offline");
+    expect(metadata.artwork).toEqual([{ src: new URL("/api/image/poster", window.location.href).href }]);
+
+    await rerender({ title: "Second title", progressPoster: "/api/image/next" });
+    metadata = media.session.metadata as unknown as { title: string; artist: string; artwork: MediaImage[] };
+    expect(metadata.title).toBe("Second title");
+    expect(metadata.artwork).toEqual([{ src: new URL("/api/image/next", window.location.href).href }]);
+  });
+
+  it("offers next only while the prop exists and ignores it while busy", async () => {
+    const media = installMediaSession();
+    const onNext = vi.fn(async () => true);
+    await render({ onNext });
+
+    expect(media.handlers.get("previoustrack")).toBeNull();
+    await act(async () => { media.handlers.get("nexttrack")!({ action: "nexttrack" }); });
+    expect(onNext).toHaveBeenCalledOnce();
+
+    await rerender({ onNext, nextBusy: true });
+    await act(async () => { media.handlers.get("nexttrack")!({ action: "nexttrack" }); });
+    expect(onNext).toHaveBeenCalledOnce();
+
+    await rerender({});
+    expect(media.handlers.get("nexttrack")).toBeNull();
+  });
+
+  it("seeks a converted stream through the player's own position", async () => {
+    const media = installMediaSession();
+    sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true };
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let position = 42;
+    const directWrites: number[] = [];
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => position,
+      set: (value: number) => { directWrites.push(value); position = value; },
+    });
+    await act(async () => { video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    seekRequests = [];
+
+    await act(async () => { media.handlers.get("seekforward")!({ action: "seekforward" }); });
+    await settle();
+
+    expect(seekRequests).toHaveLength(1);
+    expect(seekRequests[0]!.time).toBeCloseTo(52, 1);
+    expect(directWrites).toEqual([]);
+  });
+
+  it("plays and pauses only when the video is in the opposite state", async () => {
+    const media = installMediaSession();
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+
+    const pause = vi.spyOn(video, "pause");
+    await act(async () => { media.handlers.get("pause")!({ action: "pause" }); });
+    expect(pause).toHaveBeenCalledOnce();
+
+    paused = true;
+    await act(async () => { video.dispatchEvent(new Event("pause", { bubbles: true })); });
+    const play = vi.spyOn(video, "play");
+    await act(async () => { media.handlers.get("play")!({ action: "play" }); });
+    expect(play).toHaveBeenCalledOnce();
+
+    paused = false;
+    await act(async () => { media.handlers.get("play")!({ action: "play" }); });
+    expect(play).toHaveBeenCalledOnce();
+  });
+
+  it("reports the playing state", async () => {
+    const media = installMediaSession();
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = true;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    expect(media.session.playbackState).toBe("paused");
+    paused = false;
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    expect(media.session.playbackState).toBe("playing");
+    paused = true;
+    await act(async () => { video.dispatchEvent(new Event("pause", { bubbles: true })); });
+    expect(media.session.playbackState).toBe("paused");
+  });
+
+  it("publishes playing on a play event even when the player already thought it was playing", async () => {
+    const media = installMediaSession();
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    // A reopened player can start with its paused flag already false; the system still says paused.
+    media.session.playbackState = "paused";
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    expect(media.session.playbackState).toBe("playing");
+  });
+
+  it("publishes a known duration and clears a stale position when it becomes unknown", async () => {
+    const media = installMediaSession();
+    sessionShape = { duration: 0 };
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    Object.defineProperty(video, "duration", { configurable: true, get: () => 120 });
+
+    await act(async () => { video.dispatchEvent(new Event("durationchange", { bubbles: true })); });
+    await waitUntil(() => media.positionStates.some((state) => state?.duration === 120));
+    expect(media.positionStates).toContainEqual(expect.objectContaining({ duration: 120, position: 0, playbackRate: 1 }));
+
+    media.positionStates.length = 0;
+    await rerender({ stream: addonRow({ sourceId: "addon-2" }) });
+    expect(media.positionStates.filter((state) => state === undefined)).toHaveLength(1);
+  });
+
+  it("lets the latest player own the shared session", async () => {
+    const media = installMediaSession();
+    await renderPlayers({ onNext: vi.fn(async () => true) }, { title: "Second player" });
+    const [firstVideo, secondVideo] = [...host.querySelectorAll<HTMLVideoElement>("video")];
+    let firstPaused = true;
+    let secondPaused = true;
+    Object.defineProperty(firstVideo!, "paused", { configurable: true, get: () => firstPaused });
+    Object.defineProperty(secondVideo!, "paused", { configurable: true, get: () => secondPaused });
+    const firstPlay = vi.spyOn(firstVideo!, "play");
+    const secondPlay = vi.spyOn(secondVideo!, "play");
+
+    expect(media.handlers.get("nexttrack")).toBeNull();
+    await act(async () => { media.handlers.get("play")!({ action: "play" }); });
+    expect(firstPlay).not.toHaveBeenCalled();
+    expect(secondPlay).toHaveBeenCalledOnce();
+    expect((media.session.metadata as unknown as { title: string }).title).toBe("Second player");
+
+    await renderPlayers({ open: false }, { title: "Second player" });
+    expect(media.handlers.get("play")).not.toBeNull();
+    expect(media.session.metadata).not.toBeNull();
+    const playsBeforeAction = secondPlay.mock.calls.length;
+    await act(async () => { media.handlers.get("play")!({ action: "play" }); });
+    expect(secondPlay).toHaveBeenCalledTimes(playsBeforeAction + 1);
+
+    await renderPlayers({ open: false }, { open: false, title: "Second player" });
+    expect([...media.handlers.values()]).toEqual(Array(7).fill(null));
+    expect(media.session.metadata).toBeNull();
+    expect(media.session.playbackState).toBe("none");
+  });
+
+  it("opens with empty artwork when the poster is malformed", async () => {
+    const media = installMediaSession();
+
+    await render({ progressPoster: "//[" });
+
+    expect(host.querySelector(".player-error")).toBeNull();
+    expect((media.session.metadata as unknown as { artwork: MediaImage[] }).artwork).toEqual([]);
+  });
+
+  it("clears handlers, metadata and playback state when the player closes", async () => {
+    const media = installMediaSession();
+    await render({ onNext: vi.fn(async () => true), onPrevious: vi.fn(async () => true) });
+    expect(media.handlers.size).toBe(7);
+
+    await rerender({ open: false });
+
+    expect([...media.handlers.values()]).toEqual(Array(7).fill(null));
+    expect(media.session.metadata).toBeNull();
+    expect(media.session.playbackState).toBe("none");
+  });
+
+  it("opens without the Media Session API", async () => {
+    overrideNavigatorMediaSession(undefined);
+    vi.stubGlobal("MediaMetadata", undefined);
+
+    await render();
+
+    expect(host.querySelector("video")).not.toBeNull();
+    expect(host.querySelector(".player-error")).toBeNull();
   });
 });
