@@ -2847,6 +2847,19 @@ describe("Player media session", () => {
     expect(media.session.playbackState).toBe("paused");
   });
 
+  it("publishes playing on a play event even when the player already thought it was playing", async () => {
+    const media = installMediaSession();
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    // A reopened player can start with its paused flag already false; the system still says paused.
+    media.session.playbackState = "paused";
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    expect(media.session.playbackState).toBe("playing");
+  });
+
   it("publishes a known duration and clears a stale position when it becomes unknown", async () => {
     const media = installMediaSession();
     sessionShape = { duration: 0 };

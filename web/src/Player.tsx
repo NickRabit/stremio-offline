@@ -1685,6 +1685,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (!mediaOpenedRef.current) {
       claimMediaSession(owner);
       mediaOpenedRef.current = true;
+      // A timeline another player published must not show while this one has no duration yet.
+      try { mediaSession()?.setPositionState(); } catch { /* position state unsupported */ }
     }
     if (!ownsMediaSession(owner)) return;
     const session = mediaSession();
@@ -1712,14 +1714,24 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (session) setMediaMetadata(session, title, progressPoster, window.location.href);
   }, [open, title, progressPoster]);
 
+  // Published from the video itself and on its own play/pause events: the React `paused` flag can
+  // already hold the value a reopened player reaches, and then no effect would run again.
   useEffect(() => {
     if (!open) return;
-    const owner = mediaOwnerRef.current;
-    if (!ownsMediaSession(owner)) return;
-    const session = mediaSession();
-    if (!session) return;
     const video = videoRef.current;
-    session.playbackState = video ? (video.paused ? "paused" : "playing") : "paused";
+    const publish = () => {
+      if (!ownsMediaSession(mediaOwnerRef.current)) return;
+      const session = mediaSession();
+      if (session) session.playbackState = video ? (video.paused ? "paused" : "playing") : "paused";
+    };
+    publish();
+    if (!video) return;
+    video.addEventListener("play", publish);
+    video.addEventListener("pause", publish);
+    return () => {
+      video.removeEventListener("play", publish);
+      video.removeEventListener("pause", publish);
+    };
   }, [open, paused]);
 
   useEffect(() => {
