@@ -293,11 +293,12 @@ test("episodes carry series ancestry and numbering", async () => {
   await assert.rejects(unknown.provider.detail("tok", "user-1", "x"), { code: "invalid-response" });
 });
 
-test("ancestors returns only item ids", async () => {
+test("inLibrary answers from the bounded ancestor ids", async () => {
   const { provider } = fixture(() => [{ Id: "root" }, { Id: "season" }, { Id: "series" }]);
-  assert.deepEqual(await provider.ancestors("tok", "user-1", "ep"), ["root", "season", "series"]);
+  assert.equal(await provider.inLibrary("tok", "user-1", "ep", "season"), true);
+  assert.equal(await provider.inLibrary("tok", "user-1", "ep", "missing"), false);
   const malformed = fixture(() => [{ Name: "no id" }]);
-  await assert.rejects(malformed.provider.ancestors("tok", "user-1", "ep"), { code: "invalid-response" });
+  await assert.rejects(malformed.provider.inLibrary("tok", "user-1", "ep", "root"), { code: "invalid-response" });
 });
 
 test("versions keeps only usable file sources and never selects a remote URL", async () => {
@@ -492,7 +493,7 @@ test("playbackInfo parses direct-play sources and drops every address and unknow
       { Id: "plain", Protocol: "File" },
     ],
   }));
-  const result = await provider.playbackInfo("tok", "user-1", "item-1", {
+  const result = await provider.playbackInfo!("tok", "user-1", "item-1", {
     mediaSourceId: "v1", maxStreamingBitrate: 8_000_000, isPlayback: true,
   });
   assert.deepEqual(result, {
@@ -515,11 +516,11 @@ test("playbackInfo parses direct-play sources and drops every address and unknow
 
 test("playbackInfo accepts omitted optional fields and requires no media sources", async () => {
   const empty = fixture(() => ({}));
-  assert.deepEqual(await empty.provider.playbackInfo("tok", "user-1", "item-1", { isPlayback: false }), { mediaSources: [] });
+  assert.deepEqual(await empty.provider.playbackInfo!("tok", "user-1", "item-1", { isPlayback: false }), { mediaSources: [] });
   assert.deepEqual(empty.calls[0]!.args, { userId: "user-1", itemId: "item-1", isPlayback: false });
 
   const bare = fixture(() => ({ MediaSources: [{ Id: "v1", Protocol: "File" }] }));
-  assert.deepEqual(await bare.provider.playbackInfo("tok", "user-1", "item-1", { isPlayback: true }), {
+  assert.deepEqual(await bare.provider.playbackInfo!("tok", "user-1", "item-1", { isPlayback: true }), {
     mediaSources: [{ id: "v1", supportsDirectPlay: false, supportsDirectStream: false, supportsTranscoding: false }],
   });
 });
@@ -530,14 +531,14 @@ test("playbackInfo classifies every documented refusal and never selects their s
       ErrorCode: errorCode,
       MediaSources: [{ Id: "v1", Protocol: "File", SupportsDirectPlay: true }],
     }));
-    assert.deepEqual(await provider.playbackInfo("tok", "user-1", "item-1", { mediaSourceId: "v1", isPlayback: true }), {
+    assert.deepEqual(await provider.playbackInfo!("tok", "user-1", "item-1", { mediaSourceId: "v1", isPlayback: true }), {
       mediaSources: [],
       errorCode,
     });
     assert.deepEqual(rateLimits, errorCode === "RateLimitExceeded" ? [undefined] : [], errorCode);
   }
   const absentSources = fixture(() => ({ ErrorCode: "NotAllowed" }));
-  assert.deepEqual(await absentSources.provider.playbackInfo("tok", "user-1", "item-1", { isPlayback: true }), {
+  assert.deepEqual(await absentSources.provider.playbackInfo!("tok", "user-1", "item-1", { isPlayback: true }), {
     mediaSources: [],
     errorCode: "NotAllowed",
   });
@@ -559,12 +560,12 @@ test("a playback-info RateLimitExceeded parks the real transport before the next
     },
   );
   const provider = createMediaServerProvider("jellyfin", transport);
-  assert.deepEqual(await provider.playbackInfo("tok", "user-1", "item-1", { isPlayback: true }), {
+  assert.deepEqual(await provider.playbackInfo!("tok", "user-1", "item-1", { isPlayback: true }), {
     mediaSources: [],
     errorCode: "RateLimitExceeded",
   });
   assert.equal(fetches, 1);
-  await assert.rejects(provider.playbackInfo("tok", "user-1", "item-1", { isPlayback: true }), { code: "rate-limited" });
+  await assert.rejects(provider.playbackInfo!("tok", "user-1", "item-1", { isPlayback: true }), { code: "rate-limited" });
   assert.equal(fetches, 1, "the cooling transport makes no second upstream call");
   await transport.close();
 });
@@ -583,16 +584,16 @@ test("playbackInfo refuses unknown codes and malformed or oversized sources", as
   ];
   for (const [label, response] of cases) {
     const { provider } = fixture(() => response);
-    await assert.rejects(provider.playbackInfo("tok", "user-1", "item-1", { isPlayback: true }), { code: "invalid-response" }, label);
+    await assert.rejects(provider.playbackInfo!("tok", "user-1", "item-1", { isPlayback: true }), { code: "invalid-response" }, label);
   }
 });
 
 test("reportPlayback maps each report kind to its fixed transport operation", async () => {
   const { calls, provider } = fixture(() => null);
   const base = { mediaSourceId: "source-1", playSessionId: "a".repeat(32), positionTicks: 123_456 };
-  await provider.reportPlayback("tok", "item-1", { ...base, kind: "playing", isPaused: false });
-  await provider.reportPlayback("tok", "item-1", { ...base, kind: "progress", isPaused: true, eventName: "Pause" });
-  await provider.reportPlayback("tok", "item-1", { ...base, kind: "stopped", isPaused: true, eventName: "Unpause" });
+  await provider.reportPlayback!("tok", "item-1", { ...base, kind: "playing", isPaused: false });
+  await provider.reportPlayback!("tok", "item-1", { ...base, kind: "progress", isPaused: true, eventName: "Pause" });
+  await provider.reportPlayback!("tok", "item-1", { ...base, kind: "stopped", isPaused: true, eventName: "Unpause" });
 
   assert.deepEqual(calls.map((call) => call.operation), ["playing", "playingProgress", "playingStopped"]);
   assert.deepEqual(calls[0]!.args, {
@@ -613,13 +614,13 @@ test("logout uses the fixed logout transport operation", async () => {
   assert.deepEqual(calls, [{ operation: "logout", args: {}, token: "tok" }]);
 });
 
-test("ancestors accepts only a bounded bare array, never an invented wrapper", async () => {
+test("inLibrary accepts only a bounded bare ancestor array, never an invented wrapper", async () => {
   const bare = fixture(() => [{ Id: "root" }, { Id: "series" }]);
-  assert.deepEqual(await bare.provider.ancestors("tok", "user-1", "ep"), ["root", "series"]);
+  assert.equal(await bare.provider.inLibrary("tok", "user-1", "ep", "series"), true);
   const wrapper = fixture(() => ({ Items: [{ Id: "root" }] }));
-  await assert.rejects(wrapper.provider.ancestors("tok", "user-1", "ep"), { code: "invalid-response" });
+  await assert.rejects(wrapper.provider.inLibrary("tok", "user-1", "ep", "root"), { code: "invalid-response" });
   const tooMany = fixture(() => Array.from({ length: 129 }, (_, index) => ({ Id: `i${index}` })));
-  await assert.rejects(tooMany.provider.ancestors("tok", "user-1", "ep"), { code: "invalid-response" });
+  await assert.rejects(tooMany.provider.inLibrary("tok", "user-1", "ep", "i0"), { code: "invalid-response" });
 });
 
 test("a cursor survives maximum-length multi-byte account, library and search bindings", async () => {

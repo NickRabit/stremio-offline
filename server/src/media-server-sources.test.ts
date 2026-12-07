@@ -97,7 +97,10 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "no such item");
     return clone(item);
   },
-  ancestors: async (_token, _account, itemId) => { await server.run(); return [...(server.ancestorsOf[itemId] ?? [])]; },
+  inLibrary: async (_token, _account, itemId, libraryRemoteId) => {
+    await server.run();
+    return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+  },
   versions: async (_token, _account, itemId) => {
     await server.run();
     await server.onVersions?.();
@@ -173,7 +176,7 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   }
   const manager = new MediaServerManager(store, vault, {
     providerFactory: () => stubProvider(server),
-    transportFactory: () => stubTransport(server),
+    transportFactory: (_kind) => stubTransport(server),
     index: new MediaServerIndex(),
     networkStartIntervalMs: 0,
     ...(options.clock === undefined ? {} : { clock: options.clock }),

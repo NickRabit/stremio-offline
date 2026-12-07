@@ -9,12 +9,20 @@ import { build } from "./build.js";
 import {
   assertMediaServerAddress,
   createMediaServerTransport,
+  createMediaServerTransportFor,
   MEDIA_SERVER_ORIGINAL_LIMITS,
   normalizeMediaServerUrl,
   type LookupAddress,
 } from "./media-server-security.js";
 import { MediaServerError } from "./media-server-types.js";
 import { ProviderStats, useProviderStats } from "./provider-stats.js";
+
+test("the kind-aware transport factory refuses an unknown kind", () => {
+  assert.throws(
+    () => createMediaServerTransportFor("plex" as never, { baseUrl: "https://media.example", allowLan: false, allowLoopback: false }),
+    { code: "invalid-input" },
+  );
+});
 
 interface Recorded {
   method: string;

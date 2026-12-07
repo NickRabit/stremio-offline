@@ -1,5 +1,10 @@
 import { isRemoteContentRef, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
-import { isMediaServerKind, type MediaConnectionRecord, type RemoteLibraryRecord } from "./media-server-types.js";
+import {
+  capabilitiesOf,
+  isMediaServerKind,
+  type MediaConnectionRecord,
+  type RemoteLibraryRecord,
+} from "./media-server-types.js";
 import type { UserRecord } from "./users.js";
 
 /** The state a remote-access decision reads. Structural, so this module stays free of the
@@ -20,6 +25,7 @@ export const remoteLibraryVisibleTo = (
 ): boolean => {
   const connection = connections.find((candidate) => candidate.id === library.connectionId);
   if (!connection || !isMediaServerKind(connection.provider) || !connection.enabled || !library.enabled) return false;
+  if (capabilitiesOf(connection.provider)?.ready !== true) return false;
   if (!connection.serverId || !connection.accountId || !connection.secretRef) return false;
   if (user.role === "admin") return true;
   return library.allowedUsers.includes(user.id);

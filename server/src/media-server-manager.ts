@@ -41,7 +41,7 @@ import {
 } from "./media-server-provider.js";
 import {
   MEDIA_SERVER_RATE_LIMIT_COOLDOWN_MS,
-  createMediaServerTransport,
+  createMediaServerTransportFor,
   normalizeMediaServerUrl,
   type MediaServerAsset,
   type MediaServerTransport,
@@ -62,6 +62,7 @@ import {
 } from "./media-server-store.js";
 import {
   MediaServerError,
+  MEDIA_SERVER_CAPABILITIES,
   MEDIA_CONNECTION_ID,
   MEDIA_SECRET_REF,
   MEDIA_SERVER_LIMITS,
@@ -81,6 +82,7 @@ import {
   validateArtworkTag,
   type AdminMediaConnection,
   type MediaConnectionRecord,
+  type MediaServerKindCapabilities,
   type MediaServerKind,
   type PublicRemoteItem,
   type PublicRemoteLibrary,
@@ -159,8 +161,9 @@ export interface MediaServerInvalidationScope {
 }
 
 export interface MediaServerManagerSeams {
-  transportFactory?: (config: MediaServerTransportConfig) => MediaServerTransport;
+  transportFactory?: (kind: MediaServerKind, config: MediaServerTransportConfig) => MediaServerTransport;
   providerFactory?: (kind: MediaServerKind, transport: MediaServerTransport) => MediaServerProvider;
+  capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
   clock?: () => number;
   deadSessionProbeMs?: number;
   index?: MediaServerIndex;
@@ -772,7 +775,8 @@ export class MediaServerManager {
   private readonly clock: () => number;
   private readonly deadSessionProbeMs: number;
   private readonly providerFactory: (kind: MediaServerKind, transport: MediaServerTransport) => MediaServerProvider;
-  private readonly transportFactory: (config: MediaServerTransportConfig) => MediaServerTransport;
+  private readonly transportFactory: (kind: MediaServerKind, config: MediaServerTransportConfig) => MediaServerTransport;
+  private readonly capabilities: (kind: MediaServerKind) => MediaServerKindCapabilities;
   private readonly networkMax: number;
   private readonly networkStartIntervalMs: number;
   private readonly coalesceReads: boolean;
@@ -804,7 +808,8 @@ export class MediaServerManager {
     });
     this.index = seams.index ?? new MediaServerIndex({ clock: this.clock });
     this.providerFactory = seams.providerFactory ?? createMediaServerProvider;
-    this.transportFactory = seams.transportFactory ?? ((config) => createMediaServerTransport(config));
+    this.transportFactory = seams.transportFactory ?? createMediaServerTransportFor;
+    this.capabilities = seams.capabilities ?? ((kind) => MEDIA_SERVER_CAPABILITIES[kind]);
     this.networkMax = seams.networkMax ?? 4;
     this.networkStartIntervalMs = seams.networkStartIntervalMs ?? NETWORK_START_INTERVAL_MS;
     this.coalesceReads = seams.coalesceReads ?? true;
@@ -903,7 +908,7 @@ export class MediaServerManager {
     const password = boundedString(record.password, PASSWORD_MAX, "password");
     return this.adminMutation(async () => {
       const id = newConnectionId();
-      const transport = this.transportFactory({ baseUrl, allowLan, allowLoopback, deviceId: id });
+      const transport = this.transportFactory(kind, { baseUrl, allowLan, allowLoopback, deviceId: id });
       let cached = false;
       let installed = false;
       let provider: MediaServerProvider | undefined;
@@ -1044,7 +1049,7 @@ export class MediaServerManager {
       const connection = this.store.mediaConnections().find((candidate) => candidate.id === connectionId);
       if (!connection) throw notFound("That media-server connection does not exist.");
       if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
-      const transport = this.transportFactory({ baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
+      const transport = this.transportFactory(connection.provider, { baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
       let cached = false;
       this.loginTransports.add(transport);
       try {
@@ -1118,6 +1123,9 @@ export class MediaServerManager {
     const showOnHome = record.showOnHome === undefined ? true : bool(record.showOnHome, "showOnHome");
     const showInContinueWatching = record.showInContinueWatching === undefined ? true : bool(record.showInContinueWatching, "showInContinueWatching");
     const browseMode = parseBrowseMode(record.browseMode as string | undefined);
+    if (browseMode !== undefined && !this.capabilities(connection.provider).browseModes.includes(browseMode)) {
+      throw invalid("The browse mode is not supported by this media server.");
+    }
     const mosaic = record.mosaic === undefined ? undefined : bool(record.mosaic, "mosaic");
     const showInFavorites = record.showInFavorites === undefined ? undefined : bool(record.showInFavorites, "showInFavorites");
     const showInSearch = record.showInSearch === undefined ? undefined : bool(record.showInSearch, "showInSearch");
@@ -1198,6 +1206,10 @@ export class MediaServerManager {
         if (!library) throw notFound("That remote library does not exist.");
         const connection = (state.mediaConnections ?? []).find((candidate) => candidate.id === library.connectionId);
         if (!connection) throw notFound("That media-server connection does not exist.");
+        const browseModes = isMediaServerKind(connection.provider) ? this.capabilities(connection.provider).browseModes : [];
+        if (browseMode !== undefined && !browseModes.includes(browseMode)) {
+          throw invalid("The browse mode is not supported by this media server.");
+        }
         const next: RemoteLibraryRecord = { ...library };
         if (name !== undefined) next.name = name;
         if (enabled !== undefined) next.enabled = enabled;
@@ -1465,7 +1477,10 @@ export class MediaServerManager {
     const rawCursor = parseCursor(record.cursor);
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
-    const mode = parseBrowseMode(record.mode) ?? effectiveBrowseMode(library);
+    if (!this.capabilities(connection.provider).sorts.includes(sort)) {
+      throw invalid("The sort is not supported by this media server.");
+    }
+    const mode = parseBrowseMode(record.mode) ?? this.effectiveBrowseMode(library, connection.provider);
     const parent = requestedParent ?? library.remoteId;
     let cursor: DirectoryCursor | undefined;
     if (rawCursor !== undefined) {
@@ -1837,9 +1852,8 @@ export class MediaServerManager {
       const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
       if (report.kind === "playing") {
         const answer = await this.versionsUnder(authority, request, library, connection, session, requested, "cached");
-        if (!answer.versions.some((version) => version.id === report.mediaSourceId)) {
-          throw notFound("That media-server source is no longer available.");
-        }
+        const version = answer.versions.find((candidate) => candidate.id === report.mediaSourceId);
+        if (!version) throw notFound("That media-server source is no longer available.");
         const stored = this.originalProofFor(user, library, connection, requested, report.mediaSourceId);
         const proof = stored?.admissionKind === "playback" ? stored : undefined;
         const live = this.livePlaybackAdmissionFor(user, library, connection, requested, report.mediaSourceId);
@@ -1847,21 +1861,27 @@ export class MediaServerManager {
         let playSessionId = proof?.playSessionId ?? live?.playSessionId;
         if (!proof && !live) {
           const admission = await this.admitPlaybackSource(
-            authority, request, library, connection, session, requested, report.mediaSourceId, true, true,
+            authority, request, library, connection, session, requested, version, true, true,
           );
           bitrate = admission.bitrate;
           playSessionId = admission.playSessionId;
         }
         this.assertStreamBitrate(session.policy, bitrate);
         this.recheckContent(authority, request, library.id, connection);
-        await this.upstream(connection, request, () => session.provider.reportPlayback(session.token, requested, {
-          ...report,
-          playSessionId: playSessionId ?? report.playSessionId,
-        }, request));
+        const reportPlayback = session.provider.reportPlayback;
+        if (reportPlayback) {
+          await this.upstream(connection, request, () => reportPlayback.call(session.provider, session.token, requested, {
+            ...report,
+            playSessionId: playSessionId ?? report.playSessionId,
+          }, request));
+        }
         return playSessionId;
       }
       this.recheckContent(authority, request, library.id, connection);
-      await this.upstream(connection, request, () => session.provider.reportPlayback(session.token, requested, report, request));
+      const reportPlayback = session.provider.reportPlayback;
+      if (reportPlayback) {
+        await this.upstream(connection, request, () => reportPlayback.call(session.provider, session.token, requested, report, request));
+      }
       return undefined;
     } finally {
       if (report.kind === "stopped") {
@@ -2030,8 +2050,10 @@ export class MediaServerManager {
     const item = await this.upstream(connection, request, () => session.provider.detail(session.token, connection.accountId, ref.itemId, request));
     this.recheckRef(authority, request, ref);
     if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, request, () => session.provider.ancestors(session.token, connection.accountId, item.id, request));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, request, () =>
+      session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, request)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckRef(authority, request, ref);
     if (item.type !== "movie" && item.type !== "episode") throw invalid("That item has no playable media.");
     const versions = await this.upstream(connection, request, () => session.provider.versions(session.token, connection.accountId, item.id, request));
@@ -2074,7 +2096,7 @@ export class MediaServerManager {
         admission = live
           ? this.playbackAdmissionValue(live)
           : await this.admitPlaybackSource(
-            authority, request, library, connection, session, ref.itemId, ref.mediaSourceId, isPlayback, isPlayback,
+            authority, request, library, connection, session, ref.itemId, version, isPlayback, isPlayback,
           );
         this.putOriginalProof({
           actorId: user.id, libraryId: library.id, connectionId: connection.id, generation: connection.generation,
@@ -2090,8 +2112,10 @@ export class MediaServerManager {
       const item = await this.upstream(connection, request, () => session.provider.detail(session.token, connection.accountId, ref.itemId, request));
       this.recheckRef(authority, request, ref);
       if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-      const ancestors = await this.upstream(connection, request, () => session.provider.ancestors(session.token, connection.accountId, item.id, request));
-      if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+      if (!(await this.upstream(connection, request, () =>
+        session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, request)))) {
+        throw notFound("That item is not in this library.");
+      }
       this.recheckRef(authority, request, ref);
       if (item.type !== "movie" && item.type !== "episode") throw invalid("That item has no playable media.");
       const versions = await this.upstream(connection, request, () => session.provider.versions(session.token, connection.accountId, item.id, request));
@@ -2105,7 +2129,7 @@ export class MediaServerManager {
       admission = live
         ? this.playbackAdmissionValue(live)
         : await this.admitPlaybackSource(
-          authority, request, library, connection, session, ref.itemId, ref.mediaSourceId, isPlayback, isPlayback,
+          authority, request, library, connection, session, ref.itemId, version, isPlayback, isPlayback,
         );
       this.shareFreshOriginal(user, library, connection, runtime, item, versions);
     } catch (error) {
@@ -2151,10 +2175,10 @@ export class MediaServerManager {
         session.provider.detail(session.token, connection.accountId, ref.itemId, inner));
       checkpoint();
       if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-      const ancestors = await this.upstream(connection, inner, () =>
-        session.provider.ancestors(session.token, connection.accountId, item.id, inner));
+      const inLibrary = await this.upstream(connection, inner, () =>
+        session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, inner));
       checkpoint();
-      if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+      if (!inLibrary) throw notFound("That item is not in this library.");
       const versions = await this.upstream(connection, inner, () =>
         session.provider.versions(session.token, connection.accountId, item.id, inner));
       checkpoint();
@@ -2168,11 +2192,7 @@ export class MediaServerManager {
         ? this.playbackAdmissionValue(live)
         : this.playbackAdmissionFromInfo(
           session,
-          await this.upstream(connection, inner, () => session.provider.playbackInfo(session.token, connection.accountId, ref.itemId, {
-            mediaSourceId: ref.mediaSourceId,
-            ...(session.policy.bitrateLimit === undefined ? {} : { maxStreamingBitrate: session.policy.bitrateLimit }),
-            isPlayback,
-          }, inner)),
+          await this.playbackInfoFor(connection, inner, session, ref.itemId, version, isPlayback),
           ref.mediaSourceId,
           isPlayback,
           isPlayback,
@@ -2303,7 +2323,7 @@ export class MediaServerManager {
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === reference.libraryId);
     if (!library || library.connectionId !== reference.connectionId) throw notFound("That remote library does not exist.");
-    if (!remoteLibraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
+    if (!this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     const connection = connections.find((candidate) => candidate.id === reference.connectionId);
     if (!connection || !connection.enabled || !connection.secretRef) throw invalid("That media-server connection is disabled.");
     if (connection.provider !== reference.provider || connection.serverId !== reference.serverId
@@ -2327,8 +2347,10 @@ export class MediaServerManager {
     const item = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, reference.itemId, signal));
     this.recheckDownloadRef(authority, signal, reference);
     if (item.id !== reference.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, signal, () => session.provider.ancestors(session.token, connection.accountId, item.id, signal));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, signal, () =>
+      session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, signal)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckDownloadRef(authority, signal, reference);
     if (item.type !== "movie" && item.type !== "episode") throw invalid("That item has no playable media.");
     const versions = await this.upstream(connection, signal, () => session.provider.versions(session.token, connection.accountId, item.id, signal));
@@ -2336,7 +2358,7 @@ export class MediaServerManager {
     const version = versions.find((candidate) => candidate.id === reference.mediaSourceId);
     if (!version) throw notFound("That media-server source is no longer available.");
     const admission = await this.admitPlaybackSource(
-      authority, signal, library, connection, session, item.id, reference.mediaSourceId, false, false,
+      authority, signal, library, connection, session, item.id, version, false, false,
     );
     const proof: OriginalProof = {
       actorId: user.id,
@@ -2448,16 +2470,12 @@ export class MediaServerManager {
     connection: MediaConnectionRecord,
     session: LiveSession,
     itemId: string,
-    mediaSourceId: string,
+    version: ProviderVersion,
     isPlayback: boolean,
     enforceBitrate: boolean,
   ): Promise<PlaybackAdmission> {
-    const info: ProviderPlaybackInfo = await this.upstream(connection, signal, () =>
-      session.provider.playbackInfo(session.token, connection.accountId, itemId, {
-        mediaSourceId,
-        ...(session.policy.bitrateLimit === undefined ? {} : { maxStreamingBitrate: session.policy.bitrateLimit }),
-        isPlayback,
-      }, signal));
+    const mediaSourceId = version.id;
+    const info = await this.playbackInfoFor(connection, signal, session, itemId, version, isPlayback);
     this.recheckContent(authority, signal, library.id, connection);
     const admission = this.playbackAdmissionFromInfo(session, info, mediaSourceId, isPlayback, enforceBitrate);
     if (isPlayback) {
@@ -2476,6 +2494,33 @@ export class MediaServerManager {
       });
     }
     return admission;
+  }
+
+  private playbackInfoFor(
+    connection: MediaConnectionRecord,
+    signal: AbortSignal,
+    session: LiveSession,
+    itemId: string,
+    version: ProviderVersion,
+    isPlayback: boolean,
+  ): Promise<ProviderPlaybackInfo> {
+    const playbackInfo = session.provider.playbackInfo;
+    if (!playbackInfo) {
+      return Promise.resolve({
+        mediaSources: [{
+          id: version.id,
+          ...(version.bitrate === undefined ? {} : { bitrate: version.bitrate }),
+          supportsDirectPlay: true,
+          supportsDirectStream: false,
+          supportsTranscoding: false,
+        }],
+      });
+    }
+    return this.upstream(connection, signal, () => playbackInfo.call(session.provider, session.token, connection.accountId, itemId, {
+      mediaSourceId: version.id,
+      ...(session.policy.bitrateLimit === undefined ? {} : { maxStreamingBitrate: session.policy.bitrateLimit }),
+      isPlayback,
+    }, signal));
   }
 
   private playbackAdmissionFromInfo(
@@ -2866,8 +2911,10 @@ export class MediaServerManager {
     const item = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, itemId, signal));
     this.recheckContent(authority, signal, library.id, connection);
     if (item.id !== itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, signal, () => session.provider.ancestors(session.token, connection.accountId, item.id, signal));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, signal, () =>
+      session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, signal)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckContent(authority, signal, library.id, connection);
     return this.proofOf(user, library, connection, item);
   }
@@ -2995,8 +3042,10 @@ export class MediaServerManager {
     const parent = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, parentId, signal));
     this.recheckContent(authority, signal, library.id, connection);
     if (parent.id !== parentId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, signal, () => session.provider.ancestors(session.token, connection.accountId, parent.id, signal));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, signal, () =>
+      session.provider.inLibrary(session.token, connection.accountId, parent.id, library.remoteId, signal)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckContent(authority, signal, library.id, connection);
     if (parent.type !== "folder" && parent.type !== "series" && parent.type !== "season") throw invalid("That item cannot be browsed.");
     const proof = this.proofOf(user, library, connection, parent);
@@ -3086,8 +3135,10 @@ export class MediaServerManager {
       const item = await call(() => session.provider.detail(session.token, connection.accountId, itemId, inner));
       if (item.id !== itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
       if (!proved) {
-        const ancestors = await call(() => session.provider.ancestors(session.token, connection.accountId, item.id, inner));
-        if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+        if (!(await call(() =>
+          session.provider.inLibrary(session.token, connection.accountId, item.id, library.remoteId, inner)))) {
+          throw notFound("That item is not in this library.");
+        }
       }
       return item;
     });
@@ -3212,7 +3263,7 @@ export class MediaServerManager {
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === ref.libraryId);
     if (!library || library.connectionId !== ref.connectionId) throw notFound("That remote library does not exist.");
-    if (!remoteLibraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
+    if (!this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     const connection = connections.find((candidate) => candidate.id === ref.connectionId);
     if (!connection || !connection.enabled || !connection.secretRef) throw invalid("That media-server connection is disabled.");
     if (connection.provider !== ref.provider || connection.serverId !== ref.serverId
@@ -3243,7 +3294,7 @@ export class MediaServerManager {
   private visibleFor(user: UserRecord): RemoteLibraryRecord[] {
     const connections = this.store.mediaConnections();
     return this.store.remoteLibraries()
-      .filter((library) => remoteLibraryVisibleTo(connections, library, user))
+      .filter((library) => this.libraryVisibleTo(connections, library, user))
       .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
   }
 
@@ -3251,8 +3302,24 @@ export class MediaServerManager {
     const id = this.requireLibraryId(libraryId);
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === id);
-    if (!library || !remoteLibraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
+    if (!library || !this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     return library;
+  }
+
+  private libraryVisibleTo(
+    connections: readonly MediaConnectionRecord[],
+    library: RemoteLibraryRecord,
+    user: Pick<UserRecord, "id" | "role">,
+  ): boolean {
+    if (!remoteLibraryVisibleTo(connections, library, user)) return false;
+    const connection = connections.find((candidate) => candidate.id === library.connectionId);
+    return connection !== undefined && isMediaServerKind(connection.provider) && this.capabilities(connection.provider).ready;
+  }
+
+  private effectiveBrowseMode(record: RemoteLibraryRecord, kind: MediaServerKind): RemoteBrowseMode {
+    const supported = this.capabilities(kind).browseModes;
+    const preferred = effectiveBrowseMode(record, kind);
+    return supported.includes(preferred) ? preferred : supported[0] ?? preferred;
   }
 
   private readAllowedUsers(value: unknown): string[] {
@@ -3389,7 +3456,7 @@ export class MediaServerManager {
       this.failPacer(cached.dispatchPacer, stale());
       void cached.transport.close().catch(() => undefined);
     }
-    const transport = this.transportFactory({ baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
+    const transport = this.transportFactory(connection.provider, { baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
     const runtime = newRuntime(connection.generation, connection.secretRef, transport, this.providerFactory(connection.provider, transport));
     this.cacheRuntime(connection.id, runtime);
     return runtime;
@@ -3824,7 +3891,7 @@ export class MediaServerManager {
       let timer: NodeJS.Timeout | undefined;
       let logoutAttempted = false;
       try {
-        transport ??= this.transportFactory({
+        transport ??= this.transportFactory(entry.connection.provider, {
           baseUrl: entry.connection.baseUrl,
           allowLan: entry.connection.allowLan,
           allowLoopback: entry.connection.allowLoopback,

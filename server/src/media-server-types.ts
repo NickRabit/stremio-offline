@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { ProviderItem } from "./media-server-provider.js";
+import type { ProviderItem, ProviderSort } from "./media-server-provider.js";
 import type { AddonDownloadSettings } from "./types.js";
 
 export type MediaServerKind = "jellyfin" | "emby";
@@ -52,6 +52,24 @@ export type RemoteLibraryType = "movie" | "series" | "mixed";
 export type RemoteBrowseMode = "folders" | "titles";
 export const REMOTE_BROWSE_MODES: readonly RemoteBrowseMode[] = ["folders", "titles"];
 
+export interface MediaServerKindCapabilities {
+  /** Browse modes the kind supports; the first is the default. Never empty. */
+  browseModes: readonly RemoteBrowseMode[];
+  /** Directory sorts the kind supports, in menu order. Never empty. */
+  sorts: readonly ProviderSort[];
+  /** False while the kind's provider cannot yet serve members: its libraries are
+   *  administrator-setup-only and no content path answers for them. */
+  ready: boolean;
+}
+
+export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
+  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], ready: true },
+  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], ready: true },
+};
+
+export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>
+  isMediaServerKind(kind) ? MEDIA_SERVER_CAPABILITIES[kind] : undefined;
+
 export interface MediaConnectionRecord {
   id: string;
   provider: MediaServerKind;
@@ -98,10 +116,16 @@ export interface RemoteLibraryRecord {
 
 /** The effective browse mode of a record: an explicit choice wins, otherwise a mixed library
  *  (Emby Music, say) is a folder tree and a movie or series library is a flat title list. */
-export const effectiveBrowseMode = (record: Pick<RemoteLibraryRecord, "type" | "browseMode">): RemoteBrowseMode =>
-  record.browseMode === "folders" || record.browseMode === "titles"
+export const effectiveBrowseMode = (
+  record: Pick<RemoteLibraryRecord, "type" | "browseMode">,
+  kind?: MediaServerKind,
+): RemoteBrowseMode => {
+  const supported = kind === undefined ? REMOTE_BROWSE_MODES : capabilitiesOf(kind)?.browseModes ?? REMOTE_BROWSE_MODES;
+  const preferred = record.browseMode === "folders" || record.browseMode === "titles"
     ? record.browseMode
     : record.type === "mixed" ? "folders" : "titles";
+  return supported.includes(preferred) ? preferred : supported[0] ?? preferred;
+};
 
 /** Whether the mosaic preview is on: only an explicit `false` turns it off. */
 export const effectiveMosaic = (record: Pick<RemoteLibraryRecord, "mosaic">): boolean => record.mosaic !== false;
@@ -217,7 +241,7 @@ export const publicRemoteLibrary = (record: RemoteLibraryRecord, provider?: Medi
   order: record.order,
   showOnHome: record.showOnHome,
   showInContinueWatching: record.showInContinueWatching,
-  browseMode: effectiveBrowseMode(record),
+  browseMode: effectiveBrowseMode(record, provider),
   mosaic: effectiveMosaic(record),
   showInFavorites: effectiveShowInFavorites(record),
   showInSearch: effectiveShowInSearch(record),

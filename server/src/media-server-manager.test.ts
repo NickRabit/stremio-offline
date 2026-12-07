@@ -24,7 +24,7 @@ import {
 import { openRemoteContent, remoteSecretStamp, sealRemoteContent, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
-import { MediaServerError, remoteProgressKey } from "./media-server-types.js";
+import { MediaServerError, remoteProgressKey, type MediaServerKindCapabilities } from "./media-server-types.js";
 import type { LibraryRecord } from "./libraries.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import { Store } from "./store.js";
@@ -181,7 +181,10 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "no such item");
     return clone(item);
   },
-  ancestors: async (_token, _account, itemId) => { await server.run("ancestors"); return [...(server.ancestorsOf[itemId] ?? [])]; },
+  inLibrary: async (_token, _account, itemId, libraryRemoteId) => {
+    await server.run("ancestors");
+    return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+  },
   versions: async (_token, _account, itemId) => { await server.run("versions"); return clone(server.versionsOf[itemId] ?? []); },
   playbackInfo: async (token, accountId, itemId, options) => {
     await server.run("playbackInfo");
@@ -201,6 +204,12 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     server.playbackReports.push({ token, itemId, report: clone(report) });
   },
 });
+
+const providerWithoutPlayback = (server: FakeServer): MediaServerProvider => {
+  const complete = stubProvider(server);
+  const { playbackInfo: _playbackInfo, reportPlayback: _reportPlayback, ...provider } = complete;
+  return provider;
+};
 
 const stubTransport = (server: FakeServer): MediaServerTransport => ({
   requestJson: async () => { throw new Error("the stub provider does not use the transport"); },
@@ -324,8 +333,10 @@ const mount = async (options: {
   deadSessionProbeMs?: number;
   cacheRemoteImages?: boolean;
   logoutTimeoutMs?: number;
+  omitPlaybackMethods?: boolean;
   providerFactory?: (kind: "jellyfin" | "emby", transport: MediaServerTransport) => MediaServerProvider;
-  transportFactory?: (config: MediaServerTransportConfig) => MediaServerTransport;
+  transportFactory?: (kind: "jellyfin" | "emby", config: MediaServerTransportConfig) => MediaServerTransport;
+  capabilities?: (kind: "jellyfin" | "emby") => MediaServerKindCapabilities;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "media-manager-"));
   const users = options.users ?? [admin, bob, carol];
@@ -353,8 +364,9 @@ const mount = async (options: {
   const remoteImages = options.cacheRemoteImages ? new RemoteImageCache(path.join(dir, "remote-images")) : undefined;
   if (remoteImages) await remoteImages.load();
   const manager = new MediaServerManager(store, vault, {
-    providerFactory: options.providerFactory ?? (() => stubProvider(server)),
-    transportFactory: options.transportFactory ?? (() => stubTransport(server)),
+    providerFactory: options.providerFactory ?? (options.omitPlaybackMethods ? () => providerWithoutPlayback(server) : () => stubProvider(server)),
+    transportFactory: options.transportFactory ?? ((_kind) => stubTransport(server)),
+    ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
     index,
     ...(remoteImages === undefined ? {} : { remoteImages }),
     // The identical-live-session tests own the network lane, so none of the shared harness pays
@@ -1444,7 +1456,7 @@ const reconcile = async (state: unknown | undefined, run: (harness: { vault: Med
     const store = new Store(path.join(root, "data"), root);
     await store.load();
     const server = new FakeServer();
-    const manager = new MediaServerManager(store, vault, { providerFactory: () => stubProvider(server), transportFactory: () => stubTransport(server), networkStartIntervalMs: 0 });
+    const manager = new MediaServerManager(store, vault, { providerFactory: () => stubProvider(server), transportFactory: (_kind) => stubTransport(server), networkStartIntervalMs: 0 });
     await manager.initialize();
     await run({ vault, manager, store });
     await manager.close();
@@ -1659,6 +1671,71 @@ test("itemVersions rejects a non-playable item and an item from a sibling librar
   });
 });
 
+test("itemDetail refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    await assert.rejects(harness.manager.itemDetail(harness.admin, library.id, "m1"), { code: "not-found" });
+  });
+});
+
+test("readArtwork refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    await assert.rejects(harness.manager.readArtwork(harness.admin, library.id, "m1", "Primary"), { code: "not-found" });
+  });
+});
+
+test("readSubtitle refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    const ref = { ...refFor(harness, connection.id, library.id, "m1", "v1"), subtitleIndex: 0 };
+    await assert.rejects(harness.manager.readSubtitle(harness.admin, ref), { code: "not-found" });
+  });
+});
+
+test("revalidateOriginal refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    await assert.rejects(
+      harness.manager.revalidateOriginal(harness.admin, refFor(harness, connection.id, library.id, "m1", "v1")),
+      { code: "not-found" },
+    );
+  });
+});
+
+test("openOriginal refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    harness.server.original = { status: 200 };
+    await assert.rejects(
+      harness.manager.openOriginal(harness.admin, refFor(harness, connection.id, library.id, "m1", "v1"), { method: "GET" }),
+      { code: "not-found" },
+    );
+    assert.equal(harness.server.originalCalls, 0);
+  });
+});
+
+test("openDownloadOriginal refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.policy.contentDownloading = true;
+    dropRuntime(harness, connection.id);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    harness.server.original = { status: 200 };
+    const reference = downloadRefFor(harness, connection.id, library.id, "m1", "v1");
+    await assert.rejects(
+      harness.manager.openDownloadOriginal(harness.admin, reference, { method: "GET" }),
+      { code: "not-found" },
+    );
+    assert.equal(harness.server.originalCalls, 0);
+  });
+});
+
 test("reportPlayback sends a visible library's report through the provider", async () => {
   await withHarness(async (harness) => {
     const { library } = await seedPlayable(harness);
@@ -1720,6 +1797,48 @@ test("progress reports do not read the version list", async () => {
     assert.equal(providerCalls(harness, "versions"), before);
     assert.equal(harness.server.playbackReports[0]!.report.kind, "progress");
   });
+});
+
+test("a provider without playback methods admits direct play and skips progress reports", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedPlayable(harness);
+    harness.server.versionsOf["m1"] = [{ id: "v1", bitrate: 6_000_000 }];
+
+    const used = await harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "playing",
+      mediaSourceId: "v1",
+      playSessionId: "a".repeat(32),
+      positionTicks: 0,
+      isPaused: false,
+    });
+    assert.equal(used, undefined);
+    assert.equal(liveAdmissionCount(harness), 1);
+    assert.equal(providerCalls(harness, "playbackInfo"), 0);
+    assert.deepEqual(harness.server.playbackReports, []);
+
+    const before = harness.server.calls.length;
+    await harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "progress",
+      mediaSourceId: "v1",
+      playSessionId: "a".repeat(32),
+      positionTicks: 1,
+      isPaused: false,
+      eventName: "TimeUpdate",
+    });
+    assert.equal(harness.server.calls.length, before, "a missing report method performs no upstream call");
+
+    harness.server.versionsOf["m1"] = [];
+    const connectionId = harness.store.mediaConnections()[0]!.id;
+    dropRuntime(harness, connectionId);
+    (harness.manager as unknown as { dropMetadata(connectionId: string): void }).dropMetadata(connectionId);
+    await assert.rejects(harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "playing",
+      mediaSourceId: "v1",
+      playSessionId: "a".repeat(32),
+      positionTicks: 0,
+      isPaused: false,
+    }), { code: "not-found" });
+  }, { omitPlaybackMethods: true });
 });
 
 test("a refused playback start sends no upstream playing report", async () => {
@@ -1852,7 +1971,7 @@ test("a PlaybackInfo rate limit keeps the next original request off the upstream
     await assert.rejects(harness.manager.openOriginal(harness.admin, ref, { method: "GET" }), { code: "rate-limited" });
     assert.equal(fake.playbackInfoCalls(), 1);
     assert.equal(fake.originalCalls(), 0);
-  }, { providerFactory: createMediaServerProvider, transportFactory: () => fake.transport });
+  }, { providerFactory: createMediaServerProvider, transportFactory: (_kind) => fake.transport });
 });
 
 test("an accepted playback source stores its bitrate and provider session for the original and start report", async () => {
@@ -3173,6 +3292,49 @@ test("browseDirectory reads one provider page for the root and never touches the
     assert.equal(harness.server.calls.includes("items"), false, "the recursive items operation is not used");
     assert.equal(harness.server.directoryCalls.at(-1)!.options.limit, 60, "the folder default page size");
     assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "folders", "a mixed library defaults to folders");
+  });
+});
+
+test("manager capabilities gate content, browse defaults, browse writes and sorts", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    harness.server.libraries.push({ id: "lib-1", name: "Library lib-1", type: "mixed" });
+
+    await assert.rejects(
+      harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1", browseMode: "folders" }),
+      { code: "invalid-input", message: "The browse mode is not supported by this media server." },
+    );
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    await assert.rejects(
+      harness.manager.patchLibrary(harness.admin, library.id, { browseMode: "folders" }),
+      { code: "invalid-input", message: "The browse mode is not supported by this media server." },
+    );
+
+    const before = harness.server.directoryCalls.length;
+    await assert.rejects(
+      harness.manager.browseDirectory(harness.admin, library.id, { sort: "size" }),
+      { code: "invalid-input", message: "The sort is not supported by this media server." },
+    );
+    assert.equal(harness.server.directoryCalls.length, before, "an unsupported sort is refused before an upstream call");
+
+    await harness.manager.browseDirectory(harness.admin, library.id, {});
+    assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "titles", "the capabilities' first mode is the default");
+  }, {
+    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], ready: true }),
+  });
+});
+
+test("manager readiness capabilities hide content while administrator setup remains available", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    const library = await directoryLibrary(harness, "music");
+    harness.server.detailOf["m1"] = movie("m1");
+    harness.server.ancestorsOf["m1"] = ["music"];
+    await assert.rejects(harness.manager.itemDetail(harness.admin, library.id, "m1"), { code: "not-found" });
+    assert.equal((await harness.manager.listAdminLibraries(harness.admin)).length, 1);
+    assert.equal(harness.store.mediaConnections()[0]!.id, connection.id);
+  }, {
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], ready: false }),
   });
 });
 

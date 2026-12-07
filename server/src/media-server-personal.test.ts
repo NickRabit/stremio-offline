@@ -64,7 +64,10 @@ const provider = (server: FakeServer): MediaServerProvider => {
     pageDirectory: async () => { throw new MediaServerError("not-found", "unused"); },
     findByProviderIds: async () => { throw new MediaServerError("not-found", "unused"); },
     detail: async (_t, _a, itemId) => { await run("detail"); const item = server.detailOf[itemId]; if (!item) throw new MediaServerError("not-found", "missing"); return structuredClone(item); },
-    ancestors: async (_t, _a, itemId) => { await run("ancestors"); return [...(server.ancestorsOf[itemId] ?? [])]; },
+    inLibrary: async (_t, _a, itemId, libraryRemoteId) => {
+      await run("ancestors");
+      return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+    },
     versions: async (_t, _a, itemId) => { await run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
     playbackInfo: async () => { throw new MediaServerError("invalid-input", "unused"); },
     reportPlayback: async () => { throw new MediaServerError("invalid-input", "unused"); },
@@ -117,7 +120,7 @@ const mount = async (): Promise<Harness> => {
   await store.load();
   const server = new FakeServer();
   const manager = new MediaServerManager(store, new MediaServerSecrets(path.join(dir, "vault"), keyFile), {
-    providerFactory: () => provider(server), transportFactory: () => transport, index: new MediaServerIndex(),
+    providerFactory: () => provider(server), transportFactory: (_kind) => transport, index: new MediaServerIndex(),
     networkStartIntervalMs: 0,
   });
   await manager.initialize();

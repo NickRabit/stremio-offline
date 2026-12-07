@@ -4,7 +4,6 @@ import {
   ARTWORK_TAG,
   MediaServerError,
   MEDIA_SERVER_LIMITS,
-  isMediaServerKind,
   validateMediaServerToken,
   type MediaServerKind,
   type RemoteLibraryType,
@@ -169,9 +168,10 @@ export interface MediaServerProvider {
    *  options map strictly onto the fixed transport operation; one page per request, no scan. */
   pageDirectory(token: string, accountId: string, parentId: string, options: ProviderDirectoryOptions, signal?: AbortSignal): Promise<ProviderPage>;
   detail(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderItem>;
-  ancestors(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<string[]>;
+  /** Whether `itemId` lies inside the library `libraryRemoteId` for this account. */
+  inLibrary(token: string, accountId: string, itemId: string, libraryRemoteId: string, signal?: AbortSignal): Promise<boolean>;
   versions(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderVersion[]>;
-  playbackInfo(
+  playbackInfo?(
     token: string,
     accountId: string,
     itemId: string,
@@ -182,7 +182,7 @@ export interface MediaServerProvider {
     },
     signal?: AbortSignal,
   ): Promise<ProviderPlaybackInfo>;
-  reportPlayback(token: string, itemId: string, report: ProviderPlaybackReport, signal?: AbortSignal): Promise<void>;
+  reportPlayback?(token: string, itemId: string, report: ProviderPlaybackReport, signal?: AbortSignal): Promise<void>;
   /** Resolve a catalogue id to the one library item that carries it: exactly one bounded list
    *  query, with every returned row re-checked locally for the exact provider id. Emby answers
    *  `AnyProviderIdEquals`; Jellyfin answers a `Has<Name>Id` page narrowed by the caller's title. */
@@ -700,9 +700,7 @@ function playbackInfoSource(raw: unknown): ProviderPlaybackSource | undefined {
   };
 }
 
-export function createMediaServerProvider(kind: MediaServerKind, transport: MediaServerTransport): MediaServerProvider {
-  if (!isMediaServerKind(kind)) throw invalid("The media-server provider kind is not supported.");
-
+function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: MediaServerTransport): MediaServerProvider {
   async function verifyIdentity(signal?: AbortSignal): Promise<{ serverId: string; version: string }> {
     const info = asObject(await transport.requestJson("info", {}, undefined, signal), "The media-server identity");
     return {
@@ -1131,5 +1129,21 @@ export function createMediaServerProvider(kind: MediaServerKind, transport: Medi
     }, token, signal);
   }
 
-  return { verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, ancestors, versions, playbackInfo, reportPlayback };
+  async function inLibrary(token: string, accountId: string, itemId: string, libraryRemoteId: string, signal?: AbortSignal): Promise<boolean> {
+    return (await ancestors(token, accountId, itemId, signal)).includes(libraryRemoteId);
+  }
+
+  return { verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, inLibrary, versions, playbackInfo, reportPlayback };
+}
+
+export function createMediaServerProvider(kind: MediaServerKind, transport: MediaServerTransport): MediaServerProvider {
+  switch (kind) {
+    case "jellyfin":
+    case "emby":
+      return createJellyfinCompatibleProvider(kind, transport);
+    default: {
+      const unsupported: never = kind;
+      throw invalid(`The media-server provider kind is not supported: ${String(unsupported)}.`);
+    }
+  }
 }

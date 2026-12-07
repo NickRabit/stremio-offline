@@ -8,6 +8,7 @@ import {
   REMOTE_LIBRARY_ID,
   adminMediaConnection,
   adminRemoteLibrary,
+  capabilitiesOf,
   effectiveBrowseMode,
   effectiveMosaic,
   effectiveShowInFavorites,
@@ -61,6 +62,10 @@ test("the media-server kind guard accepts only the registered kinds", () => {
   for (const value of ["plex", "", undefined, 1, "Jellyfin"]) {
     assert.equal(isMediaServerKind(value), false, String(value));
   }
+});
+
+test("unknown media-server kinds have no capabilities", () => {
+  assert.equal(capabilitiesOf("plex"), undefined);
 });
 
 test("the progress key is a hashed ordered tuple, not a JSON object", () => {
@@ -146,10 +151,14 @@ test("token validation accepts the printable boundary and refuses the rest", () 
 });
 
 test("the effective display defaults follow the library type and only an explicit false opts out", () => {
-  assert.equal(effectiveBrowseMode(library({ type: "mixed" })), "folders", "a mixed library is a folder tree by default");
-  assert.equal(effectiveBrowseMode(library({ type: "movie" })), "titles");
-  assert.equal(effectiveBrowseMode(library({ type: "series" })), "titles");
-  assert.equal(effectiveBrowseMode(library({ type: "movie", browseMode: "folders" })), "folders", "an explicit choice wins");
+  for (const kind of ["jellyfin", "emby"] as const) {
+    for (const type of ["movie", "series", "mixed"] as const) {
+      for (const browseMode of [undefined, "folders", "titles"] as const) {
+        const expected = browseMode ?? (type === "mixed" ? "folders" : "titles");
+        assert.equal(effectiveBrowseMode(library({ type, ...(browseMode === undefined ? {} : { browseMode }) }), kind), expected);
+      }
+    }
+  }
   assert.equal(effectiveMosaic(library()), true);
   assert.equal(effectiveMosaic(library({ mosaic: false })), false);
   assert.equal(effectiveShowInFavorites(library()), true);

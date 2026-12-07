@@ -95,7 +95,10 @@ const provider = (server: FakeServer): MediaServerProvider => ({
     return structuredClone((server.items[libraryId] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
   },
   detail: async (_token, _account, itemId) => { await server.run("detail"); const item = server.detailOf[itemId]; if (!item) throw new MediaServerError("not-found", "missing"); return structuredClone(item); },
-  ancestors: async (_token, _account, itemId) => { await server.run("ancestors"); return [...(server.ancestorsOf[itemId] ?? [])]; },
+  inLibrary: async (_token, _account, itemId, libraryRemoteId) => {
+    await server.run("ancestors");
+    return (server.ancestorsOf[itemId] ?? []).includes(libraryRemoteId);
+  },
   versions: async (_token, _account, itemId) => { await server.run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
   playbackInfo: async (_token, _account, itemId) => {
     await server.run("playbackInfo");
@@ -182,7 +185,7 @@ const mount = async (options: { remoteMatchTimeoutMs?: number } = {}): Promise<H
   const server = new FakeServer();
   const manager = new MediaServerManager(store, new MediaServerSecrets(path.join(dir, "vault"), keyFile), {
     providerFactory: () => provider(server),
-    transportFactory: () => transportFor(server),
+    transportFactory: (_kind) => transportFor(server),
     networkStartIntervalMs: 0,
   });
   await manager.initialize();

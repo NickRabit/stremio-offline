@@ -1909,3 +1909,18 @@ export function createMediaServerTransport(
     },
   };
 }
+
+export function createMediaServerTransportFor(
+  kind: MediaServerKind,
+  config: MediaServerTransportConfig,
+): MediaServerTransport {
+  switch (kind) {
+    case "jellyfin":
+    case "emby":
+      return createMediaServerTransport(config);
+    default: {
+      const unsupported: never = kind;
+      throw invalid(`The media-server transport kind is not supported: ${String(unsupported)}.`);
+    }
+  }
+}
