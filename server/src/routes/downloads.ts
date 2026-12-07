@@ -229,6 +229,8 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
   const automaticTarget = automaticRemoteTargetFor(deps);
   const parseSelection = createSelectionParser(deps);
   const now = () => deps.now?.() ?? Date.now();
+  // A request id replays its first answer. Entries expire ten minutes after the work settles,
+  // and a running entry is never evicted, so a retry cannot start the same batch twice.
   const bulkReplay = new Map<string, { expiresAt: number; fingerprint: string; promise: Promise<DownloadBulkResponse> }>();
   const bulkBody = (value: unknown): Record<string, unknown> =>
     value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -262,7 +264,14 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
           case "retry": await queue.retry(id); break;
           case "remove": await queue.remove(id); break;
         }
-        const status = queue.find(id)?.status;
+        const after = queue.find(id);
+        const status = after?.status;
+        // A resume the queue refused (the owner lost the right, the library is away)
+        // returns normally with the job paused again: that is not "applied".
+        if ((action === "resume" || action === "retry") && status === "paused" && (after?.pauseReason === "permission" || after?.pauseReason === "library")) {
+          results.push({ id, outcome: "failed", status, errorKey: "err.cannotResume", error: "This item cannot be resumed." });
+          continue;
+        }
         results.push({
           id,
           outcome: "applied",
@@ -882,7 +891,8 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     }
 
     const requestId = body.requestId as string;
-    const cacheKey = JSON.stringify([viewer.id, requestId]);
+    // The role is part of the key: an account whose role changed is answered under its current rights.
+    const cacheKey = JSON.stringify([viewer.id, viewer.role, requestId]);
     const currentTime = now();
     const fingerprint = JSON.stringify([action, [...new Set(ids)].sort()]);
     const cached = bulkReplay.get(cacheKey);
@@ -894,15 +904,15 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     if (cached) bulkReplay.delete(cacheKey);
 
     const promise = runBulkAction(viewer, action, ids);
-    const entry = { expiresAt: currentTime + 10 * 60_000, fingerprint, promise };
+    const entry = { expiresAt: Number.POSITIVE_INFINITY, fingerprint, promise };
     bulkReplay.set(cacheKey, entry);
-    void promise.catch(() => {
-      if (bulkReplay.get(cacheKey) === entry) bulkReplay.delete(cacheKey);
-    });
-    while (bulkReplay.size > 500) {
-      const oldest = bulkReplay.keys().next().value;
-      if (oldest === undefined) break;
-      bulkReplay.delete(oldest);
+    void promise.then(
+      () => { entry.expiresAt = now() + 10 * 60_000; },
+      () => { if (bulkReplay.get(cacheKey) === entry) bulkReplay.delete(cacheKey); },
+    );
+    for (const [key, candidate] of bulkReplay) {
+      if (bulkReplay.size <= 500) break;
+      if (candidate.expiresAt !== Number.POSITIVE_INFINITY) bulkReplay.delete(key);
     }
     res.json(await promise);
   }));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toCssPx } from "./ui-scale";
 
@@ -80,6 +80,36 @@ export function DownloadRowMenu({ open, label, groups, trigger, onClose }: {
     };
   }, [open, onClose, trigger, place]);
 
+  // A poll can move the row away (into a collapsed section, another page):
+  // a menu whose trigger is gone must not keep offering its actions.
+  useEffect(() => {
+    if (!open) return;
+    const button = trigger.current;
+    if (!button || !button.isConnected) onClose(false);
+  });
+
+  const navigate = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      // Tab continues from the trigger, not from the portal at the end of the page.
+      trigger.current?.focus();
+      onClose(false);
+      return;
+    }
+    const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+    if (!items.length) return;
+    const focused = items.findIndex((item) => item === document.activeElement);
+    let next: number;
+    switch (event.key) {
+      case "ArrowDown": next = (focused + 1) % items.length; break;
+      case "ArrowUp": next = (focused - 1 + items.length) % items.length; break;
+      case "Home": next = 0; break;
+      case "End": next = items.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    items[next]?.focus();
+  };
+
   useEffect(() => {
     if (open && position) menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
   }, [open, position !== null]);
@@ -91,6 +121,7 @@ export function DownloadRowMenu({ open, label, groups, trigger, onClose }: {
       className="dl-menu"
       role="menu"
       aria-label={label}
+      onKeyDown={navigate}
       style={position ? { left: position.left, top: position.top } : { visibility: "hidden", left: 8, top: 8 }}
     >
       {visibleGroups.map((group, groupIndex) => (

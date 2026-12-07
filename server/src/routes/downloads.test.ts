@@ -144,6 +144,7 @@ const mount = async (
     downloadNowError?: (id: string) => AppError | undefined;
     actionError?: (action: "pause" | "resume" | "retry" | "remove", id: string) => unknown | undefined;
     onAction?: (action: "pause" | "resume" | "retry" | "remove", id: string) => void | Promise<void>;
+    refuseResume?: (id: string) => boolean;
     moveBlock?: (ids: readonly string[], position: "top" | "bottom") => number;
     nestedHidden?: (library: LibraryRecord, relative: string, viewer: { id: string; role: "admin" | "user" } | undefined) => boolean;
   } = {},
@@ -188,6 +189,9 @@ const mount = async (
     if (!job) return;
     if (action === "pause") {
       job.status = "paused";
+    } else if ((action === "resume" || action === "retry") && options.refuseResume?.(id)) {
+      // The real queue pauses a refused resume again instead of throwing.
+      Object.assign(job, { status: "paused", pauseReason: "permission" });
     } else if (action === "resume" || action === "retry") {
       job.status = "queued";
     } else {
@@ -1792,10 +1796,27 @@ test("concurrent bulk action replays wait for one execution", async (t) => {
   const first = api(harness.base, "/api/downloads/actions", { method: "POST", body });
   await began;
   const second = api(harness.base, "/api/downloads/actions", { method: "POST", body });
+  // Give the second request time to reach the replay lookup while the first is still blocked.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(harness.actions, ["pause:job"]);
   release();
   const [firstResponse, secondResponse] = await Promise.all([first, second]);
   assert.deepEqual(await firstResponse.json(), await secondResponse.json());
   assert.deepEqual(harness.actions, ["pause:job"]);
+});
+
+test("a resume the queue refuses is reported as failed, not applied", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: admin,
+    jobs: [{ id: "held", ownerUserId: BOB, status: "paused" }, { id: "free", ownerUserId: BOB, status: "paused" }],
+    refuseResume: (id) => id === "held",
+  });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads/actions", { method: "POST", body: { action: "resume", ids: ["held", "free"] } });
+  const summary = await response.json() as DownloadBulkResponse;
+  assert.equal(summary.applied, 1);
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(summary.results.find((result) => result.id === "held"), { id: "held", outcome: "failed", status: "paused", errorKey: "err.cannotResume", error: "This item cannot be resumed." });
 });
 
 test("POST /api/downloads/reorder is administrator-only and moves one block", async (t) => {

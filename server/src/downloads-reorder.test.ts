@@ -35,6 +35,19 @@ test("moveBlock keeps the block's current queue order", async () => {
   }
 });
 
+test("moveBlock leaves running and finished jobs in place and does not count them", async () => {
+  const { directory, queue } = await tempQueue();
+  const internal = queue as unknown as { jobs: DownloadJob[] };
+  try {
+    internal.jobs.push(job("A"), { ...job("done"), status: "completed", pauseReason: undefined }, job("B"));
+    assert.equal(await queue.moveBlock(["done", "B"], "top"), 1);
+    assert.deepEqual(order(queue.list()), ["B", "A", "done"]);
+  } finally {
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("moving a block already at the top performs no save", async () => {
   let writes = 0;
   const { directory, queue } = await tempQueue({

@@ -3130,6 +3130,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-name{display:flex;align-items:center;gap:6px;min-width:0;color:var(--text);font-size:14px;font-weight:650}
 .dl-name>span,.dl-name>.job-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dl-name .job-link{display:block;flex:1 1 auto}
+.dl-row[data-expanded="true"] .dl-name>span,.dl-row[data-expanded="true"] .dl-name>.job-link{white-space:normal;overflow-wrap:anywhere}
 .dl-follow-pill{flex:none;padding:1px 6px;border:1px solid #ff795c66;border-radius:5px;color:var(--accent2);font-size:10px;font-weight:700;white-space:nowrap}
 .dl-sub{display:block;margin-top:2px;overflow:hidden;color:var(--muted);font-size:12px;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
 .dl-sub.err{color:var(--red)}
@@ -3220,9 +3221,13 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
   .dl-device-row{grid-template-columns:minmax(0,1fr) 140px 190px 44px;grid-template-areas:"title status metric menu"}
 }
 
-@container dl-page (max-width:740px){
+/* The compact chips sit beside the title until the page is phone-narrow. */
+@container dl-page (max-width:560px){
   .dl-head{flex-direction:column;align-items:flex-start;gap:10px}
   .dl-summary{justify-content:flex-start;gap:6px}
+}
+
+@container dl-page (max-width:740px){
   .dl-chip{min-height:26px;padding:3px 9px;font-size:11.5px}
   .dl-toolbar{flex-wrap:wrap}
   .dl-search{flex-basis:100%}

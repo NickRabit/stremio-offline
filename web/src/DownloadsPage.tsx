@@ -192,6 +192,8 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     setResult({ text, token: resultToken.current });
   };
 
+  const eta = (job: DownloadJob) => job.speed > 0 && job.total ? fmtEta((job.total - job.received) / job.speed) : "—";
+
   const runAction = async (operation: () => Promise<unknown>) => {
     try {
       await operation();
@@ -219,15 +221,25 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     setBusy(true);
     try {
       const responses: DownloadBulkResponse[] = [];
-      for (const part of chunk(unique, 500)) responses.push(await api.downloadsBulkAction(action, part, crypto.randomUUID()));
-      const summary = summarizeBulk(responses);
-      await refresh();
-      const settled = new Set(summary.results.filter((item) => item.outcome === "applied" || item.outcome === "notFound").map((item) => item.id));
-      setSelected((current) => new Set([...current].filter((id) => !settled.has(id))));
-      const text = resultText(summary);
-      if (text) showResult(text);
-    } catch (error) {
-      onError(error);
+      let failure: unknown = null;
+      for (const part of chunk(unique, 500)) {
+        try {
+          // randomUUID exists only on secure origins; a NAS opened over plain HTTP sends no request id.
+          responses.push(await api.downloadsBulkAction(action, part, globalThis.crypto?.randomUUID?.()));
+        } catch (error) {
+          failure = error;
+          break;
+        }
+      }
+      // Chunks the server acknowledged stay acknowledged even when a later one fails.
+      if (responses.length) {
+        const summary = summarizeBulk(responses);
+        const settled = new Set(summary.results.filter((item) => item.outcome === "applied" || item.outcome === "notFound").map((item) => item.id));
+        setSelected((current) => new Set([...current].filter((id) => !settled.has(id))));
+        const text = resultText(summary);
+        if (text) showResult(text);
+      }
+      if (failure) onError(failure);
       try { await refresh(); } catch (refreshError) { onError(refreshError); }
     } finally {
       setBusy(false);
@@ -428,7 +440,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     if (job.status === "checking") return <span>{audioText(job)}</span>;
     if (job.status === "completed") return <span>{bytes(job.total)}</span>;
     return <>
-      <span>{progressText(job) && <span className="dl-of">{progressText(job)} · </span>}<span className="dl-pct">{progressPercent(job)} %</span>{job.status === "downloading" && <span className="dl-inline-speed"> · {speed(job.speed)} · {fmtEta(job.speed > 0 && job.total ? (job.total - job.received) / job.speed : 0)}</span>}</span>
+      <span>{progressText(job) && <span className="dl-of">{progressText(job)} · </span>}<span className="dl-pct">{progressPercent(job)} %</span>{job.status === "downloading" && <span className="dl-inline-speed"> · {speed(job.speed)} · {eta(job)}</span>}</span>
       {progressBar(job, job.status === "downloading" ? "" : "idle")}
     </>;
   };
@@ -452,7 +464,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
     const destination = job.target ? queueDestination(job.target, libraries) : { path: "" };
     const pathText = job.target ? [destination.library, destination.path].filter(Boolean).join(" · ") : job.pending ? t("downloads.sourcePickedLater") : "—";
     const elapsed = duration(job);
-    return <div className="dl-row" data-id={job.id} data-status={job.status} data-selected={selected.has(job.id) ? "true" : undefined} key={job.id}>
+    return <div className="dl-row" data-id={job.id} data-status={job.status} data-selected={selected.has(job.id) ? "true" : undefined} data-expanded={expanded ? "true" : undefined} key={job.id}>
       <div className="dl-cell-check">
         <button type="button" className="dl-check" role="checkbox" aria-checked={selected.has(job.id)} aria-label={t("downloads.row.select", { title: job.title })} onClick={() => toggleSelection(job.id)}/>
       </div>
@@ -486,14 +498,14 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
       <div className="dl-metric">{metric(job)}</div>
       <div className="dl-speed">
         {job.status === "downloading"
-          ? <><b>{speed(job.speed)}</b><small>{fmtEta(job.speed > 0 && job.total ? (job.total - job.received) / job.speed : 0)}</small>{job.segments && job.segments > 1 && <span className="dl-segments" title={t("downloads.segments", { count: job.segments })}>×{job.segments}</span>}</>
+          ? <><b>{speed(job.speed)}</b><small>{eta(job)}</small>{job.segments && job.segments > 1 && <span className="dl-segments" title={t("downloads.segments", { count: job.segments })}>×{job.segments}</span>}</>
           : section === "attention" ? null : quickButton(job, quick)}
       </div>
       <div className="dl-mobile-meta">
         <div className="dl-mobile-line">
           <span className={`dl-pill ${state.variant}`}>{state.text}</span>
           <span className="dl-mobile-text">{mobileText(job)}</span>
-          {job.status === "downloading" ? <b>{speed(job.speed)} · {fmtEta(job.speed > 0 && job.total ? (job.total - job.received) / job.speed : 0)}</b> : quickButton(job, quick)}
+          {job.status === "downloading" ? <b>{speed(job.speed)} · {eta(job)}</b> : quickButton(job, quick)}
         </div>
         {(job.status === "downloading" || job.status === "waiting" || job.status === "paused" || job.status === "failed")
           && (job.status === "waiting" ? <div className="dl-bar warm"><i style={{ width: `${Math.max(0, Math.min(100, job.debridProgress ?? 0))}%` }}/></div> : progressBar(job, job.status === "downloading" ? "" : "idle"))}
@@ -659,7 +671,7 @@ export function Downloads({ jobs, deviceTransfers, libraries, halt, queueWindow,
               {key === "attention" && failed > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("retry", items.filter(eligible.retry).map((job) => job.id))}>{t("downloads.action.retryFailed", { count: failed })}</button>}
               {key === "active" && <span className="dl-live">{speed(sectionSpeed)}</span>}
               {key === "paused" && manualPaused > 0 && <button type="button" className="dl-sec-action" disabled={busy} onClick={() => void runBulk("resume", items.filter((job) => job.pauseReason === "user").map((job) => job.id))}>{t("downloads.action.resumeManual", { count: manualPaused })}</button>}
-              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => void runAction(api.clearCompleted)}>{t("downloads.clearCompleted")}</button>}
+              {key === "completed" && admin && <button type="button" className="dl-sec-action danger" disabled={busy} onClick={() => grouped.completed.length < jobs.filter((job) => sectionOf(job) === "completed").length ? openRemove(grouped.completed.map((job) => job.id)) : void runAction(api.clearCompleted)}>{t("downloads.clearCompleted")}</button>}
             </div>
             {body && <div className="dl-section-body" id={key === "completed" ? "dl-completed-content" : undefined}>{body}</div>}
           </section>;

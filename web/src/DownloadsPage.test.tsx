@@ -374,4 +374,73 @@ describe("Downloads page", () => {
     expect(host.querySelector(".dl-selbar")?.textContent).toContain("25 selected");
     expect(host.querySelector(".dl-selbar")?.textContent).toContain("5 outside this page");
   });
+  it("sends bulk actions without a request id where the browser has no randomUUID", async () => {
+    vi.stubGlobal("crypto", {});
+    const bulk = vi.spyOn(api, "downloadsBulkAction").mockResolvedValue(bulkResponse({ applied: 1, results: [{ id: "job-1", outcome: "applied" }] }));
+    await renderDownloads([job()]);
+    await click(row("job-1").querySelector('button[aria-label="Select Film"]'));
+    const pause = [...host.querySelectorAll<HTMLButtonElement>(".dl-selbar button")].find((button) => button.textContent?.startsWith("Pause"));
+    await click(pause ?? null);
+    await vi.waitFor(() => expect(bulk).toHaveBeenCalledWith("pause", ["job-1"], undefined));
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the chunks the server acknowledged when a later chunk fails", async () => {
+    const jobs = Array.from({ length: 501 }, (_, index) => job({ id: `job-${index}`, title: `Queue ${index}`, order: index }));
+    vi.spyOn(api, "downloadsBulkAction")
+      .mockImplementationOnce(async (_action, ids) => bulkResponse({ applied: ids.length, results: ids.map((id) => ({ id, outcome: "applied" })) }))
+      .mockRejectedValueOnce(new Error("offline"));
+    await renderDownloads(jobs);
+    await click(host.querySelector('button[role="checkbox"][aria-label="Select the items on this page: Queued"]'));
+    const selectAll = [...host.querySelectorAll<HTMLButtonElement>(".dl-select-banner button")].find((button) => button.textContent?.includes("Select all 501"));
+    await click(selectAll ?? null);
+    const pause = [...host.querySelectorAll<HTMLButtonElement>(".dl-selbar button")].find((button) => button.textContent?.startsWith("Pause"));
+    await click(pause ?? null);
+    await vi.waitFor(() => expect(host.querySelector(".dl-result")?.textContent).toContain("500 done"));
+    expect(host.querySelector(".dl-selbar")?.textContent).toContain("1 selected");
+  });
+
+  it("clears only the matching finished downloads while a search narrows them", async () => {
+    const clear = vi.spyOn(api, "clearCompleted").mockResolvedValue(undefined);
+    await renderDownloads([
+      job({ id: "alpha", title: "Alpha", status: "completed", completedAt: "2026-01-02T00:00:00.000Z" }),
+      job({ id: "beta", title: "Beta", status: "completed", order: 1, completedAt: "2026-01-02T00:00:00.000Z" }),
+    ], { admin: true });
+    await changeInput(host.querySelector<HTMLInputElement>('input[aria-label="Search title or path"]')!, "Alpha");
+    const clearButton = [...host.querySelectorAll<HTMLButtonElement>(".dl-sec-action")].find((button) => button.textContent === "Clear completed");
+    await click(clearButton ?? null);
+    expect(clear).not.toHaveBeenCalled();
+    const bulk = vi.spyOn(api, "downloadsBulkAction").mockResolvedValue(bulkResponse({ applied: 1, results: [{ id: "alpha", outcome: "applied" }] }));
+    expect(document.body.querySelector(".dl-remove-card")?.textContent).toContain("Remove 1 item?");
+    await click(document.body.querySelector(".dl-remove-card .primary.danger"));
+    await vi.waitFor(() => expect(bulk).toHaveBeenCalledWith("remove", ["alpha"], expect.any(String)));
+  });
+
+  it("closes a row menu once a refresh moves its row out of the page", async () => {
+    await renderDownloads([job()]);
+    await click(host.querySelector('button[aria-label="Actions: Film"]'));
+    expect(document.body.querySelector(".dl-menu")).not.toBeNull();
+    await renderDownloads([job({ status: "completed", completedAt: "2026-01-02T00:00:00.000Z" })]);
+    expect(document.body.querySelector(".dl-menu")).toBeNull();
+  });
+
+  it("moves through the row menu with the arrow keys and leaves it on Tab", async () => {
+    await renderDownloads([job({ status: "paused", pauseReason: "user" })]);
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Actions: Film"]')!;
+    await click(trigger);
+    const menu = document.body.querySelector<HTMLElement>(".dl-menu")!;
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+    expect(items.length).toBeGreaterThan(1);
+    await vi.waitFor(() => expect(document.activeElement).toBe(items[0]));
+    const press = (key: string) => act(async () => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(items[1]);
+    await press("End");
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(items[0]);
+    await press("Tab");
+    expect(document.body.querySelector(".dl-menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });

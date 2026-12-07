@@ -2578,7 +2578,9 @@ export class DownloadQueue {
   }
 
   async moveBlock(ids: readonly string[], position: "top" | "bottom"): Promise<number> {
-    const wanted = new Set(ids);
+    // Only waiting work has a queue place; running and finished jobs stay where they are.
+    const movable = (job: DownloadJob) => job.status !== "checking" && job.status !== "downloading" && job.status !== "completed";
+    const wanted = new Set(this.jobs.filter((job) => ids.includes(job.id) && movable(job)).map((job) => job.id));
     const block = this.jobs.filter((job) => wanted.has(job.id));
     if (!block.length) {
       this.pump();

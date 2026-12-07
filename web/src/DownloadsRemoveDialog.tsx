@@ -19,7 +19,8 @@ export function DownloadsRemoveDialog({ jobs, onClose, onConfirm }: {
   const unfinished = jobs.filter((job) => job.status !== "completed");
   const completed = jobs.filter((job) => job.status === "completed");
   const partialBytes = unfinished.reduce((sum, job) => sum + job.received, 0);
-  const followed = unfinished.filter((job) => job.follow).length;
+  // A failed followed episode goes back to waiting when removed, so it is not skipped.
+  const followed = unfinished.filter((job) => job.follow && job.status !== "failed").length;
   const ids = jobs.map((job) => job.id);
 
   return createPortal(
