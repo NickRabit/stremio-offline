@@ -815,6 +815,32 @@ test("removing a connection logs out its stored token exactly once after the sta
   });
 });
 
+test("removing a connection does not send its stored token to a changed server identity", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    const calls = harness.server.calls.length;
+    harness.server.serverId = "server-2";
+
+    await harness.manager.removeConnection(harness.admin, connection.id);
+
+    assert.deepEqual(harness.server.calls.slice(calls), ["info"]);
+    assert.deepEqual(harness.server.logoutCalls, []);
+    assert.deepEqual(harness.store.mediaConnections(), []);
+  });
+});
+
+test("a removal whose identity read fails skips logout and still completes locally", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    harness.server.errors.info = new MediaServerError("unavailable", "the identity read failed");
+
+    await harness.manager.removeConnection(harness.admin, connection.id);
+
+    assert.deepEqual(harness.server.logoutCalls, []);
+    assert.deepEqual(harness.store.mediaConnections(), []);
+  });
+});
+
 test("a removal that never lands logs out nothing", async () => {
   await withHarness(async (harness) => {
     const connection = await connect(harness);
@@ -1159,14 +1185,16 @@ test("an identity change is refused locally", async () => {
     await harness.manager.discoverLibraries(harness.admin, connection.id);
     const vaultReads = trackVaultReads(harness);
 
+    const calls = harness.server.calls.length;
     harness.server.serverId = "server-2";
     await assert.rejects(harness.manager.discoverLibraries(harness.admin, connection.id), { code: "identity-changed" });
+    assert.deepEqual(harness.server.calls.slice(calls), ["info"], "the token was never sent after the identity changed");
     assert.equal((await harness.manager.listConnections(harness.admin)).connections[0]!.status, "identity-changed");
 
-    const calls = harness.server.calls.length;
+    const refusedCalls = harness.server.calls.length;
     const reads = vaultReads.count;
     await assert.rejects(harness.manager.discoverLibraries(harness.admin, connection.id), { code: "identity-changed" });
-    assert.equal(harness.server.calls.length, calls, "a refused read never reaches the provider");
+    assert.equal(harness.server.calls.length, refusedCalls, "a refused read never reaches the provider");
     assert.equal(vaultReads.count, reads, "a refused read never opens the vault");
   }, { clock: () => 0, deadSessionProbeMs: 5 * 60_000 });
 });

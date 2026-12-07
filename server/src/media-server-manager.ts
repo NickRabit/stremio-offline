@@ -949,7 +949,7 @@ export class MediaServerManager {
       } catch (error) {
         if (!installed && result && provider) {
           await this.logoutTokens([{
-            connection: { id, provider: kind, baseUrl, allowLan, allowLoopback },
+            connection: { id, provider: kind, baseUrl, allowLan, allowLoopback, serverId: result.serverId },
             token: result.token,
             transport,
             provider,
@@ -3494,6 +3494,10 @@ export class MediaServerManager {
     if (!refresh && cached && this.clock() - cached.at < SESSION_FACTS_TTL_MS) return cached;
     const identity = await this.coalesced(runtime, "identity", signal, (inner) => runtime.provider.verifyIdentity(inner));
     this.checkLive(signal);
+    if (identity.serverId !== connection.serverId) {
+      this.markIdentityChanged(connection);
+      throw identityChanged();
+    }
     const account = await this.coalesced(runtime, `account:${connection.accountId}`, signal, (inner) => runtime.provider.currentAccount(token, connection.accountId, inner));
     this.checkLive(signal);
     const libraries = await this.coalesced(runtime, `views:${connection.accountId}`, signal, (inner) => runtime.provider.listLibraries(token, connection.accountId, inner));
@@ -3809,7 +3813,7 @@ export class MediaServerManager {
   }
 
   private async logoutTokens(entries: Array<{
-    connection: Pick<MediaConnectionRecord, "id" | "provider" | "baseUrl" | "allowLan" | "allowLoopback">;
+    connection: Pick<MediaConnectionRecord, "id" | "provider" | "baseUrl" | "allowLan" | "allowLoopback" | "serverId">;
     token: string;
     transport?: MediaServerTransport;
     provider?: MediaServerProvider;
@@ -3818,6 +3822,7 @@ export class MediaServerManager {
       const ownsTransport = entry.transport === undefined;
       let transport = entry.transport;
       let timer: NodeJS.Timeout | undefined;
+      let logoutAttempted = false;
       try {
         transport ??= this.transportFactory({
           baseUrl: entry.connection.baseUrl,
@@ -3832,10 +3837,19 @@ export class MediaServerManager {
             controller.abort();
             reject(new MediaServerError("timeout", "The media-server logout timed out."));
           }, this.logoutTimeoutMs);
-          Promise.resolve().then(() => provider.logout(entry.token, controller.signal)).then(resolve, reject);
+          Promise.resolve().then(async () => {
+            const identity = await provider.verifyIdentity(controller.signal);
+            if (controller.signal.aborted) return;
+            if (identity.serverId !== entry.connection.serverId) {
+              log("WARN", "A media-server token was not logged out", { connectionId: entry.connection.id, reason: "identity-changed" });
+              return;
+            }
+            logoutAttempted = true;
+            await provider.logout(entry.token, controller.signal);
+          }).then(resolve, reject);
         });
       } catch (error) {
-        log("WARN", "A media-server token could not be logged out", {
+        log("WARN", logoutAttempted ? "A media-server token could not be logged out" : "A media-server token was not logged out", {
           connectionId: entry.connection.id,
           reason: error instanceof MediaServerError ? error.code : "unavailable",
         });
