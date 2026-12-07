@@ -793,6 +793,8 @@ export const cs: Catalog = {
   "episodes.season": "Série",
   "episodes.seasonNumber": "{season}. série",
   "episodes.seasonShort": "Série {season}",
+  "episodes.rating": "Hodnocení {rating} z 10, TMDB",
+  "episodes.ratingVotes": "TMDB, počet hlasů: {votes}",
   "episodes.specials": "Speciály",
   "episodes.wholeShow": "Celý seriál",
   "episodes.downloadSeason": "Stáhnout celou {season}. sérii",

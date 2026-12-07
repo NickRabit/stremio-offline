@@ -834,7 +834,7 @@ fun Shell(
       detailReturnToken++
     }
     val offer = nextBridge.offer.takeIf { openPlayer.catalogue && catalogDetail != null }
-    val catalogueNext = remember(offer) { offer?.let { CatalogueNext(it.title) { nextBridge.advance() } } }
+    val catalogueNext = remember(offer) { offer?.let { CatalogueNext(it.title, it.rating) { nextBridge.advance() } } }
     PlayerScreen(
       api = api,
       target = openPlayer,

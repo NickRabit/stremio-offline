@@ -846,6 +846,14 @@ class ApiClient(
     ).decode() ?: throw ApiError(ApiFailure.Generic)
   }
 
+  override suspend fun seasonRatings(id: String, season: Int): SeasonRatingsDto =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/meta/series/" + encode(id) + "/seasons/$season/ratings"))
+        .get()
+        .build(),
+    ).decode() ?: throw ApiError(ApiFailure.Generic)
+
   override suspend fun filmSeries(type: String, id: String, language: String?): FilmSeriesResponseDto {
     val suffix = if (!language.isNullOrEmpty()) "?language=" + encode(language) else ""
     return request(

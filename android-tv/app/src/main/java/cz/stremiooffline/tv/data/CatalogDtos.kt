@@ -77,7 +77,37 @@ data class TitleExtrasDto(
   val nextEpisode: NextEpisodeDto? = null,
   val ratings: TitleRatingsDto = TitleRatingsDto(),
   val videos: List<TitleVideoDto> = emptyList(),
+  val seasons: List<TitleSeasonDto> = emptyList(),
   val source: String = "",
+)
+
+@Serializable
+data class TitleSeasonDto(
+  val season: Int = 0,
+  val poster: String? = null,
+  val episodes: Int? = null,
+)
+
+@Serializable
+data class SeasonRatingsDto(
+  val episodes: List<SeasonRatingEpisodeDto> = emptyList(),
+  val seasonAirDates: List<SeasonAirDateDto> = emptyList(),
+  val episodeNumbers: List<Int> = emptyList(),
+)
+
+@Serializable
+data class SeasonRatingEpisodeDto(
+  val episode: Int = 0,
+  val airDate: String? = null,
+  val tmdbEpisodeId: Long = 0,
+  val rating: Double = 0.0,
+  val votes: Int = 0,
+)
+
+@Serializable
+data class SeasonAirDateDto(
+  val episode: Int = 0,
+  val airDate: String = "",
 )
 
 @Serializable

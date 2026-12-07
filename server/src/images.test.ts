@@ -261,6 +261,10 @@ test("extras artwork is proxied only while secure mode is on", async () => {
       kind: "trailer" as const,
       thumbnail: "https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg",
     }],
+    seasons: [
+      { season: 1, poster: "https://images.example/season-1.jpg", episodes: 7 },
+      { season: 0, episodes: 1 },
+    ],
     source: "tmdb" as const,
   };
 
@@ -276,8 +280,10 @@ test("extras artwork is proxied only while secure mode is on", async () => {
   assert.match(String(rewritten.people[0]?.photo), /^\/api\/image\//);
   assert.match(String(rewritten.related[0]?.poster), /^\/api\/image\//);
   assert.match(String(rewritten.videos[0]?.thumbnail), /^\/api\/image\//);
+  assert.match(String(rewritten.seasons[0]?.poster), /^\/api\/image\//);
   assert.equal("photo" in rewritten.people[1]!, false);
   assert.equal("poster" in rewritten.related[1]!, false);
+  assert.equal("poster" in rewritten.seasons[1]!, false);
   assert.equal(rewritten.videos[0]?.name, "Trailer");
   assert.equal(rewritten.source, "tmdb");
 });

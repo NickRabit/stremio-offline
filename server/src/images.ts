@@ -576,6 +576,7 @@ export class ImageProxy {
     people: Array<{ photo?: string }>;
     related: Array<{ poster?: string }>;
     videos?: Array<{ thumbnail?: string }>;
+    seasons?: Array<{ poster?: string }>;
   }>(extras: T): T {
     if (!secureMode()) return extras;
     const people = extras.people.map((person) => {
@@ -593,11 +594,17 @@ export class ImageProxy {
       if (typeof video.thumbnail === "string") next.thumbnail = this.proxied(video.thumbnail);
       return next;
     });
+    const seasons = extras.seasons?.map((season) => {
+      const next = { ...season };
+      if (typeof season.poster === "string") next.poster = this.proxied(season.poster);
+      return next;
+    });
     return {
       ...extras,
       people,
       related,
       ...(videos ? { videos } : {}),
+      ...(seasons ? { seasons } : {}),
     };
   }
 

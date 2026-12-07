@@ -796,6 +796,8 @@ export const en = {
   "episodes.season": "Season",
   "episodes.seasonNumber": "Season {season}",
   "episodes.seasonShort": "Season {season}",
+  "episodes.rating": "Rating {rating} out of 10, TMDB",
+  "episodes.ratingVotes": "TMDB, votes: {votes}",
   "episodes.specials": "Specials",
   "episodes.wholeShow": "Whole series",
   "episodes.downloadSeason": "Download all of season {season}",

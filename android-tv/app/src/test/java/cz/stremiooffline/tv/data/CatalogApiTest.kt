@@ -205,6 +205,21 @@ class CatalogApiTest {
   }
 
   @Test
+  fun `season ratings ask the encoded season route`() = runTest {
+    server.enqueue(
+      MockResponse().setBody(
+        """{"episodes":[{"episode":1,"airDate":"2026-01-01","tmdbEpisodeId":101,"rating":8.4,"votes":321}],""" +
+          """"seasonAirDates":[{"episode":1,"airDate":"2026-01-01"}],"episodeNumbers":[1]}""",
+      ),
+    )
+
+    val ratings = client(start()).seasonRatings("tt/1", 2)
+
+    assertEquals("/api/meta/series/tt%2F1/seasons/2/ratings", server.takeRequest().path)
+    assertEquals(8.4, ratings.episodes.single().rating, 0.0)
+  }
+
+  @Test
   fun `film series asks the route with the interface language and decodes both shapes`() = runTest {
     server.enqueue(
       MockResponse().setBody(

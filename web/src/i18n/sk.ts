@@ -735,6 +735,8 @@ export const sk: Catalog = {
   "episodes.season": "Sezóna",
   "episodes.seasonNumber": "sezóna {season}",
   "episodes.seasonShort": "sezóna {season}",
+  "episodes.rating": "Hodnotenie {rating} z 10, TMDB",
+  "episodes.ratingVotes": "TMDB, počet hlasov: {votes}",
   "episodes.specials": "Špeciálne epizódy",
   "episodes.wholeShow": "Celá séria",
   "episodes.downloadSeason": "Stiahnuť celú sezónu {season}",

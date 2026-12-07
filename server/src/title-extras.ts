@@ -11,8 +11,10 @@ import {
   tmdbExternalIdResult,
   tmdbIdOf,
   tmdbImage,
+  tmdbSeasonRatings,
   tmdbTitleExtras,
   type TmdbConfig,
+  type TmdbSeasonRatings,
   type TmdbTitleExtras,
 } from "./tmdb.js";
 
@@ -59,6 +61,7 @@ export interface TitleExtras {
   originalLanguage?: string;
   /** TMDB's synopsis, for an addon whose own description is only a line of tags. */
   overview?: string;
+  seasons?: Array<{ season: number; poster?: string; episodes?: number }>;
   nextEpisode?: { season: number; episode: number; name?: string; released: string };
   source: "tmdb" | "addon";
 }
@@ -84,6 +87,7 @@ interface CachedTmdbExtras {
   originalTitle?: string;
   originalLanguage?: string;
   overview?: string;
+  seasons?: Array<{ season: number; poster?: string; episodes?: number }>;
 }
 
 interface CacheEntry {
@@ -239,7 +243,12 @@ function isDiskEntry(value: unknown, key: string): value is DiskEntry {
     && Array.isArray(entry.value.related)
     && entry.value.related.every((item) => isRecord(item) && typeof item.id === "string" && typeof item.name === "string")
     && Array.isArray(entry.value.videos)
-    && entry.value.videos.every((video) => isRecord(video) && typeof video.key === "string");
+    && entry.value.videos.every((video) => isRecord(video) && typeof video.key === "string")
+    && (entry.value.seasons === undefined
+      || (Array.isArray(entry.value.seasons)
+        && entry.value.seasons.every((season) => isRecord(season)
+          && typeof season.season === "number"
+          && Number.isInteger(season.season))));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -469,6 +478,16 @@ async function buildTmdbPart(
     ? preferredRegion
     : data.certifications.US != null ? "US" : undefined;
   const ageRating = ageRatingRegion ? data.certifications[ageRatingRegion] : undefined;
+  const seasons = type === "series" && data.seasons.length
+    ? data.seasons.map((season) => {
+      const poster = tmdbImage(season.posterPath, "w342");
+      return {
+        season: season.season,
+        ...(poster ? { poster } : {}),
+        ...(season.episodeCount != null ? { episodes: season.episodeCount } : {}),
+      };
+    })
+    : undefined;
   const value: CachedTmdbExtras = {
     people: tmdbPeople(data, type),
     related: related.related,
@@ -482,6 +501,7 @@ async function buildTmdbPart(
     ...(data.originalTitle ? { originalTitle: data.originalTitle } : {}),
     ...(data.originalLanguage ? { originalLanguage: data.originalLanguage } : {}),
     ...(data.overview ? { overview: data.overview } : {}),
+    ...(seasons ? { seasons } : {}),
   };
   // A newer build may own this key by now; an abandoned one writes nothing.
   throwIfCancelled(deps.signal);
@@ -661,7 +681,25 @@ export async function titleExtras(
     ...(part?.originalTitle ? { originalTitle: part.originalTitle } : {}),
     ...(part?.originalLanguage ? { originalLanguage: part.originalLanguage } : {}),
     ...(part?.overview ? { overview: part.overview } : {}),
+    ...(part?.seasons?.length ? { seasons: part.seasons } : {}),
     ...(nextEpisode ? { nextEpisode } : {}),
     source: part ? "tmdb" : "addon",
   };
+}
+
+export async function seasonRatings(
+  id: string,
+  season: number,
+  deps: {
+    tmdb?: TmdbConfig;
+    meta: () => Promise<MetaItem | null>;
+    fetchImpl?: FetchLike;
+    signal?: AbortSignal;
+  },
+): Promise<TmdbSeasonRatings> {
+  const empty: TmdbSeasonRatings = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  if (!deps.tmdb) return empty;
+  const direct = /(?:^|:)tt\d+$/.test(id) || /^tmdb:\d+$/.test(id);
+  const lookupId = direct ? id : imdbIdOfMeta(await deps.meta()) ?? id;
+  return tmdbSeasonRatings(lookupId, season, deps.tmdb, deps.fetchImpl, deps.signal);
 }

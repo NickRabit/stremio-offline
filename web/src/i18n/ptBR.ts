@@ -733,6 +733,8 @@ export const ptBR: Catalog = {
   "episodes.season": "Temporada",
   "episodes.seasonNumber": "Temporada {season}",
   "episodes.seasonShort": "Temporada {season}",
+  "episodes.rating": "Nota {rating} de 10, TMDB",
+  "episodes.ratingVotes": "TMDB, votos: {votes}",
   "episodes.specials": "Episódios especiais",
   "episodes.wholeShow": "Série inteira",
   "episodes.downloadSeason": "Baixe toda a temporada {season}",

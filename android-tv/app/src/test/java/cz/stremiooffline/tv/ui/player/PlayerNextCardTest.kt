@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -33,7 +34,7 @@ class PlayerNextCardTest {
   private var plays = 0
   private var dismissals = 0
 
-  private fun mount(title: String = "It · S1 · E2") {
+  private fun mount(title: String = "It · S1 · E2", rating: String? = null) {
     compose.setContent {
       Box(Modifier.fillMaxSize().background(Color.Black)) {
         NextEpisodeOffer(
@@ -41,6 +42,7 @@ class PlayerNextCardTest {
           onPlay = { plays += 1 },
           onDismiss = { dismissals += 1 },
           focus = remember { FocusRequester() },
+          rating = rating,
         )
       }
     }
@@ -102,5 +104,21 @@ class PlayerNextCardTest {
 
     assertEquals(1, dismissals)
     assertEquals(0, plays)
+  }
+
+  @Test
+  fun `the card shows its rating only when one is given`() {
+    mount(rating = "8.4")
+
+    compose.onNodeWithText("★ 8.4").assertExists()
+      .assertContentDescriptionEquals("Rating 8.4 out of 10, TMDB")
+  }
+
+  @Test
+  fun `the card is unchanged without a rating`() {
+    mount()
+
+    compose.onNodeWithText("★ 8.4").assertDoesNotExist()
+    compose.onNodeWithTag(TagNextCard).assertContentDescriptionEquals()
   }
 }

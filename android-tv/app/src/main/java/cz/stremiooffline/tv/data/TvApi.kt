@@ -84,6 +84,8 @@ interface CatalogApi : SearchHistoryApi {
   suspend fun meta(type: String, id: String, language: String?): MetaDto
   suspend fun titleExtras(type: String, id: String, language: String?): TitleExtrasDto =
     throw ApiError(ApiFailure.Generic)
+  suspend fun seasonRatings(id: String, season: Int): SeasonRatingsDto =
+    throw ApiError(ApiFailure.Generic)
   suspend fun filmSeries(type: String, id: String, language: String?): FilmSeriesResponseDto =
     throw ApiError(ApiFailure.Generic)
   suspend fun person(tmdbId: Long, language: String?): PersonFilmographyDto =

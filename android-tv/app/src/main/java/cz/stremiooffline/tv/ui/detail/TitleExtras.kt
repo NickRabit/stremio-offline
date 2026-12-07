@@ -471,13 +471,6 @@ internal fun ratingText(value: String, locale: Locale): String {
   }.format(number)
 }
 
-internal fun ratingText(value: Double, locale: Locale): String =
-  NumberFormat.getNumberInstance(locale).apply {
-    minimumFractionDigits = 1
-    maximumFractionDigits = 1
-    isGroupingUsed = false
-  }.format(value)
-
 private fun compactVotes(votes: Long, locale: Locale): String {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
     runCatching {

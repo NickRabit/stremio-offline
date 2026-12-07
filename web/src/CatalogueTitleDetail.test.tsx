@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { CatalogueTitleDetail, catalogueStreamId, type CatalogueDetailTarget, type CatalogueTitleDetailProps } from "./CatalogueTitleDetail";
 import { ChildModeProvider } from "./child-mode";
 import { setLocale, t } from "./i18n";
+import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
 import { clearTitleEnrichment } from "./title-enrichment";
-import type { Meta, RemoteLibrary, SourceRuleVerdict, Stream, Video } from "./types";
+import type { Meta, RemoteLibrary, SeasonRatings, SourceRuleVerdict, Stream, Video } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -60,10 +61,11 @@ let localReply: Handler;
 let remoteReply: Handler;
 let galleryReply: Handler;
 let inspectReply: Handler;
+let ratingsReply: Handler;
 let inspectCalls: Array<{ url: URL; init?: RequestInit }>;
 const calls = {
   meta: [] as URL[], extras: [] as URL[], providers: [] as URL[], streams: [] as URL[],
-  libraries: [] as URL[], remoteStreams: [] as URL[], gallery: [] as URL[],
+  libraries: [] as URL[], remoteStreams: [] as URL[], gallery: [] as URL[], ratings: [] as URL[],
 };
 
 let root: Root;
@@ -73,12 +75,15 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   clearTitleExtras();
+  clearSeasonRatingsCache();
   clearTitleEnrichment();
   calls.gallery = [];
+  calls.ratings = [];
   inspectCalls = [];
   galleryReply = () => json({ images: [] });
   inspectReply = () => json({ audioTracks: [], subtitleTracks: [] });
-  calls.meta = []; calls.extras = []; calls.providers = []; calls.streams = []; calls.libraries = []; calls.remoteStreams = [];
+  ratingsReply = () => json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
+  calls.meta = []; calls.extras = []; calls.providers = []; calls.streams = []; calls.libraries = []; calls.remoteStreams = []; calls.ratings = [];
   metaReply = () => json(film());
   extrasReply = () => json({ people: [], related: [], source: "addon" });
   providerReply = () => json([{ key: "torrentio", name: "Torrentio" }]);
@@ -89,6 +94,10 @@ beforeEach(() => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname;
     if (path.endsWith("/extras")) { calls.extras.push(url); return Promise.resolve(extrasReply(url)); }
+    if (/^\/api\/meta\/series\/[^/]+\/seasons\/\d+\/ratings$/.test(path)) {
+      calls.ratings.push(url);
+      return Promise.resolve(ratingsReply(url));
+    }
     if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
     if (path.startsWith("/api/meta/") && url.searchParams.get("gallery") === "1") { calls.gallery.push(url); return Promise.resolve(galleryReply(url)); }
     if (path.startsWith("/api/meta/")) { calls.meta.push(url); return Promise.resolve(metaReply(url)); }
@@ -844,5 +853,75 @@ describe("CatalogueTitleDetail extras", () => {
     expect(host.querySelector(".related strong")!.textContent).toBe("Sleepless");
     const actions = host.querySelector(".library-detail-actions")!;
     expect(actions.compareDocumentPosition(host.querySelector(".title-extras")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("CatalogueTitleDetail episode ratings", () => {
+  const videos: Video[] = [
+    { id: "tt-rated:1:1", season: 1, episode: 1, title: "First", released: "2026-01-01" },
+    { id: "tt-rated:1:2", season: 1, episode: 2, title: "Second", released: "2026-01-08" },
+    { id: "tt-rated:1:3", season: 1, episode: 3, title: "Third", released: "2026-01-15" },
+    { id: "tt-rated:2:1", season: 2, episode: 1, title: "Next season", released: "2026-03-01" },
+  ];
+  const target = { type: "series" as const, id: "tt-rated", name: "A rated show", initialMeta: { ...series(videos), id: "tt-rated" } };
+  const seasonOne: SeasonRatings = {
+    episodes: [
+      { episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 101, rating: 8.1, votes: 100 },
+      { episode: 2, airDate: "2026-01-08", tmdbEpisodeId: 102, rating: 8.4, votes: 200 },
+      { episode: 3, airDate: "2026-01-15", tmdbEpisodeId: 103, rating: 8.7, votes: 300 },
+    ],
+    seasonAirDates: [
+      { episode: 1, airDate: "2026-01-01" },
+      { episode: 2, airDate: "2026-01-08" },
+      { episode: 3, airDate: "2026-01-15" },
+    ],
+    episodeNumbers: [1, 2, 3],
+  };
+
+  beforeEach(() => {
+    extrasReply = () => json({
+      people: [],
+      related: [],
+      seasons: [
+        { season: 1, poster: "/season-1.jpg", episodes: 3 },
+        { season: 2, poster: "/season-2.jpg", episodes: 1 },
+      ],
+      source: "tmdb",
+    });
+    ratingsReply = (url) => {
+      const season = Number(url.pathname.split("/").at(-2));
+      return json(season === 1
+        ? seasonOne
+        : { episodes: [], seasonAirDates: [], episodeNumbers: [1] });
+    };
+  });
+
+  it("shows season tiles and ratings for the active catalogue season", async () => {
+    await render({ target });
+
+    await until(() => host.querySelectorAll(".season-tile").length === 2 && host.querySelectorAll(".episode-rating").length === 3);
+    expect(host.querySelector(".season-select")).toBeNull();
+    expect(host.querySelectorAll(".season-tile")[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(episodeRows().map((row) => row.querySelector(".episode-rating")?.textContent)).toEqual(["★ 8.1", "★ 8.4", "★ 8.7"]);
+    expect(calls.ratings.map((url) => url.pathname)).toEqual(["/api/meta/series/tt-rated/seasons/1/ratings"]);
+  });
+
+  it("does not request ratings for a child", async () => {
+    await render({ target }, true);
+    await flush();
+
+    expect(calls.ratings).toEqual([]);
+  });
+
+  it("drops spoiler ratings unless the episode was started", async () => {
+    await render({ target, hideSpoilers: true, startedEpisodeIds: new Set() });
+    await until(() => calls.ratings.length === 1);
+    await flush();
+    expect(host.querySelector(".episode-rating")).toBeNull();
+
+    await rerender({ target, hideSpoilers: true, startedEpisodeIds: new Set(["tt-rated:1:2"]) });
+    await until(() => host.querySelectorAll(".episode-rating").length === 1);
+    const second = episodeRows().find((row) => row.textContent?.includes("Second"))!;
+    expect(second.querySelector(".episode-rating")?.textContent).toBe("★ 8.4");
   });
 });

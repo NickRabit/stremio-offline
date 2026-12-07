@@ -68,6 +68,7 @@ import { ImdbRating, imdbRating } from "./ImdbRating";
 import { episodeLine } from "./episode-code";
 import { TitleExtraFacts, TitleExtrasActions } from "./TitleExtras";
 import { clearTitleExtrasCache, useTitleExtras } from "./title-extras";
+import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearFilmSeriesCache } from "./film-series";
 import { Downloads } from "./DownloadsPage";
 import { Home } from "./Home";
@@ -574,6 +575,7 @@ export function App() {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
     clearTitleExtrasCache();
+    clearSeasonRatingsCache();
     clearFilmSeriesCache();
     opsStatus.current.set(job.id, job.status);
     try {
@@ -828,6 +830,7 @@ export function App() {
       notify(t("library.scanDone", { matched: state.matched, skipped: state.skipped, failed: state.failed }));
       setScanEpoch((value) => value + 1);
       clearTitleExtrasCache();
+      clearSeasonRatingsCache();
       clearFilmSeriesCache();
       void loadSuggestionCount();
     }
@@ -1031,7 +1034,7 @@ export function App() {
   // and only after its first page came back. Whatever was merely typed past is not.
   const recordedQuery = useRef<string | null>(null);
   // Another account must never see this one's history, nor the library marks cached for the previous one.
-  useEffect(() => { setSearchState(null); recordedQuery.current = null; clearTitleExtrasCache(); clearFilmSeriesCache(); }, [session?.username]);
+  useEffect(() => { setSearchState(null); recordedQuery.current = null; clearTitleExtrasCache(); clearSeasonRatingsCache(); clearFilmSeriesCache(); }, [session?.username]);
   const recordSearch = (query: string) => {
     if (!searchStateRef.current?.saveHistory || recordedQuery.current === query) return;
     recordedQuery.current = query;
@@ -1636,6 +1639,7 @@ export function App() {
         if (previous && previous !== "completed" && job.status === "completed") {
           notify(t("downloads.inLibrary", { title: job.title }));
           clearTitleExtrasCache();
+          clearSeasonRatingsCache();
           clearFilmSeriesCache();
           // Ready to play and Recently added gained a card; Home refreshes only those rows, and
           // only while it is the view on screen -- the answer would otherwise land behind another view.
@@ -3486,6 +3490,17 @@ export function App() {
     if (!catalogueDetail?.resume) return undefined;
     return resume.find((candidate) => candidate.key === `${catalogueDetail.type}:${catalogueStreamId(catalogueDetail)}`)?.position;
   }, [catalogueDetail, resume]);
+  const catalogueStartedEpisodeIds = useMemo(() => {
+    const seriesId = catalogueDetail?.id;
+    const ids = new Set<string>();
+    if (!seriesId) return ids;
+    for (const entry of resume) {
+      if (entry.pending || entry.series?.id !== seriesId) continue;
+      ids.add(entry.key);
+      ids.add(`${entry.series.id}:${entry.series.season}:${entry.series.episode}`);
+    }
+    return ids;
+  }, [catalogueDetail?.id, resume]);
   /** The source the shared detail's title was last played from, so its row is preselected. */
   const detailResumeStableKey = useMemo(() => {
     if (!detailRead) return undefined;
@@ -4207,6 +4222,8 @@ export function App() {
             onRead={setDetailRead}
             {...(detailChips ? { chips: detailChips } : {})}
             trailer={detailTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
+            hideSpoilers={settings.hideSpoilers === true}
+            startedEpisodeIds={catalogueStartedEpisodeIds}
             favorite={detailWatchlisted}
             favoriteAriaLabel={detailWatchTitle} favoriteTitle={detailWatchTitle}
             onToggleFavorite={() => void toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}

@@ -24,7 +24,7 @@ const MAX_JSON_BYTES = 16 * 1024 * 1024;
  *  than a detail lookup whose answer nobody is waiting on. */
 const SEARCH_TIMEOUT_MS = 5_000;
 const SEASON_CACHE_LIMIT = 500;
-/** One season's per-episode air dates, read once per catalogue check. */
+/** One season's per-episode rows, read once per catalogue check. */
 const SEASON_CACHE_TTL_MS = 6 * 60 * 60_000;
 
 /** How many pictures a stored gallery may hold. The artwork store owns the same cap. */
@@ -43,14 +43,26 @@ export function tmdbImage(path: string | null | undefined, size: TmdbImageSize):
   return path ? `https://image.tmdb.org/t/p/${size}${path}` : undefined;
 }
 
-interface SeasonCacheEntry { at: number; episodes: Map<string, string | null> }
+interface SeasonEpisodeRow {
+  airDate: string | null;
+  tmdbEpisodeId?: number;
+  voteAverage?: number;
+  voteCount?: number;
+}
+interface SeasonCacheEntry { at: number; episodes: Map<number, SeasonEpisodeRow> }
 
-/** `${tmdbId}:${season}` against the per-episode `air_date`s it answered, so a check that
- *  runs every few minutes does not ask TMDB again for a season it just read. */
+/** `${tmdbId}:${season}` against the episode rows it answered, so a check that runs every
+ *  few minutes does not ask TMDB again for a season it just read. */
 const seasonCache = new Map<string, SeasonCacheEntry>();
+const seasonLoads = new Map<string, Promise<Map<number, SeasonEpisodeRow> | undefined>>();
 
-/** Test seam only: forgets the imdb -> tmdb id map and the cached season air dates. */
-export function clearTmdbCache(): void { movieReleaseCache.clear(); tmdbIds.clear(); seasonCache.clear(); }
+/** Test seam only: forgets the imdb -> tmdb id map and the cached season rows. */
+export function clearTmdbCache(): void {
+  movieReleaseCache.clear();
+  tmdbIds.clear();
+  seasonCache.clear();
+  seasonLoads.clear();
+}
 
 /** A refused title search turns into a wait rather than a retry per title: the scan
  *  asks about hundreds of them, and a 429 answered hundreds of times is what got it
@@ -941,8 +953,80 @@ export async function tmdbGallery(
   return out;
 }
 
-interface TmdbSeasonEpisode { episode_number?: number; air_date?: string | null }
+interface TmdbSeasonEpisode {
+  id?: number;
+  episode_number?: number;
+  air_date?: string | null;
+  vote_average?: number;
+  vote_count?: number;
+}
 interface TmdbSeason { episodes?: TmdbSeasonEpisode[] }
+
+async function loadTmdbSeason(
+  tmdbId: number,
+  season: number,
+  config: TmdbConfig,
+  fetchImpl: FetchLike,
+): Promise<Map<number, SeasonEpisodeRow> | undefined> {
+  const key = `${tmdbId}:${season}`;
+  const cached = seasonCache.get(key);
+  if (cached && Date.now() - cached.at < SEASON_CACHE_TTL_MS) return cached.episodes;
+  const inFlight = seasonLoads.get(key);
+  if (inFlight) return inFlight;
+
+  const load = (async () => {
+    let response: Response;
+    try {
+      response = await request(`/tv/${tmdbId}/season/${season}`, { api_key: config.apiKey, language: config.language }, fetchImpl);
+    } catch (error) {
+      log("WARN", "TMDB season lookup failed", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
+      return undefined;
+    }
+    if (!response.ok) {
+      log("WARN", "TMDB season lookup failed", { operation: "season", season, status: response.status });
+      return undefined;
+    }
+    let body: unknown;
+    try { body = await readTmdbJson<unknown>(response); }
+    catch (error) {
+      log("WARN", "TMDB answered with malformed JSON", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
+      return undefined;
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray((body as TmdbSeason).episodes)) {
+      log("WARN", "TMDB answered with malformed JSON", {
+        operation: "season",
+        season,
+        reason: "TMDB season response has no episodes array.",
+      });
+      return undefined;
+    }
+
+    const episodes = new Map<number, SeasonEpisodeRow>();
+    for (const value of (body as TmdbSeason).episodes!) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const row = value as TmdbSeasonEpisode;
+      const episode = row.episode_number;
+      if (typeof episode !== "number" || !Number.isInteger(episode) || episode < 1) continue;
+      episodes.set(episode, {
+        airDate: typeof row.air_date === "string" && row.air_date.trim() ? row.air_date.trim() : null,
+        ...(typeof row.id === "number" && Number.isInteger(row.id) && row.id > 0 ? { tmdbEpisodeId: row.id } : {}),
+        ...(typeof row.vote_average === "number" && Number.isFinite(row.vote_average) && row.vote_average >= 0 && row.vote_average <= 10
+          ? { voteAverage: row.vote_average }
+          : {}),
+        ...(typeof row.vote_count === "number" && Number.isInteger(row.vote_count) && row.vote_count >= 0 ? { voteCount: row.vote_count } : {}),
+      });
+    }
+    if (seasonCache.size > SEASON_CACHE_LIMIT) seasonCache.clear();
+    seasonCache.set(key, { at: Date.now(), episodes });
+    return episodes;
+  })();
+  seasonLoads.set(key, load);
+  try {
+    return await load;
+  } finally {
+    if (seasonLoads.get(key) === load) seasonLoads.delete(key);
+  }
+}
 
 /** The per-episode `air_date`s of the named seasons, keyed `${season}:${episode}`. A value is
  *  the raw date or null when TMDB carries the episode without one; a season that cannot be
@@ -959,41 +1043,65 @@ export async function tmdbSeasonAirDates(
   const tmdbId = await resolveId("series", seriesId, config, fetchImpl);
   if (tmdbId == null) return out;
   await Promise.all(wanted.map(async (season) => {
-    const key = `${tmdbId}:${season}`;
-    const cached = seasonCache.get(key);
-    let episodes: Map<string, string | null>;
-    if (cached && Date.now() - cached.at < SEASON_CACHE_TTL_MS) {
-      episodes = cached.episodes;
-    } else {
-      let response: Response;
-      try {
-        response = await request(`/tv/${tmdbId}/season/${season}`, { api_key: config.apiKey, language: config.language }, fetchImpl);
-      } catch (error) {
-        log("WARN", "TMDB season lookup failed", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
-        return;
-      }
-      if (!response.ok) {
-        log("WARN", "TMDB season lookup failed", { operation: "season", season, status: response.status });
-        return;
-      }
-      let body: TmdbSeason;
-      try { body = await readTmdbJson<TmdbSeason>(response); }
-      catch (error) {
-        log("WARN", "TMDB answered with malformed JSON", { operation: "season", season, reason: reasonOf(error, config.apiKey) });
-        return;
-      }
-      episodes = new Map();
-      for (const row of body.episodes ?? []) {
-        const episode = row.episode_number;
-        if (typeof episode !== "number" || !Number.isInteger(episode) || episode < 1) continue;
-        episodes.set(`${season}:${episode}`, typeof row.air_date === "string" && row.air_date.trim() ? row.air_date.trim() : null);
-      }
-      if (seasonCache.size > SEASON_CACHE_LIMIT) seasonCache.clear();
-      seasonCache.set(key, { at: Date.now(), episodes });
-    }
-    for (const [episodeKey, airDate] of episodes) out.set(episodeKey, airDate);
+    const episodes = await loadTmdbSeason(tmdbId, season, config, fetchImpl);
+    for (const [episode, row] of episodes ?? []) out.set(`${season}:${episode}`, row.airDate);
   }));
   return out;
+}
+
+export const EPISODE_RATING_MIN_VOTES = 5;
+
+export interface TmdbSeasonRatings {
+  episodes: Array<{ episode: number; airDate: string | null; tmdbEpisodeId: number; rating: number; votes: number }>;
+  seasonAirDates: Array<{ episode: number; airDate: string }>;
+  /** Every episode number TMDB lists in the season, rated or not, dated or not. */
+  episodeNumbers: number[];
+}
+
+function calendarDate(value: string | null): string | null {
+  const match = value ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return month >= 1 && month <= 12 && day >= 1 && day <= monthDays[month - 1]! ? value : null;
+}
+
+export async function tmdbSeasonRatings(
+  seriesId: string,
+  season: number,
+  config: TmdbConfig,
+  fetchImpl: FetchLike = guardedFetch,
+  signal?: AbortSignal,
+): Promise<TmdbSeasonRatings> {
+  const empty: TmdbSeasonRatings = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  if (!Number.isInteger(season) || season < 0 || season > 999) return empty;
+  throwIfCancelled(signal);
+  const tmdbId = await resolveId("series", seriesId, config, fetchImpl, signal);
+  throwIfCancelled(signal);
+  if (tmdbId == null) return empty;
+  const rows = await loadTmdbSeason(tmdbId, season, config, fetchImpl);
+  if (!rows) return empty;
+  throwIfCancelled(signal);
+
+  const episodes: TmdbSeasonRatings["episodes"] = [];
+  const seasonAirDates: TmdbSeasonRatings["seasonAirDates"] = [];
+  const ordered = [...rows].sort(([left], [right]) => left - right);
+  for (const [episode, row] of ordered) {
+    const airDate = calendarDate(row.airDate);
+    if (airDate) seasonAirDates.push({ episode, airDate });
+    if (row.tmdbEpisodeId == null || row.voteAverage == null || row.voteCount == null || row.voteCount < EPISODE_RATING_MIN_VOTES) continue;
+    episodes.push({
+      episode,
+      airDate,
+      tmdbEpisodeId: row.tmdbEpisodeId,
+      rating: Math.round(row.voteAverage * 10) / 10,
+      votes: row.voteCount,
+    });
+  }
+  return { episodes, seasonAirDates, episodeNumbers: ordered.map(([episode]) => episode) };
 }
 
 interface TmdbReleaseDates { results?: Array<{ iso_3166_1?: string; release_dates?: Array<{ type?: number; release_date?: string }> }> }
@@ -1155,6 +1263,7 @@ export interface TmdbTitleExtras {
   videos: Array<{ key: string; name: string; type: string; site: string; official?: boolean; language?: string }>;
   /** Certifications by ISO 3166-1 region, first non-empty one per region. */
   certifications: Record<string, string>;
+  seasons: Array<{ season: number; posterPath?: string; episodeCount?: number }>;
 }
 
 interface TmdbExtraCredit {
@@ -1198,6 +1307,7 @@ interface TmdbExtraResponse {
     results?: Array<{ iso_3166_1?: string; rating?: string }>;
   };
   videos?: TmdbVideos;
+  seasons?: Array<{ season_number?: number; poster_path?: string | null; episode_count?: number }>;
 }
 
 const text = (value: unknown): string | undefined =>
@@ -1342,6 +1452,19 @@ export async function tmdbTitleExtras(
       ...(videoLanguage ? { language: videoLanguage } : {}),
     }];
   });
+  const seasons = type === "series" && Array.isArray(body.seasons)
+    ? body.seasons.flatMap((row) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+      if (typeof row.season_number !== "number" || !Number.isInteger(row.season_number) || row.season_number < 0) return [];
+      return [{
+        season: row.season_number,
+        ...(text(row.poster_path) ? { posterPath: text(row.poster_path) } : {}),
+        ...(typeof row.episode_count === "number" && Number.isInteger(row.episode_count) && row.episode_count >= 0
+          ? { episodeCount: row.episode_count }
+          : {}),
+      }];
+    }).sort((left, right) => left.season - right.season)
+    : [];
 
   const certifications: Record<string, string> = {};
   if (type === "movie") {
@@ -1379,6 +1502,7 @@ export async function tmdbTitleExtras(
     recommendations,
     videos,
     certifications,
+    seasons,
   };
 }
 

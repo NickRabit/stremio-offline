@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EpisodePicker, type PickerEpisode } from "./EpisodePicker";
-import { setLocale } from "./i18n";
+import type { EpisodeRating } from "./episode-ratings";
+import { setLocale, t } from "./i18n";
 
 const episodes: PickerEpisode[] = [
   { key: "/show/special.mkv", season: 0, episode: 1, title: "Special" },
@@ -10,11 +11,13 @@ const episodes: PickerEpisode[] = [
   { key: "/show/s02e01.mkv", season: 2, episode: 1, title: "Second season" },
 ];
 
-function Harness({ selected = null, open = true, onPick = vi.fn(), onOpenChange = vi.fn() }: {
+function Harness({ selected = null, open = true, onPick = vi.fn(), onOpenChange = vi.fn(), ratings, seasonPosters }: {
   selected?: string | null;
   open?: boolean;
   onPick?: (key: string) => void;
   onOpenChange?: (open: boolean) => void;
+  ratings?: ReadonlyMap<string, EpisodeRating>;
+  seasonPosters?: ReadonlyMap<number, string>;
 }) {
   const [selectedKey, setSelectedKey] = useState(selected);
   const [isOpen, setIsOpen] = useState(open);
@@ -28,6 +31,8 @@ function Harness({ selected = null, open = true, onPick = vi.fn(), onOpenChange 
     loading={false}
     season={season}
     onSeason={setSeason}
+    ratings={ratings}
+    seasonPosters={seasonPosters}
   />;
 }
 
@@ -110,5 +115,48 @@ describe("EpisodePicker", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(host.querySelector(".episode-list")).toBeNull();
     expect(host.querySelector(".episode-current")!.textContent).toContain("First");
+  });
+
+  it("renders a localized rating only for the episode that has one", async () => {
+    const ratings = new Map<string, EpisodeRating>([["/show/s01e01.mkv", { rating: 8.4, votes: 1234 }]]);
+    await act(async () => { root.render(<Harness ratings={ratings}/>); });
+
+    const ratingText = new Intl.NumberFormat("cs", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(8.4);
+    const votesText = new Intl.NumberFormat("cs").format(1234);
+    const shown = host.querySelector(".episode-rating")!;
+    expect(shown.textContent).toBe(`★ ${ratingText}`);
+    expect(shown.getAttribute("aria-label")).toBe(t("episodes.rating", { rating: ratingText }));
+    expect(shown.getAttribute("title")).toBe(t("episodes.ratingVotes", { votes: votesText }));
+
+    const select = host.querySelector<HTMLSelectElement>(".season-select")!;
+    await act(async () => {
+      select.value = "2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector(".episode-list button")).not.toBeNull();
+    expect(host.querySelector(".episode-rating")).toBeNull();
+  });
+
+  it("uses season tiles when posters exist and otherwise keeps the select", async () => {
+    const onPick = vi.fn();
+    const seasonPosters = new Map([[1, "/season-1.jpg"], [2, "/season-2.jpg"]]);
+    await act(async () => { root.render(<Harness onPick={onPick} seasonPosters={seasonPosters}/>); });
+
+    expect(host.querySelector(".season-select")).toBeNull();
+    expect(host.querySelector(".season-tiles")!.getAttribute("role")).toBe("tablist");
+    expect([...host.querySelectorAll("[role='tab']")].map((tile) => tile.textContent)).toEqual([
+      "1. série", "2. série", "0Speciály",
+    ]);
+    expect(host.querySelectorAll("[role='tab']")[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelectorAll("[role='tab']")[2]!.querySelector(".season-tile-number")!.textContent).toBe("0");
+
+    await click([...host.querySelectorAll("[role='tab']")].find((tile) => tile.textContent?.includes("2. série")) ?? null);
+    expect(onPick).toHaveBeenCalledWith("/show/s02e01.mkv");
+    expect(host.querySelectorAll("[role='tab']")[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector(".episode-list button b")!.textContent).toBe("02×01");
+
+    await act(async () => { root.render(<Harness/>); });
+    expect(host.querySelector(".season-tiles")).toBeNull();
+    expect(host.querySelector(".season-select")).not.toBeNull();
   });
 });

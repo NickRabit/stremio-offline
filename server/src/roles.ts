@@ -160,6 +160,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "GET", pattern: /^\/searchable$/ },
   { method: "GET", pattern: /^\/meta\/[^/]+\/[^/]+$/ },
   { method: "GET", pattern: /^\/meta\/[^/]+\/[^/]+\/extras$/ },
+  { method: "GET", pattern: /^\/meta\/series\/[^/]+\/seasons\/\d+\/ratings$/ },
   { method: "GET", pattern: /^\/meta\/[^/]+\/[^/]+\/film-series$/ },
   { method: "GET", pattern: /^\/person\/search$/ },
   { method: "GET", pattern: /^\/person\/\d+$/ },

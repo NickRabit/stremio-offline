@@ -56,7 +56,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
 | Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
-| Proposed | Episode ratings and season posters | A rating beside each episode and the season's own poster in the season tabs (NuvioTV 1.2). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | Episode ratings and season posters | A TMDB rating beside each episode and the season's own poster as the season choice in the full detail on the web, desktop and Android TV, and the rating on the TV player's Up next card (0.7.209). A rating appears only on an episode matched safely, and the spoiler setting hides it on unwatched episodes. [Specification](episode-ratings-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Proposed | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), as Plex has promised. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Sign-in security: overview, bans and alerts | Since 0.7.182: the real client address behind a trusted proxy (`TRUST_PROXY`), the history of attempts (in **Settings → Security and privacy** since 0.7.208, beside address blocking), automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. Docker Desktop on macOS and Windows hides the client address behind its gateway, so bans only work on Linux Docker such as the NAS. See [Accounts → Sign-in security](users.md#sign-in-security). |
 | Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
@@ -93,6 +93,13 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Episode ratings and season posters** (0.7.209): the full title detail of a
+  series shows each episode's TMDB rating and picks the season by its own
+  poster, on the web, desktop and Android TV; the TV player's Up next card
+  shows the next episode's rating. A rating is shown only where the episode
+  matches TMDB by number and air date (or a whole season released on one day
+  matches by shape), and the spoiler setting hides it on unwatched episodes.
+  [Specification](episode-ratings-spec.md).
 - **One Settings page** (0.7.208): Settings is grouped into sections with an
   index, a search box and a detail view on a phone. Add-ons leave the
   navigation: administrators manage them in **Settings → Add-ons**, other
@@ -915,9 +922,9 @@ None of the items below exists in the code today.
   subtitles in the preferred language until playback passes the point it
   started from. Useful on the TV, where turning subtitles on takes several
   presses.
-- **Episode ratings and season posters** (NuvioTV 1.2): a rating beside each
-  episode in the list and the season's own poster in the season tabs, from
-  TMDB. Belongs with [More ratings](#direction-and-delivery-order) and the
+- **Episode ratings and season posters** (NuvioTV 1.2) — implemented in
+  0.7.209: a rating beside each episode in the list and the season's own
+  poster in the season tabs, from TMDB. Belongs with [More ratings](#direction-and-delivery-order) and the
   title detail.
 - **Import lists from other services** (Plex promised importing lists from
   other platforms by the end of 2026): an IMDb or Letterboxd list imported

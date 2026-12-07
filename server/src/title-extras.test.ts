@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ import {
   detachTitleExtrasDisk,
   flushTitleExtrasDisk,
   keyFingerprint,
+  seasonRatings,
   setTitleExtrasCacheLimitForTests,
   titleExtras,
   type TitleExtrasDeps,
@@ -932,6 +933,95 @@ test("an addon id without IMDb finds TMDB through the meta's imdb_id", async (t)
   assert.equal(extras.source, "tmdb");
   assert.equal(extras.people[0]?.name, "Daniel Radcliffe");
   assert.ok(calls.includes("/3/find/tt0241527"));
+});
+
+test("series extras carry w342 season posters and omit seasons when TMDB lists none", async (t) => {
+  fresh(t);
+  const fetchImpl: FetchLike = async (raw) => {
+    const id = Number(/\/tv\/(\d+)$/.exec(new URL(raw).pathname)?.[1]);
+    return json({
+      recommendations: { results: [] },
+      ...(id === 1396 ? {
+        seasons: [
+          { season_number: 2, poster_path: "/season-2.jpg", episode_count: 13 },
+          { season_number: 1, poster_path: "/season-1.jpg", episode_count: 7 },
+        ],
+      } : {}),
+    });
+  };
+  const withSeasons = await titleExtras("series", "tmdb:1396", "cs", deps(fetchImpl));
+  assert.deepEqual(withSeasons.seasons, [
+    { season: 1, poster: "https://image.tmdb.org/t/p/w342/season-1.jpg", episodes: 7 },
+    { season: 2, poster: "https://image.tmdb.org/t/p/w342/season-2.jpg", episodes: 13 },
+  ]);
+
+  const withoutSeasons = await titleExtras("series", "tmdb:1397", "cs", deps(fetchImpl));
+  assert.equal("seasons" in withoutSeasons, false);
+});
+
+test("a disk entry written without seasons is still served without a TMDB request", async (t) => {
+  fresh(t);
+  const dir = await diskCache(t);
+  const key = `series:tmdb:60:cs:${keyFingerprint(config.apiKey)}`;
+  const name = `${createHash("sha256").update(key).digest("hex").slice(0, 32)}.json`;
+  const file = path.join(dir, name);
+  await writeFile(file, JSON.stringify({
+    version: 2,
+    key,
+    at: 1_000,
+    value: {
+      people: [{ id: 7, name: "Stored person", role: "cast" }],
+      related: [],
+      videos: [],
+    },
+  }));
+  const original = await readFile(file, "utf8");
+  const originalMtime = (await stat(file)).mtimeMs;
+
+  let requests = 0;
+  const result = await titleExtras("series", "tmdb:60", "cs", deps(async () => {
+    requests += 1;
+    throw new Error("the disk entry should answer");
+  }, { now: () => 1_000 }));
+
+  assert.deepEqual(result.people, [{ id: 7, name: "Stored person", role: "cast" }]);
+  assert.equal("seasons" in result, false);
+  assert.equal(requests, 0);
+  await flushTitleExtrasDisk();
+  assert.equal(await readFile(file, "utf8"), original);
+  assert.equal((await stat(file)).mtimeMs, originalMtime);
+});
+
+test("seasonRatings needs TMDB and resolves an addon id through the meta IMDb id", async (t) => {
+  fresh(t);
+  let metaCalls = 0;
+  const empty = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  assert.deepEqual(await seasonRatings("mpa:x", 1, {
+    meta: async () => {
+      metaCalls += 1;
+      return { id: "mpa:x", type: "series", name: "Show" };
+    },
+  }), empty);
+  assert.equal(metaCalls, 0);
+
+  const calls: string[] = [];
+  const result = await seasonRatings("mpa:x", 1, {
+    tmdb: config,
+    meta: async () => ({ id: "mpa:x", type: "series", name: "Show", imdb_id: "tt1254207" }),
+    fetchImpl: async (raw) => {
+      const url = new URL(raw);
+      calls.push(url.pathname);
+      if (url.pathname === "/3/find/tt1254207") return json({ tv_results: [{ id: 1396 }] });
+      if (url.pathname === "/3/tv/1396/season/1") {
+        return json({ episodes: [{ id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.4, vote_count: 12 }] });
+      }
+      throw new Error(`Unexpected URL ${raw}`);
+    },
+  });
+  assert.deepEqual(result.episodes, [
+    { episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 11, rating: 8.4, votes: 12 },
+  ]);
+  assert.ok(calls.includes("/3/find/tt1254207"));
 });
 
 test("a disk file with malformed entries is a miss, not a failure", async (t) => {

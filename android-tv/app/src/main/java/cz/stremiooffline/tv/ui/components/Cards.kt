@@ -325,12 +325,21 @@ fun WideCard(
   selected: Boolean = false,
   /** The still is loaded tiny and dimmed: this episode has not been watched. */
   spoilerHidden: Boolean = false,
+  /** The episode rating as a one-decimal number, shown after the caption and read out in full. */
+  ratingLabel: String? = null,
 ) {
   var focused by remember { mutableStateOf(false) }
   val candidates = remember(imageUrl, fallbackImageUrl) { listOfNotNull(imageUrl, fallbackImageUrl).distinct() }
   var artIndex by remember(imageUrl, fallbackImageUrl) { mutableIntStateOf(0) }
   val art = candidates.getOrNull(artIndex)
   val shape = RoundedCornerShape(10.dp)
+  val shownCaption = when {
+    caption == null -> ratingLabel?.let { "★ $it" }
+    ratingLabel == null -> caption
+    else -> "$caption  ★ $ratingLabel"
+  }
+  val ratingDescription = ratingLabel?.let { stringResource(R.string.episodes_rating, it) }
+    ?.let { rating -> if (caption == null) rating else "$caption, $rating" }
   Column(modifier) {
     Surface(
       onClick = onClick,
@@ -415,14 +424,18 @@ fun WideCard(
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.width(190.dp).alpha(if (focused || selected) 1f else 0.75f),
     )
-    if (caption != null) {
+    if (shownCaption != null) {
       Text(
-        caption,
+        shownCaption,
         color = Tokens.Muted,
         fontSize = 12.5.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.width(190.dp).padding(top = 1.dp).alpha(if (focused || selected) 1f else 0.9f),
+        modifier = Modifier
+          .width(190.dp)
+          .padding(top = 1.dp)
+          .alpha(if (focused || selected) 1f else 0.9f)
+          .then(if (ratingDescription != null) Modifier.semantics { contentDescription = ratingDescription } else Modifier),
       )
     }
   }

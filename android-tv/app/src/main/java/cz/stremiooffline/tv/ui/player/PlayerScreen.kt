@@ -1001,6 +1001,7 @@ fun PlayerScreen(
     currentTarget.shuffle?.id,
     currentTarget.shuffle?.upcomingTitle,
     catalogueNext?.title,
+    catalogueNext?.rating,
   ) {
     if (!state.started) return@LaunchedEffect
     val run = currentTarget.shuffle
@@ -1010,7 +1011,7 @@ fun PlayerScreen(
     }
     val catalogueTitle = catalogueNext?.title
     if (currentTarget.catalogue && (catalogueTitle != null || target.path == null)) {
-      nextEpisode = catalogueTitle?.let { NextEpisode("", it) }
+      nextEpisode = catalogueTitle?.let { NextEpisode("", it, catalogueNext?.rating) }
       return@LaunchedEffect
     }
     if (target.path == null) return@LaunchedEffect
@@ -1427,6 +1428,7 @@ fun PlayerScreen(
           Box(Modifier.padding(48.dp)) {
             NextEpisodeOffer(
               title = currentNext!!.title,
+              rating = currentNext!!.rating,
               onPlay = { startNext() },
               onDismiss = {
                 nextCard = false

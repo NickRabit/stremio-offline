@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -372,6 +372,7 @@ test("tmdbTitleExtras reads movie credits, recommendations and certifications in
       { key: "abcDEF12345", name: "Official Trailer", type: "Trailer", site: "YouTube", official: true, language: "en" },
     ],
     certifications: { CZ: "15", US: "PG" },
+    seasons: [],
   });
 });
 
@@ -451,6 +452,7 @@ test("tmdbTitleExtras tolerates every appended section being absent", async () =
     recommendations: [],
     videos: [],
     certifications: {},
+    seasons: [],
   });
 });
 
@@ -1026,6 +1028,177 @@ test("a season TMDB cannot answer is simply absent", async () => {
     url.includes("/season/2") ? json({}, 500) : json({ episodes: [{ episode_number: 1, air_date: "2000-01-01" }] }));
   assert.equal(dates.has("2:1"), false, "a failed season contributes nothing");
   assert.equal(dates.get("5:1"), "2000-01-01", "the season that answered is still read");
+});
+
+test("tmdbSeasonRatings filters unrated rows, enforces five votes and rejects out-of-range averages", async () => {
+  clearTmdbCache();
+  const result = await tmdbSeasonRatings("tmdb:1396", 3, config, async () => json({ episodes: [
+    { id: 15, episode_number: 5, air_date: "2026-02-30", vote_average: 7.2, vote_count: 6 },
+    { id: 12, episode_number: 2, air_date: "2026-01-02", vote_average: 9.1, vote_count: 4 },
+    { episode_number: 3, air_date: "2026-01-03", vote_average: 9.3, vote_count: 10 },
+    { id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.46, vote_count: 12 },
+    { id: 14, episode_number: 4, air_date: "", vote_average: 7.8, vote_count: 8 },
+    { id: 16, episode_number: 6, air_date: "2026-01-06", vote_average: 7.44, vote_count: 5 },
+    { id: 17, episode_number: 7, air_date: "2026-01-07", vote_average: 10.1, vote_count: 12 },
+  ] }));
+
+  assert.deepEqual(result.episodes, [
+    { episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 11, rating: 8.5, votes: 12 },
+    { episode: 4, airDate: null, tmdbEpisodeId: 14, rating: 7.8, votes: 8 },
+    { episode: 5, airDate: null, tmdbEpisodeId: 15, rating: 7.2, votes: 6 },
+    { episode: 6, airDate: "2026-01-06", tmdbEpisodeId: 16, rating: 7.4, votes: 5 },
+  ]);
+  assert.deepEqual(result.seasonAirDates, [
+    { episode: 1, airDate: "2026-01-01" },
+    { episode: 2, airDate: "2026-01-02" },
+    { episode: 3, airDate: "2026-01-03" },
+    { episode: 6, airDate: "2026-01-06" },
+    { episode: 7, airDate: "2026-01-07" },
+  ]);
+  assert.deepEqual(result.episodeNumbers, [1, 2, 3, 4, 5, 6, 7], "every listed episode, rated or not, dated or not");
+});
+
+test("tmdbSeasonRatings includes a rated special from season zero", async () => {
+  clearTmdbCache();
+  const result = await tmdbSeasonRatings("tmdb:1396", 0, config, async (url) => {
+    assert.match(url, /\/tv\/1396\/season\/0\?/);
+    return json({ episodes: [{ id: 1, episode_number: 1, air_date: "2026-01-01", vote_average: 8.2, vote_count: 9 }] });
+  });
+  assert.deepEqual(result.episodes, [
+    { episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 1, rating: 8.2, votes: 9 },
+  ]);
+});
+
+test("season ratings and air dates share one cached season request in either order", async () => {
+  const seasonResponse = () => json({
+    episodes: [{ id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.4, vote_count: 12 }],
+  });
+
+  clearTmdbCache();
+  let ratingsFirstRequests = 0;
+  await tmdbSeasonRatings("tmdb:1396", 3, config, async () => {
+    ratingsFirstRequests += 1;
+    return seasonResponse();
+  });
+  await tmdbSeasonAirDates("tmdb:1396", [3], config, async () => {
+    ratingsFirstRequests += 1;
+    return seasonResponse();
+  });
+  assert.equal(ratingsFirstRequests, 1);
+
+  clearTmdbCache();
+  let datesFirstRequests = 0;
+  await tmdbSeasonAirDates("tmdb:1396", [3], config, async () => {
+    datesFirstRequests += 1;
+    return seasonResponse();
+  });
+  await tmdbSeasonRatings("tmdb:1396", 3, config, async () => {
+    datesFirstRequests += 1;
+    return seasonResponse();
+  });
+  assert.equal(datesFirstRequests, 1);
+});
+
+test("concurrent cold season loads share one request", async (t) => {
+  clearTmdbCache();
+  t.after(clearTmdbCache);
+  let requests = 0;
+  let started!: () => void;
+  let release!: (response: Response) => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  const held = new Promise<Response>((resolve) => { release = resolve; });
+  const fetchImpl: FetchLike = async () => {
+    requests += 1;
+    started();
+    return await held;
+  };
+
+  const ratings = tmdbSeasonRatings("tmdb:1396", 3, config, fetchImpl);
+  await prompt(entered, "the held season request");
+  const dates = tmdbSeasonAirDates("tmdb:1396", [3], config, fetchImpl);
+  for (let attempt = 0; attempt < 5; attempt += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(requests, 1, "the second caller joins the in-flight season load");
+
+  release(json({
+    episodes: [{ id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.4, vote_count: 12 }],
+  }));
+  const [seasonRatings, seasonDates] = await Promise.all([ratings, dates]);
+  assert.equal(seasonRatings.episodes[0]?.rating, 8.4);
+  assert.equal(seasonDates.get("3:1"), "2026-01-01");
+  assert.equal(requests, 1);
+});
+
+test("malformed season bodies are not cached and invalid rows do not hide valid siblings", async (t) => {
+  clearTmdbCache();
+  t.after(clearTmdbCache);
+  const bodies: unknown[] = [null, {}, { episodes: {} }];
+  let requests = 0;
+  for (const body of bodies) {
+    const result = await tmdbSeasonRatings("tmdb:1396", 3, config, async () => {
+      requests += 1;
+      return json(body);
+    });
+    assert.deepEqual(result, { episodes: [], seasonAirDates: [], episodeNumbers: [] });
+  }
+  assert.equal(requests, 3, "each malformed answer is retried");
+
+  const tolerant = await tmdbSeasonRatings("tmdb:1396", 3, config, async () => json({
+    episodes: [null, { id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.4, vote_count: 12 }],
+  }));
+  assert.deepEqual(tolerant.episodes, [
+    { episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 11, rating: 8.4, votes: 12 },
+  ]);
+});
+
+test("tmdbSeasonRatings answers empty for an unknown title or an unreadable season", async () => {
+  clearTmdbCache();
+  const empty = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  assert.deepEqual(await tmdbSeasonRatings("tt0000000", 1, config, async () => json({ movie_results: [], tv_results: [] })), empty);
+  assert.deepEqual(await tmdbSeasonRatings("tmdb:1397", 1, config, async () => json({}, 500)), empty);
+});
+
+test("tmdbTitleExtras maps sorted series seasons and gives movies none", async () => {
+  const series = await tmdbTitleExtras("series", 1396, config, async () => json({
+    seasons: [
+      { season_number: 2, poster_path: "/season-2.jpg", episode_count: 13 },
+      { season_number: 0, poster_path: null, episode_count: 1 },
+      { poster_path: "/ignored.jpg" },
+      { season_number: 1, poster_path: "/season-1.jpg", episode_count: 7 },
+    ],
+  }));
+  assert.deepEqual(series?.seasons, [
+    { season: 0, episodeCount: 1 },
+    { season: 1, posterPath: "/season-1.jpg", episodeCount: 7 },
+    { season: 2, posterPath: "/season-2.jpg", episodeCount: 13 },
+  ]);
+
+  const movie = await tmdbTitleExtras("movie", 1, config, async () => json({
+    seasons: [{ season_number: 1, poster_path: "/ignored.jpg", episode_count: 7 }],
+  }));
+  assert.deepEqual(movie?.seasons, []);
+});
+
+test("tmdbTitleExtras skips invalid season entries without losing the rest of the extras", async () => {
+  const series = await tmdbTitleExtras("series", 1396, config, async () => json({
+    original_name: "Breaking Bad",
+    recommendations: { results: [] },
+    seasons: [
+      null,
+      { season_number: 1, poster_path: "/season-1.jpg", episode_count: 7 },
+      [],
+    ],
+  }));
+  assert.equal(series?.originalTitle, "Breaking Bad");
+  assert.deepEqual(series?.seasons, [
+    { season: 1, posterPath: "/season-1.jpg", episodeCount: 7 },
+  ]);
+
+  const objectInsteadOfArray = await tmdbTitleExtras("series", 1397, config, async () => json({
+    original_name: "Better Call Saul",
+    seasons: {},
+  }));
+  assert.equal(objectInsteadOfArray?.originalTitle, "Better Call Saul");
+  assert.deepEqual(objectInsteadOfArray?.seasons, []);
 });
 
 test("neither the log nor the answered metadata carries the API key", async () => {

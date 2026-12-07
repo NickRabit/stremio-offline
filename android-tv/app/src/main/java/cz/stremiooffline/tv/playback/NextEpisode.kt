@@ -2,8 +2,8 @@ package cz.stremiooffline.tv.playback
 
 import cz.stremiooffline.tv.data.NextFileDto
 
-/** The next library file the server found for the playing source, kept as `{path, title}`. */
-data class NextEpisode(val path: String, val title: String)
+/** The next episode offered by the player; [path] names a library file when there is one. */
+data class NextEpisode(val path: String, val title: String, val rating: String? = null)
 
 /**
  * `GET /api/library/next/:sourceId` answers `{path, title}|null`; a source that is not a library
@@ -17,7 +17,7 @@ fun nextEpisodeOf(dto: NextFileDto?): NextEpisode? =
  * detail to pick the next episode's source with its own rules; the play it resolves comes back to
  * the player, and a next episode with nothing playable closes the player on that episode instead.
  */
-class CatalogueNext(val title: String, val advance: () -> Unit)
+class CatalogueNext(val title: String, val rating: String? = null, val advance: () -> Unit)
 
 /** What the player does once the picture reached its end. */
 enum class EndAction { OfferNext, Wait, Leave }

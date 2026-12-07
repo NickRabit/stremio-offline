@@ -10,7 +10,12 @@ import cz.stremiooffline.tv.data.VideoDto
 
 /** The episode after the one the detail last played: [advance] selects it and plays it with the
  *  detail's own source rules, [cancel] drops that wait. */
-class CatalogueNextOffer(val title: String, val advance: () -> Unit, val cancel: () -> Unit)
+class CatalogueNextOffer(
+  val title: String,
+  val advance: () -> Unit,
+  val cancel: () -> Unit,
+  val rating: String? = null,
+)
 
 /**
  * Carries the next catalogue episode between the detail and the player above it. The detail keeps
