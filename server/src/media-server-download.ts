@@ -3,8 +3,8 @@ import { normalizeLanguage } from "./language.js";
 import { defaultLibrary, type DefaultLibrarySettings, type LibraryRecord } from "./libraries.js";
 import type { DownloadTargetSettings } from "./types.js";
 import {
+  isMediaServerKind,
   MEDIA_CONNECTION_ID,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   REMOTE_LIBRARY_ID,
   type MediaServerKind,
@@ -93,26 +93,36 @@ const isSubtitles = (value: unknown): value is RemoteDownloadSubtitle[] =>
   && value.every(isSubtitle)
   && new Set(value.map((subtitle) => subtitle.index)).size === value.length;
 
-/** Whether a value is a well-formed reference. Structural only: it proves nothing about the
- *  records behind it, which every caller checks against the live state. */
-export const isRemoteDownloadReference = (value: unknown): value is RemoteDownloadReference => {
+const isRemoteDownloadReferenceShape = (
+  value: unknown,
+  providerAccepted: (provider: unknown) => boolean,
+): value is RemoteDownloadReference => {
   if (!isRecord(value)) return false;
   const keys = plainKeys(value);
   if (!keys || keys.length < REF_KEYS.length || !REF_KEYS.every((key) => keys.includes(key))
     || keys.some((key) => !REF_KEYS.includes(key) && !REF_OPTIONAL_KEYS.includes(key))) return false;
+  const provider = ownValue(value, "provider");
   const subtitles = ownValue(value, "subtitles");
   return ownValue(value, "schemaVersion") === 1
     && isOwnerId(ownValue(value, "ownerUserId"))
     && typeof ownValue(value, "connectionId") === "string" && MEDIA_CONNECTION_ID.test(ownValue(value, "connectionId") as string)
     && typeof ownValue(value, "libraryId") === "string" && REMOTE_LIBRARY_ID.test(ownValue(value, "libraryId") as string)
     && typeof ownValue(value, "generation") === "number" && Number.isSafeInteger(ownValue(value, "generation")) && (ownValue(value, "generation") as number) >= 0
-    && MEDIA_SERVER_KINDS.includes(ownValue(value, "provider") as MediaServerKind)
+    && providerAccepted(provider)
     && isSegmentId(ownValue(value, "serverId"))
     && isSegmentId(ownValue(value, "accountId"))
     && isSegmentId(ownValue(value, "itemId"))
     && isSegmentId(ownValue(value, "mediaSourceId"))
     && (subtitles === undefined || isSubtitles(subtitles));
 };
+
+/** Whether a value is a well-formed reference. Structural only: it proves nothing about the
+ *  records behind it, which every caller checks against the live state. */
+export const isRemoteDownloadReference = (value: unknown): value is RemoteDownloadReference =>
+  isRemoteDownloadReferenceShape(value, isMediaServerKind);
+
+export const isUnknownProviderRemoteDownloadReference = (value: unknown): boolean =>
+  isRemoteDownloadReferenceShape(value, (provider) => isSegmentId(provider) && !isMediaServerKind(provider));
 
 export const canonicalRemoteDownloadSubtitles = (
   subtitles: readonly RemoteDownloadSubtitle[] | undefined,

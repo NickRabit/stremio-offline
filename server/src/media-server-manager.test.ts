@@ -693,6 +693,41 @@ test("an imported, disabled connection can bind its first credential and then be
   });
 });
 
+test("an unknown stored provider is unavailable and never listed to members", async () => {
+  const connection = {
+    id: "mconn_0000000000000000000000000000000a",
+    provider: "plex",
+    name: "Future",
+    baseUrl: "http://plex.example",
+    allowLan: false,
+    allowLoopback: false,
+    serverId: "server-1",
+    accountId: "user-1",
+    enabled: true,
+    generation: 0,
+    secretRef: `msecret_${"a".repeat(32)}`,
+    addedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const library = {
+    id: "rlib_0000000000000000000000000000000b",
+    connectionId: connection.id,
+    remoteId: "lib-1",
+    name: "Films",
+    type: "movie",
+    enabled: true,
+    order: 0,
+    allowedUsers: [BOB],
+    showOnHome: true,
+    showInContinueWatching: true,
+  };
+  await withHarness(async (harness) => {
+    assert.deepEqual(await harness.manager.visibleLibraries(harness.bob), []);
+    const listed = await harness.manager.listConnections(harness.admin);
+    assert.equal(listed.connections[0]?.provider, "plex");
+    assert.equal(listed.connections[0]?.status, "unavailable");
+  }, { connections: [connection], libraries: [library] });
+});
+
 test("grant and visibility changes bump the ordinary grantees' permission stamps", async () => {
   await withHarness(async (harness) => {
     const connection = await connect(harness);

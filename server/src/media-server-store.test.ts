@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { MediaServerConfiguration, prepareMediaServerConfiguration, projectMediaServerConfiguration } from "./media-server-store.js";
+import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import { newConnectionId, newRemoteLibraryId } from "./media-server-types.js";
 import { Store } from "./store.js";
 
@@ -131,6 +132,43 @@ test("the filesystem library state is untouched by the media configuration", asy
     assert.deepEqual(reopened.libraries(), before);
     assert.equal(reopened.mediaConnections()[0].enabled, false);
     assert.equal(reopened.remoteLibraries().length, 1);
+  });
+});
+
+test("unknown stored providers survive reloads and writes but are not visible to members", async () => {
+  await run(async ({ dataDir, downloadDir, store }) => {
+    const connection = {
+      id: newConnectionId(), provider: "plex", name: "Future server", baseUrl: "https://plex.example",
+      allowLan: false, allowLoopback: false, serverId: "server-1", accountId: "account-1",
+      enabled: true, generation: 4, secretRef: `msecret_${"f".repeat(32)}`, addedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const library = {
+      id: newRemoteLibraryId(), connectionId: connection.id, remoteId: "library-1", name: "Films",
+      type: "movie", enabled: true, order: 0, allowedUsers: ["member-1"], showOnHome: true, showInContinueWatching: true,
+    };
+    await store.update((state) => {
+      state.mediaConnections = [connection as never];
+      state.remoteLibraries = [library as never];
+    });
+
+    const reopened = new Store(dataDir, downloadDir);
+    await reopened.load();
+    assert.deepEqual(reopened.mediaConnections(), [connection]);
+    assert.deepEqual(reopened.remoteLibraries(), [library]);
+    assert.equal(remoteLibraryVisibleTo(reopened.mediaConnections(), reopened.remoteLibraries()[0]!, { id: "member-1", role: "user" }), false);
+    assert.deepEqual(new MediaServerConfiguration(reopened).exportConfiguration(), {
+      version: 1,
+      connections: [],
+      libraries: [],
+    });
+
+    await reopened.update((state) => { state.addonsRefreshedAt = "2026-02-01T00:00:00.000Z"; });
+    const saved = JSON.parse(await readFile(path.join(dataDir, "state.json"), "utf8")) as {
+      mediaConnections?: unknown[];
+      remoteLibraries?: unknown[];
+    };
+    assert.deepEqual(saved.mediaConnections, [connection]);
+    assert.deepEqual(saved.remoteLibraries, [library]);
   });
 });
 

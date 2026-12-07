@@ -64,7 +64,6 @@ import {
   MediaServerError,
   MEDIA_CONNECTION_ID,
   MEDIA_SECRET_REF,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   READ_ONLY_MEDIA_CAPABILITIES,
   REMOTE_LIBRARY_ID,
@@ -73,6 +72,7 @@ import {
   effectiveBrowseMode,
   effectiveMosaic,
   effectiveShowInSearch,
+  isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
   publicRemoteItem,
@@ -894,7 +894,7 @@ export class MediaServerManager {
     const actor = this.requireAdmin(authority, request);
     const record = checkKeys(input, CREATE_KEYS, "The media-server connection");
     const kind = record.provider;
-    if (!MEDIA_SERVER_KINDS.includes(kind as MediaServerKind)) throw invalid("The media-server provider is not supported.");
+    if (!isMediaServerKind(kind)) throw invalid("The media-server provider is not supported.");
     const name = boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name");
     const baseUrl = normalizeMediaServerUrl(record.baseUrl as string);
     const allowLan = bool(record.allowLan, "allowLan");
@@ -910,12 +910,12 @@ export class MediaServerManager {
       let result: { serverId: string; accountId: string; token: string } | undefined;
       this.loginTransports.add(transport);
       try {
-        provider = this.providerFactory(kind as MediaServerKind, transport);
+        provider = this.providerFactory(kind, transport);
         result = await this.net(undefined, request, () => provider!.authenticate(username, password, request));
         const authenticated = result;
         this.checkLive(request);
         this.requireAdmin(authority, request);
-        const binding = { connectionId: id, provider: kind as MediaServerKind, serverId: authenticated.serverId, accountId: authenticated.accountId };
+        const binding = { connectionId: id, provider: kind, serverId: authenticated.serverId, accountId: authenticated.accountId };
         const ref = await this.serializedCredential(() => {
           this.assertWriteAuthority({ users: this.store.users() }, authority, request);
           return this.vault.put(binding, authenticated.token);
@@ -949,7 +949,7 @@ export class MediaServerManager {
       } catch (error) {
         if (!installed && result && provider) {
           await this.logoutTokens([{
-            connection: { id, provider: kind as MediaServerKind, baseUrl, allowLan, allowLoopback },
+            connection: { id, provider: kind, baseUrl, allowLan, allowLoopback },
             token: result.token,
             transport,
             provider,
@@ -1043,6 +1043,7 @@ export class MediaServerManager {
     return this.adminMutation(async () => {
       const connection = this.store.mediaConnections().find((candidate) => candidate.id === connectionId);
       if (!connection) throw notFound("That media-server connection does not exist.");
+      if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
       const transport = this.transportFactory({ baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
       let cached = false;
       this.loginTransports.add(transport);
@@ -3233,6 +3234,7 @@ export class MediaServerManager {
     const id = this.requireConnectionId(connectionId);
     const connection = this.store.mediaConnections().find((candidate) => candidate.id === id);
     if (!connection) throw notFound("That media-server connection does not exist.");
+    if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
     if (!connection.enabled) throw invalid("That media-server connection is disabled.");
     if (!connection.serverId || !connection.accountId || !connection.secretRef) throw invalid("That media-server connection is not configured.");
     return connection;
@@ -3378,6 +3380,7 @@ export class MediaServerManager {
   }
 
   private providerFor(connection: MediaConnectionRecord): CachedRuntime {
+    if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
     const cached = this.runtimes.get(connection.id);
     if (cached && cached.generation === connection.generation && cached.secretRef === connection.secretRef) return cached;
     if (cached) {

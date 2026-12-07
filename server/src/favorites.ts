@@ -2,6 +2,8 @@
  *  different maps and merged here, once, so the web, Home and the TV all read the same
  *  list in the same order. Nothing here touches a request or a store. */
 
+import type { MediaServerKind } from "./media-server-types.js";
+
 export type FavoriteFilter = "all" | "movies" | "series" | "library" | "catalog" | "remote";
 
 /** The filters the interface offers name the kind of title; `library`, `catalog` and `remote`
@@ -66,7 +68,7 @@ export interface FavoriteRemoteItem {
   libraryId: string;
   itemId: string;
   title: string;
-  provider: "jellyfin" | "emby";
+  provider: MediaServerKind;
   libraryName: string;
   itemType: "movie" | "series" | "episode";
   poster?: string;

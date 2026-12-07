@@ -6,7 +6,7 @@ import type { FilmSeriesMembers } from "../film-series-members.js";
 import { normalizeLanguage } from "../language.js";
 import type { Viewer } from "../libraries.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
-import { isMediaServerError, type MediaServerErrorCode, type PublicRemoteLibrary } from "../media-server-types.js";
+import { isMediaServerError, isMediaServerKind, type MediaServerErrorCode, type MediaServerKind, type PublicRemoteLibrary } from "../media-server-types.js";
 import type { Store, UserPrefs } from "../store.js";
 import { tmdbIdOf } from "../tmdb.js";
 import type { UserData, UserRecord } from "../users.js";
@@ -126,12 +126,13 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
       const data = deps.dataOf(req);
       const authority = deps.authorityOf(req);
       const now = nowOf();
-      const remoteAvailable = new Map<number, Array<"jellyfin" | "emby">>();
+      const remoteAvailable = new Map<number, Array<MediaServerKind>>();
       const unknown = new Set<number>();
-      let libraries: PublicRemoteLibrary[] = [];
+      let libraries: Array<PublicRemoteLibrary & { provider: MediaServerKind }> = [];
       try {
         libraries = (await deps.remote.visibleLibraries(authority, disconnect.signal))
-          .filter((library) => library.enabled && (library.type === "movie" || library.type === "mixed") && library.provider);
+          .filter((library): library is PublicRemoteLibrary & { provider: MediaServerKind } =>
+            library.enabled && (library.type === "movie" || library.type === "mixed") && isMediaServerKind(library.provider));
       } catch (error) {
         if (disconnect.signal.aborted) return;
         for (const part of lookup.series.parts) unknown.add(part.tmdbId);
@@ -142,7 +143,7 @@ export function registerFilmSeriesRoutes(app: express.Application, deps: FilmSer
       // carry only one of the two, so a part is asked by IMDb first and by TMDB when that finds
       // nothing -- a missing IMDb id must not read as "not available".
       const jobs = lookup.series.parts.flatMap((part) =>
-        libraries.map((library) => ({ part, library, provider: library.provider! })));
+        libraries.map((library) => ({ part, library, provider: library.provider })));
       const downKey = (libraryId: string) => `${viewer.id}\0${libraryId}`;
       const isDown = (libraryId: string) => {
         const at = remoteDown.get(downKey(libraryId));

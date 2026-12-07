@@ -11,6 +11,7 @@ import {
   effectiveBrowseMode,
   effectiveMosaic,
   effectiveShowInFavorites,
+  isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
   publicMediaConnection,
@@ -52,6 +53,14 @@ const library = (over: Partial<RemoteLibraryRecord> = {}): RemoteLibraryRecord =
   showOnHome: true,
   showInContinueWatching: true,
   ...over,
+});
+
+test("the media-server kind guard accepts only the registered kinds", () => {
+  assert.equal(isMediaServerKind("jellyfin"), true);
+  assert.equal(isMediaServerKind("emby"), true);
+  for (const value of ["plex", "", undefined, 1, "Jellyfin"]) {
+    assert.equal(isMediaServerKind(value), false, String(value));
+  }
 });
 
 test("the progress key is a hashed ordered tuple, not a JSON object", () => {

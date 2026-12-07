@@ -3,8 +3,8 @@ import { normalizeLanguage } from "./language.js";
 import {
   ARTWORK_TAG,
   MediaServerError,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
+  isMediaServerKind,
   validateMediaServerToken,
   type MediaServerKind,
   type RemoteLibraryType,
@@ -701,7 +701,7 @@ function playbackInfoSource(raw: unknown): ProviderPlaybackSource | undefined {
 }
 
 export function createMediaServerProvider(kind: MediaServerKind, transport: MediaServerTransport): MediaServerProvider {
-  if (!MEDIA_SERVER_KINDS.includes(kind)) throw invalid("The media-server provider kind is not supported.");
+  if (!isMediaServerKind(kind)) throw invalid("The media-server provider kind is not supported.");
 
   async function verifyIdentity(signal?: AbortSignal): Promise<{ serverId: string; version: string }> {
     const info = asObject(await transport.requestJson("info", {}, undefined, signal), "The media-server identity");

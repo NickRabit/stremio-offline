@@ -404,6 +404,9 @@ test("a legacy sealed address and a restored segment plan are refused, never run
         createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
         remoteDownload: ref, segments: [{ start: 0, end: 99, received: 40 }],
         stream: { url: REMOTE_DOWNLOAD_MARKER, name: "Durable.mkv", behaviorHints: { videoSize: 100 } } },
+      { id: "foreign-owner", title: "Foreign", ownerUserId: OWNER, status: "failed", target: "", received: 0, speed: 0,
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        remoteDownload: reference({ ownerUserId: "usr_other" }), stream: { url: REMOTE_DOWNLOAD_MARKER } },
     ];
     await mkdir(path.join(directory, "data"), { recursive: true });
     await writeFile(path.join(directory, "data", "downloads.json"), JSON.stringify(jobs));
@@ -418,6 +421,60 @@ test("a legacy sealed address and a restored segment plan are refused, never run
     assert.equal(restored.snapshot().jobs[0]!.segments, undefined, "the stale remote plan is dropped");
     await restored.stop();
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("an unknown-provider remote download is kept failed and never retried or rewritten", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-remote-unknown-"));
+  const downloads = path.join(directory, "downloads");
+  const data = path.join(directory, "data");
+  const root = library(downloads);
+  const unknown = { ...reference(), provider: "plex" };
+  const segments = [{ start: 0, end: 99, received: 40 }];
+  const target = `${LIBRARY_ID}/Future/Future.mkv`;
+  const partial = path.join(downloads, relativeWithin(LIBRARY_ID, target)) + ".part";
+  try {
+    await mkdir(path.dirname(partial), { recursive: true });
+    await writeFile(partial, "partial");
+    await mkdir(data, { recursive: true });
+    await writeFile(path.join(data, "downloads.json"), JSON.stringify([{
+      id: "future-provider",
+      title: "Future",
+      ownerUserId: OWNER,
+      status: "queued",
+      target,
+      received: 40,
+      speed: 2,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      remoteDownload: unknown,
+      segments,
+      stream: { url: REMOTE_DOWNLOAD_MARKER, name: "Future.mkv", behaviorHints: { videoSize: 100 } },
+    }]));
+    const queue = new DownloadQueue(() => 1, () => 1, data, downloads, {
+      libraries: () => [root],
+      defaultLibrary: () => root,
+    });
+    try {
+      await queue.load();
+      assert.equal(queue.get("future-provider")?.status, "failed");
+      assert.equal(queue.get("future-provider")?.errorKey, "err.mediaServerUnavailable");
+      assert.equal(await stat(partial).then(() => true, () => false), true, "the partial file is untouched");
+
+      await queue.retry("future-provider");
+      assert.equal(queue.get("future-provider")?.status, "failed");
+      assert.equal(queue.get("future-provider")?.errorKey, "err.mediaServerUnavailable");
+
+      const [stored] = JSON.parse(await readFile(path.join(data, "downloads.json"), "utf8")) as Array<Record<string, unknown>>;
+      assert.deepEqual(stored!.remoteDownload, unknown);
+      assert.deepEqual(stored!.segments, segments);
+      assert.equal(stored!.status, "failed");
+      assert.equal(stored!.errorKey, "err.mediaServerUnavailable");
+    } finally {
+      await queue.stop();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("a remote job persisted before subtitle indexes existed still loads and completes", async () => {

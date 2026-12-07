@@ -1,4 +1,4 @@
-import { MEDIA_SERVER_LIMITS, remoteProgressKey, type MediaConnectionRecord } from "./media-server-types.js";
+import { isMediaServerKind, MEDIA_SERVER_LIMITS, remoteProgressKey, type MediaConnectionRecord } from "./media-server-types.js";
 import type { RemoteLibraryRecord } from "./media-server-types.js";
 import type { UserData, UserRecord } from "./users.js";
 
@@ -62,7 +62,7 @@ const canonicalRow = (mapKey: string, value: unknown): StoredRemoteRow | undefin
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   const provider = record.provider;
-  if (provider !== "jellyfin" && provider !== "emby") return undefined;
+  if (!isMediaServerKind(provider)) return undefined;
   const key = text(record.key);
   const serverId = text(record.serverId);
   const accountId = text(record.accountId);

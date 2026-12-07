@@ -227,6 +227,57 @@ test("an episode write stores its show's title, one parent read for the whole sh
   }
 });
 
+test("unknown-provider personal rows survive map-wide writes and overflow eviction", async () => {
+  await withHarness(async (harness) => {
+    const unknownKey = "future-provider-row";
+    const unknown = {
+      key: unknownKey,
+      provider: "plex",
+      serverId: "server-future",
+      accountId: "account-future",
+      itemId: "item-future",
+      remoteLibraryId: "library-future",
+      type: "movie",
+      name: "Future",
+      title: { type: "movie", id: "tt0078748" },
+      position: 55,
+      duration: 120,
+      favorite: true,
+      watched: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      futureField: { preserved: true },
+    };
+    await harness.store.update((state) => {
+      state.userData![ADA]!.remoteMedia = { [unknownKey]: structuredClone(unknown) };
+    });
+
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { favorite: true });
+    harness.personal.clearTitleFavorites(harness.store.userData(ADA), "movie:tt0078748");
+    await harness.personal.forgetTitlePositions(ADA, new Set(["movie:tt0078748"]));
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { position: 42, duration: 120, favorite: false });
+
+    const map: Record<string, unknown> = structuredClone(harness.store.userData(ADA).remoteMedia ?? {});
+    for (let index = Object.keys(map).length; index < 1000; index += 1) {
+      const key = `evictable-${index}`;
+      map[key] = {
+        key, provider: "jellyfin", serverId: `server-${index}`, accountId: "account", itemId: `item-${index}`,
+        remoteLibraryId: "remote-1", type: "movie", name: `Movie ${index}`, position: 0, duration: 100,
+        favorite: false, watched: false, updatedAt: "2025-01-01T00:00:00.000Z",
+      };
+    }
+    map.incoming = {
+      key: "incoming", provider: "jellyfin", serverId: "server-incoming", accountId: "account", itemId: "item-incoming",
+      remoteLibraryId: "remote-1", type: "movie", name: "Incoming", position: 0, duration: 100,
+      favorite: false, watched: false, updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    (harness.personal as unknown as { enforceBound(map: Record<string, unknown>, key: string): void }).enforceBound(map, "incoming");
+
+    assert.equal(Object.keys(map).length, 1000);
+    assert.deepEqual(map[unknownKey], unknown);
+    assert.deepEqual(harness.store.userData(ADA).remoteMedia?.[unknownKey], unknown);
+  });
+});
+
 test("a failing parent read keeps the previous title and the write still lands", async () => {
   await withHarness(async (harness) => {
     await harness.personal.patch(harness.admin, harness.libraryId, "te1", { position: 10, duration: 100 });

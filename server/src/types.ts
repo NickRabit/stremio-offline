@@ -1,4 +1,4 @@
-import type { RemoteCapabilities } from "./media-server-types.js";
+import type { MediaServerKind, RemoteCapabilities } from "./media-server-types.js";
 import type { AudioFacts, SourceRuleVerdicts, VideoFacts } from "./api-types.js";
 
 export type AddonRole = "catalog" | "source" | "both";
@@ -145,7 +145,7 @@ export interface PublicStream {
   downloadTarget?: DownloadTargetSettings;
   /** Present on a verified media-server source: which provider and which attached library.
    *  Derived from the sealed reference, never from caller-supplied stream fields. */
-  provider?: "jellyfin" | "emby";
+  provider?: MediaServerKind;
   /** What a remote item may still be used for. Always read-only in this stage. */
   capabilities?: RemoteCapabilities;
   remoteItem?: PublicRemoteItem;

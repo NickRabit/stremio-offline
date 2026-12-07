@@ -5,6 +5,7 @@ import { requestItemId, type MediaServerAuthority, type MediaServerDetail, type 
 import type { ProviderItem, ProviderItemType } from "./media-server-provider.js";
 import { remoteArtworkPath, remoteProgressKey } from "./media-server-types.js";
 import {
+  isMediaServerKind,
   MEDIA_SERVER_LIMITS,
   MediaServerError,
   REMOTE_LIBRARY_ID,
@@ -345,7 +346,7 @@ const validRecord = (value: unknown): RemoteMediaRecord | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   const provider = record.provider;
-  if (provider !== "jellyfin" && provider !== "emby") return undefined;
+  if (!isMediaServerKind(provider)) return undefined;
   const key = safeString(record.key, 256);
   const serverId = safeString(record.serverId, MEDIA_SERVER_LIMITS.upstreamId);
   const accountId = safeString(record.accountId, MEDIA_SERVER_LIMITS.upstreamId);

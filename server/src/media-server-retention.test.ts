@@ -165,6 +165,24 @@ test("a malformed row is never marked, recovered or purged", () => {
   assert.equal(historySweepPending(state, NOW + 400 * DAY), false, "and it never starts a countdown");
 });
 
+test("maintenance removes expired known history and leaves an unknown provider row untouched", () => {
+  const expiredAt = new Date(NOW - REMOTE_HISTORY_RETENTION_MS - DAY).toISOString();
+  const unknown = row({ provider: "plex", orphanedAt: expiredAt });
+  const expired = row({ itemId: "m2", orphanedAt: expiredAt });
+  const state = mount({
+    [ADA]: {
+      [unknown.key as string]: unknown,
+      [expired.key as string]: expired,
+    },
+  });
+  const original = structuredClone(unknown);
+
+  assert.equal(sweepRemoteHistory(state, NOW), true);
+  assert.equal((rowsOf(state, ADA)[expired.key as string]), undefined, "known expired history is purged");
+  assert.deepEqual(rowsOf(state, ADA)[unknown.key as string], original);
+  assert.equal(sweepRemoteHistory(state, NOW + 400 * DAY), false, "the unknown row never enters a later sweep");
+});
+
 test("a startup sweep starts the countdown for detached legacy rows and then goes quiet", () => {
   const detached = row({ itemId: "m9", remoteLibraryId: "remote-gone" });
   const state = mount({ [ADA]: { [detached.key as string]: detached } }, { remoteLibraries: [] });

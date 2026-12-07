@@ -6,7 +6,7 @@ import test from "node:test";
 import { DownloadQueue, isRemoteDownloadSource, ownerMayDownload, type DownloadSelection } from "./downloads.js";
 import { AppError } from "./errors.js";
 import type { LibraryRecord } from "./libraries.js";
-import { isRemoteDownloadReference, type RemoteDownloadReference } from "./media-server-download.js";
+import { isRemoteDownloadReference, isUnknownProviderRemoteDownloadReference, type RemoteDownloadReference } from "./media-server-download.js";
 import { sealRemoteContent } from "./media-server-reference.js";
 import type { MediaConnectionRecord, RemoteLibraryRecord } from "./media-server-types.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -119,6 +119,16 @@ const remoteReference = (over: Partial<RemoteDownloadReference> = {}): RemoteDow
   schemaVersion: 1, ownerUserId: copyOwner.id, connectionId: CONNECTION, libraryId: REMOTE_LIBRARY,
   generation: 1, provider: "jellyfin", serverId: "server-1", accountId: "account-1",
   itemId: "item-1", mediaSourceId: "v1", ...over,
+});
+
+test("the unknown-provider reference guard accepts only an otherwise valid bounded provider", () => {
+  const unknown = { ...remoteReference(), provider: "plex" };
+  assert.equal(isRemoteDownloadReference(unknown), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference(unknown), true);
+  assert.equal(isUnknownProviderRemoteDownloadReference(remoteReference()), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...unknown, provider: "" }), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...unknown, provider: "x".repeat(513) }), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...unknown, extra: true }), false);
 });
 
 /** An ordinary account that may queue: the remote grant and the local library are its own. */

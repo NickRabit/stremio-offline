@@ -24,7 +24,7 @@ import type { LibrarySeenStore } from "../library-seen.js";
 import { itemAvailability, itemVisible, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
-import type { PublicRemoteLibrary } from "../media-server-types.js";
+import { isMediaServerKind, type MediaServerKind, type PublicRemoteLibrary } from "../media-server-types.js";
 import type { StoredProgress, UserPrefs, WatchedMarker } from "../store.js";
 import type { TmdbConfig } from "../tmdb.js";
 import type { TitleFactsStore } from "../title-facts.js";
@@ -323,7 +323,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   interface ListRemoteState {
     libraries: PublicRemoteLibrary[];
     enabled: ReadonlySet<string>;
-    providers: ReadonlyMap<string, "jellyfin" | "emby">;
+    providers: ReadonlyMap<string, MediaServerKind>;
   }
 
   const listRemoteStates = new WeakMap<express.Request, Promise<ListRemoteState>>();
@@ -337,9 +337,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       const libraries = all
         .filter((library) => library.enabled)
         .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
-      const providers = new Map<string, "jellyfin" | "emby">();
+      const providers = new Map<string, MediaServerKind>();
       for (const library of libraries) {
-        if (library.provider === "jellyfin" || library.provider === "emby") {
+        if (isMediaServerKind(library.provider)) {
           providers.set(library.id, library.provider);
         }
       }
@@ -380,7 +380,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   const listCardBase = (
     list: StoredList,
     item: StoredListItem,
-    available: Array<"local" | "jellyfin" | "emby">,
+    available: Array<"local" | MediaServerKind>,
   ) => ({
     kind: "list-title" as const,
     key: listCardKey(list, item),
@@ -422,8 +422,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     signal: AbortSignal,
   ): Promise<HomeCard | undefined> => {
     const authority = authorityOf(req);
-    const libraries = remote.libraries.filter((library) =>
-      (library.provider === "jellyfin" || library.provider === "emby") && item.origins.remote.includes(library.id));
+    const libraries = remote.libraries.filter((library): library is PublicRemoteLibrary & { provider: MediaServerKind } =>
+      isMediaServerKind(library.provider) && item.origins.remote.includes(library.id));
     const lookup = async (): Promise<HomeCard | undefined> => {
       for (const library of libraries) {
         const cacheKey = `${viewer.id}\0${library.id}\0${item.type}:${item.titleId}`;
@@ -433,7 +433,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
             return {
               ...listCardBase(list, item, itemAvailability(item, localTitles, remote.providers)),
               remote: {
-                provider: library.provider as "jellyfin" | "emby",
+                provider: library.provider,
                 libraryId: library.id,
                 itemId: cached.itemId,
                 itemType: item.type,
@@ -451,7 +451,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
           return {
             ...listCardBase(list, item, itemAvailability(item, localTitles, remote.providers)),
             remote: {
-              provider: library.provider as "jellyfin" | "emby",
+              provider: library.provider,
               libraryId: library.id,
               itemId,
               itemType: item.type,

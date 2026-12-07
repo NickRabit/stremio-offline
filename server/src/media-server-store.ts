@@ -6,10 +6,10 @@ import type { AddonDownloadSettings } from "./types.js";
 import {
   MediaServerError,
   MEDIA_CONNECTION_ID,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   MEDIA_SECRET_REF,
   REMOTE_LIBRARY_ID,
+  isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
   type MediaConnectionRecord,
@@ -122,9 +122,9 @@ const browseMode = (value: unknown): RemoteBrowseMode => {
 };
 
 export function readConnectionFields(record: Record<string, unknown>) {
-  if (!MEDIA_SERVER_KINDS.includes(record.provider as MediaConnectionRecord["provider"])) throw invalid("The media-server provider is not supported.");
+  if (!isMediaServerKind(record.provider)) throw invalid("The media-server provider is not supported.");
   return {
-    provider: record.provider as MediaConnectionRecord["provider"],
+    provider: record.provider,
     name: boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name"),
     baseUrl: normalizeMediaServerUrl(record.baseUrl as string),
     allowLan: bool(record.allowLan, "allowLan"),
@@ -330,9 +330,11 @@ export class MediaServerConfiguration {
 
   /** Metadata only: no reference, generation, grant or timestamp leaves the process here. */
   exportConfiguration(): MediaServerConfigurationExport {
+    const connections = this.store.mediaConnections().filter((connection) => isMediaServerKind(connection.provider));
+    const connectionIds = new Set(connections.map((connection) => connection.id));
     return {
       version: 1,
-      connections: this.store.mediaConnections().map((connection) => ({
+      connections: connections.map((connection) => ({
         id: connection.id,
         provider: connection.provider,
         name: connection.name,
@@ -342,7 +344,7 @@ export class MediaServerConfiguration {
         serverId: connection.serverId,
         accountId: connection.accountId,
       })),
-      libraries: this.store.remoteLibraries().map((library) => ({
+      libraries: this.store.remoteLibraries().filter((library) => connectionIds.has(library.connectionId)).map((library) => ({
         id: library.id,
         connectionId: library.connectionId,
         remoteId: library.remoteId,

@@ -2,6 +2,7 @@ import type { FetchLike } from "./debrid.js";
 import type { FilmSeriesMembers } from "./film-series-members.js";
 import { OutboundError } from "./outbound.js";
 import { keyFingerprint } from "./title-extras.js";
+import type { MediaServerKind } from "./media-server-types.js";
 import {
   tmdbCollection,
   tmdbExternalIdResult,
@@ -20,7 +21,7 @@ export interface FilmSeriesPart {
   poster?: string;
   released: boolean;
   current: boolean;
-  available: Array<"local" | "jellyfin" | "emby">;
+  available: Array<"local" | MediaServerKind>;
   availabilityUnknown?: true;
   watched: boolean;
 }
@@ -304,7 +305,7 @@ export interface FilmSeriesFacts {
   currentTmdbId: number;
   now: number;
   owned: ReadonlySet<string>;
-  remoteAvailable: ReadonlyMap<number, ReadonlyArray<"jellyfin" | "emby">>;
+  remoteAvailable: ReadonlyMap<number, ReadonlyArray<MediaServerKind>>;
   availabilityUnknown: ReadonlySet<number>;
   watched: (imdb: string) => boolean;
 }

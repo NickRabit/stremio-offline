@@ -1,4 +1,6 @@
-/** The wire shapes of the download queue. Types only, and no imports: the web's TypeScript
+import type { MediaServerKind } from "./media-server-types.js";
+
+/** The wire shapes of the download queue. Types only: the web's TypeScript
  *  compiles this file too, and it has no Node types. The queue annotates `publicJob`, `list`
  *  and `snapshot` with these, so a change to the wire shape has to reach this file as well. */
 
@@ -92,7 +94,7 @@ export interface DownloadResolution {
 
 export interface DownloadOrigin {
   addon?: string;
-  remote?: "jellyfin" | "emby";
+  remote?: MediaServerKind;
   debrid?: true;
   localCopy?: true;
 }

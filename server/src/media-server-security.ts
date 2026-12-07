@@ -8,6 +8,7 @@ import { addressRefusal, type AddressPolicy } from "./address-policy.js";
 import {
   MediaServerError,
   MEDIA_SERVER_LIMITS,
+  isMediaServerKind,
   validateArtworkTag,
   validateMediaServerToken,
   type MediaServerKind,
@@ -910,7 +911,7 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
     }
     case "match": {
       const userId = encodeURIComponent(pathSegment(args.userId, "userId"));
-      if (args.provider !== "jellyfin" && args.provider !== "emby") throw invalid("The media-server match provider is not allowed.");
+      if (!isMediaServerKind(args.provider)) throw invalid("The media-server match provider is not allowed.");
       if (args.providerName !== "imdb" && args.providerName !== "tmdb" && args.providerName !== "tvdb") {
         throw invalid("The media-server match provider name is not allowed.");
       }

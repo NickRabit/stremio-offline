@@ -1,4 +1,5 @@
 import { AppError } from "./errors.js";
+import { isMediaServerKind, type MediaServerKind } from "./media-server-types.js";
 
 export const SEARCH_LIMITS = {
   catalogJobsPerSession: 8,
@@ -68,7 +69,7 @@ export interface SearchStartRequest {
 export type SearchLocator =
   | { kind: "catalog"; addonKey: string; type: string; id: string; catalogId?: string }
   | { kind: "local"; key: string; libraryId: string; itemKind: "file" | "folder" }
-  | { kind: "remote"; libraryId: string; itemId: string; itemType: string; provider?: "jellyfin" | "emby" };
+  | { kind: "remote"; libraryId: string; itemId: string; itemType: string; provider?: MediaServerKind };
 
 export interface RawSearchRecord {
   itemKey: string;
@@ -440,11 +441,7 @@ const projectLocator = (locator: SearchLocator): SearchLocator | undefined => {
     const itemId = bounded(locator.itemId);
     const itemType = bounded(locator.itemType);
     if (libraryId === undefined || itemId === undefined || itemType === undefined) return undefined;
-    if (
-      locator.provider !== undefined
-      && locator.provider !== "jellyfin"
-      && locator.provider !== "emby"
-    ) {
+    if (locator.provider !== undefined && !isMediaServerKind(locator.provider)) {
       return undefined;
     }
     return {

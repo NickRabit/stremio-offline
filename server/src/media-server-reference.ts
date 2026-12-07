@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  isMediaServerKind,
   MEDIA_CONNECTION_ID,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   REMOTE_LIBRARY_ID,
   type MediaServerKind,
@@ -122,7 +122,7 @@ export const isRemoteContentRef = (value: unknown): value is RemoteContentRef =>
   const owner = ownValue(value, "owner");
   const subtitleIndex = ownValue(value, SUBTITLE_INDEX_KEY);
   const copyKind = ownValue(value, COPY_KIND_KEY);
-  return MEDIA_SERVER_KINDS.includes(provider as MediaServerKind)
+  return isMediaServerKind(provider)
     && isSegmentId(serverId) && isSegmentId(accountId) && isSegmentId(itemId) && isSegmentId(mediaSourceId)
     && typeof connectionId === "string" && MEDIA_CONNECTION_ID.test(connectionId)
     && typeof libraryId === "string" && REMOTE_LIBRARY_ID.test(libraryId)

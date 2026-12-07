@@ -4,6 +4,8 @@ import type { AddonDownloadSettings } from "./types.js";
 
 export type MediaServerKind = "jellyfin" | "emby";
 export const MEDIA_SERVER_KINDS: readonly MediaServerKind[] = ["jellyfin", "emby"];
+export const isMediaServerKind = (value: unknown): value is MediaServerKind =>
+  typeof value === "string" && (MEDIA_SERVER_KINDS as readonly string[]).includes(value);
 
 /** The canonical remote identity of one item. Not a local handle: a connection or a URL is
  *  never identity, so reattaching the same verified account keeps the same key. */
