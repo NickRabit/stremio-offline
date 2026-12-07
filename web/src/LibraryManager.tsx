@@ -271,8 +271,9 @@ function LibraryEditDialog({ library, libraryCount, onClose, onSave, onScan, onR
           <div className="library-edit-controls">
             {toggle("enabled", t("library.enabled"))}
             <div className="library-edit-defaults"><strong>{t("library.defaultDestinations")}</strong>
-              {toggle("defaultMovie", t("library.defaultMovie"), !serves("movie"), !serves("movie") ? t("library.defaultTypeHint") : undefined)}
-              {toggle("defaultSeries", t("library.defaultSeries"), !serves("series"), !serves("series") ? t("library.defaultTypeHint") : undefined)}
+              {toggle("defaultMovie", t("library.defaultMovie"), !serves("movie") || (library.readOnly && !library.defaultMovie), !serves("movie") ? t("library.defaultTypeHint") : undefined)}
+              {toggle("defaultSeries", t("library.defaultSeries"), !serves("series") || (library.readOnly && !library.defaultSeries), !serves("series") ? t("library.defaultTypeHint") : undefined)}
+              {library.readOnly && <p className="identify-hint">{t("library.defaultReadOnlyHint")}</p>}
             </div>
           </div>
         </section>

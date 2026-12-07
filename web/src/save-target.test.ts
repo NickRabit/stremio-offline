@@ -95,3 +95,11 @@ it("does not repeat the title folder when the folder picked is that title alread
   expect(targetPreview({ libraryId: "lib_a", subfolder: "Ovečka Shaun/06 serie", layout: "structured" }, libraries, "Ovečka Shaun", "series", 7))
     .toEqual(["Downloads", "Ovečka Shaun", "06 serie", "Ovečka Shaun", "07 serie"]);
 });
+
+it("does not name a flagged default that no download can land in", () => {
+  for (const extra of [{ readOnly: true }, { enabled: false }, { unreachable: true }]) {
+    const libraries = [library("lib_a", "Archive", "mixed", { defaultMovie: true, ...extra }), library("lib_b", "Downloads", "mixed")];
+    expect(ruleTarget(undefined, "movie", libraries).libraryId, JSON.stringify(extra)).toBeUndefined();
+    expect(targetPreview(ruleTarget(undefined, "movie", libraries), libraries, "Elf", "movie")).toEqual(["Default library", "Elf"]);
+  }
+});

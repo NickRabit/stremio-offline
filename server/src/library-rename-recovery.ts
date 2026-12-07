@@ -14,7 +14,7 @@ import { holdsLibraryRoot, withinLibraryRoot, isPathWithin } from "./library.js"
 import type { LibraryHealth } from "./library-probe.js";
 import { renameAcross } from "./library-transfer.js";
 import {
-  libraryPath, parseLibraryPath, placed, posixBase, posixDir, resolveLibraryPath, sameFile,
+  assertLibraryWritable, libraryPath, parseLibraryPath, placed, posixBase, posixDir, resolveLibraryPath, sameFile,
   type LibraryRecord, type ResolvedPath,
 } from "./libraries.js";
 import { captureTransferIdentity, hasEvidence, reconcileTransfer, recoveryConflict, type RecoveryEvidence } from "./library-recovery.js";
@@ -388,7 +388,8 @@ export class LibraryRenameRecovery {
 
   private assertAvailable(library: LibraryRecord): void {
     const health = this.deps.healthOf(library);
-    if (!library.enabled || library.readOnly || health.unreachable || health.readOnly) throw recoveryConflict();
+    assertLibraryWritable(library, health);
+    if (!library.enabled || health.unreachable) throw recoveryConflict();
   }
 
   private async assertParent(source: ResolvedPath, target: ResolvedPath, library: LibraryRecord): Promise<void> {

@@ -13,7 +13,7 @@ import type { FilmSeriesNames } from "../film-series-names.js";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
 import { assertStillAdmin } from "../roles.js";
-import { libraryFor, libraryPath, libraryVisible, parseLibraryPath, placed, posixBase, posixDir, posixJoin, relativeWithin, resolveLibraryPath, toFs, visibleLibraries, type LibraryRecord, type Viewer } from "../libraries.js";
+import { assertLibraryWritable, libraryFor, libraryPath, libraryVisible, parseLibraryPath, placed, posixBase, posixDir, posixJoin, relativeWithin, resolveLibraryPath, toFs, visibleLibraries, type LibraryRecord, type Viewer } from "../libraries.js";
 import { composeMosaic, MOSAIC_CACHE_CONTROL, MOSAIC_IMMUTABLE_CACHE_CONTROL, MosaicCache, mosaicShape } from "../mosaic.js";
 import { browseDirectory, holdsLibraryRoot, isPathWithin, isVideo, listFolders, type HeldTree, type LibraryEntry, type SeriesGrouping } from "../library.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
@@ -387,6 +387,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const parent = String(req.body?.path ?? "").trim();
     const resolved = await resolveLibraryPath(store.libraries(), parent);
     if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
+    assertLibraryWritable(resolved.library, healthOf(resolved.library));
     const info = await statUnlessMissing(resolved.absolute);
     if (!info?.isDirectory()) throw new AppError("The destination folder does not exist.", "err.targetMissing");
     const name = assertUsableName(String(req.body?.name ?? ""));

@@ -1468,11 +1468,14 @@ export class DownloadQueue {
     return (await this.libraryState?.(libraryId)) ?? this.libraries().find((library) => library.id === libraryId);
   }
 
+  /** The job's library as it is now: it may have been retyped, switched off, unplugged or
+   *  remounted read-only since the job was queued. Any of those pauses the job until the
+   *  library takes it again, rather than letting it spend its retries on a refused write. */
   private async libraryKindRefusal(job: DownloadJob): Promise<LibraryUnavailableError | undefined> {
     const libraryId = jobLibraryId(job);
     if (!libraryId) return undefined;
     const library = await this.currentLibrary(libraryId);
-    if (!library || libraryAcceptsKind(library, this.kindOf(job))) return undefined;
+    if (!library || (libraryUsable(library) && libraryAcceptsKind(library, this.kindOf(job)))) return undefined;
     return new LibraryUnavailableError(library.id);
   }
 

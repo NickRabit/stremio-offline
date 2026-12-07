@@ -49,6 +49,7 @@ let favoritesUrls: URL[];
 let browseReply: (url: URL) => Response | Promise<Response>;
 let favoritesReply: (url: URL) => Response | Promise<Response>;
 let viewsReply: UserViews;
+let librariesReply: unknown[];
 let gates: Map<number, Gate>;
 let gateReleases: Array<() => void>;
 
@@ -94,6 +95,7 @@ beforeEach(() => {
   browseReply = () => json(page([folder("Films")]));
   favoritesReply = () => json({ items: [], total: 0, pending: false });
   viewsReply = emptyViews();
+  librariesReply = [library];
   gates = new Map();
   gateReleases = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -102,7 +104,7 @@ beforeEach(() => {
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
     if (path === "/api/auth/me") return json({ username: "alice", role: "admin", language: "en" });
     if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages") return json([]);
-    if (path === "/api/libraries") return json([library]);
+    if (path === "/api/libraries") return json(librariesReply);
     if (path === "/api/views") {
       await waitAtGate(url);
       return json(viewsReply);
@@ -463,5 +465,35 @@ describe("library browsing", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".rename-card .dialog-foot button.primary")!.click(); });
     await until(() => opPosts === 2 && (host.textContent ?? "").includes("500 of 501 items are being renamed"), "partial queue notice");
     expect(host.textContent).toContain("queue full");
+  });
+  it("offers no change to the files of a read-only library", async () => {
+    const actionsOf = async () => {
+      await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+      const shown = [...host.querySelectorAll(".browse-actions button")].map((button) => button.textContent?.trim() ?? "");
+      await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+      return shown;
+    };
+    const bulkOf = async () => {
+      await act(async () => { host.querySelector<HTMLButtonElement>('button[title="Select items"]')!.click(); });
+      await until(() => host.querySelector(".library-bulk-bar") !== null, "bulk toolbar");
+      return [...host.querySelectorAll(".library-bulk-bar button")].map((button) => button.textContent?.trim() ?? "");
+    };
+    const changes = ["Rename", "Move", "Delete", "Rename by pattern…", "Copy"];
+
+    librariesReply = [{ ...library, readOnly: true, writable: false, defaultMovie: false, defaultSeries: false }];
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .browse-menu") !== null, "library items");
+    expect((await actionsOf()).filter((label) => changes.includes(label))).toEqual([]);
+    expect(host.querySelector('button[title="Create folder"]'), "no folder is created in a read-only library").toBeNull();
+    expect((await bulkOf()).filter((label) => changes.includes(label))).toEqual([]);
+  });
+
+  it("keeps the file actions of a writable library", async () => {
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .browse-menu") !== null, "library items");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    const shown = [...host.querySelectorAll(".browse-actions button")].map((button) => button.textContent?.trim());
+    expect(shown).toEqual(expect.arrayContaining(["Rename", "Move", "Delete"]));
+    expect(host.querySelector('button[title="Create folder"]')).not.toBeNull();
   });
 });

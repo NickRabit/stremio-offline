@@ -430,6 +430,11 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
         const changed: LibraryRecord = { ...library, ...resolved, writeArtwork: (resolved.writeArtwork ?? library.writeArtwork) && !health.readOnly };
         // Asked again over the library as this write finds it: the check before the queue read a
         // type that a PATCH queued ahead of this one may have changed since.
+        // Downloads are never written to a read-only library, so the queue would skip it anyway;
+        // the flag would only make the download dialog name a library nothing lands in.
+        if ((claimsDefault("movie") === true || claimsDefault("series") === true) && health.readOnly) {
+          throw new AppError("A read-only library cannot be the default for downloads.", "err.libraryDefaultReadOnly");
+        }
         for (const kind of ["movie", "series"] as const) {
           if (claimsDefault(kind) !== true || changed.type === kind || changed.type === "mixed") continue;
           throw new AppError(`A ${changed.type} library cannot be the default for ${kind === "movie" ? "movies" : "series"}.`, "err.libraryDefaultType");

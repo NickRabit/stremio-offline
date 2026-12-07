@@ -299,7 +299,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
                   onToggle: () => setMenuFor(menu ? null : itemKey(item)),
                   children: <>
                     {current.sort === "manual" && <>
-                      <button type="button" disabled={index <= 0 || moving !== null} onClick={() => void move(item, -1)}><ChevronDown className="move-up"/>{t("lists.moveUp")}</button>
+                      <button type="button" disabled={index <= 0 || moving !== null} onClick={() => void move(item, -1)}><ChevronDown className="list-move-up-icon"/>{t("lists.moveUp")}</button>
                       <button type="button" disabled={index >= items.length - 1 || moving !== null} onClick={() => void move(item, 1)}><ChevronDown/>{t("lists.moveDown")}</button>
                     </>}
                     <button type="button" className="danger" disabled={moving !== null} onClick={() => void remove(item)}><Trash2/>{t("lists.remove")}</button>

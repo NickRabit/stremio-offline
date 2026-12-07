@@ -94,7 +94,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
-import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
+import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
 import { migrateStateFile } from "./library-migrate.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
@@ -425,10 +425,17 @@ void preheatFileSnaps(fileSnaps, () => artworks.hotFiles());
 void remoteImages.preheat();
 const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string }>();
 const airplayAccess = new AirPlayAccess(mediaResources);
+const libraryProbe = createLibraryProbe();
+const libraryHealth = new Map<string, LibraryHealth>();
+/** The libraries with the latest probe laid over the stored flags, for the download side.
+ *  Declared before the queue, which may ask for them while it restores its jobs. */
+function probedLibraries(): LibraryRecord[] {
+  return store.libraries().map((library) => withProbedAccess(library, libraryHealth.get(library.id)));
+}
 /** Where a download with no library of its own goes: the default for the kind, resolved the
  *  one way the door, a follow's automatic rule and the queue all resolve it. */
 const downloadDefaultLibrary = (kind: "movie" | "series") =>
-  defaultDownloadLibrary(store.libraries(), store.settings(), kind);
+  defaultDownloadLibrary(probedLibraries(), store.settings(), kind);
 /** The account a job queued before ownership existed belongs to: the administrator the
  *  single-account state migrated into, which is the oldest one. A disabled account stops
  *  speaking for the queue, so a replacement administrator inherits those jobs rather than
@@ -565,7 +572,7 @@ const queue = new DownloadQueue(() => store.settings().concurrentDownloads, () =
   segments: () => store.settings().downloadSegments ?? 1,
   downloadWindow: () => store.settings().downloadWindow,
   speedLimit: () => (store.settings().downloadSpeedLimitMbps ?? 0) * 125_000,
-  libraries: () => store.libraries(),
+  libraries: () => probedLibraries(),
   defaultLibrary: downloadDefaultLibrary,
   legacyOwnerId: migratedAdminId,
   ownerAllowed: ownerMayUseQueue,
@@ -597,7 +604,7 @@ const queue = new DownloadQueue(() => store.settings().concurrentDownloads, () =
   },
   // A job paused for a library asks whether it is back; the probe is refreshed first so a
   // disk that was plugged in is seen within the queue's own retry, not the cache's.
-  libraryState: async (libraryId) => { await refreshLibraryHealth(); return libraryFor(store.libraries(), libraryId); },
+  libraryState: async (libraryId) => { await refreshLibraryHealth(); return libraryFor(probedLibraries(), libraryId); },
 });
 if (database) queue.attachDatabase(database);
 const playback = new PlaybackManager(DATA_DIR, (id) => {
@@ -1539,8 +1546,6 @@ const localCopyFacts = async (copies: readonly LibraryFileStamp[], waitMs?: numb
   })));
 };
 
-const libraryProbe = createLibraryProbe();
-const libraryHealth = new Map<string, LibraryHealth>();
 /** Probes are cached for half a minute, and a library whose answer changed drops the walks. */
 const refreshLibraryHealth = async (read?: { stale?: boolean }) => {
   let changed = false;

@@ -18,7 +18,22 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
   useI18n();
-  const [folder, setFolder] = useState(parentOf(path));
+  // One library speaks bare paths on the wire, several name the library first.
+  const qualified = libraries.length > 1;
+  const libraryOf = (value: string) => libraries.find((library) => value === library.id || value.startsWith(`${library.id}/`))
+    ?? (qualified ? undefined : libraries[0]);
+  const source = libraryOf(path);
+  // The source library stays a destination for a move inside it, unless nothing can be written there.
+  const takes = (library: LibraryView) => !library.readOnly
+    && (library.id === source?.id || (library.enabled && !library.unreachable
+      && (library.type === "mixed" || !itemType || library.type === itemType)));
+  const offered = libraries.filter(takes);
+  // A copy out of a read-only library starts in the first library that takes it, not in a tree
+  // it cannot land in.
+  const [folder, setFolder] = useState(() => {
+    const first = source?.readOnly && qualified ? offered[0] : undefined;
+    return first ? first.id : parentOf(path);
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const chips = useRef<HTMLDivElement>(null);
@@ -37,17 +52,10 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
     chips.current?.querySelector("[aria-pressed=true]")?.scrollIntoView?.({ block: "nearest" });
   }, [folder, libraries.length]);
 
-  // One library speaks bare paths on the wire, several name the library first.
-  const qualified = libraries.length > 1;
-  const libraryOf = (value: string) => libraries.find((library) => value === library.id || value.startsWith(`${library.id}/`));
-  const current = libraryOf(folder) ?? (qualified ? undefined : libraries[0]);
+  const current = libraryOf(folder);
   const root = current ? (qualified ? current.id : "") : "";
   const relative = root ? (folder === root ? "" : folder.slice(root.length + 1)) : folder;
-  const source = libraryOf(path)?.id;
-  const takes = (library: LibraryView) =>
-    library.id === source || (library.enabled && !library.unreachable && !library.readOnly
-      && (library.type === "mixed" || !itemType || library.type === itemType));
-  const offered = libraries.filter(takes);
+  const readOnlyTarget = Boolean(current?.readOnly);
 
   // The item cannot land where it already is, and a folder cannot be moved inside itself.
   const moving = paths?.length ? paths : [path];
@@ -81,12 +89,14 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
       </div>
       <footer className="dialog-foot">
         {error && <p className="login-error">{error}</p>}
-        <p className="identify-hint">{inItself
+        <p className="identify-hint">{readOnlyTarget
+          ? t("library.moveReadOnlyTarget")
+          : inItself
           ? t("library.moveIntoItself")
           : unchanged ? t("library.moveSameFolder")
-            : t("library.moveTargetHint", { folder: relative || (qualified && current ? current.name : t("library.rootFolder")) })}</p>
+            : t(copy ? "library.copyTargetHint" : "library.moveTargetHint", { folder: relative || (qualified && current ? current.name : t("library.rootFolder")) })}</p>
         <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className="primary" disabled={busy || inItself || unchanged} onClick={() => void move()}>
+        <button type="button" className="primary" disabled={busy || readOnlyTarget || inItself || unchanged} onClick={() => void move()}>
           {t(copy ? "library.copyConfirm" : "library.moveConfirm")}
         </button>
       </footer>
