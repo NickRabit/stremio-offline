@@ -87,7 +87,7 @@ test.describe("layout invariants", () => {
     await openView(page, "Nastavení");
     const settingsTabs = page.locator('.settings-index [role="tablist"] [role="tab"]');
     const tabNames = await settingsTabs.evaluateAll((tabs) => tabs.map((tab) =>
-      document.getElementById(tab.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() ?? ""));
+      tab.querySelector("span > span")?.textContent?.trim() ?? ""));
     for (const name of tabNames) {
       await openSettingsSection(page, name);
       expect(await smallFields(page), `Settings ${name}`).toEqual([]);

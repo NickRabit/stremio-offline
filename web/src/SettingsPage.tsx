@@ -512,11 +512,11 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
                   const Icon = candidate.icon;
                   return <button key={candidate.id} type="button" role="tab" id={`settings-tab-${candidate.id}`}
                     aria-selected={candidate.id === section} aria-controls={SETTINGS_PANEL_ID}
-                    aria-labelledby={`settings-tab-${candidate.id}-label`}
+                    aria-describedby={`settings-tab-${candidate.id}-text`}
                     className={`settings-tab settings-tab-${candidate.group}${candidate.id === section ? " active" : ""}`}
                     onClick={() => selectSection(candidate.id)} {...tabProps(candidate.id)}>
                     <i><Icon aria-hidden="true"/></i>
-                    <span><span id={`settings-tab-${candidate.id}-label`}>{t(candidate.title)}</span><small>{t(candidate.text)}</small></span>
+                    <span><span>{t(candidate.title)}</span><small id={`settings-tab-${candidate.id}-text`} aria-hidden="true">{t(candidate.text)}</small></span>
                     {narrow && <ChevronRight className="settings-tab-chevron" aria-hidden="true"/>}
                   </button>;
                 })}

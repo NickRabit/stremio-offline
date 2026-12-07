@@ -97,7 +97,7 @@ const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tabl
 
 const tab = (name: string) => {
   const button = [...settingsTabs()]
-    .find((candidate) => document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() === name);
+    .find((candidate) => candidate.querySelector("span > span")?.textContent?.trim() === name);
   expect(button, `the ${name} tab is on screen`).toBeTruthy();
   return button!;
 };
@@ -152,10 +152,10 @@ describe("SettingsPage tabs", () => {
   it("shows an administrator all seventeen grouped sections with Addons after Libraries", async () => {
     await render({}, false, "admin");
     expect([...settingsTabs()].map((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim()))
+      candidate.querySelector("span > span")?.textContent?.trim()))
       .toEqual(adminSections);
     const names = [...settingsTabs()].map((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim());
+      candidate.querySelector("span > span")?.textContent?.trim());
     expect(names.indexOf("Addons")).toBe(names.indexOf("Libraries") + 1);
     expect(names.indexOf("Addons")).toBe(names.indexOf("Source selection rules") - 1);
     expect([...host.querySelectorAll(".settings-group-label")].map((label) => label.textContent))
@@ -166,7 +166,7 @@ describe("SettingsPage tabs", () => {
   it("shows an ordinary account exactly the eight personal sections", async () => {
     await render();
     expect([...settingsTabs()].map((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim()))
+      candidate.querySelector("span > span")?.textContent?.trim()))
       .toEqual(userSections);
     expect(host.querySelector(".settings-group-server")).toBeNull();
   });
@@ -200,7 +200,7 @@ describe("SettingsPage tabs", () => {
   it("keeps restricted sections entirely out of the index", async () => {
     await render({}, true, "admin");
     const names = [...settingsTabs()].map((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim());
+      candidate.querySelector("span > span")?.textContent?.trim());
     expect(names).toHaveLength(13);
     expect(names).toContain("Addons");
     for (const hidden of ["Notifications", "Source selection rules", "Backup", "Diagnostics"]) {
@@ -338,14 +338,14 @@ describe("SettingsPage tabs", () => {
   it("does not show the speed limit to an ordinary account", async () => {
     await render({}, false, "user");
     expect([...settingsTabs()].some((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() === "Downloads")).toBe(false);
+      candidate.querySelector("span > span")?.textContent?.trim() === "Downloads")).toBe(false);
     expect(host.querySelector(`select[aria-label="${en["settings.speedLimit"]}"]`)).toBeNull();
   });
 
   it("does not show the download window to an ordinary account", async () => {
     await render({}, false, "user");
     expect([...settingsTabs()].some((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() === "Downloads")).toBe(false);
+      candidate.querySelector("span > span")?.textContent?.trim() === "Downloads")).toBe(false);
     expect(host.querySelector(`select[aria-label="${en["settings.downloadWindow"]}"]`)).toBeNull();
     expect(host.querySelector(`input[aria-label="${en["settings.downloadWindowFrom"]}"]`)).toBeNull();
   });
@@ -881,7 +881,7 @@ describe("SettingsPage sources section", () => {
     expect(section.textContent).toContain("Both addon");
     expect(section.textContent).toContain("Catalogue addon");
     expect([...settingsTabs()].some((candidate) =>
-      document.getElementById(candidate.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() === "Addons")).toBe(false);
+      candidate.querySelector("span > span")?.textContent?.trim() === "Addons")).toBe(false);
   });
 
   it("lets an administrator open Addons from Sources and downloads", async () => {
