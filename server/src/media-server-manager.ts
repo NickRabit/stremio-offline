@@ -975,6 +975,7 @@ export class MediaServerManager {
       purpose: "reauthenticate",
       connectionId: connection.id,
       generation: connection.generation,
+      serverId: connection.serverId,
     }, request);
     this.requireAdmin(authority, request);
     return result;

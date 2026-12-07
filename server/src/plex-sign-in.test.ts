@@ -151,3 +151,15 @@ test("Plex sign-ins expire, are single-use and are capacity-limited before netwo
   assert.notEqual(again.handle, first.handle);
   await assert.rejects(store.poll(authority("usr_a"), first.handle), { code: "invalid-input" });
 });
+
+test("a Plex reauthentication shows only the connection's own server", async () => {
+  const plex = await fakePlexTv();
+  plex.linked = true;
+  const store = new PlexSignInStore({ clock: () => 10_000, transportFactory: () => plex.transport });
+  const created = await store.create(authority(), {
+    purpose: "reauthenticate", connectionId: "mconn_1", generation: 0, serverId: "c4d897a54ae56f03ff1df40a859799914883b0fd",
+  });
+  const view = await store.poll(authority(), created.handle);
+  assert.equal(view.state, "linked");
+  assert.deepEqual(view.resources?.map((resource) => resource.name), ["Home"]);
+});

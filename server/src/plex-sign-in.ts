@@ -51,6 +51,8 @@ export interface PlexSignInCreateInput {
   purpose: "create" | "reauthenticate";
   connectionId?: string;
   generation?: number;
+  /** For a reauthentication: the connection's server, the only resource the browser is shown. */
+  serverId?: string;
 }
 
 interface PendingSignIn {
@@ -61,6 +63,7 @@ interface PendingSignIn {
   clientId: string;
   connectionId?: string;
   generation?: number;
+  serverId?: string;
   pinId: number;
   code: string;
   expiresAt: number;
@@ -198,6 +201,7 @@ export class PlexSignInStore {
       clientId: input.connectionId ?? `mconn_${randomBytes(16).toString("hex")}`,
       ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
       ...(input.generation === undefined ? {} : { generation: input.generation }),
+      ...(input.serverId === undefined ? {} : { serverId: input.serverId }),
       pinId: 0,
       code: "",
       expiresAt: Number.POSITIVE_INFINITY,
@@ -235,7 +239,7 @@ export class PlexSignInStore {
       this.pending.delete(handle);
       return { state: "expired" };
     }
-    if (entry.linked) return { state: "linked", resources: entry.linked.resources.map((resource) => projectResource(resource, entry.linked!.restricted)) };
+    if (entry.linked) return this.view(entry);
     const now = this.clock();
     if (entry.poll) {
       await entry.poll;
@@ -324,8 +328,10 @@ export class PlexSignInStore {
   }
 
   private view(entry: PendingSignIn): PlexSignInView {
-    if (entry.linked) return { state: "linked", resources: entry.linked.resources.map((resource) => projectResource(resource, entry.linked!.restricted)) };
-    return { state: "pending" };
+    if (!entry.linked) return { state: "pending" };
+    const { resources, restricted } = entry.linked;
+    const shown = entry.serverId === undefined ? resources : resources.filter((resource) => resource.clientIdentifier === entry.serverId);
+    return { state: "linked", resources: shown.map((resource) => projectResource(resource, restricted)) };
   }
 
   private requireOwned(authority: MediaServerAuthority, handle: string): PendingSignIn {

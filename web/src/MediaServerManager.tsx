@@ -365,8 +365,8 @@ function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = (list: PlexResource[]) => {
-      const visible = reauthName ? list.filter((resource) => resource.name === reauthName) : list;
-      const first = visible.find((resource) => resource.eligible);
+      // For a reauthentication the server already offers only this connection's own server.
+      const first = list.find((resource) => resource.eligible);
       setResources(list);
       setPhase("linked");
       if (!first) {
@@ -431,7 +431,7 @@ function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
     } finally { setStarting(false); }
   };
 
-  const visible = reauthName ? resources.filter((resource) => resource.name === reauthName) : resources;
+  const visible = resources;
   const selected = visible.find((resource) => resource.index === resourceIndex);
   const anyEligible = visible.some((resource) => resource.eligible);
   const chooseResource = (index: number) => {
