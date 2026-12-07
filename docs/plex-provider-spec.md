@@ -20,6 +20,36 @@ plex.tv. Points that still need a measurement are listed in
 [Open questions](#open-questions-to-measure-in-slice-1) and must be settled on a
 local test server before the slice that depends on them is built.
 
+## Design principle: a Plex library is just a library
+
+The owner's decision of 2026-12-07, and the rule every section below is
+checked against: **for our users and administrators a Plex library is a
+library, exactly like a Jellyfin or Emby one.** Plex is a third value of the
+existing remote-library kind, not a new concept.
+
+- **One model, one place.** Plex connections are added and managed in the
+  same Settings place, with the same connection row, status, *Sign in again*,
+  enable, remove and library attach as Jellyfin and Emby. Only the sign-in
+  step differs: the plex.tv code instead of an address, a user name and a
+  password.
+- **Every feature through the same paths.** Per-library grants, child and
+  restricted rules, library tiles, browse and search, title detail and its
+  sources, playback, copies to a library or device, catalogue matching, Home
+  rows, favourites, Continue watching and statistics work for a Plex library
+  through the same screens and routes on the web, the desktop apps and
+  Android TV.
+- **Nothing Plex-only on screen.** No Plex-specific screen, badge, setting or
+  menu beyond what Jellyfin and Emby already show: the server-kind name and
+  icon. Plex Home users and Plex's restriction profiles are not a feature
+  here; our local accounts and grants decide who sees what.
+- **Degrade inside the same UI.** Where Plex cannot do what Jellyfin can, the
+  shared screen offers less, through a provider capability that any kind may
+  report, never through a Plex-only path. Each such case is listed in
+  [How the shared UI degrades](#how-the-shared-ui-degrades).
+- **Anything new is for every kind.** A change this work needs in shared
+  behaviour (cache headers, the Home cache, the TV image cache) applies to
+  Jellyfin and Emby as well, or not at all.
+
 ## Product contract
 
 The same contract as Jellyfin and Emby, unchanged:
@@ -149,8 +179,9 @@ to land before Plex can. The generalisations, in dependency order, are
    version without one.
 7. **Browse modes and the parent proof.** `ProviderDirectoryOptions.mode`
    (`folders` = `Recursive=false`) has no Plex equivalent: Plex sections are
-   title lists. A provider reports which browse modes it supports and the
-   library record refuses an unsupported `browseMode`. The membership proof
+   title lists. A provider reports which browse modes and sorts it supports;
+   the shared library settings and browser offer only those, and the library
+   record refuses an unsupported `browseMode`. The membership proof
    becomes a provider method ("is this item in that library") rather than the
    manager walking `ancestors`.
 8. **Duration units.** `durationTicks` reaches the web (`RemoteLibraryBrowser`
@@ -229,9 +260,11 @@ A router whose DNS-rebinding protection blocks `plex.direct` must allow that
 domain (Plex documents the setting). This is stricter than Jellyfin and Emby, which
 accept HTTP today.
 
-Servers shared *to* the account by somebody else, and Plex Home managed users,
-are listed but disabled with the reason ("Shared by another account — not
-supported yet", "Managed user — not supported yet").
+Servers shared *to* the account by somebody else are listed but cannot be
+chosen, with the reason in one line ("Shared by another account"). A Plex
+account that is itself a managed or restricted Home user is refused at
+sign-in with one message ("Sign in with the account that owns the server").
+Plex Home users are never listed or picked: there is no user choice step.
 
 ### The flow, server side
 
@@ -337,10 +370,12 @@ described for Jellyfin and Emby. If the measurement shows a narrower token,
 the documentation says so; it never claims more than was measured.
 
 Removing a connection cannot sign the device out at plex.tv (that would need
-the account token kept). The removal dialog tells the administrator to remove
-**Stremio Offline** under **Plex → Settings → Authorized Devices** if they
-want the token dead upstream too; the wording follows whatever slice 1 measures
-about that removal.
+the account token kept). The removal uses the same dialog as Jellyfin and
+Emby. Its hint (`mediaServer.removeConnectionHint`) today names Jellyfin and
+Emby only; it becomes kind-neutral, and when a provider reports that it cannot
+sign the device out upstream, the dialog adds one sentence saying where to
+remove the device on the server (for Plex, **Authorized Devices**), worded
+after whatever slice 1 measures. No Plex-only dialog or step.
 
 ### Headers and identity sent to Plex
 
@@ -378,7 +413,7 @@ There are three kinds of Plex principal, and v1 accepts one:
 | --- | --- | --- |
 | Server owner (admin) | Every library; Plex restriction profiles do not apply | **Supported.** Resource `owned: true`, plex.tv user not `restricted`. |
 | Friend with shared libraries | Only the shared sections, filtered by the owner's label and rating rules | Later slice. Needs measurement of how the filters apply to metadata, part and image paths, and of `403` on download. |
-| Plex Home managed user | Libraries the Home admin granted, filtered by a restriction profile | Later slice, if ever. Needs a token per managed user and a mapping from local accounts. |
+| Plex Home managed user | Libraries the Home admin granted, filtered by a restriction profile | Not planned (design principle): local accounts and grants decide, so Plex Home users are not mapped to them. |
 
 This mirrors the Jellyfin and Emby rule: one remote account per connection,
 and an account with restrictions the server cannot see through is refused
@@ -440,7 +475,7 @@ on the connection's verified base URL, all with the token in a header.
 | `verifyIdentity` | `GET /identity` | `machineIdentifier`, `version` |
 | account check | the ownership proof (owner-only read, see above) | 401 → `authentication-required` (*Sign in again*); 403 → `unsupported-policy` |
 | `listLibraries` | `GET /library/sections` | `movie` and `show` only; `Location` paths are dropped on parse |
-| `pageDirectory` (titles) | `GET /library/sections/{key}/all?type=1\|2&sort=…&X-Plex-Container-Start=&X-Plex-Container-Size=&includeGuids=1` | sort `titleSort`, `addedAt`; `size` has no Plex sort and is refused for Plex |
+| `pageDirectory` (titles) | `GET /library/sections/{key}/all?type=1\|2&sort=…&X-Plex-Container-Start=&X-Plex-Container-Size=&includeGuids=1` | sort `titleSort`, `addedAt`; `size` is not a reported sort, so the shared sort menu leaves it out |
 | season / episode pages | `GET /library/metadata/{ratingKey}/children` | always paged; Plex returns only 20 rows when no size is sent |
 | search in a library | `…/all?type=…&title=<term>` | bounded term; one section; `/hubs/search` (3 per hub by default, ranked) is not used for library search |
 | `detail` | `GET /library/metadata/{ratingKey}?includeGuids=1` | |
@@ -726,32 +761,49 @@ model is not.
 | A server's own name, published through *Custom server access URLs* | | ✓ with the TLS key pinned | |
 | A free-text server address | | | ✗ (cannot be bound to the resource) |
 | Servers shared by a friend | | ✓ after measuring filters | |
-| Plex Home managed users, one per local account | | possible | |
+| Plex Home users or Plex restriction profiles as a feature | | | ✗ (local accounts and grants decide) |
 | Automatic failover between local and remote addresses | | ✓ | |
 | Relay connections | | | ✗ (2 Mbps, Plex-run hosts) |
 | JWT tokens and 7-day refresh | | ✓ when PMS requires them | |
 | Film and series libraries, browse, sort by name and date added | ✓ | | |
-| Folder browse mode | | | ✗ (Plex sections are title lists) |
+| Folder browse mode | | | ✗ (Plex sections are title lists; the shared setting offers titles only) |
 | Search in a library | ✓ | | |
-| Cross-library Plex search (`/hubs/search`) | | maybe | |
-| Collections and playlists as rows | | ✓ | |
+| Collections and playlists as rows | | only if built for every kind | |
 | Plex hubs (Recently added, On Deck) | | | ✗ (Home uses local rules) |
 | Posters, backgrounds, episode stills | ✓ | | |
-| Clear logos, banners, season posters | | ✓ | |
+| Clear logos, banners, season posters | | only if built for every kind | |
 | Matching catalogue titles by IMDb / TMDB / TVDB | ✓ | | |
 | Direct original playback with local conversion | ✓ | | |
 | Plex server-side transcoding | | | ✗ (conversion stays local) |
 | Multi-part films (CD1/CD2) | | ✓ local concatenation | |
 | External SRT subtitles | ✓ | | |
 | ASS, VTT and image subtitles from Plex | | ✓ | |
-| Intro and credits markers | | ✓ (read-only, if PMS returns them) | |
+| Intro and credits markers | | only if built for every kind | |
 | Local watch state, Continue watching, favourites | ✓ | | |
 | Writing watch state or ratings to Plex | | | ✗ |
 | Copies to a library or a device | ✓ | | |
-| Android TV, desktop apps, Samsung TV addon mirror | ✓ (labels; no Plex-specific screens) | | |
+| Android TV, desktop apps, Samsung TV addon mirror | ✓ (the kind label only; no Plex-specific screens) | | |
+| Statistics (provider calls, library counts) | ✓ under the same panels | | |
 | Music and photo libraries | | | ✗ (as for Jellyfin and Emby) |
 | Live TV and DVR | | | ✗ |
 | Per-library content-rating ceiling for child accounts | | ✓ as a local feature for every provider | |
+
+## How the shared UI degrades
+
+Where Plex offers less than Jellyfin, the same screen shows less. Each case is
+a capability any provider can report; none is a Plex-only branch.
+
+| Shared UI | Jellyfin / Emby | Plex v1 | What the user sees |
+| --- | --- | --- | --- |
+| Add media server | Address, user name, password | plex.tv code, then server and address choice | The same dialog with a different sign-in step |
+| Library setting *Browse* (Folders / All titles) | Both | All titles only | The field shows *All titles* and cannot be changed (today it always offers both; slice 0 makes it follow the provider's reported modes) |
+| Sort menu | Name, date added, size | Name, date added | *Size* is not offered for that library |
+| Library tile picture | The view's own poster, else the mosaic | The mosaic | The same tile; no section artwork is fetched |
+| Version list in sources | Every file version | Single-file versions; a split film (CD1/CD2) shows as unavailable with its reason | The same unavailable row the sources list uses today |
+| External subtitles | SRT | SRT | The same |
+| Server-side session reports | Sent | Not sent | Nothing visible |
+| Removal | Signs the token out upstream | Cannot; one added sentence says where to remove the device | The same dialog with a kind-neutral hint |
+| Plain-HTTP or typed address | Allowed | Not offered | The address step lists only the server's HTTPS addresses |
 
 ## Data model and migration
 
@@ -760,10 +812,8 @@ No SQL migration. Everything lives where Jellyfin and Emby already live.
 - **`state.json` `mediaConnections`**: `provider: "plex"`; `serverId` =
   `machineIdentifier`; `accountId` = the plex.tv user id; `baseUrl` = the
   chosen address; `allowLan` / `allowLoopback` as today (a `local` Plex
-  address normally needs `allowLan`). One new optional field,
-  `endpoint?: "local" | "remote"`, for the admin view only; absent
-  on Jellyfin and Emby records, so their shape does not change. A failover
-  list of addresses is deliberately not stored in v1.
+  address normally needs `allowLan`). No Plex-only display field; a
+  failover list of addresses is deliberately not stored in v1.
 - **`remoteLibraries`**: `remoteId` = section key; one new optional
   `remoteUuid` = the section `uuid`, required for Plex records and absent on
   Jellyfin and Emby ones; `type` `movie` or `series`, never `mixed`;
@@ -892,15 +942,16 @@ exactly as before; every existing test stays green. Size: L, server mostly.
 
 ### Slice 1 — sign in and attach libraries
 
-plex.tv transport; PIN routes; the sign-in dialog; owned-server and address
-choice; identity, version and token checks; vault write; library discovery and
-attach with grants; reauthentication; the removal hint. Attached Plex libraries
-appear in **Settings → Libraries** for the administrator only, with "Browsing
-arrives in a later version". The shared access predicate (slice 0, item 12)
-keeps them administrator-setup-only on every path — direct library and item
-routes, Home, catalogue matching, artwork, the addon mirror — and grants
-cannot be edited for them until slice 2; tests try each path with a granted
-member and expect a refusal.
+plex.tv transport; PIN routes; the sign-in step inside the existing **Add
+media server** dialog; owned-server and address choice; identity, version and
+token checks; vault write; library discovery and attach with grants;
+reauthentication; the kind-neutral removal hint (all ten catalogues). Slices 1 and 2 are built as separate
+changes but **released together** in one pull request: a Plex library that can
+be attached but not browsed would be a Plex-only state on screen. Until slice
+2 is in the same branch, the shared access predicate (slice 0, item 12) keeps
+the provider unready on every path, and the **Plex** choice in the kind list
+is offered only by the release that contains both; tests try each path with a
+granted member and expect a refusal while the provider is unready.
 Before coding, the open questions marked *slice 1* are measured on a local test
 PMS (never against a third-party server). Size: L.
 
@@ -908,9 +959,11 @@ PMS (never against a third-party server). Size: L.
 
 Section title pages, season and episode pages, library search, detail with
 external ids, the membership proof, artwork through the photo transcoder and
-the image cache, the mosaic. Plex libraries become visible to granted accounts
-on the web, desktop, Android TV and the Samsung TV addon mirror (all read the
-same routes). Two requirements reach beyond the Plex adapter:
+the image cache, the mosaic, and the provider-call statistics under the same
+panel (its hint text stops naming only Jellyfin and Emby). Released together
+with slice 1. Plex libraries become visible to granted accounts on the web,
+desktop, Android TV and the Samsung TV addon mirror (all read the same routes).
+Two requirements reach beyond the Plex adapter:
 
 - **No outside image hosts for Plex bytes.** A Plex `thumb` or `art` that is
   an outside `http(s)` URL is fetched only through the photo transcoder on
@@ -948,12 +1001,13 @@ One inherited gap needs the owner's decision first: the web client keeps the
 whole Home, remote cards included, in `localStorage` per account
 (`home-cache.ts`) and draws it after sign-in but before the first Home
 response. A member who lost a library grant on another device sees that
-library's cards again for a moment on the next load. **Release condition for
-slice 4:** cached Plex cards are drawn only once the current Home response
-confirms them; the rest of Home still draws at once, and a test delays the
-Home response after a revocation and checks the first render. Whether the same
-rule should cover cached Jellyfin and Emby cards, which changes the first paint
-the owner tuned earlier, is the owner's decision.
+library's cards again for a moment on the next load. By the design principle
+this cannot be a Plex-only rule. **Proposal, for the owner to confirm before
+slice 4:** cached cards from *every* remote library are drawn only once the
+current Home response confirms them; local and addon cards still draw at
+once, and a test delays the Home response after a revocation and checks the
+first render. This changes the first paint the owner tuned earlier, which is
+why it needs the owner's yes.
 
 ### Slice 5 — copies to a library or a device
 
@@ -969,9 +1023,10 @@ screenshots. Size: S.
 
 ### Later
 
-Friends' shared servers; JWT tokens and refresh; address failover; collections
-and playlists; ASS/VTT/image subtitles; multi-part films; markers; a
-per-library content-rating ceiling for child accounts (all providers).
+Friends' shared servers; JWT tokens and refresh; address failover; custom
+server names with a pinned key. Anything user-visible — collections and
+playlists, more subtitle formats, multi-part films, markers, a per-library
+content-rating ceiling for child accounts — only as a feature for every kind.
 
 ## Open questions to measure in slice 1
 
