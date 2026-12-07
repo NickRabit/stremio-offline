@@ -1,6 +1,12 @@
 import type { Locale } from "./i18n";
-import type { DownloadSnapshot as ServerDownloadSnapshot, DownloadWindow, DownloadWindowState, PublicDownload } from "../../server/src/api-types";
-export type { DownloadWindow, DownloadWindowState } from "../../server/src/api-types";
+import type {
+  DownloadBulkAction, DownloadBulkOutcome, DownloadBulkResponse, DownloadBulkResult,
+  DownloadSnapshot as ServerDownloadSnapshot, DownloadWindow, DownloadWindowState, PublicDownload,
+} from "../../server/src/api-types";
+export type {
+  DownloadBulkAction, DownloadBulkOutcome, DownloadBulkResponse, DownloadBulkResult,
+  DownloadWindow, DownloadWindowState,
+} from "../../server/src/api-types";
 import type { HomeLayout } from "../../server/src/home";
 import type { MediaServerConfigurationExport } from "../../server/src/media-server-store";
 import type { DownloadRules as ServerDownloadRules, RulePreference, RuleResolution } from "../../server/src/download-rules";

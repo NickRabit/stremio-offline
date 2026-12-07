@@ -95,6 +95,27 @@ says who or what is holding it.
 | `completed` | The transfer finished and the file was published into the library. |
 | `failed` | The job gave up: an error that will not get better, or the retry budget is spent. |
 
+### Bulk actions
+
+`POST /api/downloads/actions` applies `pause`, `resume`, `retry` or `remove` to
+up to 1000 jobs and reports each result. A job is acted on only when its current
+status fits the action:
+
+| Action | Eligible statuses |
+| --- | --- |
+| `pause` | `queued`, `waiting`, `checking`, `downloading` |
+| `resume` | `paused` |
+| `retry` | `failed` |
+| `remove` | any status |
+
+An account may act only on its own jobs; an administrator may act on every job.
+A job owned by another account and an id that does not exist both answer
+`notFound`. Other ineligible jobs answer `skipped`.
+
+`POST /api/downloads/reorder` moves a block of jobs to the `top` or `bottom`
+of the queue in one write, keeping the block's current queue order. Unknown ids
+are ignored. Reordering is administrator-only.
+
 | From | To | Trigger | Side effects |
 | --- | --- | --- | --- |
 | — | `queued` | **To library** on an HTTP source; a lazy job (season, show or follow) is admitted | The job is written to `downloads.json`; a direct job claims its file name now, a lazy one when it resolves. |

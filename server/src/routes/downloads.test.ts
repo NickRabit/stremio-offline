@@ -18,7 +18,7 @@ import type { SourceAdmissionSnapshotV1 } from "../source-admission.js";
 import { defaultTemplateParameters, RULE_PRESETS, SOURCE_PROFILE_IDS, type SourceProfileTemplate } from "../source-profiles.js";
 import type { Store, StoredSourceProfile, UserPrefs } from "../store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings, StreamItem } from "../types.js";
-import type { DownloadDrainView, DownloadSnapshot, DownloadStatus, DownloadWindowState } from "../api-types.js";
+import type { DownloadBulkResponse, DownloadDrainView, DownloadSnapshot, DownloadStatus, DownloadWindowState } from "../api-types.js";
 import type { UserRecord } from "../users.js";
 import { registerDownloadRoutes, type DownloadsDeps } from "./downloads.js";
 
@@ -34,6 +34,7 @@ interface Harness {
   setViewer(viewer: UserRecord): void;
   actions: string[];
   moves: Array<{ id: string; direction: number }>;
+  reorders: Array<{ ids: string[]; position: "top" | "bottom" }>;
   viewed: Array<{ id?: string; media?: MediaInfo; target?: string }>;
   pending: Array<{ type?: string; videoId?: string; selection?: DownloadSelection; media?: MediaInfo; ownerUserId?: string; sourceAdmission?: SourceAdmissionSnapshotV1; remoteItem?: { libraryId: string; connectionId: string; itemId: string } }>;
   pendingBatches: PendingAdmissionRequest[][];
@@ -141,6 +142,9 @@ const mount = async (
     window?: DownloadWindowState | null;
     drainFor?: (viewer: { id?: string; admin: boolean }) => DownloadDrainView | null;
     downloadNowError?: (id: string) => AppError | undefined;
+    actionError?: (action: "pause" | "resume" | "retry" | "remove", id: string) => unknown | undefined;
+    onAction?: (action: "pause" | "resume" | "retry" | "remove", id: string) => void | Promise<void>;
+    moveBlock?: (ids: readonly string[], position: "top" | "bottom") => number;
     nestedHidden?: (library: LibraryRecord, relative: string, viewer: { id: string; role: "admin" | "user" } | undefined) => boolean;
   } = {},
 ): Promise<Harness> => {
@@ -153,6 +157,7 @@ const mount = async (
   const assertions: StreamItem[] = [];
   const actions: string[] = [];
   const moves: Array<{ id: string; direction: number }> = [];
+  const reorders: Harness["reorders"] = [];
   const viewed: Array<{ id?: string; media?: MediaInfo; target?: string }> = [];
   const pending: Harness["pending"] = [];
   const pendingBatches: Harness["pendingBatches"] = [];
@@ -174,6 +179,21 @@ const mount = async (
     if (!jobs.some((job) => job.id === id)) throw new AppError("The item was not found.", "err.itemNotFound");
     actions.push(`${name}:${id}`);
   };
+  const act = async (action: "pause" | "resume" | "retry" | "remove", id: string) => {
+    require(action, id);
+    const error = options.actionError?.(action, id);
+    if (error !== undefined) throw error;
+    await options.onAction?.(action, id);
+    const job = jobs.find((candidate) => candidate.id === id);
+    if (!job) return;
+    if (action === "pause") {
+      job.status = "paused";
+    } else if (action === "resume" || action === "retry") {
+      job.status = "queued";
+    } else {
+      jobs.splice(jobs.indexOf(job), 1);
+    }
+  };
   const queue = {
     snapshot: (include?: (job: RouteJob) => boolean) => {
       snapshotFilters.push(include !== undefined);
@@ -194,6 +214,7 @@ const mount = async (
       return options.drainFor?.(viewer) ?? null;
     },
     list: () => jobs,
+    find: (id: string) => jobs.find((job) => job.id === id) as DownloadSnapshot["jobs"][number] | undefined,
     add: async (title: string, stream: StreamItem, media: MediaInfo | undefined, settings: DownloadTargetSettings, ownerUserId?: string, remoteDownload?: RemoteDownloadReference) => {
       added.push({ title, ownerUserId, settings, stream, media, remoteDownload });
       if (options.withdrawOnAdd) held.viewer = options.withdrawOnAdd;
@@ -229,16 +250,20 @@ const mount = async (
     },
     activeEpisodeIn: (_ownerUserId: string | undefined, input: { type: string; videoId: string; libraryId: string; seriesFolder: string; season: number; episode: number }) =>
       options.activeEpisodeIn?.(input) ?? false,
-    pause: async (id: string) => { require("pause", id); },
-    resume: async (id: string) => { require("resume", id); },
-    retry: async (id: string) => { require("retry", id); },
+    pause: async (id: string) => { await act("pause", id); },
+    resume: async (id: string) => { await act("resume", id); },
+    retry: async (id: string) => { await act("retry", id); },
     startNow: async (id: string) => {
       require("now", id);
       const error = options.downloadNowError?.(id);
       if (error) throw error;
     },
     move: async (id: string, direction: number) => { moves.push({ id, direction }); },
-    remove: async (id: string) => { require("remove", id); },
+    remove: async (id: string) => { await act("remove", id); },
+    moveBlock: async (ids: readonly string[], position: "top" | "bottom") => {
+      reorders.push({ ids: [...ids], position });
+      return options.moveBlock?.(ids, position) ?? jobs.filter((job) => ids.includes(job.id)).length;
+    },
     clearCompleted: async () => undefined,
   };
   const deps: DownloadsDeps = {
@@ -331,6 +356,7 @@ const mount = async (
     setViewer: (viewer: UserRecord) => { held.viewer = viewer; },
     actions,
     moves,
+    reorders,
     viewed,
     pending,
     pendingBatches,
@@ -1506,6 +1532,293 @@ test("acting on somebody else's job answers exactly like an id that is not there
   }
   assert.deepEqual(harness.actions, [], "the queue is never asked to act on a job the caller does not own");
   assert.deepEqual(harness.moves, [], "a foreign job is never reordered");
+});
+
+test("POST /api/downloads/actions scopes ordinary accounts to their own jobs", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [
+      { id: "mine", ownerUserId: BOB, status: "queued" },
+      { id: "foreign", ownerUserId: ADA, status: "queued" },
+    ],
+  });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads/actions", {
+    method: "POST",
+    body: { action: "pause", ids: ["mine", "foreign", "missing"] },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    applied: 1,
+    skipped: 0,
+    failed: 0,
+    notFound: 2,
+    results: [
+      { id: "mine", outcome: "applied", status: "paused" },
+      { id: "foreign", outcome: "notFound" },
+      { id: "missing", outcome: "notFound" },
+    ],
+  } satisfies DownloadBulkResponse);
+  assert.deepEqual(harness.actions, ["pause:mine"], "only the owned job reaches the queue");
+});
+
+test("an administrator may use bulk actions on every account's jobs", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: admin,
+    jobs: [
+      { id: "ada-job", ownerUserId: ADA, status: "queued" },
+      { id: "bob-job", ownerUserId: BOB, status: "queued" },
+    ],
+  });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads/actions", {
+    method: "POST",
+    body: { action: "pause", ids: ["ada-job", "bob-job"] },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    applied: 2,
+    skipped: 0,
+    failed: 0,
+    notFound: 0,
+    results: [
+      { id: "ada-job", outcome: "applied", status: "paused" },
+      { id: "bob-job", outcome: "applied", status: "paused" },
+    ],
+  } satisfies DownloadBulkResponse);
+  assert.deepEqual(harness.actions, ["pause:ada-job", "pause:bob-job"]);
+});
+
+test("bulk actions skip jobs whose current status is ineligible", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [
+      { id: "paused", ownerUserId: BOB, status: "paused" },
+      { id: "queued", ownerUserId: BOB, status: "queued" },
+      { id: "failed", ownerUserId: BOB, status: "failed" },
+      { id: "completed", ownerUserId: BOB, status: "completed" },
+    ],
+  });
+  t.after(harness.close);
+  const cases = [
+    { action: "pause", id: "paused" },
+    { action: "retry", id: "queued" },
+    { action: "resume", id: "failed" },
+  ] as const;
+  for (const entry of cases) {
+    const response = await api(harness.base, "/api/downloads/actions", {
+      method: "POST",
+      body: { action: entry.action, ids: [entry.id] },
+    });
+    const body = await response.json() as DownloadBulkResponse;
+    assert.equal(body.results[0]?.outcome, "skipped", entry.action);
+    assert.equal(body.results[0]?.status, entry.id === "paused" ? "paused" : entry.id === "queued" ? "queued" : "failed");
+  }
+  assert.deepEqual(harness.actions, [], "ineligible ids never reach a queue method");
+
+  const removed = await api(harness.base, "/api/downloads/actions", {
+    method: "POST",
+    body: { action: "remove", ids: ["completed"] },
+  });
+  assert.deepEqual(await removed.json(), {
+    applied: 1,
+    skipped: 0,
+    failed: 0,
+    notFound: 0,
+    results: [{ id: "completed", outcome: "applied" }],
+  } satisfies DownloadBulkResponse);
+  assert.deepEqual(harness.actions, ["remove:completed"]);
+});
+
+test("bulk actions read each job's state when that id is processed", async (t) => {
+  const jobs: RouteJob[] = [
+    { id: "first", ownerUserId: BOB, status: "queued" },
+    { id: "second", ownerUserId: BOB, status: "queued" },
+  ];
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs,
+    onAction: async (action, id) => {
+      if (action === "pause" && id === "first") {
+        jobs.find((job) => job.id === "second")!.status = "paused";
+      }
+    },
+  });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads/actions", {
+    method: "POST",
+    body: { action: "pause", ids: ["first", "second"] },
+  });
+  const body = await response.json() as DownloadBulkResponse;
+  assert.deepEqual(body.results, [
+    { id: "first", outcome: "applied", status: "paused" },
+    { id: "second", outcome: "skipped", status: "paused" },
+  ]);
+  assert.equal(body.skipped, 1);
+  assert.deepEqual(harness.actions, ["pause:first"], "the second id is judged after the first action");
+});
+
+test("one bulk action failure does not stop the remaining ids", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [
+      { id: "keyed", ownerUserId: BOB, status: "completed" },
+      { id: "plain", ownerUserId: BOB, status: "completed" },
+      { id: "later", ownerUserId: BOB, status: "completed" },
+    ],
+    actionError: (_action, id) => {
+      if (id === "keyed") return new AppError("There is no space for this download.", "err.noSpace", 409, { needed: 42 });
+      if (id === "plain") return new Error("guard failed");
+      return undefined;
+    },
+  });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads/actions", {
+    method: "POST",
+    body: { action: "remove", ids: ["keyed", "plain", "later"] },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    applied: 1,
+    skipped: 0,
+    failed: 2,
+    notFound: 0,
+    results: [
+      {
+        id: "keyed",
+        outcome: "failed",
+        status: "completed",
+        errorKey: "err.noSpace",
+        error: "There is no space for this download.",
+        errorVars: { needed: 42 },
+      },
+      { id: "plain", outcome: "failed", status: "completed", error: "The action failed." },
+      { id: "later", outcome: "applied" },
+    ],
+  } satisfies DownloadBulkResponse);
+  assert.deepEqual(harness.actions, ["remove:keyed", "remove:plain", "remove:later"]);
+});
+
+test("bulk actions process duplicate ids once", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [{ id: "job", ownerUserId: BOB, status: "queued" }],
+  });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads/actions", {
+    method: "POST",
+    body: { action: "pause", ids: ["job", "job"] },
+  });
+  assert.deepEqual(await response.json(), {
+    applied: 1,
+    skipped: 0,
+    failed: 0,
+    notFound: 0,
+    results: [{ id: "job", outcome: "applied", status: "paused" }],
+  } satisfies DownloadBulkResponse);
+  assert.deepEqual(harness.actions, ["pause:job"]);
+});
+
+test("POST /api/downloads/actions rejects every invalid body with err.invalidRequest", async (t) => {
+  const harness = await mount(undefined, { viewer: ordinary });
+  t.after(harness.close);
+  const invalidBodies: unknown[] = [
+    { action: "stop", ids: ["job-1"] },
+    { action: "pause", ids: "job-1" },
+    { action: "pause", ids: [] },
+    { action: "pause", ids: Array(1001).fill("job-1") },
+    { action: "pause", ids: [1] },
+    { action: "pause", ids: [""] },
+    { action: "pause", ids: ["x".repeat(201)] },
+    { action: "pause", ids: ["job-1"], requestId: 1 },
+    { action: "pause", ids: ["job-1"], requestId: "" },
+    { action: "pause", ids: ["job-1"], requestId: "x".repeat(101) },
+  ];
+  for (const body of invalidBodies) {
+    const response = await api(harness.base, "/api/downloads/actions", { method: "POST", body });
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.equal(await keyOf(response), "err.invalidRequest");
+  }
+  assert.deepEqual(harness.actions, [], "invalid requests run nothing");
+});
+
+test("bulk actions replay one account's request without sharing it with another account", async (t) => {
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [{ id: "job", ownerUserId: BOB, status: "queued" }],
+  });
+  t.after(harness.close);
+  const request = { action: "pause", ids: ["job"], requestId: "same-request" };
+  const first = await api(harness.base, "/api/downloads/actions", { method: "POST", body: request });
+  const firstBody = await first.json();
+  const replay = await api(harness.base, "/api/downloads/actions", { method: "POST", body: request });
+  assert.deepEqual(await replay.json(), firstBody);
+  assert.deepEqual(harness.actions, ["pause:job"], "the replay queues nothing");
+
+  harness.setViewer(admin);
+  const otherAccount = await api(harness.base, "/api/downloads/actions", { method: "POST", body: request });
+  const otherBody = await otherAccount.json() as DownloadBulkResponse;
+  assert.equal(otherBody.results[0]?.outcome, "skipped", "the administrator ran again against the current state");
+  assert.deepEqual(harness.actions, ["pause:job"], "the new state made the action ineligible rather than a replay");
+});
+
+test("concurrent bulk action replays wait for one execution", async (t) => {
+  let started!: () => void;
+  let release!: () => void;
+  const began = new Promise<void>((resolve) => { started = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const harness = await mount(undefined, {
+    viewer: ordinary,
+    jobs: [{ id: "job", ownerUserId: BOB, status: "queued" }],
+    onAction: async () => {
+      started();
+      await gate;
+    },
+  });
+  t.after(harness.close);
+  const body = { action: "pause", ids: ["job"], requestId: "concurrent" };
+  const first = api(harness.base, "/api/downloads/actions", { method: "POST", body });
+  await began;
+  const second = api(harness.base, "/api/downloads/actions", { method: "POST", body });
+  release();
+  const [firstResponse, secondResponse] = await Promise.all([first, second]);
+  assert.deepEqual(await firstResponse.json(), await secondResponse.json());
+  assert.deepEqual(harness.actions, ["pause:job"]);
+});
+
+test("POST /api/downloads/reorder is administrator-only and moves one block", async (t) => {
+  const jobs = [{ id: "job-1", ownerUserId: ADA }, { id: "job-2", ownerUserId: BOB }];
+  const user = await mount(undefined, { viewer: ordinary, jobs });
+  t.after(user.close);
+  const refused = await api(user.base, "/api/downloads/reorder", {
+    method: "POST",
+    body: { ids: ["job-1"], position: "top" },
+  });
+  assert.equal(refused.status, 403);
+  assert.equal(await keyOf(refused), "err.notAllowed");
+  assert.deepEqual(user.reorders, []);
+
+  const administrator = await mount(undefined, {
+    viewer: admin,
+    jobs,
+    moveBlock: () => 2,
+  });
+  t.after(administrator.close);
+  const moved = await api(administrator.base, "/api/downloads/reorder", {
+    method: "POST",
+    body: { ids: ["job-2", "job-1"], position: "bottom" },
+  });
+  assert.equal(moved.status, 200);
+  assert.deepEqual(await moved.json(), { moved: 2 });
+  assert.deepEqual(administrator.reorders, [{ ids: ["job-2", "job-1"], position: "bottom" }]);
+
+  const invalid = await api(administrator.base, "/api/downloads/reorder", {
+    method: "POST",
+    body: { ids: ["job-1"], position: "middle" },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(await keyOf(invalid), "err.invalidRequest");
+  assert.equal(administrator.reorders.length, 1, "an invalid reorder reaches no queue method");
 });
 
 test("POST /api/downloads/:id/move reorders the caller's own job, and an administrator may reorder anyone's", async (t) => {
