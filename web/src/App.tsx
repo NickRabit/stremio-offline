@@ -4032,7 +4032,7 @@ export function App() {
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
-    leading={(catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable)) && (catalogueFollow
+    trailing={(catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable)) && (catalogueFollow
       ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setDetailFollowOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{catalogueFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button>
       : <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}/> : undefined;
   const panelExtras = useTitleExtras(child ? undefined : selected?.type, child ? undefined : selected?.id);

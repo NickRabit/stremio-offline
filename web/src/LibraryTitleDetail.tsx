@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, Star, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
 import { DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, LIBRARY_HERO_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
@@ -381,7 +381,18 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   // The chips are the hero's own row rather than the first line of the copy: the corner art sits
   // beside that row, and a row it narrows is a row that wraps on a phone. The star lives with the
   // other secondary actions, so a row of chips no longer has to lead with it.
-  const chipRow = chips ? <div className="library-detail-chips">{chips}</div> : undefined;
+  // The title's own actions also join the kind at the top: following, the favourite and a list
+  // concern the whole title, so a series does not hide them under its episodes. The favourite and
+  // the list stay in the action row as well, where they have always been.
+  const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
+  const titleActions = onToggleFavorite || onAddToList ? <>
+    {onToggleFavorite && <button type="button" className={`title-action watch-star${favorite ? " on" : ""}`} aria-pressed={favorite ?? false}
+      disabled={favoriteDisabled ?? false} aria-label={favoriteName} title={favoriteTitle ?? favoriteName}
+      onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
+    {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
+      onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
+  </> : null;
+  const chipRow = chips || titleActions ? <div className="library-detail-chips">{chips}{titleActions}</div> : undefined;
   const copy = <>
     <h2>{title}</h2>
     {subtitle && <p className="meta-line">{subtitle}</p>}

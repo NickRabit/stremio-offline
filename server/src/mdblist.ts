@@ -2,7 +2,7 @@ import type { FetchLike } from "./debrid.js";
 import { AppError } from "./errors.js";
 import { keyFingerprint } from "./key-fingerprint.js";
 import { log } from "./logger.js";
-import { guardedBody, guardedFetch, OutboundError } from "./outbound.js";
+import { guardedBody, guardedFetch, OutboundError, retryAfterMs as parseRetryAfter } from "./outbound.js";
 import { cancelResponseBody, readLimitedBody } from "./response-body.js";
 
 export interface MdblistRatings {
@@ -113,12 +113,9 @@ function remember(key: string, value: MdblistRatings, ttl: number, now: number):
   if (oldest !== undefined) cache.delete(oldest);
 }
 
-const retryAfterMs = (response: Response): number => {
-  const raw = response.headers.get("retry-after")?.trim();
-  const seconds = raw ? Number(raw) : Number.NaN;
-  const parsed = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : DEFAULT_PAUSE_MS;
-  return Math.min(MAX_PAUSE_MS, parsed);
-};
+/** Retry-After in either form the standard allows (seconds or an HTTP date), capped. */
+const retryAfterMs = (response: Response, now: number): number =>
+  Math.min(MAX_PAUSE_MS, parseRetryAfter(response.headers.get("retry-after"), now) ?? DEFAULT_PAUSE_MS);
 
 const lookupUrl = (
   type: "movie" | "series",
@@ -151,7 +148,7 @@ async function runLookup(
   // response and the body -- so a slow MDBList can never keep the detail open past it.
   const read = async (response: Response, signal: AbortSignal): Promise<LookupOutcome> => {
     if (response.status === 429) {
-      const retryMs = retryAfterMs(response);
+      const retryMs = retryAfterMs(response, now());
       cancelResponseBody(response);
       return { status: 429, retryMs };
     }

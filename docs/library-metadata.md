@@ -240,6 +240,13 @@ TMDB, Rotten Tomatoes, Metacritic and Letterboxd. The site chips that used to
 sit above the title are gone from the three full details. The catalogue side
 panel and the library menu keep them, because they have no ratings row.
 
+The row above the title holds the kind (film or series) and the title's own
+actions, in this order: following (a catalogue series), the favourite star and
+Add to list. They concern the whole title, so a series no longer hides them
+under its episode list. The favourite and the list stay in the action row under
+Play as well. The kind sits on the left and the actions gather on the right.
+On a phone the actions are round icons without labels.
+
 - **Sites without a score.** A site with a page but no score is still a link:
   IMDb or TMDB without a score, and ČSFD.
 - **ČSFD.** It has no API, and its pages sit behind a bot challenge, so it is
@@ -254,8 +261,9 @@ panel and the library menu keep them, because they have no ratings row.
   drops TMDB's vote count. Between 430 and 560 px it also drops the `MC` label,
   so a tablet keeps one line. A phone shows two centred lines, with the label
   kept.
-- **Children and Android TV.** A child account sees the scores but no links.
-  Android TV shows the same marks without links.
+- **Children.** The detail does not load the title extras for a child account,
+  so a child sees neither the MDBList scores nor any links.
+- **Android TV.** It shows the same marks, without links.
 
 ## Related
 

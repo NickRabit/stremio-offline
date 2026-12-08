@@ -173,6 +173,29 @@ test("a 429 pauses every MDBList lookup until Retry-After", async (t) => {
   assert.equal(calls.length, 2);
 });
 
+test("a 429 with an HTTP-date Retry-After pauses until that date", async (t) => {
+  fresh(t);
+  let now = Date.parse("2026-12-08T12:00:00Z");
+  const calls: string[] = [];
+  const fetchImpl: FetchLike = async (url) => {
+    calls.push(url);
+    return calls.length === 1
+      ? json({ error: "slow down" }, 429, { "retry-after": new Date(now + 2 * 60 * 60_000).toUTCString() })
+      : json({ ratings: [{ source: "letterboxd", value: 3.8 }] });
+  };
+  const input = { fetchImpl, now: () => now };
+
+  assert.deepEqual(await mdblistRatings("movie", { provider: "imdb", value: "tt6" }, "secret", input), {});
+  now += 61 * 60_000;
+  outbound.closeAfterOutage(0);
+  assert.deepEqual(await mdblistRatings("movie", { provider: "imdb", value: "tt7" }, "secret", input), {});
+  assert.equal(calls.length, 1);
+  now += 60 * 60_000;
+  outbound.closeAfterOutage(0);
+  assert.deepEqual(await mdblistRatings("movie", { provider: "imdb", value: "tt7" }, "secret", input), { letterboxd: 3.8 });
+  assert.equal(calls.length, 2);
+});
+
 test("a different MDBList key is a different cache entry", async (t) => {
   fresh(t);
   let requests = 0;
