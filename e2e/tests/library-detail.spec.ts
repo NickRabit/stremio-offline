@@ -185,7 +185,7 @@ test("local detail clears only the chosen version's saved position", async ({ pa
   await detail.getByRole("button", { name: "Zapomenout postup" }).click();
   await expect(detail.getByRole("progressbar")).toHaveCount(0);
   expect(forgotten).toEqual([`file:Other/${largerCopy}`]);
-  await expect(detail.getByRole("button", { name: "Přidat do oblíbených" })).toHaveAttribute("aria-pressed", "false");
+  await expect(detail.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených" })).toHaveAttribute("aria-pressed", "false");
 });
 
 test("local detail starts its selected version at zero without forgetting progress", async ({ page }) => {
@@ -233,7 +233,7 @@ test("saved-position controls remain usable across desktop and mobile viewports"
       expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
     }
     await expect(detail.locator(".gallery-open")).toBeVisible();
-    await expect(detail.locator(".title-links a")).toHaveCount(3);
+    await expect(detail.locator(".detail-ratings a")).toHaveCount(3);
     await checkDetailActions(page, detail);
     await detail.locator(".library-detail-actions").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `e2e/.tmp/local-detail-actions-${viewport.width}.png` });

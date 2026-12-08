@@ -18,7 +18,7 @@ import { useLibrarySources } from "./library-sources";
 import { titleLanguage } from "./languages";
 import { sourceRowKey } from "./library-detail-sources";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId } from "./streams";
-import type { CatalogueBulkRequest, Meta, SourceProfile, Stream, Trailer, Video } from "./types";
+import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 
 /** One catalogue title's detail: the same body the libraries draw, hosted for a title that only
  *  the catalogue knows. Its own rows are the streams the catalogue panel loads for that title;
@@ -66,6 +66,8 @@ export interface CatalogueTitleDetailProps {
   /** The title's chips, drawn by the shared row: the kind, the follow chip and the sites that know
    *  the title. The catalogue grows them itself, so they survive opening the full detail. */
   chips?: ReactNode;
+  /** The sites that know the title (ČSFD, TMDB, IMDb); the ratings row links each one. */
+  siteLinks?: SiteLink[];
   /** The trailer the secondary action opens. Left out of the chips, which no longer carry it. */
   trailer?: Trailer | null;
   onTrailer?: (trailer: Trailer) => void;
@@ -139,7 +141,7 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
@@ -543,7 +545,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(onGallery ? { onGallery: (images: GalleryImage[]) => onGallery(images, effective) } : {})}
       {...(factText ? { facts: factText } : {})}
       originalLine={pieces.originalLine}
-      ratings={<DetailRatings age={pieces.ageBadge} imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes}/>}
+      age={pieces.ageBadge}
+      ratings={<DetailRatings imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd} {...(scores.links ? { links: scores.links } : {})} {...(siteLinks ? { sites: siteLinks } : {})}/>}
       heroExtra={pieces.nextLine}
       people={titleExtras.extras?.people}
       trailer={trailer ?? trailerFromExtras(titleExtras.extras, locale)}

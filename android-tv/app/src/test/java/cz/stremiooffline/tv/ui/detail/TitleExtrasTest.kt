@@ -299,6 +299,84 @@ class TitleExtrasTest {
   }
 
   @Test
+  fun `critic ratings draw Rotten Tomatoes Metacritic and Letterboxd after TMDB`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto(
+        ratings = TitleRatingsDto(
+          tmdb = 8.7,
+          rottenTomatoes = 91,
+          metacritic = 82,
+          letterboxd = 4.3,
+        ),
+      )
+    }
+    compose.setContent {
+      TitleExtraFacts(
+        state = state,
+        name = "Movie",
+        metaLine = "1994 · Drama",
+        uiLanguage = "en",
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTitleExtrasTmdb).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasRottenTomatoes).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasMetacritic).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertExists()
+    fun left(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.left
+    val order = listOf(TagTitleExtrasTmdb, TagTitleExtrasRottenTomatoes, TagTitleExtrasMetacritic, TagTitleExtrasLetterboxd)
+    assertEquals(order, order.sortedBy(::left))
+    // Every score reads out of ten: 91 % → 9.1, Metascore 82 → 8.2, Letterboxd 4.3 of five → 8.6.
+    val locale = java.util.Locale.getDefault()
+    compose.onNodeWithText(ratingText("9.1", locale)).assertExists()
+    compose.onNodeWithText(ratingText("8.2", locale)).assertExists()
+    compose.onNodeWithText(ratingText("8.6", locale)).assertExists()
+    compose.onNodeWithText("82").assertDoesNotExist()
+    compose.onNodeWithText("4.3").assertDoesNotExist()
+  }
+
+  @Test
+  fun `critic rating pills stay absent when the DTO has no critic scores`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto(ratings = TitleRatingsDto(imdb = "9.3", tmdb = 8.7))
+    }
+    compose.setContent {
+      TitleExtraFacts(
+        state = state,
+        name = "Movie",
+        metaLine = "1994 · Drama",
+        uiLanguage = "en",
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTitleExtrasRottenTomatoes).assertDoesNotExist()
+    compose.onNodeWithTag(TagTitleExtrasMetacritic).assertDoesNotExist()
+    compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a lone Letterboxd score still draws the ratings row`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto(ratings = TitleRatingsDto(letterboxd = 4.3))
+    }
+    compose.setContent {
+      TitleExtraFacts(
+        state = state,
+        name = "Movie",
+        metaLine = "1994 · Drama",
+        uiLanguage = "en",
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTitleExtrasRatings).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertExists()
+    compose.onNodeWithText(ratingText("8.6", java.util.Locale.getDefault())).assertExists()
+  }
+
+  @Test
   fun `the original title and language share one line under the title`() {
     val state = TitleExtrasState().apply {
       extras = TitleExtrasDto(
@@ -656,5 +734,13 @@ class TitleExtrasTest {
     compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
     compose.waitForIdle()
     compose.onNodeWithTag(titlePersonTag("Jane Doe")).assertIsFocused()
+  }
+
+  @Test
+  fun `metascore colour follows Metacritic's own bands`() {
+    assertEquals(metascoreColor(61), metascoreColor(100))
+    assertEquals(metascoreColor(40), metascoreColor(60))
+    assertEquals(metascoreColor(0), metascoreColor(39))
+    assertTrue(metascoreColor(61) != metascoreColor(60) && metascoreColor(40) != metascoreColor(39))
   }
 }

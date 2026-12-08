@@ -459,15 +459,15 @@ const tmdbTarget = (type: string, id: string, ids: ExternalIds): { path: "movie"
 };
 
 /** Pure. The order and the set depend on the language: ČSFD only has Czech and Slovak
- *  pages, so it is behind the language and never built for anyone else. */
+ *  pages, so it is offered in those two languages and never built for anyone else. */
 export function siteLinks(type: string, id: string, ids: ExternalIds, language: string): SiteLink[] {
-  const czech = language === "cs";
+  const czech = language === "cs" || language === "sk";
   const target = tmdbTarget(type, id, ids);
   const tmdb: SiteLink | undefined = target
-    ? { site: "tmdb", url: `https://www.themoviedb.org/${target.path}/${target.id}${czech ? "?language=cs-CZ" : ""}` }
+    ? { site: "tmdb", url: `https://www.themoviedb.org/${target.path}/${target.id}${czech ? `?language=${language === "sk" ? "sk-SK" : "cs-CZ"}` : ""}` }
     : undefined;
   const imdbId = imdbOf(id);
   const imdb: SiteLink | undefined = imdbId ? { site: "imdb", url: `https://www.imdb.com/title/${imdbId}/` } : undefined;
-  const csfd: SiteLink | undefined = czech && ids.csfd ? { site: "csfd", url: `https://www.csfd.cz/film/${ids.csfd}/` } : undefined;
+  const csfd: SiteLink | undefined = czech && ids.csfd ? { site: "csfd", url: `https://www.csfd.${language === "sk" ? "sk" : "cz"}/film/${ids.csfd}/` } : undefined;
   return (czech ? [csfd, tmdb, imdb] : [imdb, tmdb]).filter((link): link is SiteLink => Boolean(link));
 }

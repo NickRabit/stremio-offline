@@ -15,6 +15,8 @@ const SITE_ORDER: SiteLink["site"][] = ["csfd", "tmdb", "imdb"];
 export interface TitleChipsProps {
   /** The title's own kind, as the catalogue names it; without one the pill is left out. */
   kind?: string;
+  /** The age rating, drawn right after the kind. */
+  age?: ReactNode;
   trailer?: Trailer | null;
   links?: SiteLink[];
   /** The controls that belong in front of the chips, such as the catalogue's watch star. */
@@ -31,15 +33,16 @@ export interface TitleChipsProps {
 /** Everything that identifies a title, as one row of chips of one size: the caller's controls,
  *  the kind, the trailer and the sites that know the title. The catalogue detail, a library menu
  *  and a library detail draw the same row, so the three cannot drift apart. */
-export function TitleChips({ kind, trailer, links = [], leading, trailing, onTrailer, secureMode }: TitleChipsProps) {
+export function TitleChips({ kind, age, trailer, links = [], leading, trailing, onTrailer, secureMode }: TitleChipsProps) {
   useI18n();
   const { child } = useChildMode();
   const action = child ? null : trailerAction(trailer, secureMode);
   const sorted = child ? [] : [...links].sort((left, right) => SITE_ORDER.indexOf(left.site) - SITE_ORDER.indexOf(right.site));
-  if (!leading && !kind && !action && !sorted.length && !trailing) return null;
+  if (!leading && !kind && !age && !action && !sorted.length && !trailing) return null;
   return <div className="title-chips">
     {leading}
     {kind && <span className="pill">{kind}</span>}
+    {age ? <span className="title-age">{age}</span> : null}
     {action && (action.kind === "external"
       ? <a className="trailer-action" href={action.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")}><Play/>{t("trailers.openOnYouTube")}</a>
       : <button className="trailer-action" title={t("trailers.openHint")} aria-label={t("trailers.watch")} onClick={() => onTrailer(action.trailer)}><Play/>{t("trailers.watch")}</button>)}

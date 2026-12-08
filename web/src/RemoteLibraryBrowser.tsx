@@ -1461,7 +1461,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const detailChips = (item: RemoteItem): ReactNode =>
     <TitleChips
       kind={t(item.type === "movie" ? "catalog.oneMovie" : item.type === "series" ? "catalog.oneSeries" : "episodes.one")}
-      links={enrichment.links} onTrailer={onTrailer} secureMode={secureMode}/>;
+      onTrailer={onTrailer} secureMode={secureMode}/>;
   /** The metadata line: what the provider normalized, plus the genres it gave. */
   const detailFacts = (item: RemoteItem): string =>
     [itemFacts(item), (item.genres ?? []).map(genreLabel).join(" · ")].filter(Boolean).join(" · ");
@@ -2101,7 +2101,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             {...(onGallery ? { onGallery: (images) => onGallery(images, catalogue) } : {})}
             {...(heroItem && detailFacts(heroItem) ? { facts: detailFacts(heroItem) } : {})}
             originalLine={detailPieces.originalLine}
-            ratings={<DetailRatings age={detailPieces.ageBadge} imdb={detailScores.imdb} tmdb={detailScores.tmdb} tmdbVotes={detailScores.tmdbVotes}/>}
+            age={detailPieces.ageBadge}
+      ratings={<DetailRatings imdb={detailScores.imdb} tmdb={detailScores.tmdb} tmdbVotes={detailScores.tmdbVotes} rottenTomatoes={detailScores.rottenTomatoes} metacritic={detailScores.metacritic} letterboxd={detailScores.letterboxd} {...(detailScores.links ? { links: detailScores.links } : {})} sites={enrichment.links ?? []}/>}
             heroExtra={detailPieces.nextLine}
             {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
             {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}

@@ -737,7 +737,9 @@ describe("LocalLibraryDetail extra sources", () => {
     const line = [...host.querySelectorAll(".library-detail-hero .meta-line")].find((node) => node.textContent?.includes("GB"))!;
     expect(line.querySelector(".age-badge")).toBeNull();
     const ratings = host.querySelector(".detail-ratings")!;
-    expect(ratings.querySelector(".age-badge")!.textContent).toBe("R");
+    // The age rating sits in the top row, right after the kind, not among the scores.
+    expect(ratings.querySelector(".age-badge")).toBeNull();
+    expect(host.querySelector(".library-detail-chips .title-age .age-badge")!.textContent).toBe("R");
     expect(ratings.textContent).toContain("8.3");
     expect(ratings.querySelector(".tmdb")!.textContent).toBe("TMDB");
     expect(host.querySelector(".original-line")!.textContent).toContain("Heat");

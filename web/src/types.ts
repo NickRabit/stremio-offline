@@ -95,6 +95,10 @@ export interface TitleRatings {
   imdb?: string;
   tmdb?: number;
   tmdbVotes?: number;
+  rottenTomatoes?: number;
+  metacritic?: number;
+  letterboxd?: number;
+  links?: { rottenTomatoes?: string; metacritic?: string; letterboxd?: string };
 }
 export interface TitleVideo {
   key: string;
@@ -642,7 +646,7 @@ export interface Settings {
   downloadSourceProfile?: string;
   /** This account's default download rules for a new follow. */
   followSourceProfile?: string;
-  realDebridConfigured: boolean; tmdbConfigured: boolean;
+  realDebridConfigured: boolean; tmdbConfigured: boolean; mdblistConfigured?: boolean;
 }
 /** The instance keys the settings endpoints leave out for an ordinary account, which is told
  *  only what the ordinary interface behaves on: `secureMode` and `realDebridConfigured`. */
@@ -650,11 +654,11 @@ type AdminOnlySetting =
   | "concurrentDownloads" | "parallelPerProvider" | "downloadSegments"
   | "downloadWindow" | "downloadSpeedLimitMbps" | "serverTimeZone"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
-  | "addonRefreshHours" | "tmdbConfigured";
+  | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;
-export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; realDebridToken?: string; tmdbApiKey?: string };
+export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string };
 /** The media-server metadata a version 3 backup adds: the server's own metadata-only export,
  *  reused so a credential, generation or grant can never reach a settings file. */
 export type SettingsBackupMediaServers = MediaServerConfigurationExport;

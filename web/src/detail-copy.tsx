@@ -4,41 +4,131 @@ import { localeTag, t, useI18n } from "./i18n";
 import { imdbRating } from "./ImdbRating";
 import { TitleExtrasActions } from "./TitleExtras";
 import { trailerAction } from "./trailers";
-import type { TitleExtras, TitlePerson, Trailer } from "./types";
+import { useChildMode } from "./child-mode";
+import type { SiteLink, TitleExtras, TitlePerson, Trailer } from "./types";
 
 const SCORE = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
 const LINE_ROLES = ["director", "creator", "novel"] as const;
 
 const scoreText = (value: number) => new Intl.NumberFormat(localeTag(), SCORE).format(value);
+/** Metacritic's own bands: 61 and up favourable, 40–60 mixed, below 40 unfavourable. */
+export const metascoreTone = (value: number): "good" | "mixed" | "bad" => value >= 61 ? "good" : value >= 40 ? "mixed" : "bad";
+const inRange = (value: unknown, minimum: number, maximum: number): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : undefined;
+
+/** The scores' own sites. Only the address of the site itself is kept, so nothing in an answer
+ *  can turn a score into a link somewhere else. */
+const RATING_HOSTS = { rottenTomatoes: "www.rottentomatoes.com", metacritic: "www.metacritic.com", letterboxd: "letterboxd.com" } as const;
+type CriticSite = keyof typeof RATING_HOSTS;
+const siteUrl = (value: unknown, host: string): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.host === host ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+export interface DetailScores {
+  imdb?: string;
+  tmdb?: number;
+  tmdbVotes?: number;
+  rottenTomatoes?: number;
+  metacritic?: number;
+  letterboxd?: number;
+  /** The critics' pages, beside their scores. */
+  links?: Partial<Record<CriticSite, string>>;
+}
 
 /** IMDb from the extras when the server sent one, otherwise the catalogue meta the host already has. */
-export function ratingsFrom(extras: TitleExtras | null | undefined, meta?: { [key: string]: unknown } | null): { imdb?: string; tmdb?: number; tmdbVotes?: number } {
+export function ratingsFrom(extras: TitleExtras | null | undefined, meta?: { [key: string]: unknown } | null): DetailScores {
   const ratings = extras?.ratings ?? {};
   const raw = typeof ratings.imdb === "string" ? ratings.imdb.trim() : "";
   const imdb = /^\d+(\.\d+)?$/.test(raw) ? raw : imdbRating(meta ?? null) ?? undefined;
   const tmdb = typeof ratings.tmdb === "number" && Number.isFinite(ratings.tmdb) ? ratings.tmdb : undefined;
   const tmdbVotes = tmdb !== undefined && typeof ratings.tmdbVotes === "number" && Number.isFinite(ratings.tmdbVotes) && ratings.tmdbVotes >= 0
     ? ratings.tmdbVotes : undefined;
+  const rottenTomatoes = inRange(ratings.rottenTomatoes, 0, 100);
+  const metacritic = inRange(ratings.metacritic, 0, 100);
+  const letterboxd = inRange(ratings.letterboxd, 0, 5);
+  const links: Partial<Record<CriticSite, string>> = {};
+  for (const site of Object.keys(RATING_HOSTS) as CriticSite[]) {
+    const url = siteUrl(ratings.links?.[site], RATING_HOSTS[site]);
+    if (url) links[site] = url;
+  }
   return {
     ...(imdb ? { imdb } : {}),
     ...(tmdb !== undefined ? { tmdb } : {}),
     ...(tmdbVotes !== undefined ? { tmdbVotes } : {}),
+    ...(rottenTomatoes !== undefined ? { rottenTomatoes } : {}),
+    ...(metacritic !== undefined ? { metacritic } : {}),
+    ...(letterboxd !== undefined ? { letterboxd } : {}),
+    ...(Object.keys(links).length ? { links } : {}),
   };
 }
 
-/** Age, IMDb and TMDB, each only when it is known. The site names are trademarks. */
-export function DetailRatings({ age, imdb, tmdb, tmdbVotes }: { age?: ReactNode; imdb?: string; tmdb?: number; tmdbVotes?: number }) {
+/** One score: a link to the site that gave it when there is one (never for a child), else a plain pill. */
+function RatePill({ href, site, label, children }: { href?: string; site: string; label: string; children: ReactNode }) {
+  const { child } = useChildMode();
+  if (href && !child) {
+    const open = t("links.openOn", { site });
+    return <a className="detail-rate linked" href={href} target="_blank" rel="noopener noreferrer"
+      title={label === site ? open : `${label} · ${open}`} aria-label={label === site ? open : label}>{children}</a>;
+  }
+  return <span className="detail-rate" title={label} aria-label={label}>{children}</span>;
+}
+
+/** Age, the scores and the sites that know the title, in one row. A site the title has a page on
+ *  but no score from (ČSFD, whose scores are not to be had) is still a link here, so the row
+ *  replaces the site chips the detail used to draw above the title. The site names are trademarks. */
+export function DetailRatings({ age, imdb, tmdb, tmdbVotes, rottenTomatoes, metacritic, letterboxd, links, sites = [] }: DetailScores & {
+  age?: ReactNode;
+  /** The sites the server linked for this title in this language (ČSFD, TMDB, IMDb). */
+  sites?: SiteLink[];
+}) {
   useI18n();
+  const { child } = useChildMode();
+  const site = (name: SiteLink["site"]) => child ? undefined : sites.find((link) => link.site === name)?.url;
   const imdbNumber = imdb === undefined ? Number.NaN : Number(imdb);
   const imdbText = Number.isFinite(imdbNumber) ? scoreText(imdbNumber) : undefined;
   const tmdbText = tmdb !== undefined && Number.isFinite(tmdb) ? scoreText(tmdb) : undefined;
   const votes = tmdbText !== undefined && tmdbVotes !== undefined
     ? new Intl.NumberFormat(localeTag(), { notation: "compact" }).format(tmdbVotes) : undefined;
-  if (!age && !imdbText && !tmdbText) return null;
+  const rottenTomatoesValue = inRange(rottenTomatoes, 0, 100);
+  const metacriticValue = inRange(metacritic, 0, 100);
+  const letterboxdValue = inRange(letterboxd, 0, 5);
+  // Every score is drawn out of ten, like IMDb and TMDB: Rotten Tomatoes and Metacritic count to
+  // a hundred, Letterboxd to five.
+  const rottenTomatoesText = rottenTomatoesValue === undefined ? undefined : scoreText(rottenTomatoesValue / 10);
+  const metacriticText = metacriticValue === undefined ? undefined : scoreText(metacriticValue / 10);
+  const letterboxdText = letterboxdValue === undefined ? undefined : scoreText(letterboxdValue * 2);
+  const csfdUrl = site("csfd");
+  const imdbUrl = site("imdb");
+  const tmdbUrl = site("tmdb");
+  if (!age && !imdbText && !tmdbText && !rottenTomatoesText && !metacriticText && !letterboxdText && !csfdUrl && !imdbUrl && !tmdbUrl) return null;
   return <div className="detail-ratings">
     {age ? <span className="detail-rate age">{age}</span> : null}
-    {imdbText ? <span className="detail-rate"><b className="imdb">IMDb</b>{imdbText}</span> : null}
-    {tmdbText ? <span className="detail-rate"><b className="tmdb">TMDB</b>{tmdbText}{votes ? <small>{votes}</small> : null}</span> : null}
+    {imdbText || imdbUrl
+      ? <RatePill href={imdbUrl} site="IMDb" label={imdbText ? `IMDb ${imdbText}` : "IMDb"}><b className="imdb">IMDb</b>{imdbText}</RatePill> : null}
+    {tmdbText || tmdbUrl
+      ? <RatePill href={tmdbUrl} site="TMDB" label={tmdbText ? `TMDB ${tmdbText}` : "TMDB"}><b className="tmdb">TMDB</b>{tmdbText}{votes ? <small>{votes}</small> : null}</RatePill> : null}
+    {rottenTomatoesText && rottenTomatoesValue !== undefined
+      ? <RatePill href={child ? undefined : links?.rottenTomatoes} site="Rotten Tomatoes" label={t("detail.ratingRottenTomatoes", { value: rottenTomatoesText })}>
+        <b className={`rt${rottenTomatoesValue < 60 ? " rotten" : ""}`}>RT</b>{rottenTomatoesText}
+      </RatePill>
+      : null}
+    {metacriticText && metacriticValue !== undefined
+      ? <RatePill href={child ? undefined : links?.metacritic} site="Metacritic" label={`Metacritic ${metacriticText}`}>
+        <b className={`metacritic ${metascoreTone(metacriticValue)}`}>MC</b>{metacriticText}
+      </RatePill>
+      : null}
+    {letterboxdText
+      ? <RatePill href={child ? undefined : links?.letterboxd} site="Letterboxd" label={`Letterboxd ${letterboxdText}`}>
+        <b className="letterboxd" aria-hidden="true"><i/><i/><i/></b>{letterboxdText}
+      </RatePill>
+      : null}
+    {csfdUrl ? <RatePill href={csfdUrl} site="ČSFD" label="ČSFD"><b className="csfd">ČSFD</b></RatePill> : null}
   </div>;
 }
 

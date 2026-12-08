@@ -11,7 +11,7 @@ const library = (over: Partial<LibraryRecord> & { id: string; root: string }): L
 });
 
 test("a backup keeps the settings, the order and the addon's sensitive URL", () => {
-  const settings = { ...defaultSettings(), concurrentDownloads: 4, audioLanguage: "sk", realDebridToken: "rd-secret", libraryScanPauseOnDownload: true, catalogTileShape: "wide" as const, libraryTileShape: "wide" as const, favoritesTileShape: "poster" as const, resumeTileShape: "wide" as const, followingTileShape: "poster" as const, listsTileShape: "wide" as const, homeTileShape: "poster" as const, startView: "home" as const, libraryShelf: "favorites" as const, homeLayout: { order: ["resume", "favorites"], hidden: ["recent"], feeds: [] }, downloadSourceProfile: "download-profile", followSourceProfile: "follow-profile", requireAdminTwoFactor: true };
+  const settings = { ...defaultSettings(), concurrentDownloads: 4, audioLanguage: "sk", realDebridToken: "rd-secret", tmdbApiKey: "tmdb-secret", mdblistApiKey: "mdblist-secret", libraryScanPauseOnDownload: true, catalogTileShape: "wide" as const, libraryTileShape: "wide" as const, favoritesTileShape: "poster" as const, resumeTileShape: "wide" as const, followingTileShape: "poster" as const, listsTileShape: "wide" as const, homeTileShape: "poster" as const, startView: "home" as const, libraryShelf: "favorites" as const, homeLayout: { order: ["resume", "favorites"], hidden: ["recent"], feeds: [] }, downloadSourceProfile: "download-profile", followSourceProfile: "follow-profile", requireAdminTwoFactor: true };
   const backup = createSettingsBackup(settings, [{
     key: "secret-key", manifestUrl: "https://example.com/token/abc/manifest.json", role: "source", enabled: false, globalSearch: false,
     addedAt: "2026-01-01T00:00:00.000Z", downloadSettings: defaultDownloadSettings(),
@@ -19,6 +19,8 @@ test("a backup keeps the settings, the order and the addon's sensitive URL", () 
   }]);
   assert.equal(backup.settings.concurrentDownloads, 4);
   assert.equal(backup.settings.realDebridToken, "rd-secret");
+  assert.equal(backup.settings.tmdbApiKey, "tmdb-secret");
+  assert.equal(backup.settings.mdblistApiKey, "mdblist-secret");
   assert.equal("twoFactor" in backup, false);
   assert.equal("requireAdminTwoFactor" in backup.settings, false);
   assert.equal(parseSettingsBackup(backup).settings.libraryScanPauseOnDownload, true);
@@ -33,6 +35,7 @@ test("a backup keeps the settings, the order and the addon's sensitive URL", () 
   assert.equal(parseSettingsBackup(backup).settings.libraryShelf, "favorites", "the library shelf survives a backup round trip");
   assert.equal(parseSettingsBackup(backup).settings.downloadSourceProfile, "download-profile");
   assert.equal(parseSettingsBackup(backup).settings.followSourceProfile, "follow-profile");
+  assert.equal(parseSettingsBackup(backup).settings.mdblistApiKey, "mdblist-secret");
   assert.deepEqual(parseSettingsBackup(backup).settings.homeLayout, { order: ["resume", "favorites"], hidden: ["recent"], feeds: [] }, "the personal Home layout survives a backup round trip");
   assert.equal(backup.addons[0].manifestUrl, "https://example.com/token/abc/manifest.json");
   assert.equal(backup.addons[0].globalSearch, false);

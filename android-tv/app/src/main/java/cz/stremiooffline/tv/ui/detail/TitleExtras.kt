@@ -110,6 +110,9 @@ const val TagTitleExtrasNextEpisode = "title_extras_next_episode"
 const val TagTitleExtrasRatings = "title_extras_ratings"
 const val TagTitleExtrasImdb = "title_extras_imdb"
 const val TagTitleExtrasTmdb = "title_extras_tmdb"
+const val TagTitleExtrasRottenTomatoes = "title_extras_rotten_tomatoes"
+const val TagTitleExtrasMetacritic = "title_extras_metacritic"
+const val TagTitleExtrasLetterboxd = "title_extras_letterboxd"
 const val TagTitleExtrasVideos = "title_extras_videos"
 const val TagTitleTech = "title_tech"
 
@@ -322,6 +325,9 @@ fun TitleExtraFacts(
   val imdb = extras.ratings.imdb?.trim()?.takeIf { it.isNotEmpty() }
     ?: imdbFallback?.trim()?.takeIf { it.isNotEmpty() }
   val tmdb = extras.ratings.tmdb
+  val rottenTomatoes = extras.ratings.rottenTomatoes
+  val metacritic = extras.ratings.metacritic
+  val letterboxd = extras.ratings.letterboxd
   val factsLine = if (imdb != null) {
     metaLine.split(" · ").filterNot { it.startsWith("★") }.joinToString(" · ")
   } else {
@@ -358,8 +364,17 @@ fun TitleExtraFacts(
     if (factsLine.isNotBlank()) {
       Text(factsLine, color = Tokens.Muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
-    if (age != null || imdb != null || tmdb != null) {
-      RatingsRow(age = age, imdb = imdb, tmdb = tmdb, tmdbVotes = extras.ratings.tmdbVotes, locale = uiLocale)
+    if (age != null || imdb != null || tmdb != null || rottenTomatoes != null || metacritic != null || letterboxd != null) {
+      RatingsRow(
+        age = age,
+        imdb = imdb,
+        tmdb = tmdb,
+        tmdbVotes = extras.ratings.tmdbVotes,
+        rottenTomatoes = rottenTomatoes,
+        metacritic = metacritic,
+        letterboxd = letterboxd,
+        locale = uiLocale,
+      )
     }
     if (nextEpisodeShown) {
       val next = extras.nextEpisode ?: return@Column
@@ -390,6 +405,9 @@ private fun RatingsRow(
   imdb: String?,
   tmdb: Double?,
   tmdbVotes: Long?,
+  rottenTomatoes: Int?,
+  metacritic: Int?,
+  letterboxd: Double?,
   locale: Locale,
 ) {
   Row(
@@ -432,6 +450,66 @@ private fun RatingsRow(
         modifier = Modifier.testTag(TagTitleExtrasTmdb),
       )
     }
+    // Every score is drawn out of ten, like IMDb and TMDB: Rotten Tomatoes and Metacritic count
+    // to a hundred, Letterboxd to five.
+    rottenTomatoes?.let { value ->
+      val text = ratingText((value / 10.0).toString(), locale)
+      val description = stringResource(R.string.detail_rating_rotten_tomatoes, text)
+      // Rotten Tomatoes calls a score under 60 % rotten and draws it as a green splat.
+      val rotten = value < 60
+      RatingPill(
+        label = "RT",
+        value = text,
+        labelColor = if (rotten) Color(0xFF08240F) else Color.White,
+        labelBackground = SolidColor(if (rotten) Color(0xFF0AC855) else Color(0xFFFA320A)),
+        modifier = Modifier
+          .testTag(TagTitleExtrasRottenTomatoes)
+          .semantics { contentDescription = description },
+      )
+    }
+    metacritic?.let { value ->
+      val text = ratingText((value / 10.0).toString(), locale)
+      RatingPill(
+        label = "MC",
+        value = text,
+        // The Metascore's band colours the MC mark, the way Rotten Tomatoes colours its own.
+        labelColor = Color(0xFF111111),
+        labelBackground = SolidColor(metascoreColor(value)),
+        modifier = Modifier
+          .testTag(TagTitleExtrasMetacritic)
+          .semantics { contentDescription = "Metacritic $text" },
+      )
+    }
+    letterboxd?.let { value ->
+      val text = ratingText((value * 2).toString(), locale)
+      RatingPill(
+        label = "Letterboxd",
+        value = text,
+        labelColor = Color.Transparent,
+        labelBackground = SolidColor(Color.Transparent),
+        labelSlot = { LetterboxdDots() },
+        modifier = Modifier
+          .testTag(TagTitleExtrasLetterboxd)
+          .semantics { contentDescription = "Letterboxd $text" },
+      )
+    }
+  }
+}
+
+/** Metacritic's own bands: 61 and up favourable, 40–60 mixed, below 40 unfavourable. */
+internal fun metascoreColor(value: Int): Color = when {
+  value >= 61 -> Color(0xFF00CE7A)
+  value >= 40 -> Color(0xFFFFBD3F)
+  else -> Color(0xFFFF6874)
+}
+
+/** Letterboxd's three dots, which say the name in less room than the word. */
+@Composable
+private fun LetterboxdDots() {
+  Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+    listOf(Color(0xFFFF8000), Color(0xFF00E054), Color(0xFF40BCF4)).forEach { color ->
+      Box(Modifier.size(6.dp).background(color, CircleShape))
+    }
   }
 }
 
@@ -442,6 +520,7 @@ private fun RatingPill(
   labelColor: Color,
   labelBackground: Brush,
   modifier: Modifier = Modifier,
+  labelSlot: (@Composable () -> Unit)? = null,
 ) {
   val shape = RoundedCornerShape(5.dp)
   Row(
@@ -452,13 +531,17 @@ private fun RatingPill(
     horizontalArrangement = Arrangement.spacedBy(6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(
-      label,
-      color = labelColor,
-      fontSize = 8.5.sp,
-      fontWeight = FontWeight.Black,
-      modifier = Modifier.background(labelBackground, shape).padding(horizontal = 5.dp, vertical = 2.dp),
-    )
+    if (labelSlot != null) {
+      labelSlot()
+    } else {
+      Text(
+        label,
+        color = labelColor,
+        fontSize = 8.5.sp,
+        fontWeight = FontWeight.Black,
+        modifier = Modifier.background(labelBackground, shape).padding(horizontal = 5.dp, vertical = 2.dp),
+      )
+    }
     Text(value, color = Tokens.Text, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
   }
 }

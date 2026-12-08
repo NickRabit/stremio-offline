@@ -842,7 +842,9 @@ describe("CatalogueTitleDetail extras", () => {
     expect(line.querySelector(".age-badge")).toBeNull();
     expect(line.textContent).toContain("1995 · Crime · Drama");
     const ratings = host.querySelector(".detail-ratings")!;
-    expect(ratings.querySelector(".age-badge")!.textContent).toBe("PG-13");
+    // The age rating sits in the top row, right after the kind, not among the scores.
+    expect(ratings.querySelector(".age-badge")).toBeNull();
+    expect(host.querySelector(".library-detail-chips .title-age .age-badge")!.textContent).toBe("PG-13");
     expect(ratings.textContent).toContain("9.1");
     expect(ratings.querySelector(".tmdb")!.textContent).toBe("TMDB");
     expect(ratings.textContent).toContain(new Intl.NumberFormat("en-GB", { notation: "compact" }).format(32000));

@@ -281,7 +281,8 @@ describe("LibraryTitleDetail sources", () => {
     click(row.querySelector('button[aria-label="Open folder"]'));
     expect(onOpenFolder).toHaveBeenCalled();
     expect(row.querySelector(".detail-secondary .watch-star")).not.toBeNull();
-    expect(host.querySelector(".library-detail-chips .watch-star")).toBeNull();
+    // The title's own actions repeat at the top, where a series does not hide them under episodes.
+    expect(host.querySelector(".library-detail-chips .watch-star")).not.toBeNull();
   });
 });
 
@@ -484,12 +485,20 @@ describe("LibraryTitleDetail favourite and action row", () => {
     expect(host.querySelector('.detail-secondary button[aria-label="Add to list"]')).toBeNull();
   });
 
-  it("keeps the favourite out of the chip row, and keeps its own semantics", () => {
+  it("repeats the favourite and the list after the kind at the top, with the same semantics", () => {
     const onToggleFavorite = vi.fn();
-    render({ chips: titleChips("One film"), favorite: true, onToggleFavorite });
+    const onAddToList = vi.fn();
+    render({ chips: titleChips("One film"), favorite: true, onToggleFavorite, onAddToList });
     const row = chipsRow()!;
+    const top = row.querySelector<HTMLButtonElement>("button.title-action.watch-star")!;
+    expect([...row.children].map((child) => child.className)).toEqual(["title-chips", "title-action watch-star on", "title-action"]);
+    expect(top.getAttribute("aria-pressed")).toBe("true");
+    expect(top.getAttribute("aria-label")).toBe("Remove from favorites");
+    click(top);
+    expect(onToggleFavorite).toHaveBeenLastCalledWith(false);
+    click(row.querySelector('button[aria-label="Add to list"]'));
+    expect(onAddToList).toHaveBeenCalledTimes(1);
     const star = favoriteButton()!;
-    expect(row.querySelector("button.watch-star")).toBeNull();
     expect(row.querySelector(".title-chips")).not.toBeNull();
     expect(star.classList.contains("watch-star")).toBe(true);
     expect(star.classList.contains("on")).toBe(true);

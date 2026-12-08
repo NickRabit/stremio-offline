@@ -227,8 +227,10 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       const id = String(req.params.id);
       const viewer = viewerOf(currentUser(req));
       const apiKey = store.settings().tmdbApiKey;
+      const mdblistApiKey = store.settings().mdblistApiKey?.trim();
       const extras = await titleExtras(type, id, language, {
         ...(apiKey ? { tmdb: { apiKey, language } } : {}),
+        ...(mdblistApiKey ? { mdblist: { apiKey: mdblistApiKey } } : {}),
         meta: () => cachedMeta(type, id, language, viewer, { artwork: true, signal: disconnect.signal }),
         copies: (copyType, copyId) =>
           viewer ? localCopies(copyType, copyId, viewer) : Promise.resolve([]),

@@ -195,6 +195,9 @@ function parseSettings(value: unknown): Settings {
     defaultSeriesLibrary: typeof source.defaultSeriesLibrary === "string" ? source.defaultSeriesLibrary : "",
     realDebridToken: typeof source.realDebridToken === "string" ? source.realDebridToken.trim() : fallback.realDebridToken,
     tmdbApiKey: typeof source.tmdbApiKey === "string" ? source.tmdbApiKey.trim() : fallback.tmdbApiKey,
+    ...(typeof source.mdblistApiKey === "string"
+      ? { mdblistApiKey: source.mdblistApiKey.trim() }
+      : fallback.mdblistApiKey ? { mdblistApiKey: fallback.mdblistApiKey } : {}),
   };
 }
 

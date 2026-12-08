@@ -220,6 +220,65 @@ stream-only addon. Any other catalogue addon that declares metadata is used as
 well for browsing and for an explicit search, and stays fully removable — but it
 is never evidence for an automatic binding.
 
+## Ratings from MDBList
+
+An administrator can save an MDBList API key in **Settings → Services**, next to
+the TMDB key. Without a key the server makes no MDBList request and title details
+stay unchanged. With a key, web, desktop and Android TV title details can show
+Rotten Tomatoes critics, Metacritic critics and Letterboxd beside IMDb and TMDB
+when MDBList knows the title.
+
+Lookups use a bounded memory cache for 24 hours; there is no disk cache. Free
+MDBList keys allow 1,000 requests a day for the whole account. The server also
+pauses MDBList lookups when the service asks it to retry later.
+
+### The ratings row
+
+In the full title detail on the web and desktop, the ratings row is also where
+the title's sites are linked. Each score opens its own page on that site: IMDb,
+TMDB, Rotten Tomatoes, Metacritic and Letterboxd. The site chips that used to
+sit above the title are gone from the three full details and from the catalogue
+side panel, which draws the same ratings row under its facts. The library menu
+keeps them, because it has no ratings row.
+
+The row above the title says what the title is on the left and what can be
+done with it on the right:
+
+- **Left:** the kind (film or series), the trailer and the age rating.
+- **Right:** the favourite star, Add to list and following (a catalogue
+  series).
+
+These concern the whole title, so a series no longer hides them under its
+episode list. The trailer, the favourite and the list stay in the action row
+under Play as well. On a phone the actions are round icons without labels.
+
+The catalogue side panel draws its row the same way, with icons, and ends the
+right side with the way into the full detail. That button wears the accent,
+in the panel and in its header on a phone, because it is the panel's main
+step.
+
+- **Sites without a score.** A site with a page but no score is still a link:
+  IMDb or TMDB without a score, and ČSFD.
+- **ČSFD.** It has no API, and its pages sit behind a bot challenge, so it is
+  never a score, only a link. It appears for Czech and Slovak readers only;
+  Slovak readers get `csfd.sk`.
+- **Compact marks.**
+  - A Rotten Tomatoes score under 6.0 (60 %) is drawn green ("rotten").
+  - The `MC` mark takes Metacritic's own colour band for the score (green,
+    yellow, red), the way the Rotten Tomatoes mark turns green.
+  - Letterboxd is shown as its three dots.
+  - Every score is shown out of ten with one decimal, like IMDb and TMDB, and
+    without a percent sign: Rotten Tomatoes 91 % reads 9.1, Metascore 82 reads
+    8.2, Letterboxd 4.3 of five reads 8.6. The colours still follow each site's
+    own scale.
+  - The full names are in the tooltip and the accessible label.
+- **Narrow columns.** In a column of 560 px or less, the row gets tighter and
+  drops TMDB's vote count. A tablet keeps one line. A phone shows two centred
+  lines.
+- **Children.** The detail does not load the title extras for a child account,
+  so a child sees neither the MDBList scores nor any links.
+- **Android TV.** It shows the same marks, without links.
+
 ## Related
 
 - [libraries.md](libraries.md) — roots, types, per-library switches, removal.

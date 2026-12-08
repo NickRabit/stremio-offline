@@ -168,7 +168,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: Plug,
     title: "settings.section.services",
     text: "settings.section.servicesText",
-    terms: ["tmdb.title", "debrid.title", "notifyAdmin.title"],
+    terms: ["tmdb.title", "mdblist.title", "debrid.title", "notifyAdmin.title"],
   },
   {
     id: "backup",
