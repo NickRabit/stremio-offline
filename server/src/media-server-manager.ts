@@ -210,6 +210,8 @@ const MATCH_CANDIDATE_MAX = 40;
 const MATCH_STREAM_MAX = 200;
 /** A page asked for one season's episodes: the one parent-scoped page an episode match reads. */
 const MATCH_EPISODE_PAGE_LIMIT = 200;
+/** Pages of one season read while looking for an episode: 2,000 episodes. */
+const MATCH_EPISODE_PAGES = 10;
 /** How long one proven live session's identity, account policy and view list stay usable. */
 const SESSION_FACTS_TTL_MS = 30_000;
 /** How long one item or parent membership proof stays usable once it was proved. */
@@ -3702,19 +3704,26 @@ export class MediaServerManager {
       examined += 1;
       const series = await this.verifiedDetail(authority, request, library, connection, session, candidate.id);
       if (series.type !== "series" || !remoteIdsMatch(target.ids, series.providerIds)) continue;
-      const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, { kind: "item", id: series.id }, providerLibraryScope(library), {
-        mode: "titles",
-        type: "episode",
-        season: target.season,
-        limit: MATCH_EPISODE_PAGE_LIMIT,
-        sort: "name",
-        order: "asc",
-      }, request));
-      this.recheckContent(authority, request, library.id, connection);
-      for (const row of page.items) {
-        if (row.type !== "episode" || !episodeCovers(row, target)) continue;
-        const fresh = await this.verifiedDetail(authority, request, library, connection, session, row.id);
-        if (this.freshMatch(target, fresh)) items.push(fresh);
+      // A long season runs past one page; its later pages are read only while nothing matched.
+      let cursor: string | undefined;
+      for (let pages = 0; pages < MATCH_EPISODE_PAGES && items.length === 0; pages += 1) {
+        const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, { kind: "item", id: series.id }, providerLibraryScope(library), {
+          mode: "titles",
+          type: "episode",
+          season: target.season,
+          limit: MATCH_EPISODE_PAGE_LIMIT,
+          sort: "name",
+          order: "asc",
+          ...(cursor === undefined ? {} : { cursor }),
+        }, request));
+        this.recheckContent(authority, request, library.id, connection);
+        for (const row of page.items) {
+          if (row.type !== "episode" || !episodeCovers(row, target)) continue;
+          const fresh = await this.verifiedDetail(authority, request, library, connection, session, row.id);
+          if (this.freshMatch(target, fresh)) items.push(fresh);
+        }
+        cursor = page.cursor;
+        if (cursor === undefined) break;
       }
       if (items.length > 0) break;
     }

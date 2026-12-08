@@ -634,4 +634,9 @@ test("a restore keeps a rebuilt Plex section beside the old one, as attaching do
   });
   assert.equal(prepareMediaServerConfiguration(configuration([library("b", "uuid-old"), library("c", "uuid-new")])).libraries.length, 2);
   assert.throws(() => prepareMediaServerConfiguration(configuration([library("b", "uuid-old"), library("c", "uuid-old")])), /repeats a remote library/);
+  // Jellyfin has no section identity: a UUID on one record does not make a second copy distinct.
+  const jellyfin = configuration([library("b", "uuid-old"), { ...library("c", "x"), remoteUuid: undefined }]);
+  (jellyfin.connections[0] as Record<string, unknown>).provider = "jellyfin";
+  (jellyfin.connections[0] as Record<string, unknown>).baseUrl = "http://192.168.1.5:8096";
+  assert.throws(() => prepareMediaServerConfiguration(jellyfin), /repeats a remote library/);
 });

@@ -461,8 +461,10 @@ function readConfigurationExport(input: unknown): { connections: ExportedMediaCo
     if (capabilitiesOf(provider)?.namespacedItemIds === true && library.remoteUuid === undefined) {
       throw invalid("The exported library has no section UUID.");
     }
-    // The same identity attaching uses: a rebuilt section reuses its key under a new UUID.
-    const key = JSON.stringify([library.connectionId, library.remoteId, library.remoteUuid ?? null]);
+    // The same identity attaching uses: a rebuilt Plex section reuses its key under a new UUID.
+    // Kinds without a section identity are one library per key, whatever a record claims.
+    const namespaced = capabilitiesOf(provider)?.namespacedItemIds === true;
+    const key = JSON.stringify([library.connectionId, library.remoteId, namespaced ? library.remoteUuid ?? null : null]);
     if (seenRemote.has(key)) throw invalid("The exported configuration repeats a remote library.");
     seenRemote.add(key);
     libraries.push(library);

@@ -16,6 +16,7 @@ interface Call {
   operation: keyof PlexOperationArgs;
   args: any;
   token?: string;
+  signal?: AbortSignal;
 }
 
 type Reply = unknown | { body: unknown; headers?: Headers | Record<string, string> };
@@ -30,8 +31,8 @@ function transport(handler: (call: Call) => Reply): {
       const reply = handler({ operation, args: structuredClone(args), ...(token === undefined ? {} : { token }) });
       return isEnvelope(reply) ? reply.body : reply;
     },
-    requestJsonWithHeaders: async (operation, args, token) => {
-      const call = { operation, args: structuredClone(args), ...(token === undefined ? {} : { token }) };
+    requestJsonWithHeaders: async (operation, args, token, signal) => {
+      const call = { operation, args: structuredClone(args), ...(token === undefined ? {} : { token }), ...(signal === undefined ? {} : { signal }) };
       calls.push(call);
       const reply = await handler(call);
       if (isEnvelope(reply)) {
@@ -603,10 +604,16 @@ test("a Plex index scan one caller leaves keeps running for the caller still wai
   const data = await fixture("films-all");
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const made = transport(({ operation, args }) => {
+  // The fake honours the scan's own signal, as the real transport does.
+  const scan = (signal?: AbortSignal) => new Promise<unknown>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    void gate.then(() => resolve(structuredClone(data)));
+  });
+  const made = transport(({ operation, args, signal }) => {
     if (operation === "sectionAll") {
       if (args.guid !== undefined) return { MediaContainer: { ...data.MediaContainer, size: 0, totalSize: 0, Metadata: [] } };
-      return gate.then(() => structuredClone(data));
+      return scan(signal);
     }
     throw new MediaServerError("not-found", "unexpected request");
   });
@@ -615,8 +622,59 @@ test("a Plex index scan one caller leaves keeps running for the caller still wai
   const first = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999991" }, "movie", undefined, leaving.signal);
   const second = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999992" }, "movie");
   await new Promise((resolve) => setImmediate(resolve));
+  const scans = made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined);
+  assert.equal(scans.length, 1);
   leaving.abort(new MediaServerError("cancelled", "left"));
+  assert.equal(scans[0]!.signal?.aborted, false, "the scan goes on while a caller still waits");
   release();
   await assert.rejects(first, { code: "cancelled" });
   assert.deepEqual(await second, []);
+});
+
+test("a Plex index scan stops when the last caller waiting for it leaves", async () => {
+  const data = await fixture("films-all");
+  const made = transport(({ operation, args, signal }) => {
+    if (operation === "sectionAll") {
+      if (args.guid !== undefined) return { MediaContainer: { ...data.MediaContainer, size: 0, totalSize: 0, Metadata: [] } };
+      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    }
+    throw new MediaServerError("not-found", "unexpected request");
+  });
+  const target = { kind: "library", id: "1" } as const;
+  const one = new AbortController();
+  const two = new AbortController();
+  const first = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999991" }, "movie", undefined, one.signal);
+  const second = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999992" }, "movie", undefined, two.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  const scan = made.calls.find((call) => call.operation === "sectionAll" && call.args.guid === undefined)!;
+  one.abort(new MediaServerError("cancelled", "left"));
+  assert.equal(scan.signal?.aborted, false);
+  two.abort(new MediaServerError("cancelled", "left"));
+  assert.equal(scan.signal?.aborted, true, "nobody waits, so the scan is cancelled");
+  await assert.rejects(first, { code: "cancelled" });
+  await assert.rejects(second, { code: "cancelled" });
+  // The next miss starts a fresh scan instead of joining the cancelled one.
+  const three = new AbortController();
+  const third = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999993" }, "movie", undefined, three.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  three.abort(new MediaServerError("cancelled", "left"));
+  await assert.rejects(third, { code: "cancelled" });
+  assert.equal(made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined).length, 2);
+});
+
+test("Plex finds a season the server lists on a short second page", async () => {
+  const seasons = [seasonRow("31", "3", 1), seasonRow("32", "3", 2)];
+  const made = transport(({ operation, args }) => {
+    if (operation === "metadata" && args.ratingKey === "3") return showRows([showRow("3")]);
+    // One season per answer, whatever size was asked for.
+    if (operation === "children" && args.ratingKey === "3") return showRows(seasons.slice(args.start, args.start + 1), 2, args.start);
+    if (operation === "children" && args.ratingKey === "32") return showRows([episodeRow("501", "3", "32", 2, 1)], 1, args.start);
+    throw new MediaServerError("not-found", "unexpected request");
+  });
+  await made.provider.detail("token", "account", "3");
+  const page = await made.provider.pageDirectory("token", "account", { kind: "item", id: "3" }, shows, {
+    mode: "titles", type: "episode", season: 2, limit: 200, sort: "name", order: "asc",
+  });
+  assert.deepEqual(page.items.map((item) => item.id), ["501"]);
+  assert.deepEqual(made.calls.filter((call) => call.operation === "children" && call.args.ratingKey === "3").map((call) => call.args.start), [0, 1]);
 });

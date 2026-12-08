@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -82,7 +83,8 @@ test("a library identity separates the keys of a rebuilt section and leaves othe
   const parts = { connectionId: "conn-1", targetKind: "item", itemId: "item-1", imageType: "Primary", size: "", tag: "t1" } as const;
   assert.notEqual(remoteImageKey({ ...parts, libraryUuid: "uuid-old" }), remoteImageKey({ ...parts, libraryUuid: "uuid-new" }));
   assert.notEqual(remoteImageKey({ ...parts, libraryUuid: "uuid-old" }), remoteImageKey(parts));
-  assert.equal(remoteImageKey(parts), keyOf("t1"), "a key without a library identity is the one it always was");
+  const before = createHash("sha256").update(["conn-1", "item", "item-1", "Primary", "", "t1"].join("\u0000")).digest("hex");
+  assert.equal(remoteImageKey(parts), before, "a key without a library identity is the one it always was");
 });
 
 test("loading the remote image index keeps at most eight stats in flight", async () => {

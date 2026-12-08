@@ -613,7 +613,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     signal?: AbortSignal,
   ): Promise<ProviderPage> {
     let season: ProviderItem | undefined;
-    for (let offset = 0; season === undefined; offset += PAGE_MAX) {
+    for (let offset = 0; season === undefined;) {
       const seasons = await sectionPage(
         token, accountId, target, library, "children",
         { ratingKey: target.id, start: offset, size: PAGE_MAX }, offset, PAGE_MAX, "", signal,
@@ -622,6 +622,8 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       );
       season = seasons.items.find((item) => item.season === seasonNumber);
       if (seasons.rawCount === 0 || offset + seasons.rawCount >= seasons.total) break;
+      // A server may answer with fewer rows than asked; the next page starts after what came.
+      offset += seasons.rawCount;
     }
     if (season === undefined) return { items: [], total: 0 };
     const result = await sectionPage(

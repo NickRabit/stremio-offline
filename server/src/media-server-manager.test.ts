@@ -2765,6 +2765,22 @@ test("matchingItems resolves an episode only through a proven series parent and 
   });
 });
 
+test("matchingItems follows a long season past its first page until the episode is found", async () => {
+  await withHarness(async (harness) => {
+    const show: ProviderItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt1" } };
+    const episodes: ProviderItem[] = Array.from({ length: 201 }, (_, index) => ({
+      id: `e${index + 1}`, name: `E${index + 1}`, type: "episode", seriesId: "show", season: 1, episode: index + 1, providerIds: {},
+    }));
+    const { library } = await seedMatchLibrary(harness, [show, ...episodes]);
+    assert.deepEqual((await harness.manager.matchingItems(harness.admin, library.id, "series", "tt1:1:201")).map((item) => item.id), ["e201"]);
+    const pages = harness.server.directoryCalls.filter((call) => call.parentId === "show").length;
+    harness.server.directoryCalls.length = 0;
+    assert.deepEqual((await harness.manager.matchingItems(harness.admin, library.id, "series", "tt1:1:3")).map((item) => item.id), ["e3"]);
+    assert.equal(pages, 2, "the second page is read because the first held no match");
+    assert.equal(harness.server.directoryCalls.filter((call) => call.parentId === "show").length, 1, "a match on the first page stops there");
+  });
+});
+
 test("matchedVersions returns the verified versions and bounds the stream budget", async () => {
   await withHarness(async (harness) => {
     const { library } = await seedMatchLibrary(harness, [
