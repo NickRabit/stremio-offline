@@ -90,7 +90,10 @@
 .detail-panel .hero .title-chips .pill{order:-3}
 .detail-panel .hero .title-chips .trailer-action{order:-2}
 .detail-panel .hero .title-chips .title-age{order:-1}
-.detail-panel .hero .title-chips .title-age,.detail-panel .hero .title-chips:not(:has(.title-age)) .trailer-action,.detail-panel .hero .title-chips:not(:has(.title-age)):not(:has(.trailer-action)) .pill{margin-right:auto}
+/* A spacer between the two groups: the left ones sort before it, the right ones after. It needs no
+   :has(), which the build drops for the older browsers it targets and which a 2019 TV lacks. The
+   negative margin takes back the gap it adds, so the groups keep one gap between them. */
+.detail-panel .hero .title-chips::before,.library-detail-chips::before{content:"";order:0;flex:1 1 0;min-width:0;margin-left:-6px}
 .detail-panel .hero .title-chips .watch-star{order:1}
 .detail-panel .hero .title-chips .list-chip{order:2}
 .detail-panel .hero .title-chips .follow-chip{order:3}
@@ -116,13 +119,12 @@ a.detail-rate:focus-visible,.library-detail-chips>a.title-action:focus-visible{o
 .library-detail-chips>.title-action{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:24px;min-height:24px;padding:0 9px;border:1px solid var(--line);border-radius:99px;background:#0b0e13cc;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.02em;line-height:1;white-space:nowrap}
 .library-detail-chips>.title-action svg{width:13px;height:13px}
 .library-detail-chips>.title-action:hover,.library-detail-chips>.title-action:focus-visible{border-color:#ffffff40;color:var(--text)}
-/* Left: the kind, the trailer and the age rating; the last of them takes the free space. Right:
-   the favourite, Add to list and following (the caller's row draws the follow chip first). */
+/* Left: the kind, the trailer and the age rating. Right: the favourite, Add to list and following
+   (the caller's row draws the follow chip first). The spacer between them sits with the panel's. */
 .library-detail-chips .pill{order:-3}
 .library-detail-chips>.title-action.trailer{order:-2}
 .library-detail-chips .title-age{order:-1}
 .library-detail-chips .follow-chip{order:1}
-.library-detail-chips .title-age,.library-detail-chips:not(:has(.title-age))>.title-action.trailer,.library-detail-chips:not(:has(.title-age)):not(:has(>.title-action.trailer)) .pill{margin-right:auto}
 .library-detail-chips>.title-age{flex:0 0 auto;display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid #f1f4f866;border-radius:99px;font-size:11px;font-weight:800}
 .title-chips .title-age{border-color:#f1f4f866;color:var(--text)}
 .title-age .age-badge{border:0;padding:0;vertical-align:0}
@@ -2399,6 +2401,8 @@ main.view-library>.library-remote-roots>.browse-panel{flex:none;min-height:240px
   .detail-panel .hero.has-chips>.detail-copy{max-width:calc(100% - 70px)}
   .detail-panel .hero.has-chips.has-gallery>.gallery-open{position:absolute;top:6px;right:6px;grid-column:auto;grid-row:auto}
   .detail-panel.series-sources-layout .hero.has-chips.has-gallery>.gallery-open{position:static;top:auto;right:auto}
+  /* The chips keep clear of the corner art, or it covers the actions at the row's right end. */
+  .detail-panel:not(.series-sources-layout) .hero.has-chips.has-gallery>.detail-chips .title-chips{padding-right:64px}
 }
 
 /* The shared catalogue detail is a page of its own: the browse bar holds its place, the body

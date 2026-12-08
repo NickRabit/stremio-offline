@@ -37,10 +37,12 @@ export async function checkDetailActions(page: Page, detail: Locator) {
     const bar = await progress.getByRole("progressbar").boundingBox();
     expect(Math.abs(reset!.y + reset!.height / 2 - bar!.y - bar!.height / 2)).toBeLessThanOrEqual(1);
   }
-  // The favourite is one of the labelled actions beside the splits, once, below the title.
-  const favorite = detail.getByRole("button", { name: "Přidat do oblíbených", exact: true });
+  // The favourite is one of the labelled actions beside the splits, below the title, and the
+  // top row repeats it beside the kind.
+  await expect(detail.getByRole("button", { name: "Přidat do oblíbených", exact: true })).toHaveCount(2);
+  await expect(detail.locator(".library-detail-chips").getByRole("button", { name: "Přidat do oblíbených", exact: true })).toHaveCount(1);
+  const favorite = actions.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených", exact: true });
   await expect(favorite).toHaveCount(1);
-  await expect(actions.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených", exact: true })).toHaveCount(1);
   const position = await favorite.boundingBox();
   const title = await detail.getByRole("heading").first().boundingBox();
   expect(position!.y).toBeGreaterThanOrEqual(title!.y + title!.height - 1);

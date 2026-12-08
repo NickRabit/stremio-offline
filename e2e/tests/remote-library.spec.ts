@@ -775,7 +775,7 @@ test("remote detail actions align across phone tablet and desktop", async ({ pag
     const detail = page.locator(".remote-browse-panel .library-title-detail");
     await expect(detail.getByRole("button", { name: "Přehrát od začátku", exact: true })).toBeVisible();
     await expect(detail.locator(".gallery-open")).toBeVisible();
-    await expect(detail.locator(".title-links a")).toHaveCount(3);
+    await expect(detail.locator(".detail-ratings a")).toHaveCount(3);
     await checkDetailActions(page, detail);
     await detail.locator(".library-detail-actions").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `e2e/.tmp/remote-detail-actions-${viewport.width}.png` });
@@ -821,11 +821,11 @@ test.skip("a media-server film's star is its title's star", async ({ page, reque
   await page.locator(".remote-browse-panel .browse-item").filter({ hasText: "Starred film" }).locator(".library-open").click();
   const detail = page.locator(".remote-browse-panel .library-title-detail");
 
-  await detail.getByRole("button", { name: "Přidat do oblíbených", exact: true }).click();
+  await detail.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených", exact: true }).click();
   await expect.poll(async () => ((await (await request.get("/api/watchlist")).json()) as Array<{ key: string }>).map((entry) => entry.key))
     .toContain(`movie:${imdb}`);
 
   await request.post("/api/watchlist", { data: { type: "movie", id: imdb, favorite: false } });
   await page.reload();
-  await expect(detail.getByRole("button", { name: "Přidat do oblíbených", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(detail.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených", exact: true })).toHaveAttribute("aria-pressed", "false");
 });

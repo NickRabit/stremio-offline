@@ -66,7 +66,8 @@ test("a list can be created, filled from a title, pinned to Home, shared and unp
     await expect(film).toBeVisible();
     await film.click();
     await expect(page.locator(".catalogue-title-detail")).toContainText("Zkušební film");
-    await page.getByRole("button", { name: "Add to list", exact: true }).click();
+    // The top row repeats the action; the labelled one below the title is the one this walks.
+    await page.locator(".catalogue-title-detail .detail-secondary").getByRole("button", { name: "Add to list", exact: true }).click();
     const addDialog = page.getByRole("dialog", { name: "Add “Zkušební film” to a list" });
     await addDialog.getByRole("checkbox", { name: listName }).check();
     await addDialog.locator(".dialog-foot").getByRole("button", { name: "Close", exact: true }).click();
