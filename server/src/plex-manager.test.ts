@@ -187,7 +187,7 @@ test("Plex create stores only the eligible resource token and the verified ident
     const kinds = (await harness.manager.listConnections(authority())).kinds;
     assert.deepEqual(kinds.find((entry) => entry.kind === "plex"), {
       kind: "plex",
-      offered: false,
+      offered: true,
       upstreamSignOut: false,
       browseModes: ["titles"],
       sorts: ["name", "added"],

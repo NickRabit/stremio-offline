@@ -69,7 +69,7 @@ test("the media-server kind guard accepts only the registered kinds", () => {
 
 test("unknown media-server kinds have no capabilities", () => {
   assert.equal(capabilitiesOf("unknown"), undefined);
-  assert.equal(capabilitiesOf("plex")?.ready, false);
+  assert.equal(capabilitiesOf("plex")?.ready, true);
   assert.equal(capabilitiesOf("jellyfin")?.distinctLibraryIds, true);
   assert.equal(capabilitiesOf("emby")?.distinctLibraryIds, true);
   assert.equal(capabilitiesOf("jellyfin")?.namespacedItemIds, false);
