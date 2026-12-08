@@ -943,7 +943,7 @@ const remoteArtSignatureFor = (user: UserRecord, libraryId: string, itemId: stri
     .digest("base64url")
     .slice(0, 32);
 const remoteArtUrlFor = (harness: Harness, user: UserRecord, libraryId: string, itemId: string, role: "poster" | "background") =>
-  `${harness.base}/tv-addon/rart/${user.id}/${Buffer.from(libraryId).toString("base64url")}/${encodeURIComponent(itemId)}/${role}/${remoteArtSignatureFor(user, libraryId, itemId, role)}`;
+  `${harness.base}/tv-addon/rart/${user.id}/${Buffer.from(libraryId).toString("base64url")}/${encodeURIComponent(itemId)}/${role}/${remoteArtSignatureFor(user, libraryId, itemId, role)}?c=2`;
 const remoteItemIdFor = (libraryId: string, itemId: string) =>
   `soffr:${Buffer.from(libraryId).toString("base64url")}.${itemId}`;
 const homeCatalogId = (rowId: HomeRowId) => `home.${Buffer.from(rowId).toString("base64url")}`;
@@ -1748,8 +1748,13 @@ test("remote artwork is installation-bound, account-bound and reads through the 
   const valid = await fetch(url);
   assert.equal(valid.status, 200);
   assert.equal(valid.headers.get("content-type"), "image/jpeg");
-  assert.equal(valid.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(valid.headers.get("cache-control"), "private, no-cache");
+  const etag = valid.headers.get("etag");
+  assert.ok(etag);
   assert.equal(await valid.text(), "remote-poster");
+  const cached = await fetch(url, { headers: { "if-none-match": etag! } });
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers.get("cache-control"), "private, no-cache");
   assert.deepEqual(harness.mediaServerCalls.artwork[0], {
     libraryId: REMOTE,
     itemId: "item.1",
@@ -1760,13 +1765,16 @@ test("remote artwork is installation-bound, account-bound and reads through the 
   const wrong = new URL(url);
   wrong.pathname = `${wrong.pathname.slice(0, -1)}${wrong.pathname.endsWith("A") ? "B" : "A"}`;
   assert.equal((await fetch(wrong)).status, 404);
+  const wrongGeneration = new URL(url);
+  wrongGeneration.searchParams.set("c", "3");
+  assert.equal((await fetch(wrongGeneration)).status, 400);
 
   await issue(harness, OTHER);
   const other = harness.users.find((entry) => entry.id === OTHER)!;
   assert.equal((await fetch(remoteArtUrlFor(harness, other, REMOTE, "item.1", "poster"))).status, 404);
 
   remote.enabled = false;
-  assert.equal((await fetch(url)).status, 404);
+  assert.equal((await fetch(url, { headers: { "if-none-match": etag! } })).status, 404);
   remote.enabled = true;
   assert.equal((await fetch(url)).status, 200);
 

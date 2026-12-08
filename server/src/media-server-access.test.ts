@@ -80,6 +80,17 @@ test("remoteLibraryVisibleTo requires an enabled, configured library and connect
   assert.equal(remoteLibraryVisibleTo([], library(), admin), false);
 });
 
+test("remoteLibraryVisibleTo refuses an unready or unknown kind for admins and members", () => {
+  const admin = { id: owner.id, role: "admin" as const };
+  const member = { id: "usr_00000002", role: "user" as const };
+  const unknown = connection({ provider: "future" as never });
+  assert.equal(remoteLibraryVisibleTo([unknown], library(), admin), false);
+  assert.equal(remoteLibraryVisibleTo([unknown], library({ allowedUsers: [member.id] }), member), false);
+  const plex = connection({ provider: "plex" as never });
+  assert.equal(remoteLibraryVisibleTo([plex], library({ allowedUsers: [member.id] }), member), true, "Plex is ready");
+  assert.equal(remoteLibraryVisibleTo([plex], library({ allowedUsers: [member.id] }), member, false), false, "an unready kind is refused");
+});
+
 test("remoteContentAccessible accepts a current owner and library", () => {
   assert.equal(remoteContentAccessible(source(), ref()), true);
 });

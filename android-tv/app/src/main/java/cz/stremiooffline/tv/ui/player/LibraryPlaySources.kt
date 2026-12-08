@@ -2,6 +2,8 @@ package cz.stremiooffline.tv.ui.player
 
 import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
+import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.SettingsResponse
@@ -42,7 +44,11 @@ private const val MAX_GROUP_REQUESTS = 2
  * panel shows the local copy and the first addon while the rest still answer. It is merged only
  * when an answer lands, never on a focus move.
  */
-class LibraryPlaySources(private val api: TvApi, private val catalogue: Boolean = true) {
+class LibraryPlaySources(
+  private val api: TvApi,
+  private val catalogue: Boolean = true,
+  private val unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL,
+) {
 
   private val addonPermits = Semaphore(MAX_GROUP_REQUESTS)
   private val remotePermits = Semaphore(MAX_GROUP_REQUESTS)
@@ -141,6 +147,7 @@ class LibraryPlaySources(private val api: TvApi, private val catalogue: Boolean 
         metaLanguage = null,
         local = local.toList(),
         remote = remoteGroups.toList(),
+        unknownProviderLabel = unknownProviderLabel,
       ).rows
       // The snapshot row the play carried leads the list; the merge dedupes it against the groups
       // that answer with the same version.
@@ -207,7 +214,7 @@ class LibraryPlaySources(private val api: TvApi, private val catalogue: Boolean 
                 if (part != null && part.isNotEmpty()) {
                   remoteById[library.id] = Streams.RemoteGroup(library.id, library.provider, library.name, part)
                 } else if (part == null) {
-                  remoteFailedLabels += listOf(library.provider, library.name).filter { it.isNotBlank() }.joinToString(" · ")
+                  remoteFailedLabels += mediaServerJoinedLabel(library.provider, library.name, unknownProviderLabel)
                 }
                 remoteGroups.clear()
                 remoteGroups += libraries.mapNotNull { remoteById[it.id] }

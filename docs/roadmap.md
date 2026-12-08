@@ -9,7 +9,8 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `4a15b87c` (0.7.208) on 2026-12-07.
+Rechecked against `origin/main` at `4a15b87c` (0.7.208) on 2026-12-07; Plex
+libraries shipped since, in 0.7.212.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
@@ -53,7 +54,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
 | Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Proposed | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, read-only through the same provider boundary, as Nuvio added in November 2026. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
 | Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Episode ratings and season posters | A TMDB rating beside each episode and the season's own poster as the season choice in the full detail on the web, desktop and Android TV, and the rating on the TV player's Up next card (0.7.209). A rating appears only on an episode matched safely, and the spoiler setting hides it on unwatched episodes. [Specification](episode-ratings-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -917,7 +918,8 @@ None of the items below exists in the code today.
   under the same rules: read-only, every byte through our proxy, per-library
   grants, history kept here. Plex signs in through plex.tv with its own token
   and serves files and metadata differently, so it is a new provider behind
-  the existing boundary, not a variant of the Jellyfin one.
+  the existing boundary, not a variant of the Jellyfin one. Implemented in
+  0.7.212: [Plex provider specification](plex-provider-spec.md).
 - **What a Continue watching card opens** (Nuvio Mobile 0.6.13, NuvioTV 1.2) —
   implemented in 0.7.203: per account, play from the saved position at once or open the title detail.
   The same shape as the catalogue's **Panel | Detail** choice (0.7.180), on

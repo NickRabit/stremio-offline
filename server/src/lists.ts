@@ -1,4 +1,5 @@
 import { AppError } from "./errors.js";
+import { MEDIA_SERVER_KINDS, type MediaServerKind } from "./media-server-types.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
 import type { UserRecord } from "./users.js";
 
@@ -54,7 +55,7 @@ export interface ListItemView {
   year?: string;
   poster?: string;
   addedAt: string;
-  available: Array<"local" | "jellyfin" | "emby">;
+  available: Array<"local" | MediaServerKind>;
 }
 
 interface ListRow {
@@ -570,12 +571,13 @@ export function itemVisible(
 export function itemAvailability(
   item: StoredListItem,
   localTitles: { has(key: string): boolean },
-  remote: ReadonlyMap<string, "jellyfin" | "emby">,
-): Array<"local" | "jellyfin" | "emby"> {
-  const available: Array<"local" | "jellyfin" | "emby"> = [];
+  remote: ReadonlyMap<string, MediaServerKind>,
+): Array<"local" | MediaServerKind> {
+  const available: Array<"local" | MediaServerKind> = [];
   if (localTitles.has(itemKey(item))) available.push("local");
   const providers = new Set(item.origins.remote.map((id) => remote.get(id)).filter((provider) => provider !== undefined));
-  if (providers.has("jellyfin")) available.push("jellyfin");
-  if (providers.has("emby")) available.push("emby");
+  for (const provider of MEDIA_SERVER_KINDS) {
+    if (providers.has(provider)) available.push(provider);
+  }
   return available;
 }

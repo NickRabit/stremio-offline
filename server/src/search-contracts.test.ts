@@ -214,6 +214,13 @@ test("record projection drops empty titles, invalid years and oversized identiti
   );
 });
 
+test("a remote search locator still accepts registered kinds and rejects an unknown provider", () => {
+  const locator = { kind: "remote" as const, libraryId: "rlib_ab12cd34", itemId: "item-1", itemType: "movie" };
+  assert.equal(projectRecord(record({ locator: { ...locator, provider: "jellyfin" } }))?.locator.kind, "remote");
+  assert.equal(projectRecord(record({ locator: { ...locator, provider: "emby" } }))?.locator.kind, "remote");
+  assert.equal(projectRecord(record({ locator: { ...locator, provider: "future" } as never })), undefined);
+});
+
 test("search errors carry fixed catalogue keys and no query text", () => {
   const error = new SearchError("search-too-broad", 422, { catalog: 70, local: 2 });
   assert.equal(error.messageKey, "err.searchTooBroad");

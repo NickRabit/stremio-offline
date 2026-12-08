@@ -1,7 +1,9 @@
 # Media-server management and authorized metadata
 
 Status: the server side of the feature is complete. An administrator connects a
-Jellyfin or Emby account, attaches its libraries and grants them to accounts. A
+Jellyfin, Emby or Plex account, attaches its libraries and grants them to accounts.
+Plex (since 0.7.212) differs only in how it signs in; see
+[Plex sign-in](#plex-sign-in) and the [Plex provider specification](plex-provider-spec.md). A
 granted member browses the remote metadata, plays the original files, keeps
 their own progress, artwork and external subtitles, and sees their own remote
 cards on Home and Continue watching. The filesystem libraries, the scanner and
@@ -28,7 +30,9 @@ the canonical lower-case path without a trailing slash; variants fail closed.
 | Method and path | Effect |
 | --- | --- |
 | `GET /api/media-servers` | `{ connections: [...], keyConfigured }`. Each connection is the admin projection plus a runtime `status` (`disabled`, `available`, `unavailable`, `reauthentication-required`, `identity-changed`). `keyConfigured` only says a key path was supplied, never that it is readable. |
-| `POST /api/media-servers` | Creates a connection from exactly `provider`, `name`, `baseUrl`, `allowLan`, `allowLoopback`, `username`, `password`. Any other field is refused before any network call. |
+| `POST /api/media-servers` | Creates a Jellyfin or Emby connection from exactly `provider`, `name`, `baseUrl`, `allowLan`, `allowLoopback`, `username`, `password`. Any other field is refused before any network call. A body with `provider: "plex"` creates a Plex connection instead, from a linked sign-in: see [Plex sign-in](#plex-sign-in). |
+| `POST /api/media-servers/plex/pins` | Starts a plex.tv sign-in from `{ purpose: "create" }` or `{ purpose: "reauthenticate", connectionId }` and returns a handle and the code to enter on plex.tv. The sign-in belongs to this admin session; a second one from the same session replaces it. |
+| `GET /api/media-servers/plex/pins/:handle` | `pending`, `expired`, or `linked` with the servers the plex.tv account owns. Polls plex.tv at most every two seconds; concurrent polls share one request. No token is ever returned. |
 | `PATCH /api/media-servers/:id` | Changes only `name` and `enabled`. A rename changes nothing derived, so it neither bumps the generation nor throws away live work; toggling `enabled` bumps the generation, cancels staged scans and moves the permission stamp of every ordinary account granted one of its libraries. |
 | `DELETE /api/media-servers/:id` | Removes the connection and its attached libraries and queues its token file for deletion. Its stored history is kept invisibly for 30 days; `?forget=true` deletes it at once. Once the removal is saved, its token is logged out upstream (`POST /Sessions/Logout`, best effort, at most 5 s) so the server session stops counting against the account's session limit. |
 | `POST /api/media-servers/:id/reauthenticate` | Signs in again with `{ username, password }`; requires the same verified server/account identity. Nothing is logged out: the login reuses the connection's DeviceId, so the server replaces that device's session itself (Emby would end the new token together with the old one). A failed create and a settings restore log out the tokens they abandon; an additive configuration import abandons none. |
@@ -62,6 +66,24 @@ persisted, startup reconciliation finds the unbound file later. No password is
 retained and no token is ever returned. Each connection uses its own stable
 upstream device identity, so signing in on an imported instance does not replace
 another instance's token through a shared device identifier.
+
+### Plex sign-in
+
+A Plex connection is made from a plex.tv code instead of a password. The
+administrator enters the code on plex.tv, picks one of the servers that account
+owns and one of its addresses, and the server then:
+
+1. checks the server's identity at that address before sending it any token;
+2. proves ownership: the owner-only `/accounts` read must succeed with the
+   server's own token, and the same read without a token must be refused;
+3. keeps only the per-server token in the vault. The plex.tv account token is
+   discarded once the server list is read.
+
+Plex connections are read-only (`upstreamSignOut: false`): removing one logs
+nothing out on plex.tv or the server. *Sign in again* runs the same sign-in for
+the same server. Plex section UUIDs scope every library, so a library without
+one can neither be attached nor restored. A friend's or managed account has not
+yet been tested against plex.tv.
 
 ## What a member gets
 

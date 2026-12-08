@@ -3,6 +3,7 @@
  *  and this module merges, orders and bounds them. */
 
 import { TMDB_GENRE_KEYS } from "./tmdb-genres.js";
+import type { MediaServerKind } from "./media-server-types.js";
 
 export const HOME_ROW_LIMIT = 20;
 export const HOME_CANDIDATES = 30;
@@ -215,7 +216,7 @@ export interface RemoteHomeCard {
   kind: "remote";
   key: string;
   title: string;
-  provider: "jellyfin" | "emby";
+  provider: MediaServerKind;
   libraryId: string;
   libraryName: string;
   itemId: string;
@@ -274,10 +275,10 @@ export type HomeCard = (
       poster?: string; wide?: string; year?: string }
   | { kind: "list-title"; key: string; type: "movie" | "series"; id: string; name: string; title: string;
       poster?: string; wide?: string; year?: string;
-      available: Array<"local" | "jellyfin" | "emby">;
+      available: Array<"local" | MediaServerKind>;
       /** Child rows only: where the child opens it. */
       local?: { path: string; itemKind: "file" | "folder"; libraryId: string };
-      remote?: { provider: "jellyfin" | "emby"; libraryId: string; itemId: string; itemType: "movie" | "series" };
+      remote?: { provider: MediaServerKind; libraryId: string; itemId: string; itemType: "movie" | "series" };
       /** Adult rows only: the media-server libraries that alone make the title visible, when
        *  neither the catalogue nor a local library does. Losing all of them hides it. */
       remoteOrigins?: string[] }

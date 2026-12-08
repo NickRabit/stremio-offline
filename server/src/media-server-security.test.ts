@@ -9,12 +9,20 @@ import { build } from "./build.js";
 import {
   assertMediaServerAddress,
   createMediaServerTransport,
+  createMediaServerTransportFor,
   MEDIA_SERVER_ORIGINAL_LIMITS,
   normalizeMediaServerUrl,
   type LookupAddress,
 } from "./media-server-security.js";
 import { MediaServerError } from "./media-server-types.js";
 import { ProviderStats, useProviderStats } from "./provider-stats.js";
+
+test("the kind-aware transport factory refuses an unknown kind", () => {
+  assert.throws(
+    () => createMediaServerTransportFor("plex" as never, { baseUrl: "https://media.example", allowLan: false, allowLoopback: false }),
+    { code: "invalid-input" },
+  );
+});
 
 interface Recorded {
   method: string;
@@ -1561,7 +1569,7 @@ test("artwork streams the first image bytes before the rest of the body arrives"
     }), { status: 200, headers: { "content-type": "image/jpeg" } }),
   });
   try {
-    const response = await transport.requestArtwork({ itemId: "i1", imageType: "Primary", tag: "abc" }, "tok");
+    const response = await transport.requestArtwork({ target: { kind: "item", id: "i1" }, imageType: "Primary", tag: "abc" }, "tok");
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "image/jpeg");
     const reader = response.body!.getReader();
@@ -1588,7 +1596,7 @@ test("artwork refuses a declared oversized image, an unsafe type and a transform
   ];
   for (const [label, fetch, code] of cases) {
     const transport = stubbed(fetch);
-    await assert.rejects(transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok"), { code }, label);
+    await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok"), { code }, label);
     await transport.close();
   }
 });
@@ -1604,7 +1612,7 @@ test("artwork cuts off a body that exceeds its byte cap", async () => {
     },
   }), { status: 200, headers: { "content-type": "image/jpeg" } }));
   try {
-    const response = await transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok");
+    const response = await transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok");
     await assert.rejects(readMedia(response.body), { code: "response-too-large" });
   } finally {
     await transport.close();
@@ -1615,9 +1623,9 @@ test("artwork holds its own sixteen slots and answers an overflow with busy", as
   const transport = stubbed(async () => heldImage());
   try {
     const live = await Promise.all(Array.from({ length: 16 }, (_, index) =>
-      transport.requestArtwork({ itemId: `i${index}`, imageType: "Primary" }, "tok")));
+      transport.requestArtwork({ target: { kind: "item", id: `i${index}` }, imageType: "Primary" }, "tok")));
     assert.equal(live.length, 16);
-    await assert.rejects(transport.requestArtwork({ itemId: "overflow", imageType: "Primary" }, "tok"), { code: "busy" });
+    await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "overflow" }, imageType: "Primary" }, "tok"), { code: "busy" });
   } finally {
     await transport.close();
   }
@@ -1634,7 +1642,7 @@ test("sixteen concurrent artworks leave the metadata pool and its DNS slots free
   });
   try {
     const artworks = Array.from({ length: 16 }, (_, index) =>
-      transport.requestArtwork({ itemId: `i${index}`, imageType: "Primary" }, "tok"));
+      transport.requestArtwork({ target: { kind: "item", id: `i${index}` }, imageType: "Primary" }, "tok"));
     // Every image lookup is parked on the gate at once. Were image DNS sharing the four metadata
     // slots, the fifth lookup would already be refused with busy.
     await new Promise((resolve) => setImmediate(resolve));
@@ -1658,9 +1666,9 @@ test("an artwork that never answers times out and frees its slot", async () => {
       : new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(jpegBytes(40)); controller.close(); } }), { status: 200, headers: { "content-type": "image/jpeg" } }),
   });
   try {
-    await assert.rejects(transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok"), { code: "timeout" });
+    await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok"), { code: "timeout" });
     hang = false;
-    const ok = await transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok");
+    const ok = await transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok");
     assert.equal(ok.status, 200, "the timed-out slot is free again");
     await readMedia(ok.body);
   } finally {
@@ -1678,12 +1686,12 @@ test("a caller abort before artwork headers cancels and frees its slot", async (
   });
   try {
     const controller = new AbortController();
-    const pending = transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok", controller.signal);
+    const pending = transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok", controller.signal);
     await new Promise((resolve) => setImmediate(resolve));
     controller.abort();
     await assert.rejects(pending, { code: "cancelled" });
     hang = false;
-    const ok = await transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok");
+    const ok = await transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok");
     assert.equal(ok.status, 200);
     await readMedia(ok.body);
   } finally {
@@ -1700,10 +1708,10 @@ test("cancelling a held artwork body frees its slot immediately", async () => {
       : new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(jpegBytes(40)); controller.close(); } }), { status: 200, headers: { "content-type": "image/jpeg" } }),
   });
   try {
-    const first = await transport.requestArtwork({ itemId: "i1", imageType: "Primary" }, "tok");
+    const first = await transport.requestArtwork({ target: { kind: "item", id: "i1" }, imageType: "Primary" }, "tok");
     await first.body!.cancel();
     held = false;
-    const second = await transport.requestArtwork({ itemId: "i2", imageType: "Primary" }, "tok");
+    const second = await transport.requestArtwork({ target: { kind: "item", id: "i2" }, imageType: "Primary" }, "tok");
     assert.equal(second.status, 200, "the cancelled slot is reusable");
   } finally {
     await transport.close();
@@ -1713,7 +1721,7 @@ test("cancelling a held artwork body frees its slot immediately", async () => {
 test("closing the transport errors a held artwork body and frees every image slot", async () => {
   const transport = stubbed(async () => heldImage());
   const responses = await Promise.all(Array.from({ length: 16 }, (_, index) =>
-    transport.requestArtwork({ itemId: `i${index}`, imageType: "Primary" }, "tok")));
+    transport.requestArtwork({ target: { kind: "item", id: `i${index}` }, imageType: "Primary" }, "tok")));
   await transport.close();
   await assert.rejects(readMedia(responses[0].body), { code: "closed" });
 });
@@ -1726,7 +1734,7 @@ test("artwork shares the upstream 429 cooldown in both directions", async () => 
       ? new Response(null, { status: 429, headers: { "retry-after": "2" } })
       : new Response(JSON.stringify({ Id: "s", Version: "1" }), { status: 200, headers: { "content-type": "application/json" } });
   });
-  const limited = await failed(fromImage.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok"));
+  const limited = await failed(fromImage.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok"));
   assert.equal(limited.code, "rate-limited");
   assert.equal(limited.retryAfterMs, 2_000);
   const blocked = await failed(fromImage.requestJson("info", {}));
@@ -1737,7 +1745,7 @@ test("artwork shares the upstream 429 cooldown in both directions", async () => 
   let jsonFetches = 0;
   const fromJson = stubbed(async () => { jsonFetches += 1; return new Response(null, { status: 429, headers: { "retry-after": "2" } }); });
   await failed(fromJson.requestJson("info", {}));
-  const blockedImage = await failed(fromJson.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok"));
+  const blockedImage = await failed(fromJson.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok"));
   assert.equal(blockedImage.code, "rate-limited", "a metadata 429 parks artwork too");
   assert.equal(jsonFetches, 1);
   await fromJson.close();
@@ -1753,11 +1761,11 @@ test("artwork validates and encodes the tag before any network work", async () =
     },
   });
   try {
-    const response = await transport.requestArtwork({ itemId: "i1", imageType: "Primary", tag: "Ab.c-9_~" }, "tok");
+    const response = await transport.requestArtwork({ target: { kind: "item", id: "i1" }, imageType: "Primary", tag: "Ab.c-9_~" }, "tok");
     assert.equal(new URL(captured[0]).searchParams.get("tag"), "Ab.c-9_~", "the tag round-trips through the query");
     await readMedia(response.body);
     for (const tag of ["", "a".repeat(129), "bad tag", "a&b", "a%20b", "a/b", "a?b", "héllo", 42, null]) {
-      await assert.rejects(transport.requestArtwork({ itemId: "i", imageType: "Primary", tag: tag as never }, "tok"), { code: "invalid-input" }, String(tag));
+      await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary", tag: tag as never }, "tok"), { code: "invalid-input" }, String(tag));
     }
     assert.equal(captured.length, 1, "an invalid tag never reaches the socket");
   } finally {
@@ -1776,25 +1784,26 @@ test("artwork builds the two fixed widths and refuses any other size", async () 
   });
   try {
     for (const request of [
-      { itemId: "i1", imageType: "Primary", tag: "Ab.c-9_~" } as const,
-      { itemId: "i1", imageType: "Primary", tag: "Ab.c-9_~", size: "detail" } as const,
-      { itemId: "i1", imageType: "Backdrop", size: "detail" } as const,
-      { itemId: "i1", imageType: "Backdrop", tag: "Ab.c-9_~", size: "tile" } as const,
-      { itemId: "i1", imageType: "Backdrop" } as const,
+      { target: { kind: "library", id: "i1" }, imageType: "Primary", tag: "Ab.c-9_~" } as const,
+      { target: { kind: "item", id: "i1" }, imageType: "Primary", tag: "Ab.c-9_~", size: "detail" } as const,
+      { target: { kind: "item", id: "i1" }, imageType: "Backdrop", size: "detail" } as const,
+      { target: { kind: "item", id: "i1" }, imageType: "Backdrop", tag: "Ab.c-9_~", size: "tile" } as const,
+      { target: { kind: "item", id: "i1" }, imageType: "Backdrop" } as const,
     ]) {
       await (await transport.requestArtwork(request, "tok")).arrayBuffer();
     }
     assert.deepEqual(captured.map((url) => new URL(url).searchParams.get("MaxWidth")), ["640", "1920", "1920", "640", "1920"], "the tile variant asks 640 and the detail variant 1920, while a request that names no size keeps a Backdrop wide");
+    assert.equal(new URL(captured[0]).pathname, "/Items/i1/Images/Primary", "a library target keeps the Jellyfin/Emby image path");
     assert.equal(new URL(captured[1]).searchParams.get("tag"), "Ab.c-9_~", "the tag still round-trips beside a detail size");
     assert.equal(new URL(captured[3]).searchParams.get("tag"), "Ab.c-9_~", "and beside a tile size");
 
     for (const size of ["wide", "Detail", "tile ", "1920", "", "detail ", 1920, ["detail"], { width: 1920 }, null]) {
-      await assert.rejects(transport.requestArtwork({ itemId: "i", imageType: "Primary", size: size as never }, "tok"), { code: "invalid-input" }, String(size));
+      await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary", size: size as never }, "tok"), { code: "invalid-input" }, String(size));
     }
     for (const args of [
-      { itemId: "i", imageType: "Primary", maxWidth: 1920 },
-      { itemId: "i", imageType: "Primary", width: 1920 },
-      { itemId: "i", imageType: "Primary", maxWidth: "1920" },
+      { target: { kind: "item", id: "i" }, imageType: "Primary", maxWidth: 1920 },
+      { target: { kind: "item", id: "i" }, imageType: "Primary", width: 1920 },
+      { target: { kind: "item", id: "i" }, imageType: "Primary", maxWidth: "1920" },
     ]) {
       await assert.rejects(transport.requestArtwork(args as never, "tok"), { code: "invalid-input" }, JSON.stringify(args));
     }
@@ -1808,14 +1817,14 @@ test("artwork and match refuse raw fields, paths and tokens before any network w
   const transport = stubbed(async () => new Response(null, { status: 200 }));
   try {
     const rejects: Array<() => Promise<unknown>> = [
-      () => transport.requestArtwork({ itemId: "i", imageType: "Primary", rawUrl: "http://evil" } as never, "tok"),
-      () => transport.requestArtwork({ itemId: "a/b", imageType: "Primary" } as never, "tok"),
-      () => transport.requestArtwork({ itemId: "..", imageType: "Primary" } as never, "tok"),
-      () => transport.requestArtwork({ itemId: "i", imageType: "Poster" } as never, "tok"),
+      () => transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary", rawUrl: "http://evil" } as never, "tok"),
+      () => transport.requestArtwork({ target: { kind: "item", id: "a/b" }, imageType: "Primary" } as never, "tok"),
+      () => transport.requestArtwork({ target: { kind: "item", id: ".." }, imageType: "Primary" } as never, "tok"),
+      () => transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Poster" } as never, "tok"),
       () => transport.requestArtwork({ itemId: "i" } as never, "tok"),
       () => transport.requestArtwork(null as never, "tok"),
-      () => transport.requestArtwork({ itemId: "i", imageType: "Primary" }, 'bad"token'),
-      () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "plex", providerName: "imdb", providerId: "tt1", includeItemTypes: "Movie" } as never, "tok"),
+      () => transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, 'bad"token'),
+      () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "unknown", providerName: "imdb", providerId: "tt1", includeItemTypes: "Movie" } as never, "tok"),
       () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "emby", providerName: "tvrage", providerId: "1", includeItemTypes: "Movie" } as never, "tok"),
       () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "emby", providerName: "imdb", providerId: "not-an-id", includeItemTypes: "Movie" } as never, "tok"),
       () => transport.requestJson("match", { userId: "u", parentId: "p", provider: "emby", providerName: "imdb", providerId: "tt1", includeItemTypes: "Episode" } as never, "tok"),
@@ -1837,13 +1846,13 @@ test("artwork accepts a Thumb at the Primary listing width and still refuses a f
     },
   });
   try {
-    await (await transport.requestArtwork({ itemId: "i1", imageType: "Thumb", tag: "Ab.c-9_~" }, "tok")).arrayBuffer();
+    await (await transport.requestArtwork({ target: { kind: "item", id: "i1" }, imageType: "Thumb", tag: "Ab.c-9_~" }, "tok")).arrayBuffer();
     const url = new URL(captured[0]!);
     assert.equal(url.pathname, "/Items/i1/Images/Thumb");
     assert.equal(url.searchParams.get("MaxWidth"), "640", "a Thumb is the listing width, never the Backdrop's 1920");
     assert.equal(url.searchParams.get("tag"), "Ab.c-9_~");
     for (const role of ["Poster", "Logo", "thumb", "Primary,Thumb", "", 3, null]) {
-      await assert.rejects(transport.requestArtwork({ itemId: "i", imageType: role as never }, "tok"), { code: "invalid-input" }, String(role));
+      await assert.rejects(transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: role as never }, "tok"), { code: "invalid-input" }, String(role));
     }
     assert.equal(captured.length, 1, "a role outside the three never reaches the socket");
   } finally {
@@ -1923,18 +1932,18 @@ test("artwork handles a raster signature split over short chunks without stallin
     },
   }), { headers: { "content-type": "image/jpeg" } }));
   try {
-    const response = await transport.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok");
+    const response = await transport.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok");
     assert.deepEqual(await readMedia(response.body), Buffer.from(jpeg));
   } finally { await transport.close(); }
 });
 
 test("artwork rejects an empty body and bytes beyond the declared length", async () => {
   const empty = stubbed(async () => new Response(null, { headers: { "content-type": "image/jpeg" } }));
-  try { await assert.rejects(empty.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok"), { code: "invalid-response" }); }
+  try { await assert.rejects(empty.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok"), { code: "invalid-response" }); }
   finally { await empty.close(); }
   const oversized = stubbed(async () => new Response(new Uint8Array(jpegBytes(32)), { headers: { "content-type": "image/jpeg", "content-length": "16" } }));
   try {
-    const response = await oversized.requestArtwork({ itemId: "i", imageType: "Primary" }, "tok");
+    const response = await oversized.requestArtwork({ target: { kind: "item", id: "i" }, imageType: "Primary" }, "tok");
     await assert.rejects(readMedia(response.body), { code: "invalid-response" });
   } finally { await oversized.close(); }
 });
@@ -1948,7 +1957,7 @@ test("real artwork sockets stream tagged images and reuse their connection pool"
   const transport = open(fixture.origin);
   try {
     for (let index = 0; index < 8; index++) {
-      const response = await transport.requestArtwork({ itemId: "image", imageType: "Primary", tag: "tag-1" }, "tok");
+      const response = await transport.requestArtwork({ target: { kind: "item", id: "image" }, imageType: "Primary", tag: "tag-1" }, "tok");
       assert.deepEqual(await readMedia(response.body), Buffer.from(jpeg));
     }
     assert.equal(fixture.requests.length, 8);

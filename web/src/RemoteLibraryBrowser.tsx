@@ -8,6 +8,7 @@ import { useChildMode } from "./child-mode";
 import { relativeAge } from "./home-cards";
 import { formatRuntime } from "./runtime-format";
 import { localeTag, t, useI18n } from "./i18n";
+import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -43,7 +44,7 @@ import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtr
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import type { SaveTarget } from "./save-target";
-import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, MediaServerProvider, RemoteBrowseMode, RemoteBulkRequest, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
+import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
 
 interface Props {
   onRootPresenceChange?: (visible: boolean) => void;
@@ -199,8 +200,6 @@ const emptyStatus = (): Status => ({ items: [], total: 0, loading: false, error:
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 const isStale = (error: unknown) => error instanceof ApiError && (error.status === 409 || error.messageKey === "err.mediaServerStale");
 
-const providerKey = (provider: MediaServerProvider) =>
-  provider === "emby" ? "mediaServer.provider.emby" as const : "mediaServer.provider.jellyfin" as const;
 const libraryTypeKey = (type: LibraryType) =>
   type === "movie" ? "mediaServer.type.movie" as const : type === "series" ? "mediaServer.type.series" as const : "library.libraryTypeMixed" as const;
 const itemTypeKey = (type: RemoteItemType) =>
@@ -250,6 +249,9 @@ const mergeDetailMeta = (base: RemoteItem, full: RemoteItem): RemoteItem => {
 const sortFor = (sort: LibraryViewPrefs["sort"]): RemoteItemSort =>
   sort === "added" || sort === "size" ? sort : "name";
 type RemoteItemSort = "name" | "added" | "size";
+const SORT_LABEL: Record<MediaServerSort, "library.sortName" | "library.sortAdded" | "library.sortSize"> = {
+  name: "library.sortName", added: "library.sortAdded", size: "library.sortSize",
+};
 const defaultPrefs = (): LibraryViewPrefs => ({ sort: "name", order: "asc", favoritesOnly: false, groupSeries: false, view: "grid" });
 
 /** Carry-over key: the provider's version name alone, so a title or a library label can never match. */
@@ -940,7 +942,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setStack([]);
     setSearchInput("");
     setQuery("");
-    setSort(sortFor(prefs.sort));
+    setSort(clampMediaServerSort(sortFor(prefs.sort), memberMediaServerSorts(library.provider)));
     setDesc(prefs.order === "desc");
     setView(prefs.view);
     setNonce(0);
@@ -1072,7 +1074,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       pendingFocus.current = snapshot.focusId;
       setSearchInput(snapshot.searchInput);
       setQuery(snapshot.query);
-      setSort(snapshot.sort);
+      setSort(clampMediaServerSort(snapshot.sort, memberMediaServerSorts(library.provider)));
       setDesc(snapshot.desc);
       setStack(stack.slice(0, depth));
       return;
@@ -1249,8 +1251,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const playPrevious = playIndex > 0 ? sequence[playIndex - 1] : null;
   const playNext = playIndex >= 0 && playIndex < sequence.length - 1 ? sequence[playIndex + 1] : null;
 
-  /** Hand-off: the running player is left alone until a same-named version of the next episode
-   *  is in hand; without one it stops and the panel asks for an explicit play. */
+  /** Hand-off: the running player is left alone until the next episode's version is in hand —
+   *  its only one, or the one named like the version playing; without one it stops and the panel
+   *  asks for an explicit play. */
   const changeEpisode = async (episode: RemoteItem) => {
     const library = selectedRef.current;
     const current = playingRef.current;
@@ -1270,7 +1273,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       const streams = await api.remoteSources(library.id, episode.id, controller.signal);
       if (!live()) return false;
       const wanted = versionKey(current.stream);
-      const pick = wanted ? streams.find((stream) => versionKey(stream) === wanted) ?? null : null;
+      // A lone version is the episode itself: servers name it after the episode or its file, so
+      // it never shares a name with the one playing. Only a choice between versions needs a match.
+      const pick = (wanted ? streams.find((stream) => versionKey(stream) === wanted) : undefined)
+        ?? (streams.length === 1 && streams[0]!.playable !== false ? streams[0]! : null);
       handoffStreams.current = { itemId: episode.id, streams };
       if (!pick) {
         setPlaying(null);
@@ -1366,7 +1372,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   titleScopeRef.current = titleScope;
   // What this item's own versions are called, in the detail's menu and above the rows the player
   // leads with: the provider and the library they belong to.
-  const ownLabel = selected ? `${t(providerKey(selected.provider))} · ${selected.name}` : "";
+  const ownLabel = selected ? `${mediaServerLabel(selected.provider)} · ${selected.name}` : "";
   // No row selected, and the list on screen has already said so: the title's catalogue record
   // is the one a non-file version wrote, the same key the selected-row read uses.
   const selectionSettled = sources !== null && decidedSources === sources;
@@ -2006,7 +2012,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           const key = `root:${library.id}`;
           return <LibraryTile key={library.id} path={library.id}
             name={library.name}
-            meta={[t(providerKey(library.provider)), t(libraryTypeKey(library.type)), t("mediaServer.readOnly")].join(" · ")}
+            meta={[mediaServerLabel(library.provider), t(libraryTypeKey(library.type)), t("mediaServer.readOnly")].join(" · ")}
             fallback={<HardDrive/>}
             enabled={library.enabled}
             action={library.enabled ? <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></> : t("library.disabled")}
@@ -2053,9 +2059,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             <div className={`fold browse-fold${compact ? " closed" : ""}`}><div className="browse-fold-inner">
               {!detail && <div className="search-input"><Search/><input value={searchInput} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setSearchInput(event.target.value)}/></div>}
               {!detail && <select aria-label={t("common.sorting")} value={sort} onChange={(event) => changeSort(event.target.value as RemoteItemSort)}>
-                <option value="name">{t("library.sortName")}</option>
-                <option value="added">{t("library.sortAdded")}</option>
-                <option value="size">{t("library.sortSize")}</option>
+                {memberMediaServerSorts(selected.provider).map((value) => <option key={value} value={value}>{t(SORT_LABEL[value])}</option>)}
               </select>}
               {!detail && <button title={t(desc ? "common.descending" : "common.ascending")} aria-label={t(desc ? "common.descending" : "common.ascending")} aria-pressed={desc}
                 onClick={() => { const next = !desc; setDesc(next); persistPrefs({ order: next ? "desc" : "asc" }); }}>{desc ? <ArrowDown/> : <ArrowUp/>}</button>}
@@ -2165,7 +2169,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             {...(!child ? { onDownloadToDevice: (stream: Stream) => void (isLocalStream(stream) && stream.localPath
               ? saveLibraryFileToDevice(stream.localPath)
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
-            sourceBadge={() => t(providerKey(selected!.provider))}
+            sourceBadge={() => mediaServerLabel(selected!.provider)}
           />
           {stateError && <div className="remote-error" role="alert">
             <span>{stateError}</span>

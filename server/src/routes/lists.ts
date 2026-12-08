@@ -17,7 +17,7 @@ import {
   type StoredList,
   type StoredListItem,
 } from "../lists.js";
-import type { PublicRemoteLibrary } from "../media-server-types.js";
+import { isMediaServerKind, type MediaServerKind, type PublicRemoteLibrary } from "../media-server-types.js";
 import { ForbiddenError } from "../roles.js";
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
@@ -47,7 +47,7 @@ interface Viewing {
   viewer: Viewer;
   local: ReadonlyMap<string, string>;
   remoteEnabled: ReadonlySet<string>;
-  providers: ReadonlyMap<string, "jellyfin" | "emby">;
+  providers: ReadonlyMap<string, MediaServerKind>;
 }
 
 const missingTitleId = () => new AppError("Missing title id.", "err.missingTitleId");
@@ -85,9 +85,9 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
   const remoteState = async (req: express.Request) => {
     const libraries = (await deps.remoteLibraries(req)).filter((library) => library.enabled);
     const enabled = new Set(libraries.map((library) => library.id));
-    const providers = new Map<string, "jellyfin" | "emby">();
+    const providers = new Map<string, MediaServerKind>();
     for (const library of libraries) {
-      if (library.provider === "jellyfin" || library.provider === "emby") providers.set(library.id, library.provider);
+      if (isMediaServerKind(library.provider)) providers.set(library.id, library.provider);
     }
     return { enabled, providers };
   };

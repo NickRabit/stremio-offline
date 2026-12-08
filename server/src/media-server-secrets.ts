@@ -6,8 +6,8 @@ import { renameWithRetry } from "./fs-retry.js";
 import {
   MediaServerError,
   MEDIA_CONNECTION_ID,
-  MEDIA_SERVER_KINDS,
   MEDIA_SECRET_REF,
+  isMediaServerKind,
   newSecretRef,
   validateMediaServerToken,
   type MediaServerKind,
@@ -40,7 +40,7 @@ const aadFor = (binding: MediaServerSecretBinding, ref: string): Buffer =>
 function checkBinding(binding: MediaServerSecretBinding): void {
   if (typeof binding !== "object" || binding === null) throw invalid("The secret binding is malformed.");
   if (typeof binding.connectionId !== "string" || !MEDIA_CONNECTION_ID.test(binding.connectionId)) throw invalid("The secret binding connection id is malformed.");
-  if (!MEDIA_SERVER_KINDS.includes(binding.provider)) throw invalid("The secret binding provider is malformed.");
+  if (!isMediaServerKind(binding.provider)) throw invalid("The secret binding provider is malformed.");
   for (const value of [binding.serverId, binding.accountId]) {
     if (typeof value !== "string" || value.length === 0 || value.length > 512) throw invalid("The secret binding identity is malformed.");
   }

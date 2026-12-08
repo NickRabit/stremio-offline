@@ -59,8 +59,23 @@ const row = (over: Record<string, unknown> = {}): Record<string, unknown> => {
     updatedAt: "2026-01-01T00:00:00.000Z",
     ...over,
   };
-  const identity = merged as { provider: "jellyfin" | "emby"; serverId: string; accountId: string; itemId: string };
-  return { ...merged, key: over.key ?? remoteProgressKey(identity) };
+  const identity = merged as {
+    provider: "jellyfin" | "emby" | "plex";
+    serverId: string;
+    accountId: string;
+    itemId: string;
+    libraryUuid?: string;
+  };
+  return {
+    ...merged,
+    key: over.key ?? remoteProgressKey({
+      provider: identity.provider,
+      serverId: identity.serverId,
+      accountId: identity.accountId,
+      itemId: identity.itemId,
+      ...(identity.libraryUuid === undefined ? {} : { libraryNamespace: identity.libraryUuid }),
+    }),
+  };
 };
 
 const mount = (rows: Record<string, Record<string, unknown>>, over: Partial<RemoteHistoryState> = {}): RemoteHistoryState => ({
@@ -127,6 +142,24 @@ test("a reattachment inside the thirty days takes the history back without grant
   assert.equal(sweepRemoteHistory(state, NOW + 40 * DAY), false, "an attached row is never marked again");
 });
 
+test("a namespaced row is canonical and only its own section attachment keeps it", () => {
+  const uuidA = "11111111-1111-4111-8111-111111111111";
+  const uuidB = "22222222-2222-4222-8222-222222222222";
+  const plex = connection({ provider: "plex" });
+  const namespaced = row({ provider: "plex", libraryUuid: uuidA });
+  const state = mount(
+    { [ADA]: { [namespaced.key as string]: namespaced } },
+    { mediaConnections: [plex], remoteLibraries: [library({ remoteUuid: uuidB })] },
+  );
+
+  assert.equal(sweepRemoteHistory(state, NOW), true);
+  assert.equal((rowsOf(state, ADA)[namespaced.key as string] as { orphanedAt?: string }).orphanedAt, new Date(NOW).toISOString());
+  retainHistoryOnAttach(state, connectionScope(plex), "remote-1", uuidB);
+  assert.equal((rowsOf(state, ADA)[namespaced.key as string] as { orphanedAt?: string }).orphanedAt, new Date(NOW).toISOString());
+  retainHistoryOnAttach(state, connectionScope(plex), "remote-1", uuidA);
+  assert.equal("orphanedAt" in (rowsOf(state, ADA)[namespaced.key as string] as Record<string, unknown>), false);
+});
+
 test("history that ran out is gone for good, and a sweep never restarts a countdown", () => {
   const state = mount({ [ADA]: { [row().key as string]: row() } });
   markRemovedHistory(state, { provider: "jellyfin", serverId: "server-1", accountId: "account-1", remoteLibraryId: "remote-1" }, NOW, { libraryIds: [library().id] });
@@ -146,7 +179,7 @@ test("forget deletes the rows of every account for the scope at once", () => {
 
 test("a malformed row is never marked, recovered or purged", () => {
   const wrongKey = row({ key: `remote:${"0".repeat(64)}` });
-  const badProvider = row({ provider: "plex" });
+  const badProvider = row({ provider: "future" });
   const shortItem = row({ itemId: "" });
   const notARecord = "nonsense";
   const state = mount({
@@ -163,6 +196,24 @@ test("a malformed row is never marked, recovered or purged", () => {
   assert.equal(JSON.stringify(rowsOf(state, ADA)), before, "a row that does not name itself is left exactly as it was");
   assert.equal(Object.keys(rowsOf(state, ADA)).length, 4, "a malformed row never stands in for another identity");
   assert.equal(historySweepPending(state, NOW + 400 * DAY), false, "and it never starts a countdown");
+});
+
+test("maintenance removes expired known history and leaves an unknown provider row untouched", () => {
+  const expiredAt = new Date(NOW - REMOTE_HISTORY_RETENTION_MS - DAY).toISOString();
+  const unknown = row({ provider: "future", orphanedAt: expiredAt });
+  const expired = row({ itemId: "m2", orphanedAt: expiredAt });
+  const state = mount({
+    [ADA]: {
+      [unknown.key as string]: unknown,
+      [expired.key as string]: expired,
+    },
+  });
+  const original = structuredClone(unknown);
+
+  assert.equal(sweepRemoteHistory(state, NOW), true);
+  assert.equal((rowsOf(state, ADA)[expired.key as string]), undefined, "known expired history is purged");
+  assert.deepEqual(rowsOf(state, ADA)[unknown.key as string], original);
+  assert.equal(sweepRemoteHistory(state, NOW + 400 * DAY), false, "the unknown row never enters a later sweep");
 });
 
 test("a startup sweep starts the countdown for detached legacy rows and then goes quiet", () => {

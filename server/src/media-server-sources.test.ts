@@ -10,12 +10,12 @@ import { MediaServerIndex } from "./media-server-index.js";
 import { isRemoteDownloadReference, type RemoteDownloadReference } from "./media-server-download.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { remoteIdsMatch } from "./media-server-match.js";
-import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderVersion, RemoteAccountPolicy } from "./media-server-provider.js";
+import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderTarget, ProviderVersion, RemoteAccountPolicy } from "./media-server-provider.js";
 import { openRemoteContent } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import { MediaServerSources } from "./media-server-sources.js";
 import type { MediaServerTransport } from "./media-server-security.js";
-import { MediaServerError } from "./media-server-types.js";
+import { MEDIA_SERVER_CAPABILITIES, MediaServerError, remoteProgressKey } from "./media-server-types.js";
 import { Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
 import { emptyUserData, type UserRecord } from "./users.js";
@@ -50,7 +50,7 @@ class FakeServer {
   items: Record<string, ProviderItem[]> = {};
   directories: Record<string, ProviderItem[]> = {};
   directoryPages: Record<string, Array<{ items: ProviderItem[]; total: number; cursor?: string }>> = {};
-  directoryRequests: Array<{ parentId: string; options: Record<string, unknown> | undefined }> = [];
+  directoryRequests: Array<{ parentId: string; target: ProviderTarget; options: Record<string, unknown> | undefined }> = [];
   directoryFailureAt?: number;
   onDirectoryPage?: (index: number) => void;
   originalCalls = 0;
@@ -73,12 +73,12 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
   logout: async () => { await server.run(); },
   currentAccount: async () => { await server.run(); return { accountId: server.accountId, policy: clone(server.policy) }; },
   listLibraries: async () => { await server.run(); return clone(server.libraries); },
-  pageItems: async (_token, _account, libraryId) => { await server.run(); return { items: clone(server.items[libraryId] ?? []), total: (server.items[libraryId] ?? []).length }; },
-  pageDirectory: async (_token, _account, parentId, options) => {
+  pageItems: async (_token, _account, target, _library) => { await server.run(); return { items: clone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
+  pageDirectory: async (_token, _account, target, _library, options) => {
     await server.run();
-    server.directoryRequests.push({ parentId, options: options as unknown as Record<string, unknown> | undefined });
-    const pages = server.directoryPages[parentId];
-    if (!pages) return { items: clone(server.directories[parentId] ?? []), total: (server.directories[parentId] ?? []).length };
+    server.directoryRequests.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> | undefined });
+    const pages = server.directoryPages[target.id];
+    if (!pages) return { items: clone(server.directories[target.id] ?? []), total: (server.directories[target.id] ?? []).length };
     const index = options?.cursor === undefined
       ? 0
       : pages.findIndex((_page, candidate) => candidate > 0 && pages[candidate - 1]?.cursor === options.cursor);
@@ -87,9 +87,9 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (server.directoryFailureAt === pageIndex) throw new MediaServerError("unavailable", "page failed");
     return clone(pages[pageIndex] ?? { items: [], total: 0 });
   },
-  findByProviderIds: async (_token, _account, libraryId, ids, type) => {
+  findByProviderIds: async (_token, _account, target, _library, ids, type) => {
     await server.run();
-    return clone((server.items[libraryId] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
+    return clone((server.items[target.id] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
   },
   detail: async (_token, _account, itemId) => {
     await server.run();
@@ -97,7 +97,10 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "no such item");
     return clone(item);
   },
-  ancestors: async (_token, _account, itemId) => { await server.run(); return [...(server.ancestorsOf[itemId] ?? [])]; },
+  inLibrary: async (_token, _account, itemId, library) => {
+    await server.run();
+    return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
+  },
   versions: async (_token, _account, itemId) => {
     await server.run();
     await server.onVersions?.();
@@ -153,7 +156,14 @@ interface Harness {
   close(): Promise<void>;
 }
 
-const mount = async (options: { contentDownloading?: boolean; clock?: () => number } = {}): Promise<Harness> => {
+interface MountOptions {
+  contentDownloading?: boolean;
+  clock?: () => number;
+  provider?: "jellyfin" | "emby" | "plex";
+  remoteUuid?: string;
+}
+
+const mount = async (options: MountOptions = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "media-sources-"));
   const users = [admin, bob, carol];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -166,6 +176,12 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   await store.load();
   const vault = new MediaServerSecrets(path.join(dir, "vault"), keyFile);
   const server = new FakeServer();
+  server.libraries = [{
+    id: "remote-1",
+    name: "Movies",
+    type: "movie",
+    ...(options.remoteUuid === undefined ? {} : { uuid: options.remoteUuid }),
+  }];
   // The fact is set before the connection is made, because the runtime caches the account policy
   // for a short window; a test that wants the permission must grant it before the first proof.
   if (options.contentDownloading !== undefined) {
@@ -173,9 +189,10 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   }
   const manager = new MediaServerManager(store, vault, {
     providerFactory: () => stubProvider(server),
-    transportFactory: () => stubTransport(server),
+    transportFactory: (_kind) => stubTransport(server),
     index: new MediaServerIndex(),
     networkStartIntervalMs: 0,
+    capabilities: (kind) => kind === "plex" ? { ...MEDIA_SERVER_CAPABILITIES.plex, ready: true } : MEDIA_SERVER_CAPABILITIES[kind],
     ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
   await manager.initialize();
@@ -190,7 +207,7 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   const carolAuthority = authority(carol);
 
   const connection = await manager.createConnection(adminAuthority, {
-    provider: "jellyfin", name: "Home", baseUrl: "http://media.example", allowLan: false, allowLoopback: false,
+    provider: options.provider ?? "jellyfin", name: "Home", baseUrl: "http://media.example", allowLan: false, allowLoopback: false,
     username: "reader", password: "reader-password",
   });
   const attached = await manager.attachLibrary(adminAuthority, connection.id, { remoteId: "remote-1" });
@@ -214,7 +231,7 @@ const mount = async (options: { contentDownloading?: boolean; clock?: () => numb
   };
 };
 
-const withHarness = async (run: (harness: Harness) => Promise<void>, options: { contentDownloading?: boolean; clock?: () => number } = {}) => {
+const withHarness = async (run: (harness: Harness) => Promise<void>, options: MountOptions = {}) => {
   const harness = await mount(options);
   try { await run(harness); }
   finally { await harness.close(); }
@@ -244,6 +261,22 @@ test("list mints verified public sources without leaking the internal address", 
     assert.equal(JSON.stringify(listed).includes("media-server:"), false);
     assert.equal(openedRef(harness, first.sourceId)?.libraryId, harness.libraryId);
   });
+});
+
+test("a Plex sealed ref projects the same library-namespaced progress key as personal state", async () => {
+  const remoteUuid = "11111111-1111-4111-8111-111111111111";
+  await withHarness(async (harness) => {
+    const [listed] = await harness.sources.list(harness.adminAuthority, harness.owner, harness.libraryId, "item-1");
+    const expected = remoteProgressKey({
+      provider: "plex",
+      serverId: harness.server.serverId,
+      accountId: harness.server.accountId,
+      itemId: "item-1",
+      libraryNamespace: remoteUuid,
+    });
+    assert.equal(listed!.remoteItem!.progressKey, expected);
+    assert.equal(openedRef(harness, listed!.sourceId)?.libraryNamespace, remoteUuid);
+  }, { provider: "plex", remoteUuid });
 });
 
 test("a listed version carries its known audio and subtitle languages", async () => {

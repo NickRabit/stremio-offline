@@ -369,9 +369,9 @@ test("detail backdrops use 1920 pixels while list posters stay at 640", async ()
   const { calls, fetch } = recording(() => body(new Uint8Array([...JPEG, 0, 0, 0, 0, 0, 0, 0, 0]), { "content-type": "image/jpeg" }));
   const transport = transportWith(fetch);
   try {
-    const backdrop = await transport.requestArtwork({ itemId: "item-1", imageType: "Backdrop" }, "tok");
+    const backdrop = await transport.requestArtwork({ target: { kind: "item", id: "item-1" }, imageType: "Backdrop" }, "tok");
     await backdrop.arrayBuffer();
-    const poster = await transport.requestArtwork({ itemId: "item-1", imageType: "Primary" }, "tok");
+    const poster = await transport.requestArtwork({ target: { kind: "item", id: "item-1" }, imageType: "Primary" }, "tok");
     await poster.arrayBuffer();
     await transport.requestAsset({ kind: "artwork", itemId: "item-1", imageType: "Backdrop" }, "tok");
     assert.deepEqual(calls.map((call) => new URL(call.url).searchParams.get("MaxWidth")), ["1920", "640", "1920"]);

@@ -7,7 +7,7 @@ import { setLocale, t } from "./i18n";
 import { ChildModeProvider } from "./child-mode";
 import { CrewLine } from "./detail-copy";
 import { isTagLine, synopsisOf, TitleExtraFacts, TitleExtrasActions, TitleExtrasRows, trailerFromExtras, type TitleExtrasActionsValue } from "./TitleExtras";
-import type { FilmSeries, TitleExtras } from "./types";
+import type { FilmSeries, FilmSeriesPart, TitleExtras } from "./types";
 
 class RecordingIntersectionObserver {
   static instances: RecordingIntersectionObserver[] = [];
@@ -186,6 +186,20 @@ describe("TitleExtrasRows", () => {
     expect(state(tiles[4]!).classList.contains("available")).toBe(true);
     expect(tiles[0]!.querySelector(".state.watched")!.textContent).toBe(t("filmSeries.watched"));
     expect(tiles[1]!.querySelector(".state.watched")).toBeNull();
+  });
+
+  it("names plex itself and folds an unknown provider into one remote label", () => {
+    const unknown = ["local", "kodi", "emby", "kodi"] as unknown as FilmSeriesPart["available"];
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 1, id: "tt1", name: "Remote", released: true, current: false, available: unknown, watched: false },
+      { tmdbId: 3, id: "tt3", name: "Other", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    expect(host.querySelector(".film-series-part .state")!.textContent).toBe(`${t("filmSeries.local")}, ${t("filmSeries.remote")}, ${t("filmSeries.emby")}`);
+    mount(<TitleExtrasRows extras={cast} loading={false} filmSeries={series([
+      { tmdbId: 2, id: "tt2", name: "Plex", released: true, current: false, available: ["emby", "plex", "local"], watched: false },
+      { tmdbId: 4, id: "tt4", name: "Other", released: true, current: false, available: [], watched: false },
+    ])}/>);
+    expect(host.querySelector(".film-series-part .state")!.textContent).toBe(`${t("filmSeries.emby")}, ${t("filmSeries.plex")}, ${t("filmSeries.local")}`);
   });
 
   it("renders a two-part film series when no people, videos or related titles exist", () => {

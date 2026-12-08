@@ -97,6 +97,7 @@ export class MediaServerSources {
       serverId: result.identity.serverId,
       accountId: result.identity.accountId,
       itemId: result.identity.itemId,
+      ...(result.identity.libraryNamespace === undefined ? {} : { libraryNamespace: result.identity.libraryNamespace }),
       connectionId: result.connectionId,
       libraryId: result.libraryId,
       generation: result.generation,
@@ -180,7 +181,11 @@ export class MediaServerSources {
    *  never carries either, and no other flag is ever true. The copy destination rides along with
    *  the copy right alone, as a preselection only. */
   private listed(sealed: SealedStreams[], owner: ResourceOwner): PublicStream[] {
-    const listed = this.resources.listing(sealed.map((entry) => entry.stream), owner);
+    const listed = this.resources.listing(
+      sealed.map((entry) => entry.stream),
+      owner,
+      (libraryId) => this.store.remoteLibraries().find((library) => library.id === libraryId),
+    );
     const user = this.currentUser(owner.userId);
     const mayCopy = user !== undefined && mayDownloadToLibrary(user);
     const mayTakeToDevice = user !== undefined && mayDownloadToDevice(user);

@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MediaServerManager } from "./MediaServerManager";
-import { setLocale } from "./i18n";
+import { setLocale, t, type Key } from "./i18n";
 import { en } from "./i18n/en";
-import type { AdminRemoteLibrary, LibraryView, MediaServerConnection, UserAccount } from "./types";
+import type { MediaServerKindCapabilities } from "./media-server-kinds";
+import type { AdminRemoteLibrary, LibraryView, MediaServerConnection, PlexResource, UserAccount } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -32,8 +33,12 @@ const localLibrary = (over: Partial<LibraryView> = {}): LibraryView => ({
 let root: Root;
 let host: HTMLDivElement;
 const patches: Array<{ url: string; body: Record<string, unknown> }> = [];
+const posts: Array<{ url: string; body: unknown }> = [];
 let connections: MediaServerConnection[];
 let libraryRows: AdminRemoteLibrary[];
+let kindsReply: MediaServerKindCapabilities[] | undefined;
+let pinPolls: Array<"pending" | "expired" | { state: "linked"; resources: PlexResource[] }>;
+let pinGets: string[];
 /** A PATCH the test wants refused, keyed on the row it names. */
 let refusePatch: ((id: string) => Response | undefined) | undefined;
 
@@ -41,13 +46,41 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
   patches.length = 0;
+  posts.length = 0;
   connections = [connection()];
   libraryRows = [adminLibrary()];
+  kindsReply = undefined;
+  pinPolls = [];
+  pinGets = [];
   refusePatch = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
-    if (method === "GET" && url.pathname === "/api/media-servers") return json({ connections, keyConfigured: true });
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) as unknown : undefined;
+    if (method === "GET" && url.pathname === "/api/media-servers") {
+      return json({ connections, keyConfigured: true, ...(kindsReply ? { kinds: kindsReply } : {}) });
+    }
+    if (method === "POST" && url.pathname === "/api/media-servers/plex/pins") {
+      posts.push({ url: url.pathname, body });
+      return json({ handle: "pin_1", expiresAt: "2099-01-01T00:00:00.000Z", authUrl: "https://app.plex.tv/auth/hash" });
+    }
+    const pin = /^\/api\/media-servers\/plex\/pins\/([^/]+)$/.exec(url.pathname);
+    if (pin && method === "GET") {
+      pinGets.push(decodeURIComponent(pin[1]!));
+      const step = pinPolls[Math.min(pinGets.length - 1, Math.max(pinPolls.length - 1, 0))];
+      if (!step || step === "pending") return json({ state: "pending" });
+      if (step === "expired") return json({ state: "expired" });
+      return json(step);
+    }
+    if (method === "POST" && url.pathname === "/api/media-servers") {
+      posts.push({ url: url.pathname, body });
+      return json(connection());
+    }
+    const reauth = /^\/api\/media-servers\/([^/]+)\/reauthenticate$/.exec(url.pathname);
+    if (reauth && method === "POST") {
+      posts.push({ url: url.pathname, body });
+      return json(connection());
+    }
     if (method === "GET" && url.pathname === "/api/media-servers/libraries") return json({ libraries: libraryRows });
     if (method === "GET" && url.pathname === "/api/users") return json([account]);
     const patch = /^\/api\/remote-libraries\/([^/]+)$/.exec(url.pathname);
@@ -91,6 +124,8 @@ const setInput = async (input: HTMLInputElement, value: string) => {
 };
 const byText = (selector: string, text: string) =>
   [...document.querySelectorAll<HTMLElement>(selector)].find((node) => node.textContent?.includes(text));
+const buttonNamed = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.replace(/\s+/g, " ").trim() === text);
 
 const renderManager = async (localLibraries: LibraryView[] = []) => {
   await act(async () => { root.render(<MediaServerManager onError={vi.fn()} localLibraries={localLibraries}/>); });
@@ -358,4 +393,191 @@ it("clears a failed reorder reload after the next successful move", async () => 
   expect(host.querySelector('.remote-error[role="alert"]')).not.toBeNull();
   await click(orderButton("Alpha", "down")!);
   expect(host.querySelector('.remote-error[role="alert"]')).toBeNull();
+});
+
+const serverKind = (over: Partial<MediaServerKindCapabilities> & Pick<MediaServerKindCapabilities, "kind">): MediaServerKindCapabilities => ({
+  offered: true, upstreamSignOut: true, browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], ...over,
+});
+const plexResources: PlexResource[] = [
+  { index: 0, name: "Shared box", productVersion: "1.32.0", eligible: false, reason: "shared", connections: [{ index: 0, local: true, host: "10.0.0.2", port: 32400 }] },
+  { index: 2, name: "Mine", productVersion: "1.40.1", eligible: true, connections: [
+    { index: 3, local: false, host: "203.0.113.8", port: 443 },
+    { index: 4, local: true, host: "192.168.1.20", port: 32400 },
+  ] },
+  { index: 5, name: "Kid", productVersion: "1.40.1", eligible: false, reason: "restricted", connections: [{ index: 1, local: false, host: "10.1.1.1", port: 32400 }] },
+];
+const press = async (element: HTMLElement) => {
+  await act(async () => { element.click(); });
+  if (vi.isFakeTimers()) await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  else await flush();
+};
+
+describe("Plex sign-in", () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it("lists only offered kinds, in registry order", async () => {
+    kindsReply = [
+      serverKind({ kind: "plex", offered: false, upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] }),
+      serverKind({ kind: "emby" }),
+      serverKind({ kind: "jellyfin" }),
+    ];
+    await renderManager();
+    await click(buttonNamed("Connect server")!);
+    const select = document.querySelector<HTMLSelectElement>('select[aria-label="Provider"]')!;
+    expect([...select.options].map((option) => option.value)).toEqual(["jellyfin", "emby"]);
+  });
+
+  it("signs in with Plex and connects the chosen server and address", async () => {
+    kindsReply = [
+      serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] }),
+      serverKind({ kind: "emby" }),
+      serverKind({ kind: "jellyfin" }),
+    ];
+    pinPolls = ["pending", { state: "linked", resources: plexResources }];
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await renderManager();
+    await click(buttonNamed("Connect server")!);
+    const select = document.querySelector<HTMLSelectElement>('select[aria-label="Provider"]')!;
+    expect([...select.options].map((option) => option.value)).toEqual(["jellyfin", "emby", "plex"]);
+    await selectOption(select, "plex");
+    expect(document.querySelector('[aria-label="Server address"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Username"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Password"]')).toBeNull();
+    expect(document.body.textContent).toContain(en["mediaServer.allowLan"]);
+    expect(document.body.textContent).toContain(en["mediaServer.allowLoopback"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press(buttonNamed("Sign in with Plex")!);
+    expect(posts.filter((post) => post.url.endsWith("/pins"))).toEqual([{ url: "/api/media-servers/plex/pins", body: { purpose: "create" } }]);
+    expect(open).toHaveBeenCalledWith("https://app.plex.tv/auth/hash", "_blank", "noopener,noreferrer");
+    expect(document.querySelector('a[href="https://app.plex.tv/auth/hash"]')?.textContent).toBe(en["mediaServer.plexOpenLink"]);
+    expect(document.body.textContent).toContain(en["mediaServer.plexWaiting"]);
+    expect(pinGets).toEqual(["pin_1"]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(pinGets).toEqual(["pin_1", "pin_1"]);
+    const shared = document.querySelector<HTMLInputElement>('input[name="plex-server"][value="0"]')!;
+    const mine = document.querySelector<HTMLInputElement>('input[name="plex-server"][value="2"]')!;
+    const kid = document.querySelector<HTMLInputElement>('input[name="plex-server"][value="5"]')!;
+    expect(shared.disabled).toBe(true);
+    expect(shared.closest("label")?.textContent).toContain(en["mediaServer.plexShared"]);
+    expect(kid.disabled).toBe(true);
+    expect(kid.closest("label")?.textContent).toContain(en["mediaServer.plexRestricted"]);
+    expect(mine.checked).toBe(true);
+    expect(mine.disabled).toBe(false);
+    const local = document.querySelector<HTMLInputElement>('input[name="plex-address"][value="4"]')!;
+    expect(local.checked).toBe(true);
+    expect(local.closest("label")?.textContent).toContain(`${en["mediaServer.plexLocal"]} 192.168.1.20:32400`);
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Display name"]')!.value).toBe("Mine");
+    await press(buttonNamed("Connect")!);
+    expect(posts.find((post) => post.url === "/api/media-servers")?.body).toEqual({
+      provider: "plex", pin: "pin_1", resource: 2, connection: 4, allowLan: false, allowLoopback: false, name: "Mine",
+    });
+  });
+
+  it("asks for a new code when the sign-in expires", async () => {
+    kindsReply = [serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] })];
+    pinPolls = ["expired"];
+    vi.spyOn(window, "open").mockReturnValue(null);
+    await renderManager();
+    await click(buttonNamed("Connect server")!);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press(buttonNamed("Sign in with Plex")!);
+    expect(buttonNamed(en["mediaServer.plexRestart"])).toBeTruthy();
+    expect(document.body.textContent).toContain(t("err.plexSignInExpired" as Key));
+  });
+
+  it("stops polling when the dialog closes", async () => {
+    kindsReply = [serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] })];
+    pinPolls = ["pending"];
+    vi.spyOn(window, "open").mockReturnValue(null);
+    await renderManager();
+    await click(buttonNamed("Connect server")!);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press(buttonNamed("Sign in with Plex")!);
+    expect(pinGets).toEqual(["pin_1"]);
+    await press(buttonNamed("Cancel")!);
+    const seen = [...pinGets];
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(pinGets).toEqual(seen);
+  });
+
+  it("says when no server can be connected", async () => {
+    kindsReply = [serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] })];
+    pinPolls = [{ state: "linked", resources: [plexResources[0]!] }];
+    vi.spyOn(window, "open").mockReturnValue(null);
+    await renderManager();
+    await click(buttonNamed("Connect server")!);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press(buttonNamed("Sign in with Plex")!);
+    expect(document.body.textContent).toContain(t("err.plexNotOwner" as Key));
+    expect(buttonNamed("Connect")!.disabled).toBe(true);
+  });
+
+  it("reauthenticates a plex connection with the pin and the chosen address", async () => {
+    connections = [connection({ provider: "plex", name: "Mine" })];
+    pinPolls = ["pending", { state: "linked", resources: [
+      plexResources[1]!,
+      { index: 9, name: "Other", productVersion: "1.0.0", eligible: true, connections: [{ index: 1, local: true, host: "10.0.0.9", port: 32400 }] },
+    ] }];
+    vi.spyOn(window, "open").mockReturnValue(null);
+    await renderManager();
+    await click(buttonNamed("Sign in again")!);
+    expect(document.querySelector('[aria-label="Username"]')).toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press(buttonNamed("Sign in with Plex")!);
+    expect(posts[0]).toEqual({ url: "/api/media-servers/plex/pins", body: { purpose: "reauthenticate", connectionId: "mconn_1" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(document.querySelector('input[name="plex-server"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("Other");
+    expect(document.querySelector<HTMLInputElement>('input[name="plex-address"][value="4"]')!.checked).toBe(true);
+    await press(buttonNamed("Sign in")!);
+    expect(posts.at(-1)).toEqual({ url: "/api/media-servers/mconn_1/reauthenticate", body: { pin: "pin_1", connection: 4 } });
+  });
+
+  it("keeps the username and password sign-in for Jellyfin", async () => {
+    await renderManager();
+    await click(buttonNamed("Sign in again")!);
+    const username = document.querySelector<HTMLInputElement>('[aria-label="Username"]')!;
+    const password = document.querySelector<HTMLInputElement>('[aria-label="Password"]')!;
+    expect(username).not.toBeNull();
+    await setInput(username, "ada");
+    await setInput(password, "secret");
+    await click(buttonNamed("Sign in")!);
+    expect(posts.at(-1)).toEqual({ url: "/api/media-servers/mconn_1/reauthenticate", body: { username: "ada", password: "secret" } });
+  });
+
+  it("mentions the missing upstream sign-out only for a kind that cannot do it", async () => {
+    connections = [connection({ provider: "plex" })];
+    await renderManager();
+    await click(buttonNamed("Remove connection")!);
+    expect(document.body.textContent).not.toContain(en["mediaServer.removeNoSignOut"]);
+    await click(buttonNamed("Cancel")!);
+
+    kindsReply = [
+      serverKind({ kind: "jellyfin" }),
+      serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] }),
+    ];
+    connections = [connection({ provider: "jellyfin" })];
+    await click(buttonNamed("Refresh")!);
+    await click(buttonNamed("Remove connection")!);
+    expect(document.body.textContent).not.toContain(en["mediaServer.removeNoSignOut"]);
+    await click(buttonNamed("Cancel")!);
+
+    connections = [connection({ provider: "plex" })];
+    await click(buttonNamed("Refresh")!);
+    await click(buttonNamed("Remove connection")!);
+    expect(document.body.textContent).toContain(en["mediaServer.removeNoSignOut"]);
+    expect(document.body.textContent?.indexOf(en["mediaServer.removeConnectionHint"])).toBeLessThan(document.body.textContent!.indexOf(en["mediaServer.removeNoSignOut"]));
+  });
+
+  it("disables browse when the kind offers a single mode", async () => {
+    kindsReply = [serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] })];
+    connections = [connection({ provider: "plex" })];
+    libraryRows = [adminLibrary({ provider: "plex", browseMode: "folders" })];
+    const dialog = await render();
+    const mode = dialog.querySelector<HTMLSelectElement>('select[aria-label="Browse"]')!;
+    expect([...mode.options].map((option) => option.value)).toEqual(["titles"]);
+    expect(mode.value).toBe("titles");
+    expect(mode.disabled).toBe(true);
+    expect(saveButton()).toHaveProperty("disabled", true);
+  });
 });

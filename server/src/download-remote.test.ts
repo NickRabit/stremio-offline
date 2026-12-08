@@ -68,6 +68,8 @@ interface RemoteState {
   openError?: Error;
   subtitleCalls: RemoteDownloadSubtitle[];
   subtitleFailure?: number;
+  versionStamp?: string;
+  versionStampCalls: number;
   activeOpens: number;
   maxActiveOpens: number;
 }
@@ -75,7 +77,7 @@ interface RemoteState {
 const state = (total: number): RemoteState => ({
   allowed: true, ignoreRange: false, body: bytes(total), calls: [], cancelled: 0,
   revalidations: 0, revalidateFailure: "none", attempts: {}, chunkDelayMs: 0,
-  subtitleCalls: [], activeOpens: 0, maxActiveOpens: 0,
+  subtitleCalls: [], versionStampCalls: 0, activeOpens: 0, maxActiveOpens: 0,
 });
 
 const chunkStream = (buf: Buffer, start: number, end: number, remote: RemoteState, signal: AbortSignal): ReadableStream<Uint8Array> => {
@@ -144,6 +146,10 @@ const remoteBackend = (remote: RemoteState) => {
       return new Response(trackedStream(chunkStream(remote.body, offset, total - 1, remote, signal), remote), {
         status: 206, headers: { "content-range": `bytes ${offset}-${total - 1}/${total}`, "content-length": String(total - offset) },
       });
+    },
+    versionStamp: async () => {
+      remote.versionStampCalls += 1;
+      return remote.versionStamp;
     },
     revalidate: async (_job, signal) => {
       remote.revalidations += 1;
@@ -361,10 +367,59 @@ test("a paused remote copy resumes from its partial file with a range request", 
     const paused = h.queue.get(id)!;
     const kept = (await stat(partial)).size;
     assert.equal(paused.status, "paused");
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, undefined,
+      "a kind without originalPath keeps no stamp");
     assert.ok(kept > 0 && kept < h.remote.body.length, `partial kept: ${kept}`);
     await h.queue.resume(id);
     await waitFor(h.queue, () => h.queue.get(id)?.status === "completed");
     assert.ok(h.remote.calls.some((call) => call.range === `bytes=${kept}-`), "the resume uses the actual partial file size");
+    assert.equal(await readFile(h.file(h.queue.get(id)!.target)).then((buf) => buf.equals(h.remote.body)), true);
+  } finally { await close(h); }
+});
+
+test("a remote copy records the provider version stamp before its first byte", async () => {
+  const h = await harness({ total: 512 * 1024 });
+  try {
+    h.remote.versionStamp = "1796682542:524288";
+    const ref = reference({ provider: "plex" });
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    await waitFor(h.queue, () => h.queue.list()[0]?.status === "completed");
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, h.remote.versionStamp);
+  } finally { await close(h); }
+});
+
+test("a matching version stamp resumes from the partial file with a range", async () => {
+  const h = await harness({ total: 2 * MiB, chunkDelayMs: 6 });
+  try {
+    h.remote.versionStamp = "1796682542:2097152";
+    const ref = reference({ provider: "plex" });
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    const id = h.queue.list()[0]!.id;
+    await waitFor(h.queue, () => (h.queue.get(id)?.received ?? 0) > 0);
+    const partial = `${h.file(h.queue.get(id)!.target)}.part`;
+    await h.queue.pause(id);
+    const kept = (await stat(partial)).size;
+    await h.queue.resume(id);
+    await waitFor(h.queue, () => h.queue.get(id)?.status === "completed");
+    assert.ok(h.remote.calls.some((call) => call.range === `bytes=${kept}-`));
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, h.remote.versionStamp);
+  } finally { await close(h); }
+});
+
+test("a changed version stamp discards the partial and restarts from byte zero", async () => {
+  const h = await harness({ total: 2 * MiB, chunkDelayMs: 6 });
+  try {
+    h.remote.versionStamp = "1796682542:2097152";
+    const ref = reference({ provider: "plex" });
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    const id = h.queue.list()[0]!.id;
+    await waitFor(h.queue, () => (h.queue.get(id)?.received ?? 0) > 0);
+    await h.queue.pause(id);
+    h.remote.versionStamp = "1796682999:2097152";
+    await h.queue.resume(id);
+    await waitFor(h.queue, () => h.queue.get(id)?.status === "completed");
+    assert.equal(h.remote.calls.at(-1)?.range, undefined, "the changed version is requested from byte zero");
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, h.remote.versionStamp);
     assert.equal(await readFile(h.file(h.queue.get(id)!.target)).then((buf) => buf.equals(h.remote.body)), true);
   } finally { await close(h); }
 });
@@ -404,6 +459,9 @@ test("a legacy sealed address and a restored segment plan are refused, never run
         createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
         remoteDownload: ref, segments: [{ start: 0, end: 99, received: 40 }],
         stream: { url: REMOTE_DOWNLOAD_MARKER, name: "Durable.mkv", behaviorHints: { videoSize: 100 } } },
+      { id: "foreign-owner", title: "Foreign", ownerUserId: OWNER, status: "failed", target: "", received: 0, speed: 0,
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        remoteDownload: reference({ ownerUserId: "usr_other" }), stream: { url: REMOTE_DOWNLOAD_MARKER } },
     ];
     await mkdir(path.join(directory, "data"), { recursive: true });
     await writeFile(path.join(directory, "data", "downloads.json"), JSON.stringify(jobs));
@@ -418,6 +476,60 @@ test("a legacy sealed address and a restored segment plan are refused, never run
     assert.equal(restored.snapshot().jobs[0]!.segments, undefined, "the stale remote plan is dropped");
     await restored.stop();
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("an unknown-provider remote download is kept failed and never retried or rewritten", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-remote-unknown-"));
+  const downloads = path.join(directory, "downloads");
+  const data = path.join(directory, "data");
+  const root = library(downloads);
+  const unknown = { ...reference(), provider: "future" };
+  const segments = [{ start: 0, end: 99, received: 40 }];
+  const target = `${LIBRARY_ID}/Future/Future.mkv`;
+  const partial = path.join(downloads, relativeWithin(LIBRARY_ID, target)) + ".part";
+  try {
+    await mkdir(path.dirname(partial), { recursive: true });
+    await writeFile(partial, "partial");
+    await mkdir(data, { recursive: true });
+    await writeFile(path.join(data, "downloads.json"), JSON.stringify([{
+      id: "future-provider",
+      title: "Future",
+      ownerUserId: OWNER,
+      status: "queued",
+      target,
+      received: 40,
+      speed: 2,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      remoteDownload: unknown,
+      segments,
+      stream: { url: REMOTE_DOWNLOAD_MARKER, name: "Future.mkv", behaviorHints: { videoSize: 100 } },
+    }]));
+    const queue = new DownloadQueue(() => 1, () => 1, data, downloads, {
+      libraries: () => [root],
+      defaultLibrary: () => root,
+    });
+    try {
+      await queue.load();
+      assert.equal(queue.get("future-provider")?.status, "failed");
+      assert.equal(queue.get("future-provider")?.errorKey, "err.mediaServerUnavailable");
+      assert.equal(await stat(partial).then(() => true, () => false), true, "the partial file is untouched");
+
+      await queue.retry("future-provider");
+      assert.equal(queue.get("future-provider")?.status, "failed");
+      assert.equal(queue.get("future-provider")?.errorKey, "err.mediaServerUnavailable");
+
+      const [stored] = JSON.parse(await readFile(path.join(data, "downloads.json"), "utf8")) as Array<Record<string, unknown>>;
+      assert.deepEqual(stored!.remoteDownload, unknown);
+      assert.deepEqual(stored!.segments, segments);
+      assert.equal(stored!.status, "failed");
+      assert.equal(stored!.errorKey, "err.mediaServerUnavailable");
+    } finally {
+      await queue.stop();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("a remote job persisted before subtitle indexes existed still loads and completes", async () => {

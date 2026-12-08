@@ -68,6 +68,8 @@ import cz.stremiooffline.tv.data.IntroSegmentsDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvApi
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
+import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.playback.NextEpisode
@@ -282,13 +284,14 @@ fun PlayerScreen(
     renewedAt = null
   }
 
+  val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
   fun loadReplacementSources(target: PlayTarget) {
     dropRenewal()
     val epoch = ++replacementSourcesEpoch
     replacementSources = OfferedSources(Streams.deduped(target.initialSources ?: target.remoteSources))
     replacementSourcesLoading = true
     scope.launch {
-      LibraryPlaySources(api, catalogue).load(target) {
+      LibraryPlaySources(api, catalogue, unknownProviderLabel).load(target) {
         if (epoch != replacementSourcesEpoch) return@load
         replacementSources = it
         replacementSourcesLoading = it.loading
@@ -622,7 +625,7 @@ fun PlayerScreen(
     val startedAt = clock()
     return scope.launch {
       var renewed = false
-      LibraryPlaySources(api, catalogue).load(from, renew = true) { found ->
+      LibraryPlaySources(api, catalogue, unknownProviderLabel).load(from, renew = true) { found ->
         if (epoch != renewalEpoch) return@load
         found.streams.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
         renewedSources = found
@@ -651,7 +654,7 @@ fun PlayerScreen(
     ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
   val filters = sourceFilters.filters(settings.streamSort)
-  val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem) {
+  val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem, unknownProviderLabel) {
     playerSourceLists(
       offered = offeredSources,
       target = currentTarget,
@@ -659,6 +662,7 @@ fun PlayerScreen(
       filters = filters,
       preferredLanguage = settings.audioLanguage ?: "en",
       showTorrents = settings.realDebridConfigured,
+      unknownProviderLabel = unknownProviderLabel,
     )
   }
   // Filtering and sorting only choose presentation. The complete offered list stays untouched for
@@ -1572,6 +1576,7 @@ internal fun playerSourceLists(
   filters: Streams.StreamFilters,
   preferredLanguage: String,
   showTorrents: Boolean,
+  unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL,
 ): Streams.SourceLists {
   val unique = Streams.deduped(offered)
   val origin = target.remoteItem
@@ -1602,8 +1607,7 @@ internal fun playerSourceLists(
   }
   val addonRows = rest.filter { !Streams.isLocalStream(it) && !Streams.isRemoteStream(it) }
   val originLabel = origins.firstOrNull()?.let { row ->
-    listOfNotNull(row.provider?.takeIf { it.isNotBlank() }, row.libraryName?.takeIf { it.isNotBlank() })
-      .joinToString(" · ")
+    mediaServerJoinedLabel(row.provider, row.libraryName, unknownProviderLabel)
   }.orEmpty()
   return Streams.sourceLists(
     streams = addonRows,
@@ -1615,6 +1619,7 @@ internal fun playerSourceLists(
     local = local,
     remote = remoteGroups,
     origins = Streams.Origins(origins, origin?.libraryId, originLabel),
+    unknownProviderLabel = unknownProviderLabel,
   )
 }
 

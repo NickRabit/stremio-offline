@@ -11,7 +11,7 @@ import { MediaServerPersonal, remoteTitleOf } from "./media-server-personal.js";
 import type { MediaServerProvider, ProviderItem, RemoteAccountPolicy } from "./media-server-provider.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import type { MediaServerTransport } from "./media-server-security.js";
-import { MediaServerError } from "./media-server-types.js";
+import { MEDIA_SERVER_CAPABILITIES, MediaServerError, remoteProgressKey, type MediaServerKind } from "./media-server-types.js";
 import { Store } from "./store.js";
 import { emptyUserData, type UserRecord } from "./users.js";
 
@@ -32,7 +32,7 @@ class FakeServer {
   serverId = "server-1";
   accountId = "account-1";
   policy: RemoteAccountPolicy = { disabled: false, mediaPlayback: true, allFolders: true, folderIds: [], hasAdditionalRestrictions: false };
-  libraries = [{ id: "remote-1", name: "Films", type: "movie" as const }];
+  libraries: Array<{ id: string; name: string; type: "movie"; uuid?: string }> = [{ id: "remote-1", name: "Films", type: "movie" }];
   detailOf: Record<string, ProviderItem> = {
     m1: movie("m1", "Alien"),
     s1: { id: "s1", name: "Show", type: "series", providerIds: {} },
@@ -64,7 +64,10 @@ const provider = (server: FakeServer): MediaServerProvider => {
     pageDirectory: async () => { throw new MediaServerError("not-found", "unused"); },
     findByProviderIds: async () => { throw new MediaServerError("not-found", "unused"); },
     detail: async (_t, _a, itemId) => { await run("detail"); const item = server.detailOf[itemId]; if (!item) throw new MediaServerError("not-found", "missing"); return structuredClone(item); },
-    ancestors: async (_t, _a, itemId) => { await run("ancestors"); return [...(server.ancestorsOf[itemId] ?? [])]; },
+    inLibrary: async (_t, _a, itemId, library) => {
+      await run("ancestors");
+      return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
+    },
     versions: async (_t, _a, itemId) => { await run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
     playbackInfo: async () => { throw new MediaServerError("invalid-input", "unused"); },
     reportPlayback: async () => { throw new MediaServerError("invalid-input", "unused"); },
@@ -104,7 +107,12 @@ interface Mutable {
   remoteLibraries?: Array<{ id: string; allowedUsers: string[] }>;
 }
 
-const mount = async (): Promise<Harness> => {
+interface MountOptions {
+  provider?: MediaServerKind;
+  remoteUuid?: string;
+}
+
+const mount = async (options: MountOptions = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "media-personal-"));
   const users = [admin, bob];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -116,9 +124,16 @@ const mount = async (): Promise<Harness> => {
   const store = new Store(dir, dir);
   await store.load();
   const server = new FakeServer();
+  server.libraries = [{
+    id: "remote-1",
+    name: "Films",
+    type: "movie",
+    ...(options.remoteUuid === undefined ? {} : { uuid: options.remoteUuid }),
+  }];
   const manager = new MediaServerManager(store, new MediaServerSecrets(path.join(dir, "vault"), keyFile), {
-    providerFactory: () => provider(server), transportFactory: () => transport, index: new MediaServerIndex(),
+    providerFactory: () => provider(server), transportFactory: (_kind) => transport, index: new MediaServerIndex(),
     networkStartIntervalMs: 0,
+    capabilities: (kind) => kind === "plex" ? { ...MEDIA_SERVER_CAPABILITIES.plex, ready: true } : MEDIA_SERVER_CAPABILITIES[kind],
   });
   await manager.initialize();
   let revoked = false;
@@ -128,7 +143,7 @@ const mount = async (): Promise<Harness> => {
   });
   const adminAuthority = authority(admin);
   const connection = await manager.createConnection(adminAuthority, {
-    provider: "jellyfin", name: "Home", baseUrl: "http://media.example", allowLan: false, allowLoopback: false,
+    provider: options.provider ?? "jellyfin", name: "Home", baseUrl: "http://media.example", allowLan: false, allowLoopback: false,
     username: "reader", password: "reader-password",
   });
   const library = await manager.attachLibrary(adminAuthority, connection.id, { remoteId: "remote-1" });
@@ -178,9 +193,19 @@ const recordOf = (h: Harness, itemId: string, userId = ADA): Record<string, unkn
   Object.values((h.store.userData(userId).remoteMedia ?? {}) as Record<string, Record<string, unknown>>)
     .find((row) => row.itemId === itemId);
 
-const withHarness = async (run: (harness: Harness) => Promise<void>) => {
-  const harness = await mount();
+const withHarness = async (run: (harness: Harness) => Promise<void>, options: MountOptions = {}) => {
+  const harness = await mount(options);
   try { await run(harness); } finally { await harness.close(); }
+};
+
+const withPlexReady = async (run: () => Promise<void>): Promise<void> => {
+  const capabilities = MEDIA_SERVER_CAPABILITIES.plex as { ready: boolean };
+  capabilities.ready = true;
+  try {
+    await run();
+  } finally {
+    capabilities.ready = false;
+  }
 };
 
 test("the title a provider row names reads like the catalogue's own identity", () => {
@@ -225,6 +250,57 @@ test("an episode write stores its show's title, one parent read for the whole sh
       assert.equal(reads(), afterFirst + 1, "the show was remembered, so only the second episode's own row was read");
     });
   }
+});
+
+test("unknown-provider personal rows survive map-wide writes and overflow eviction", async () => {
+  await withHarness(async (harness) => {
+    const unknownKey = "future-provider-row";
+    const unknown = {
+      key: unknownKey,
+      provider: "future",
+      serverId: "server-future",
+      accountId: "account-future",
+      itemId: "item-future",
+      remoteLibraryId: "library-future",
+      type: "movie",
+      name: "Future",
+      title: { type: "movie", id: "tt0078748" },
+      position: 55,
+      duration: 120,
+      favorite: true,
+      watched: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      futureField: { preserved: true },
+    };
+    await harness.store.update((state) => {
+      state.userData![ADA]!.remoteMedia = { [unknownKey]: structuredClone(unknown) };
+    });
+
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { favorite: true });
+    harness.personal.clearTitleFavorites(harness.store.userData(ADA), "movie:tt0078748");
+    await harness.personal.forgetTitlePositions(ADA, new Set(["movie:tt0078748"]));
+    await harness.personal.patch(harness.admin, harness.libraryId, "tm", { position: 42, duration: 120, favorite: false });
+
+    const map: Record<string, unknown> = structuredClone(harness.store.userData(ADA).remoteMedia ?? {});
+    for (let index = Object.keys(map).length; index < 1000; index += 1) {
+      const key = `evictable-${index}`;
+      map[key] = {
+        key, provider: "jellyfin", serverId: `server-${index}`, accountId: "account", itemId: `item-${index}`,
+        remoteLibraryId: "remote-1", type: "movie", name: `Movie ${index}`, position: 0, duration: 100,
+        favorite: false, watched: false, updatedAt: "2025-01-01T00:00:00.000Z",
+      };
+    }
+    map.incoming = {
+      key: "incoming", provider: "jellyfin", serverId: "server-incoming", accountId: "account", itemId: "item-incoming",
+      remoteLibraryId: "remote-1", type: "movie", name: "Incoming", position: 0, duration: 100,
+      favorite: false, watched: false, updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    (harness.personal as unknown as { enforceBound(map: Record<string, unknown>, key: string): void }).enforceBound(map, "incoming");
+
+    assert.equal(Object.keys(map).length, 1000);
+    assert.deepEqual(map[unknownKey], unknown);
+    assert.deepEqual(harness.store.userData(ADA).remoteMedia?.[unknownKey], unknown);
+  });
 });
 
 test("a failing parent read keeps the previous title and the write still lands", async () => {
@@ -397,6 +473,80 @@ test("an unseen remote item reads as the default row with its derived key", asyn
     assert.match(state.key, /^remote:[0-9a-f]{64}$/);
     assert.deepEqual({ position: state.position, duration: state.duration, favorite: state.favorite, watched: state.watched }, { position: 0, duration: 0, favorite: false, watched: false });
   });
+});
+
+test("Plex progress is library-namespaced while Jellyfin state keeps its existing key", async () => {
+  const remoteUuid = "11111111-1111-4111-8111-111111111111";
+  await withHarness(async (harness) => {
+    await withPlexReady(async () => {
+      harness.server.detailOf["m1"] = { ...movie("m1", "Alien"), plexGuid: "plex://movie/5d776b59ad5437001f79c6f8" };
+      const state = await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 12, duration: 100 });
+      const stored = recordOf(harness, "m1")!;
+      const expected = remoteProgressKey({
+        provider: "plex",
+        serverId: harness.server.serverId,
+        accountId: harness.server.accountId,
+        itemId: "m1",
+        libraryNamespace: remoteUuid,
+      });
+      assert.equal(state.key, expected);
+      assert.equal(stored.key, expected);
+      assert.equal(stored.libraryUuid, remoteUuid);
+      assert.equal(stored.remoteGuid, "plex://movie/5d776b59ad5437001f79c6f8");
+      assert.equal((await harness.personal.read(harness.admin, harness.libraryId, "m1")).position, 12);
+      const cards = await harness.personal.cards(harness.admin, { filter: "resume" });
+      assert.equal(JSON.stringify(cards).includes("plex://movie/"), false);
+    });
+  }, { provider: "plex", remoteUuid });
+
+  await withHarness(async (harness) => {
+    const state = await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 12, duration: 100 });
+    const stored = recordOf(harness, "m1")!;
+    const expected = remoteProgressKey({
+      provider: "jellyfin",
+      serverId: harness.server.serverId,
+      accountId: harness.server.accountId,
+      itemId: "m1",
+    });
+    assert.equal(state.key, expected);
+    assert.equal(stored.key, expected);
+    assert.equal("libraryUuid" in stored, false);
+  });
+});
+
+test("a reused Plex rating key keeps the old section's history invisible and retained", async () => {
+  const uuidA = "11111111-1111-4111-8111-111111111111";
+  const uuidB = "22222222-2222-4222-8222-222222222222";
+  await withHarness(async (harness) => {
+    await withPlexReady(async () => {
+      const old = await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 12, duration: 100 });
+      const oldRow = recordOf(harness, "m1")!;
+      await harness.manager.deleteLibrary(harness.admin, harness.libraryId);
+
+      harness.server.libraries[0]!.uuid = uuidB;
+      const replacement = await harness.manager.attachLibrary(harness.admin, harness.connectionId, { remoteId: "remote-1" });
+      assert.deepEqual(replacement.allowedUsers, []);
+      const current = await harness.personal.patch(harness.admin, replacement.id, "m1", { position: 30, duration: 100 });
+
+      assert.notEqual(current.key, old.key);
+      const rows = Object.values((harness.store.userData(ADA).remoteMedia ?? {}) as Record<string, Record<string, unknown>>);
+      assert.equal(rows.length, 2);
+      assert.equal(typeof rows.find((row) => row.key === old.key)?.orphanedAt, "string");
+      assert.equal(current.key, remoteProgressKey({
+        provider: "plex",
+        serverId: harness.server.serverId,
+        accountId: harness.server.accountId,
+        itemId: "m1",
+        libraryNamespace: uuidB,
+      }));
+      assert.equal((await harness.personal.read(harness.admin, replacement.id, "m1")).position, 30);
+
+      const cards = await harness.personal.cards(harness.admin, { filter: "resume", onHome: true });
+      assert.equal(cards.total, 1);
+      assert.deepEqual(cards.items.map((card) => [card.key, card.itemId]), [[current.key, "m1"]]);
+      assert.equal(oldRow.libraryUuid, uuidA);
+    });
+  }, { provider: "plex", remoteUuid: uuidA });
 });
 
 test("favourite and watched persist; a picked version must be a current ordinary file", async () => {
@@ -760,7 +910,7 @@ test("cards project resume rows and hide unstarted, finished and watched ones", 
     const resume = await harness.personal.cards(harness.admin, { filter: "resume" });
     assert.deepEqual(resume.items.map((card) => card.itemId), ["m1"]);
     assert.equal(resume.items[0]!.kind, "remote");
-    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary$/);
+    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary\?c=2$/);
     assert.equal(JSON.stringify(resume).includes("media-server:"), false);
     const favorites = await harness.personal.cards(harness.admin, { filter: "favorites" });
     assert.deepEqual(favorites.items.map((card) => card.itemId), ["s1"]);
@@ -792,7 +942,7 @@ test("a role the provider reports absent is remembered and keeps the card URL of
   });
 });
 
-test("a row written before the absence flags still emits both untagged URLs", async () => {
+test("a row written before the absence flags still emits both current URLs", async () => {
   await withHarness(async (harness) => {
     await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 12, duration: 100 });
     const stored = harness.store.userData(ADA).remoteMedia as Record<string, Record<string, unknown>>;
@@ -806,8 +956,8 @@ test("a row written before the absence flags still emits both untagged URLs", as
 
     const resume = await harness.personal.cards(harness.admin, { filter: "resume" });
     assert.equal(resume.items.length, 1);
-    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary$/);
-    assert.match(resume.items[0]!.wide!, /\/items\/m1\/artwork\/Backdrop$/);
+    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary\?c=2$/);
+    assert.match(resume.items[0]!.wide!, /\/items\/m1\/artwork\/Backdrop\?c=2$/);
     assert.equal(resume.items[0]!.poster!.includes("tag="), false, "a planted tag never reaches the card");
   });
 });
@@ -823,8 +973,8 @@ test("a card of a row with a Thumb carries the Thumb, the card of a row without 
 
     const resume = await harness.personal.cards(harness.admin, { filter: "resume" });
     const byItem = new Map(resume.items.map((card) => [card.itemId, card]));
-    assert.match(byItem.get("m1")!.wide!, /\/items\/m1\/artwork\/Thumb$/);
-    assert.match(byItem.get("m2")!.wide!, /\/items\/m2\/artwork\/Backdrop$/);
+    assert.match(byItem.get("m1")!.wide!, /\/items\/m1\/artwork\/Thumb\?c=2$/);
+    assert.match(byItem.get("m2")!.wide!, /\/items\/m2\/artwork\/Backdrop\?c=2$/);
   });
 });
 

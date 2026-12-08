@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "./api";
 import { t, useI18n } from "./i18n";
+import { mediaServerLabel } from "./media-server-kinds";
 import { defaultSource, orderSources, playableSources, sourceIdentity, sourceName } from "./library-detail-sources";
 import { SaveTargetDialog } from "./SaveTargetDialog";
 import { offeredLibraries, sourceTargetRule, type SaveKind, type SaveTarget } from "./save-target";
@@ -21,9 +22,6 @@ const sizeLabel = (stream: Stream) => {
   const value = stream.behaviorHints?.videoSize;
   return typeof value === "number" && value > 0 ? bytes(value) : "";
 };
-
-const providerKey = (provider: MediaServerProvider) =>
-  provider === "emby" ? "mediaServer.provider.emby" as const : "mediaServer.provider.jellyfin" as const;
 
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
@@ -115,7 +113,7 @@ function NativeLibrarySaveDialogContent({ library, item, series, knownSources, i
 
   // Identical labels are told apart by the localized version number, never by an opaque id.
   const optionLabels = (() => {
-    const context = [t(providerKey(library.provider)), library.name].filter(Boolean).join(" · ");
+    const context = [mediaServerLabel(library.provider), library.name].filter(Boolean).join(" · ");
     const base = usable.map((stream) => [sourceName(stream), sizeLabel(stream), context].filter(Boolean).join(" · "));
     const counts = new Map<string, number>();
     for (const label of base) counts.set(label, (counts.get(label) ?? 0) + 1);

@@ -1,4 +1,5 @@
 import type { Locale } from "./i18n";
+import type { KnownMediaServerProvider } from "./media-server-kinds";
 import type {
   DownloadBulkAction, DownloadBulkOutcome, DownloadBulkResponse, DownloadBulkResult,
   DownloadSnapshot as ServerDownloadSnapshot, DownloadWindow, DownloadWindowState, PublicDownload,
@@ -134,7 +135,7 @@ export interface FilmSeriesPart {
   poster?: string;
   released: boolean;
   current: boolean;
-  available: Array<"local" | "jellyfin" | "emby">;
+  available: Array<"local" | "jellyfin" | "emby" | "plex">;
   availabilityUnknown?: true;
   watched: boolean;
 }
@@ -325,13 +326,22 @@ export interface Stream {
   rules?: Record<string, SourceRuleVerdict>;
 }
 
-export type MediaServerProvider = "jellyfin" | "emby";
+export type MediaServerProvider = KnownMediaServerProvider;
 export type MediaServerStatus = "disabled" | "available" | "unavailable" | "reauthentication-required" | "identity-changed";
 /** How a native remote listing walks the upstream tree. `folders` keeps the provider's own
  *  hierarchy; `titles` flattens one directory and hides folders. */
 export type RemoteBrowseMode = "folders" | "titles";
 export type RemoteBrowseSort = "name" | "added" | "size";
 export type RemoteBrowseOrder = "asc" | "desc";
+/** One Plex resource the pin projection lists, with the addresses the dialog may pick. */
+export interface PlexResourceConnection { index: number; local: boolean; host: string; port: number }
+export interface PlexResource {
+  index: number; name: string; productVersion: string; eligible: boolean;
+  reason?: "shared" | "restricted";
+  connections: PlexResourceConnection[];
+}
+export interface PlexPin { handle: string; expiresAt: string; authUrl: string }
+export interface PlexPinStatus { state: "pending" | "expired" | "linked"; resources?: PlexResource[] }
 /** One connection as the administrator list answers it, runtime status included. */
 export interface MediaServerConnection {
   id: string; provider: MediaServerProvider; name: string; baseUrl: string;

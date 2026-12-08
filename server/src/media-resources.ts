@@ -3,7 +3,13 @@ import { domainToUnicode } from "node:url";
 import { INTERNAL_TOKEN } from "./auth.js";
 import { normalizeLanguage } from "./language.js";
 import { isRemoteMediaStream, openRemoteContent } from "./media-server-reference.js";
-import { READ_ONLY_MEDIA_CAPABILITIES, remoteProgressKey } from "./media-server-types.js";
+import {
+  MediaServerError,
+  READ_ONLY_MEDIA_CAPABILITIES,
+  progressIdentity,
+  remoteProgressKey,
+  type RemoteLibraryRecord,
+} from "./media-server-types.js";
 import type { PublicStream, StreamItem } from "./types.js";
 import type { MediaInfo } from "./naming.js";
 
@@ -21,6 +27,7 @@ export interface DeviceDownloadTicket {
   source: { kind: "local"; path: string } | { kind: "remote"; stream: StreamItem; title: string; media?: MediaInfo };
 }
 export type ResourceScope = "source" | "media" | "subtitle";
+export type RemoteLibraryResolver = (libraryId: string) => Pick<RemoteLibraryRecord, "remoteUuid"> | undefined;
 interface Resource {
   id: string; owner: ResourceOwner; scope: ResourceScope; stream: StreamItem;
   expiresAt: number; parent?: string; bytes: number; key: string;
@@ -471,20 +478,20 @@ export class MediaResources {
     return `/api/media/${id}`;
   }
 
-  publicStream(stream: StreamItem, owner: ResourceOwner): PublicStream {
-    return this.materialize(stream, owner, true);
+  publicStream(stream: StreamItem, owner: ResourceOwner, remoteLibrary?: RemoteLibraryResolver): PublicStream {
+    return this.materialize(stream, owner, true, remoteLibrary);
   }
 
   /** A listing hands out one resource per stream, and a stocked provider answers a single
    *  episode with hundreds of them. The session's minute is spent by the listing, so a click
    *  cannot exhaust it -- a refused addon used to drop out of the next-episode pick and the
    *  viewer landed on another provider, in another language. */
-  listing(streams: StreamItem[], owner: ResourceOwner): PublicStream[] {
+  listing(streams: StreamItem[], owner: ResourceOwner, remoteLibrary?: RemoteLibraryResolver): PublicStream[] {
     if (streams.length) this.charge(owner.sid);
-    return streams.map((stream) => this.materialize(stream, owner, false));
+    return streams.map((stream) => this.materialize(stream, owner, false, remoteLibrary));
   }
 
-  private materialize(stream: StreamItem, owner: ResourceOwner, bill: boolean): PublicStream {
+  private materialize(stream: StreamItem, owner: ResourceOwner, bill: boolean, remoteLibrary?: RemoteLibraryResolver): PublicStream {
     const kind = streamKind(stream);
     const sourceId = this.add(stream, owner, "source", undefined, false, bill);
     const record = this.get(sourceId, owner.sid, "source").stream;
@@ -513,10 +520,23 @@ export class MediaResources {
     if (kind === "remote") {
       const ref = openRemoteContent(record.url);
       if (ref) {
+        const library = remoteLibrary?.(ref.libraryId);
         result.capabilities = READ_ONLY_MEDIA_CAPABILITIES;
         result.provider = ref.provider;
         result.libraryId = ref.libraryId;
-        result.remoteItem = { libraryId: ref.libraryId, itemId: ref.itemId, mediaSourceId: ref.mediaSourceId, progressKey: remoteProgressKey(ref) };
+        let progressKey: string;
+        try {
+          const identity = progressIdentity(ref, {
+            remoteUuid: remoteLibrary === undefined ? ref.libraryNamespace : library?.remoteUuid,
+          }, ref.itemId);
+          progressKey = remoteProgressKey(identity);
+        } catch (error) {
+          if (error instanceof MediaServerError && error.code === "not-found") {
+            throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+          }
+          throw error;
+        }
+        result.remoteItem = { libraryId: ref.libraryId, itemId: ref.itemId, mediaSourceId: ref.mediaSourceId, progressKey };
       }
     }
     return result;

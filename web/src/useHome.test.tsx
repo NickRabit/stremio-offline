@@ -25,9 +25,29 @@ const Probe = () => {
 const answer = (rows: readonly HomeRowId[], partial: ReadonlySet<HomeRowId> = new Set(), items: Partial<Record<HomeRowId, HomeCard[]>> = {}): HomeResponse => ({
   generatedAt: "", order: [], rows: Object.fromEntries(rows.map((row) => [row, { status: "ok", items: items[row] ?? [], hasMore: false, ...(partial.has(row) ? { partial: true } : {}) }])),
 });
+const at = "2026-01-01T00:00:00.000Z";
 const card: HomeCard = {
   kind: "resume-file", key: "file:a", title: "A", path: "Films/A.mkv",
-  progress: { position: 1, duration: 4 }, updatedAt: "2026-01-01T00:00:00.000Z", forgetKeys: ["file:a"],
+  progress: { position: 1, duration: 4 }, updatedAt: at, forgetKeys: ["file:a"],
+};
+const remoteCard: HomeCard = {
+  kind: "remote", key: "remote:1", title: "Remote", provider: "plex", libraryId: "rlib", libraryName: "Plex",
+  itemId: "i1", itemType: "movie", updatedAt: at,
+  poster: "/api/remote-libraries/rlib/items/i1/artwork/Primary",
+  wide: "/api/remote-libraries/rlib/items/i1/artwork/Thumb",
+};
+const merged: HomeCard = {
+  kind: "resume-catalogue", key: "movie:tt1", title: "Merged", type: "movie", id: "tt1", name: "Merged",
+  updatedAt: at, forgetKeys: ["movie:tt1"], progress: { position: 12, duration: 100 },
+  poster: "https://images.example/merged.jpg",
+  wide: "/api/remote-libraries/rlib/items/i1/artwork/Backdrop",
+  remote: { libraryId: "rlib", itemId: "i1", mediaSourceId: "src" },
+  stableKey: `m:${"ab".repeat(12)}`,
+};
+const mergedDrawn: HomeCard = {
+  kind: "resume-catalogue", key: "movie:tt1", title: "Merged", type: "movie", id: "tt1", name: "Merged",
+  updatedAt: at, forgetKeys: ["movie:tt1"], progress: { position: 12, duration: 100 },
+  poster: "https://images.example/merged.jpg",
 };
 const ok = (items: HomeCard[]): HomeRowState => ({ status: "ok", items, hasMore: false, partial: false, request: 0 });
 const cachedRows = (): HomeRows => ({
@@ -177,6 +197,43 @@ describe("useHome", () => {
     expect(home.mock.calls[0]![0]).toEqual(["resume"]);
     expect(home.mock.calls[1]![0]).not.toContain("resume");
     expect(home.mock.calls[2]![0]).toEqual(["because"]);
+  });
+
+  it("hides a cached remote card and remote artwork until that row answers", async () => {
+    writeHomeCache("alice", [{ id: "resume" }], { resume: ok([remoteCard, merged]) });
+    const calls: Array<{ rows: readonly HomeRowId[] | undefined; resolve: (value: HomeResponse) => void }> = [];
+    vi.spyOn(api, "home").mockImplementation((rows) => new Promise((resolve) => { calls.push({ rows, resolve }); }));
+
+    await act(async () => { root.render(<Probe/>); });
+
+    expect(renders[0]?.rows.resume?.items).toEqual([mergedDrawn]);
+    expect(JSON.stringify(renders[0]?.rows)).not.toContain("/api/remote-libraries/");
+
+    const resume = calls.find((call) => call.rows?.includes("resume"));
+    await act(async () => {
+      resume?.resolve(answer(["resume"], new Set(), { resume: [remoteCard, merged] }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(hook.rows.resume?.items).toEqual([remoteCard, merged]);
+  });
+
+  it("never draws a cached remote card whose row answers without it", async () => {
+    writeHomeCache("alice", [{ id: "resume" }], { resume: ok([remoteCard, merged]) });
+    const calls: Array<{ rows: readonly HomeRowId[] | undefined; resolve: (value: HomeResponse) => void }> = [];
+    vi.spyOn(api, "home").mockImplementation((rows) => new Promise((resolve) => { calls.push({ rows, resolve }); }));
+
+    await act(async () => { root.render(<Probe/>); });
+    const resume = calls.find((call) => call.rows?.includes("resume"));
+    await act(async () => {
+      resume?.resolve(answer(["resume"], new Set(), { resume: [card] }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(renders.every((render) =>
+      !(render.rows.resume?.items ?? []).some((item) => item.kind === "remote")
+      && !JSON.stringify(render.rows).includes("/api/remote-libraries/"))).toBe(true);
+    expect(hook.rows.resume?.items).toEqual([card]);
   });
 
   it("asks again for a shelf the server could not fill in time, and gives up after a few tries", async () => {

@@ -104,6 +104,7 @@ const selectedRemote = (): RulesProfileResolution => ({
 
 const backend = (state: { allowed: boolean; opens: number; revalidations: number; subtitles: number[] }): RemoteDownloadBackend => ({
   current: () => state.allowed,
+  versionStamp: async () => undefined,
   open: async (_job, _args, _signal) => {
     state.opens += 1;
     return new Response(BODY, {

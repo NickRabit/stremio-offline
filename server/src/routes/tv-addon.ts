@@ -34,7 +34,7 @@ import {
 import { localCopySummary } from "../library-file-facts.js";
 import { subtitleSidecars } from "../library-sidecars.js";
 import { listedLocalCopyEvidence, sidecarLanguage } from "../local-copy-admission.js";
-import { requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
+import { REMOTE_IMAGE_CACHE_CONTROL, requestItemId, remoteLibraryVisibleTo, type MediaServerAuthority, type MediaServerBrowsePage, type MediaServerDetail, type MediaServerManager } from "../media-server-manager.js";
 import type { MediaServerSources } from "../media-server-sources.js";
 import { openRemoteContent } from "../media-server-reference.js";
 import type { MediaConnectionRecord, PublicRemoteItem, RemoteLibraryRecord, RemoteLibraryType } from "../media-server-types.js";
@@ -923,9 +923,15 @@ const remoteArtUrl = (
 ): string | undefined => {
   const signature = remoteArtSignature(user, libraryId, itemId, role);
   return signature
-    ? `${base}/tv-addon/rart/${user.id}/${b64(libraryId)}/${encodeURIComponent(itemId)}/${role}/${signature}`
+    ? `${base}/tv-addon/rart/${user.id}/${b64(libraryId)}/${encodeURIComponent(itemId)}/${role}/${signature}?c=2`
     : undefined;
 };
+
+const ifNoneMatchMatches = (header: string | undefined, etag: string): boolean =>
+  header?.split(",").some((entry) => {
+    const value = entry.trim();
+    return value === "*" || value === etag || value === `W/${etag}`;
+  }) === true;
 
 interface RemoteItemId {
   libraryId: string;
@@ -2152,6 +2158,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
 
   app.get("/tv-addon/rart/:userId/:library/:itemId/:role/:sig", asyncRoute(async (req, res) => {
     addonHeaders(res);
+    if (req.query.c !== undefined && req.query.c !== "2") {
+      throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+    }
     if (!mediaServerTv) return notFound(res);
     const userId = String(req.params.userId);
     const role = String(req.params.role);
@@ -2226,10 +2235,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     if (disconnect.signal.aborted) return;
     const current = remoteAccessCurrent(deps, snapshot);
     if (!current || !sameSignature(signature, remoteArtSignature(current, libraryId, itemId, role))) return notFound(res);
+    const bytes = Buffer.concat(chunks, total);
+    const etag = `"${createHash("sha256").update(bytes).digest("base64url")}"`;
     res.setHeader("content-type", type);
     res.setHeader("x-content-type-options", "nosniff");
-    res.setHeader("cache-control", "private, max-age=86400");
-    res.end(Buffer.concat(chunks, total));
+    res.setHeader("etag", etag);
+    res.setHeader("cache-control", REMOTE_IMAGE_CACHE_CONTROL);
+    if (ifNoneMatchMatches(req.header("if-none-match"), etag)) return void res.status(304).end();
+    res.end(bytes);
   }));
 
   app.get("/tv-addon/art/:userId/:source/:imageId/:sig", asyncRoute(async (req, res) => {

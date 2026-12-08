@@ -135,7 +135,7 @@ class CatalogRemoteSourcesTest {
     press(Key.DirectionDown)
     press(Key.DirectionCenter)
 
-    compose.onNodeWithTag(sourceFilterTag("addon")).assertTextContains("jellyfin", substring = true)
+    compose.onNodeWithTag(sourceFilterTag("addon")).assertTextContains("Jellyfin", substring = true)
     compose.onNodeWithTag(sourceRowTag(0)).assertTextContains("FullHD", substring = true)
     // The failed group is still called out, but as a note with its own Retry beside the row.
     compose.onNodeWithTag(TagCatalogRetry).assertExists()
@@ -205,7 +205,7 @@ class CatalogRemoteSourcesTest {
     compose.waitUntil(5_000) { api.remoteMatchRequests.contains("rlibA|movie|tt1") }
     compose.waitForIdle()
 
-    compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("jellyfin", substring = true)
+    compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("Jellyfin", substring = true)
   }
 
   private fun playFromSizeSort(preferRemote: Boolean): PlayTarget {

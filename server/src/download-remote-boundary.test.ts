@@ -6,7 +6,12 @@ import test from "node:test";
 import { DownloadQueue, isRemoteDownloadSource, ownerMayDownload, type DownloadSelection } from "./downloads.js";
 import { AppError } from "./errors.js";
 import type { LibraryRecord } from "./libraries.js";
-import { isRemoteDownloadReference, type RemoteDownloadReference } from "./media-server-download.js";
+import {
+  canonicalRemoteDownloadReference,
+  isRemoteDownloadReference,
+  isUnknownProviderRemoteDownloadReference,
+  type RemoteDownloadReference,
+} from "./media-server-download.js";
 import { sealRemoteContent } from "./media-server-reference.js";
 import type { MediaConnectionRecord, RemoteLibraryRecord } from "./media-server-types.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -121,6 +126,25 @@ const remoteReference = (over: Partial<RemoteDownloadReference> = {}): RemoteDow
   itemId: "item-1", mediaSourceId: "v1", ...over,
 });
 
+test("the unknown-provider reference guard accepts only an otherwise valid bounded provider", () => {
+  const unknown = { ...remoteReference(), provider: "future" };
+  assert.equal(isRemoteDownloadReference(unknown), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference(unknown), true);
+  assert.equal(isUnknownProviderRemoteDownloadReference(remoteReference()), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...unknown, provider: "" }), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...unknown, provider: "x".repeat(513) }), false);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...unknown, extra: true }), false);
+});
+
+test("a version stamp is a bounded optional reference field and survives canonicalisation", () => {
+  const stamped = remoteReference({ versionStamp: "1796682542:335288" });
+  assert.equal(isRemoteDownloadReference(stamped), true);
+  assert.deepEqual(canonicalRemoteDownloadReference(stamped), stamped);
+  assert.equal(isUnknownProviderRemoteDownloadReference({ ...stamped, provider: "future" }), true);
+  assert.equal(isRemoteDownloadReference(remoteReference({ versionStamp: `1:${"9".repeat(128)}` })), false);
+  assert.equal(isRemoteDownloadReference(remoteReference({ versionStamp: "not-a-stamp" })), false);
+});
+
 /** An ordinary account that may queue: the remote grant and the local library are its own. */
 const copyOwner: Pick<UserRecord, "id" | "role" | "disabled" | "permissions"> = {
   id: "usr_00000001", role: "user", permissions: { downloadToLibrary: true, downloadToDevice: true },
@@ -171,6 +195,7 @@ test("a sealed address that does not match its reference is refused at admission
     libraries: () => [target], defaultLibrary: () => target,
     remoteDownload: {
       current: () => true,
+      versionStamp: async () => undefined,
       open: async () => new Response(null),
       revalidate: async () => undefined,
       readSubtitle: async () => ({ bytes: new Uint8Array(), contentType: "application/x-subrip" }),

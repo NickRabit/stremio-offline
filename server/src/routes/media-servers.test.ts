@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
-import { MosaicCache } from "../mosaic.js";
+import { composeMosaic, MosaicCache } from "../mosaic.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -15,11 +15,11 @@ import { MediaServerManager } from "../media-server-manager.js";
 import { remoteIdsMatch } from "../media-server-match.js";
 import { MediaServerPersonal } from "../media-server-personal.js";
 import type { MediaServerPlaybackReporter, PlaybackReport } from "../media-server-playing.js";
-import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderVersion, RemoteAccountPolicy } from "../media-server-provider.js";
+import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderTarget, ProviderVersion, RemoteAccountPolicy } from "../media-server-provider.js";
 import { MediaServerSources } from "../media-server-sources.js";
 import { MediaServerSecrets } from "../media-server-secrets.js";
 import type { MediaServerTransport } from "../media-server-security.js";
-import { MediaServerError, remoteProgressKey } from "../media-server-types.js";
+import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "../media-server-types.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "../library-candidates.js";
 import { roleMiddleware } from "../roles.js";
 import { restrictedMiddleware } from "../restricted.js";
@@ -54,17 +54,19 @@ class FakeServer {
   libraries: ProviderLibrary[] = [{ id: "lib-1", name: "Films", type: "movie" }];
   items: Record<string, ProviderItem[]> = { "lib-1": [movie("m1", "Alien")] };
   directories: Record<string, ProviderItem[]> = {};
-  directoryCalls: Array<{ parentId: string; options: Record<string, unknown> }> = [];
+  directoryCalls: Array<{ parentId: string; target: ProviderTarget; options: Record<string, unknown> }> = [];
   matchCalls: Array<{ ids: unknown; type: string; nameHint?: string }> = [];
   detailOf: Record<string, ProviderItem> = { m1: movie("m1", "Alien") };
   ancestorsOf: Record<string, string[]> = { m1: ["lib-1"] };
   versionsOf: Record<string, ProviderVersion[]> = { m1: [{ id: "v1", name: "1080p" }] };
   errors: Record<string, MediaServerError> = {};
+  calls: string[] = [];
   nudge: { op: string; wait: Promise<void>; entered?: () => void } | undefined;
   artworkRequests: Array<Record<string, unknown>> = [];
   artwork: { bytes: Uint8Array; contentType: string } | undefined;
 
   async run(operation: string): Promise<void> {
+    this.calls.push(operation);
     const error = this.errors[operation];
     if (error) throw error;
     if (this.nudge?.op === operation) { this.nudge.entered?.(); await this.nudge.wait; }
@@ -77,11 +79,11 @@ const provider = (server: FakeServer): MediaServerProvider => ({
   logout: async () => { await server.run("logout"); },
   currentAccount: async () => { await server.run("user"); return { accountId: server.accountId, policy: structuredClone(server.policy) }; },
   listLibraries: async () => { await server.run("views"); return structuredClone(server.libraries); },
-  pageItems: async (_token, _account, libraryId) => { await server.run("items"); return { items: structuredClone(server.items[libraryId] ?? []), total: (server.items[libraryId] ?? []).length }; },
-  pageDirectory: async (_token, _account, parentId, options) => {
+  pageItems: async (_token, _account, target, _library) => { await server.run("items"); return { items: structuredClone(server.items[target.id] ?? []), total: (server.items[target.id] ?? []).length }; },
+  pageDirectory: async (_token, _account, target, _library, options) => {
     await server.run("directory");
-    server.directoryCalls.push({ parentId, options: options as unknown as Record<string, unknown> });
-    const base = server.directories[parentId] ?? server.items[parentId] ?? [];
+    server.directoryCalls.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> });
+    const base = server.directories[target.id] ?? server.items[target.id] ?? [];
     const needle = options?.search?.toLowerCase();
     const wanted = options?.type;
     const all = base.filter((item) =>
@@ -89,13 +91,16 @@ const provider = (server: FakeServer): MediaServerProvider => ({
       && (needle === undefined || needle.length === 0 || item.name.toLowerCase().includes(needle)));
     return { items: structuredClone(all), total: all.length };
   },
-  findByProviderIds: async (_token, _account, libraryId, ids, type, nameHint) => {
+  findByProviderIds: async (_token, _account, target, _library, ids, type, nameHint) => {
     await server.run("find");
     server.matchCalls.push({ ids: structuredClone(ids), type, ...(nameHint === undefined ? {} : { nameHint }) });
-    return structuredClone((server.items[libraryId] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
+    return structuredClone((server.items[target.id] ?? []).filter((item) => item.type === type && remoteIdsMatch(ids, item.providerIds)));
   },
   detail: async (_token, _account, itemId) => { await server.run("detail"); const item = server.detailOf[itemId]; if (!item) throw new MediaServerError("not-found", "missing"); return structuredClone(item); },
-  ancestors: async (_token, _account, itemId) => { await server.run("ancestors"); return [...(server.ancestorsOf[itemId] ?? [])]; },
+  inLibrary: async (_token, _account, itemId, library) => {
+    await server.run("ancestors");
+    return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
+  },
   versions: async (_token, _account, itemId) => { await server.run("versions"); return structuredClone(server.versionsOf[itemId] ?? []); },
   playbackInfo: async (_token, _account, itemId) => {
     await server.run("playbackInfo");
@@ -162,7 +167,11 @@ interface Harness {
   close(): Promise<void>;
 }
 
-const mount = async (options: { remoteMatchTimeoutMs?: number } = {}): Promise<Harness> => {
+const mount = async (options: {
+  remoteMatchTimeoutMs?: number;
+  capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
+  mosaicComposer?: typeof composeMosaic;
+} = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-media-servers-"));
   const users = [admin, bob];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -182,7 +191,8 @@ const mount = async (options: { remoteMatchTimeoutMs?: number } = {}): Promise<H
   const server = new FakeServer();
   const manager = new MediaServerManager(store, new MediaServerSecrets(path.join(dir, "vault"), keyFile), {
     providerFactory: () => provider(server),
-    transportFactory: () => transportFor(server),
+    transportFactory: (_kind) => transportFor(server),
+    ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
     networkStartIntervalMs: 0,
   });
   await manager.initialize();
@@ -234,6 +244,7 @@ const mount = async (options: { remoteMatchTimeoutMs?: number } = {}): Promise<H
     ...ctx,
     mediaServers: manager,
     mosaics: new MosaicCache(path.join(tmpdir(), `mos-${randomBytes(6).toString("hex")}`)),
+    ...(options.mosaicComposer === undefined ? {} : { mosaicComposer: options.mosaicComposer }),
     mediaSources,
     remotePersonal,
     playbackReports: playbackReporter,
@@ -325,14 +336,22 @@ test("GET rejects an empty JSON body before upstream work", async () => {
   });
 });
 
-const api = (base: string, pathname: string, init: { method?: string; body?: unknown; user?: string } = {}) =>
+const api = (
+  base: string,
+  pathname: string,
+  init: { method?: string; body?: unknown; user?: string; headers?: Record<string, string> } = {},
+) =>
   fetch(`${base}${pathname}`, {
     method: init.method ?? "GET",
-    headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(init.user ? { "x-user": init.user } : {}) },
+    headers: {
+      ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+      ...(init.user ? { "x-user": init.user } : {}),
+      ...init.headers,
+    },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
 
-const withHarness = async (run: (harness: Harness) => Promise<void>, options: { remoteMatchTimeoutMs?: number } = {}) => {
+const withHarness = async (run: (harness: Harness) => Promise<void>, options: Parameters<typeof mount>[0] = {}) => {
   const harness = await mount(options);
   try { await run(harness); }
   finally { await harness.close(); }
@@ -771,7 +790,7 @@ test("a granted member browses and previews natively, and only GET reaches those
 
     const preview = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/preview`, { user: BOB });
     assert.equal(preview.status, 200);
-    assert.deepEqual(await preview.json(), { posters: [`/api/remote-libraries/${harness.libraryId}/items/lib-1/artwork/Primary?tag=root-tag`] });
+    assert.deepEqual(await preview.json(), { posters: [`/api/remote-libraries/${harness.libraryId}/artwork/Primary?c=2&tag=root-tag`] });
 
     const children = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/preview?artwork=children`, { user: BOB });
     assert.equal(children.status, 200);
@@ -788,6 +807,101 @@ test("a granted member browses and previews natively, and only GET reaches those
   });
 });
 
+const seedMosaic = (harness: Harness): void => {
+  harness.server.directories["lib-1"] = [
+    { ...movie("m1", "Alien"), hasPrimaryImage: true, primaryImageTag: "p1" },
+    { ...movie("m2", "Aliens"), hasPrimaryImage: true, primaryImageTag: "p2" },
+  ];
+  harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
+};
+
+test("remote artwork and mosaics revalidate their cache generation and grant", async () => {
+  await withHarness(async (harness) => {
+    harness.server.libraries[0]!.primaryImageTag = "root-tag";
+    harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
+    const artworkPath = `/api/remote-libraries/${harness.libraryId}/artwork/Primary?c=2`;
+    const artwork = await api(harness.base, artworkPath, { user: BOB });
+    const artworkEtag = artwork.headers.get("etag");
+    assert.equal(artwork.status, 200);
+    assert.equal(artwork.headers.get("cache-control"), "private, no-cache");
+    assert.ok(artworkEtag);
+    await artwork.arrayBuffer();
+    const artworkNotModified = await api(harness.base, artworkPath, {
+      user: BOB, headers: { "if-none-match": artworkEtag! },
+    });
+    assert.equal(artworkNotModified.status, 304);
+    assert.equal(artworkNotModified.headers.get("cache-control"), "private, no-cache");
+
+    seedMosaic(harness);
+    const preview = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/preview?artwork=children`, { user: BOB });
+    const { mosaic } = await preview.json() as { mosaic: string };
+    assert.match(mosaic, new RegExp(`^/api/remote-libraries/${harness.libraryId}/mosaic\\?c=2&v=`));
+    const mosaicPath = `${new URL(mosaic, harness.base).pathname}${new URL(mosaic, harness.base).search}`;
+    const first = await api(harness.base, mosaicPath, { user: BOB });
+    const etag = first.headers.get("etag");
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.equal(first.headers.get("cache-control"), "private, no-cache");
+    assert.ok(etag);
+    await first.arrayBuffer();
+
+    const oldUrl = new URL(mosaic, harness.base);
+    oldUrl.searchParams.delete("c");
+    const old = await api(harness.base, `${oldUrl.pathname}${oldUrl.search}`, { user: BOB });
+    assert.equal(old.status, 200, "an old address still works");
+    assert.equal(old.headers.get("cache-control"), "private, no-cache");
+    await old.arrayBuffer();
+
+    const notModified = await api(harness.base, mosaicPath, {
+      user: BOB, headers: { "if-none-match": etag! },
+    });
+    assert.equal(notModified.status, 304);
+    assert.equal(notModified.headers.get("cache-control"), "private, no-cache");
+    assert.equal((await api(harness.base, `${mosaicPath.replace("c=2", "c=3")}`, { user: BOB })).status, 400);
+
+    harness.loseAccess();
+    const revokedArtwork = await api(harness.base, artworkPath, {
+      user: BOB, headers: { "if-none-match": artworkEtag! },
+    });
+    assert.equal(revokedArtwork.status, 404, "a revoked artwork grant cannot reach its 304");
+    const revokedMosaic = await api(harness.base, mosaicPath, {
+      user: BOB, headers: { "if-none-match": etag! },
+    });
+    assert.equal(revokedMosaic.status, 404, "a revoked mosaic grant cannot reach its 304");
+  }, {
+    mosaicComposer: async () => Buffer.from("mosaic-bytes"),
+  });
+});
+
+test("a grant revoked while mosaic composition is queued yields no image bytes", async () => {
+  const entered = (() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  })();
+  const release = (() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  })();
+  await withHarness(async (harness) => {
+    seedMosaic(harness);
+    const pending = api(harness.base, `/api/remote-libraries/${harness.libraryId}/mosaic?c=2`, { user: BOB });
+    await entered.promise;
+    harness.loseAccess();
+    release.resolve();
+    const response = await pending;
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("content-type")?.startsWith("image/"), false);
+    assert.equal((await response.text()).includes("mosaic-bytes"), false);
+  }, {
+    mosaicComposer: async () => {
+      entered.resolve();
+      await release.promise;
+      return Buffer.from("mosaic-bytes");
+    },
+  });
+});
+
 test("the artwork route forwards only the two fixed sizes and refuses anything else", async () => {
   await withHarness(async (harness) => {
     harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
@@ -796,28 +910,87 @@ test("the artwork route forwards only the two fixed sizes and refuses anything e
     const plain = await api(harness.base, path, { user: BOB });
     assert.equal(plain.status, 200);
     assert.equal(plain.headers.get("content-length"), "4", "a poster carries its length so Safari can store it");
+    assert.equal(plain.headers.get("cache-control"), "private, no-cache");
     assert.equal(plain.headers.get("x-image-from"), null, "the copy the bytes came from stays off the response");
     assert.deepEqual([...Buffer.from(await plain.arrayBuffer())], [0xff, 0xd8, 0xff, 0xe0]);
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "m1", imageType: "Primary" }, "a plain poster keeps the tile request");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "m1" }, imageType: "Primary" }, "a plain poster keeps the tile request");
 
     const detail = await api(harness.base, `${path}?size=detail`, { user: BOB });
     assert.equal(detail.status, 200);
     assert.equal(detail.headers.get("content-length"), "4");
     await detail.arrayBuffer();
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "m1", imageType: "Primary", size: "detail" }, "an accepted size reaches the transport");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "m1" }, imageType: "Primary", size: "detail" }, "an accepted size reaches the transport");
 
-    const tile = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1/artwork/Backdrop?tag=t1&size=tile`, { user: BOB });
+    const tile = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1/artwork/Backdrop?c=2&tag=t1&size=tile`, { user: BOB });
     assert.equal(tile.status, 200);
     assert.equal(tile.headers.get("content-length"), "4");
     await tile.arrayBuffer();
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "m1", imageType: "Backdrop", tag: "t1", size: "tile" }, "a listing tile reaches the transport as a tile");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "m1" }, imageType: "Backdrop", size: "tile" }, "the caller's tag never replaces a missing proof tag");
 
     assert.equal((await api(harness.base, `${path}?nope=1`, { user: BOB })).status, 400, "an unknown query field is refused");
     assert.equal((await api(harness.base, `${path}?size=wide`, { user: BOB })).status, 400, "an unknown size value is refused");
     assert.equal((await api(harness.base, `${path}?size=1920`, { user: BOB })).status, 400, "an arbitrary width is refused");
     assert.equal((await api(harness.base, `${path}?size=detail&size=wide`, { user: BOB })).status, 400, "a repeated size is refused");
     assert.equal((await api(harness.base, `${path}?tag=bad%20tag`, { user: BOB })).status, 400, "a malformed tag is still refused");
+    assert.equal((await api(harness.base, `${path}?c=3`, { user: BOB })).status, 400, "another cache generation is refused");
     assert.equal(harness.server.artworkRequests.length, 3, "only the three accepted requests reached the transport");
+  });
+});
+
+test("a member reads library artwork through the library route with a library proof", async () => {
+  await withHarness(async (harness) => {
+    harness.server.libraries[0]!.primaryImageTag = "root-tag";
+    harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
+
+    const response = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/artwork/Primary`, { user: BOB });
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    assert.deepEqual(harness.server.artworkRequests.at(-1), {
+      target: { kind: "library", id: "lib-1" },
+      imageType: "Primary",
+      tag: "root-tag",
+    });
+    assert.equal(harness.server.calls.includes("detail"), false);
+    assert.equal(harness.server.calls.includes("ancestors"), false);
+  });
+});
+
+test("without distinct library ids the item route proves an item while the library route uses the view", async () => {
+  await withHarness(async (harness) => {
+    harness.server.libraries[0]!.primaryImageTag = "root-tag";
+    harness.server.detailOf["lib-1"] = {
+      id: "lib-1",
+      name: "Item 7",
+      type: "folder",
+      providerIds: {},
+      primaryImageTag: "item-tag",
+    };
+    harness.server.ancestorsOf["lib-1"] = ["lib-1"];
+    harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
+
+    const item = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/lib-1/artwork/Primary`, { user: BOB });
+    assert.equal(item.status, 200);
+    await item.arrayBuffer();
+    assert.equal(harness.server.calls.filter((call) => call === "detail").length, 1);
+    assert.equal(harness.server.calls.filter((call) => call === "ancestors").length, 1);
+    assert.deepEqual(harness.server.artworkRequests.at(-1), {
+      target: { kind: "item", id: "lib-1" },
+      imageType: "Primary",
+      tag: "item-tag",
+    });
+
+    const library = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/artwork/Primary`, { user: BOB });
+    assert.equal(library.status, 200);
+    await library.arrayBuffer();
+    assert.equal(harness.server.calls.filter((call) => call === "detail").length, 1, "the library proof does not read an item detail");
+    assert.equal(harness.server.calls.filter((call) => call === "ancestors").length, 1, "the library proof does not read item ancestors");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), {
+      target: { kind: "library", id: "lib-1" },
+      imageType: "Primary",
+      tag: "root-tag",
+    });
+  }, {
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false }),
   });
 });
 
@@ -846,6 +1019,23 @@ test("administration is administrator-only and the member list refuses an ungran
     assert.equal((await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items`, { user: BOB })).status, 404, "the same 404 as a missing library");
     assert.equal((await api(harness.base, `/api/remote-libraries/rlib_00000000000000000000000000000009/items`, { user: BOB })).status, 404);
     assert.equal((await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1`, { user: BOB })).status, 404);
+  });
+});
+
+test("Plex sign-in administration routes are administrator-only, bodyless when polled and uncached", async () => {
+  await withHarness(async (harness) => {
+    for (const [method, path] of [
+      ["POST", "/api/media-servers/plex/pins"],
+      ["GET", `/api/media-servers/plex/pins/${"a".repeat(43)}`],
+      ["POST", "/api/media-servers"],
+    ] as const) {
+      const body = method === "POST" ? { purpose: "create", provider: "plex" } : undefined;
+      const denied = await api(harness.base, path, { method, user: BOB, ...(body === undefined ? {} : { body }) });
+      assert.equal(denied.status, 403, `${method} ${path}`);
+    }
+    const polled = await api(harness.base, `/api/media-servers/plex/pins/${"a".repeat(43)}`);
+    assert.notEqual(polled.status, 415);
+    assert.equal(polled.headers.get("cache-control"), "no-store");
   });
 });
 
@@ -893,7 +1083,7 @@ test("restricted mode denies the admin media-server reads whatever the casing or
   process.env.RESTRICTED_MODE = "1";
   t.after(() => { if (previous === undefined) delete process.env.RESTRICTED_MODE; else process.env.RESTRICTED_MODE = previous; });
   await withHarness(async (harness) => {
-    for (const path of ["/api/media-servers", "/api/Media-Servers/", "/api/media-servers/export", "/api/MEDIA-SERVERS/EXPORT/", `/api/media-servers/${harness.connectionId}/libraries/`]) {
+    for (const path of ["/api/media-servers", "/api/Media-Servers/", "/api/media-servers/export", "/api/MEDIA-SERVERS/EXPORT/", `/api/media-servers/${harness.connectionId}/libraries/`, `/api/media-servers/plex/pins/${"a".repeat(43)}`]) {
       const response = await api(harness.base, path);
       assert.equal(response.status, 403, path);
       assert.equal(((await response.json()) as { messageKey?: string }).messageKey, "err.restricted", path);
@@ -926,6 +1116,10 @@ test("every internal failure maps to a fixed status and key, and its internal te
       [new MediaServerError("stale-generation", sentinel), 409, "err.mediaServerStale"],
       [new MediaServerError("identity-changed", sentinel), 409, "err.mediaServerIdentity"],
       [new MediaServerError("unsupported-policy", sentinel), 403, "err.mediaServerRestricted"],
+      [new MediaServerError("unsupported-policy", "The Plex Media Server is too old."), 403, "err.mediaServerTooOld"],
+      [new MediaServerError("unsupported-policy", "The Plex server lets this address in without sign-in."), 403, "err.mediaServerOpenAccess"],
+      [new MediaServerError("invalid-input", "The Plex sign-in code expired. Start again."), 410, "err.plexSignInExpired"],
+      [new MediaServerError("unsupported-policy", "Sign in with the account that owns the server."), 403, "err.plexNotOwner"],
       [new MediaServerError("playback-not-allowed", sentinel), 403, "err.mediaServerPlaybackNotAllowed"],
       [new MediaServerError("no-compatible-stream", sentinel), 422, "err.mediaServerNoCompatibleStream"],
       [new MediaServerError("bitrate-limit", sentinel), 403, "err.mediaServerBitrateLimit"],

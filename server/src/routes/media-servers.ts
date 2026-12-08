@@ -5,7 +5,7 @@ import { log } from "../logger.js";
 import { ResourceError } from "../media-resources.js";
 import { ForbiddenError } from "../roles.js";
 import { MEDIA_SERVER_LIMITS, MediaServerError, isMediaServerError } from "../media-server-types.js";
-import { IMAGE_CACHE_CONTROL, IMAGE_IMMUTABLE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
+import { REMOTE_IMAGE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
 import { composeMosaic, MosaicCache, mosaicShape } from "../mosaic.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
 import { readPlaybackReport, type MediaServerPlaybackReporter } from "../media-server-playing.js";
@@ -19,6 +19,8 @@ export interface MediaServersDeps extends RouteContext {
   mediaServers: MediaServerManager;
   /** Composed fans: one picture per tile that stands for several films. */
   mosaics: MosaicCache;
+  /** Composition is replaceable so a route test can hold it at the guard boundary. */
+  mosaicComposer?: typeof composeMosaic;
   mediaSources: MediaServerSources;
   remotePersonal: MediaServerPersonal;
   playbackReports: MediaServerPlaybackReporter;
@@ -59,6 +61,22 @@ const withRetryAfter = (text: string, key: string, retryAfterMs: number | undefi
  *  maps to a fixed key; an unknown one falls back to a plain 502 rather than leaking a raw
  *  status or message. An upstream 401 becomes a local 502, never a session 401. */
 export const toHttpError = (error: MediaServerError): AppError => {
+  if (error.message === "The Plex Media Server is too old.") {
+    return new AppError("The media server is too old. Update it and try again.", "err.mediaServerTooOld", 403);
+  }
+  if (error.message === "The Plex server lets this address in without sign-in.") {
+    return new AppError(
+      "The media server lets this address in without sign-in. Remove it from the server's list of networks allowed without authorisation.",
+      "err.mediaServerOpenAccess",
+      403,
+    );
+  }
+  if (error.message === "The Plex sign-in code expired. Start again.") {
+    return new AppError("The sign-in code expired. Start again.", "err.plexSignInExpired", 410);
+  }
+  if (error.message === "Sign in with the account that owns the server.") {
+    return new AppError("Sign in with the account that owns the server.", "err.plexNotOwner", 403);
+  }
   switch (error.code) {
     case "invalid-input":
       return new AppError(TEXTS.invalidRequest, "err.invalidRequest", 400);
@@ -100,6 +118,18 @@ export const toHttpError = (error: MediaServerError): AppError => {
 };
 
 const malformed = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
+
+const jsonOnly: express.RequestHandler = (req, _res, next) => {
+  if (typeof req.is(["application/json", "application/*+json"]) !== "string") {
+    return next(new AppError("This request must be JSON.", "err.invalidRequest", 415));
+  }
+  next();
+};
+
+const noStore: express.RequestHandler = (_req, res, next) => {
+  res.setHeader("cache-control", "no-store");
+  next();
+};
 
 /** The client went away before an answer could be written: nothing is sent and nothing is
  *  logged beyond the debug line, so a disconnect never becomes a 500. */
@@ -209,7 +239,7 @@ const streamName = (req: express.Request): string | undefined => {
 };
 
 export function registerMediaServerRoutes(app: express.Application, deps: MediaServersDeps): void {
-  const { mediaServers, mosaics, mediaSources, remotePersonal, playbackReports, ownerOf, currentUser, requireAccess } = deps;
+  const { mediaServers, mosaics, mosaicComposer = composeMosaic, mediaSources, remotePersonal, playbackReports, ownerOf, currentUser, requireAccess } = deps;
   const remoteItems = new RemoteItemMatcher(deps.libraryCandidates, { timeoutMs: deps.remoteMatchTimeoutMs });
 
   /** The one request guard: the acting account, the captured library and connection, the abort
@@ -226,7 +256,11 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     const user = currentUser(req);
     if (!user) throw new ResourceError(401, "AUTH_REQUIRED");
     const permissionStamp = user.permissionsVersion;
-    const authority: MediaServerAuthority = { actor: { id: user.id, secret: user.secret }, assertCurrent: () => requireAccess(req) };
+    const authority: MediaServerAuthority = {
+      actor: { id: user.id, secret: user.secret },
+      session: ownerOf(req).sid,
+      assertCurrent: () => requireAccess(req),
+    };
     const library = req.method === "GET" && member ? deps.store.remoteLibraries().find((entry) => entry.id === req.params.id) : undefined;
     const connection = library ? deps.store.mediaConnections().find((entry) => entry.id === library.connectionId) : undefined;
     const controller = new AbortController();
@@ -304,8 +338,20 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   }));
   app.post("/api/media-servers/import", handle(async (req, authority, signal) =>
     mediaServers.importConfiguration(authority, body(req), signal), 201));
-  app.post("/api/media-servers", handle(async (req, authority, signal) =>
-    mediaServers.createConnection(authority, body(req), signal), 201));
+  app.post("/api/media-servers/plex/pins", noStore, jsonOnly, handle(async (req, authority, signal) =>
+    mediaServers.createPlexPin(authority, body(req), signal), 201));
+  app.get("/api/media-servers/plex/pins/:handle", noStore, handle(async (req, authority, signal) => {
+    assertNoBody(req);
+    assertNoQuery(req.query);
+    return mediaServers.pollPlexPin(authority, req.params.handle, signal);
+  }));
+  app.post("/api/media-servers", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    const input = body(req);
+    if (typeof input === "object" && input !== null && !Array.isArray(input) && (input as { provider?: unknown }).provider === "plex") {
+      return mediaServers.createPlexConnection(authority, input, signal);
+    }
+    return mediaServers.createConnection(authority, input, signal);
+  }, 201));
   app.post("/api/media-servers/:id/reauthenticate", handle(async (req, authority, signal) =>
     mediaServers.reauthenticate(authority, req.params.id, body(req), signal)));
   app.get("/api/media-servers/:id/libraries", handle(async (req, authority, signal) => {
@@ -357,36 +403,39 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     // until one of those pictures changes: the tile asks for it with its own shape.
     if (posters.length < 2) return { posters };
     const parent = parentId === undefined ? "" : `&parent=${encodeURIComponent(parentId)}`;
-    return { posters, mosaic: `/api/remote-libraries/${encodeURIComponent(String(req.params.id))}/mosaic?v=${encodeURIComponent(MosaicCache.stamp(versions))}${parent}` };
+    return { posters, mosaic: `/api/remote-libraries/${encodeURIComponent(String(req.params.id))}/mosaic?c=2&v=${encodeURIComponent(MosaicCache.stamp(versions))}${parent}` };
   }, 200, true));
   /** One folder's fan, composed here from the pictures the tile would have drawn itself. The
    *  address carries the stamp of those pictures and the shape the tile draws, so a changed fan
-   *  is a new address; the bytes are kept under both. Private, a year, and immutable only when
-   *  the stamp the client asked for is still the current one. */
+   *  is a new address; the bytes are kept under both. */
   app.get("/api/remote-libraries/:id/mosaic", asyncRoute(async (req, res) => {
     const requested = req.query as Record<string, unknown>;
     for (const key of Object.keys(requested)) {
-      if (key !== "parent" && key !== "shape" && key !== "v") throw malformed("The mosaic request has an unknown query field.");
+      if (key !== "c" && key !== "parent" && key !== "shape" && key !== "v") throw malformed("The mosaic request has an unknown query field.");
     }
+    if (requested.c !== undefined && requested.c !== "2") throw malformed("The mosaic cache generation is not supported.");
     const shape = mosaicShape(requested.shape);
-    const { sources, versions } = await guardRequest<{ sources: Buffer[]; versions: string[] }>(req, res, true, (request, authority, signal) => {
+    const result = await guardRequest<{ sources: Buffer[]; versions: string[]; composed: Buffer }>(req, res, true, async (request, authority, signal) => {
       assertNoBody(request);
-      return mediaServers.mosaicSources(authority, request.params.id, requested.parent, signal);
+      const { sources, versions } = await mediaServers.mosaicSources(authority, request.params.id, requested.parent, signal);
+      if (sources.length < 2) return { sources, versions, composed: Buffer.alloc(0) };
+      const stamp = MosaicCache.stamp(versions);
+      const key = `${String(request.params.id)}\u0000${String(requested.parent ?? "")}\u0000${shape}\u0000${stamp}`;
+      const composed = await mosaics.compose(key, () => mosaicComposer(sources, shape, signal));
+      return { sources, versions, composed };
     });
+    const { sources, versions, composed } = result;
     if (sources.length < 2) return void res.status(404).end();
     const stamp = MosaicCache.stamp(versions);
-    const versioned = typeof requested.v === "string" && requested.v === stamp;
     const etag = `"${stamp}"`;
     if (req.headers["if-none-match"] === etag) {
       res.setHeader("etag", etag);
-      res.setHeader("cache-control", versioned ? IMAGE_IMMUTABLE_CACHE_CONTROL : IMAGE_CACHE_CONTROL);
+      res.setHeader("cache-control", REMOTE_IMAGE_CACHE_CONTROL);
       return void res.status(304).end();
     }
-    const key = `${String(req.params.id)}\u0000${String(requested.parent ?? "")}\u0000${shape}\u0000${stamp}`;
-    const composed = await mosaics.compose(key, () => composeMosaic(sources, shape));
     res.setHeader("content-type", "image/jpeg");
     res.setHeader("x-content-type-options", "nosniff");
-    res.setHeader("cache-control", versioned ? IMAGE_IMMUTABLE_CACHE_CONTROL : IMAGE_CACHE_CONTROL);
+    res.setHeader("cache-control", REMOTE_IMAGE_CACHE_CONTROL);
     res.setHeader("etag", etag);
     res.send(composed);
   }));
@@ -406,19 +455,19 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   // Fixed Primary|Backdrop only and at most the optional `tag`, `size` and `surface` queries.
   // The body is collected and sent with Content-Length: Mobile Safari does not store a chunked
   // poster, so a repeat visit would fetch it again. The grant is still re-checked on every
-  // chunk before anything is written. A failure or a disconnect sends no body. The browser may
-  // keep a successful response for a year, and it is immutable only when the `tag` query equals
-  // the membership proof's tag. An If-None-Match that does arrive is a local 304 once the
-  // manager's checks still hold.
-  app.get("/api/remote-libraries/:id/items/:itemId/artwork/:imageType", asyncRoute(async (req, res) => {
+  // chunk before anything is written. A failure or a disconnect sends no body. The browser
+  // revalidates a successful response, and an If-None-Match is a local 304 once the manager's
+  // checks still hold.
+  const artworkRoute = (targetKind: "library" | "item") => asyncRoute(async (req, res) => {
     let response: Response;
     try {
       response = await guardRequest(req, res, true, (request, authority, signal) => {
         assertNoBody(request);
         const query = request.query as Record<string, unknown>;
         for (const key of Object.keys(query)) {
-          if (key !== "tag" && key !== "size" && key !== "surface") throw malformed("The media-server request has an unknown query field.");
+          if (key !== "c" && key !== "tag" && key !== "size" && key !== "surface") throw malformed("The media-server request has an unknown query field.");
         }
+        if (query.c !== undefined && query.c !== "2") throw malformed("The image cache generation is not supported.");
         const tag = query.tag;
         const size = query.size;
         const surface = query.surface;
@@ -426,12 +475,15 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
           throw malformed("The image surface is not supported.");
         }
         const ifNoneMatch = request.header("if-none-match");
-        return mediaServers.readArtwork(authority, request.params.id, request.params.itemId, String(request.params.imageType), signal, {
+        const artworkOptions = {
           ...(tag === undefined ? {} : { tag }),
           ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
           ...(size === undefined ? {} : { size }),
           ...(surface === undefined ? {} : { surface }),
-        });
+        };
+        return targetKind === "library"
+          ? mediaServers.readLibraryArtwork(authority, request.params.id, String(request.params.imageType), signal, artworkOptions)
+          : mediaServers.readArtwork(authority, request.params.id, request.params.itemId, String(request.params.imageType), signal, artworkOptions);
       });
     } catch (error) {
       if (error instanceof ClientGone) return;
@@ -495,7 +547,9 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     res.setHeader("content-length", String(bytes.length));
     res.end(bytes);
     logPoster({ kind: "remote", surface, asked, from: imageFrom(response), status: response.status, bytes: bytes.length, cache });
-  }));
+  });
+  app.get("/api/remote-libraries/:id/artwork/:imageType", artworkRoute("library"));
+  app.get("/api/remote-libraries/:id/items/:itemId/artwork/:imageType", artworkRoute("item"));
   app.get("/api/remote-libraries/:id/items/:itemId/state", handle(async (req, authority, signal) => {
     assertNoBody(req);
     assertNoQuery(req.query);
@@ -512,7 +566,10 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     assertNoBody(req);
     assertNoQuery(req.query);
     const detail = await mediaServers.itemDetail(authority, req.params.id, req.params.itemId, signal);
-    return { ...detail, item: await remoteItems.enrich(String(req.params.id), detail.item, deps.language()) };
+    return {
+      item: await remoteItems.enrich(String(req.params.id), detail.item, deps.language()),
+      capabilities: detail.capabilities,
+    };
   }, 200, true));
   app.get("/api/remote-libraries/:id/items", handle(async (req, authority, signal) => {
     assertNoBody(req);

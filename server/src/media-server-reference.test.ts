@@ -70,7 +70,7 @@ test("validation refuses unknown keys, a missing owner and a prototype trick", (
 });
 
 test("validation refuses malformed identifiers, generations and owner fields", () => {
-  assert.equal(isRemoteContentRef(base({ provider: "plex" as never })), false);
+  assert.equal(isRemoteContentRef(base({ provider: "future" as never })), false);
   assert.equal(isRemoteContentRef(base({ itemId: "a/b" })), false);
   assert.equal(isRemoteContentRef(base({ itemId: ".." })), false);
   assert.equal(isRemoteContentRef(base({ mediaSourceId: "%2e%2e" })), false);
@@ -167,4 +167,11 @@ test("an old reference without a kind, and every subtitle combination, stay vali
 test("the sealed kind never changes the progress identity", () => {
   assert.equal(remoteProgressKey(base({ copyKind: "movie" })), remoteProgressKey(base()));
   assert.equal(remoteProgressKey(base({ copyKind: "series" })), remoteProgressKey(base()));
+});
+
+test("a library namespace is valid on a sealed remote identity", () => {
+  const namespaced = base({ provider: "plex", libraryNamespace: "11111111-1111-4111-8111-111111111111" });
+  assert.equal(isRemoteContentRef(namespaced), true);
+  assert.deepEqual(openRemoteContent(sealRemoteContent(namespaced)), namespaced);
+  assert.notEqual(remoteProgressKey(namespaced), remoteProgressKey({ ...namespaced, libraryNamespace: undefined }));
 });

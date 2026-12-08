@@ -62,6 +62,37 @@ class FilmSeriesStateTest {
   }
 
   @Test
+  fun `plex keeps its own label`() {
+    val line = filmSeriesStateLine(
+      FilmSeriesPartDto(
+        released = true,
+        available = listOf("plex", "emby", "local"),
+      ),
+    )
+
+    assertEquals(
+      listOf(
+        R.string.film_series_local,
+        R.string.film_series_emby,
+        R.string.film_series_plex,
+      ),
+      line.labels,
+    )
+  }
+
+  @Test
+  fun `an unknown provider is one remote label`() {
+    val line = filmSeriesStateLine(
+      FilmSeriesPartDto(
+        released = true,
+        available = listOf("kodi"),
+      ),
+    )
+
+    assertEquals(listOf(R.string.film_series_remote), line.labels)
+  }
+
+  @Test
   fun `watched is independent from every availability line`() {
     val states = listOf(
       FilmSeriesPartDto(released = false) to R.string.film_series_unreleased,

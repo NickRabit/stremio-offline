@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { ProviderItem } from "./media-server-provider.js";
+import type { ProviderItem, ProviderSort } from "./media-server-provider.js";
 import type { AddonDownloadSettings } from "./types.js";
 
-export type MediaServerKind = "jellyfin" | "emby";
-export const MEDIA_SERVER_KINDS: readonly MediaServerKind[] = ["jellyfin", "emby"];
+export type MediaServerKind = "jellyfin" | "emby" | "plex";
+export const MEDIA_SERVER_KINDS: readonly MediaServerKind[] = ["jellyfin", "emby", "plex"];
+export const isMediaServerKind = (value: unknown): value is MediaServerKind =>
+  typeof value === "string" && (MEDIA_SERVER_KINDS as readonly string[]).includes(value);
 
 /** The canonical remote identity of one item. Not a local handle: a connection or a URL is
  *  never identity, so reattaching the same verified account keeps the same key. */
@@ -12,11 +14,14 @@ export interface RemoteIdentity {
   serverId: string;
   accountId: string;
   itemId: string;
+  libraryNamespace?: string;
 }
 
 export const remoteProgressKey = (identity: RemoteIdentity): string =>
   `remote:${createHash("sha256")
-    .update(JSON.stringify([identity.provider, identity.serverId, identity.accountId, identity.itemId]))
+    .update(JSON.stringify(identity.libraryNamespace === undefined
+      ? [identity.provider, identity.serverId, identity.accountId, identity.itemId]
+      : [identity.provider, identity.serverId, identity.accountId, identity.itemId, identity.libraryNamespace]))
     .digest("hex")}`;
 
 /** Local handles for remote records. `mconn_`/`rlib_` + 32 lowercase hex cannot pass the
@@ -50,6 +55,34 @@ export type RemoteLibraryType = "movie" | "series" | "mixed";
 export type RemoteBrowseMode = "folders" | "titles";
 export const REMOTE_BROWSE_MODES: readonly RemoteBrowseMode[] = ["folders", "titles"];
 
+export interface MediaServerKindCapabilities {
+  /** Browse modes the kind supports; the first is the default. Never empty. */
+  browseModes: readonly RemoteBrowseMode[];
+  /** Directory sorts the kind supports, in menu order. Never empty. */
+  sorts: readonly ProviderSort[];
+  /** Whether an item id can never equal a library id. Compatibility treats a requested
+   *  parent equal to the library's own id as the library root only when this is true. */
+  distinctLibraryIds: boolean;
+  /** Whether item ids are only unique within a library namespace. */
+  namespacedItemIds: boolean;
+  /** False while the kind's provider cannot yet serve members: its libraries are
+   *  administrator-setup-only and no content path answers for them. */
+  ready: boolean;
+  /** Whether removing the local connection can also revoke its upstream credential. */
+  upstreamSignOut: boolean;
+  /** Whether playback and copy guards must prove the account policy on every check. */
+  freshGuardFacts: boolean;
+}
+
+export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
+  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false },
+  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false },
+  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, namespacedItemIds: true, ready: true, upstreamSignOut: false, freshGuardFacts: false },
+};
+
+export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>
+  isMediaServerKind(kind) ? MEDIA_SERVER_CAPABILITIES[kind] : undefined;
+
 export interface MediaConnectionRecord {
   id: string;
   provider: MediaServerKind;
@@ -69,6 +102,8 @@ export interface RemoteLibraryRecord {
   id: string;
   connectionId: string;
   remoteId: string;
+  /** The provider's stable section identifier where the kind has one. Never a member field. */
+  remoteUuid?: string;
   name: string;
   type: RemoteLibraryType;
   enabled: boolean;
@@ -94,12 +129,38 @@ export interface RemoteLibraryRecord {
   downloadSettings?: AddonDownloadSettings;
 }
 
+/** The progress identity of one item reached through one attachment. */
+export const progressIdentity = (
+  connection: Pick<MediaConnectionRecord, "provider" | "serverId" | "accountId">,
+  library: Pick<RemoteLibraryRecord, "remoteUuid">,
+  itemId: string,
+): RemoteIdentity => {
+  const identity: RemoteIdentity = {
+    provider: connection.provider,
+    serverId: connection.serverId,
+    accountId: connection.accountId,
+    itemId,
+  };
+  if (capabilitiesOf(connection.provider)?.namespacedItemIds !== true) return identity;
+  if (typeof library.remoteUuid !== "string" || library.remoteUuid.length === 0 || library.remoteUuid.length > MEDIA_SERVER_LIMITS.upstreamId) {
+    throw new MediaServerError("not-found", "That remote library does not exist.");
+  }
+  identity.libraryNamespace = library.remoteUuid;
+  return identity;
+};
+
 /** The effective browse mode of a record: an explicit choice wins, otherwise a mixed library
  *  (Emby Music, say) is a folder tree and a movie or series library is a flat title list. */
-export const effectiveBrowseMode = (record: Pick<RemoteLibraryRecord, "type" | "browseMode">): RemoteBrowseMode =>
-  record.browseMode === "folders" || record.browseMode === "titles"
+export const effectiveBrowseMode = (
+  record: Pick<RemoteLibraryRecord, "type" | "browseMode">,
+  kind?: MediaServerKind,
+): RemoteBrowseMode => {
+  const supported = kind === undefined ? REMOTE_BROWSE_MODES : capabilitiesOf(kind)?.browseModes ?? REMOTE_BROWSE_MODES;
+  const preferred = record.browseMode === "folders" || record.browseMode === "titles"
     ? record.browseMode
     : record.type === "mixed" ? "folders" : "titles";
+  return supported.includes(preferred) ? preferred : supported[0] ?? preferred;
+};
 
 /** Whether the mosaic preview is on: only an explicit `false` turns it off. */
 export const effectiveMosaic = (record: Pick<RemoteLibraryRecord, "mosaic">): boolean => record.mosaic !== false;
@@ -215,7 +276,7 @@ export const publicRemoteLibrary = (record: RemoteLibraryRecord, provider?: Medi
   order: record.order,
   showOnHome: record.showOnHome,
   showInContinueWatching: record.showInContinueWatching,
-  browseMode: effectiveBrowseMode(record),
+  browseMode: effectiveBrowseMode(record, provider),
   mosaic: effectiveMosaic(record),
   showInFavorites: effectiveShowInFavorites(record),
   showInSearch: effectiveShowInSearch(record),
@@ -225,8 +286,12 @@ export const publicRemoteLibrary = (record: RemoteLibraryRecord, provider?: Medi
   ...(provider === undefined ? {} : { provider }),
 });
 
-export const adminRemoteLibrary = (record: RemoteLibraryRecord, provider?: MediaServerKind): PublicRemoteLibrary & { allowedUsers: string[] } => ({
+export const adminRemoteLibrary = (
+  record: RemoteLibraryRecord,
+  provider?: MediaServerKind,
+): PublicRemoteLibrary & { allowedUsers: string[]; remoteUuid?: string } => ({
   ...publicRemoteLibrary(record, provider),
+  ...(record.remoteUuid === undefined ? {} : { remoteUuid: record.remoteUuid }),
   allowedUsers: [...record.allowedUsers],
 });
 
@@ -256,7 +321,12 @@ export function validateArtworkTag(value: unknown): string {
 
 export const remoteArtworkPath = (libraryId: string, itemId: string, imageType: "Primary" | "Backdrop" | "Thumb", tag?: string): string => {
   const path = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/artwork/${imageType}`;
-  return tag === undefined ? path : `${path}?tag=${encodeURIComponent(tag)}`;
+  return `${path}?c=2${tag === undefined ? "" : `&tag=${encodeURIComponent(tag)}`}`;
+};
+
+export const remoteLibraryArtworkPath = (libraryId: string, imageType: "Primary" | "Backdrop" | "Thumb", tag?: string): string => {
+  const path = `/api/remote-libraries/${encodeURIComponent(libraryId)}/artwork/${imageType}`;
+  return `${path}?c=2${tag === undefined ? "" : `&tag=${encodeURIComponent(tag)}`}`;
 };
 
 /** The picture a wide tile draws: the provider's landscape Thumb when the row has one, else its
@@ -278,10 +348,11 @@ export const publicRemoteItem = (item: ProviderItem, libraryId: string): PublicR
 /** Internal provider-only facts never reach a client projection. A captured tag proves the exact
  *  image version the manager must ask for; the resolved tag role is carried on the public URL, so
  *  the raw tags never leave the server. */
-const scrubInternalItemFields = (item: ProviderItem): Omit<ProviderItem, "hasPrimaryImage" | "hasBackdropImage" | "hasThumbImage" | "primaryImageTag" | "backdropImageTag" | "thumbImageTag"> => {
+const scrubInternalItemFields = (item: ProviderItem): Omit<ProviderItem, "hasPrimaryImage" | "hasBackdropImage" | "hasThumbImage" | "primaryImageTag" | "backdropImageTag" | "thumbImageTag" | "plexGuid"> => {
   if (item.hasPrimaryImage === undefined && item.hasBackdropImage === undefined
     && item.hasThumbImage === undefined && item.primaryImageTag === undefined
-    && item.backdropImageTag === undefined && item.thumbImageTag === undefined) return item;
+    && item.backdropImageTag === undefined && item.thumbImageTag === undefined
+    && item.plexGuid === undefined) return item;
   const clone: ProviderItem = { ...item };
   delete clone.hasPrimaryImage;
   delete clone.hasBackdropImage;
@@ -289,6 +360,7 @@ const scrubInternalItemFields = (item: ProviderItem): Omit<ProviderItem, "hasPri
   delete clone.primaryImageTag;
   delete clone.backdropImageTag;
   delete clone.thumbImageTag;
+  delete clone.plexGuid;
   return clone;
 };
 

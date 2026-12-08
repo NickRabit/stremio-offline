@@ -80,6 +80,7 @@ import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.AudioFactsDto
 import cz.stremiooffline.tv.data.FilmSeriesDto
 import cz.stremiooffline.tv.data.StreamDto
+import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TitlePersonDto
 import cz.stremiooffline.tv.data.TitleVideoDto
@@ -752,13 +753,14 @@ fun Modifier.scrollToTopOnFocus(state: TitleExtrasState, scope: CoroutineScope):
 }
 
 /** The source's name on the "Will play" row: its group, else a local file's name, else its own name. */
-internal fun willPlayName(stream: StreamDto): String? = sourceGroupName(stream)
-  ?: stream.behaviorHints?.filename?.takeIf { Streams.isLocalStream(stream) && it.isNotBlank() }
-  ?: stream.name?.takeIf { it.isNotBlank() }
+internal fun willPlayName(stream: StreamDto, unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL): String? =
+  sourceGroupName(stream, unknownProviderLabel)
+    ?: stream.behaviorHints?.filename?.takeIf { Streams.isLocalStream(stream) && it.isNotBlank() }
+    ?: stream.name?.takeIf { it.isNotBlank() }
 
 /** The "Will play" text without the version count: the same words wherever a chosen source is named. */
-internal fun willPlayText(stream: StreamDto): String =
-  listOfNotNull(willPlayName(stream), formatSize(Streams.streamSize(stream))).joinToString(" · ")
+internal fun willPlayText(stream: StreamDto, unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL): String =
+  listOfNotNull(willPlayName(stream, unknownProviderLabel), formatSize(Streams.streamSize(stream))).joinToString(" · ")
 
 @Composable
 fun TitleTechBlock(
@@ -771,8 +773,9 @@ fun TitleTechBlock(
   preferredLanguage: String? = null,
 ) {
   val locale = uiLanguage?.takeIf { it.isNotBlank() }?.let(::Locale) ?: LocalConfiguration.current.locales[0]
+  val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
   val source = listOfNotNull(
-    willPlayName(stream),
+    willPlayName(stream, unknownProviderLabel),
     formatSize(Streams.streamSize(stream)),
     versionCount.takeIf { it > 0 }?.let {
       pluralStringResource(R.plurals.media_server_versions_available, it, it.toString())
@@ -806,7 +809,7 @@ fun TitleTechBlock(
   val audioTag = audioFactsText(stream.audioFacts, channelsPattern)
     ?: audioFormat(Streams.streamText(stream)).takeIf { it.isNotEmpty() }
     ?: audioFactsText(tracks?.audioFacts, channelsPattern)
-  val fileName = stream.behaviorHints?.filename?.takeIf { it.isNotBlank() && it != willPlayName(stream) }
+  val fileName = stream.behaviorHints?.filename?.takeIf { it.isNotBlank() && it != willPlayName(stream, unknownProviderLabel) }
   val subtitles = stream.subtitleLanguages.map { languageName(it, locale) }.distinct()
   val checkedAudio = tracks?.takeIf { it.audioKnown }
   val checkedSubtitles = tracks?.takeIf { it.subtitlesKnown && it.subtitles.isNotEmpty() }

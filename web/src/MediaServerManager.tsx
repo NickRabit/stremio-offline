@@ -5,14 +5,10 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { api, describeError } from "./api";
 import { DownloadRuleEditor, type DownloadRuleKind } from "./DownloadRuleEditor";
-import { t, useI18n } from "./i18n";
-import type { AddonDownloadSettings, AdminRemoteLibrary, DownloadTargetSettings, LibraryType, LibraryView, MediaServerConnection, MediaServerProvider, MediaServerStatus, ProviderLibrary, RemoteBrowseMode, UserAccount } from "./types";
+import { t, useI18n, type Key } from "./i18n";
+import { browseModesFor, mediaServerLabel, mediaServerSignsOut, offeredMediaServerKinds, type MediaServerKindCapabilities } from "./media-server-kinds";
+import type { AddonDownloadSettings, AdminRemoteLibrary, DownloadTargetSettings, LibraryType, LibraryView, MediaServerConnection, MediaServerProvider, MediaServerStatus, PlexResource, ProviderLibrary, RemoteBrowseMode, UserAccount } from "./types";
 import { PasswordInput } from "./PasswordInput";
-
-const PROVIDER_KEY: Record<MediaServerProvider, "mediaServer.provider.jellyfin" | "mediaServer.provider.emby"> = {
-  jellyfin: "mediaServer.provider.jellyfin",
-  emby: "mediaServer.provider.emby",
-};
 
 const STATUS_KEY: Record<MediaServerStatus, "mediaServer.status.disabled" | "mediaServer.status.available" | "mediaServer.status.unavailable" | "mediaServer.status.reauthentication-required" | "mediaServer.status.identity-changed"> = {
   disabled: "mediaServer.status.disabled",
@@ -62,10 +58,11 @@ const Checkbox = ({ checked, disabled, onChange, children }: { checked: boolean;
     <span>{children}</span>
   </label>;
 
-/** Settings -> Libraries: connect Jellyfin/Emby and grant attached libraries. Administrator only. */
+/** Settings -> Libraries: connect a media server and grant attached libraries. Administrator only. */
 export function MediaServerManager({ onError, onChanged, localLibraries = [] }: { onError: (error: unknown) => void; onChanged?: () => void; localLibraries?: LibraryView[] }) {
   useI18n();
   const [connections, setConnections] = useState<MediaServerConnection[] | null>(null);
+  const [kinds, setKinds] = useState<MediaServerKindCapabilities[] | undefined>(undefined);
   const [keyConfigured, setKeyConfigured] = useState(true);
   const [libraries, setLibraries] = useState<AdminRemoteLibrary[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -88,6 +85,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
     const [servers, list] = await Promise.all([api.mediaServers(), api.adminRemoteLibraries()]);
     setConnections(servers.connections);
     setKeyConfigured(servers.keyConfigured);
+    setKinds(servers.kinds);
     setLibraries(list);
     return list;
   };
@@ -201,7 +199,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
             <small className="library-admin-root" title={connection.baseUrl}>{connection.baseUrl}</small>
           </div>
           <span className="library-admin-flags">
-            <i className="library-badge">{t(PROVIDER_KEY[connection.provider])}</i>
+            <i className="library-badge">{mediaServerLabel(connection.provider)}</i>
             <i className={`library-badge ${statusClass(connection.status)}`}>{t(STATUS_KEY[connection.status])}</i>
           </span>
         </div>
@@ -245,7 +243,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
         </article>)}
       </div>
     </section>}
-    {connecting && <ConnectionDialog onClose={() => setConnecting(false)}
+    {connecting && <ConnectionDialog kinds={kinds} onClose={() => setConnecting(false)}
       onDone={async () => { setConnecting(false); await boot(); }}/>}
     {discovering && <DiscoverDialog connection={discovering} attached={libraries} busy={busy} error={dialogError} onClose={() => setDiscovering(null)}
       onAttach={(library) => runDialog(async () => { await api.attachMediaServerLibrary(discovering.id, { remoteId: library.id, name: library.name }); await load(); onChanged?.(); })}/>}
@@ -257,7 +255,9 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
         <small className="identify-hint">{t("mediaServer.renameHint")}</small>
       </label>}
     </FormDialog>}
-    {reauthenticating && <FormDialog title={t("mediaServer.reauthenticate")} busy={busy} error={dialogError} onClose={() => setReauthenticating(null)}
+    {reauthenticating?.provider === "plex" && <PlexReauthDialog connection={reauthenticating} busy={busy} error={dialogError} onClose={() => setReauthenticating(null)}
+      onSubmit={(pin, connectionIndex) => runDialog(async () => { await api.reauthenticateMediaServer(reauthenticating.id, { pin, connection: connectionIndex }); await load(); })}/>}
+    {reauthenticating && reauthenticating.provider !== "plex" && <FormDialog title={t("mediaServer.reauthenticate")} busy={busy} error={dialogError} onClose={() => setReauthenticating(null)}
       hint={t("mediaServer.reauthenticateHint")} submitLabel={t("mediaServer.reauthenticateAction")}
       canSubmit={(username, password) => Boolean(username.trim()) && Boolean(password)}
       submit={(username, password) => runDialog(async () => { await api.reauthenticateMediaServer(reauthenticating.id, { username: username.trim(), password }); await load(); })}>
@@ -270,11 +270,11 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
         </label>
       </>}
     </FormDialog>}
-    {editing && <RemoteLibraryDialog library={editing} serverName={providerOf(editing.connectionId)?.name ?? ""} localLibraries={localLibraries} users={users} usersError={usersError} busy={busy} error={dialogError}
+    {editing && <RemoteLibraryDialog library={editing} provider={editing.provider ?? providerOf(editing.connectionId)?.provider} serverKinds={kinds} serverName={providerOf(editing.connectionId)?.name ?? ""} localLibraries={localLibraries} users={users} usersError={usersError} busy={busy} error={dialogError}
       onRetryUsers={() => void loadUsers()} onClose={() => setEditing(null)}
       onSave={(patch) => runDialog(async () => { await api.updateRemoteLibrary(editing.id, patch); await load(); onChanged?.(); })}
       onRequestRemove={() => requestRemoveLibrary(editing)}/>}
-    {removing && <RemoveDialog removal={removing} busy={busy} error={dialogError} onDismiss={dismissRemoval} onConfirm={confirmRemoval}/>}
+    {removing && <RemoveDialog removal={removing} kinds={kinds} busy={busy} error={dialogError} onDismiss={dismissRemoval} onConfirm={confirmRemoval}/>}
   </div>;
 }
 
@@ -302,11 +302,12 @@ function FormDialog({ title, children, hint, submitLabel, busy, error, canSubmit
 
 /** The one confirmation both removals share. Access is revoked as soon as it goes through;
  *  the optional tick decides only whether the local history and favorites are dropped too. */
-function RemoveDialog({ removal, busy, error, onDismiss, onConfirm }: {
-  removal: Removal; busy: boolean; error: string; onDismiss: () => void; onConfirm: (forget: boolean) => void;
+function RemoveDialog({ removal, kinds, busy, error, onDismiss, onConfirm }: {
+  removal: Removal; kinds: readonly MediaServerKindCapabilities[] | undefined; busy: boolean; error: string; onDismiss: () => void; onConfirm: (forget: boolean) => void;
 }) {
   const [forget, setForget] = useState(false);
   const name = removal.kind === "connection" ? removal.connection.name : removal.library.name;
+  const noSignOut = removal.kind === "connection" && !mediaServerSignsOut(kinds, removal.connection.provider);
   return <Dialog title={t("mediaServer.removeTitle", { name })} cardClass="media-server-card" busy={busy} onClose={onDismiss}
     footer={<>
       {error && <p className="login-error" role="alert">{error}</p>}
@@ -314,6 +315,7 @@ function RemoveDialog({ removal, busy, error, onDismiss, onConfirm }: {
       <button type="button" className="danger" disabled={busy} onClick={() => onConfirm(forget)}>{t("common.remove")}</button>
     </>}>
     <p className="identify-hint">{t(removal.kind === "connection" ? "mediaServer.removeConnectionHint" : "mediaServer.removeLibraryHint", { name })}</p>
+    {noSignOut && <p className="identify-hint">{t("mediaServer.removeNoSignOut")}</p>}
     <div className="library-edit-controls">
       <Checkbox checked={forget} disabled={busy} onChange={setForget}>{t("mediaServer.forgetLocal")}</Checkbox>
     </div>
@@ -322,8 +324,169 @@ function RemoveDialog({ removal, busy, error, onDismiss, onConfirm }: {
   </Dialog>;
 }
 
-function ConnectionDialog({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
-  const [provider, setProvider] = useState<MediaServerProvider>("jellyfin");
+/** The server task owns these two catalogue keys. `t` shows the key until that catalogue lands. */
+const PLEX_SIGN_IN_EXPIRED = "err.plexSignInExpired" as Key;
+const PLEX_NOT_OWNER = "err.plexNotOwner" as Key;
+const PLEX_PIN_POLL_MS = 2000;
+
+type PlexPurpose = { purpose: "create" } | { purpose: "reauthenticate"; connectionId: string; connectionName: string };
+type PlexChoice = { handle: string; resource: number; connection: number };
+
+const firstPlexAddress = (resource: PlexResource) =>
+  (resource.connections.find((item) => item.local) ?? resource.connections[0])?.index ?? null;
+
+const plexReasonKey = (reason: PlexResource["reason"]): "mediaServer.plexShared" | "mediaServer.plexRestricted" =>
+  reason === "restricted" ? "mediaServer.plexRestricted" : "mediaServer.plexShared";
+
+/** The plex.tv sign-in shared by a new connection and by signing in again. Create asks for a
+ *  server and an address; signing in again asks only for an address of the named server. */
+function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
+  purpose: PlexPurpose; busy: boolean; onError: (message: string) => void;
+  onChoice: (choice: PlexChoice | null) => void; onPrefillName?: (name: string) => void;
+}) {
+  const [phase, setPhase] = useState<"idle" | "pending" | "expired" | "linked">("idle");
+  const [starting, setStarting] = useState(false);
+  const [handle, setHandle] = useState("");
+  const [authUrl, setAuthUrl] = useState("");
+  const [resources, setResources] = useState<PlexResource[]>([]);
+  const [resourceIndex, setResourceIndex] = useState<number | null>(null);
+  const [connectionIndex, setConnectionIndex] = useState<number | null>(null);
+  const onChoiceRef = useRef(onChoice);
+  const onErrorRef = useRef(onError);
+  const onPrefillRef = useRef(onPrefillName);
+  onChoiceRef.current = onChoice;
+  onErrorRef.current = onError;
+  onPrefillRef.current = onPrefillName;
+  const reauthName = purpose.purpose === "reauthenticate" ? purpose.connectionName : "";
+
+  useEffect(() => {
+    if (phase !== "pending" || !handle) return;
+    const controller = new AbortController();
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (list: PlexResource[]) => {
+      // For a reauthentication the server already offers only this connection's own server.
+      const first = list.find((resource) => resource.eligible);
+      setResources(list);
+      setPhase("linked");
+      if (!first) {
+        setResourceIndex(null);
+        setConnectionIndex(null);
+        onChoiceRef.current(null);
+        return;
+      }
+      const address = firstPlexAddress(first);
+      setResourceIndex(first.index);
+      setConnectionIndex(address);
+      if (address === null) { onChoiceRef.current(null); return; }
+      onChoiceRef.current({ handle, resource: first.index, connection: address });
+      if (!reauthName) onPrefillRef.current?.(first.name);
+    };
+    const poll = async () => {
+      try {
+        const status = await api.plexPin(handle, controller.signal);
+        if (stopped) return;
+        if (status.state === "pending") {
+          timer = setTimeout(() => { void poll(); }, PLEX_PIN_POLL_MS);
+          return;
+        }
+        if (status.state === "expired") {
+          setPhase("expired");
+          onChoiceRef.current(null);
+          return;
+        }
+        settle(status.resources ?? []);
+      } catch (error) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        onErrorRef.current(describeError(error));
+        setPhase("idle");
+        onChoiceRef.current(null);
+      }
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+      controller.abort();
+    };
+  }, [phase, handle, reauthName]);
+
+  const start = async () => {
+    setStarting(true);
+    onError("");
+    onChoice(null);
+    setResources([]);
+    setResourceIndex(null);
+    setConnectionIndex(null);
+    try {
+      const pin = await api.createPlexPin(purpose.purpose === "create"
+        ? { purpose: "create" }
+        : { purpose: "reauthenticate", connectionId: purpose.connectionId });
+      window.open(pin.authUrl, "_blank", "noopener,noreferrer");
+      setAuthUrl(pin.authUrl);
+      setHandle(pin.handle);
+      setPhase("pending");
+    } catch (error) {
+      onError(describeError(error));
+    } finally { setStarting(false); }
+  };
+
+  const visible = resources;
+  const selected = visible.find((resource) => resource.index === resourceIndex);
+  const anyEligible = visible.some((resource) => resource.eligible);
+  const chooseResource = (index: number) => {
+    const resource = visible.find((item) => item.index === index);
+    if (!resource?.eligible) return;
+    const address = firstPlexAddress(resource);
+    setResourceIndex(index);
+    setConnectionIndex(address);
+    if (address === null) onChoice(null);
+    else onChoice({ handle, resource: index, connection: address });
+    if (!reauthName) onPrefillName?.(resource.name);
+  };
+  const chooseAddress = (index: number) => {
+    if (!selected?.eligible) return;
+    setConnectionIndex(index);
+    onChoice({ handle, resource: selected.index, connection: index });
+  };
+
+  return <>
+    {phase !== "linked" && <button type="button" className="primary" disabled={busy || starting || phase === "pending"} onClick={() => void start()}>
+      {phase === "expired" ? t("mediaServer.plexRestart") : t("mediaServer.plexStart")}
+    </button>}
+    {phase === "pending" && <p className="identify-hint" role="status">{t("mediaServer.plexWaiting")}</p>}
+    {phase === "expired" && <p className="identify-hint" role="status">{t(PLEX_SIGN_IN_EXPIRED)}</p>}
+    {authUrl && phase !== "linked" && phase !== "idle" && <a className="media-server-plex-link" href={authUrl} target="_blank" rel="noopener noreferrer">{t("mediaServer.plexOpenLink")}</a>}
+    {phase === "linked" && <>
+      {!reauthName && <fieldset className="media-server-plex-choice" aria-label={t("mediaServer.plexServer")}>
+        <legend>{t("mediaServer.plexServer")}</legend>
+        {visible.map((resource) => <label className="media-server-plex-option" key={resource.index}>
+          <input type="radio" name="plex-server" value={resource.index} disabled={busy || !resource.eligible} checked={resourceIndex === resource.index}
+            onChange={() => chooseResource(resource.index)}/>
+          <span>
+            <span>{resource.name}</span>
+            <small>{resource.productVersion}</small>
+            {!resource.eligible && <small>{t(plexReasonKey(resource.reason))}</small>}
+          </span>
+        </label>)}
+      </fieldset>}
+      {reauthName && !anyEligible && visible[0] && !visible[0].eligible && <p className="identify-hint">{visible[0].name} <small>{t(plexReasonKey(visible[0].reason))}</small></p>}
+      {!anyEligible && <p className="identify-hint">{t(PLEX_NOT_OWNER)}</p>}
+      {selected?.eligible && <fieldset className="media-server-plex-choice" aria-label={t("mediaServer.plexAddress")}>
+        <legend>{t("mediaServer.plexAddress")}</legend>
+        {selected.connections.map((item) => <label className="media-server-plex-option" key={item.index}>
+          <input type="radio" name="plex-address" value={item.index} disabled={busy} checked={connectionIndex === item.index}
+            onChange={() => chooseAddress(item.index)}/>
+          <span>{t(item.local ? "mediaServer.plexLocal" : "mediaServer.plexRemote")} {item.host}:{item.port}</span>
+        </label>)}
+      </fieldset>}
+    </>}
+  </>;
+}
+
+function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaServerKindCapabilities[] | undefined; onClose: () => void; onDone: () => Promise<void> }) {
+  const offered = offeredMediaServerKinds(kinds);
+  const [provider, setProvider] = useState<MediaServerProvider>(offered[0]?.kind ?? "jellyfin");
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [username, setUsername] = useState("");
@@ -331,15 +494,22 @@ function ConnectionDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
   const [allowLan, setAllowLan] = useState(false);
   const [allowLoopback, setAllowLoopback] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const [plexChoice, setPlexChoice] = useState<PlexChoice | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const plex = provider === "plex";
+  const ready = plex ? Boolean(name.trim() && plexChoice) : Boolean(name.trim() && baseUrl.trim() && username.trim() && password);
 
   const submit = async () => {
-    if (!name.trim() || !baseUrl.trim() || !username.trim() || !password) return;
+    if (!ready) return;
     setBusy(true);
     setError("");
     try {
-      await api.createMediaServer({ provider, name: name.trim(), baseUrl: baseUrl.trim(), allowLan, allowLoopback, username: username.trim(), password });
+      if (plex && plexChoice) {
+        await api.createMediaServer({ provider: "plex", name: name.trim(), pin: plexChoice.handle, resource: plexChoice.resource, connection: plexChoice.connection, allowLan, allowLoopback });
+      } else if (!plex) {
+        await api.createMediaServer({ provider, name: name.trim(), baseUrl: baseUrl.trim(), allowLan, allowLoopback, username: username.trim(), password });
+      }
       setPassword("");
       await onDone();
     } catch (value) { setError(describeError(value)); }
@@ -350,28 +520,30 @@ function ConnectionDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
     footer={<>
       {error && <p className="login-error" role="alert">{error}</p>}
       <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-      <button type="submit" form="media-server-connect" className="primary" disabled={busy || !name.trim() || !baseUrl.trim() || !username.trim() || !password}>{busy ? t("mediaServer.connecting") : t("mediaServer.connect")}</button>
+      <button type="submit" form="media-server-connect" className="primary" disabled={busy || !ready}>{busy ? t("mediaServer.connecting") : t("mediaServer.connect")}</button>
     </>}>
     <form id="media-server-connect" className="media-server-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label><span>{t("mediaServer.provider")}</span>
-        <select value={provider} aria-label={t("mediaServer.provider")} disabled={busy} onChange={(event) => setProvider(event.target.value as MediaServerProvider)}>
-          <option value="jellyfin">{t("mediaServer.provider.jellyfin")}</option>
-          <option value="emby">{t("mediaServer.provider.emby")}</option>
+        <select value={provider} aria-label={t("mediaServer.provider")} disabled={busy} onChange={(event) => { setProvider(event.target.value as MediaServerProvider); setPlexChoice(null); }}>
+          {offered.map((kind) => <option key={kind.kind} value={kind.kind}>{mediaServerLabel(kind.kind)}</option>)}
         </select>
       </label>
       <label><span>{t("mediaServer.name")}</span>
-        <input value={name} autoComplete="off" placeholder={t("mediaServer.namePlaceholder")} aria-label={t("mediaServer.name")} disabled={busy} onChange={(event) => setName(event.target.value)}/>
+        <input value={name} autoComplete="off" placeholder={t("mediaServer.namePlaceholder", { kind: mediaServerLabel(provider) })} aria-label={t("mediaServer.name")} disabled={busy} onChange={(event) => setName(event.target.value)}/>
       </label>
-      <label><span>{t("mediaServer.baseUrl")}</span>
-        <input value={baseUrl} autoComplete="off" spellCheck={false} inputMode="url" placeholder={t("mediaServer.baseUrlPlaceholder")} aria-label={t("mediaServer.baseUrl")} disabled={busy} onChange={(event) => setBaseUrl(event.target.value)}/>
-        <small className="identify-hint">{t("mediaServer.baseUrlHint")}</small>
-      </label>
-      <label><span>{t("mediaServer.username")}</span>
-        <input value={username} autoComplete="username" aria-label={t("mediaServer.username")} disabled={busy} onChange={(event) => setUsername(event.target.value)}/>
-      </label>
-      <label><span>{t("mediaServer.password")}</span>
-        <PasswordInput value={password} autoComplete="new-password" aria-label={t("mediaServer.password")} disabled={busy} onChange={(event) => setPassword(event.target.value)}/>
-      </label>
+      {plex ? <PlexSignInStep purpose={{ purpose: "create" }} busy={busy} onError={setError} onChoice={setPlexChoice}
+        onPrefillName={(value) => setName((current) => current.trim() ? current : value)}/> : <>
+        <label><span>{t("mediaServer.baseUrl")}</span>
+          <input value={baseUrl} autoComplete="off" spellCheck={false} inputMode="url" placeholder={t("mediaServer.baseUrlPlaceholder")} aria-label={t("mediaServer.baseUrl")} disabled={busy} onChange={(event) => setBaseUrl(event.target.value)}/>
+          <small className="identify-hint">{t("mediaServer.baseUrlHint")}</small>
+        </label>
+        <label><span>{t("mediaServer.username")}</span>
+          <input value={username} autoComplete="username" aria-label={t("mediaServer.username")} disabled={busy} onChange={(event) => setUsername(event.target.value)}/>
+        </label>
+        <label><span>{t("mediaServer.password")}</span>
+          <PasswordInput value={password} autoComplete="new-password" aria-label={t("mediaServer.password")} disabled={busy} onChange={(event) => setPassword(event.target.value)}/>
+        </label>
+      </>}
       <Checkbox checked={allowLan} disabled={busy} onChange={setAllowLan}>{t("mediaServer.allowLan")}</Checkbox>
       <p className="identify-hint">{t("mediaServer.allowLanHint")}</p>
       <details className="media-server-advanced" open={advanced} onToggle={(event) => setAdvanced((event.currentTarget as HTMLDetailsElement).open)}>
@@ -380,6 +552,30 @@ function ConnectionDialog({ onClose, onDone }: { onClose: () => void; onDone: ()
         <p className="identify-hint">{t("mediaServer.allowLoopbackHint")}</p>
       </details>
     </form>
+  </Dialog>;
+}
+
+function PlexReauthDialog({ connection, busy, error, onClose, onSubmit }: {
+  connection: MediaServerConnection; busy: boolean; error: string; onClose: () => void;
+  onSubmit: (pin: string, connectionIndex: number) => Promise<boolean>;
+}) {
+  const [choice, setChoice] = useState<PlexChoice | null>(null);
+  const [stepError, setStepError] = useState("");
+  const shown = error || stepError;
+  return <Dialog title={t("mediaServer.reauthenticate")} cardClass="media-server-card" busy={busy} onClose={onClose}
+    footer={<>
+      {shown && <p className="login-error" role="alert">{shown}</p>}
+      <p className="identify-hint">{t("mediaServer.reauthenticateHint")}</p>
+      <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
+      <button type="button" className="primary" disabled={busy || !choice}
+        onClick={() => { if (!choice) return; void onSubmit(choice.handle, choice.connection).then((done) => { if (done) onClose(); }); }}>
+        {busy ? t("common.saving") : t("mediaServer.reauthenticateAction")}
+      </button>
+    </>}>
+    <div className="media-server-form">
+      <PlexSignInStep purpose={{ purpose: "reauthenticate", connectionId: connection.id, connectionName: connection.name }} busy={busy}
+        onError={setStepError} onChoice={setChoice}/>
+    </div>
   </Dialog>;
 }
 
@@ -447,17 +643,22 @@ const sameTarget = (left: DownloadTargetSettings, right: DownloadTargetSettings)
 const sameSettings = (left: AddonDownloadSettings, right: AddonDownloadSettings): boolean =>
   sameTarget(left.movie, right.movie) && sameTarget(left.series, right.series);
 
-function RemoteLibraryDialog({ library, serverName, localLibraries, users, usersError, busy, error, onRetryUsers, onClose, onSave, onRequestRemove }: {
-  library: AdminRemoteLibrary; serverName: string; localLibraries: LibraryView[]; users: UserAccount[] | null; usersError: string; busy: boolean; error: string;
+function RemoteLibraryDialog({ library, provider, serverKinds, serverName, localLibraries, users, usersError, busy, error, onRetryUsers, onClose, onSave, onRequestRemove }: {
+  library: AdminRemoteLibrary; provider: string | undefined; serverKinds: readonly MediaServerKindCapabilities[] | undefined; serverName: string; localLibraries: LibraryView[]; users: UserAccount[] | null; usersError: string; busy: boolean; error: string;
   onRetryUsers: () => void; onClose: () => void;
   onSave: (patch: { name: string; enabled: boolean; showOnHome: boolean; showInContinueWatching: boolean; allowedUsers: string[]; browseMode: RemoteBrowseMode; mosaic: boolean; showInFavorites: boolean; showInSearch: boolean; downloadLibraryId?: string | null; downloadSettings?: AddonDownloadSettings | null }) => Promise<boolean>;
   onRequestRemove: () => void;
 }) {
+  const browseModes = browseModesFor(serverKinds, provider);
+  const storedBrowse = ((): RemoteBrowseMode => {
+    const fallback = library.browseMode ?? (library.type === "mixed" ? "folders" : "titles");
+    return (browseModes.includes(fallback) ? fallback : browseModes[0] ?? "titles") as RemoteBrowseMode;
+  })();
   const [draft, setDraft] = useState(() => ({
     name: library.name, enabled: library.enabled,
     showOnHome: library.showOnHome, showInContinueWatching: library.showInContinueWatching,
     mosaic: library.mosaic !== false, showInFavorites: library.showInFavorites !== false, showInSearch: library.showInSearch !== false,
-    browseMode: library.browseMode ?? (library.type === "mixed" ? "folders" : "titles") as RemoteBrowseMode,
+    browseMode: storedBrowse,
     allowedUsers: new Set(library.allowedUsers),
     downloadSettings: initialRemoteDownloadSettings(library),
   }));
@@ -480,7 +681,7 @@ function RemoteLibraryDialog({ library, serverName, localLibraries, users, users
     || draft.showOnHome !== library.showOnHome || draft.showInContinueWatching !== library.showInContinueWatching
     || draft.mosaic !== (library.mosaic !== false) || draft.showInFavorites !== (library.showInFavorites !== false)
     || draft.showInSearch !== (library.showInSearch !== false)
-    || draft.browseMode !== (library.browseMode ?? (library.type === "mixed" ? "folders" : "titles"))
+    || draft.browseMode !== storedBrowse
     || storageChanged
     || [...draft.allowedUsers].sort().join(",") !== [...library.allowedUsers].sort().join(",");
 
@@ -542,9 +743,8 @@ function RemoteLibraryDialog({ library, serverName, localLibraries, users, users
     <section className="library-edit-section">
       <div className="library-picker-section-head"><h3>{t("library.presentationHeading")}</h3></div>
       <div className="library-picker-fields"><label><span>{t("mediaServer.browseMode")}</span>
-        <select value={draft.browseMode} aria-label={t("mediaServer.browseMode")} disabled={busy} onChange={(event) => setDraft((current) => ({ ...current, browseMode: event.target.value as RemoteBrowseMode }))}>
-          <option value="folders">{t("mediaServer.browseMode.folders")}</option>
-          <option value="titles">{t("mediaServer.browseMode.titles")}</option>
+        <select value={draft.browseMode} aria-label={t("mediaServer.browseMode")} disabled={busy || browseModes.length < 2} onChange={(event) => setDraft((current) => ({ ...current, browseMode: event.target.value as RemoteBrowseMode }))}>
+          {browseModes.map((mode) => <option key={mode} value={mode}>{t(mode === "folders" ? "mediaServer.browseMode.folders" : "mediaServer.browseMode.titles")}</option>)}
         </select>
       </label></div>
       <div className="library-edit-controls">

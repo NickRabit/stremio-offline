@@ -1,8 +1,9 @@
 import { serverText, t } from "./i18n";
+import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MediaServerConnection, MediaServerProvider, NewEpisode, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
@@ -676,16 +677,23 @@ export const api = {
 
   // Media-server administration. Every identifier travels percent-encoded; the remote
   // library and item ids stay opaque strings the interface never parses.
-  mediaServers: () => request<{ connections: MediaServerConnection[]; keyConfigured: boolean }>("/api/media-servers"),
-  createMediaServer: (body: { provider: MediaServerProvider; name: string; baseUrl: string; allowLan: boolean; allowLoopback: boolean; username: string; password: string }) =>
+  mediaServers: () => request<{ connections: MediaServerConnection[]; keyConfigured: boolean; kinds?: MediaServerKindCapabilities[] }>("/api/media-servers"),
+  createMediaServer: (body:
+    | { provider: "jellyfin" | "emby"; name: string; baseUrl: string; allowLan: boolean; allowLoopback: boolean; username: string; password: string }
+    | { provider: "plex"; name: string; pin: string; resource: number; connection: number; allowLan: boolean; allowLoopback: boolean }) =>
     request<MediaServerConnection>("/api/media-servers", { method: "POST", body: JSON.stringify(body), timeoutMs: 60_000 }),
+  /** Starts a plex.tv sign-in. `create` is a new connection; `reauthenticate` is an existing one. */
+  createPlexPin: (body: { purpose: "create" } | { purpose: "reauthenticate"; connectionId: string }, signal?: AbortSignal) =>
+    request<PlexPin>("/api/media-servers/plex/pins", { method: "POST", body: JSON.stringify(body), signal }),
+  plexPin: (handle: string, signal?: AbortSignal) =>
+    request<PlexPinStatus>(`/api/media-servers/plex/pins/${encodeURIComponent(handle)}`, { signal }),
   updateMediaServer: (id: string, patch: { name?: string; enabled?: boolean }) =>
     request<MediaServerConnection>(`/api/media-servers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   /** Removing a connection always revokes access now. Forgetting additionally drops the local
    *  history and favorites of every account; the remote server is never touched either way. */
   deleteMediaServer: (id: string, forget = false) =>
     request<void>(`/api/media-servers/${encodeURIComponent(id)}${forget ? "?forget=true" : ""}`, { method: "DELETE" }),
-  reauthenticateMediaServer: (id: string, body: { username: string; password: string }) =>
+  reauthenticateMediaServer: (id: string, body: { username: string; password: string } | { pin: string; connection: number }) =>
     request<MediaServerConnection>(`/api/media-servers/${encodeURIComponent(id)}/reauthenticate`, { method: "POST", body: JSON.stringify(body), timeoutMs: 60_000 }),
   /** The provider libraries the stored account can currently see, for the attach picker. */
   discoverMediaServerLibraries: (id: string, signal?: AbortSignal) =>

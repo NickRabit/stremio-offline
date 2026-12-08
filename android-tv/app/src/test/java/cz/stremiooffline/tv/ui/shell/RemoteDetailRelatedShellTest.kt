@@ -109,7 +109,7 @@ class RemoteDetailRelatedShellTest {
     compose.waitUntil(5_000) { api.remoteMatchRequests.contains("rlibA|movie|tt1") && api.streamsRequests.isNotEmpty() }
     compose.waitForIdle()
     compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag(TagCatalogChosenSource)).fetchSemanticsNodes().isNotEmpty() }
-    compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("jellyfin", substring = true)
+    compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("Jellyfin", substring = true)
     // The item the card stands for leads, even though the match by catalogue id found another one.
     compose.onNodeWithTag(TagCatalogChosenSource).assertTextContains("1.0 GB", substring = true)
   }

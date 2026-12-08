@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -50,7 +51,7 @@ const upstreamOf = (bytes: Buffer, type = "image/png", status = 200) => {
 const never = async (): Promise<Response> => { throw new Error("the upstream must not be read"); };
 
 const keyOf = (tag: string, size: "" | "tile" | "detail" = "") =>
-  remoteImageKey({ connectionId: "conn-1", itemId: "item-1", imageType: "Primary", size, tag });
+  remoteImageKey({ connectionId: "conn-1", targetKind: "item", itemId: "item-1", imageType: "Primary", size, tag });
 
 /** A file the index recognises, with a distinct mtime. */
 const plant = async (dir: string, index: number, bytes: number, at: number) => {
@@ -62,15 +63,28 @@ const plant = async (dir: string, index: number, bytes: number, at: number) => {
 };
 
 test("the key is a hex digest of the parts and names no tag, token or address", () => {
-  const key = remoteImageKey({ connectionId: "conn-1", itemId: "item-1", imageType: "Backdrop", size: "detail", tag: "tag-secret" });
+  const key = remoteImageKey({ connectionId: "conn-1", targetKind: "library", itemId: "item-1", imageType: "Backdrop", size: "detail", tag: "tag-secret" });
   assert.match(key, /^[0-9a-f]{64}$/);
   assert.equal(key.includes("tag-secret"), false);
   assert.equal(key.includes("conn-1"), false);
   assert.notEqual(key, keyOf("other-secret", "detail"));
+  assert.notEqual(
+    key,
+    remoteImageKey({ connectionId: "conn-1", targetKind: "item", itemId: "item-1", imageType: "Backdrop", size: "detail", tag: "tag-secret" }),
+    "a library and an item with the same id never share bytes",
+  );
   // A width is its own entry: a tile can never be served the detail bytes, or the reverse, and a
   // request that names no size keeps the entry it always had.
   assert.notEqual(keyOf("tag-secret", "tile"), keyOf("tag-secret", "detail"));
   assert.notEqual(keyOf("tag-secret", "tile"), keyOf("tag-secret"));
+});
+
+test("a library identity separates the keys of a rebuilt section and leaves other kinds unchanged", () => {
+  const parts = { connectionId: "conn-1", targetKind: "item", itemId: "item-1", imageType: "Primary", size: "", tag: "t1" } as const;
+  assert.notEqual(remoteImageKey({ ...parts, libraryUuid: "uuid-old" }), remoteImageKey({ ...parts, libraryUuid: "uuid-new" }));
+  assert.notEqual(remoteImageKey({ ...parts, libraryUuid: "uuid-old" }), remoteImageKey(parts));
+  const before = createHash("sha256").update(["conn-1", "item", "item-1", "Primary", "", "t1"].join("\u0000")).digest("hex");
+  assert.equal(remoteImageKey(parts), before, "a key without a library identity is the one it always was");
 });
 
 test("loading the remote image index keeps at most eight stats in flight", async () => {

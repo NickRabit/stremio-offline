@@ -47,14 +47,21 @@ function evictionFloor(cap: number): number {
 
 export function remoteImageKey(parts: {
   connectionId: string;
+  targetKind: "library" | "item";
   itemId: string;
   imageType: "Primary" | "Backdrop" | "Thumb";
   size: "" | "tile" | "detail";
   /** The image version the bytes belong to: what the client named, or the proof's tag. */
   tag: string;
+  /** The library's own identity where the provider has one (a Plex section UUID). A rebuilt
+   *  section can reuse item ids, and its pictures must not answer for the old one's. */
+  libraryUuid?: string;
 }): string {
+  const fields = [parts.connectionId, parts.targetKind, parts.itemId, parts.imageType, parts.size, parts.tag];
+  // Kinds without a library identity keep their existing keys, so their cache stays warm.
+  if (parts.libraryUuid !== undefined) fields.push(parts.libraryUuid);
   return createHash("sha256")
-    .update([parts.connectionId, parts.itemId, parts.imageType, parts.size, parts.tag].join("\u0000"))
+    .update(fields.join("\u0000"))
     .digest("hex");
 }
 

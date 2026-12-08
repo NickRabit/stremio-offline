@@ -250,7 +250,8 @@ const providerFor = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "missing");
     return clone(item);
   }),
-  ancestors: (_token, _accountId, itemId) => server.run("ancestors", () => [...(server.ancestorsOf[itemId] ?? [])]),
+  inLibrary: (_token, _accountId, itemId, library) =>
+    server.run("ancestors", () => (server.ancestorsOf[itemId] ?? []).includes(library.remoteId)),
   versions: (_token, _accountId, itemId) => server.run("versions", () => clone(server.versionsOf[itemId] ?? [])),
   playbackInfo: (_token, _accountId, itemId) => server.run("playback-info", () => clone(server.playbackInfoOf[itemId] ?? {
     mediaSources: (server.versionsOf[itemId] ?? []).map((version) => ({
@@ -311,7 +312,7 @@ const mount = async (options: MountOptions = {}): Promise<Harness> => {
   server.policy = { ...server.policy, contentDownloading: options.contentDownloading ?? true };
   const manager = new MediaServerManager(store, new MediaServerSecrets(path.join(dir, "vault"), keyFile), {
     providerFactory: () => providerFor(server),
-    transportFactory: () => transportFor(server),
+    transportFactory: (_kind) => transportFor(server),
     index: new MediaServerIndex(),
     networkStartIntervalMs: options.networkStartIntervalMs ?? 0,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
@@ -471,6 +472,7 @@ const remoteQueue = async (harness: Harness) => {
   const reference = downloadRef(harness);
   const backend: RemoteDownloadBackend = {
     current: () => harness.server.policy.contentDownloading === true,
+    versionStamp: (job, signal) => harness.manager.remoteVersionStamp(harness.authority, job.remoteDownload!, signal),
     open: (job, args, signal) => harness.manager.openDownloadOriginal(harness.authority, job.remoteDownload!, args, signal),
     revalidate: (job, signal) => harness.manager.revalidateDownloadOriginal(harness.authority, job.remoteDownload!, signal),
     readSubtitle: async () => ({ bytes: new Uint8Array(), contentType: "text/vtt" }),

@@ -98,7 +98,7 @@ class RemoteSourceGroupsTest {
     assertEquals(listOf("Luna"), options.addons.map { it.value })
     assertEquals(1, options.remoteGroups.size)
     assertEquals(Streams.remoteFilter("rlibA"), options.remoteGroups.single().value)
-    assertEquals("jellyfin · Film", options.remoteGroups.single().label)
+    assertEquals("Jellyfin · Film", options.remoteGroups.single().label)
     assertEquals(1, options.remoteGroups.single().count)
   }
 

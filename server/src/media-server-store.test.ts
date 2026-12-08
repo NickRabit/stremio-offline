@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { MediaServerConfiguration, prepareMediaServerConfiguration, projectMediaServerConfiguration } from "./media-server-store.js";
+import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import { newConnectionId, newRemoteLibraryId } from "./media-server-types.js";
 import { Store } from "./store.js";
 
@@ -65,6 +66,22 @@ test("a beforeWrite guard runs inside every mutating update and refuses the whol
     const refusing = new MediaServerConfiguration(store, { beforeWrite: () => { throw new Error("stale authority"); } });
     await assert.rejects(refusing.addConnection(connectionInput()), /stale authority/);
     assert.deepEqual(store.mediaConnections(), [], "a refused guard leaves nothing behind");
+  });
+});
+
+test("a remote library UUID is bounded, exported and restored without entering member projections", async () => {
+  await run(async ({ config }) => {
+    const connection = await config.addConnection(connectionInput());
+    const library = await config.attachLibrary(connection.id, libraryInput({ remoteUuid: "section-uuid" }));
+    assert.equal(library.remoteUuid, "section-uuid");
+    const exported = config.exportConfiguration();
+    assert.equal(exported.libraries[0]!.remoteUuid, "section-uuid");
+    const prepared = prepareMediaServerConfiguration(exported);
+    assert.equal(prepared.libraries[0]!.remoteUuid, "section-uuid");
+    await assert.rejects(
+      config.attachLibrary(connection.id, libraryInput({ remoteId: "remote-lib-2", remoteUuid: "x".repeat(513) })),
+      { code: "invalid-input" },
+    );
   });
 });
 
@@ -134,13 +151,50 @@ test("the filesystem library state is untouched by the media configuration", asy
   });
 });
 
+test("unknown stored providers survive reloads and writes but are not visible to members", async () => {
+  await run(async ({ dataDir, downloadDir, store }) => {
+    const connection = {
+      id: newConnectionId(), provider: "future", name: "Future server", baseUrl: "https://future.example",
+      allowLan: false, allowLoopback: false, serverId: "server-1", accountId: "account-1",
+      enabled: true, generation: 4, secretRef: `msecret_${"f".repeat(32)}`, addedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const library = {
+      id: newRemoteLibraryId(), connectionId: connection.id, remoteId: "library-1", name: "Films",
+      type: "movie", enabled: true, order: 0, allowedUsers: ["member-1"], showOnHome: true, showInContinueWatching: true,
+    };
+    await store.update((state) => {
+      state.mediaConnections = [connection as never];
+      state.remoteLibraries = [library as never];
+    });
+
+    const reopened = new Store(dataDir, downloadDir);
+    await reopened.load();
+    assert.deepEqual(reopened.mediaConnections(), [connection]);
+    assert.deepEqual(reopened.remoteLibraries(), [library]);
+    assert.equal(remoteLibraryVisibleTo(reopened.mediaConnections(), reopened.remoteLibraries()[0]!, { id: "member-1", role: "user" }), false);
+    assert.deepEqual(new MediaServerConfiguration(reopened).exportConfiguration(), {
+      version: 1,
+      connections: [],
+      libraries: [],
+    });
+
+    await reopened.update((state) => { state.addonsRefreshedAt = "2026-02-01T00:00:00.000Z"; });
+    const saved = JSON.parse(await readFile(path.join(dataDir, "state.json"), "utf8")) as {
+      mediaConnections?: unknown[];
+      remoteLibraries?: unknown[];
+    };
+    assert.deepEqual(saved.mediaConnections, [connection]);
+    assert.deepEqual(saved.remoteLibraries, [library]);
+  });
+});
+
 test("addConnection refuses unknown or injected keys and malformed input", async () => {
   await run(async ({ config }) => {
     for (const injected of ["secretRef", "token", "password", "root", "id", "generation", "addedAt"]) {
       await assert.rejects(config.addConnection(connectionInput({ [injected]: "x" }) as never), { code: "invalid-input" });
     }
     await assert.rejects(config.addConnection(connectionInput({ baseUrl: "http://user:pass@media.example" }) as never), { code: "invalid-input" });
-    await assert.rejects(config.addConnection(connectionInput({ provider: "plex" }) as never), { code: "invalid-input" });
+    await assert.rejects(config.addConnection(connectionInput({ provider: "future" }) as never), { code: "invalid-input" });
     await assert.rejects(config.addConnection(connectionInput({ name: "a".repeat(257) }) as never), { code: "invalid-input" });
   });
 });
@@ -548,4 +602,41 @@ test("storage rules ride in a backup with an unavailable handle kept as it stand
     }
     assert.equal(store.remoteLibraries().length, 1, "a refused batch writes nothing");
   });
+});
+
+test("a restored Plex library without its section UUID is refused; Jellyfin needs none", () => {
+  const connectionId = "mconn_" + "a".repeat(32);
+  const configuration = (provider: string, baseUrl: string, remoteUuid?: string) => ({
+    version: 1,
+    connections: [{ id: connectionId, provider, name: "P", baseUrl, allowLan: true, allowLoopback: false, serverId: "srv", accountId: "1" }],
+    libraries: [{
+      id: "rlib_" + "b".repeat(32), connectionId, remoteId: "1", name: "Films", type: "movie", order: 0,
+      showOnHome: true, showInContinueWatching: true, ...(remoteUuid === undefined ? {} : { remoteUuid }),
+    }],
+  });
+  const plexUrl = "https://1-2-3-4.0123456789abcdef0123456789abcdef.plex.direct:32400";
+  assert.throws(() => prepareMediaServerConfiguration(configuration("plex", plexUrl)), /no section UUID/);
+  assert.equal(prepareMediaServerConfiguration(configuration("plex", plexUrl, "c07adaeb-12cf-4fa0-9127-576cd6a378f2")).libraries[0]!.remoteUuid,
+    "c07adaeb-12cf-4fa0-9127-576cd6a378f2");
+  assert.equal(prepareMediaServerConfiguration(configuration("jellyfin", "http://192.168.1.5:8096")).libraries.length, 1);
+});
+
+test("a restore keeps a rebuilt Plex section beside the old one, as attaching does, and refuses a true repeat", () => {
+  const connectionId = "mconn_" + "a".repeat(32);
+  const library = (id: string, remoteUuid: string) => ({
+    id: "rlib_" + id.repeat(32), connectionId, remoteId: "1", name: "Films", type: "movie", order: 0,
+    showOnHome: true, showInContinueWatching: true, remoteUuid,
+  });
+  const configuration = (libraries: unknown[]) => ({
+    version: 1,
+    connections: [{ id: connectionId, provider: "plex", name: "P", baseUrl: "https://1-2-3-4.0123456789abcdef0123456789abcdef.plex.direct:32400", allowLan: true, allowLoopback: false, serverId: "srv", accountId: "1" }],
+    libraries,
+  });
+  assert.equal(prepareMediaServerConfiguration(configuration([library("b", "uuid-old"), library("c", "uuid-new")])).libraries.length, 2);
+  assert.throws(() => prepareMediaServerConfiguration(configuration([library("b", "uuid-old"), library("c", "uuid-old")])), /repeats a remote library/);
+  // Jellyfin has no section identity: a UUID on one record does not make a second copy distinct.
+  const jellyfin = configuration([library("b", "uuid-old"), { ...library("c", "x"), remoteUuid: undefined }]);
+  (jellyfin.connections[0] as Record<string, unknown>).provider = "jellyfin";
+  (jellyfin.connections[0] as Record<string, unknown>).baseUrl = "http://192.168.1.5:8096";
+  assert.throws(() => prepareMediaServerConfiguration(jellyfin), /repeats a remote library/);
 });

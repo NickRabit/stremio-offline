@@ -29,10 +29,12 @@ import {
   type ProviderItem,
   type ProviderItemType,
   type ProviderLibrary,
+  type ProviderLibraryScope,
   type ProviderPage,
   type ProviderPlaybackInfo,
   type ProviderPlaybackReport,
   type ProviderSort,
+  type ProviderTarget,
   type ProviderVersion,
   type RemoteAccountPolicy,
   PROVIDER_ORDERS,
@@ -41,7 +43,7 @@ import {
 } from "./media-server-provider.js";
 import {
   MEDIA_SERVER_RATE_LIMIT_COOLDOWN_MS,
-  createMediaServerTransport,
+  createMediaServerTransportFor,
   normalizeMediaServerUrl,
   type MediaServerAsset,
   type MediaServerTransport,
@@ -62,9 +64,10 @@ import {
 } from "./media-server-store.js";
 import {
   MediaServerError,
+  MEDIA_SERVER_CAPABILITIES,
+  MEDIA_SERVER_KINDS,
   MEDIA_CONNECTION_ID,
   MEDIA_SECRET_REF,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   READ_ONLY_MEDIA_CAPABILITIES,
   REMOTE_LIBRARY_ID,
@@ -73,14 +76,18 @@ import {
   effectiveBrowseMode,
   effectiveMosaic,
   effectiveShowInSearch,
+  isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
+  progressIdentity,
   publicRemoteItem,
   publicRemoteLibrary,
   remoteArtworkPath,
+  remoteLibraryArtworkPath,
   validateArtworkTag,
   type AdminMediaConnection,
   type MediaConnectionRecord,
+  type MediaServerKindCapabilities,
   type MediaServerKind,
   type PublicRemoteItem,
   type PublicRemoteLibrary,
@@ -90,6 +97,8 @@ import {
   type RemoteLibraryRecord,
 } from "./media-server-types.js";
 import { ForbiddenError, assertStillAdmin } from "./roles.js";
+import { PlexSignInStore, notOwner, type PlexLinkedSignIn, type PlexResource } from "./plex-sign-in.js";
+import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
 import type { SearchKindFilter } from "./search-contracts.js";
 import type { State, Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
@@ -99,6 +108,9 @@ import { bumpPermissions, dormantGrants, findUserById, usersToBump, type UserRec
  *  (`requireAccess`), captured before the first await and re-run on every authority check. */
 export interface MediaServerAuthority {
   actor: Pick<UserRecord, "id" | "secret">;
+  /** The signed-in session's id, where state belongs to one session rather than the account
+   *  (a pending Plex sign-in). */
+  session?: string;
   assertCurrent(): void;
 }
 
@@ -119,6 +131,8 @@ export interface MediaServerBrowsePage {
 export interface MediaServerDetail {
   item: PublicRemoteItem;
   capabilities: RemoteCapabilities;
+  /** Internal provider metadata for local history writes. Never projected to a client. */
+  remoteGuid?: string;
 }
 
 export interface MediaServerShuffleItem {
@@ -159,8 +173,9 @@ export interface MediaServerInvalidationScope {
 }
 
 export interface MediaServerManagerSeams {
-  transportFactory?: (config: MediaServerTransportConfig) => MediaServerTransport;
+  transportFactory?: (kind: MediaServerKind, config: MediaServerTransportConfig) => MediaServerTransport;
   providerFactory?: (kind: MediaServerKind, transport: MediaServerTransport) => MediaServerProvider;
+  capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
   clock?: () => number;
   deadSessionProbeMs?: number;
   index?: MediaServerIndex;
@@ -180,6 +195,8 @@ export interface MediaServerManagerSeams {
   quotaSleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** The hard cap on one best-effort upstream session logout. */
   logoutTimeoutMs?: number;
+  /** The guarded plex.tv transport used only for browser sign-in. */
+  plexTvTransportFactory?: (config: MediaServerTransportConfig) => MediaServerTransport<PlexTvOperationArgs>;
 }
 
 const USERNAME_MAX = 256;
@@ -193,6 +210,8 @@ const MATCH_CANDIDATE_MAX = 40;
 const MATCH_STREAM_MAX = 200;
 /** A page asked for one season's episodes: the one parent-scoped page an episode match reads. */
 const MATCH_EPISODE_PAGE_LIMIT = 200;
+/** Pages of one season read while looking for an episode: 2,000 episodes. */
+const MATCH_EPISODE_PAGES = 10;
 /** How long one proven live session's identity, account policy and view list stay usable. */
 const SESSION_FACTS_TTL_MS = 30_000;
 /** How long one item or parent membership proof stays usable once it was proved. */
@@ -235,6 +254,8 @@ const IF_NONE_MATCH_MAX = 1024;
 const SEARCH_MAX = 256;
 const ITEM_TYPES: readonly ProviderItemType[] = ["movie", "series", "season", "episode"];
 const CREATE_KEYS = ["provider", "name", "baseUrl", "allowLan", "allowLoopback", "username", "password"];
+const PLEX_CREATE_KEYS = ["provider", "pin", "resource", "connection", "allowLan", "allowLoopback", "name"];
+const PLEX_REAUTHENTICATE_KEYS = ["pin", "connection"];
 const ATTACH_KEYS = ["remoteId", "name", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch"];
 const LIBRARY_PATCH_KEYS = ["name", "enabled", "order", "showOnHome", "showInContinueWatching", "allowedUsers", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
 const CONNECTION_PATCH_KEYS = ["name", "enabled"];
@@ -253,6 +274,16 @@ const invalid = (message: string): MediaServerError => new MediaServerError("inv
 const notFound = (message: string): MediaServerError => new MediaServerError("not-found", message);
 const busy = (message: string): MediaServerError => new MediaServerError("busy", message);
 const stale = (): MediaServerError => new MediaServerError("stale-generation", "The media-server configuration changed; start again.");
+
+const plexIndex = (value: unknown, field: string): number => {
+  const index = typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>).index
+    : value;
+  if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
+    throw invalid(`The Plex ${field} index is malformed.`);
+  }
+  return index;
+};
 
 /** The one optional flag a removal takes. A misspelled key or a non-boolean value is refused
  *  rather than ignored, so a removal never runs with a setting the caller did not mean. */
@@ -358,6 +389,19 @@ const parseParentId = (value: string | undefined): string | undefined => {
   return requestItemId(value);
 };
 
+const providerTarget = (
+  libraryRemoteId: string,
+  requestedId: string | undefined,
+  distinctLibraryIds: boolean,
+): ProviderTarget => requestedId === undefined || (distinctLibraryIds && requestedId === libraryRemoteId)
+  ? { kind: "library", id: libraryRemoteId }
+  : { kind: "item", id: requestedId };
+
+const providerLibraryScope = (library: Pick<RemoteLibraryRecord, "remoteId" | "remoteUuid">): ProviderLibraryScope => ({
+  remoteId: library.remoteId,
+  ...(library.remoteUuid === undefined ? {} : { uuid: library.remoteUuid }),
+});
+
 const parseCursor = (value: string | undefined): string | undefined => {
   if (value === undefined || value === "") return undefined;
   if (value.length > CURSOR_MAX) throw invalid("The media-server cursor is malformed.");
@@ -397,16 +441,11 @@ const ifNoneMatchMatches = (header: string, etag: string): boolean => {
   return false;
 };
 
-/** A year: a tag in the URL is the picture's version, so a new image is a new address and shows
- *  up at once. A URL whose tag equals the membership proof's tag is immutable; an untagged one
- *  is a year without it. A request that arrives still rechecks the grant, and a matching ETag
- *  is a local 304. A revoked grant or a disabled library may keep a poster a browser already
- *  holds for up to a year; that tradeoff is accepted. */
-export const IMAGE_CACHE_CONTROL = "private, max-age=31536000";
-export const IMAGE_IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable";
+/** Grant-protected artwork must be revalidated on every use. */
+export const REMOTE_IMAGE_CACHE_CONTROL = "private, no-cache";
 
-const artworkNotModified = (etag: string, cacheControl: string): Response =>
-  new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl } });
+const artworkNotModified = (etag: string): Response =>
+  new Response(null, { status: 304, headers: { etag, "cache-control": REMOTE_IMAGE_CACHE_CONTROL } });
 
 /** A native-browse cursor. It binds the acting account, the library, the connection generation,
  *  the requested parent, mode, type, search and the sort pair, plus the provider's own page
@@ -418,6 +457,7 @@ interface DirectoryCursor {
   l: string;
   g: number;
   a: string;
+  d: ProviderTarget["kind"];
   p: string;
   m: string;
   t: string;
@@ -434,7 +474,7 @@ interface DirectoryCursor {
 const DIRECTORY_CURSOR_KEY = randomBytes(32);
 
 const directoryCursorPayload = (cursor: Omit<DirectoryCursor, "h">): string =>
-  JSON.stringify([cursor.v, cursor.l, cursor.g, cursor.a, cursor.p, cursor.m, cursor.t, cursor.q, cursor.s, cursor.r, cursor.c, cursor.i]);
+  JSON.stringify([cursor.v, cursor.l, cursor.g, cursor.a, cursor.d, cursor.p, cursor.m, cursor.t, cursor.q, cursor.s, cursor.r, cursor.c, cursor.i]);
 
 const directoryCursorTag = (cursor: Omit<DirectoryCursor, "h">): string =>
   createHmac("sha256", DIRECTORY_CURSOR_KEY).update(directoryCursorPayload(cursor), "utf8").digest("base64url");
@@ -450,12 +490,13 @@ const decodeDirectoryCursor = (value: unknown): DirectoryCursor => {
   try { parsed = JSON.parse(json.toString("utf8")); }
   catch { throw invalid("The media-server cursor is malformed."); }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw invalid("The media-server cursor is malformed.");
-  const { v, l, g, a, p, m, t, q, s, r, c, i, h } = parsed as Record<string, unknown>;
+  const { v, l, g, a, d, p, m, t, q, s, r, c, i, h } = parsed as Record<string, unknown>;
   const bounded = (entry: unknown, max: number, allowEmpty: boolean): boolean =>
     typeof entry === "string" && (allowEmpty || entry.length > 0) && entry.length <= max;
   if (v !== 1 || !bounded(l, MEDIA_SERVER_LIMITS.upstreamId, false)
     || typeof g !== "number" || !Number.isSafeInteger(g) || g < 0
     || !bounded(a, MEDIA_SERVER_LIMITS.upstreamId, false)
+    || (d !== "library" && d !== "item")
     || !bounded(p, MEDIA_SERVER_LIMITS.upstreamId, false)
     || !bounded(m, 16, false) || !bounded(t, 32, true) || !bounded(q, SEARCH_MAX, true)
     || !bounded(s, 16, false) || !bounded(r, 16, false) || !bounded(c, CURSOR_MAX, false)
@@ -463,7 +504,7 @@ const decodeDirectoryCursor = (value: unknown): DirectoryCursor => {
     || !bounded(h, 64, false)) {
     throw invalid("The media-server cursor is malformed.");
   }
-  const body: Omit<DirectoryCursor, "h"> = { v: 1, l: l as string, g, a: a as string, p: p as string, m: m as string, t: t as string, q: q as string, s: s as string, r: r as string, c: c as string, i };
+  const body: Omit<DirectoryCursor, "h"> = { v: 1, l: l as string, g, a: a as string, d, p: p as string, m: m as string, t: t as string, q: q as string, s: s as string, r: r as string, c: c as string, i };
   // Re-encoding recomputes the tag, so this one canonical check both rejects a non-canonical
   // spelling and refuses any cursor whose signature this process did not produce.
   if (encodeDirectoryCursor(body) !== value) throw invalid("The media-server cursor is not canonical.");
@@ -480,13 +521,14 @@ interface SearchCursor {
   a: string;
   q: string;
   k: SearchKindFilter;
+  d: ProviderTarget["kind"];
   p: string;
   c: string;
   h: string;
 }
 
 const searchCursorPayload = (cursor: Omit<SearchCursor, "h">): string =>
-  JSON.stringify([cursor.v, cursor.o, cursor.l, cursor.g, cursor.a, cursor.q, cursor.k, cursor.p, cursor.c]);
+  JSON.stringify([cursor.v, cursor.o, cursor.l, cursor.g, cursor.a, cursor.q, cursor.k, cursor.d, cursor.p, cursor.c]);
 
 const searchCursorTag = (cursor: Omit<SearchCursor, "h">): string =>
   createHmac("sha256", DIRECTORY_CURSOR_KEY).update(searchCursorPayload(cursor), "utf8").digest("base64url");
@@ -502,7 +544,7 @@ const decodeSearchCursor = (value: unknown): SearchCursor => {
   try { parsed = JSON.parse(json.toString("utf8")); }
   catch { throw invalid("The media-server cursor is malformed."); }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw invalid("The media-server cursor is malformed.");
-  const { v, o, l, g, a, q, k, p, c, h } = parsed as Record<string, unknown>;
+  const { v, o, l, g, a, q, k, d, p, c, h } = parsed as Record<string, unknown>;
   const bounded = (entry: unknown, max: number, allowEmpty: boolean): boolean =>
     typeof entry === "string" && (allowEmpty || entry.length > 0) && entry.length <= max;
   if (v !== 1 || o !== "search" || !bounded(l, MEDIA_SERVER_LIMITS.upstreamId, false)
@@ -510,11 +552,12 @@ const decodeSearchCursor = (value: unknown): SearchCursor => {
     || !bounded(a, MEDIA_SERVER_LIMITS.upstreamId, false)
     || !bounded(q, SEARCH_MAX, false)
     || (k !== "all" && k !== "movie" && k !== "series")
+    || (d !== "library" && d !== "item")
     || typeof p !== "string" || p.length > MEDIA_SERVER_LIMITS.upstreamId
     || !bounded(c, CURSOR_MAX, false) || !bounded(h, 64, false)) {
     throw invalid("The media-server cursor is malformed.");
   }
-  const body: Omit<SearchCursor, "h"> = { v: 1, o: "search", l: l as string, g, a: a as string, q: q as string, k, p, c: c as string };
+  const body: Omit<SearchCursor, "h"> = { v: 1, o: "search", l: l as string, g, a: a as string, q: q as string, k, d, p, c: c as string };
   if (encodeSearchCursor(body) !== value) throw invalid("The media-server cursor is not canonical.");
   return { ...body, h: h as string };
 };
@@ -533,6 +576,9 @@ interface CachedRuntime {
    *  dropped with the runtime on any invalidation. It never carries the token: the credential
    *  is re-read from the vault on every request so a changed or removed key still fails closed. */
   session?: SessionFacts;
+  /** Settles when the facts read in progress ends, either way. A caller arriving mid-read waits
+   *  for it instead of starting a second chain, whose steps would no longer be in flight to join. */
+  factsPending?: Promise<void>;
 }
 
 /** The remote facts one live session proves. Cached per runtime for a short window -- never the
@@ -557,6 +603,7 @@ interface MembershipProof {
   connectionId: string;
   generation: number;
   secretRef: string | undefined;
+  targetKind: ProviderTarget["kind"];
   itemId: string;
   type: ProviderItemType;
   hasPrimaryImage?: boolean;
@@ -772,7 +819,8 @@ export class MediaServerManager {
   private readonly clock: () => number;
   private readonly deadSessionProbeMs: number;
   private readonly providerFactory: (kind: MediaServerKind, transport: MediaServerTransport) => MediaServerProvider;
-  private readonly transportFactory: (config: MediaServerTransportConfig) => MediaServerTransport;
+  private readonly transportFactory: (kind: MediaServerKind, config: MediaServerTransportConfig) => MediaServerTransport;
+  private readonly capabilities: (kind: MediaServerKind) => MediaServerKindCapabilities;
   private readonly networkMax: number;
   private readonly networkStartIntervalMs: number;
   private readonly coalesceReads: boolean;
@@ -790,6 +838,7 @@ export class MediaServerManager {
   private initialized = false;
   private contentInvalidator: ((scope: MediaServerInvalidationScope) => Promise<void>) | undefined;
   private readonly remoteImages: RemoteImageCache | undefined;
+  private readonly plexSignIn: PlexSignInStore;
 
   constructor(
     private readonly store: Store,
@@ -804,7 +853,8 @@ export class MediaServerManager {
     });
     this.index = seams.index ?? new MediaServerIndex({ clock: this.clock });
     this.providerFactory = seams.providerFactory ?? createMediaServerProvider;
-    this.transportFactory = seams.transportFactory ?? ((config) => createMediaServerTransport(config));
+    this.transportFactory = seams.transportFactory ?? createMediaServerTransportFor;
+    this.capabilities = seams.capabilities ?? ((kind) => MEDIA_SERVER_CAPABILITIES[kind]);
     this.networkMax = seams.networkMax ?? 4;
     this.networkStartIntervalMs = seams.networkStartIntervalMs ?? NETWORK_START_INTERVAL_MS;
     this.coalesceReads = seams.coalesceReads ?? true;
@@ -812,6 +862,10 @@ export class MediaServerManager {
     this.logoutTimeoutMs = seams.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS;
     this.configuration = new MediaServerConfiguration(this.store);
     this.remoteImages = seams.remoteImages;
+    this.plexSignIn = new PlexSignInStore({
+      clock: this.clock,
+      ...(seams.plexTvTransportFactory === undefined ? {} : { transportFactory: seams.plexTvTransportFactory }),
+    });
   }
 
   /** Reconcile the vault against the stored references, then start the periodic drain. A
@@ -882,11 +936,156 @@ export class MediaServerManager {
     }
   }
 
-  async listConnections(authority: MediaServerAuthority): Promise<{ connections: AdminConnectionView[]; keyConfigured: boolean }> {
+  async listConnections(authority: MediaServerAuthority): Promise<{
+    connections: AdminConnectionView[];
+    keyConfigured: boolean;
+    kinds: Array<{
+      kind: MediaServerKind;
+      offered: boolean;
+      upstreamSignOut: boolean;
+      browseModes: readonly RemoteBrowseMode[];
+      sorts: readonly ProviderSort[];
+    }>;
+  }> {
     this.requireAdmin(authority);
     const connections = this.store.mediaConnections().map((connection) => this.adminConnectionView(connection));
     this.requireAdmin(authority);
-    return { connections, keyConfigured: this.vault.keyConfigured() };
+    return {
+      connections,
+      keyConfigured: this.vault.keyConfigured(),
+      kinds: MEDIA_SERVER_KINDS.map((kind) => {
+        const capabilities = this.capabilities(kind);
+        return {
+          kind,
+          offered: capabilities.ready,
+          upstreamSignOut: capabilities.upstreamSignOut,
+          browseModes: capabilities.browseModes,
+          sorts: capabilities.sorts,
+        };
+      }),
+    };
+  }
+
+  async createPlexPin(
+    authority: MediaServerAuthority,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<{ handle: string; expiresAt: string; authUrl: string }> {
+    const request = this.requestSignal(signal);
+    this.requireAdmin(authority, request);
+    const record = checkKeys(input, ["purpose", "connectionId"], "The Plex sign-in");
+    if (record.purpose !== "create" && record.purpose !== "reauthenticate") throw invalid("The Plex sign-in purpose is not supported.");
+    if (record.purpose === "create") {
+      if (record.connectionId !== undefined) throw invalid("A new Plex sign-in does not name a connection.");
+      const result = await this.plexSignIn.create(authority, { purpose: "create" }, request);
+      this.requireAdmin(authority, request);
+      return result;
+    }
+    const connection = this.requireConnection(record.connectionId);
+    if (connection.provider !== "plex") throw invalid("That media-server connection is not Plex.");
+    const result = await this.plexSignIn.create(authority, {
+      purpose: "reauthenticate",
+      connectionId: connection.id,
+      generation: connection.generation,
+      serverId: connection.serverId,
+    }, request);
+    this.requireAdmin(authority, request);
+    return result;
+  }
+
+  async pollPlexPin(authority: MediaServerAuthority, handle: unknown, signal?: AbortSignal): Promise<unknown> {
+    const request = this.requestSignal(signal);
+    this.requireAdmin(authority, request);
+    if (typeof handle !== "string" || handle.length === 0 || handle.length > 128) throw invalid("The Plex sign-in handle is malformed.");
+    const result = await this.plexSignIn.poll(authority, handle, request);
+    this.requireAdmin(authority, request);
+    return result;
+  }
+
+  async createPlexConnection(authority: MediaServerAuthority, input: unknown, signal?: AbortSignal): Promise<AdminConnectionView> {
+    const request = this.requestSignal(signal);
+    const actor = this.requireAdmin(authority, request);
+    const record = checkKeys(input, PLEX_CREATE_KEYS, "The Plex media-server connection");
+    if (record.provider !== "plex") throw invalid("The Plex connection provider is not supported.");
+    if (typeof record.pin !== "string" || record.pin.length === 0 || record.pin.length > 128) throw invalid("The Plex sign-in handle is malformed.");
+    const pin = record.pin;
+    const resourceIndex = plexIndex(record.resource, "resource");
+    const connectionIndex = plexIndex(record.connection, "connection");
+    const allowLan = bool(record.allowLan, "allowLan");
+    const allowLoopback = bool(record.allowLoopback, "allowLoopback");
+    const requestedName = record.name === undefined ? undefined : boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name");
+    return this.adminMutation(async () => {
+      const pending = this.plexSignIn.linked(authority, pin);
+      if (pending.purpose !== "create") throw invalid("The Plex sign-in is not for a new connection.");
+      const resource = this.requirePlexResource(pending, resourceIndex);
+      if (!resource.eligible) {
+        throw resource.reason === "restricted"
+          ? new MediaServerError("unsupported-policy", "The Plex account has unsupported restrictions.")
+          : notOwner();
+      }
+      const chosen = resource.connections.find((candidate) => candidate.index === connectionIndex);
+      if (!chosen) throw invalid("The Plex resource connection is not available.");
+      const token = resource.accessToken;
+      if (token === undefined) throw notOwner();
+      const baseUrl = normalizeMediaServerUrl(chosen.uri);
+      const transport = this.transportFactory("plex", { baseUrl, allowLan, allowLoopback, deviceId: pending.clientId });
+      let cached = false;
+      let authenticated: { serverId: string; accountId: string; token: string } | undefined;
+      let provider: MediaServerProvider | undefined;
+      this.loginTransports.add(transport);
+      try {
+        provider = this.providerFactory("plex", transport);
+        const identity = await this.net(undefined, request, () => provider!.verifyIdentity(request));
+        this.checkLive(request);
+        this.requireAdmin(authority, request);
+        if (identity.serverId !== resource.clientIdentifier) {
+          throw identityChanged();
+        }
+        authenticated = await this.net(undefined, request, () => provider!.adoptToken!(token, {
+          serverId: resource.clientIdentifier,
+          accountId: pending.accountId,
+        }, request));
+        this.checkLive(request);
+        this.requireAdmin(authority, request);
+        if (authenticated.serverId !== resource.clientIdentifier || authenticated.accountId !== pending.accountId) {
+          throw identityChanged();
+        }
+        const created = await this.installConnection(authority, request, actor, {
+          id: pending.clientId,
+          provider: "plex",
+          name: requestedName ?? resource.name,
+          baseUrl,
+          allowLan,
+          allowLoopback,
+          serverId: resource.clientIdentifier,
+          accountId: pending.accountId,
+          token: authenticated.token,
+          transport,
+          providerInstance: provider,
+        }, () => { this.plexSignIn.consume(authority, pin, { purpose: "create" }); });
+        cached = true;
+        return this.adminConnectionView(created);
+      } catch (error) {
+        if (!cached && authenticated && provider) {
+          await this.logoutTokens([{
+            connection: { id: pending.clientId, provider: "plex", baseUrl, allowLan, allowLoopback, serverId: authenticated.serverId },
+            token: authenticated.token,
+            transport,
+            provider,
+          }]);
+        }
+        throw error;
+      } finally {
+        this.loginTransports.delete(transport);
+        if (!cached) await transport.close().catch(() => undefined);
+      }
+    });
+  }
+
+  private requirePlexResource(pending: PlexLinkedSignIn, index: number): PlexResource {
+    const resource = pending.resources.find((candidate) => candidate.index === index);
+    if (!resource) throw invalid("The Plex resource is not available.");
+    return resource;
   }
 
   async createConnection(authority: MediaServerAuthority, input: unknown, signal?: AbortSignal): Promise<AdminConnectionView> {
@@ -894,7 +1093,7 @@ export class MediaServerManager {
     const actor = this.requireAdmin(authority, request);
     const record = checkKeys(input, CREATE_KEYS, "The media-server connection");
     const kind = record.provider;
-    if (!MEDIA_SERVER_KINDS.includes(kind as MediaServerKind)) throw invalid("The media-server provider is not supported.");
+    if (!isMediaServerKind(kind)) throw invalid("The media-server provider is not supported.");
     const name = boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name");
     const baseUrl = normalizeMediaServerUrl(record.baseUrl as string);
     const allowLan = bool(record.allowLan, "allowLan");
@@ -903,53 +1102,30 @@ export class MediaServerManager {
     const password = boundedString(record.password, PASSWORD_MAX, "password");
     return this.adminMutation(async () => {
       const id = newConnectionId();
-      const transport = this.transportFactory({ baseUrl, allowLan, allowLoopback, deviceId: id });
+      const transport = this.transportFactory(kind, { baseUrl, allowLan, allowLoopback, deviceId: id });
       let cached = false;
       let installed = false;
       let provider: MediaServerProvider | undefined;
       let result: { serverId: string; accountId: string; token: string } | undefined;
       this.loginTransports.add(transport);
       try {
-        provider = this.providerFactory(kind as MediaServerKind, transport);
+        provider = this.providerFactory(kind, transport);
         result = await this.net(undefined, request, () => provider!.authenticate(username, password, request));
         const authenticated = result;
         this.checkLive(request);
         this.requireAdmin(authority, request);
-        const binding = { connectionId: id, provider: kind as MediaServerKind, serverId: authenticated.serverId, accountId: authenticated.accountId };
-        const ref = await this.serializedCredential(() => {
-          this.assertWriteAuthority({ users: this.store.users() }, authority, request);
-          return this.vault.put(binding, authenticated.token);
+        const created = await this.installConnection(authority, request, actor, {
+          id, provider: kind, name, baseUrl, allowLan, allowLoopback,
+          serverId: authenticated.serverId, accountId: authenticated.accountId, token: authenticated.token,
+          transport, providerInstance: provider,
         });
-        let created!: MediaConnectionRecord;
-        try {
-          await this.store.update((state) => {
-            this.assertWriteAuthority(state, authority, request);
-            const list = state.mediaConnections ?? [];
-            if (list.length >= MEDIA_SERVER_LIMITS.connections) throw invalid("Too many media-server connections.");
-            if (list.some((candidate) => verifiedKey(candidate.provider, candidate.serverId, candidate.accountId) === verifiedKey(binding.provider, binding.serverId, binding.accountId))) {
-              throw invalid("That remote account is already connected.");
-            }
-            created = {
-              id, provider: binding.provider, name, baseUrl, allowLan, allowLoopback,
-              serverId: binding.serverId, accountId: binding.accountId, enabled: true, generation: 0,
-              secretRef: ref, addedAt: new Date().toISOString(),
-            };
-            state.mediaConnections = [...list, created];
-          });
-        } catch (error) {
-          await this.rollbackSecret(ref);
-          throw error;
-        }
         installed = true;
-        this.cacheRuntime(id, newRuntime(created.generation, created.secretRef, transport, provider));
         cached = true;
-        this.markAvailable(created);
-        log("INFO", "Media-server connection created", { actor: actor.username, connectionId: id, provider: created.provider });
         return this.adminConnectionView(created);
       } catch (error) {
         if (!installed && result && provider) {
           await this.logoutTokens([{
-            connection: { id, provider: kind as MediaServerKind, baseUrl, allowLan, allowLoopback },
+            connection: { id, provider: kind, baseUrl, allowLan, allowLoopback, serverId: result.serverId },
             token: result.token,
             transport,
             provider,
@@ -961,6 +1137,71 @@ export class MediaServerManager {
         if (!cached) await transport.close().catch(() => undefined);
       }
     });
+  }
+
+  private async installConnection(
+    authority: MediaServerAuthority,
+    request: AbortSignal,
+    actor: UserRecord,
+    connection: {
+      id: string;
+      provider: MediaServerKind;
+      name: string;
+      baseUrl: string;
+      allowLan: boolean;
+      allowLoopback: boolean;
+      serverId: string;
+      accountId: string;
+      token: string;
+      transport: MediaServerTransport;
+      providerInstance: MediaServerProvider;
+    },
+    beforeStore?: () => void,
+  ): Promise<MediaConnectionRecord> {
+    const binding = {
+      connectionId: connection.id,
+      provider: connection.provider,
+      serverId: connection.serverId,
+      accountId: connection.accountId,
+    };
+    const ref = await this.serializedCredential(() => {
+      this.assertWriteAuthority({ users: this.store.users() }, authority, request);
+      return this.vault.put(binding, connection.token);
+    });
+    let created!: MediaConnectionRecord;
+    try {
+      await this.store.update((state) => {
+        this.assertWriteAuthority(state, authority, request);
+        const list = state.mediaConnections ?? [];
+        if (list.length >= MEDIA_SERVER_LIMITS.connections) throw invalid("Too many media-server connections.");
+        if (list.some((candidate) => verifiedKey(candidate.provider, candidate.serverId, candidate.accountId) === verifiedKey(binding.provider, binding.serverId, binding.accountId))) {
+          throw invalid("That remote account is already connected.");
+        }
+        beforeStore?.();
+        created = {
+          id: connection.id,
+          provider: binding.provider,
+          name: connection.name,
+          baseUrl: connection.baseUrl,
+          allowLan: connection.allowLan,
+          allowLoopback: connection.allowLoopback,
+          serverId: binding.serverId,
+          accountId: binding.accountId,
+          enabled: true,
+          generation: 0,
+          secretRef: ref,
+          addedAt: new Date().toISOString(),
+        };
+        state.mediaConnections = [...list, created];
+      });
+    } catch (error) {
+      await this.rollbackSecret(ref);
+      throw error;
+    }
+    this.cacheRuntime(connection.id, newRuntime(created.generation, created.secretRef, connection.transport, connection.providerInstance));
+    this.markAvailable(created);
+    log("INFO", "Media-server connection created", { actor: actor.username, connectionId: connection.id, provider: created.provider });
+    return created;
   }
 
   async patchConnection(authority: MediaServerAuthority, id: unknown, patch: unknown, signal?: AbortSignal): Promise<AdminConnectionView> {
@@ -1037,13 +1278,18 @@ export class MediaServerManager {
     const request = this.requestSignal(signal);
     const actor = this.requireAdmin(authority, request);
     const connectionId = this.requireConnectionId(id);
+    const existing = this.store.mediaConnections().find((candidate) => candidate.id === connectionId);
+    if (existing?.provider === "plex") {
+      return this.adminMutation(() => this.reauthenticatePlex(authority, actor, connectionId, credentials, request));
+    }
     const record = checkKeys(credentials, ["username", "password"], "The media-server credentials");
     const username = boundedString(record.username, USERNAME_MAX, "username");
     const password = boundedString(record.password, PASSWORD_MAX, "password");
     return this.adminMutation(async () => {
       const connection = this.store.mediaConnections().find((candidate) => candidate.id === connectionId);
       if (!connection) throw notFound("That media-server connection does not exist.");
-      const transport = this.transportFactory({ baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
+      if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
+      const transport = this.transportFactory(connection.provider, { baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
       let cached = false;
       this.loginTransports.add(transport);
       try {
@@ -1095,6 +1341,110 @@ export class MediaServerManager {
     });
   }
 
+  private async reauthenticatePlex(
+    authority: MediaServerAuthority,
+    actor: UserRecord,
+    connectionId: string,
+    input: unknown,
+    request: AbortSignal,
+  ): Promise<AdminConnectionView> {
+    const record = checkKeys(input, PLEX_REAUTHENTICATE_KEYS, "The Plex reauthentication");
+    if (typeof record.pin !== "string" || record.pin.length === 0 || record.pin.length > 128) throw invalid("The Plex sign-in handle is malformed.");
+    const connectionIndex = plexIndex(record.connection, "connection");
+    const current = this.requireConnection(connectionId);
+    if (current.provider !== "plex") throw invalid("That media-server connection is not Plex.");
+    const pending = this.plexSignIn.linked(authority, record.pin);
+    if (pending.purpose !== "reauthenticate" || pending.connectionId !== connectionId) {
+      throw invalid("The Plex sign-in does not belong to this connection.");
+    }
+    if (pending.generation !== current.generation) {
+      this.plexSignIn.discard(authority, record.pin);
+      throw stale();
+    }
+    if (pending.accountId !== current.accountId) {
+      this.plexSignIn.discard(authority, record.pin);
+      throw identityChanged();
+    }
+    const resource = pending.resources.find((candidate) =>
+      candidate.clientIdentifier === current.serverId && candidate.connections.some((candidate) => candidate.index === connectionIndex));
+    if (!resource) {
+      this.plexSignIn.discard(authority, record.pin);
+      throw identityChanged();
+    }
+    if (!resource.eligible) {
+      throw resource.reason === "restricted"
+        ? new MediaServerError("unsupported-policy", "The Plex account has unsupported restrictions.")
+        : notOwner();
+    }
+    const chosen = resource.connections.find((candidate) => candidate.index === connectionIndex);
+    if (!chosen || resource.accessToken === undefined) throw identityChanged();
+    const baseUrl = normalizeMediaServerUrl(chosen.uri);
+    const transport = this.transportFactory("plex", {
+      baseUrl,
+      allowLan: current.allowLan,
+      allowLoopback: current.allowLoopback,
+      deviceId: current.id,
+    });
+    let cached = false;
+    this.loginTransports.add(transport);
+    try {
+      const provider = this.providerFactory("plex", transport);
+      const identity = await this.net(undefined, request, () => provider.verifyIdentity(request));
+      this.checkLive(request);
+      this.requireAdmin(authority, request);
+      if (identity.serverId !== current.serverId || resource.clientIdentifier !== current.serverId) throw identityChanged();
+      const authenticated = await this.net(undefined, request, () => provider.adoptToken!(resource.accessToken as string, {
+        serverId: current.serverId,
+        accountId: current.accountId,
+      }, request));
+      this.checkLive(request);
+      this.requireAdmin(authority, request);
+      if (authenticated.serverId !== current.serverId || authenticated.accountId !== current.accountId) throw identityChanged();
+      const binding = { connectionId, provider: current.provider, serverId: current.serverId, accountId: current.accountId };
+      const ref = await this.serializedCredential(() => {
+        this.assertWriteAuthority({ users: this.store.users() }, authority, request);
+        return this.vault.put(binding, authenticated.token);
+      });
+      let updated!: MediaConnectionRecord;
+      try {
+        await this.store.update((state) => {
+          this.assertWriteAuthority(state, authority, request);
+          const stored = (state.mediaConnections ?? []).find((candidate) => candidate.id === connectionId);
+          if (!stored || stored.generation !== current.generation || stored.provider !== "plex"
+            || stored.serverId !== current.serverId || stored.accountId !== current.accountId
+            || stored.secretRef !== current.secretRef) {
+            throw stale();
+          }
+          this.plexSignIn.consume(authority, record.pin as string, {
+            purpose: "reauthenticate",
+            connectionId,
+            generation: current.generation,
+          });
+          const previous = stored.secretRef;
+          stored.baseUrl = baseUrl;
+          stored.secretRef = ref;
+          stored.generation = bumpGeneration(stored.generation);
+          state.mediaSecretCleanup = this.appendCleanup(state.mediaSecretCleanup, previous && previous !== ref ? [previous] : []);
+          updated = structuredClone(stored);
+        });
+      } catch (error) {
+        await this.rollbackSecret(ref);
+        throw error;
+      }
+      this.invalidateRuntime(connectionId);
+      await this.invalidateContent({ connectionId });
+      await this.drainCleanup();
+      this.cacheRuntime(connectionId, newRuntime(updated.generation, updated.secretRef, transport, provider));
+      cached = true;
+      this.markAvailable(updated);
+      log("INFO", "Media-server connection re-authenticated", { actor: actor.username, connectionId });
+      return this.adminConnectionView(updated);
+    } finally {
+      this.loginTransports.delete(transport);
+      if (!cached) await transport.close().catch(() => undefined);
+    }
+  }
+
   async discoverLibraries(authority: MediaServerAuthority, id: unknown, signal?: AbortSignal): Promise<ProviderLibrary[]> {
     const request = this.requestSignal(signal);
     this.requireAdmin(authority, request);
@@ -1117,15 +1467,20 @@ export class MediaServerManager {
     const showOnHome = record.showOnHome === undefined ? true : bool(record.showOnHome, "showOnHome");
     const showInContinueWatching = record.showInContinueWatching === undefined ? true : bool(record.showInContinueWatching, "showInContinueWatching");
     const browseMode = parseBrowseMode(record.browseMode as string | undefined);
+    if (browseMode !== undefined && !this.capabilities(connection.provider).browseModes.includes(browseMode)) {
+      throw invalid("The browse mode is not supported by this media server.");
+    }
     const mosaic = record.mosaic === undefined ? undefined : bool(record.mosaic, "mosaic");
     const showInFavorites = record.showInFavorites === undefined ? undefined : bool(record.showInFavorites, "showInFavorites");
     const showInSearch = record.showInSearch === undefined ? undefined : bool(record.showInSearch, "showInSearch");
     return this.adminMutation(async () => {
       // A library the administrator is attaching may have appeared after the cache was filled,
       // so the view list is proved afresh before the attachment is verified against it.
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: remoteId, refresh: true }, request);
+      const session = await this.liveSession(authority, connection, { refresh: true }, request);
       const discovered = session.libraries.find((library) => library.id === remoteId);
       if (!discovered) throw notFound("That remote library is not visible to the account.");
+      const remoteUuid = discovered.uuid;
+      await this.liveSession(authority, connection, { libraryRemoteId: remoteId, libraryRemoteUuid: remoteUuid }, request);
       this.recheckConnection(authority, request, connection);
       let installed!: RemoteLibraryRecord;
       await this.store.update((state) => {
@@ -1134,13 +1489,16 @@ export class MediaServerManager {
         if (!current || !this.sameConnection(current, connection)) throw stale();
         const libraries = state.remoteLibraries ?? [];
         if (libraries.length >= MEDIA_SERVER_LIMITS.libraries) throw invalid("Too many remote libraries.");
-        if (libraries.some((library) => library.connectionId === connection.id && library.remoteId === remoteId)) throw invalid("That remote library is already attached.");
+        if (libraries.some((library) => library.connectionId === connection.id && library.remoteId === remoteId && library.remoteUuid === remoteUuid)) {
+          throw invalid("That remote library is already attached.");
+        }
         // An attachment of the very same verified identity and upstream library takes its
         // history back: whatever removal started a countdown for it stops now.
         purgeExpiredHistory(state, this.clock());
-        retainHistoryOnAttach(state, connectionScope(connection), remoteId);
+        retainHistoryOnAttach(state, connectionScope(connection), remoteId, remoteUuid);
         installed = {
           id: newRemoteLibraryId(), connectionId: connection.id, remoteId, name: name ?? discovered.name,
+          ...(remoteUuid === undefined ? {} : { remoteUuid }),
           type: discovered.type, enabled: true, order, allowedUsers: [], showOnHome, showInContinueWatching,
           ...(browseMode === undefined ? {} : { browseMode }),
           ...(mosaic === undefined ? {} : { mosaic }),
@@ -1197,6 +1555,10 @@ export class MediaServerManager {
         if (!library) throw notFound("That remote library does not exist.");
         const connection = (state.mediaConnections ?? []).find((candidate) => candidate.id === library.connectionId);
         if (!connection) throw notFound("That media-server connection does not exist.");
+        const browseModes = isMediaServerKind(connection.provider) ? this.capabilities(connection.provider).browseModes : [];
+        if (browseMode !== undefined && !browseModes.includes(browseMode)) {
+          throw invalid("The browse mode is not supported by this media server.");
+        }
         const next: RemoteLibraryRecord = { ...library };
         if (name !== undefined) next.name = name;
         if (enabled !== undefined) next.enabled = enabled;
@@ -1298,7 +1660,11 @@ export class MediaServerManager {
         // A record whose connection is already gone has no verified identity to scope its
         // history by; the removal itself still goes through, as it always did.
         if (connection) {
-          const scope = { ...connectionScope(connection), remoteLibraryId: library.remoteId };
+          const scope = {
+            ...connectionScope(connection),
+            remoteLibraryId: library.remoteId,
+            ...(library.remoteUuid === undefined ? {} : { remoteUuid: library.remoteUuid }),
+          };
           if (forget) forgetRemovedHistory(state, scope);
           else markRemovedHistory(state, scope, this.clock(), { libraryIds: [libraryId] });
         }
@@ -1378,7 +1744,7 @@ export class MediaServerManager {
         purgeExpiredHistory(state, now);
         for (const library of prepared.libraries) {
           const connection = prepared.connections.find((candidate) => candidate.id === library.connectionId)!;
-          retainHistoryOnAttach(state, connectionScope(connection), library.remoteId);
+          retainHistoryOnAttach(state, connectionScope(connection), library.remoteId, library.remoteUuid);
         }
         markDetachedHistory(state, now);
         state.mediaSecretCleanup = this.appendCleanup(
@@ -1417,7 +1783,7 @@ export class MediaServerManager {
       if (connection && runtime?.generation === connection.generation && runtime.secretRef === connection.secretRef
         && facts && this.clock() - facts.at < SESSION_FACTS_TTL_MS && effectiveMosaic(library)) {
         const tag = facts.libraries.find((view) => view.id === library.remoteId)?.primaryImageTag;
-        if (tag !== undefined) result.poster = remoteArtworkPath(library.id, library.remoteId, "Primary", tag);
+        if (tag !== undefined) result.poster = remoteLibraryArtworkPath(library.id, "Primary", tag);
       }
       return result;
     });
@@ -1464,24 +1830,31 @@ export class MediaServerManager {
     const rawCursor = parseCursor(record.cursor);
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
-    const mode = parseBrowseMode(record.mode) ?? effectiveBrowseMode(library);
-    const parent = requestedParent ?? library.remoteId;
+    if (!this.capabilities(connection.provider).sorts.includes(sort)) {
+      throw invalid("The sort is not supported by this media server.");
+    }
+    const mode = parseBrowseMode(record.mode) ?? this.effectiveBrowseMode(library, connection.provider);
+    const target = providerTarget(
+      library.remoteId,
+      requestedParent,
+      this.capabilities(connection.provider).distinctLibraryIds,
+    );
     let cursor: DirectoryCursor | undefined;
     if (rawCursor !== undefined) {
       cursor = decodeDirectoryCursor(rawCursor);
       if (cursor.l !== library.id || cursor.a !== user.id || cursor.g !== connection.generation
-        || cursor.p !== parent || cursor.m !== mode || cursor.t !== (type ?? "") || cursor.q !== (search ?? "")
+        || cursor.d !== target.kind || cursor.p !== target.id || cursor.m !== mode || cursor.t !== (type ?? "") || cursor.q !== (search ?? "")
         || cursor.s !== sort || cursor.r !== order) throw stale();
     }
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     // A signed cursor that binds this exact actor, library, generation, parent and query can
     // only have been minted after the parent was proved, so a continuation skips the proof; a
     // fresh first page, or anything the signature does not prove, is proved again.
     const parentProofExpired = cursor !== undefined && this.clock() - cursor.i >= PROOF_TTL_MS;
-    if (requestedParent !== undefined && (cursor === undefined || parentProofExpired)) {
-      await this.proveParent(authority, request, library, connection, session, requestedParent);
+    if (target.kind === "item" && (cursor === undefined || parentProofExpired)) {
+      await this.proveParent(authority, request, library, connection, session, target.id);
     }
-    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, parent, {
+    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
       mode,
       limit,
       sort,
@@ -1504,7 +1877,7 @@ export class MediaServerManager {
     };
     if (page.cursor !== undefined) {
       result.cursor = encodeDirectoryCursor({
-        v: 1, l: library.id, g: connection.generation, a: user.id, p: parent, m: mode,
+        v: 1, l: library.id, g: connection.generation, a: user.id, d: target.kind, p: target.id, m: mode,
         t: type ?? "", q: search ?? "", s: sort, r: order, c: page.cursor,
         i: cursor !== undefined && !parentProofExpired ? cursor.i : this.clock(),
       });
@@ -1530,15 +1903,20 @@ export class MediaServerManager {
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
     const requestedParent = parseParentId(typeof parentId === "string" ? parentId : undefined);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
-    if (requestedParent !== undefined) {
-      await this.proveParent(authority, request, library, connection, session, requestedParent);
+    const target = providerTarget(
+      library.remoteId,
+      requestedParent,
+      this.capabilities(connection.provider).distinctLibraryIds,
+    );
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    if (target.kind === "item") {
+      await this.proveParent(authority, request, library, connection, session, target.id);
     }
-    const parent = requestedParent ?? library.remoteId;
     const readPage = (offset: number, lane: AbortSignal) => this.upstream(connection, lane, () => session.provider.pageItems(
       session.token,
       connection.accountId,
-      parent,
+      target,
+      providerLibraryScope(library),
       { limit: SHUFFLE_PAGE, includeItemTypes: SHUFFLE_ITEM_TYPES, offset },
       lane,
     )).then((page) => {
@@ -1643,8 +2021,11 @@ export class MediaServerManager {
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
     const requestedParent = parseParentId(query.parentId);
-    const parent = requestedParent ?? library.remoteId;
-    const cursorParent = requestedParent ?? "";
+    const target = providerTarget(
+      library.remoteId,
+      requestedParent,
+      this.capabilities(connection.provider).distinctLibraryIds,
+    );
     let cursor: SearchCursor | undefined;
     if (rawCursor !== undefined) {
       let browseCursor = false;
@@ -1652,13 +2033,13 @@ export class MediaServerManager {
       if (browseCursor) throw stale();
       cursor = decodeSearchCursor(rawCursor);
       if (cursor.l !== library.id || cursor.a !== user.id || cursor.g !== connection.generation
-        || cursor.q !== search || cursor.k !== query.kind || cursor.p !== cursorParent) throw stale();
+        || cursor.q !== search || cursor.k !== query.kind || cursor.d !== target.kind || cursor.p !== target.id) throw stale();
     }
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
-    if (requestedParent !== undefined) {
-      await this.proveParent(authority, request, library, connection, session, requestedParent);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    if (target.kind === "item") {
+      await this.proveParent(authority, request, library, connection, session, target.id);
     }
-    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, parent, {
+    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
       mode: "titles",
       limit: 20,
       search,
@@ -1673,7 +2054,7 @@ export class MediaServerManager {
     if (page.cursor !== undefined) {
       result.cursor = encodeSearchCursor({
         v: 1, o: "search", l: library.id, g: connection.generation, a: user.id,
-        q: search, k: query.kind, p: cursorParent, c: page.cursor,
+        q: search, k: query.kind, d: target.kind, p: target.id, c: page.cursor,
       });
     }
     return result;
@@ -1688,36 +2069,44 @@ export class MediaServerManager {
     const connection = this.requireConnection(library.connectionId);
     if (!effectiveMosaic(library)) return { posters: [], versions: [] };
     const requestedParent = parseParentId(typeof parentId === "string" ? parentId : undefined);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const target = providerTarget(
+      library.remoteId,
+      requestedParent,
+      this.capabilities(connection.provider).distinctLibraryIds,
+    );
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckContent(authority, request, library.id, connection);
     // A folder whose picture was already listed for this tile is answered from that listing, so
     // reopening a grid of folders does not ask the provider once per tile. The rows go back into
     // the proof cache with them -- proved again at this moment, because the fan the tile is about
     // to draw is about to ask for them -- so its pictures need no per-image walk.
-    const remembered = this.previewFor(library, connection, requestedParent, preferChildren);
+    const remembered = this.previewFor(library, connection, target, preferChildren);
     if (remembered) {
       for (const item of remembered.items) this.putProof(this.proofOf(user, library, connection, item));
       return { posters: remembered.posters, versions: mosaicVersions(remembered.items) };
     }
-    let root = library.remoteId;
     let tag: string | undefined;
     let parentType: string | undefined;
-    if (requestedParent === undefined) {
-      tag = session.libraries.find((entry) => entry.id === root)?.primaryImageTag;
+    if (target.kind === "library") {
+      tag = session.libraries.find((entry) => entry.id === target.id)?.primaryImageTag;
     } else {
-      const parent = await this.proveParent(authority, request, library, connection, session, requestedParent);
+      const parent = await this.proveParent(authority, request, library, connection, session, target.id);
       if (parent.type === "season") return { posters: [], versions: [] };
-      root = parent.itemId;
       tag = parent.primaryImageTag;
       parentType = parent.type;
     }
     this.recheckContent(authority, request, library.id, connection);
     if (tag !== undefined && (!preferChildren || requestedParent !== undefined)) {
-      return { posters: [remoteArtworkPath(library.id, root, "Primary", tag)], versions: [] };
+      return {
+        posters: [target.kind === "library"
+          ? remoteLibraryArtworkPath(library.id, "Primary", tag)
+          : remoteArtworkPath(library.id, target.id, "Primary", tag)],
+        versions: [],
+      };
     }
-    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, root, {
-      mode: preferChildren && requestedParent === undefined && library.type !== "mixed" ? "titles" : "folders",
-      ...(preferChildren && requestedParent === undefined && library.type !== "mixed" ? { type: library.type } : {}),
+    const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
+      mode: preferChildren && target.kind === "library" && library.type !== "mixed" ? "titles" : this.capabilities(connection.provider).browseModes.includes("folders") ? "folders" : "titles",
+      ...(preferChildren && target.kind === "library" && library.type !== "mixed" ? { type: library.type } : {}),
       limit: 12,
     }, request));
     this.recheckContent(authority, request, library.id, connection);
@@ -1728,7 +2117,7 @@ export class MediaServerManager {
     // A show the server never identified has no picture of its own and seasons without one either,
     // yet its episodes carry stills: the fan is drawn from those rather than left empty.
     if (posters.length === 0 && parentType === "series") {
-      const episodes = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, root, {
+      const episodes = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
         mode: "titles",
         type: "episode",
         limit: 12,
@@ -1739,7 +2128,7 @@ export class MediaServerManager {
       posters = rows.filter((item) => item.hasPrimaryImage === true).slice(0, 4)
         .map((item) => remoteArtworkPath(library.id, item.id, "Primary", item.primaryImageTag));
     }
-    this.rememberPreview(library, connection, requestedParent, preferChildren, rows, posters);
+    this.rememberPreview(library, connection, target, preferChildren, rows, posters);
     return { posters, versions: mosaicVersions(rows) };
   }
 
@@ -1753,10 +2142,20 @@ export class MediaServerManager {
     const connection = this.requireConnection(library.connectionId);
     if (!effectiveMosaic(library)) return { sources: [], versions: [] };
     const requested = parseParentId(typeof itemId === "string" ? itemId : undefined);
-    const parent = requested === library.remoteId ? undefined : requested;
-    const preferChildren = parent === undefined;
-    await this.previewDirectory(authority, library.id, parent, request, preferChildren);
-    const rows = this.previewFor(library, connection, parent, preferChildren)?.items ?? [];
+    const target = providerTarget(
+      library.remoteId,
+      requested,
+      this.capabilities(connection.provider).distinctLibraryIds,
+    );
+    const preferChildren = target.kind === "library";
+    await this.previewDirectory(
+      authority,
+      library.id,
+      target.kind === "item" ? target.id : undefined,
+      request,
+      preferChildren,
+    );
+    const rows = this.previewFor(library, connection, target, preferChildren)?.items ?? [];
     // The listing's own rows name the tag each poster was listed under, so the picture read below
     // asks for exactly what the tile would have asked for.
     const wanted = rows.filter((item) => item.hasPrimaryImage === true).slice(0, 4);
@@ -1786,9 +2185,13 @@ export class MediaServerManager {
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
     const requested = requestItemId(itemId);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     const item = await this.verifiedDetail(authority, request, library, connection, session, requested, "cached");
-    return { item: publicRemoteItem(structuredClone(item), library.id), capabilities: READ_ONLY_MEDIA_CAPABILITIES };
+    return {
+      item: publicRemoteItem(structuredClone(item), library.id),
+      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      ...(connection.provider === "plex" && item.plexGuid !== undefined ? { remoteGuid: item.plexGuid } : {}),
+    };
   }
 
   /** The legacy one-page episode list. It is a thin wrapper over `browseDirectory`: one
@@ -1816,7 +2219,7 @@ export class MediaServerManager {
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
     const requested = requestItemId(itemId);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     return this.versionsUnder(authority, request, library, connection, session, requested, "cached");
   }
 
@@ -1833,12 +2236,11 @@ export class MediaServerManager {
     const connection = this.requireConnection(library.connectionId);
     const requested = requestItemId(itemId);
     try {
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+      const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
       if (report.kind === "playing") {
         const answer = await this.versionsUnder(authority, request, library, connection, session, requested, "cached");
-        if (!answer.versions.some((version) => version.id === report.mediaSourceId)) {
-          throw notFound("That media-server source is no longer available.");
-        }
+        const version = answer.versions.find((candidate) => candidate.id === report.mediaSourceId);
+        if (!version) throw notFound("That media-server source is no longer available.");
         const stored = this.originalProofFor(user, library, connection, requested, report.mediaSourceId);
         const proof = stored?.admissionKind === "playback" ? stored : undefined;
         const live = this.livePlaybackAdmissionFor(user, library, connection, requested, report.mediaSourceId);
@@ -1846,21 +2248,27 @@ export class MediaServerManager {
         let playSessionId = proof?.playSessionId ?? live?.playSessionId;
         if (!proof && !live) {
           const admission = await this.admitPlaybackSource(
-            authority, request, library, connection, session, requested, report.mediaSourceId, true, true,
+            authority, request, library, connection, session, requested, version, true, true,
           );
           bitrate = admission.bitrate;
           playSessionId = admission.playSessionId;
         }
         this.assertStreamBitrate(session.policy, bitrate);
         this.recheckContent(authority, request, library.id, connection);
-        await this.upstream(connection, request, () => session.provider.reportPlayback(session.token, requested, {
-          ...report,
-          playSessionId: playSessionId ?? report.playSessionId,
-        }, request));
+        const reportPlayback = session.provider.reportPlayback;
+        if (reportPlayback) {
+          await this.upstream(connection, request, () => reportPlayback.call(session.provider, session.token, requested, {
+            ...report,
+            playSessionId: playSessionId ?? report.playSessionId,
+          }, request));
+        }
         return playSessionId;
       }
       this.recheckContent(authority, request, library.id, connection);
-      await this.upstream(connection, request, () => session.provider.reportPlayback(session.token, requested, report, request));
+      const reportPlayback = session.provider.reportPlayback;
+      if (reportPlayback) {
+        await this.upstream(connection, request, () => reportPlayback.call(session.provider, session.token, requested, report, request));
+      }
       return undefined;
     } finally {
       if (report.kind === "stopped") {
@@ -1880,7 +2288,7 @@ export class MediaServerManager {
     const user = this.currentActor(authority, request);
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
-    await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckContent(authority, request, library.id, connection);
   }
 
@@ -1931,17 +2339,8 @@ export class MediaServerManager {
     return out;
   }
 
-  /** One item's official artwork as a scoped, streaming response. The image role is one of three
-   *  fixed values, the optional `tag` is a bounded opaque string and the optional `size` is one of
-   *  the two fixed widths, `tile` or `detail`; the item may be of any kind. Membership is taken
-   *  from a short-lived proof (an id a page already returned, or a one-time detail and ancestor
-   *  proof for an unknown id) so a page's images never fan out into per-image detail and ancestor
-   *  calls. `If-None-Match` is answered locally with a 304 once the local authority and the current
-   *  tag still hold, and a size variant carries its own ETag so one width's ETag can never answer a
-   *  read of the other; the bytes stream through the image lane so an image burst never consumes a
-   *  metadata or playback-guard slot. A read whose URL tag equals the proof's tag may be replayed
-   *  from the disk and memory cache, and is then immutable to the browser; the grant is rechecked
-   *  either way. */
+  /** One item's official artwork. A requested id equal to the library's own id keeps the
+   *  library-root compatibility only when the kind's capability proves those ids are distinct. */
   async readArtwork(
     authority: MediaServerAuthority,
     libraryId: unknown,
@@ -1951,19 +2350,56 @@ export class MediaServerManager {
     options?: { tag?: unknown; ifNoneMatch?: unknown; size?: unknown; surface?: unknown },
   ): Promise<Response> {
     const request = this.requestSignal(signal);
+    return this.readArtworkTarget(authority, libraryId, "item", itemId, imageType, request, options);
+  }
+
+  /** One library's official artwork, always proved from the live session's library list. */
+  async readLibraryArtwork(
+    authority: MediaServerAuthority,
+    libraryId: unknown,
+    imageType: unknown,
+    signal?: AbortSignal,
+    options?: { tag?: unknown; ifNoneMatch?: unknown; size?: unknown; surface?: unknown },
+  ): Promise<Response> {
+    const request = this.requestSignal(signal);
+    return this.readArtworkTarget(authority, libraryId, "library", undefined, imageType, request, options);
+  }
+
+  /** One artwork target as a scoped, streaming response. The image role is one of three fixed
+   *  values, the optional `tag` is a bounded opaque string and the optional `size` is one of the
+   *  two fixed widths. Membership is taken from a short-lived target-kind-aware proof so a page's
+   *  images never fan out into per-image detail and ancestor calls. The upstream tag comes from
+   *  the proof, never the caller. */
+  private async readArtworkTarget(
+    authority: MediaServerAuthority,
+    libraryId: unknown,
+    targetKind: ProviderTarget["kind"],
+    requestedId: unknown,
+    imageType: unknown,
+    request: AbortSignal,
+    options?: { tag?: unknown; ifNoneMatch?: unknown; size?: unknown; surface?: unknown },
+  ): Promise<Response> {
     if (imageType !== "Primary" && imageType !== "Backdrop" && imageType !== "Thumb") throw invalid("The media-server image type is not supported.");
     const user = this.currentActor(authority, request);
     const library = this.requireVisibleLibrary(user, libraryId);
     const connection = this.requireConnection(library.connectionId);
-    const requested = requestItemId(itemId);
+    const target = targetKind === "library"
+      ? { kind: "library", id: library.remoteId } as const
+      : providerTarget(library.remoteId, requestItemId(requestedId), this.capabilities(connection.provider).distinctLibraryIds);
     const tag = options?.tag === undefined ? undefined : validateArtworkTag(options.tag);
     const ifNoneMatch = readIfNoneMatch(options?.ifNoneMatch);
     const size = readArtworkSize(options?.size);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckContent(authority, request, library.id, connection);
-    let proof = this.proofFor(user, library, connection, requested);
+    // A client revalidating a picture it already holds, under an address that names its version,
+    // needs only the local grant check: the bytes are not sent again, so no upstream proof is spent.
+    if (tag !== undefined && ifNoneMatch !== undefined) {
+      const held = `"${size === undefined ? tag : `${tag}:${size}`}"`;
+      if (ifNoneMatchMatches(ifNoneMatch, held)) return artworkNotModified(held);
+    }
+    let proof = this.proofFor(user, library, connection, target);
     if (!proof) {
-      proof = await this.proveArtwork(authority, request, library, connection, session, requested);
+      proof = await this.proveArtwork(authority, request, library, connection, session, target);
       this.recheckContent(authority, request, library.id, connection);
       this.putProof(proof);
     }
@@ -1974,29 +2410,35 @@ export class MediaServerManager {
     // picture, so it becomes its own cache entry and its own validator instead of being fetched
     // from the provider on every visit. A request that names no tag is the current one.
     const versionTag = tag ?? proofTag;
-    const versioned = tag !== undefined && tag === proofTag;
-    const cacheControl = versioned ? IMAGE_IMMUTABLE_CACHE_CONTROL : IMAGE_CACHE_CONTROL;
     const etagValue = versionTag === undefined ? undefined : size === undefined ? versionTag : `${versionTag}:${size}`;
     const etag = etagValue === undefined ? undefined : `"${etagValue}"`;
     if (etag !== undefined && ifNoneMatch !== undefined && ifNoneMatchMatches(ifNoneMatch, etag)) {
       this.recheckContent(authority, request, library.id, connection);
-      return artworkNotModified(etag, cacheControl);
+      return artworkNotModified(etag);
     }
     const upstream = {
-      itemId: requested,
+      target,
       imageType,
-      ...(tag === undefined ? {} : { tag }),
+      ...(proofTag === undefined ? {} : { tag: proofTag }),
       ...(size === undefined ? {} : { size }),
     } as const;
     const cacheable = this.remoteImages !== undefined && versionTag !== undefined;
     if (cacheable) {
-      const key = remoteImageKey({ connectionId: connection.id, itemId: requested, imageType, size: size ?? "", tag: versionTag });
+      const key = remoteImageKey({
+        connectionId: connection.id,
+        targetKind: target.kind,
+        itemId: target.id,
+        imageType,
+        size: size ?? "",
+        tag: versionTag,
+        ...(library.remoteUuid === undefined ? {} : { libraryUuid: library.remoteUuid }),
+      });
       const body = await this.remoteImages!.open(key, request, (upstreamSignal) =>
         this.imageUpstream(connection, upstreamSignal, () => session.transport.requestArtwork(upstream, session.token, upstreamSignal)));
       try {
         this.recheckContent(authority, request, library.id, connection);
         noteImage(imageSurface(options?.surface, "remote"), body.source);
-        return this.scopedCachedImage(authority, request, library, connection, body, etag, cacheControl);
+        return this.scopedCachedImage(authority, request, library, connection, body, etag, REMOTE_IMAGE_CACHE_CONTROL);
       } catch (error) {
         await body.stream.cancel().catch(() => undefined);
         throw error;
@@ -2007,7 +2449,7 @@ export class MediaServerManager {
     try {
       this.recheckContent(authority, request, library.id, connection);
       noteImage(imageSurface(options?.surface, "remote"), "upstream");
-      return this.scopedImage(authority, request, library, connection, response, etag, cacheControl);
+      return this.scopedImage(authority, request, library, connection, response, etag, REMOTE_IMAGE_CACHE_CONTROL);
     } catch (error) {
       await response.body?.cancel().catch(() => undefined);
       throw error;
@@ -2024,13 +2466,15 @@ export class MediaServerManager {
     const index = ref.subtitleIndex;
     if (index === undefined) throw notFound("That media-server subtitle does not exist.");
     const { library, connection } = this.recheckRef(authority, request, ref);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckRef(authority, request, ref);
     const item = await this.upstream(connection, request, () => session.provider.detail(session.token, connection.accountId, ref.itemId, request));
     this.recheckRef(authority, request, ref);
     if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, request, () => session.provider.ancestors(session.token, connection.accountId, item.id, request));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, request, () =>
+      session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), request)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckRef(authority, request, ref);
     if (item.type !== "movie" && item.type !== "episode") throw invalid("That item has no playable media.");
     const versions = await this.upstream(connection, request, () => session.provider.versions(session.token, connection.accountId, item.id, request));
@@ -2038,7 +2482,7 @@ export class MediaServerManager {
     if (!versions.some((version) => version.id === ref.mediaSourceId && version.externalSubtitles?.some((entry) => entry.index === index))) {
       throw notFound("That media-server subtitle is no longer available.");
     }
-    const asset = await this.upstream(connection, request, () => session.transport.requestAsset({ kind: "subtitle", itemId: ref.itemId, mediaSourceId: ref.mediaSourceId, index }, session.token, request));
+    const asset = await this.requestSubtitleAsset(connection, session, ref.itemId, ref.mediaSourceId, index, request);
     this.recheckRef(authority, request, ref);
     return { bytes: new Uint8Array(asset.bytes), contentType: asset.contentType };
   }
@@ -2056,7 +2500,7 @@ export class MediaServerManager {
     const user = this.currentActor(authority, request);
     let admission: PlaybackAdmission | undefined;
     try {
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, download: options?.download === true }, request);
+      const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: options?.download === true }, request);
       this.recheckRef(authority, request, ref);
       if (options?.shared) {
         // One playback preparation reads the item the way the detail and the sources did a
@@ -2073,7 +2517,7 @@ export class MediaServerManager {
         admission = live
           ? this.playbackAdmissionValue(live)
           : await this.admitPlaybackSource(
-            authority, request, library, connection, session, ref.itemId, ref.mediaSourceId, isPlayback, isPlayback,
+            authority, request, library, connection, session, ref.itemId, version, isPlayback, isPlayback,
           );
         this.putOriginalProof({
           actorId: user.id, libraryId: library.id, connectionId: connection.id, generation: connection.generation,
@@ -2089,8 +2533,10 @@ export class MediaServerManager {
       const item = await this.upstream(connection, request, () => session.provider.detail(session.token, connection.accountId, ref.itemId, request));
       this.recheckRef(authority, request, ref);
       if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-      const ancestors = await this.upstream(connection, request, () => session.provider.ancestors(session.token, connection.accountId, item.id, request));
-      if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+      if (!(await this.upstream(connection, request, () =>
+        session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), request)))) {
+        throw notFound("That item is not in this library.");
+      }
       this.recheckRef(authority, request, ref);
       if (item.type !== "movie" && item.type !== "episode") throw invalid("That item has no playable media.");
       const versions = await this.upstream(connection, request, () => session.provider.versions(session.token, connection.accountId, item.id, request));
@@ -2104,7 +2550,7 @@ export class MediaServerManager {
       admission = live
         ? this.playbackAdmissionValue(live)
         : await this.admitPlaybackSource(
-          authority, request, library, connection, session, ref.itemId, ref.mediaSourceId, isPlayback, isPlayback,
+          authority, request, library, connection, session, ref.itemId, version, isPlayback, isPlayback,
         );
       this.shareFreshOriginal(user, library, connection, runtime, item, versions);
     } catch (error) {
@@ -2150,10 +2596,10 @@ export class MediaServerManager {
         session.provider.detail(session.token, connection.accountId, ref.itemId, inner));
       checkpoint();
       if (item.id !== ref.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-      const ancestors = await this.upstream(connection, inner, () =>
-        session.provider.ancestors(session.token, connection.accountId, item.id, inner));
+      const inLibrary = await this.upstream(connection, inner, () =>
+        session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), inner));
       checkpoint();
-      if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+      if (!inLibrary) throw notFound("That item is not in this library.");
       const versions = await this.upstream(connection, inner, () =>
         session.provider.versions(session.token, connection.accountId, item.id, inner));
       checkpoint();
@@ -2167,11 +2613,7 @@ export class MediaServerManager {
         ? this.playbackAdmissionValue(live)
         : this.playbackAdmissionFromInfo(
           session,
-          await this.upstream(connection, inner, () => session.provider.playbackInfo(session.token, connection.accountId, ref.itemId, {
-            mediaSourceId: ref.mediaSourceId,
-            ...(session.policy.bitrateLimit === undefined ? {} : { maxStreamingBitrate: session.policy.bitrateLimit }),
-            isPlayback,
-          }, inner)),
+          await this.playbackInfoFor(connection, inner, session, ref.itemId, version, isPlayback),
           ref.mediaSourceId,
           isPlayback,
           isPlayback,
@@ -2213,7 +2655,7 @@ export class MediaServerManager {
     if (!args || (args.method !== "GET" && args.method !== "HEAD")) throw invalid("The media-server request method is not supported.");
     if (args.range !== undefined && (typeof args.range !== "string" || args.range.length > 128)) throw invalid("The media-server byte range is malformed.");
     const { library, connection } = this.recheckRef(authority, request, ref);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, download: options?.download === true }, request);
+    const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: options?.download === true }, request);
     this.recheckRef(authority, request, ref);
     const user = this.currentActor(authority, request);
     const wantedKind = options?.download === true ? "download" : "playback";
@@ -2253,17 +2695,17 @@ export class MediaServerManager {
     const slot = this.quota.reserve(connection.id, `${user.id}:${ref.itemId}:${ref.mediaSourceId}`, session.policy);
     let response: Response;
     try {
-      response = await this.originalUpstream(connection, request, () => session.transport.requestOriginal(
-        {
-          itemId: ref.itemId,
-          mediaSourceId: ref.mediaSourceId,
-          method: args.method,
-          ...(args.range === undefined ? {} : { range: args.range }),
-          ...(proof.playSessionId === undefined ? {} : { playSessionId: proof.playSessionId }),
-        },
-        session.token,
+      response = await this.requestOriginalWithPath(
+        connection,
+        session,
+        library,
+        ref.itemId,
+        ref.mediaSourceId,
+        args.method,
+        args.range,
+        proof.playSessionId,
         request,
-      ));
+      );
     } catch (error) {
       slot.release();
       throw error;
@@ -2302,7 +2744,7 @@ export class MediaServerManager {
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === reference.libraryId);
     if (!library || library.connectionId !== reference.connectionId) throw notFound("That remote library does not exist.");
-    if (!remoteLibraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
+    if (!this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     const connection = connections.find((candidate) => candidate.id === reference.connectionId);
     if (!connection || !connection.enabled || !connection.secretRef) throw invalid("That media-server connection is disabled.");
     if (connection.provider !== reference.provider || connection.serverId !== reference.serverId
@@ -2326,8 +2768,10 @@ export class MediaServerManager {
     const item = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, reference.itemId, signal));
     this.recheckDownloadRef(authority, signal, reference);
     if (item.id !== reference.itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, signal, () => session.provider.ancestors(session.token, connection.accountId, item.id, signal));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, signal, () =>
+      session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), signal)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckDownloadRef(authority, signal, reference);
     if (item.type !== "movie" && item.type !== "episode") throw invalid("That item has no playable media.");
     const versions = await this.upstream(connection, signal, () => session.provider.versions(session.token, connection.accountId, item.id, signal));
@@ -2335,7 +2779,7 @@ export class MediaServerManager {
     const version = versions.find((candidate) => candidate.id === reference.mediaSourceId);
     if (!version) throw notFound("That media-server source is no longer available.");
     const admission = await this.admitPlaybackSource(
-      authority, signal, library, connection, session, item.id, reference.mediaSourceId, false, false,
+      authority, signal, library, connection, session, item.id, version, false, false,
     );
     const proof: OriginalProof = {
       actorId: user.id,
@@ -2363,13 +2807,33 @@ export class MediaServerManager {
     const { library, connection } = this.recheckDownloadRef(authority, request, reference);
     const user = this.currentActor(authority, request);
     try {
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, download: true }, request);
+      const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: true }, request);
       this.recheckDownloadRef(authority, request, reference);
       await this.proveDownloadOriginal(authority, request, reference, library, connection, session, user);
     } catch (error) {
       this.deleteOriginalProof(user.id, library.id, connection.id, connection.generation, connection.secretRef, reference.itemId, reference.mediaSourceId);
       throw error;
     }
+  }
+
+  /** The provider's identity for the exact original a durable copy names. Kinds without a
+   *  provider path have no stamp and keep the ordinary range resume. */
+  async remoteVersionStamp(authority: MediaServerAuthority, reference: RemoteDownloadReference, signal?: AbortSignal): Promise<string | undefined> {
+    const request = this.requestSignal(signal);
+    if (!isRemoteDownloadReference(reference)) throw notFound("That media-server item does not exist.");
+    const { library, connection } = this.recheckDownloadRef(authority, request, reference);
+    if (!this.providerFor(connection).provider.originalPath) return undefined;
+    const session = await this.guardSession(authority, connection, {
+      libraryRemoteId: library.remoteId,
+      libraryRemoteUuid: library.remoteUuid,
+      download: true,
+    }, request);
+    this.recheckDownloadRef(authority, request, reference);
+    const resolved = await this.upstream(connection, request, () => session.provider.originalPath!(
+      session.token, connection.accountId, reference.itemId, reference.mediaSourceId, request,
+    ));
+    this.recheckDownloadRef(authority, request, reference);
+    return resolved.stamp;
   }
 
   /** Opens one original file for a local library copy over the binary transport, with the same
@@ -2382,7 +2846,7 @@ export class MediaServerManager {
     if (!args || (args.method !== "GET" && args.method !== "HEAD")) throw invalid("The media-server request method is not supported.");
     if (args.range !== undefined && (typeof args.range !== "string" || args.range.length > 128)) throw invalid("The media-server byte range is malformed.");
     const { library, connection } = this.recheckDownloadRef(authority, request, reference);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, download: true }, request);
+    const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: true }, request);
     this.recheckDownloadRef(authority, request, reference);
     const user = this.currentActor(authority, request);
     const stored = this.originalProofFor(user, library, connection, reference.itemId, reference.mediaSourceId);
@@ -2392,17 +2856,18 @@ export class MediaServerManager {
     const slot = this.quota.reserve(connection.id, `${user.id}:${reference.itemId}:${reference.mediaSourceId}`, session.policy);
     let response: Response;
     try {
-      response = await this.originalUpstream(connection, request, () => session.transport.requestOriginal(
-        {
-          itemId: reference.itemId,
-          mediaSourceId: reference.mediaSourceId,
-          method: args.method,
-          ...(args.range === undefined ? {} : { range: args.range }),
-          ...(proof.playSessionId === undefined ? {} : { playSessionId: proof.playSessionId }),
-        },
-        session.token,
+      response = await this.requestOriginalWithPath(
+        connection,
+        session,
+        library,
+        reference.itemId,
+        reference.mediaSourceId,
+        args.method,
+        args.range,
+        proof.playSessionId,
         request,
-      ));
+        reference.versionStamp,
+      );
     } catch (error) {
       slot.release();
       throw error;
@@ -2447,16 +2912,12 @@ export class MediaServerManager {
     connection: MediaConnectionRecord,
     session: LiveSession,
     itemId: string,
-    mediaSourceId: string,
+    version: ProviderVersion,
     isPlayback: boolean,
     enforceBitrate: boolean,
   ): Promise<PlaybackAdmission> {
-    const info: ProviderPlaybackInfo = await this.upstream(connection, signal, () =>
-      session.provider.playbackInfo(session.token, connection.accountId, itemId, {
-        mediaSourceId,
-        ...(session.policy.bitrateLimit === undefined ? {} : { maxStreamingBitrate: session.policy.bitrateLimit }),
-        isPlayback,
-      }, signal));
+    const mediaSourceId = version.id;
+    const info = await this.playbackInfoFor(connection, signal, session, itemId, version, isPlayback);
     this.recheckContent(authority, signal, library.id, connection);
     const admission = this.playbackAdmissionFromInfo(session, info, mediaSourceId, isPlayback, enforceBitrate);
     if (isPlayback) {
@@ -2475,6 +2936,33 @@ export class MediaServerManager {
       });
     }
     return admission;
+  }
+
+  private playbackInfoFor(
+    connection: MediaConnectionRecord,
+    signal: AbortSignal,
+    session: LiveSession,
+    itemId: string,
+    version: ProviderVersion,
+    isPlayback: boolean,
+  ): Promise<ProviderPlaybackInfo> {
+    const playbackInfo = session.provider.playbackInfo;
+    if (!playbackInfo) {
+      return Promise.resolve({
+        mediaSources: [{
+          id: version.id,
+          ...(version.bitrate === undefined ? {} : { bitrate: version.bitrate }),
+          supportsDirectPlay: true,
+          supportsDirectStream: false,
+          supportsTranscoding: false,
+        }],
+      });
+    }
+    return this.upstream(connection, signal, () => playbackInfo.call(session.provider, session.token, connection.accountId, itemId, {
+      mediaSourceId: version.id,
+      ...(session.policy.bitrateLimit === undefined ? {} : { maxStreamingBitrate: session.policy.bitrateLimit }),
+      isPlayback,
+    }, signal));
   }
 
   private playbackAdmissionFromInfo(
@@ -2568,14 +3056,14 @@ export class MediaServerManager {
     if (!this.sameConnection(fresh, connection)) throw stale();
   }
 
-  /** The proof map key: actor, library and connection generation/secret binding plus the item,
-   *  so no proof can be read from another account, library or generation. */
-  private proofKey(actorId: string, libraryId: string, connectionId: string, generation: number, secretRef: string | undefined, itemId: string): string {
-    return [actorId, libraryId, connectionId, String(generation), secretRef ?? "", itemId].join("\u0000");
+  /** The proof map key: actor, library and connection generation/secret binding plus the typed
+   *  target, so no proof can be read from another account, library, generation or target kind. */
+  private proofKey(actorId: string, libraryId: string, connectionId: string, generation: number, secretRef: string | undefined, target: ProviderTarget): string {
+    return [actorId, libraryId, connectionId, String(generation), secretRef ?? "", target.kind, target.id].join("\u0000");
   }
 
-  private proofFor(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord, itemId: string): MembershipProof | undefined {
-    const key = this.proofKey(user.id, library.id, connection.id, connection.generation, connection.secretRef, itemId);
+  private proofFor(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord, target: ProviderTarget): MembershipProof | undefined {
+    const key = this.proofKey(user.id, library.id, connection.id, connection.generation, connection.secretRef, target);
     const proof = this.proofs.get(key);
     if (!proof) return undefined;
     if (this.clock() - proof.at > PROOF_TTL_MS) {
@@ -2586,7 +3074,14 @@ export class MediaServerManager {
   }
 
   private putProof(proof: MembershipProof): void {
-    const key = this.proofKey(proof.actorId, proof.libraryId, proof.connectionId, proof.generation, proof.secretRef, proof.itemId);
+    const key = this.proofKey(
+      proof.actorId,
+      proof.libraryId,
+      proof.connectionId,
+      proof.generation,
+      proof.secretRef,
+      { kind: proof.targetKind, id: proof.itemId },
+    );
     this.proofs.delete(key);
     this.proofs.set(key, proof);
     while (this.proofs.size > PROOF_MAX) {
@@ -2705,6 +3200,7 @@ export class MediaServerManager {
       connectionId: connection.id,
       generation: connection.generation,
       secretRef: connection.secretRef,
+      targetKind: "item",
       itemId: item.id,
       type: item.type,
       ...(item.hasPrimaryImage === undefined ? {} : { hasPrimaryImage: item.hasPrimaryImage }),
@@ -2733,12 +3229,12 @@ export class MediaServerManager {
   /** The mosaic cache key: the folder and what was asked of it, bound to the connection
    *  generation and secret, so a bumped generation or a re-authenticated credential can never
    *  read a listing a previous one produced. */
-  private previewKey(library: RemoteLibraryRecord, connection: MediaConnectionRecord, parent: string | undefined, preferChildren: boolean): string {
-    return [library.id, library.type, parent ?? "", preferChildren ? "children" : "own", connection.id, String(connection.generation), connection.secretRef ?? ""].join("\u0000");
+  private previewKey(library: RemoteLibraryRecord, connection: MediaConnectionRecord, target: ProviderTarget, preferChildren: boolean): string {
+    return [library.id, library.type, target.kind, target.id, preferChildren ? "children" : "own", connection.id, String(connection.generation), connection.secretRef ?? ""].join("\u0000");
   }
 
-  private previewFor(library: RemoteLibraryRecord, connection: MediaConnectionRecord, parent: string | undefined, preferChildren: boolean): CachedPreview | undefined {
-    const key = this.previewKey(library, connection, parent, preferChildren);
+  private previewFor(library: RemoteLibraryRecord, connection: MediaConnectionRecord, target: ProviderTarget, preferChildren: boolean): CachedPreview | undefined {
+    const key = this.previewKey(library, connection, target, preferChildren);
     const cached = this.previews.get(key);
     if (!cached) return undefined;
     if (this.clock() - cached.at > PREVIEW_TTL_MS) {
@@ -2748,8 +3244,8 @@ export class MediaServerManager {
     return cached;
   }
 
-  private rememberPreview(library: RemoteLibraryRecord, connection: MediaConnectionRecord, parent: string | undefined, preferChildren: boolean, items: ProviderItem[], posters: string[]): void {
-    const key = this.previewKey(library, connection, parent, preferChildren);
+  private rememberPreview(library: RemoteLibraryRecord, connection: MediaConnectionRecord, target: ProviderTarget, preferChildren: boolean, items: ProviderItem[], posters: string[]): void {
+    const key = this.previewKey(library, connection, target, preferChildren);
     this.previews.delete(key);
     this.previews.set(key, { connectionId: connection.id, at: this.clock(), items, posters });
     while (this.previews.size > PREVIEW_MAX) {
@@ -2835,38 +3331,40 @@ export class MediaServerManager {
     }
   }
 
-  /** Proves one item belongs to a granted library, once: a library root is taken from the view
-   *  list the live session already proved, so it never asks for an ancestor of itself, and any
-   *  other id reads its detail and ancestor chain exactly once. The result is the proof a later
-   *  image read reuses. */
+  /** Proves one artwork target, once: a library root is taken from the view list the live session
+   *  already proved, while an item reads its detail and ancestor chain exactly once. The result
+   *  is the proof a later image read reuses. */
   private async proveArtwork(
     authority: MediaServerAuthority,
     signal: AbortSignal,
     library: RemoteLibraryRecord,
     connection: MediaConnectionRecord,
     session: LiveSession,
-    itemId: string,
+    target: ProviderTarget,
   ): Promise<MembershipProof> {
     const user = this.currentActor(authority, signal);
-    if (itemId === library.remoteId) {
-      const view = session.libraries.find((entry) => entry.id === library.remoteId);
+    if (target.kind === "library") {
+      const view = session.libraries.find((entry) => entry.id === target.id);
       return {
         actorId: user.id,
         libraryId: library.id,
         connectionId: connection.id,
         generation: connection.generation,
         secretRef: connection.secretRef,
-        itemId,
+        targetKind: "library",
+        itemId: target.id,
         type: "folder",
         ...(view?.primaryImageTag === undefined ? {} : { hasPrimaryImage: true, primaryImageTag: view.primaryImageTag }),
         at: this.clock(),
       };
     }
-    const item = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, itemId, signal));
+    const item = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, target.id, signal));
     this.recheckContent(authority, signal, library.id, connection);
-    if (item.id !== itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, signal, () => session.provider.ancestors(session.token, connection.accountId, item.id, signal));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (item.id !== target.id) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
+    if (!(await this.upstream(connection, signal, () =>
+      session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), signal)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckContent(authority, signal, library.id, connection);
     return this.proofOf(user, library, connection, item);
   }
@@ -2895,6 +3393,61 @@ export class MediaServerManager {
       if (error instanceof MediaServerError && error.code === "authentication-required") this.markReauthentication(connection);
       throw error;
     }
+  }
+
+  private async requestOriginalWithPath(
+    connection: MediaConnectionRecord,
+    session: LiveSession,
+    library: RemoteLibraryRecord,
+    itemId: string,
+    mediaSourceId: string,
+    method: "GET" | "HEAD",
+    range: string | undefined,
+    playSessionId: string | undefined,
+    signal: AbortSignal,
+    expectedStamp?: string,
+  ): Promise<Response> {
+    const resolved = session.provider.originalPath
+      ? await this.upstream(connection, signal, () => session.provider.originalPath!(
+        session.token, connection.accountId, itemId, mediaSourceId, signal,
+      ))
+      : undefined;
+    // A copy resumes onto bytes of the revision it recorded. If the file was replaced since, a
+    // range of the new one would be appended to the old prefix; the copy fails instead, and its
+    // next start sees the new stamp and begins again from the first byte.
+    if (expectedStamp !== undefined && resolved !== undefined && resolved.stamp !== expectedStamp) {
+      throw new MediaServerError("invalid-response", "The media-server original changed during the copy.");
+    }
+    return this.originalUpstream(connection, signal, () => session.transport.requestOriginal({
+      itemId,
+      mediaSourceId,
+      method,
+      ...(range === undefined ? {} : { range }),
+      ...(playSessionId === undefined ? {} : { playSessionId }),
+      ...(resolved === undefined ? {} : { path: resolved.path }),
+    }, session.token, signal));
+  }
+
+  private async requestSubtitleAsset(
+    connection: MediaConnectionRecord,
+    session: LiveSession,
+    itemId: string,
+    mediaSourceId: string,
+    index: number,
+    signal: AbortSignal,
+  ): Promise<MediaServerAsset> {
+    const path = session.provider.subtitlePath
+      ? await this.upstream(connection, signal, () => session.provider.subtitlePath!(
+        session.token, connection.accountId, itemId, mediaSourceId, index, signal,
+      ))
+      : undefined;
+    return this.upstream(connection, signal, () => session.transport.requestAsset({
+      kind: "subtitle",
+      itemId,
+      mediaSourceId,
+      index,
+      ...(path === undefined ? {} : { path }),
+    }, session.token, signal));
   }
 
   /** The image body as a private response the browser may keep for a year. A request that
@@ -2989,13 +3542,15 @@ export class MediaServerManager {
     parentId: string,
   ): Promise<MembershipProof> {
     const user = this.currentActor(authority, signal);
-    const cached = this.proofFor(user, library, connection, parentId);
+    const cached = this.proofFor(user, library, connection, { kind: "item", id: parentId });
     if (cached && (cached.type === "folder" || cached.type === "series" || cached.type === "season")) return cached;
     const parent = await this.upstream(connection, signal, () => session.provider.detail(session.token, connection.accountId, parentId, signal));
     this.recheckContent(authority, signal, library.id, connection);
     if (parent.id !== parentId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
-    const ancestors = await this.upstream(connection, signal, () => session.provider.ancestors(session.token, connection.accountId, parent.id, signal));
-    if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+    if (!(await this.upstream(connection, signal, () =>
+      session.provider.inLibrary(session.token, connection.accountId, parent.id, providerLibraryScope(library), signal)))) {
+      throw notFound("That item is not in this library.");
+    }
     this.recheckContent(authority, signal, library.id, connection);
     if (parent.type !== "folder" && parent.type !== "series" && parent.type !== "season") throw invalid("That item cannot be browsed.");
     const proof = this.proofOf(user, library, connection, parent);
@@ -3081,12 +3636,14 @@ export class MediaServerManager {
       // The row is read live -- a grid row carries neither an overview nor genres -- but the walk
       // up the ancestor chain is already covered when this very item was proved to sit in this
       // library under this connection generation and secret within the proof's window.
-      const proved = this.proofFor(user, library, connection, itemId);
+      const proved = this.proofFor(user, library, connection, { kind: "item", id: itemId });
       const item = await call(() => session.provider.detail(session.token, connection.accountId, itemId, inner));
       if (item.id !== itemId) throw new MediaServerError("invalid-response", "The media-server item identity changed.");
       if (!proved) {
-        const ancestors = await call(() => session.provider.ancestors(session.token, connection.accountId, item.id, inner));
-        if (!ancestors.includes(library.remoteId)) throw notFound("That item is not in this library.");
+        if (!(await call(() =>
+          session.provider.inLibrary(session.token, connection.accountId, item.id, providerLibraryScope(library), inner)))) {
+          throw notFound("That item is not in this library.");
+        }
       }
       return item;
     });
@@ -3125,12 +3682,12 @@ export class MediaServerManager {
     target: RemoteMatchTarget,
     nameHint: string | undefined,
   ): Promise<{ session: LiveSession; items: ProviderItem[] }> {
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId }, request);
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckContent(authority, request, library.id, connection);
     const items: ProviderItem[] = [];
     if (target.type === "movie") {
       const candidates = await this.upstream(connection, request, () =>
-        session.provider.findByProviderIds(session.token, connection.accountId, library.remoteId, target.ids, "movie", nameHint, request));
+        session.provider.findByProviderIds(session.token, connection.accountId, { kind: "library", id: library.remoteId }, providerLibraryScope(library), target.ids, "movie", nameHint, request));
       this.recheckContent(authority, request, library.id, connection);
       for (const candidate of candidates) {
         const fresh = await this.verifiedDetail(authority, request, library, connection, session, candidate.id);
@@ -3139,7 +3696,7 @@ export class MediaServerManager {
       return { session, items };
     }
     const seriesCandidates = await this.upstream(connection, request, () =>
-      session.provider.findByProviderIds(session.token, connection.accountId, library.remoteId, target.ids, "series", nameHint, request));
+      session.provider.findByProviderIds(session.token, connection.accountId, { kind: "library", id: library.remoteId }, providerLibraryScope(library), target.ids, "series", nameHint, request));
     this.recheckContent(authority, request, library.id, connection);
     let examined = 0;
     for (const candidate of seriesCandidates) {
@@ -3147,19 +3704,26 @@ export class MediaServerManager {
       examined += 1;
       const series = await this.verifiedDetail(authority, request, library, connection, session, candidate.id);
       if (series.type !== "series" || !remoteIdsMatch(target.ids, series.providerIds)) continue;
-      const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, series.id, {
-        mode: "titles",
-        type: "episode",
-        season: target.season,
-        limit: MATCH_EPISODE_PAGE_LIMIT,
-        sort: "name",
-        order: "asc",
-      }, request));
-      this.recheckContent(authority, request, library.id, connection);
-      for (const row of page.items) {
-        if (row.type !== "episode" || !episodeCovers(row, target)) continue;
-        const fresh = await this.verifiedDetail(authority, request, library, connection, session, row.id);
-        if (this.freshMatch(target, fresh)) items.push(fresh);
+      // A long season runs past one page; its later pages are read only while nothing matched.
+      let cursor: string | undefined;
+      for (let pages = 0; pages < MATCH_EPISODE_PAGES && items.length === 0; pages += 1) {
+        const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, { kind: "item", id: series.id }, providerLibraryScope(library), {
+          mode: "titles",
+          type: "episode",
+          season: target.season,
+          limit: MATCH_EPISODE_PAGE_LIMIT,
+          sort: "name",
+          order: "asc",
+          ...(cursor === undefined ? {} : { cursor }),
+        }, request));
+        this.recheckContent(authority, request, library.id, connection);
+        for (const row of page.items) {
+          if (row.type !== "episode" || !episodeCovers(row, target)) continue;
+          const fresh = await this.verifiedDetail(authority, request, library, connection, session, row.id);
+          if (this.freshMatch(target, fresh)) items.push(fresh);
+        }
+        cursor = page.cursor;
+        if (cursor === undefined) break;
       }
       if (items.length > 0) break;
     }
@@ -3191,7 +3755,7 @@ export class MediaServerManager {
     return {
       item: structuredClone(item),
       versions: versions.map((version) => ({ ...version })),
-      identity: { provider: connection.provider, serverId: connection.serverId, accountId: connection.accountId, itemId: item.id },
+      identity: progressIdentity(connection, library, item.id),
       connectionId: connection.id,
       libraryId: library.id,
       generation: connection.generation,
@@ -3211,7 +3775,8 @@ export class MediaServerManager {
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === ref.libraryId);
     if (!library || library.connectionId !== ref.connectionId) throw notFound("That remote library does not exist.");
-    if (!remoteLibraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
+    if (ref.libraryNamespace !== undefined && library.remoteUuid !== ref.libraryNamespace) throw notFound("That remote library does not exist.");
+    if (!this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     const connection = connections.find((candidate) => candidate.id === ref.connectionId);
     if (!connection || !connection.enabled || !connection.secretRef) throw invalid("That media-server connection is disabled.");
     if (connection.provider !== ref.provider || connection.serverId !== ref.serverId
@@ -3233,6 +3798,7 @@ export class MediaServerManager {
     const id = this.requireConnectionId(connectionId);
     const connection = this.store.mediaConnections().find((candidate) => candidate.id === id);
     if (!connection) throw notFound("That media-server connection does not exist.");
+    if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
     if (!connection.enabled) throw invalid("That media-server connection is disabled.");
     if (!connection.serverId || !connection.accountId || !connection.secretRef) throw invalid("That media-server connection is not configured.");
     return connection;
@@ -3241,7 +3807,7 @@ export class MediaServerManager {
   private visibleFor(user: UserRecord): RemoteLibraryRecord[] {
     const connections = this.store.mediaConnections();
     return this.store.remoteLibraries()
-      .filter((library) => remoteLibraryVisibleTo(connections, library, user))
+      .filter((library) => this.libraryVisibleTo(connections, library, user))
       .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
   }
 
@@ -3249,8 +3815,24 @@ export class MediaServerManager {
     const id = this.requireLibraryId(libraryId);
     const connections = this.store.mediaConnections();
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === id);
-    if (!library || !remoteLibraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
+    if (!library || !this.libraryVisibleTo(connections, library, user)) throw notFound("That remote library does not exist.");
     return library;
+  }
+
+  private libraryVisibleTo(
+    connections: readonly MediaConnectionRecord[],
+    library: RemoteLibraryRecord,
+    user: Pick<UserRecord, "id" | "role">,
+  ): boolean {
+    const connection = connections.find((candidate) => candidate.id === library.connectionId);
+    const ready = connection !== undefined && isMediaServerKind(connection.provider) && this.capabilities(connection.provider).ready;
+    return remoteLibraryVisibleTo(connections, library, user, ready);
+  }
+
+  private effectiveBrowseMode(record: RemoteLibraryRecord, kind: MediaServerKind): RemoteBrowseMode {
+    const supported = this.capabilities(kind).browseModes;
+    const preferred = effectiveBrowseMode(record, kind);
+    return supported.includes(preferred) ? preferred : supported[0] ?? preferred;
   }
 
   private readAllowedUsers(value: unknown): string[] {
@@ -3378,6 +3960,7 @@ export class MediaServerManager {
   }
 
   private providerFor(connection: MediaConnectionRecord): CachedRuntime {
+    if (!isMediaServerKind(connection.provider)) throw invalid("The media-server provider is not supported.");
     const cached = this.runtimes.get(connection.id);
     if (cached && cached.generation === connection.generation && cached.secretRef === connection.secretRef) return cached;
     if (cached) {
@@ -3386,7 +3969,7 @@ export class MediaServerManager {
       this.failPacer(cached.dispatchPacer, stale());
       void cached.transport.close().catch(() => undefined);
     }
-    const transport = this.transportFactory({ baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
+    const transport = this.transportFactory(connection.provider, { baseUrl: connection.baseUrl, allowLan: connection.allowLan, allowLoopback: connection.allowLoopback, deviceId: connection.id });
     const runtime = newRuntime(connection.generation, connection.secretRef, transport, this.providerFactory(connection.provider, transport));
     this.cacheRuntime(connection.id, runtime);
     return runtime;
@@ -3402,6 +3985,16 @@ export class MediaServerManager {
     }
   }
 
+  private guardSession(
+    authority: MediaServerAuthority,
+    connection: MediaConnectionRecord,
+    options: { libraryRemoteId?: string; libraryRemoteUuid?: string; refresh?: boolean; download?: boolean },
+    signal: AbortSignal,
+  ): Promise<LiveSession> {
+    const refresh = options.refresh === true || this.capabilities(connection.provider).freshGuardFacts;
+    return this.liveSession(authority, connection, refresh ? { ...options, refresh: true } : options, signal);
+  }
+
   /** The live permission check every read repeats: the credential is re-read from the vault, so
    *  a removed or changed key still fails closed, and the remote identity, account policy and
    *  view list are proved. Those three facts are cached for a short window per runtime; the
@@ -3410,7 +4003,7 @@ export class MediaServerManager {
   private async liveSession(
     authority: MediaServerAuthority,
     connection: MediaConnectionRecord,
-    options: { libraryRemoteId?: string; refresh?: boolean; download?: boolean },
+    options: { libraryRemoteId?: string; libraryRemoteUuid?: string; refresh?: boolean; download?: boolean },
     signal: AbortSignal,
   ): Promise<LiveSession> {
     this.checkLive(signal);
@@ -3440,7 +4033,7 @@ export class MediaServerManager {
   private async openLiveSession(
     authority: MediaServerAuthority,
     connection: MediaConnectionRecord,
-    options: { libraryRemoteId?: string; refresh?: boolean; download?: boolean },
+    options: { libraryRemoteId?: string; libraryRemoteUuid?: string; refresh?: boolean; download?: boolean },
     signal: AbortSignal,
   ): Promise<LiveSession> {
     if (!connection.secretRef) throw new MediaServerError("secret-unavailable", "That media-server connection has no stored credential.");
@@ -3470,7 +4063,9 @@ export class MediaServerManager {
       // the refusal dropped the runtime this session still holds.
       if (this.runtimes.get(connection.id) === runtime) this.markAvailable(connection);
       if (options.libraryRemoteId !== undefined) {
-        if (!facts.libraries.some((library) => library.id === options.libraryRemoteId)) throw notFound("That remote library is not visible to the account.");
+        const library = facts.libraries.find((candidate) => candidate.id === options.libraryRemoteId
+          && (options.libraryRemoteUuid === undefined || candidate.uuid === options.libraryRemoteUuid));
+        if (!library) throw notFound("That remote library is not visible to the account.");
         if (!policy.allFolders && !policy.folderIds.includes(options.libraryRemoteId)) {
           throw new MediaServerError("forbidden", "The media-server account cannot reach that library.");
         }
@@ -3487,16 +4082,52 @@ export class MediaServerManager {
    *  burst of callers proves the identity, policy and views once. The token is only used here,
    *  never stored on the runtime, so the vault's fail-closed invariant still holds. */
   private async runtimeFacts(runtime: CachedRuntime, connection: MediaConnectionRecord, token: string, signal: AbortSignal, refresh: boolean): Promise<SessionFacts> {
-    const cached = runtime.session;
-    if (!refresh && cached && this.clock() - cached.at < SESSION_FACTS_TTL_MS) return cached;
+    const fresh = () => {
+      const cached = runtime.session;
+      return !refresh && cached && this.clock() - cached.at < SESSION_FACTS_TTL_MS ? cached : undefined;
+    };
+    const ready = fresh();
+    if (ready) return ready;
+    // While the identity read is still in flight the chain's own steps are joined one by one;
+    // only a caller arriving after it settled would otherwise start every step again.
+    if (!refresh && runtime.factsPending && !runtime.inflight.has("identity")) {
+      await this.untilSettledOrAborted(runtime.factsPending, signal);
+      const joined = fresh();
+      if (joined) return joined;
+    }
+    let settle!: () => void;
+    const pending = new Promise<void>((resolve) => { settle = resolve; });
+    runtime.factsPending = pending;
+    try {
+      return await this.readRuntimeFacts(runtime, connection, token, signal);
+    } finally {
+      if (runtime.factsPending === pending) runtime.factsPending = undefined;
+      settle();
+    }
+  }
+
+  private untilSettledOrAborted(pending: Promise<void>, signal: AbortSignal): Promise<void> {
+    this.checkLive(signal);
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(cancelled());
+      signal.addEventListener("abort", onAbort, { once: true });
+      void pending.then(() => { signal.removeEventListener("abort", onAbort); resolve(); });
+    });
+  }
+
+  private async readRuntimeFacts(runtime: CachedRuntime, connection: MediaConnectionRecord, token: string, signal: AbortSignal): Promise<SessionFacts> {
     const identity = await this.coalesced(runtime, "identity", signal, (inner) => runtime.provider.verifyIdentity(inner));
     this.checkLive(signal);
+    if (identity.serverId !== connection.serverId) {
+      this.markIdentityChanged(connection);
+      throw identityChanged();
+    }
     const account = await this.coalesced(runtime, `account:${connection.accountId}`, signal, (inner) => runtime.provider.currentAccount(token, connection.accountId, inner));
     this.checkLive(signal);
     const libraries = await this.coalesced(runtime, `views:${connection.accountId}`, signal, (inner) => runtime.provider.listLibraries(token, connection.accountId, inner));
     this.checkLive(signal);
     const facts: SessionFacts = { serverId: identity.serverId, accountId: account.accountId, policy: account.policy, libraries, at: this.clock() };
-    runtime.session = facts;
+    if (this.runtimes.get(connection.id) === runtime) runtime.session = facts;
     return facts;
   }
 
@@ -3806,17 +4437,19 @@ export class MediaServerManager {
   }
 
   private async logoutTokens(entries: Array<{
-    connection: Pick<MediaConnectionRecord, "id" | "provider" | "baseUrl" | "allowLan" | "allowLoopback">;
+    connection: Pick<MediaConnectionRecord, "id" | "provider" | "baseUrl" | "allowLan" | "allowLoopback" | "serverId">;
     token: string;
     transport?: MediaServerTransport;
     provider?: MediaServerProvider;
   }>): Promise<void> {
     const logout = async (entry: (typeof entries)[number]): Promise<void> => {
+      if (!this.capabilities(entry.connection.provider).upstreamSignOut) return;
       const ownsTransport = entry.transport === undefined;
       let transport = entry.transport;
       let timer: NodeJS.Timeout | undefined;
+      let logoutAttempted = false;
       try {
-        transport ??= this.transportFactory({
+        transport ??= this.transportFactory(entry.connection.provider, {
           baseUrl: entry.connection.baseUrl,
           allowLan: entry.connection.allowLan,
           allowLoopback: entry.connection.allowLoopback,
@@ -3829,10 +4462,19 @@ export class MediaServerManager {
             controller.abort();
             reject(new MediaServerError("timeout", "The media-server logout timed out."));
           }, this.logoutTimeoutMs);
-          Promise.resolve().then(() => provider.logout(entry.token, controller.signal)).then(resolve, reject);
+          Promise.resolve().then(async () => {
+            const identity = await provider.verifyIdentity(controller.signal);
+            if (controller.signal.aborted) return;
+            if (identity.serverId !== entry.connection.serverId) {
+              log("WARN", "A media-server token was not logged out", { connectionId: entry.connection.id, reason: "identity-changed" });
+              return;
+            }
+            logoutAttempted = true;
+            await provider.logout(entry.token, controller.signal);
+          }).then(resolve, reject);
         });
       } catch (error) {
-        log("WARN", "A media-server token could not be logged out", {
+        log("WARN", logoutAttempted ? "A media-server token could not be logged out" : "A media-server token was not logged out", {
           connectionId: entry.connection.id,
           reason: error instanceof MediaServerError ? error.code : "unavailable",
         });

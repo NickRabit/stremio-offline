@@ -1098,7 +1098,7 @@ test("a row a media-server version wrote without a poster shows that item's pict
   await writePosition(harness, { key: "movie:tt1", remote: { libraryId: "rlib_a", itemId: "1", mediaSourceId: "ms1" } });
   const listed = async (user: string) => (await (await api(harness.base, "/api/progress", { user })).json() as Array<StoredProgress & { key: string }>)
     .find((row) => row.key === "movie:tt1");
-  assert.equal((await listed(ALICE))?.poster, "/api/remote-libraries/rlib_a/items/1/artwork/Primary");
+  assert.equal((await listed(ALICE))?.poster, "/api/remote-libraries/rlib_a/items/1/artwork/Primary?c=2");
   // A viewer who may not browse that library gets no picture of it.
   harness.data(BOB).progress = { "movie:tt1": { ...(harness.data(ALICE).progress["movie:tt1"] as StoredProgress) } };
   assert.equal((await listed(BOB))?.poster, undefined);

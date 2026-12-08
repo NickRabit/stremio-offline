@@ -6,10 +6,11 @@ import type { AddonDownloadSettings } from "./types.js";
 import {
   MediaServerError,
   MEDIA_CONNECTION_ID,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   MEDIA_SECRET_REF,
   REMOTE_LIBRARY_ID,
+  capabilitiesOf,
+  isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
   type MediaConnectionRecord,
@@ -42,6 +43,7 @@ export interface ExportedRemoteLibrary {
   id: string;
   connectionId: string;
   remoteId: string;
+  remoteUuid?: string;
   name: string;
   type: RemoteLibraryType;
   order: number;
@@ -81,9 +83,9 @@ const nextGeneration = (generation: number): number => {
 };
 
 export const CONNECTION_KEYS = ["provider", "name", "baseUrl", "allowLan", "allowLoopback", "serverId", "accountId", "enabled"];
-export const LIBRARY_KEYS = ["remoteId", "name", "type", "enabled", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadSettings"];
+export const LIBRARY_KEYS = ["remoteId", "remoteUuid", "name", "type", "enabled", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadSettings"];
 export const EXPORT_CONNECTION_KEYS = ["id", "provider", "name", "baseUrl", "allowLan", "allowLoopback", "serverId", "accountId"];
-export const EXPORT_LIBRARY_KEYS = ["id", "connectionId", "remoteId", "name", "type", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
+export const EXPORT_LIBRARY_KEYS = ["id", "connectionId", "remoteId", "remoteUuid", "name", "type", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
 const DOWNLOAD_SETTINGS_KEYS = ["movie", "series"];
 const DOWNLOAD_TARGET_KEYS = ["subfolder", "layout", "libraryId"];
 export const LIBRARY_TYPES: readonly RemoteLibraryType[] = ["movie", "series", "mixed"];
@@ -122,9 +124,9 @@ const browseMode = (value: unknown): RemoteBrowseMode => {
 };
 
 export function readConnectionFields(record: Record<string, unknown>) {
-  if (!MEDIA_SERVER_KINDS.includes(record.provider as MediaConnectionRecord["provider"])) throw invalid("The media-server provider is not supported.");
+  if (!isMediaServerKind(record.provider)) throw invalid("The media-server provider is not supported.");
   return {
-    provider: record.provider as MediaConnectionRecord["provider"],
+    provider: record.provider,
     name: boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name"),
     baseUrl: normalizeMediaServerUrl(record.baseUrl as string),
     allowLan: bool(record.allowLan, "allowLan"),
@@ -141,8 +143,12 @@ export function readLibraryFields(record: Record<string, unknown>) {
   const showInSearch = record.showInSearch === undefined ? undefined : bool(record.showInSearch, "showInSearch");
   const downloadLibraryId = record.downloadLibraryId === undefined ? undefined : libraryHandle(record.downloadLibraryId);
   const downloadSettings = record.downloadSettings === undefined ? undefined : readDownloadSettings(record.downloadSettings);
+  const remoteUuid = record.remoteUuid === undefined
+    ? undefined
+    : boundedString(record.remoteUuid, MEDIA_SERVER_LIMITS.upstreamId, "library UUID");
   return {
     remoteId: boundedString(record.remoteId, MEDIA_SERVER_LIMITS.upstreamId, "library id"),
+    ...(remoteUuid === undefined ? {} : { remoteUuid }),
     name: boundedString(record.name, MEDIA_SERVER_LIMITS.name, "library name"),
     type: remoteType(record.type),
     order: order(record.order),
@@ -330,9 +336,11 @@ export class MediaServerConfiguration {
 
   /** Metadata only: no reference, generation, grant or timestamp leaves the process here. */
   exportConfiguration(): MediaServerConfigurationExport {
+    const connections = this.store.mediaConnections().filter((connection) => isMediaServerKind(connection.provider));
+    const connectionIds = new Set(connections.map((connection) => connection.id));
     return {
       version: 1,
-      connections: this.store.mediaConnections().map((connection) => ({
+      connections: connections.map((connection) => ({
         id: connection.id,
         provider: connection.provider,
         name: connection.name,
@@ -342,10 +350,11 @@ export class MediaServerConfiguration {
         serverId: connection.serverId,
         accountId: connection.accountId,
       })),
-      libraries: this.store.remoteLibraries().map((library) => ({
+      libraries: this.store.remoteLibraries().filter((library) => connectionIds.has(library.connectionId)).map((library) => ({
         id: library.id,
         connectionId: library.connectionId,
         remoteId: library.remoteId,
+        ...(library.remoteUuid === undefined ? {} : { remoteUuid: library.remoteUuid }),
         name: library.name,
         type: library.type,
         order: library.order,
@@ -446,7 +455,16 @@ function readConfigurationExport(input: unknown): { connections: ExportedMediaCo
     if (seenLibraryIds.has(library.id)) throw invalid("The exported configuration repeats a library id.");
     seenLibraryIds.add(library.id);
     if (!seenConnectionIds.has(library.connectionId)) throw invalid("The exported configuration has a dangling library connection.");
-    const key = JSON.stringify([library.connectionId, library.remoteId]);
+    // A kind that can reuse an item id across a rebuilt library is scoped by the section UUID;
+    // without it the library would browse unscoped, so it is not restorable, as it is not attachable.
+    const provider = connections.find((connection) => connection.id === library.connectionId)!.provider;
+    if (capabilitiesOf(provider)?.namespacedItemIds === true && library.remoteUuid === undefined) {
+      throw invalid("The exported library has no section UUID.");
+    }
+    // The same identity attaching uses: a rebuilt Plex section reuses its key under a new UUID.
+    // Kinds without a section identity are one library per key, whatever a record claims.
+    const namespaced = capabilitiesOf(provider)?.namespacedItemIds === true;
+    const key = JSON.stringify([library.connectionId, library.remoteId, namespaced ? library.remoteUuid ?? null : null]);
     if (seenRemote.has(key)) throw invalid("The exported configuration repeats a remote library.");
     seenRemote.add(key);
     libraries.push(library);

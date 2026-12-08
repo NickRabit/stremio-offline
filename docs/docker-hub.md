@@ -41,14 +41,14 @@ and a laptop can queue a download into the NAS library.
   skipping and a configurable Up next point on web, desktop and Android TV.
 - Persistent downloads with resume support, disk-space handling and save rules.
 - Prepare and download a season or a whole show from a title detail, including
-  Jellyfin/Emby series, on the web and Android TV. Download rules choose
+  Jellyfin, Emby or Plex series, on the web and Android TV. Download rules choose
   resolution, size, audio and subtitle language when each episode's turn comes.
 - Following series and films, with a release calendar and optional automatic
   downloads.
 - A personal Home page and one search across addons, libraries and media
   servers.
 - Multiple local libraries, metadata, artwork, favorites and continue watching.
-- Jellyfin and Emby libraries with local favorites and watch history.
+- Jellyfin, Emby and Plex libraries with local favorites and watch history.
 - Administrator and user accounts with per-user library and addon access.
 - Ten interface languages, including English and Czech.
 - A browser interface for computers, phones and tablets, plus separate desktop
@@ -256,7 +256,7 @@ pulling. Restarting an existing container alone does not download a new image.
 | [Hardware acceleration](https://github.com/NickRabit/stremio-offline/blob/main/docs/hardware-acceleration.md) | GPU configuration and verification |
 | [Addons and downloads](https://github.com/NickRabit/stremio-offline/blob/main/docs/downloads.md) | Addon manifests, debrid services, downloads and save rules |
 | [Libraries](https://github.com/NickRabit/stremio-offline/blob/main/docs/libraries.md) | Multiple media folders and access |
-| [Jellyfin and Emby](https://github.com/NickRabit/stremio-offline/blob/main/docs/media-server-management.md) | Connecting remote media servers |
+| [Jellyfin, Emby and Plex](https://github.com/NickRabit/stremio-offline/blob/main/docs/media-server-management.md) | Connecting remote media servers |
 | [Accounts](https://github.com/NickRabit/stremio-offline/blob/main/docs/users.md) | Users, permissions and password recovery |
 | [Phones and tablets](https://github.com/NickRabit/stremio-offline/blob/main/docs/mobile.md) | Mobile browser and Home Screen setup |
 | [Backup and restore](https://github.com/NickRabit/stremio-offline/blob/main/docs/backup.md) | Preserving and restoring your installation |

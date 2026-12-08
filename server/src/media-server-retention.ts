@@ -1,4 +1,4 @@
-import { MEDIA_SERVER_LIMITS, remoteProgressKey, type MediaConnectionRecord } from "./media-server-types.js";
+import { isMediaServerKind, MEDIA_SERVER_LIMITS, remoteProgressKey, type MediaConnectionRecord } from "./media-server-types.js";
 import type { RemoteLibraryRecord } from "./media-server-types.js";
 import type { UserData, UserRecord } from "./users.js";
 
@@ -17,13 +17,14 @@ export interface RemoteHistoryState {
 export const REMOTE_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The identity one removal took away. `remoteLibraryId` narrows the scope to one upstream
- *  library; without it every library of that exact identity is covered. A different account
- *  on the same server is a different identity and never matches. */
+ *  library; `remoteUuid` narrows namespaced rows to one section. Without them every library of
+ *  that exact identity is covered. A different account on the same server never matches. */
 export interface RemovedRemoteScope {
   provider: string;
   serverId: string;
   accountId: string;
   remoteLibraryId?: string;
+  remoteUuid?: string;
 }
 
 /** The local records the same write is taking away, so they are not read as an attachment
@@ -49,6 +50,7 @@ interface StoredRemoteRow {
   accountId: string;
   itemId: string;
   remoteLibraryId: string;
+  libraryUuid?: string;
   orphanedAt?: string;
 }
 
@@ -62,17 +64,24 @@ const canonicalRow = (mapKey: string, value: unknown): StoredRemoteRow | undefin
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   const provider = record.provider;
-  if (provider !== "jellyfin" && provider !== "emby") return undefined;
+  if (!isMediaServerKind(provider)) return undefined;
   const key = text(record.key);
   const serverId = text(record.serverId);
   const accountId = text(record.accountId);
   const itemId = text(record.itemId);
   const remoteLibraryId = text(record.remoteLibraryId);
+  const libraryUuid = record.libraryUuid === undefined ? undefined : text(record.libraryUuid);
   if (!key || !serverId || !accountId || !itemId || !remoteLibraryId || key !== mapKey) return undefined;
-  if (key !== remoteProgressKey({ provider, serverId, accountId, itemId })) return undefined;
+  if (record.libraryUuid !== undefined && libraryUuid === undefined) return undefined;
+  const identity = { provider, serverId, accountId, itemId, ...(libraryUuid === undefined ? {} : { libraryNamespace: libraryUuid }) };
+  if (key !== remoteProgressKey(identity)) return undefined;
   const raw = record.orphanedAt;
   const orphanedAt = typeof raw === "string" && !Number.isNaN(Date.parse(raw)) ? raw : undefined;
-  return { key, provider, serverId, accountId, itemId, remoteLibraryId, ...(orphanedAt === undefined ? {} : { orphanedAt }) };
+  return {
+    key, provider, serverId, accountId, itemId, remoteLibraryId,
+    ...(libraryUuid === undefined ? {} : { libraryUuid }),
+    ...(orphanedAt === undefined ? {} : { orphanedAt }),
+  };
 };
 
 /** Visits every canonical row of every account's map. A visitor that answers false stops the
@@ -94,6 +103,7 @@ const stillAttached = (state: RemoteHistoryState, row: StoredRemoteRow, gone: Re
   const connections = state.mediaConnections ?? [];
   return (state.remoteLibraries ?? []).some((library) => {
     if (library.remoteId !== row.remoteLibraryId) return false;
+    if (row.libraryUuid !== undefined && library.remoteUuid !== row.libraryUuid) return false;
     if (gone.libraryIds?.includes(library.id) || gone.connectionIds?.includes(library.connectionId)) return false;
     const connection = connections.find((candidate) => candidate.id === library.connectionId);
     return connection !== undefined && connection.provider === row.provider
@@ -103,7 +113,8 @@ const stillAttached = (state: RemoteHistoryState, row: StoredRemoteRow, gone: Re
 
 const inScope = (row: StoredRemoteRow, scope: RemovedRemoteScope): boolean =>
   row.provider === scope.provider && row.serverId === scope.serverId && row.accountId === scope.accountId
-  && (scope.remoteLibraryId === undefined || row.remoteLibraryId === scope.remoteLibraryId);
+  && (scope.remoteLibraryId === undefined || row.remoteLibraryId === scope.remoteLibraryId)
+  && (scope.remoteUuid === undefined || row.libraryUuid === undefined || row.libraryUuid === scope.remoteUuid);
 
 /** Marks the history of one removed scope as orphaned, once. A row whose countdown is already
  *  running keeps its stamp, so removing the same thing twice never extends the 30 days, and a
@@ -173,12 +184,18 @@ export function sweepRemoteHistory(state: RemoteHistoryState, now: number): bool
   return purged || marked;
 }
 
-/** A reattached upstream library holds its history again: rows of the very same identity and
- *  remote library lose the countdown a removal started. */
-export function retainHistoryOnAttach(state: RemoteHistoryState, identity: Omit<RemovedRemoteScope, "remoteLibraryId">, remoteLibraryId: string): void {
+/** A reattached upstream library holds its history again: rows of the very same identity,
+ *  remote library and section lose the countdown a removal started. */
+export function retainHistoryOnAttach(
+  state: RemoteHistoryState,
+  identity: Omit<RemovedRemoteScope, "remoteLibraryId" | "remoteUuid">,
+  remoteLibraryId: string,
+  remoteUuid?: string,
+): void {
   forEachRow(state, (row, map, key) => {
     if (row.provider !== identity.provider || row.serverId !== identity.serverId || row.accountId !== identity.accountId) return;
     if (row.remoteLibraryId !== remoteLibraryId || row.orphanedAt === undefined) return;
+    if (row.libraryUuid !== undefined && row.libraryUuid !== remoteUuid) return;
     const { orphanedAt: _dropped, ...rest } = map[key] as Record<string, unknown>;
     map[key] = rest;
   });

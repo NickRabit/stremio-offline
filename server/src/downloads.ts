@@ -28,11 +28,12 @@ import {
 } from "./download-policy.js";
 import { isRetryableDebridFailure, type DebridAdvance } from "./debrid.js";
 import { isRemoteMediaStream, openRemoteContent } from "./media-server-reference.js";
-import { isMediaServerError, REMOTE_LIBRARY_ID } from "./media-server-types.js";
+import { isMediaServerError, isMediaServerKind, REMOTE_LIBRARY_ID } from "./media-server-types.js";
 import type { RemoteAccessSource } from "./media-server-access.js";
 import {
   canonicalRemoteDownloadReference, canonicalRemoteDownloadSubtitles, isRemoteDownloadReference,
-  remoteDownloadAccessible, remoteDownloadKey, type RemoteDownloadReference, type RemoteDownloadSubtitle,
+  isUnknownProviderRemoteDownloadReference, remoteDownloadAccessible, remoteDownloadKey,
+  type RemoteDownloadReference, type RemoteDownloadSubtitle,
 } from "./media-server-download.js";
 import { playlistArgs } from "./probe.js";
 import { defaultLibrary, libraryPath, libraryVisible, parseLibraryPath, relativeWithin, type DefaultLibrarySettings, type LibraryRecord, type Viewer } from "./libraries.js";
@@ -191,7 +192,9 @@ export interface DownloadJob {
 /** The names a viewer may see for where a job's file comes from. */
 export function downloadOrigin(job: Pick<DownloadJob, "stream" | "remoteDownload" | "reusedLocalCopy">): DownloadOrigin | undefined {
   if (job.reusedLocalCopy) return { localCopy: true };
-  if (job.remoteDownload) return { remote: job.remoteDownload.provider };
+  if (job.remoteDownload) {
+    return isMediaServerKind(job.remoteDownload.provider) ? { remote: job.remoteDownload.provider } : undefined;
+  }
   const { stream } = job;
   if (!stream) return undefined;
   const addon = stream.addonName?.trim();
@@ -385,6 +388,7 @@ export interface DebridEngine {
  *  false answer pauses the job before any byte or commit. */
 export interface RemoteDownloadBackend {
   current(job: DownloadJob): boolean;
+  versionStamp(job: DownloadJob, signal: AbortSignal): Promise<string | undefined>;
   open(job: DownloadJob, args: { method: "GET" | "HEAD"; range?: string }, signal: AbortSignal): Promise<Response>;
   revalidate(job: DownloadJob, signal: AbortSignal): Promise<void>;
   readSubtitle(job: DownloadJob, subtitle: RemoteDownloadSubtitle, signal: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string }>;
@@ -1290,8 +1294,16 @@ export class DownloadQueue {
     // still carries one -- or a malformed or foreign reference -- is refused rather than run
     // against an address that no longer means anything.
     const refused: DownloadJob[] = [];
+    const unavailable: DownloadJob[] = [];
     for (const job of this.jobs) {
       if (job.remoteDownload !== undefined) {
+        if (isUnknownProviderRemoteDownloadReference(job.remoteDownload)
+          && job.remoteDownload.ownerUserId === this.ownerOf(job)
+          && job.stream?.url === REMOTE_DOWNLOAD_MARKER) {
+          unavailable.push(job);
+          this.failUnavailableRemoteDownload(job);
+          continue;
+        }
         // Only the durable reference and the internal marker may be restored. A seal is refused
         // even next to a valid reference: nothing the queue writes ever stores one, so one here
         // is a state that cannot be re-proved.
@@ -1317,6 +1329,7 @@ export class DownloadQueue {
       log("WARN", "Remote downloads that could not be re-proved were refused", { count: refused.length, ids: refused.map((job) => job.id) });
     }
     for (const job of this.jobs) {
+      if (unavailable.includes(job)) continue;
       if (job.status === "completed") continue;
       // A job that stopped because its partial could not be removed keeps the selection that
       // names it; the retry removes the file first and discards the selection itself.
@@ -1592,6 +1605,22 @@ export class DownloadQueue {
     this.setError(job, PERMISSION_PAUSE.message, PERMISSION_PAUSE.key);
     job.updatedAt = new Date().toISOString();
     log("INFO", "Download paused, the account behind it may no longer queue it", { id: job.id, title: job.title });
+  }
+
+  private unavailableRemoteDownload(job: DownloadJob): boolean {
+    const remoteDownload = job.remoteDownload;
+    return remoteDownload !== undefined
+      && isUnknownProviderRemoteDownloadReference(remoteDownload)
+      && remoteDownload.ownerUserId === this.ownerOf(job)
+      && job.stream?.url === REMOTE_DOWNLOAD_MARKER;
+  }
+
+  private failUnavailableRemoteDownload(job: DownloadJob): void {
+    if (job.status === "completed") return;
+    job.status = "failed";
+    job.speed = 0;
+    this.setError(job, "The media server is unavailable.", "err.mediaServerUnavailable");
+    job.updatedAt = new Date(this.now()).toISOString();
   }
 
   /** Jobs waiting for a library ask again on a timer, and go back to the queue by themselves
@@ -2249,6 +2278,11 @@ export class DownloadQueue {
       await this.runningById.get(id);
     }
     const job = this.require(id);
+    if (this.unavailableRemoteDownload(job)) {
+      this.failUnavailableRemoteDownload(job);
+      await this.save();
+      return;
+    }
     if (!(["paused", "failed"] as DownloadStatus[]).includes(job.status)) throw new AppError("This item cannot be resumed.", "err.cannotResume");
     const pausedLibraryId = job.libraryId;
     const storageRoot = this.locate(job)?.root;
@@ -2308,6 +2342,11 @@ export class DownloadQueue {
   ) {
     const job = this.require(id);
     if (job.status !== "failed") throw new AppError("Only a failed download can be retried.", "err.retryOnlyFailed");
+    if (this.unavailableRemoteDownload(job)) {
+      this.failUnavailableRemoteDownload(job);
+      await this.save();
+      return;
+    }
     const rulesAdmission = sourceAdmission === undefined
       ? undefined
       : parseDownloadSourceAdmissionSnapshotV1(sourceAdmission);
@@ -4391,6 +4430,20 @@ export class DownloadQueue {
       if (job.segments && offset !== job.total) {
         await unlink(partial).catch(() => undefined);
         job.segments = undefined; job.received = 0; offset = 0;
+      }
+      if (job.remoteDownload && this.remoteDownload) {
+        const stamp = await this.remoteDownload.versionStamp(job, controller.signal);
+        const recorded = job.remoteDownload.versionStamp;
+        if (offset > 0 && stamp !== recorded) {
+          await unlink(partial).catch(() => undefined);
+          offset = 0;
+          job.received = 0;
+          job.total = undefined;
+        }
+        if (stamp !== recorded) {
+          job.remoteDownload = canonicalRemoteDownloadReference({ ...job.remoteDownload, versionStamp: stamp });
+          await this.save();
+        }
       }
       const hinted = Number(stream.behaviorHints?.videoSize) || undefined;
       // Three attempts should mean "it failed three times in a row", not "three times ever".

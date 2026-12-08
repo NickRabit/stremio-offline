@@ -3,8 +3,8 @@ import { normalizeLanguage } from "./language.js";
 import { defaultLibrary, type DefaultLibrarySettings, type LibraryRecord } from "./libraries.js";
 import type { DownloadTargetSettings } from "./types.js";
 import {
+  isMediaServerKind,
   MEDIA_CONNECTION_ID,
-  MEDIA_SERVER_KINDS,
   MEDIA_SERVER_LIMITS,
   REMOTE_LIBRARY_ID,
   type MediaServerKind,
@@ -33,6 +33,8 @@ export interface RemoteDownloadReference {
   /** The exact version's external subtitle indexes, kept so a completed copy can fetch them
    *  without relying on a session or a caller-supplied URL. */
   subtitles?: RemoteDownloadSubtitle[];
+  /** The provider's identity for the exact original currently being copied. */
+  versionStamp?: string;
 }
 
 export interface RemoteDownloadSubtitle {
@@ -44,13 +46,14 @@ const REF_KEYS: readonly string[] = [
   "schemaVersion", "ownerUserId", "connectionId", "libraryId",
   "generation", "provider", "serverId", "accountId", "itemId", "mediaSourceId",
 ];
-const REF_OPTIONAL_KEYS: readonly string[] = ["subtitles"];
+const REF_OPTIONAL_KEYS: readonly string[] = ["subtitles", "versionStamp"];
 const ID_MAX = MEDIA_SERVER_LIMITS.upstreamId;
 const OWNER_ID_MAX = 512;
 const SEGMENT_BAD = /[/\\?#%\u0000-\u001f\u007f]/;
 const SUBTITLE_INDEX_MAX = 1023;
 const SUBTITLE_MAX = 64;
 const LANGUAGE = /^[\p{L}\p{N}_ -]{1,64}$/u;
+const VERSION_STAMP = /^\d{1,20}:(?:\d{1,20}|\?)$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -93,26 +96,38 @@ const isSubtitles = (value: unknown): value is RemoteDownloadSubtitle[] =>
   && value.every(isSubtitle)
   && new Set(value.map((subtitle) => subtitle.index)).size === value.length;
 
-/** Whether a value is a well-formed reference. Structural only: it proves nothing about the
- *  records behind it, which every caller checks against the live state. */
-export const isRemoteDownloadReference = (value: unknown): value is RemoteDownloadReference => {
+const isRemoteDownloadReferenceShape = (
+  value: unknown,
+  providerAccepted: (provider: unknown) => boolean,
+): value is RemoteDownloadReference => {
   if (!isRecord(value)) return false;
   const keys = plainKeys(value);
   if (!keys || keys.length < REF_KEYS.length || !REF_KEYS.every((key) => keys.includes(key))
     || keys.some((key) => !REF_KEYS.includes(key) && !REF_OPTIONAL_KEYS.includes(key))) return false;
+  const provider = ownValue(value, "provider");
   const subtitles = ownValue(value, "subtitles");
+  const versionStamp = ownValue(value, "versionStamp");
   return ownValue(value, "schemaVersion") === 1
     && isOwnerId(ownValue(value, "ownerUserId"))
     && typeof ownValue(value, "connectionId") === "string" && MEDIA_CONNECTION_ID.test(ownValue(value, "connectionId") as string)
     && typeof ownValue(value, "libraryId") === "string" && REMOTE_LIBRARY_ID.test(ownValue(value, "libraryId") as string)
     && typeof ownValue(value, "generation") === "number" && Number.isSafeInteger(ownValue(value, "generation")) && (ownValue(value, "generation") as number) >= 0
-    && MEDIA_SERVER_KINDS.includes(ownValue(value, "provider") as MediaServerKind)
+    && providerAccepted(provider)
     && isSegmentId(ownValue(value, "serverId"))
     && isSegmentId(ownValue(value, "accountId"))
     && isSegmentId(ownValue(value, "itemId"))
     && isSegmentId(ownValue(value, "mediaSourceId"))
-    && (subtitles === undefined || isSubtitles(subtitles));
+    && (subtitles === undefined || isSubtitles(subtitles))
+    && (versionStamp === undefined || (typeof versionStamp === "string" && VERSION_STAMP.test(versionStamp)));
 };
+
+/** Whether a value is a well-formed reference. Structural only: it proves nothing about the
+ *  records behind it, which every caller checks against the live state. */
+export const isRemoteDownloadReference = (value: unknown): value is RemoteDownloadReference =>
+  isRemoteDownloadReferenceShape(value, isMediaServerKind);
+
+export const isUnknownProviderRemoteDownloadReference = (value: unknown): boolean =>
+  isRemoteDownloadReferenceShape(value, (provider) => isSegmentId(provider) && !isMediaServerKind(provider));
 
 export const canonicalRemoteDownloadSubtitles = (
   subtitles: readonly RemoteDownloadSubtitle[] | undefined,
@@ -132,6 +147,9 @@ export const canonicalRemoteDownloadSubtitles = (
 /** The one canonical, plain shape of a reference: nothing inherited, nothing extra. */
 export const canonicalRemoteDownloadReference = (ref: RemoteDownloadReference): RemoteDownloadReference => {
   const subtitles = canonicalRemoteDownloadSubtitles(ref.subtitles);
+  const versionStamp = typeof ref.versionStamp === "string" && VERSION_STAMP.test(ref.versionStamp)
+    ? ref.versionStamp
+    : undefined;
   return {
     schemaVersion: 1,
     ownerUserId: ref.ownerUserId,
@@ -144,6 +162,7 @@ export const canonicalRemoteDownloadReference = (ref: RemoteDownloadReference): 
     itemId: ref.itemId,
     mediaSourceId: ref.mediaSourceId,
     ...(subtitles === undefined ? {} : { subtitles }),
+    ...(versionStamp === undefined ? {} : { versionStamp }),
   };
 };
 

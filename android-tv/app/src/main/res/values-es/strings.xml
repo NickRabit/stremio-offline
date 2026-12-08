@@ -485,6 +485,8 @@
   <string name="media_server_group_failed">No se pudo cargar %1$s.</string>
   <string name="media_server_personal_empty">Aquí todavía no hay nada.</string>
   <string name="media_server_personal_partial">No se pudieron cargar algunos elementos.</string>
+  <string name="media_server_provider_unknown">Servidor multimedia</string>
+  <string name="media_server_provider_plex">Plex</string>
   <string name="err_media_server_format_unknown">El servidor multimedia no proporcionó un formato compatible para el archivo original.</string>
   <string name="sources_load_addons">Fuentes de complementos</string>
   <string name="sources_load_provider">Cargar fuentes</string>
@@ -548,6 +550,8 @@
   <string name="film_series_local">En la biblioteca</string>
   <string name="film_series_jellyfin">En Jellyfin</string>
   <string name="film_series_emby">En Emby</string>
+  <string name="film_series_plex">En Plex</string>
+  <string name="film_series_remote">En un servidor multimedia</string>
   <string name="film_series_watched">Vista</string>
   <string name="film_series_unreleased">Aún no estrenada</string>
   <string name="film_series_unknown">No se pudo comprobar la disponibilidad</string>

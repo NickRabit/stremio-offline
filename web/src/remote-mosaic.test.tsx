@@ -50,3 +50,17 @@ it("asks for nothing while mosaics are switched off", async () => {
   expect(fetch).not.toHaveBeenCalled();
   expect(host.querySelector("img")).toBeNull();
 });
+
+it("ignores a mosaic entry written under the old storage prefix", async () => {
+  const oldKey = "stremio.remote-mosaic.rlib_a||c";
+  sessionStorage.setItem(oldKey, JSON.stringify("/old-mosaic.jpg"));
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+  await act(async () => {
+    root.render(<RemoteLibraryArt libraryId="rlib_a" enabled generation={1} target={{ current: host }}/>);
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  expect(host.querySelector("img")).toBeNull();
+  expect(sessionStorage.getItem(oldKey)).not.toBeNull();
+  clearRemoteMosaicCache();
+  expect(sessionStorage.getItem(oldKey)).toBeNull();
+});

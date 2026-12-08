@@ -18,13 +18,20 @@ import {
   type ProviderLibrary,
   type ProviderPlaybackInfo,
   type ProviderPlaybackReport,
+  type ProviderTarget,
   type ProviderVersion,
   type RemoteAccountPolicy,
 } from "./media-server-provider.js";
 import { openRemoteContent, remoteSecretStamp, sealRemoteContent, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
-import { MediaServerError, remoteProgressKey } from "./media-server-types.js";
+import {
+  MEDIA_SERVER_CAPABILITIES,
+  MediaServerError,
+  remoteProgressKey,
+  type MediaServerKind,
+  type MediaServerKindCapabilities,
+} from "./media-server-types.js";
 import type { LibraryRecord } from "./libraries.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import { Store } from "./store.js";
@@ -71,7 +78,7 @@ class FakeServer {
   libraries: ProviderLibrary[] = [];
   items: Record<string, ProviderItem[]> = {};
   directories: Record<string, ProviderItem[]> = {};
-  directoryCalls: Array<{ parentId: string; options: Record<string, unknown> }> = [];
+  directoryCalls: Array<{ parentId: string; target: ProviderTarget; options: Record<string, unknown> }> = [];
   directoryOverride: ((parentId: string, options: { cursor?: string; limit?: number; type?: string }) => FakePage) | undefined;
   detailOf: Record<string, ProviderItem> = {};
   ancestorsOf: Record<string, string[]> = {};
@@ -143,21 +150,21 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
   },
   currentAccount: async () => { await server.run("user"); return { accountId: server.accountId, policy: clone(server.policy) }; },
   listLibraries: async () => { await server.run("views"); return clone(server.libraries); },
-  pageItems: async (_token, _account, libraryId, options) => {
+  pageItems: async (_token, _account, target, _library, options) => {
     await server.run("items");
     if (server.pageOverride) return server.pageOverride(options ?? {});
-    const all = server.items[libraryId] ?? [];
+    const all = server.items[target.id] ?? [];
     const offset = options?.offset ?? (options?.cursor ? Number(Buffer.from(options.cursor, "base64url").toString("utf8")) : 0);
     const limit = options?.limit ?? 100;
     const slice = all.slice(offset, offset + limit);
     const next = offset + slice.length < all.length ? Buffer.from(String(offset + slice.length), "utf8").toString("base64url") : undefined;
     return { items: clone(slice), total: all.length, ...(next === undefined ? {} : { cursor: next }) };
   },
-  pageDirectory: async (_token, _account, parentId, options) => {
+  pageDirectory: async (_token, _account, target, _library, options) => {
     await server.run("directory");
-    server.directoryCalls.push({ parentId, options: options as unknown as Record<string, unknown> });
-    if (server.directoryOverride) return server.directoryOverride(parentId, options);
-    const base = server.directories[parentId] ?? server.items[parentId] ?? [];
+    server.directoryCalls.push({ parentId: target.id, target, options: options as unknown as Record<string, unknown> });
+    if (server.directoryOverride) return server.directoryOverride(target.id, options);
+    const base = server.directories[target.id] ?? server.items[target.id] ?? [];
     const needle = options?.search?.toLowerCase();
     const wanted = options?.type;
     const all = base.filter((item) =>
@@ -169,7 +176,7 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     const next = offset + slice.length < all.length ? Buffer.from(String(offset + slice.length), "utf8").toString("base64url") : undefined;
     return { items: clone(slice), total: all.length, ...(next === undefined ? {} : { cursor: next }) };
   },
-  findByProviderIds: async (_token, _account, _libraryId, ids, type, nameHint) => {
+  findByProviderIds: async (_token, _account, target, _library, ids, type, nameHint) => {
     await server.run("find");
     server.matchCalls.push({ ids: clone(ids), type, ...(nameHint === undefined ? {} : { nameHint }) });
     if (server.findOverride) return clone(server.findOverride(ids, type, nameHint));
@@ -181,7 +188,10 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     if (!item) throw new MediaServerError("not-found", "no such item");
     return clone(item);
   },
-  ancestors: async (_token, _account, itemId) => { await server.run("ancestors"); return [...(server.ancestorsOf[itemId] ?? [])]; },
+  inLibrary: async (_token, _account, itemId, library) => {
+    await server.run("ancestors");
+    return (server.ancestorsOf[itemId] ?? []).includes(library.remoteId);
+  },
   versions: async (_token, _account, itemId) => { await server.run("versions"); return clone(server.versionsOf[itemId] ?? []); },
   playbackInfo: async (token, accountId, itemId, options) => {
     await server.run("playbackInfo");
@@ -201,6 +211,12 @@ const stubProvider = (server: FakeServer): MediaServerProvider => ({
     server.playbackReports.push({ token, itemId, report: clone(report) });
   },
 });
+
+const providerWithoutPlayback = (server: FakeServer): MediaServerProvider => {
+  const complete = stubProvider(server);
+  const { playbackInfo: _playbackInfo, reportPlayback: _reportPlayback, ...provider } = complete;
+  return provider;
+};
 
 const stubTransport = (server: FakeServer): MediaServerTransport => ({
   requestJson: async () => { throw new Error("the stub provider does not use the transport"); },
@@ -324,8 +340,10 @@ const mount = async (options: {
   deadSessionProbeMs?: number;
   cacheRemoteImages?: boolean;
   logoutTimeoutMs?: number;
-  providerFactory?: (kind: "jellyfin" | "emby", transport: MediaServerTransport) => MediaServerProvider;
-  transportFactory?: (config: MediaServerTransportConfig) => MediaServerTransport;
+  omitPlaybackMethods?: boolean;
+  providerFactory?: (kind: MediaServerKind, transport: MediaServerTransport) => MediaServerProvider;
+  transportFactory?: (kind: MediaServerKind, config: MediaServerTransportConfig) => MediaServerTransport;
+  capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "media-manager-"));
   const users = options.users ?? [admin, bob, carol];
@@ -353,8 +371,9 @@ const mount = async (options: {
   const remoteImages = options.cacheRemoteImages ? new RemoteImageCache(path.join(dir, "remote-images")) : undefined;
   if (remoteImages) await remoteImages.load();
   const manager = new MediaServerManager(store, vault, {
-    providerFactory: options.providerFactory ?? (() => stubProvider(server)),
-    transportFactory: options.transportFactory ?? (() => stubTransport(server)),
+    providerFactory: options.providerFactory ?? (options.omitPlaybackMethods ? () => providerWithoutPlayback(server) : () => stubProvider(server)),
+    transportFactory: options.transportFactory ?? ((_kind) => stubTransport(server)),
+    ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
     index,
     ...(remoteImages === undefined ? {} : { remoteImages }),
     // The identical-live-session tests own the network lane, so none of the shared harness pays
@@ -494,7 +513,7 @@ test("createConnection validates every field before any network call", async () 
   await withHarness(async (harness) => {
     const calls = harness.server.calls.length;
     for (const bad of [
-      { provider: "plex" },
+      { provider: "future" },
       { name: "" },
       { baseUrl: "ftp://media.example" },
       { allowLan: "false" },
@@ -693,6 +712,41 @@ test("an imported, disabled connection can bind its first credential and then be
   });
 });
 
+test("an unknown stored provider is unavailable and never listed to members", async () => {
+  const connection = {
+    id: "mconn_0000000000000000000000000000000a",
+    provider: "future",
+    name: "Future",
+    baseUrl: "http://plex.example",
+    allowLan: false,
+    allowLoopback: false,
+    serverId: "server-1",
+    accountId: "user-1",
+    enabled: true,
+    generation: 0,
+    secretRef: `msecret_${"a".repeat(32)}`,
+    addedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const library = {
+    id: "rlib_0000000000000000000000000000000b",
+    connectionId: connection.id,
+    remoteId: "lib-1",
+    name: "Films",
+    type: "movie",
+    enabled: true,
+    order: 0,
+    allowedUsers: [BOB],
+    showOnHome: true,
+    showInContinueWatching: true,
+  };
+  await withHarness(async (harness) => {
+    assert.deepEqual(await harness.manager.visibleLibraries(harness.bob), []);
+    const listed = await harness.manager.listConnections(harness.admin);
+    assert.equal(listed.connections[0]?.provider, "future");
+    assert.equal(listed.connections[0]?.status, "unavailable");
+  }, { connections: [connection], libraries: [library] });
+});
+
 test("grant and visibility changes bump the ordinary grantees' permission stamps", async () => {
   await withHarness(async (harness) => {
     const connection = await connect(harness);
@@ -777,6 +831,32 @@ test("removing a connection logs out its stored token exactly once after the sta
     await harness.manager.removeConnection(harness.admin, connection.id);
     assert.deepEqual(harness.server.logoutCalls, ["token-value-1"]);
     assert.deepEqual(observed, [0], "the token is revoked only after the connection is gone");
+  });
+});
+
+test("removing a connection does not send its stored token to a changed server identity", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    const calls = harness.server.calls.length;
+    harness.server.serverId = "server-2";
+
+    await harness.manager.removeConnection(harness.admin, connection.id);
+
+    assert.deepEqual(harness.server.calls.slice(calls), ["info"]);
+    assert.deepEqual(harness.server.logoutCalls, []);
+    assert.deepEqual(harness.store.mediaConnections(), []);
+  });
+});
+
+test("a removal whose identity read fails skips logout and still completes locally", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    harness.server.errors.info = new MediaServerError("unavailable", "the identity read failed");
+
+    await harness.manager.removeConnection(harness.admin, connection.id);
+
+    assert.deepEqual(harness.server.logoutCalls, []);
+    assert.deepEqual(harness.store.mediaConnections(), []);
   });
 });
 
@@ -1124,14 +1204,16 @@ test("an identity change is refused locally", async () => {
     await harness.manager.discoverLibraries(harness.admin, connection.id);
     const vaultReads = trackVaultReads(harness);
 
+    const calls = harness.server.calls.length;
     harness.server.serverId = "server-2";
     await assert.rejects(harness.manager.discoverLibraries(harness.admin, connection.id), { code: "identity-changed" });
+    assert.deepEqual(harness.server.calls.slice(calls), ["info"], "the token was never sent after the identity changed");
     assert.equal((await harness.manager.listConnections(harness.admin)).connections[0]!.status, "identity-changed");
 
-    const calls = harness.server.calls.length;
+    const refusedCalls = harness.server.calls.length;
     const reads = vaultReads.count;
     await assert.rejects(harness.manager.discoverLibraries(harness.admin, connection.id), { code: "identity-changed" });
-    assert.equal(harness.server.calls.length, calls, "a refused read never reaches the provider");
+    assert.equal(harness.server.calls.length, refusedCalls, "a refused read never reaches the provider");
     assert.equal(vaultReads.count, reads, "a refused read never opens the vault");
   }, { clock: () => 0, deadSessionProbeMs: 5 * 60_000 });
 });
@@ -1381,7 +1463,7 @@ const reconcile = async (state: unknown | undefined, run: (harness: { vault: Med
     const store = new Store(path.join(root, "data"), root);
     await store.load();
     const server = new FakeServer();
-    const manager = new MediaServerManager(store, vault, { providerFactory: () => stubProvider(server), transportFactory: () => stubTransport(server), networkStartIntervalMs: 0 });
+    const manager = new MediaServerManager(store, vault, { providerFactory: () => stubProvider(server), transportFactory: (_kind) => stubTransport(server), networkStartIntervalMs: 0 });
     await manager.initialize();
     await run({ vault, manager, store });
     await manager.close();
@@ -1596,6 +1678,159 @@ test("itemVersions rejects a non-playable item and an item from a sibling librar
   });
 });
 
+test("itemDetail refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    await assert.rejects(harness.manager.itemDetail(harness.admin, library.id, "m1"), { code: "not-found" });
+  });
+});
+
+test("readArtwork refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    await assert.rejects(harness.manager.readArtwork(harness.admin, library.id, "m1", "Primary"), { code: "not-found" });
+  });
+});
+
+test("readSubtitle refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    const ref = { ...refFor(harness, connection.id, library.id, "m1", "v1"), subtitleIndex: 0 };
+    await assert.rejects(harness.manager.readSubtitle(harness.admin, ref), { code: "not-found" });
+  });
+});
+
+test("revalidateOriginal refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    await assert.rejects(
+      harness.manager.revalidateOriginal(harness.admin, refFor(harness, connection.id, library.id, "m1", "v1")),
+      { code: "not-found" },
+    );
+  });
+});
+
+test("fresh guard kinds prove the account at every playback and copy guard checkpoint", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({
+      id: "lib-1",
+      name: "Library lib-1",
+      type: "movie",
+      uuid: "11111111-1111-4111-8111-111111111111",
+    });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.detailOf.m1 = movie("m1");
+    harness.server.ancestorsOf.m1 = ["lib-1"];
+    harness.server.versionsOf.m1 = [{ id: "v1", name: "1080p", container: "mkv" }];
+    harness.server.original = { status: 200 };
+    harness.server.policy.contentDownloading = true;
+    await harness.manager.itemVersions(harness.admin, library.id, "m1");
+
+    const ref = refFor(harness, connection.id, library.id, "m1", "v1");
+    const download = downloadRefFor(harness, connection.id, library.id, "m1", "v1");
+    let proofs = providerCalls(harness, "user");
+    const prove = () => {
+      const before = proofs;
+      proofs = providerCalls(harness, "user");
+      assert.equal(proofs, before + 1);
+    };
+
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    prove();
+    await (await harness.manager.openOriginal(harness.admin, ref, { method: "GET" })).body?.cancel();
+    prove();
+    await harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "playing", mediaSourceId: "v1", playSessionId: "a".repeat(32),
+      positionTicks: 1, isPaused: false,
+    });
+    prove();
+    await harness.manager.revalidateDownloadOriginal(harness.admin, download);
+    prove();
+    await (await harness.manager.openDownloadOriginal(harness.admin, download, { method: "GET" })).body?.cancel();
+    prove();
+  }, {
+    capabilities: (kind) => ({
+      ...MEDIA_SERVER_CAPABILITIES[kind],
+      ready: true,
+      freshGuardFacts: kind === "plex",
+    }),
+  });
+});
+
+test("Plex guards reuse the session facts between periods instead of proving the account per range", async () => {
+  // Each proof costs Plex an identity read and two ownership probes, and a player asks for many
+  // ranges a minute: the shared 30-second session window is the guard period the spec names.
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({
+      id: "lib-1",
+      name: "Library lib-1",
+      type: "movie",
+      uuid: "11111111-1111-4111-8111-111111111111",
+    });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.detailOf.m1 = movie("m1");
+    harness.server.ancestorsOf.m1 = ["lib-1"];
+    harness.server.versionsOf.m1 = [{ id: "v1", name: "1080p", container: "mkv" }];
+    harness.server.original = { status: 200 };
+    await harness.manager.itemVersions(harness.admin, library.id, "m1");
+    const ref = refFor(harness, connection.id, library.id, "m1", "v1");
+    const before = providerCalls(harness, "user");
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    await (await harness.manager.openOriginal(harness.admin, ref, { method: "GET" })).body?.cancel();
+    await (await harness.manager.openOriginal(harness.admin, ref, { method: "GET" })).body?.cancel();
+    assert.equal(providerCalls(harness, "user"), before);
+  }, {
+    capabilities: (kind) => ({ ...MEDIA_SERVER_CAPABILITIES[kind], ready: true }),
+  });
+});
+
+test("a cached-facts kind adds no account proof to a guard tick", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    await harness.manager.browseItems(harness.admin, library.id, {});
+    const ref = refFor(harness, connection.id, library.id, "m1", "v1");
+    const before = providerCalls(harness, "user");
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    assert.equal(providerCalls(harness, "user"), before);
+  });
+});
+
+test("openOriginal refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    harness.server.original = { status: 200 };
+    await assert.rejects(
+      harness.manager.openOriginal(harness.admin, refFor(harness, connection.id, library.id, "m1", "v1"), { method: "GET" }),
+      { code: "not-found" },
+    );
+    assert.equal(harness.server.originalCalls, 0);
+  });
+});
+
+test("openDownloadOriginal refuses an item whose inLibrary proof is false", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    harness.server.policy.contentDownloading = true;
+    dropRuntime(harness, connection.id);
+    harness.server.ancestorsOf["m1"] = ["lib-other"];
+    harness.server.original = { status: 200 };
+    const reference = downloadRefFor(harness, connection.id, library.id, "m1", "v1");
+    await assert.rejects(
+      harness.manager.openDownloadOriginal(harness.admin, reference, { method: "GET" }),
+      { code: "not-found" },
+    );
+    assert.equal(harness.server.originalCalls, 0);
+  });
+});
+
 test("reportPlayback sends a visible library's report through the provider", async () => {
   await withHarness(async (harness) => {
     const { library } = await seedPlayable(harness);
@@ -1657,6 +1892,48 @@ test("progress reports do not read the version list", async () => {
     assert.equal(providerCalls(harness, "versions"), before);
     assert.equal(harness.server.playbackReports[0]!.report.kind, "progress");
   });
+});
+
+test("a provider without playback methods admits direct play and skips progress reports", async () => {
+  await withHarness(async (harness) => {
+    const { library } = await seedPlayable(harness);
+    harness.server.versionsOf["m1"] = [{ id: "v1", bitrate: 6_000_000 }];
+
+    const used = await harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "playing",
+      mediaSourceId: "v1",
+      playSessionId: "a".repeat(32),
+      positionTicks: 0,
+      isPaused: false,
+    });
+    assert.equal(used, undefined);
+    assert.equal(liveAdmissionCount(harness), 1);
+    assert.equal(providerCalls(harness, "playbackInfo"), 0);
+    assert.deepEqual(harness.server.playbackReports, []);
+
+    const before = harness.server.calls.length;
+    await harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "progress",
+      mediaSourceId: "v1",
+      playSessionId: "a".repeat(32),
+      positionTicks: 1,
+      isPaused: false,
+      eventName: "TimeUpdate",
+    });
+    assert.equal(harness.server.calls.length, before, "a missing report method performs no upstream call");
+
+    harness.server.versionsOf["m1"] = [];
+    const connectionId = harness.store.mediaConnections()[0]!.id;
+    dropRuntime(harness, connectionId);
+    (harness.manager as unknown as { dropMetadata(connectionId: string): void }).dropMetadata(connectionId);
+    await assert.rejects(harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "playing",
+      mediaSourceId: "v1",
+      playSessionId: "a".repeat(32),
+      positionTicks: 0,
+      isPaused: false,
+    }), { code: "not-found" });
+  }, { omitPlaybackMethods: true });
 });
 
 test("a refused playback start sends no upstream playing report", async () => {
@@ -1789,7 +2066,7 @@ test("a PlaybackInfo rate limit keeps the next original request off the upstream
     await assert.rejects(harness.manager.openOriginal(harness.admin, ref, { method: "GET" }), { code: "rate-limited" });
     assert.equal(fake.playbackInfoCalls(), 1);
     assert.equal(fake.originalCalls(), 0);
-  }, { providerFactory: createMediaServerProvider, transportFactory: () => fake.transport });
+  }, { providerFactory: createMediaServerProvider, transportFactory: (_kind) => fake.transport });
 });
 
 test("an accepted playback source stores its bitrate and provider session for the original and start report", async () => {
@@ -2488,6 +2765,22 @@ test("matchingItems resolves an episode only through a proven series parent and 
   });
 });
 
+test("matchingItems follows a long season past its first page until the episode is found", async () => {
+  await withHarness(async (harness) => {
+    const show: ProviderItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt1" } };
+    const episodes: ProviderItem[] = Array.from({ length: 201 }, (_, index) => ({
+      id: `e${index + 1}`, name: `E${index + 1}`, type: "episode", seriesId: "show", season: 1, episode: index + 1, providerIds: {},
+    }));
+    const { library } = await seedMatchLibrary(harness, [show, ...episodes]);
+    assert.deepEqual((await harness.manager.matchingItems(harness.admin, library.id, "series", "tt1:1:201")).map((item) => item.id), ["e201"]);
+    const pages = harness.server.directoryCalls.filter((call) => call.parentId === "show").length;
+    harness.server.directoryCalls.length = 0;
+    assert.deepEqual((await harness.manager.matchingItems(harness.admin, library.id, "series", "tt1:1:3")).map((item) => item.id), ["e3"]);
+    assert.equal(pages, 2, "the second page is read because the first held no match");
+    assert.equal(harness.server.directoryCalls.filter((call) => call.parentId === "show").length, 1, "a match on the first page stops there");
+  });
+});
+
 test("matchedVersions returns the verified versions and bounds the stream budget", async () => {
   await withHarness(async (harness) => {
     const { library } = await seedMatchLibrary(harness, [
@@ -2589,9 +2882,9 @@ test("readArtwork streams bounded bytes for a fixed role and refuses other roles
     const response = await harness.manager.readArtwork(harness.admin, library.id, "show", "Backdrop");
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "image/png");
-    assert.equal(response.headers.get("cache-control"), "private, max-age=31536000");
+    assert.equal(response.headers.get("cache-control"), "private, no-cache");
     assert.deepEqual(await imageBytes(response), [1, 2, 3]);
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "show", imageType: "Backdrop" });
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "show" }, imageType: "Backdrop" });
     await assert.rejects(harness.manager.readArtwork(harness.admin, library.id, "m1", "Logo"), { code: "invalid-input" });
     await assert.rejects(harness.manager.readArtwork(harness.admin, library.id, "missing", "Primary"), { code: "not-found" });
   });
@@ -2606,12 +2899,12 @@ test("readArtwork carries the fixed detail size to the transport and refuses any
 
     const tile = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
     await imageBytes(tile);
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "a1", imageType: "Primary" }, "a tile keeps the default request");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "a1" }, imageType: "Primary" }, "a tile keeps the default request");
 
     const detail = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { size: "detail" });
     assert.equal(detail.status, 200);
     await imageBytes(detail);
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "a1", imageType: "Primary", size: "detail" }, "the detail size reaches the transport");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "a1" }, imageType: "Primary", size: "detail" }, "the detail size reaches the transport");
 
     const imagesBefore = harness.server.artworkRequests.length;
     const callsBefore = harness.server.calls.length;
@@ -2647,6 +2940,32 @@ test("an image burst never consumes the metadata lane, so it cannot delay a brow
     assert.equal(harness.server.calls.slice(before).filter((call) => call === "directory" || call === "detail" || call === "info").length, 0, "no metadata call was needed for a page's own ids");
     held.resolve();
     await Promise.all(blockers);
+  });
+});
+
+test("a caller arriving after the identity step joins the facts read instead of proving again", async () => {
+  // Opening the library sends a few requests a moment apart. The second one used to start its
+  // own chain once the first chain's identity read had already settled, doubling every step.
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    seedLibrary(harness, "lib-1", [movie("m1")]);
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    (harness.manager as unknown as { runtimes: Map<string, unknown> }).runtimes.delete(connection.id);
+    const before = (op: string) => harness.server.calls.filter((call) => call === op).length;
+    const infos = before("info");
+    const users = before("user");
+    const held = (() => { let release!: () => void; const wait = new Promise<void>((resolve) => { release = resolve; }); return { wait, release }; })();
+    const entered = (() => { let signal!: () => void; const promise = new Promise<void>((resolve) => { signal = resolve; }); return { promise, signal }; })();
+    harness.server.nudge = { op: "user", wait: held.wait, entered: entered.signal };
+    const first = harness.manager.browseItems(harness.admin, library.id, {});
+    await entered.promise;
+    harness.server.nudge = undefined;
+    const second = harness.manager.browseDirectory(harness.admin, library.id, {});
+    for (let step = 0; step < 20; step += 1) await new Promise((resolve) => setImmediate(resolve));
+    held.release();
+    await Promise.all([first, second]);
+    assert.equal(before("info") - infos, 1, "one identity read for both callers");
+    assert.equal(before("user") - users, 1, "one account proof for both callers");
   });
 });
 
@@ -3102,7 +3421,7 @@ test("browseDirectory reads one provider page for the root and never touches the
     assert.equal(snapshotCalls, 0, "the native browse never asks for a snapshot");
     assert.deepEqual(page.items.map((item) => item.id), ["f1", "m1", "m2"]);
     assert.equal(page.items[0].type, "folder");
-    assert.equal(page.items[0].poster, `/api/remote-libraries/${library.id}/items/f1/artwork/Primary`);
+    assert.equal(page.items[0].poster, `/api/remote-libraries/${library.id}/items/f1/artwork/Primary?c=2`);
     assert.equal(page.total, 3);
     assert.equal(page.stale, false);
     assert.equal(page.cursor, undefined);
@@ -3110,6 +3429,49 @@ test("browseDirectory reads one provider page for the root and never touches the
     assert.equal(harness.server.calls.includes("items"), false, "the recursive items operation is not used");
     assert.equal(harness.server.directoryCalls.at(-1)!.options.limit, 60, "the folder default page size");
     assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "folders", "a mixed library defaults to folders");
+  });
+});
+
+test("manager capabilities gate content, browse defaults, browse writes and sorts", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    harness.server.libraries.push({ id: "lib-1", name: "Library lib-1", type: "mixed" });
+
+    await assert.rejects(
+      harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1", browseMode: "folders" }),
+      { code: "invalid-input", message: "The browse mode is not supported by this media server." },
+    );
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    await assert.rejects(
+      harness.manager.patchLibrary(harness.admin, library.id, { browseMode: "folders" }),
+      { code: "invalid-input", message: "The browse mode is not supported by this media server." },
+    );
+
+    const before = harness.server.directoryCalls.length;
+    await assert.rejects(
+      harness.manager.browseDirectory(harness.admin, library.id, { sort: "size" }),
+      { code: "invalid-input", message: "The sort is not supported by this media server." },
+    );
+    assert.equal(harness.server.directoryCalls.length, before, "an unsupported sort is refused before an upstream call");
+
+    await harness.manager.browseDirectory(harness.admin, library.id, {});
+    assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "titles", "the capabilities' first mode is the default");
+  }, {
+    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false }),
+  });
+});
+
+test("manager readiness capabilities hide content while administrator setup remains available", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    const library = await directoryLibrary(harness, "music");
+    harness.server.detailOf["m1"] = movie("m1");
+    harness.server.ancestorsOf["m1"] = ["music"];
+    await assert.rejects(harness.manager.itemDetail(harness.admin, library.id, "m1"), { code: "not-found" });
+    assert.equal((await harness.manager.listAdminLibraries(harness.admin)).length, 1);
+    assert.equal(harness.store.mediaConnections()[0]!.id, connection.id);
+  }, {
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: false, upstreamSignOut: true, freshGuardFacts: false }),
   });
 });
 
@@ -3270,6 +3632,50 @@ test("browseDirectory refuses a nested parent that is not inside the granted lib
   });
 });
 
+test("a kind without distinct library ids treats a same-id parent and item artwork as items", async () => {
+  await withHarness(async (harness) => {
+    const library = await directoryLibrary(harness, "7");
+    harness.server.libraries[0]!.primaryImageTag = "library-tag";
+    harness.server.detailOf["7"] = folder("7", { hasPrimaryImage: true, primaryImageTag: "item-tag" });
+    harness.server.ancestorsOf["7"] = ["7"];
+    harness.server.directories["7"] = [movie("m1")];
+    harness.server.artwork = { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xdb]), contentType: "image/jpeg" };
+
+    await imageBytes(await harness.manager.readArtwork(harness.admin, library.id, "7", "Primary"));
+    assert.equal(harness.server.calls.filter((call) => call === "detail").length, 1);
+    assert.equal(harness.server.calls.filter((call) => call === "ancestors").length, 1);
+    assert.deepEqual(harness.server.artworkRequests.at(-1), {
+      target: { kind: "item", id: "7" },
+      imageType: "Primary",
+      tag: "item-tag",
+    });
+
+    const page = await harness.manager.browseDirectory(harness.admin, library.id, { parentId: "7" });
+    assert.deepEqual(page.items.map((item) => item.id), ["m1"]);
+    assert.deepEqual(harness.server.directoryCalls.at(-1)!.target, { kind: "item", id: "7" });
+  }, {
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false }),
+  });
+});
+
+test("Jellyfin keeps the library-root compatibility on the item artwork route", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    harness.server.libraries.push({ id: "7", name: "Library 7", type: "mixed", primaryImageTag: "library-tag" });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "7" });
+    harness.server.artwork = { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xdb]), contentType: "image/jpeg" };
+
+    await imageBytes(await harness.manager.readArtwork(harness.admin, library.id, "7", "Primary"));
+    assert.equal(harness.server.calls.filter((call) => call === "detail").length, 0);
+    assert.equal(harness.server.calls.filter((call) => call === "ancestors").length, 0);
+    assert.deepEqual(harness.server.artworkRequests.at(-1), {
+      target: { kind: "library", id: "7" },
+      imageType: "Primary",
+      tag: "library-tag",
+    });
+  });
+});
+
 test("a grant revoked while a browse is waiting is refused before the page is returned", async () => {
   await withHarness(async (harness) => {
     const library = await directoryLibrary(harness, "music");
@@ -3311,20 +3717,20 @@ test("previewDirectory prefers owned posters and bounds fallback to one child pa
     const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "music" });
 
     const root = await harness.manager.previewDirectory(harness.admin, library.id);
-    assert.deepEqual(root.posters, [`/api/remote-libraries/${library.id}/items/music/artwork/Primary?tag=root-tag`], "a library root's own view image, tagged");
+    assert.deepEqual(root.posters, [`/api/remote-libraries/${library.id}/artwork/Primary?c=2&tag=root-tag`], "a library root's own view image, tagged");
     assert.equal(harness.server.directoryCalls.length, 0, "the root's own poster needs no child page");
 
     harness.server.detailOf["f1"] = { ...folder("f1"), hasPrimaryImage: true, primaryImageTag: "folder-tag" };
     harness.server.ancestorsOf["f1"] = ["music"];
     const folderPreview = await harness.manager.previewDirectory(harness.admin, library.id, "f1");
-    assert.deepEqual(folderPreview.posters, [`/api/remote-libraries/${library.id}/items/f1/artwork/Primary?tag=folder-tag`]);
+    assert.deepEqual(folderPreview.posters, [`/api/remote-libraries/${library.id}/items/f1/artwork/Primary?c=2&tag=folder-tag`]);
     assert.equal(harness.server.directoryCalls.length, 0, "a folder's own poster needs no child page");
 
     harness.server.detailOf["f2"] = { ...folder("f2"), hasPrimaryImage: false };
     harness.server.ancestorsOf["f2"] = ["music"];
     harness.server.directories["f2"] = [{ ...folder("child"), hasPrimaryImage: true, primaryImageTag: "child-tag" }, folder("empty")];
     assert.deepEqual((await harness.manager.previewDirectory(harness.admin, library.id, "f2")).posters,
-      [`/api/remote-libraries/${library.id}/items/child/artwork/Primary?tag=child-tag`]);
+      [`/api/remote-libraries/${library.id}/items/child/artwork/Primary?c=2&tag=child-tag`]);
     assert.equal(harness.server.directoryCalls.length, 1, "one child page, without traversing nested folders");
     harness.server.artwork = { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xdb]), contentType: "image/jpeg" };
     const imagesBefore = harness.server.calls.filter((call) => call === "detail").length;
@@ -3360,8 +3766,8 @@ test("previewDirectory draws an unidentified show from its episodes when no seas
 
     const preview = await harness.manager.previewDirectory(harness.admin, library.id, "sh1");
     assert.deepEqual(preview.posters, [
-      `/api/remote-libraries/${library.id}/items/e1/artwork/Primary?tag=e1-tag`,
-      `/api/remote-libraries/${library.id}/items/e2/artwork/Primary?tag=e2-tag`,
+      `/api/remote-libraries/${library.id}/items/e1/artwork/Primary?c=2&tag=e1-tag`,
+      `/api/remote-libraries/${library.id}/items/e2/artwork/Primary?c=2&tag=e2-tag`,
     ]);
     assert.deepEqual(harness.server.directoryCalls.map((call) => call.options.type ?? null), [null, "episode"],
       "the season page first, then one bounded episode page");
@@ -3589,10 +3995,9 @@ test("a remote poster read twice is served from the cache without a second upstr
   await withHarness(async (harness) => {
     const library = await taggedLibrary(harness);
     const first = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
-    assert.equal(first.headers.get("cache-control"), "private, max-age=31536000");
-    assert.equal(first.headers.get("cache-control")!.includes("immutable"), false, "an untagged URL is not immutable");
+    assert.equal(first.headers.get("cache-control"), "private, no-cache");
     assert.deepEqual(await imageBytes(first), [1, 2, 3]);
-    assert.deepEqual(harness.server.artworkRequests, [{ itemId: "a1", imageType: "Primary" }], "the proof tag never travels upstream");
+    assert.deepEqual(harness.server.artworkRequests, [{ target: { kind: "item", id: "a1" }, imageType: "Primary", tag: "t1" }], "the proof tag travels upstream");
 
     const second = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
     assert.deepEqual(await imageBytes(second), [1, 2, 3]);
@@ -3600,14 +4005,14 @@ test("a remote poster read twice is served from the cache without a second upstr
   }, { cacheRemoteImages: true });
 });
 
-test("a URL whose tag equals the proof tag is a cache hit and is immutable", async () => {
+test("a URL whose tag equals the proof tag is a cache hit and is revalidated", async () => {
   await withHarness(async (harness) => {
     const library = await taggedLibrary(harness);
     const plain = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
     await imageBytes(plain);
 
     const tagged = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "t1" });
-    assert.equal(tagged.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    assert.equal(tagged.headers.get("cache-control"), "private, no-cache");
     assert.deepEqual(await imageBytes(tagged), [1, 2, 3]);
     assert.equal(harness.server.artworkRequests.length, 1, "the same proof tag is the same cache entry");
   }, { cacheRemoteImages: true });
@@ -3619,10 +4024,10 @@ test("a client tag that differs from the proof tag is cached under its own tag",
     for (let index = 0; index < 2; index += 1) {
       const response = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "other" });
       assert.deepEqual(await imageBytes(response), [1, 2, 3]);
-      assert.equal(response.headers.get("cache-control")!.includes("immutable"), false, "an outdated address is not immutable");
+      assert.equal(response.headers.get("cache-control"), "private, no-cache", "an outdated address is revalidated");
     }
     assert.deepEqual(harness.server.artworkRequests, [
-      { itemId: "a1", imageType: "Primary", tag: "other" },
+      { target: { kind: "item", id: "a1" }, imageType: "Primary", tag: "t1" },
     ], "an outdated address is fetched once and then served from its own entry");
 
     const conditional = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "other", ifNoneMatch: `"other"` });
@@ -3630,7 +4035,7 @@ test("a client tag that differs from the proof tag is cached under its own tag",
 
     const plain = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
     await imageBytes(plain);
-    assert.deepEqual(harness.server.artworkRequests.at(-1), { itemId: "a1", imageType: "Primary" }, "the untagged read is still its own entry");
+    assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "a1" }, imageType: "Primary", tag: "t1" }, "the untagged read is still its own entry");
   }, { cacheRemoteImages: true });
 });
 
@@ -3771,6 +4176,7 @@ test("a matching If-None-Match is a local 304 with zero upstream work and a revo
     const response = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { ifNoneMatch: `"tag1"` });
     assert.equal(response.status, 304);
     assert.equal(response.headers.get("etag"), `"tag1"`);
+    assert.equal(response.headers.get("cache-control"), "private, no-cache");
     assert.equal(harness.server.calls.length, before, "a 304 makes no upstream call");
     assert.equal(harness.server.artworkRequests.length, 0, "and no image bytes are fetched");
 
@@ -3781,6 +4187,30 @@ test("a matching If-None-Match is a local 304 with zero upstream work and a revo
       "a revoked grant reads as missing even for a conditional request",
     );
   });
+});
+
+test("revalidating a tagged picture after the proof window spends no upstream proof", async () => {
+  let now = 1_000_000;
+  await withHarness(async (harness) => {
+    const library = await directoryLibrary(harness, "music");
+    harness.server.directories["music"] = [{ ...artMovie("a1"), primaryImageTag: "tag1" }];
+    harness.server.artwork = { bytes: new Uint8Array([1]), contentType: "image/png" };
+    await harness.manager.browseDirectory(harness.admin, library.id, {});
+    now += 6 * 60_000;
+    const before = harness.server.calls.length;
+    const response = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "tag1", ifNoneMatch: `"tag1"` });
+    assert.equal(response.status, 304);
+    const after = harness.server.calls.slice(before);
+    assert.deepEqual(after.filter((operation) => /item|detail/i.test(operation)), [], "no item proof was fetched upstream");
+    assert.equal(harness.server.artworkRequests.length, 0);
+
+    await harness.manager.patchLibrary(harness.admin, library.id, { enabled: false });
+    await assert.rejects(
+      harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "tag1", ifNoneMatch: `"tag1"` }),
+      { code: "not-found" },
+      "a revoked grant still refuses the revalidation",
+    );
+  }, { clock: () => now });
 });
 
 test("a detail artwork variant carries its own ETag that a tile conditional can never satisfy", async () => {
@@ -3927,6 +4357,33 @@ test("a tampered or foreign-parent cursor is refused before any provider call", 
   });
 });
 
+test("a browse cursor bound to the library kind is refused for an item with the same id", async () => {
+  let distinctLibraryIds = true;
+  await withHarness(async (harness) => {
+    const library = await directoryLibrary(harness, "7");
+    harness.server.directories["7"] = [movie("m1"), movie("m2")];
+    const first = await harness.manager.browseDirectory(harness.admin, library.id, { limit: "1" });
+    assert.ok(first.cursor);
+    distinctLibraryIds = false;
+    const before = harness.server.directoryCalls.length;
+    await assert.rejects(
+      harness.manager.browseDirectory(harness.admin, library.id, { parentId: "7", limit: "1", cursor: first.cursor }),
+      { code: "stale-generation" },
+    );
+    assert.equal(harness.server.directoryCalls.length, before, "the other target kind is refused before a provider call");
+  }, {
+    capabilities: () => ({
+      browseModes: ["folders", "titles"],
+      sorts: ["name", "added", "size"],
+      distinctLibraryIds,
+      namespacedItemIds: false,
+      ready: true,
+      upstreamSignOut: true,
+      freshGuardFacts: false,
+    }),
+  });
+});
+
 test("matching a large catalogue is one query with no scan, and an episode match is one bounded season page", async () => {
   await withHarness(async (harness) => {
     const catalogue: ProviderItem[] = Array.from({ length: 500 }, (_value, index) => ({
@@ -3969,7 +4426,7 @@ test("visible library roots use cached own posters without any upstream request"
     const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "music" });
     const before = harness.server.calls.length;
     const roots = await harness.manager.visibleLibraries(harness.admin);
-    assert.equal(roots[0]?.poster, `/api/remote-libraries/${library.id}/items/music/artwork/Primary?tag=root-tag`);
+    assert.equal(roots[0]?.poster, `/api/remote-libraries/${library.id}/artwork/Primary?c=2&tag=root-tag`);
     assert.equal(harness.server.calls.length, before);
     now += 30_001;
     assert.equal((await harness.manager.visibleLibraries(harness.admin))[0]?.poster, undefined);

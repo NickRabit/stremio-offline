@@ -132,6 +132,9 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/episodes"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/sources"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/state"],
+  ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Primary"],
+  ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Backdrop"],
+  ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Thumb"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Primary"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Backdrop"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Thumb"],
@@ -237,6 +240,7 @@ const REFUSED: Array<[string, string]> = [
   ["PATCH", "/remote-libraries/rlib_00000000000000000000000000000001/browse"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/preview"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Logo"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Primary"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Thumb"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/mosaic"],
   ["DELETE", "/library/item"],
@@ -321,6 +325,9 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/episodes"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/sources"],
+  ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Primary"],
+  ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Backdrop"],
+  ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/artwork/Thumb"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Primary"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Backdrop"],
   ["GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/artwork/Thumb"],
@@ -754,7 +761,8 @@ const ADMIN_ONLY = new Set([
   "GET /media-servers", "POST /media-servers", "PATCH /media-servers/:id", "DELETE /media-servers/:id",
   "GET /media-servers/:id/libraries", "POST /media-servers/:id/libraries",
   "POST /media-servers/:id/reauthenticate", "GET /media-servers/export", "POST /media-servers/import",
-  "GET /media-servers/libraries", "PATCH /remote-libraries/:id", "DELETE /remote-libraries/:id",
+  "GET /media-servers/libraries", "POST /media-servers/plex/pins",
+  "GET /media-servers/plex/pins/:handle", "PATCH /remote-libraries/:id", "DELETE /remote-libraries/:id",
 ]);
 
 /** A concrete value for a route parameter whose rule accepts only some values. */

@@ -57,6 +57,7 @@ export const DENIED_GETS: Rule[] = [
   { method: "GET", pattern: /^\/media-servers$/ },
   { method: "GET", pattern: /^\/media-servers\/export$/ },
   { method: "GET", pattern: /^\/media-servers\/libraries$/ },
+  { method: "GET", pattern: /^\/media-servers\/plex\/pins\/[^/]+$/ },
   { method: "GET", pattern: /^\/media-servers\/[^/]+\/libraries$/ },
 ];
 
