@@ -36,7 +36,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows, MDBList rows and missing films of a series. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
 | Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
-| Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Still open: dialogue boost and loudness levelling, a bitrate cap outside the home network, and speed and subtitle styling on Android TV. See [Player extras](#player-extras). |
+| Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Still open: dialogue boost and loudness levelling on the web and a bitrate cap outside the home network. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
 | Implemented | Search by cast and crew | A person in the title detail opens what that person made: the TMDB filmography in two sections, local copies first, on the web, desktop and Android TV (0.7.105). Without a TMDB id the name search stays and says so. Since 0.7.107 the person is shown as the Search page, Back returns to the title, and a search shows matching people in a People row. Still open: owned marks for Jellyfin and Emby. [Specification](person-filmography-spec.md). |
@@ -48,8 +48,8 @@ metadata store, or scheduler for each platform.
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. See [NFO files](#nfo-files). |
 | Proposed | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList with a key in Settings → Services. |
-| Proposed | Subtitle sync, TV styling and ASS/SSA | Automatic alignment of addon subtitles to the audio; the web's subtitle styling on Android TV; styled ASS/SSA subtitles with their own fonts, colours and positions. Styling on the web shipped in 0.7.170. See [Subtitles](#subtitles). |
-| Proposed | Night audio on the television | Dynamic range compression and a centre-channel boost inside the Android TV player, so a quiet evening needs no server transcode. See [Night audio on the television](#night-audio-on-the-television). |
+| Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
+| Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
@@ -536,10 +536,9 @@ Android 8 and newer (#759), and the download queue opens on the television
 (#760). Since 0.7.186 a catalogue series can be followed from its detail, with
 or without automatic downloads.
 
-Still open on the television:
-
-- **Playback speed and subtitle styling** on the TV, reading the account's
-  styles set on the web (see [Player extras](#player-extras)).
+Since 0.7.213 the television has playback speed, the account's subtitle
+styles (set on the web or in the TV's own settings) and night audio (see
+[Player extras](#player-extras)).
 
 ### Samsung TV addon
 
@@ -747,8 +746,9 @@ Playback speed, picture in picture and subtitle styling are specified in
   in 0.7.170 (Emby added speed to its controls, Nuvio added picture in
   picture). Where Safari offers its own presentation mode, its answer decides
   whether the button is shown (0.7.171): an iPhone home-screen app claims the
-  standard API and then refuses every request. Speed on Android TV is still
-  open.
+  standard API and then refuses every request. Speed and subtitle styling
+  followed on Android TV in 0.7.213; see
+  [Speed, subtitle appearance and night audio](playback.md#speed-subtitle-appearance-and-night-audio).
 - **Dialogue boost and loudness levelling** (on Plex's roadmap), as an FFmpeg
   audio filter chosen per account. It turns direct play into a remux or an
   audio transcode, so the player must say so and keep it off by default.
@@ -839,6 +839,14 @@ That is cheaper for the NAS than the server-side dialogue boost under
 [Player extras](#player-extras), which remains the route for the web. Check it
 on the owner's Android 9 television, where audio passthrough to a receiver
 cannot be processed and the option must say so.
+
+**Shipped in 0.7.213.** An audio processor in front of Media3's speed stage:
+the centre channel +4 dB on 5.1 and 7.1, the mid of a stereo track +3 dB, the
+LFE −6 dB, then a compressor (threshold −28 dBFS, 4:1, 9 dB makeup, 10 ms
+attack, 250 ms release) and a soft limiter. It copies the sound unchanged while
+off, so it sits in every player and switches without a restart. The row names
+passthrough from the codec in use and the TV's declared passthrough formats;
+checking that on the Philips set with a receiver is still to do.
 
 ### Smarter Home rows
 
