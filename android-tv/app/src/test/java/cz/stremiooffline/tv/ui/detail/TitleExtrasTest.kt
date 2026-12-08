@@ -330,10 +330,12 @@ class TitleExtrasTest {
     val percent = java.text.NumberFormat.getPercentInstance(java.util.Locale.getDefault()).apply {
       minimumFractionDigits = 0
       maximumFractionDigits = 0
-    }.format(0.91)
-    compose.onNodeWithText(percent).assertExists()
+    }
+    compose.onNodeWithText(percent.format(0.91)).assertExists()
     compose.onNodeWithText("82").assertExists()
-    compose.onNodeWithText("4.3").assertExists()
+    // Letterboxd's 4.3 out of five reads as 86 %.
+    compose.onNodeWithText(percent.format(0.86)).assertExists()
+    compose.onNodeWithText("4.3").assertDoesNotExist()
   }
 
   @Test
@@ -373,7 +375,7 @@ class TitleExtrasTest {
 
     compose.onNodeWithTag(TagTitleExtrasRatings).assertExists()
     compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertExists()
-    compose.onNodeWithText("4.3").assertExists()
+    compose.onNodeWithText(java.text.NumberFormat.getPercentInstance(java.util.Locale.getDefault()).format(0.86)).assertExists()
   }
 
   @Test

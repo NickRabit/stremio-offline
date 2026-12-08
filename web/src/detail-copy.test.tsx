@@ -36,7 +36,9 @@ describe("DetailRatings critic scores", () => {
     expect(row.querySelector(".metacritic")!.parentElement!.getAttribute("aria-label")).toBe("Metacritic 82");
     expect(row.querySelector(".metascore")!.textContent).toBe("82");
     expect(row.querySelector(".metascore")!.className).toBe("metascore good");
-    expect(row.querySelector(".letterboxd")!.parentElement!.getAttribute("aria-label")).toBe("Letterboxd 4.3");
+    const letterboxd = new Intl.NumberFormat(localeTag(), { style: "percent", maximumFractionDigits: 0 }).format(0.86);
+    expect(row.querySelector(".letterboxd")!.parentElement!.getAttribute("aria-label")).toBe(`Letterboxd ${letterboxd}`);
+    expect(row.querySelector(".letterboxd")!.parentElement!.textContent).toBe(letterboxd);
     expect(row.querySelector(".letterboxd")!.getAttribute("aria-hidden")).toBe("true");
     expect(row.querySelector(".rt")!.parentElement!.getAttribute("aria-label")).toBe(`Rotten Tomatoes ${percent}`);
   });

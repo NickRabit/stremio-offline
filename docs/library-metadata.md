@@ -265,7 +265,8 @@ step.
 - **Compact marks.**
   - A Rotten Tomatoes score under 60 % is drawn green ("rotten").
   - The Metascore sits in Metacritic's own colour bands.
-  - Letterboxd is shown as its three dots.
+  - Letterboxd is shown as its three dots. Its score out of five is shown as a
+    percentage (4.3 → 86 %), so it does not read like IMDb's score out of ten.
   - The full names are in the tooltip and the accessible label.
 - **Narrow columns.** In a column of 560 px or less, the row gets tighter and
   drops TMDB's vote count. Between 430 and 560 px it also drops the `MC` label,

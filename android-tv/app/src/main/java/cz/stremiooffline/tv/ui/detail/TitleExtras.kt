@@ -479,7 +479,8 @@ private fun RatingsRow(
       )
     }
     letterboxd?.let { value ->
-      val text = ratingText(value.toString(), locale)
+      // Letterboxd rates out of five; a percentage reads like the other scores, not like IMDb's ten.
+      val text = percentText(Math.round(value * 20).toInt(), locale)
       RatingPill(
         label = "Letterboxd",
         value = text,
