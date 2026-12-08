@@ -1793,7 +1793,7 @@ export class DownloadQueue {
         root: await realTarget(item.root),
       })))).filter(({ root }) => isInside(realParent, root)).map(({ item }) => item);
     const ownerId = this.ownerOf(job);
-    if (this.ownerSeesLibrary) {
+    if (libraryId === undefined && this.ownerSeesLibrary) {
       for (const library of configured) {
         if (!this.ownerSeesLibrary(ownerId, library.id)) throw new HiddenNestedTargetError();
       }
