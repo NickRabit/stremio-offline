@@ -940,6 +940,9 @@ class ApiClientTest {
     request: suspend ApiClient.() -> Unit,
     throwOnClose: Boolean = false,
   ) = runBlocking {
+    // The discarded response is closed here; an empty task queued behind the close proves that
+    // everything the close path recorded has been recorded.
+    val discard = Executors.newSingleThreadExecutor { Thread(it, "discard") }
     server.enqueue(MockResponse().setChunkedBody(responseBody, 1024).throttleBody(1024, 100, TimeUnit.MILLISECONDS))
     val proceed = CountDownLatch(1)
     val intercepted = CountDownLatch(1)
@@ -955,7 +958,7 @@ class ApiClientTest {
         .build()
     }.build()
     val address = start()
-    val api = ApiClient(address, CookieStore(address.origin, Memory()), http)
+    val api = ApiClient(address, CookieStore(address.origin, Memory()), http, discard.asCoroutineDispatcher())
 
     val executor = Executors.newSingleThreadExecutor { Thread(it, "fake-main") }
     val fakeMain = RecordingDispatcher(executor)
@@ -985,13 +988,15 @@ class ApiClientTest {
       withTimeout(5_000) { job.join() }
 
       assertTrue(close.await(5, TimeUnit.SECONDS))
+      discard.submit {}.get(5, TimeUnit.SECONDS)
       assertEquals(1, closeCount.get())
-      assertTrue(closeThread.get()?.startsWith("fake-main") != true)
+      assertEquals("discard", closeThread.get())
       assertEquals(emptyList<Throwable>(), uncaught)
     } finally {
       releaseFakeMain.countDown()
       Thread.setDefaultUncaughtExceptionHandler(previousHandler)
       executor.shutdownNow()
+      discard.shutdownNow()
     }
   }
 

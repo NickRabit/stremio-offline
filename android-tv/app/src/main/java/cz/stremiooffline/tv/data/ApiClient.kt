@@ -6,6 +6,7 @@ import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -80,6 +81,8 @@ class ApiClient(
   private val address: ServerAddress,
   private val cookieStore: CookieStore,
   baseClient: OkHttpClient = OkHttpClient(),
+  /** Where a response the caller no longer wants is closed: never the thread that cancelled it. */
+  private val discardDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : TvApi, ProfileApi {
 
   private val json = ApiJson
@@ -1333,7 +1336,7 @@ class ApiClient(
   }
 
   private fun closeOffMain(response: Response) {
-    Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+    discardDispatcher.dispatch(EmptyCoroutineContext) {
       try {
         response.close()
       } catch (error: Throwable) {
