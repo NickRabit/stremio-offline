@@ -122,7 +122,7 @@ class PlayerScreenSeekTargetTest {
         api = api,
         target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
         onExit = {},
-        createPlayer = { context: Context, _: OkHttpClient ->
+        createPlayer = { context: Context, _: OkHttpClient, _: cz.stremiooffline.tv.playback.NightAudioProcessor ->
           TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player = it }
         },
       )

@@ -53,6 +53,7 @@ fun audioRowTag(index: Int) = "tracks_audio_$index"
 fun embeddedRowTag(index: Int) = "tracks_sub_e$index"
 fun addonRowTag(index: Int) = "tracks_sub_a$index"
 const val TagSubtitleOffRow = "tracks_sub_off"
+const val TagNightAudioRow = "tracks_night_audio"
 
 /** The panel's "no value" mark, drawn wherever a value could not be read. */
 const val DIAGNOSTIC_UNKNOWN = "—"
@@ -87,11 +88,12 @@ internal fun tracksEntry(
 
 /**
  * The row's place in the lazy list: the audio section (its rows, or the one dash row when there is
- * no audio), the subtitle section (Off, then embedded, then addon), then the delay row.
+ * no audio, then Night audio), the subtitle section (Off, then embedded, then addon), then the
+ * delay row.
  */
 internal fun tracksRowIndex(entry: TracksEntry, audioCount: Int, embeddedCount: Int): Int {
   val audioRows = if (audioCount == 0) 1 else audioCount
-  val offIndex = 2 + audioRows
+  val offIndex = 3 + audioRows
   val embeddedStart = offIndex + 1
   val addonStart = embeddedStart + embeddedCount
   return when (entry) {
@@ -178,6 +180,10 @@ fun PlayerTracksPanel(
   onDelay: (Double) -> Unit,
   onClose: () -> Unit,
   initialFocus: FocusRequester? = null,
+  nightAudio: Boolean = false,
+  /** The sound goes to the amplifier untouched, so the switch would change nothing: the row says so. */
+  nightAudioHeld: Boolean = false,
+  onNightAudio: () -> Unit = {},
 ) {
   val entry = tracksEntry(audioTracks, audioTrackIndex, subtitleTracks, subtitle, addonSubtitles)
   val addonLabels = addonSubtitleLabels(addonSubtitles)
@@ -219,6 +225,18 @@ fun PlayerTracksPanel(
               .then(if (initialFocus != null && entry == TracksEntry.Audio(index)) Modifier.focusRequester(initialFocus) else Modifier),
           )
         }
+      }
+
+      item(key = "night-audio") {
+        val value = stringResource(if (nightAudio) R.string.tv_on else R.string.tv_off)
+        val note = stringResource(if (nightAudioHeld) R.string.tv_night_audio_passthrough else R.string.tv_night_audio_note)
+        PanelOption(
+          text = stringResource(R.string.tv_night_audio),
+          supportingText = "$value · $note",
+          selected = nightAudio,
+          onClick = onNightAudio,
+          modifier = Modifier.testTag(TagNightAudioRow),
+        )
       }
 
       item(key = "subtitles-header") {

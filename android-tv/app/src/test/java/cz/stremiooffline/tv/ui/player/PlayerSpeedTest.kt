@@ -78,7 +78,7 @@ class PlayerSpeedTest {
         api = api,
         target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
         onExit = {},
-        createPlayer = { context, http -> buildExoPlayer(context, http).also { player = it } },
+        createPlayer = { context, http, night -> buildExoPlayer(context, http, night).also { player = it } },
       )
     }
     compose.waitForIdle()

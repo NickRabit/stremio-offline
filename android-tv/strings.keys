@@ -306,6 +306,9 @@ tv.forceConversionNote
 player.speed
 player.speedNormal
 tv.speedHeld
+tv.nightAudio
+tv.nightAudioNote
+tv.nightAudioPassthrough
 tv.preferConversion
 tv.preferConversionNote
 tv.on

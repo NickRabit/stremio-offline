@@ -72,7 +72,7 @@ class PlayerScreenEndTest {
     }
   }
 
-  private val fakePlayer: (Context, OkHttpClient) -> ExoPlayer = { context, _ ->
+  private val fakePlayer: (Context, OkHttpClient, cz.stremiooffline.tv.playback.NightAudioProcessor) -> ExoPlayer = { context, _, _ ->
     TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build()
   }
 

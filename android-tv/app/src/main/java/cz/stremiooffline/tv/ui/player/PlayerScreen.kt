@@ -71,6 +71,8 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.playback.NightAudioProcessor
+import cz.stremiooffline.tv.playback.NightAudioRenderersFactory
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.playback.NextEpisode
 import cz.stremiooffline.tv.playback.PlaybackController
@@ -153,7 +155,7 @@ fun PlayerScreen(
   /** The next episode's play that detail resolved; it replaces the episode that ended. */
   nextTarget: PlayTarget? = null,
   onNextTargetTaken: () -> Unit = {},
-  createPlayer: (Context, okhttp3.OkHttpClient) -> ExoPlayer = ::buildExoPlayer,
+  createPlayer: (Context, okhttp3.OkHttpClient, NightAudioProcessor) -> ExoPlayer = ::buildExoPlayer,
   /** The wall clock the age of a listed source is measured on. */
   clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -174,7 +176,8 @@ fun PlayerScreen(
   val scope = rememberCoroutineScope()
   val state by controller.state.collectAsStateWithLifecycle()
 
-  val exoPlayer = remember(api) { createPlayer(context, api.http) }
+  val nightAudio = rememberNightAudio()
+  val exoPlayer = remember(api) { createPlayer(context, api.http, nightAudio.processor) }
   val mediaSession = remember(exoPlayer) { MediaSession.Builder(context, exoPlayer).build() }
   val speed = rememberPlayerSpeed(exoPlayer)
 
@@ -1339,6 +1342,9 @@ fun PlayerScreen(
             restoreFocus = tracksFocus
           },
           initialFocus = tracksEntry,
+          nightAudio = nightAudio.on,
+          nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
+          onNightAudio = nightAudio::toggle,
         )
       }
 
@@ -1499,10 +1505,12 @@ internal fun playerBufferBytes(memoryClassMb: Int, lowRam: Boolean): Int =
     else -> C.LENGTH_UNSET
   }
 
-internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient): ExoPlayer {
+internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightAudio: NightAudioProcessor? = null): ExoPlayer {
   val activityManager = context.getSystemService(ActivityManager::class.java)
   val targetBufferBytes = playerBufferBytes(activityManager.memoryClass, activityManager.isLowRamDevice)
-  return ExoPlayer.Builder(context)
+  val builder = ExoPlayer.Builder(context)
+  if (nightAudio != null) builder.setRenderersFactory(NightAudioRenderersFactory(context, nightAudio))
+  return builder
     .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()

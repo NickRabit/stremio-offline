@@ -23,9 +23,17 @@ open class TvPreferences(context: Context) {
       prefs.edit().putFloat(KEY_PLAYBACK_SPEED, value).apply()
     }
 
+  /** Night audio: off until the viewer turns it on in the player, then kept on this device. */
+  open var nightAudio: Boolean
+    get() = prefs.getBoolean(KEY_NIGHT_AUDIO, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_NIGHT_AUDIO, value).apply()
+    }
+
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
     const val KEY_PLAYBACK_SPEED = "playback_speed"
+    const val KEY_NIGHT_AUDIO = "night_audio"
   }
 }

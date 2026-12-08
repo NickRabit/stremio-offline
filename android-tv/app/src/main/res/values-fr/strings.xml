@@ -316,6 +316,9 @@
   <string name="player_speed">Vitesse</string>
   <string name="player_speed_normal">Normale</string>
   <string name="tv_speed_held">Le son est envoyé tel quel à l’amplificateur, la vitesse reste donc normale.</string>
+  <string name="tv_night_audio">Mode nuit</string>
+  <string name="tv_night_audio_note">Scènes bruyantes adoucies, dialogues plus clairs.</string>
+  <string name="tv_night_audio_passthrough">Le son est envoyé tel quel à l’amplificateur, le mode nuit ne peut donc pas le modifier.</string>
   <string name="tv_prefer_conversion">Préférer la conversion sur le serveur</string>
   <string name="tv_prefer_conversion_note">Chaque lecture démarre comme dans un navigateur : le serveur convertit ce que la télévision ne peut pas lire. Démarrage plus lent et charge serveur plus élevée.</string>
   <string name="tv_on">Activé</string>
