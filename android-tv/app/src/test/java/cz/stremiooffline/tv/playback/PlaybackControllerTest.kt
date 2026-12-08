@@ -15,6 +15,7 @@ import cz.stremiooffline.tv.data.SidecarSeekDto
 import cz.stremiooffline.tv.data.TrackChange
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.diagnostics.AppLog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -835,6 +836,23 @@ class PlaybackControllerTest {
 
     assertEquals(1, api.escalates.size)
     assertEquals(PlaybackError.Decoder, controller.state.value.error)
+  }
+
+  @Test
+  fun `network error details join the log context with the source`() = runTest {
+    AppLog.clear()
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+
+    controller.onNetworkError(mapOf("http" to "404", "code" to "ERROR_CODE_IO_BAD_HTTP_STATUS"))
+
+    val line = AppLog.snapshot().single { it.message == "Player network error" }
+    assertEquals("404", line.context?.get("http"))
+    assertEquals("ERROR_CODE_IO_BAD_HTTP_STATUS", line.context?.get("code"))
+    assertEquals("src", line.context?.get("source"))
+    assertEquals(line.context, controller.state.value.lastErrorDetails)
   }
 
   @Test

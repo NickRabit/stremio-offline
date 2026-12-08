@@ -47,13 +47,20 @@ class ClientLogBundleTest {
   fun `a single warning goes out as the tv client`() = runTest {
     server.enqueue(MockResponse().setResponseCode(204))
 
-    client(start()).clientLog("WARN", "Player error: Network")
+    assertTrue(client(start()).clientLog("WARN", "Player error: Network"))
 
     val request = server.takeRequest()
     assertEquals("/api/client-log", request.path)
     val body = request.body.readUtf8()
     assertTrue(body, body.contains(""""client":"tv""""))
     assertTrue(body, body.contains(""""level":"WARN""""))
+  }
+
+  @Test
+  fun `a line the server refused reports false`() = runTest {
+    server.enqueue(MockResponse().setResponseCode(500))
+
+    assertEquals(false, client(start()).clientLog("ERROR", "App crashed in the previous run"))
   }
 
   private fun start(): ServerAddress {

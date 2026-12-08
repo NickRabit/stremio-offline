@@ -113,8 +113,7 @@ object AppLog {
 
   private fun crashText(thread: String, error: Throwable): String = buildString {
     append("Uncaught exception on ").append(thread).append('\n')
-    append(error.javaClass.name).append(": ").append(error.message.orEmpty()).append('\n')
-    append(error.stackTrace.joinToString("\n") { "  at $it" })
+    append(error.stackTraceToString())
   }
 
   /** Kept for the tests: how many lines the buffer currently holds. */

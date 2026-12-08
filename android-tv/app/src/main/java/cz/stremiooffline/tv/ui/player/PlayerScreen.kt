@@ -51,6 +51,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -911,7 +912,7 @@ fun PlayerScreen(
     // A catalogue target already carries the server's source id; a library one is minted from its path.
     val sourceId = episode.sourceId ?: episode.path?.let { runCatching { api.librarySource(it) }.getOrNull()?.sourceId }
     if (sourceId == null) {
-      controller.onNetworkError()
+      controller.onNetworkError(mapOf("reason" to "no source id"))
       return@LaunchedEffect
     }
     // The account's languages and the addon subtitles are read just before the start: the ids are
@@ -983,7 +984,8 @@ fun PlayerScreen(
       }
 
       override fun onPlayerError(error: PlaybackException) {
-        if (isDecoderError(error)) controller.onDecoderError() else controller.onNetworkError()
+        val details = playerErrorDetails(error, controller.position.toLong())
+        if (isDecoderError(error)) controller.onDecoderError(details) else controller.onNetworkError(details)
       }
     }
     exoPlayer.addListener(listener)
@@ -1202,11 +1204,13 @@ fun PlayerScreen(
   // the full buffer travels with the next diagnostics bundle from Settings.
   LaunchedEffect(state.error) {
     val error = state.error ?: return@LaunchedEffect
-    if (AppLog.allowWarn("player:${error.wire}")) api.clientLog("WARN", "Player error: ${error.wire}")
+    if (AppLog.allowWarn("player:${error.wire}")) api.clientLog("WARN", "Player error: ${error.wire}", state.lastErrorDetails)
   }
 
   DisposableEffect(Unit) {
+    AppLog.info("Player open")
     onDispose {
+      AppLog.info("Player close")
       controller.release()
       closeShuffle()
       mediaSession.release()
@@ -1538,6 +1542,34 @@ internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode
   PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
   PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
 )
+
+internal fun playerErrorDetails(error: PlaybackException, positionSeconds: Long): Map<String, String> {
+  val root = rootCause(error)
+  val rootName = root.javaClass.simpleName.ifBlank { root.javaClass.name }
+  return buildMap {
+    put("code", error.errorCodeName)
+    httpResponseCode(error)?.let { put("http", it.toString()) }
+    put("cause", "$rootName: ${root.message.orEmpty()}".take(200))
+    put("position", positionSeconds.coerceAtLeast(0L).toString())
+  }
+}
+
+private fun httpResponseCode(error: Throwable): Int? {
+  val seen = mutableSetOf<Throwable>()
+  var current: Throwable? = error
+  while (current != null && seen.add(current)) {
+    if (current is HttpDataSource.InvalidResponseCodeException) return current.responseCode
+    current = current.cause
+  }
+  return null
+}
+
+private fun rootCause(error: Throwable): Throwable {
+  val seen = mutableSetOf<Throwable>()
+  var current = error
+  while (current.cause != null && seen.add(current)) current = current.cause!!
+  return current
+}
 
 /**
  * The error panel's Try again. The account is always read again first: the addon subtitle ids are

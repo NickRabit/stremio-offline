@@ -193,6 +193,7 @@ data class PlaybackState(
   val handover: Boolean = false,
   val lastPingAt: Long? = null,
   val error: PlaybackError? = null,
+  val lastErrorDetails: Map<String, String> = emptyMap(),
 ) {
   val audioTrack: DescriptorTrack? get() = audioTracks.getOrNull(audioTrackIndex)
 }
@@ -1109,23 +1110,24 @@ class PlaybackController(
     return _state.value.addonSubtitles.firstOrNull { it.subtitleId == chosen.subtitleId }
   }
 
-  fun onDecoderError() {
+  fun onDecoderError(details: Map<String, String> = emptyMap()) {
     if (stopped || sessionId == null) return
     val id = sessionId ?: return
     val position = position
+    val context = details + mapOf("source" to (sourceId ?: ""))
     if (escalated) {
-      AppLog.error("Player decoder error", mapOf("fatal" to "true"))
-      _state.update { it.copy(error = PlaybackError.Decoder) }
+      AppLog.error("Player decoder error", context + mapOf("fatal" to "true"))
+      _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
       return
     }
-    AppLog.warn("Player decoder error, escalating")
+    AppLog.warn("Player decoder error, escalating", context)
     escalated = true
     val mine = generation
     scope.launch {
       val descriptor = runCatching { api.escalatePlayback(id, position) }.getOrNull()
       if (stopped || mine != generation) return@launch
       if (descriptor != null) apply(descriptor, target = position)
-      else _state.update { it.copy(error = PlaybackError.Decoder) }
+      else _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
     }
   }
 
@@ -1149,12 +1151,13 @@ class PlaybackController(
     }
   }
 
-  fun onNetworkError() {
-    AppLog.error("Player network error", mapOf("source" to (sourceId ?: "")))
+  fun onNetworkError(details: Map<String, String> = emptyMap()) {
+    val context = details + mapOf("source" to (sourceId ?: ""))
+    AppLog.error("Player network error", context)
     // While a wake's restart waits for the network, the player can only be failing on the session
     // that is already gone; the waiting decides what the viewer sees.
     if (wakeStarting) return
-    _state.update { it.copy(error = PlaybackError.Network) }
+    _state.update { it.copy(error = PlaybackError.Network, lastErrorDetails = context) }
   }
 
   /** A session the server has forgotten: restart once at the absolute position, else give up. */
@@ -1416,6 +1419,7 @@ class PlaybackController(
         revision = if (bumpRevision) it.revision + 1 else it.revision,
         trackRevision = it.trackRevision + 1,
         error = null,
+        lastErrorDetails = emptyMap(),
       )
     }
   }

@@ -4,3 +4,7 @@
 # `assembleRelease` only shows that the build minifies, not that a reflective
 # path survives on a television, so add a rule the moment a runtime crash names
 # a class R8 kept out; watch androidx.security:security-crypto (Tink) for that.
+
+# Crash reports from televisions must name real classes and lines.
+-dontobfuscate
+-keepattributes SourceFile,LineNumberTable

@@ -209,6 +209,42 @@ test("a bundle round-trips: stored, listed, read back and deleted", async (t) =>
   assert.deepEqual(await (await api(harness.base, "/api/client-logs")).json(), []);
 });
 
+test("a bundle with a crash is warned with its app and error count", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "routes-client-log-crash-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const previousStdout = process.env.LOG_STDOUT;
+  process.env.LOG_STDOUT = "0";
+  t.after(() => { if (previousStdout === undefined) delete process.env.LOG_STDOUT; else process.env.LOG_STDOUT = previousStdout; });
+  await initLogger(dir);
+  setLevel("DEBUG");
+  const harness = await mount([], { user: signedIn("crash-bundle") });
+  t.after(harness.close);
+  const crash = "Uncaught exception on main\njava.lang.RuntimeException: outer\n\tat cz.stremiooffline.tv.Main.run(Main.kt:1)";
+
+  assert.equal((await api(harness.base, "/api/client-log/bundle", {
+    method: "POST",
+    body: bundleBody({ app: "9.9.9", lines: [{ t: "2026-01-01T00:00:00.000Z", level: "ERROR", message: crash }] }),
+  })).status, 201);
+  assert.equal((await api(harness.base, "/api/client-log/bundle", {
+    method: "POST",
+    body: bundleBody({ app: "8.8.8", lines: [{ t: "2026-01-01T00:00:01.000Z", level: "ERROR", message: "Decoder failed" }] }),
+  })).status, 201);
+  await flushLog();
+
+  const written = await readLog({ search: "Client log bundle stored" });
+  const lines = written.split("\n").filter(Boolean);
+  const warning = lines.find((line) => line.includes(" WARN Client log bundle stored"))!;
+  const info = lines.find((line) => line.includes(" INFO Client log bundle stored"))!;
+  const warningContext = JSON.parse(warning.slice(warning.indexOf(" {"))) as Record<string, string | number>;
+  const infoContext = JSON.parse(info.slice(info.indexOf(" {"))) as Record<string, string | number>;
+  assert.equal(warningContext.app, "9.9.9");
+  assert.equal(warningContext.errors, 1);
+  assert.equal(warningContext.crash, "Uncaught exception on main java.lang.RuntimeException: outer  at cz.stremiooffline.tv.Main.run(Main.kt:1)");
+  assert.equal(infoContext.app, "8.8.8");
+  assert.equal(infoContext.errors, 1);
+  assert.equal("crash" in infoContext, false);
+});
+
 test("POST /api/client-log/bundle refuses more than a thousand lines", async (t) => {
   const harness = await mount([], { user: signedIn("too-many-lines") });
   t.after(harness.close);
