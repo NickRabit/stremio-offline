@@ -44,10 +44,10 @@ test.describe("addons", () => {
   test("a catalog order is saved through the resource order route", async ({ page }) => {
     const addons = await page.request.get("/api/addons").then((response) => response.json()) as Array<{
       key: string;
-      manifest: { catalogs?: unknown[] };
+      manifest: { name: string; catalogs?: unknown[] };
     }>;
     const first = addons.find((addon) => addon.manifest.catalogs?.length) ?? addons[0]!;
-    const second = { ...first, key: "e2e-catalog-second" };
+    const second = { ...first, key: "e2e-catalog-second", manifest: { ...first.manifest, name: "E2E druhý katalog" } };
     const keys = [first.key, second.key];
     await page.route("**/api/addons", async (route) => {
       if (route.request().method() !== "GET") return route.continue();
