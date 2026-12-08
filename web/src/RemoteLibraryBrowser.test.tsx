@@ -3333,6 +3333,32 @@ describe("RemoteLibraryBrowser addon sources", () => {
       .toContainEqual(expect.objectContaining({ key: "series:tt7:1:2" }));
   });
 
+  it("hands off to the next episode's only version even when its name differs", async () => {
+    // Plex, Emby and Jellyfin name a single version after the episode or its file, so no two
+    // episodes share it: the next one must still play rather than close the player.
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7" } };
+    const e1: RemoteItem = { id: "e1", name: "First", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    const e2: RemoteItem = { id: "e2", name: "Second", type: "episode", season: 1, episode: 2, seriesId: "show", providerIds: {} };
+    const only = (episode: RemoteItem, mediaSourceId: string): Stream => ({
+      ...nativeVersion(mediaSourceId, episode.name, 100_000_000),
+      remoteItem: { libraryId: "rlib_a", itemId: episode.id, mediaSourceId, progressKey: `remote:${episode.id}` },
+    });
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? [e1, e2] : [show]));
+    item = (url) => json({ item: url.pathname.endsWith("/e2") ? e2 : url.pathname.endsWith("/e1") ? e1 : show, capabilities });
+    sources = (url) => json({ streams: [url.pathname.includes("/e2/") ? only(e2, "ms2") : only(e1, "ms1")] });
+    await render({ addons: [] });
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    await click(tileButtons()[0]!);
+    await untilBrowser(() => host.querySelector(".episode-current")?.textContent?.includes("First") === true);
+    await click(playButton());
+    await untilBrowser(() => playbackCalls.length === 1);
+    await untilBrowser(() => host.querySelector(".next-episode") !== null);
+    await click(host.querySelector(".next-episode")!);
+    await untilBrowser(() => playbackCalls.length === 2);
+    expect(playbackCalls[1]).toEqual(expect.objectContaining({ sourceId: "src-ms2" }));
+    expect(host.querySelector(".player-overlay")).not.toBeNull();
+  });
+
   it("opens on the source the stored record names, once the group that holds it has answered", async () => {
     const stored = { ...addonRow("addon-1", "Torrentio 4K"), stableKey: `a:${"1".repeat(24)}` };
     // The title's own row names the addon answer it was last played from.

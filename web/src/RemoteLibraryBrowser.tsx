@@ -1251,8 +1251,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const playPrevious = playIndex > 0 ? sequence[playIndex - 1] : null;
   const playNext = playIndex >= 0 && playIndex < sequence.length - 1 ? sequence[playIndex + 1] : null;
 
-  /** Hand-off: the running player is left alone until a same-named version of the next episode
-   *  is in hand; without one it stops and the panel asks for an explicit play. */
+  /** Hand-off: the running player is left alone until the next episode's version is in hand —
+   *  its only one, or the one named like the version playing; without one it stops and the panel
+   *  asks for an explicit play. */
   const changeEpisode = async (episode: RemoteItem) => {
     const library = selectedRef.current;
     const current = playingRef.current;
@@ -1272,7 +1273,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       const streams = await api.remoteSources(library.id, episode.id, controller.signal);
       if (!live()) return false;
       const wanted = versionKey(current.stream);
-      const pick = wanted ? streams.find((stream) => versionKey(stream) === wanted) ?? null : null;
+      // A lone version is the episode itself: servers name it after the episode or its file, so
+      // it never shares a name with the one playing. Only a choice between versions needs a match.
+      const pick = (wanted ? streams.find((stream) => versionKey(stream) === wanted) : undefined)
+        ?? (streams.length === 1 && streams[0]!.playable !== false ? streams[0]! : null);
       handoffStreams.current = { itemId: episode.id, streams };
       if (!pick) {
         setPlaying(null);
