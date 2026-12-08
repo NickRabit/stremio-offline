@@ -2927,6 +2927,32 @@ test("an image burst never consumes the metadata lane, so it cannot delay a brow
   });
 });
 
+test("a caller arriving after the identity step joins the facts read instead of proving again", async () => {
+  // Opening the library sends a few requests a moment apart. The second one used to start its
+  // own chain once the first chain's identity read had already settled, doubling every step.
+  await withHarness(async (harness) => {
+    const connection = await connect(harness);
+    seedLibrary(harness, "lib-1", [movie("m1")]);
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    (harness.manager as unknown as { runtimes: Map<string, unknown> }).runtimes.delete(connection.id);
+    const before = (op: string) => harness.server.calls.filter((call) => call === op).length;
+    const infos = before("info");
+    const users = before("user");
+    const held = (() => { let release!: () => void; const wait = new Promise<void>((resolve) => { release = resolve; }); return { wait, release }; })();
+    const entered = (() => { let signal!: () => void; const promise = new Promise<void>((resolve) => { signal = resolve; }); return { promise, signal }; })();
+    harness.server.nudge = { op: "user", wait: held.wait, entered: entered.signal };
+    const first = harness.manager.browseItems(harness.admin, library.id, {});
+    await entered.promise;
+    harness.server.nudge = undefined;
+    const second = harness.manager.browseDirectory(harness.admin, library.id, {});
+    for (let step = 0; step < 20; step += 1) await new Promise((resolve) => setImmediate(resolve));
+    held.release();
+    await Promise.all([first, second]);
+    assert.equal(before("info") - infos, 1, "one identity read for both callers");
+    assert.equal(before("user") - users, 1, "one account proof for both callers");
+  });
+});
+
 test("session facts expire after thirty seconds and a 401 drops them at once", async () => {
   let now = 1_800_000_000_000;
   await withHarness(async (harness) => {

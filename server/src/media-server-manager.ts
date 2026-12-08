@@ -574,6 +574,9 @@ interface CachedRuntime {
    *  dropped with the runtime on any invalidation. It never carries the token: the credential
    *  is re-read from the vault on every request so a changed or removed key still fails closed. */
   session?: SessionFacts;
+  /** Settles when the facts read in progress ends, either way. A caller arriving mid-read waits
+   *  for it instead of starting a second chain, whose steps would no longer be in flight to join. */
+  factsPending?: Promise<void>;
 }
 
 /** The remote facts one live session proves. Cached per runtime for a short window -- never the
@@ -4061,8 +4064,40 @@ export class MediaServerManager {
    *  burst of callers proves the identity, policy and views once. The token is only used here,
    *  never stored on the runtime, so the vault's fail-closed invariant still holds. */
   private async runtimeFacts(runtime: CachedRuntime, connection: MediaConnectionRecord, token: string, signal: AbortSignal, refresh: boolean): Promise<SessionFacts> {
-    const cached = runtime.session;
-    if (!refresh && cached && this.clock() - cached.at < SESSION_FACTS_TTL_MS) return cached;
+    const fresh = () => {
+      const cached = runtime.session;
+      return !refresh && cached && this.clock() - cached.at < SESSION_FACTS_TTL_MS ? cached : undefined;
+    };
+    const ready = fresh();
+    if (ready) return ready;
+    // While the identity read is still in flight the chain's own steps are joined one by one;
+    // only a caller arriving after it settled would otherwise start every step again.
+    if (!refresh && runtime.factsPending && !runtime.inflight.has("identity")) {
+      await this.untilSettledOrAborted(runtime.factsPending, signal);
+      const joined = fresh();
+      if (joined) return joined;
+    }
+    let settle!: () => void;
+    const pending = new Promise<void>((resolve) => { settle = resolve; });
+    runtime.factsPending = pending;
+    try {
+      return await this.readRuntimeFacts(runtime, connection, token, signal);
+    } finally {
+      if (runtime.factsPending === pending) runtime.factsPending = undefined;
+      settle();
+    }
+  }
+
+  private untilSettledOrAborted(pending: Promise<void>, signal: AbortSignal): Promise<void> {
+    this.checkLive(signal);
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(cancelled());
+      signal.addEventListener("abort", onAbort, { once: true });
+      void pending.then(() => { signal.removeEventListener("abort", onAbort); resolve(); });
+    });
+  }
+
+  private async readRuntimeFacts(runtime: CachedRuntime, connection: MediaConnectionRecord, token: string, signal: AbortSignal): Promise<SessionFacts> {
     const identity = await this.coalesced(runtime, "identity", signal, (inner) => runtime.provider.verifyIdentity(inner));
     this.checkLive(signal);
     if (identity.serverId !== connection.serverId) {

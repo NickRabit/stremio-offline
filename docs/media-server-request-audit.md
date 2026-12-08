@@ -138,6 +138,14 @@ the bounded provider-id index of the same section was warm. A warm index now ans
 on its own, so a catalogue page or a film-series row asks Plex nothing for titles it
 does not hold; a title added to Plex shows up once the index refreshes (10 minutes).
 
+Opening Library sends a few requests a moment apart, and the later ones started their
+own session-facts chain once the first chain's identity read had settled, so every
+step ran twice (8 control requests instead of 4). A caller arriving mid-read now waits
+for that read and reuses its facts. This applies to Jellyfin and Emby as well.
+
+After these changes, 30 seconds of Plex playback cost 4 media requests and 5 control
+requests (one session proof and the guard's detail read).
+
 ## Recommended next changes
 
 1. Share raw successful Detail and PlaybackInfo reads across ordinary item,
