@@ -9,6 +9,7 @@ import {
   MEDIA_SERVER_LIMITS,
   MEDIA_SECRET_REF,
   REMOTE_LIBRARY_ID,
+  capabilitiesOf,
   isMediaServerKind,
   newConnectionId,
   newRemoteLibraryId,
@@ -454,6 +455,12 @@ function readConfigurationExport(input: unknown): { connections: ExportedMediaCo
     if (seenLibraryIds.has(library.id)) throw invalid("The exported configuration repeats a library id.");
     seenLibraryIds.add(library.id);
     if (!seenConnectionIds.has(library.connectionId)) throw invalid("The exported configuration has a dangling library connection.");
+    // A kind that can reuse an item id across a rebuilt library is scoped by the section UUID;
+    // without it the library would browse unscoped, so it is not restorable, as it is not attachable.
+    const provider = connections.find((connection) => connection.id === library.connectionId)!.provider;
+    if (capabilitiesOf(provider)?.namespacedItemIds === true && library.remoteUuid === undefined) {
+      throw invalid("The exported library has no section UUID.");
+    }
     const key = JSON.stringify([library.connectionId, library.remoteId]);
     if (seenRemote.has(key)) throw invalid("The exported configuration repeats a remote library.");
     seenRemote.add(key);

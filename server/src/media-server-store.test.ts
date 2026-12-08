@@ -603,3 +603,20 @@ test("storage rules ride in a backup with an unavailable handle kept as it stand
     assert.equal(store.remoteLibraries().length, 1, "a refused batch writes nothing");
   });
 });
+
+test("a restored Plex library without its section UUID is refused; Jellyfin needs none", () => {
+  const connectionId = "mconn_" + "a".repeat(32);
+  const configuration = (provider: string, baseUrl: string, remoteUuid?: string) => ({
+    version: 1,
+    connections: [{ id: connectionId, provider, name: "P", baseUrl, allowLan: true, allowLoopback: false, serverId: "srv", accountId: "1" }],
+    libraries: [{
+      id: "rlib_" + "b".repeat(32), connectionId, remoteId: "1", name: "Films", type: "movie", order: 0,
+      showOnHome: true, showInContinueWatching: true, ...(remoteUuid === undefined ? {} : { remoteUuid }),
+    }],
+  });
+  const plexUrl = "https://1-2-3-4.0123456789abcdef0123456789abcdef.plex.direct:32400";
+  assert.throws(() => prepareMediaServerConfiguration(configuration("plex", plexUrl)), /no section UUID/);
+  assert.equal(prepareMediaServerConfiguration(configuration("plex", plexUrl, "c07adaeb-12cf-4fa0-9127-576cd6a378f2")).libraries[0]!.remoteUuid,
+    "c07adaeb-12cf-4fa0-9127-576cd6a378f2");
+  assert.equal(prepareMediaServerConfiguration(configuration("jellyfin", "http://192.168.1.5:8096")).libraries.length, 1);
+});
