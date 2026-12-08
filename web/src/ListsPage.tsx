@@ -231,6 +231,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     if (!current || refreshing) return;
     setRefreshing(true);
     setError("");
+    // The linked-status line carries the state from here on.
+    setOutsideNotice("");
     try {
       replaceSummary(await api.syncList(current.id));
       const answer = await api.list(current.id);
@@ -248,6 +250,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const unlink = async () => {
     if (!current || !window.confirm(t("lists.linked.unlinkConfirm"))) return;
     setError("");
+    setOutsideNotice("");
     try {
       replaceSummary(await api.updateList(current.id, { source: null }));
       void loadOverview().catch(() => undefined);
@@ -273,7 +276,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     setOutsideOpen(false);
     open(list, [
       fetched?.skipped ? t("lists.mdblist.skipped", { count: fetched.skipped }) : "",
-      fetched?.truncated ? t("lists.linked.truncated") : "",
+      // A linked list already says so in its status line.
+      fetched?.truncated && !list.source ? t("lists.linked.truncated") : "",
     ].filter(Boolean).join(" "));
   };
 
