@@ -3395,7 +3395,9 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(facts.textContent).toContain("2011");
     expect(facts.querySelector(".age-badge")).toBeNull();
     const ratings = surface.querySelector(".detail-ratings")!;
-    expect(ratings.querySelector(".age-badge")!.textContent).toBe("TV-MA");
+    // The age rating sits in the top row, right after the kind, not among the scores.
+    expect(ratings.querySelector(".age-badge")).toBeNull();
+    expect(host.querySelector(".library-detail-chips .title-age .age-badge")!.textContent).toBe("TV-MA");
     expect(ratings.textContent).toContain("8.6");
     expect(ratings.querySelector(".tmdb")!.textContent).toBe("TMDB");
     expect(surface.querySelector(".original-line")!.textContent).toContain("Šou");

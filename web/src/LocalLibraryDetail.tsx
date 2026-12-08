@@ -358,7 +358,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(onGallery ? { onGallery: (images) => onGallery(images, item.path, bound) } : {})}
     {...(facts ? { facts } : {})}
     originalLine={pieces.originalLine}
-    ratings={<DetailRatings age={pieces.ageBadge} imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd} {...(scores.links ? { links: scores.links } : {})} sites={enrichment.links ?? []}/>}
+    age={pieces.ageBadge}
+      ratings={<DetailRatings imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd} {...(scores.links ? { links: scores.links } : {})} sites={enrichment.links ?? []}/>}
     heroExtra={pieces.nextLine}
     {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
     {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}

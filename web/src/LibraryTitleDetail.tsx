@@ -53,6 +53,8 @@ export interface LibraryTitleDetailProps {
   description?: string;
   /** The title's chips, drawn by the shared row so a library matches the catalogue. */
   chips?: ReactNode;
+  /** The age rating, drawn in the top row right after the kind. */
+  age?: ReactNode;
   /** The favorite control, present wherever the owner of the title can toggle it. */
   favorite?: boolean;
   onToggleFavorite?: (favorite: boolean) => void;
@@ -175,7 +177,7 @@ const videoLine = (facts: VideoFacts | undefined): { height: string; tags: Array
  *  two containers cannot drift apart and a future add-on stream joins the same selector. */
 const TECH_SKELETON_ROWS = ["detail.tech.source", "detail.tech.video", "detail.tech.audio", "detail.tech.file"] as const;
 
-export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
   const backdrop = useBackdrop(backdrops ?? []);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
@@ -389,7 +391,7 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   const topTrailer = trailerAction(trailer, secureMode ?? false);
   const titleActions = topTrailer || onToggleFavorite || onAddToList ? <>
     {topTrailer && (topTrailer.kind === "external"
-      ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")}>
+      ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")} aria-label={t("trailers.openOnYouTube")}>
         <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
       : <button type="button" className="title-action trailer" title={t("trailers.openHint")} aria-label={t("trailers.watch")}
         onClick={() => onTrailer?.(topTrailer.trailer)}><Play/><span className="title-action-label">{t("detail.action.trailer")}</span></button>)}
@@ -399,7 +401,7 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
     {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
       onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
   </> : null;
-  const chipRow = chips || titleActions ? <div className="library-detail-chips">{chips}{titleActions}</div> : undefined;
+  const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
   const copy = <>
     <h2>{title}</h2>
     {subtitle && <p className="meta-line">{subtitle}</p>}
