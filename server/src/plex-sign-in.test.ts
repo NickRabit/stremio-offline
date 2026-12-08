@@ -241,3 +241,17 @@ test("a Plex reauthentication shows only the connection's own server", async () 
   assert.equal(view.state, "linked");
   assert.deepEqual(view.resources?.map((resource) => resource.name), ["Home"]);
 });
+
+test("a pending Plex sign-in belongs to the session that started it, not to the whole account", async () => {
+  const plex = await fakePlexTv();
+  const store = new PlexSignInStore({ transportFactory: () => plex.transport });
+  const tab = (session: string) => ({ ...authority(), session });
+  const first = await store.create(tab("sid-one"), { purpose: "create" });
+  const second = await store.create(tab("sid-two"), { purpose: "create" });
+  // The other device's sign-in did not replace this one, and neither session can read the other's.
+  assert.deepEqual(await store.poll(tab("sid-one"), first.handle), { state: "pending" });
+  assert.deepEqual(await store.poll(tab("sid-two"), second.handle), { state: "pending" });
+  await assert.rejects(store.poll(tab("sid-two"), first.handle), { code: "invalid-input" });
+  await assert.rejects(store.poll(tab("sid-one"), second.handle), { code: "invalid-input" });
+  await assert.rejects(store.poll(authority(), first.handle), { code: "invalid-input" });
+});

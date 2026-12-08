@@ -256,7 +256,11 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     const user = currentUser(req);
     if (!user) throw new ResourceError(401, "AUTH_REQUIRED");
     const permissionStamp = user.permissionsVersion;
-    const authority: MediaServerAuthority = { actor: { id: user.id, secret: user.secret }, assertCurrent: () => requireAccess(req) };
+    const authority: MediaServerAuthority = {
+      actor: { id: user.id, secret: user.secret },
+      session: ownerOf(req).sid,
+      assertCurrent: () => requireAccess(req),
+    };
     const library = req.method === "GET" && member ? deps.store.remoteLibraries().find((entry) => entry.id === req.params.id) : undefined;
     const connection = library ? deps.store.mediaConnections().find((entry) => entry.id === library.connectionId) : undefined;
     const controller = new AbortController();

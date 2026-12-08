@@ -61,6 +61,7 @@ interface PendingSignIn {
   handle: string;
   actorId: string;
   actorSecret: string;
+  actorSession?: string;
   purpose: "create" | "reauthenticate";
   clientId: string;
   connectionId?: string;
@@ -206,7 +207,7 @@ export class PlexSignInStore {
     // A new sign-in from the same session replaces the old one: a dialog closed and reopened
     // must not be locked out until the earlier code expires.
     for (const [key, entry] of this.pending) {
-      if (this.sessionKeyFor(entry.actorId, entry.actorSecret) === session) this.pending.delete(key);
+      if (this.sessionKeyFor(entry.actorId, entry.actorSecret, entry.actorSession) === session) this.pending.delete(key);
     }
     if (this.pending.size >= MAX_PENDING) throw new MediaServerError("busy", "Too many Plex sign-ins are pending.");
     if (input.purpose !== "create" && input.purpose !== "reauthenticate") throw invalid("The Plex sign-in purpose is not supported.");
@@ -218,6 +219,7 @@ export class PlexSignInStore {
       handle,
       actorId: authority.actor.id,
       actorSecret: authority.actor.secret,
+      ...(authority.session === undefined ? {} : { actorSession: authority.session }),
       purpose: input.purpose,
       clientId: input.connectionId ?? `mconn_${randomBytes(16).toString("hex")}`,
       ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
@@ -357,18 +359,19 @@ export class PlexSignInStore {
 
   private requireOwned(authority: MediaServerAuthority, handle: string): PendingSignIn {
     const entry = typeof handle === "string" ? this.pending.get(handle) : undefined;
-    if (!entry || entry.actorId !== authority.actor.id || entry.actorSecret !== authority.actor.secret) {
+    if (!entry || entry.actorId !== authority.actor.id || entry.actorSecret !== authority.actor.secret
+      || entry.actorSession !== authority.session) {
       throw invalid("The Plex sign-in was not found.");
     }
     return entry;
   }
 
   private sessionKey(authority: MediaServerAuthority): string {
-    return this.sessionKeyFor(authority.actor.id, authority.actor.secret);
+    return this.sessionKeyFor(authority.actor.id, authority.actor.secret, authority.session);
   }
 
-  private sessionKeyFor(actorId: string, actorSecret: string): string {
-    return JSON.stringify([actorId, actorSecret]);
+  private sessionKeyFor(actorId: string, actorSecret: string, actorSession: string | undefined): string {
+    return JSON.stringify([actorId, actorSecret, actorSession ?? null]);
   }
 
   private isExpired(entry: PendingSignIn): boolean {
