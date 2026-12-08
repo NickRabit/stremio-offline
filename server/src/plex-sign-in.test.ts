@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { readPlexDevOverrides } from "./plex-dev.js";
 import { PlexSignInStore } from "./plex-sign-in.js";
 import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
+import { MediaServerError } from "./media-server-types.js";
 import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
 
 const fixture = async (name: string): Promise<unknown> =>
@@ -123,6 +124,29 @@ test("concurrent Plex polls share one upstream request and handles are session-b
   assert.equal(plex.calls.filter((call) => call.operation === "pollPin").length, 1);
   await assert.rejects(store.poll(authority("usr_other"), created.handle), { code: "invalid-input" });
   await assert.rejects(store.poll(authority("usr_admin", "other-secret"), created.handle), { code: "invalid-input" });
+});
+
+test("one Plex poll leaving early does not fail the other poll sharing its request", async () => {
+  const plex = await fakePlexTv();
+  const base = plex.transport;
+  const transport: MediaServerTransport<PlexTvOperationArgs> = {
+    ...base,
+    requestJson: (async (operation: keyof PlexTvOperationArgs, args: never, token?: string, signal?: AbortSignal) => {
+      if (operation !== "pollPin") return base.requestJson(operation, args, token, signal);
+      plex.calls.push({ operation });
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new MediaServerError("cancelled", "left")), { once: true });
+      });
+    }) as MediaServerTransport<PlexTvOperationArgs>["requestJson"],
+  };
+  const store = new PlexSignInStore({ transportFactory: () => transport });
+  const created = await store.create(authority(), { purpose: "create" });
+  const leaving = new AbortController();
+  const first = store.poll(authority(), created.handle, leaving.signal);
+  const second = store.poll(authority(), created.handle);
+  leaving.abort();
+  await assert.rejects(first, { code: "cancelled" });
+  assert.deepEqual(await second, { state: "pending" });
 });
 
 test("Plex sign-ins expire, are single-use and are capacity-limited before network work", async () => {

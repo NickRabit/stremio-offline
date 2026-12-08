@@ -78,6 +78,13 @@ test("the key is a hex digest of the parts and names no tag, token or address", 
   assert.notEqual(keyOf("tag-secret", "tile"), keyOf("tag-secret"));
 });
 
+test("a library identity separates the keys of a rebuilt section and leaves other kinds unchanged", () => {
+  const parts = { connectionId: "conn-1", targetKind: "item", itemId: "item-1", imageType: "Primary", size: "", tag: "t1" } as const;
+  assert.notEqual(remoteImageKey({ ...parts, libraryUuid: "uuid-old" }), remoteImageKey({ ...parts, libraryUuid: "uuid-new" }));
+  assert.notEqual(remoteImageKey({ ...parts, libraryUuid: "uuid-old" }), remoteImageKey(parts));
+  assert.equal(remoteImageKey(parts), keyOf("t1"), "a key without a library identity is the one it always was");
+});
+
 test("loading the remote image index keeps at most eight stats in flight", async () => {
   await withDir(async (dir) => {
     await Promise.all(Array.from({ length: 50 }, (_, index) => plant(dir, index, 1, 1000 + index)));

@@ -232,6 +232,16 @@ describe("home cache", () => {
       ]);
     });
 
+    it("drops a child's list card whose only destination is its media-server library", () => {
+      const childRemote: HomeCard = {
+        kind: "list-title", key: "list:lst:movie:tt7", type: "movie", id: "tt7", name: "Kid", title: "Kid",
+        poster: "https://images.example/kid.jpg", available: ["plex"],
+        remote: { provider: "plex", libraryId: "rlib", itemId: "i7", itemType: "movie" },
+      };
+      const result = redactCachedHome(home([childRemote, catalogue]));
+      expect(result.rows.resume?.items).toEqual([catalogue]);
+    });
+
     it("drops a suggestion poster that points at media-server artwork and keeps the card", () => {
       const suggestion: HomeCard = {
         kind: "confirm", key: "s", libraryId: "lib", library: "Films", label: "guess.mkv", path: "Films/guess.mkv",

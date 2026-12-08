@@ -2429,6 +2429,7 @@ export class MediaServerManager {
         imageType,
         size: size ?? "",
         tag: versionTag,
+        ...(library.remoteUuid === undefined ? {} : { libraryUuid: library.remoteUuid }),
       });
       const body = await this.remoteImages!.open(key, request, (upstreamSignal) =>
         this.imageUpstream(connection, upstreamSignal, () => session.transport.requestArtwork(upstream, session.token, upstreamSignal)));
@@ -2863,6 +2864,7 @@ export class MediaServerManager {
         args.range,
         proof.playSessionId,
         request,
+        reference.versionStamp,
       );
     } catch (error) {
       slot.release();
@@ -3401,12 +3403,19 @@ export class MediaServerManager {
     range: string | undefined,
     playSessionId: string | undefined,
     signal: AbortSignal,
+    expectedStamp?: string,
   ): Promise<Response> {
     const resolved = session.provider.originalPath
       ? await this.upstream(connection, signal, () => session.provider.originalPath!(
         session.token, connection.accountId, itemId, mediaSourceId, signal,
       ))
       : undefined;
+    // A copy resumes onto bytes of the revision it recorded. If the file was replaced since, a
+    // range of the new one would be appended to the old prefix; the copy fails instead, and its
+    // next start sees the new stamp and begins again from the first byte.
+    if (expectedStamp !== undefined && resolved !== undefined && resolved.stamp !== expectedStamp) {
+      throw new MediaServerError("invalid-response", "The media-server original changed during the copy.");
+    }
     return this.originalUpstream(connection, signal, () => session.transport.requestOriginal({
       itemId,
       mediaSourceId,

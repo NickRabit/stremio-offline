@@ -461,7 +461,8 @@ function readConfigurationExport(input: unknown): { connections: ExportedMediaCo
     if (capabilitiesOf(provider)?.namespacedItemIds === true && library.remoteUuid === undefined) {
       throw invalid("The exported library has no section UUID.");
     }
-    const key = JSON.stringify([library.connectionId, library.remoteId]);
+    // The same identity attaching uses: a rebuilt section reuses its key under a new UUID.
+    const key = JSON.stringify([library.connectionId, library.remoteId, library.remoteUuid ?? null]);
     if (seenRemote.has(key)) throw invalid("The exported configuration repeats a remote library.");
     seenRemote.add(key);
     libraries.push(library);

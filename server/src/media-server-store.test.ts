@@ -620,3 +620,18 @@ test("a restored Plex library without its section UUID is refused; Jellyfin need
     "c07adaeb-12cf-4fa0-9127-576cd6a378f2");
   assert.equal(prepareMediaServerConfiguration(configuration("jellyfin", "http://192.168.1.5:8096")).libraries.length, 1);
 });
+
+test("a restore keeps a rebuilt Plex section beside the old one, as attaching does, and refuses a true repeat", () => {
+  const connectionId = "mconn_" + "a".repeat(32);
+  const library = (id: string, remoteUuid: string) => ({
+    id: "rlib_" + id.repeat(32), connectionId, remoteId: "1", name: "Films", type: "movie", order: 0,
+    showOnHome: true, showInContinueWatching: true, remoteUuid,
+  });
+  const configuration = (libraries: unknown[]) => ({
+    version: 1,
+    connections: [{ id: connectionId, provider: "plex", name: "P", baseUrl: "https://1-2-3-4.0123456789abcdef0123456789abcdef.plex.direct:32400", allowLan: true, allowLoopback: false, serverId: "srv", accountId: "1" }],
+    libraries,
+  });
+  assert.equal(prepareMediaServerConfiguration(configuration([library("b", "uuid-old"), library("c", "uuid-new")])).libraries.length, 2);
+  assert.throws(() => prepareMediaServerConfiguration(configuration([library("b", "uuid-old"), library("c", "uuid-old")])), /repeats a remote library/);
+});

@@ -183,6 +183,10 @@ const plexTvTransportConfig = (dev: PlexDevOverrides, deviceId: string): MediaSe
     ? { baseUrl: "https://plex.tv", allowLan: false, allowLoopback: false, deviceId }
     : { baseUrl: dev.plexTvUrl, allowLan: false, allowLoopback: true, deviceId };
 
+const cancellation = (error: unknown): boolean =>
+  (error instanceof MediaServerError && error.code === "cancelled")
+  || (error instanceof Error && error.name === "AbortError");
+
 export class PlexSignInStore {
   private readonly pending = new Map<string, PendingSignIn>();
   private readonly clock: () => number;
@@ -265,7 +269,13 @@ export class PlexSignInStore {
     if (entry.linked) return this.view(entry);
     const now = this.clock();
     if (entry.poll) {
-      await entry.poll;
+      try {
+        await entry.poll;
+      } catch (error) {
+        // Another request that left early ended the shared poll; this one answers from what is
+        // known, and its next poll asks plex.tv again.
+        if (signal?.aborted || !cancellation(error)) throw error;
+      }
       authority.assertCurrent();
       if (this.isExpired(entry)) {
         this.pending.delete(handle);

@@ -329,7 +329,7 @@ test("a granted member browses, opens, lists versions and fetches a Plex origina
     await response.body?.cancel();
     assert.equal(response.status, 200);
     assert.equal(harness.server.originalRequests.at(-1)!.path, "/library/parts/3/1796682542/file.mkv");
-    assert.equal(await harness.manager.remoteVersionStamp(authority(member), {
+    const download = {
       schemaVersion: 1,
       ownerUserId: member.id,
       connectionId: stored.id,
@@ -340,7 +340,17 @@ test("a granted member browses, opens, lists versions and fetches a Plex origina
       accountId: stored.accountId,
       itemId: "2",
       mediaSourceId: "3",
-    }), "1796682542:335288");
+    } as const;
+    assert.equal(await harness.manager.remoteVersionStamp(authority(member), download), "1796682542:335288");
+    // A resume names the revision it began on; a replaced file is refused rather than spliced.
+    const resumed = await harness.manager.openDownloadOriginal(authority(member), { ...download, versionStamp: "1796682542:335288" }, { method: "GET", range: "bytes=10-" });
+    await resumed.body?.cancel();
+    const before = harness.server.originalRequests.length;
+    await assert.rejects(
+      harness.manager.openDownloadOriginal(authority(member), { ...download, versionStamp: "1700000000:335288" }, { method: "GET", range: "bytes=10-" }),
+      { code: "invalid-response" },
+    );
+    assert.equal(harness.server.originalRequests.length, before, "no bytes of the replaced file are read");
   } finally {
     await harness.close();
   }

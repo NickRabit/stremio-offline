@@ -162,6 +162,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   const itemTypes = new Map<string, ProviderItemType>();
   const metadataCache = new Map<string, { body: unknown; at: number }>();
   const indexes = new Map<string, IndexEntry>();
+  const indexBuilds = new Map<string, { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number }>();
   const indexWarnings = new Set<string>();
 
   const requestRoot = plex.requestJson as (
@@ -536,6 +537,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
 
     if (target.kind === "item") {
       const parentType = itemTypes.get(target.id);
+      if (options.type === "episode" && parentType === "series" && options.season !== undefined) {
+        return seasonEpisodes(token, accountId, target, library, options.season, start, limit, search, signal);
+      }
       const useLeaves = options.type === "episode" && parentType === "series";
       const operation = useLeaves ? "allLeaves" : "children";
       const args = {
@@ -595,6 +599,40 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return page;
   }
 
+  /** One season's episodes of a show, paged within the season. The show's whole episode list
+   *  filtered afterwards would page past a season that starts beyond its first page. */
+  async function seasonEpisodes(
+    token: string,
+    accountId: string,
+    target: ProviderTarget,
+    library: ProviderLibraryScope,
+    seasonNumber: number,
+    start: number,
+    limit: number,
+    search: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderPage> {
+    let season: ProviderItem | undefined;
+    for (let offset = 0; season === undefined; offset += PAGE_MAX) {
+      const seasons = await sectionPage(
+        token, accountId, target, library, "children",
+        { ratingKey: target.id, start: offset, size: PAGE_MAX }, offset, PAGE_MAX, "", signal,
+        { field: "parentRatingKey", id: target.id },
+        (item) => item.type === "season",
+      );
+      season = seasons.items.find((item) => item.season === seasonNumber);
+      if (seasons.rawCount === 0 || offset + seasons.rawCount >= seasons.total) break;
+    }
+    if (season === undefined) return { items: [], total: 0 };
+    const result = await sectionPage(
+      token, accountId, target, library, "children",
+      { ratingKey: season.id, start, size: limit }, start, limit, search, signal,
+      { field: "grandparentRatingKey", id: target.id },
+      (item) => item.type === "episode" && item.season === seasonNumber,
+    );
+    return { items: result.items, total: result.total, ...(result.cursor === undefined ? {} : { cursor: result.cursor }) };
+  }
+
   async function pageItems(
     token: string,
     accountId: string,
@@ -631,6 +669,20 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
         throw invalid("The Plex paging cursor does not belong to this query.");
       }
       start = decoded.offset;
+    }
+    if (target.kind === "item") {
+      // A show or season names its own episodes: the section-wide listing would mix in every
+      // other show of the library.
+      const parentType = itemTypes.get(target.id) ?? (await detail(token, accountId, target.id, signal)).type;
+      if (parentType !== "series" && parentType !== "season") return { items: [], total: 0 };
+      const leaves = parentType === "series";
+      const result = await sectionPage(
+        token, accountId, target, library, leaves ? "allLeaves" : "children",
+        { ratingKey: target.id, start, size: limit }, start, limit, search, signal,
+        { field: leaves ? "grandparentRatingKey" : "parentRatingKey", id: target.id },
+        (item) => item.type === "episode",
+      );
+      return { items: result.items, total: result.total, ...(result.cursor === undefined ? {} : { cursor: result.cursor }) };
     }
     const known = sectionTypes.get(library.remoteId);
     const types = known === "movie" ? [1] : known === "series" ? [4] : [1, 4];
@@ -874,7 +926,10 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   const indexKey = (library: ProviderLibraryScope, type: "movie" | "series") =>
     `${library.remoteId}:${library.uuid ?? ""}:${type}`;
 
-  async function buildIndex(
+  /** The section's provider-id index. Callers that miss at the same time share one scan of the
+   *  section instead of each paging through it; each caller can stop waiting on its own, and the
+   *  scan is cancelled only when the last one has gone. */
+  function buildIndex(
     token: string,
     accountId: string,
     library: ProviderLibraryScope,
@@ -883,7 +938,54 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   ): Promise<IndexEntry | undefined> {
     const key = indexKey(library, type);
     const cached = indexes.get(key);
-    if (cached && Date.now() - cached.at <= INDEX_TTL_MS) return cached;
+    if (cached && Date.now() - cached.at <= INDEX_TTL_MS) return Promise.resolve(cached);
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    let build = indexBuilds.get(key);
+    if (!build) {
+      const controller = new AbortController();
+      const shared = { controller, waiters: 0 } as { promise: Promise<IndexEntry | undefined>; controller: AbortController; waiters: number };
+      shared.promise = scanIndex(token, accountId, library, type, key, controller.signal)
+        .finally(() => { if (indexBuilds.get(key) === shared) indexBuilds.delete(key); });
+      // A scan nobody waits for any more must not surface as an unhandled rejection.
+      shared.promise.catch(() => undefined);
+      build = shared;
+      indexBuilds.set(key, build);
+    }
+    const joined = build;
+    joined.waiters += 1;
+    return new Promise<IndexEntry | undefined>((resolve, reject) => {
+      let done = false;
+      const leave = () => {
+        if (done) return false;
+        done = true;
+        signal?.removeEventListener("abort", onAbort);
+        joined.waiters -= 1;
+        return true;
+      };
+      const onAbort = () => {
+        if (!leave()) return;
+        if (joined.waiters === 0) {
+          if (indexBuilds.get(key) === joined) indexBuilds.delete(key);
+          joined.controller.abort(signal!.reason);
+        }
+        reject(signal!.reason);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      joined.promise.then(
+        (entry) => { if (leave()) resolve(entry); },
+        (error: unknown) => { if (leave()) reject(error); },
+      );
+    });
+  }
+
+  async function scanIndex(
+    token: string,
+    accountId: string,
+    library: ProviderLibraryScope,
+    type: "movie" | "series",
+    key: string,
+    signal: AbortSignal,
+  ): Promise<IndexEntry | undefined> {
     const target: ProviderTarget = { kind: "library", id: library.remoteId };
     const ids = new Map<string, string[]>();
     let read = 0;

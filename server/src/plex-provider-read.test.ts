@@ -33,7 +33,7 @@ function transport(handler: (call: Call) => Reply): {
     requestJsonWithHeaders: async (operation, args, token) => {
       const call = { operation, args: structuredClone(args), ...(token === undefined ? {} : { token }) };
       calls.push(call);
-      const reply = handler(call);
+      const reply = await handler(call);
       if (isEnvelope(reply)) {
         return { body: reply.body, headers: reply.headers instanceof Headers ? reply.headers : new Headers(reply.headers) };
       }
@@ -510,4 +510,113 @@ test("a Plex search across films and shows pages past the first page", async () 
   } while (cursor !== undefined);
   assert.equal(seen.length, 25);
   assert.equal(new Set(seen).size, 25);
+});
+
+const showRows = (rows: Array<Record<string, unknown>>, total = rows.length, offset = 0) => ({
+  MediaContainer: {
+    size: rows.length,
+    totalSize: total,
+    offset,
+    librarySectionID: Number(shows.remoteId),
+    librarySectionUUID: shows.uuid,
+    Metadata: rows,
+  },
+});
+const episodeRow = (ratingKey: string, show: string, season: string, seasonNumber: number, episode: number) => ({
+  ratingKey, type: "episode", title: `E${episode}`, grandparentRatingKey: show, grandparentTitle: `Show ${show}`,
+  parentRatingKey: season, parentIndex: seasonNumber, index: episode, librarySectionID: Number(shows.remoteId),
+});
+const seasonRow = (ratingKey: string, show: string, seasonNumber: number) => ({
+  ratingKey, type: "season", title: `Season ${seasonNumber}`, parentRatingKey: show, index: seasonNumber,
+  librarySectionID: Number(shows.remoteId),
+});
+const showRow = (ratingKey: string) => ({ ratingKey, type: "show", title: `Show ${ratingKey}`, librarySectionID: Number(shows.remoteId) });
+
+test("Plex play-random under a show or season reads only that parent's episodes", async () => {
+  const made = transport(({ operation, args }) => {
+    if (operation === "metadata") {
+      if (args.ratingKey === "3") return showRows([showRow("3")]);
+      if (args.ratingKey === "31") return showRows([seasonRow("31", "3", 1)]);
+    }
+    if (operation === "allLeaves" && args.ratingKey === "3") {
+      return showRows([episodeRow("301", "3", "31", 1, 1), episodeRow("302", "3", "31", 1, 2)]);
+    }
+    if (operation === "children" && args.ratingKey === "31") return showRows([episodeRow("301", "3", "31", 1, 1)]);
+    // The section-wide listing holds another show too; an item target must never read it.
+    if (operation === "sectionAll") return showRows([episodeRow("301", "3", "31", 1, 1), episodeRow("801", "8", "81", 1, 1)]);
+    throw new MediaServerError("not-found", "unexpected request");
+  });
+  const options = { limit: 10, includeItemTypes: "Movie,Episode,MusicVideo" } as const;
+  const show = await made.provider.pageItems("token", "account", { kind: "item", id: "3" }, shows, options);
+  assert.deepEqual(show.items.map((item) => item.id), ["301", "302"]);
+  const season = await made.provider.pageItems("token", "account", { kind: "item", id: "31" }, shows, options);
+  assert.deepEqual(season.items.map((item) => item.id), ["301"]);
+  assert.equal(made.calls.some((call) => call.operation === "sectionAll"), false);
+});
+
+test("Plex pages one season of a show even when it starts past the show's first page of episodes", async () => {
+  const made = transport(({ operation, args }) => {
+    if (operation === "metadata" && args.ratingKey === "3") return showRows([showRow("3")]);
+    if (operation === "children" && args.ratingKey === "3") {
+      return showRows([seasonRow("31", "3", 1), seasonRow("32", "3", 2)]);
+    }
+    if (operation === "children" && args.ratingKey === "32") {
+      return showRows([episodeRow("501", "3", "32", 2, 1)], 1, args.start);
+    }
+    // The whole show's episodes: season 2 begins beyond the first page of 200.
+    if (operation === "allLeaves") {
+      return showRows(Array.from({ length: args.size }, (_, index) => episodeRow(String(1000 + index), "3", "31", 1, index + 1)), 201, args.start);
+    }
+    throw new MediaServerError("not-found", "unexpected request");
+  });
+  await made.provider.detail("token", "account", "3");
+  const page = await made.provider.pageDirectory("token", "account", { kind: "item", id: "3" }, shows, {
+    mode: "titles", type: "episode", season: 2, limit: 200, sort: "name", order: "asc",
+  });
+  assert.deepEqual(page.items.map((item) => [item.id, item.season, item.episode]), [["501", 2, 1]]);
+  assert.equal(page.total, 1);
+  assert.equal(made.calls.some((call) => call.operation === "allLeaves"), false);
+});
+
+test("Plex catalogue misses arriving together share one scan of the section", async () => {
+  const data = await fixture("films-all");
+  const made = transport(({ operation, args }) => {
+    if (operation === "sectionAll") {
+      if (args.guid !== undefined) return { MediaContainer: { ...data.MediaContainer, size: 0, totalSize: 0, Metadata: [] } };
+      return structuredClone(data);
+    }
+    if (operation === "metadata") {
+      const row = data.MediaContainer.Metadata.find((item: Record<string, unknown>) => item.ratingKey === args.ratingKey);
+      return { MediaContainer: { ...data.MediaContainer, size: row ? 1 : 0, Metadata: row ? [row] : [] } };
+    }
+    throw new MediaServerError("not-found", "unexpected request");
+  });
+  const target = { kind: "library", id: "1" } as const;
+  await Promise.all([
+    made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999991" }, "movie"),
+    made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999992" }, "movie"),
+  ]);
+  assert.equal(made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined).length, 1);
+});
+
+test("a Plex index scan one caller leaves keeps running for the caller still waiting", async () => {
+  const data = await fixture("films-all");
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const made = transport(({ operation, args }) => {
+    if (operation === "sectionAll") {
+      if (args.guid !== undefined) return { MediaContainer: { ...data.MediaContainer, size: 0, totalSize: 0, Metadata: [] } };
+      return gate.then(() => structuredClone(data));
+    }
+    throw new MediaServerError("not-found", "unexpected request");
+  });
+  const target = { kind: "library", id: "1" } as const;
+  const leaving = new AbortController();
+  const first = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999991" }, "movie", undefined, leaving.signal);
+  const second = made.provider.findByProviderIds("token", "account", target, films, { imdb: "tt9999992" }, "movie");
+  await new Promise((resolve) => setImmediate(resolve));
+  leaving.abort(new MediaServerError("cancelled", "left"));
+  release();
+  await assert.rejects(first, { code: "cancelled" });
+  assert.deepEqual(await second, []);
 });

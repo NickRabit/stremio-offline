@@ -91,6 +91,8 @@ function redactResumeCatalogue(card: Extract<HomeCard, { kind: "resume-catalogue
 function redactListTitle(card: Extract<HomeCard, { kind: "list-title" }>): HomeCard | undefined {
   // These libraries alone make the title visible. Until the row answers, it stays hidden.
   if (card.remoteOrigins !== undefined && card.remoteOrigins.length > 0) return undefined;
+  // A child's card opens straight in its library; with no local copy that library is all it has.
+  if (card.remote !== undefined && card.local === undefined) return undefined;
   const available = card.available.filter((entry) => entry === "local");
   if (card.remote === undefined && available.length === card.available.length) return withoutRemoteArtwork(card);
   const { remote: _remote, ...rest } = card;
