@@ -443,3 +443,33 @@ test("Plex matching gives no answer for an index over its row cap", async () => 
     1,
   );
 });
+
+test("Plex keeps the order it was asked for and merges two listings by the same key", async () => {
+  const row = (ratingKey: string, type: "movie" | "show", title: string, addedAt: number) =>
+    ({ ratingKey, key: `/library/metadata/${ratingKey}`, type, title, addedAt, librarySectionID: 1, librarySectionUUID: films.uuid });
+  const listing = (rows: unknown[]) => ({
+    MediaContainer: { size: rows.length, totalSize: rows.length, offset: 0, librarySectionID: 1, librarySectionUUID: films.uuid, Metadata: rows },
+  });
+  const newestFirst = transport(() => listing([row("30", "movie", "Zulu", 3000), row("20", "movie", "Mike", 2000), row("10", "movie", "Alpha", 1000)]));
+  const added = await newestFirst.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+    mode: "titles", type: "movie", sort: "added", order: "desc", limit: 20,
+  });
+  assert.equal(newestFirst.calls[0]!.args.sort, "addedAt:desc");
+  assert.deepEqual(added.items.map((item) => item.name), ["Zulu", "Mike", "Alpha"]);
+
+  const descending = transport(() => listing([row("30", "movie", "Zulu", 1), row("10", "movie", "Alpha", 1)]));
+  const names = await descending.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+    mode: "titles", type: "movie", sort: "name", order: "desc", limit: 20,
+  });
+  assert.equal(descending.calls[0]!.args.sort, "titleSort:desc");
+  assert.deepEqual(names.items.map((item) => item.name), ["Zulu", "Alpha"]);
+
+  const mixed = transport((call) => listing(call.args.type === 1
+    ? [row("31", "movie", "Bravo", 3000), row("11", "movie", "Echo", 1000)]
+    : [row("21", "show", "Delta", 2000)]));
+  const merged = await mixed.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+    mode: "titles", sort: "added", order: "desc", limit: 20,
+  });
+  assert.deepEqual(mixed.calls.map((call) => call.args.sort), ["addedAt:desc", "addedAt:desc"]);
+  assert.deepEqual(merged.items.map((item) => item.name), ["Bravo", "Delta", "Echo"]);
+});

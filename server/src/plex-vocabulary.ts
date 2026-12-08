@@ -10,6 +10,10 @@ import type {
 } from "./media-server-security.js";
 import { MediaServerError } from "./media-server-types.js";
 
+/** The section listings the provider asks for: a field, ascending unless `:desc`. */
+export const PLEX_SECTION_SORTS = ["titleSort", "titleSort:desc", "addedAt", "addedAt:desc"] as const;
+export type PlexSectionSort = typeof PLEX_SECTION_SORTS[number];
+
 export interface PlexOperationArgs {
   identity: Record<string, never>;
   ownerProbe: Record<string, never>;
@@ -17,7 +21,7 @@ export interface PlexOperationArgs {
   sectionAll: {
     key: string;
     type: 1 | 2 | 4;
-    sort: "titleSort" | "addedAt:desc";
+    sort: PlexSectionSort;
     start: number;
     size: number;
     title?: string;
@@ -117,14 +121,15 @@ const sectionAll = (baseUrl: string, args: Record<string, unknown>): BuiltReques
   const key = ratingKey(args.key);
   const type = args.type;
   if (type !== 1 && type !== 2 && type !== 4) throw invalid("The Plex section type is not allowed.");
-  if (args.sort !== "titleSort" && args.sort !== "addedAt:desc") throw invalid("The Plex sort is not allowed.");
+  const sort = PLEX_SECTION_SORTS.find((allowed) => allowed === args.sort);
+  if (sort === undefined) throw invalid("The Plex sort is not allowed.");
   const start = pageStart(args.start);
   const limit = pageSize(args.size);
   const title = boundedTerm(args.title);
   const guid = externalGuid(args.guid);
   const query = new URLSearchParams();
   query.set("type", String(type));
-  query.set("sort", args.sort);
+  query.set("sort", sort);
   query.set("includeGuids", "1");
   if (title !== undefined) query.set("title", title);
   if (guid !== undefined) query.set("guid", guid);
