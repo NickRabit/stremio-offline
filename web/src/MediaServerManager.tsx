@@ -529,7 +529,7 @@ function ConnectionDialog({ kinds, onClose, onDone }: { kinds: readonly MediaSer
         </select>
       </label>
       <label><span>{t("mediaServer.name")}</span>
-        <input value={name} autoComplete="off" placeholder={t("mediaServer.namePlaceholder")} aria-label={t("mediaServer.name")} disabled={busy} onChange={(event) => setName(event.target.value)}/>
+        <input value={name} autoComplete="off" placeholder={t("mediaServer.namePlaceholder", { kind: mediaServerLabel(provider) })} aria-label={t("mediaServer.name")} disabled={busy} onChange={(event) => setName(event.target.value)}/>
       </label>
       {plex ? <PlexSignInStep purpose={{ purpose: "create" }} busy={busy} onError={setError} onChoice={setPlexChoice}
         onPrefillName={(value) => setName((current) => current.trim() ? current : value)}/> : <>

@@ -2540,7 +2540,7 @@ export const en = {
   "mediaServer.provider.plex": "Plex",
   "mediaServer.provider.unknown": "Media server",
   "mediaServer.name": "Display name",
-  "mediaServer.namePlaceholder": "Living room Jellyfin",
+  "mediaServer.namePlaceholder": "Living room {kind}",
   "mediaServer.baseUrl": "Server address",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
   "mediaServer.baseUrlHint": "The address of the media server, including https://.",

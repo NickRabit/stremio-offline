@@ -2536,7 +2536,7 @@ export const cs: Catalog = {
   "mediaServer.provider.plex": "Plex",
   "mediaServer.provider.unknown": "Mediální server",
   "mediaServer.name": "Zobrazovaný název",
-  "mediaServer.namePlaceholder": "Jellyfin v obýváku",
+  "mediaServer.namePlaceholder": "{kind} v obýváku",
   "mediaServer.baseUrl": "Adresa serveru",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
   "mediaServer.baseUrlHint": "Adresa mediálního serveru včetně https://.",

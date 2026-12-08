@@ -2443,7 +2443,7 @@ export const ptBR: Catalog = {
   "mediaServer.provider.plex": "Plex",
   "mediaServer.provider.unknown": "Servidor de mídia",
   "mediaServer.name": "Nome exibido",
-  "mediaServer.namePlaceholder": "Jellyfin da sala",
+  "mediaServer.namePlaceholder": "{kind} da sala",
   "mediaServer.baseUrl": "Endereço do servidor",
   "mediaServer.baseUrlPlaceholder": "https://jellyfin.example.com",
   "mediaServer.baseUrlHint": "O endereço do servidor de mídia, incluindo https://.",
