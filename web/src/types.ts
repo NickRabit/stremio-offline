@@ -98,6 +98,7 @@ export interface TitleRatings {
   rottenTomatoes?: number;
   metacritic?: number;
   letterboxd?: number;
+  links?: { rottenTomatoes?: string; metacritic?: string; letterboxd?: string };
 }
 export interface TitleVideo {
   key: string;

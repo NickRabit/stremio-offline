@@ -4031,7 +4031,7 @@ export function App() {
   const detailWatchTitle = t(detailWatchlisted ? "watchlist.remove" : "watchlist.add");
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
-    links={detailLinks} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
+    onTrailer={setTrailerOpen} secureMode={settings.secureMode}
     leading={(catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable)) && (catalogueFollow
       ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setDetailFollowOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{catalogueFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button>
       : <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}/> : undefined;
@@ -4221,6 +4221,7 @@ export function App() {
             } : {})}
             onRead={setDetailRead}
             {...(detailChips ? { chips: detailChips } : {})}
+            siteLinks={detailLinks}
             trailer={detailTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
             hideSpoilers={settings.hideSpoilers === true}
             startedEpisodeIds={catalogueStartedEpisodeIds}

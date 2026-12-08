@@ -45,6 +45,8 @@ export interface TitleRatings {
   rottenTomatoes?: number;
   metacritic?: number;
   letterboxd?: number;
+  /** The title's page on Rotten Tomatoes, Metacritic and Letterboxd, beside each score. */
+  links?: { rottenTomatoes?: string; metacritic?: string; letterboxd?: string };
 }
 
 export interface TitleVideo {
@@ -702,6 +704,7 @@ export async function titleExtras(
       ...(mdblist.rottenTomatoes != null ? { rottenTomatoes: mdblist.rottenTomatoes } : {}),
       ...(mdblist.metacritic != null ? { metacritic: mdblist.metacritic } : {}),
       ...(mdblist.letterboxd != null ? { letterboxd: mdblist.letterboxd } : {}),
+      ...(mdblist.links ? { links: mdblist.links } : {}),
     },
     videos: part?.videos ?? [],
     ...(part?.ageRating ? { ageRating: part.ageRating } : {}),

@@ -232,3 +232,34 @@ test("an MDBList lookup that never answers ends at its deadline", async (t) => {
   const elapsed = Date.now() - started;
   assert.ok(elapsed >= 4_500 && elapsed < 7_000, `ended after ${elapsed} ms`);
 });
+
+test("MDBList builds each site's link from its path and refuses any other shape", async (t) => {
+  fresh(t);
+  const answer = (rows: unknown[]) => { const fetchImpl: FetchLike = async () => json({ ratings: rows }); return { fetchImpl }; };
+  // The shapes MDBList answered for One Battle After Another and Breaking Bad.
+  assert.deepEqual(await mdblistRatings("movie", { provider: "imdb", value: "tt30144839" }, "secret", answer([
+    { source: "tomatoes", value: 94, url: "/m/one_battle_after_another", fresh: 1 },
+    { source: "metacritic", value: 95, url: "/one-battle-after-another" },
+    { source: "letterboxd", value: 4.1, url: "/film/one-battle-after-another/" },
+  ])), {
+    rottenTomatoes: 94, metacritic: 95, letterboxd: 4.1,
+    links: {
+      rottenTomatoes: "https://www.rottentomatoes.com/m/one_battle_after_another",
+      metacritic: "https://www.metacritic.com/movie/one-battle-after-another/",
+      letterboxd: "https://letterboxd.com/film/one-battle-after-another/",
+    },
+  });
+  assert.deepEqual(await mdblistRatings("series", { provider: "imdb", value: "tt0903747" }, "secret", answer([
+    { source: "tomatoes", value: 96, url: "/tv/breaking_bad" },
+    { source: "metacritic", value: 87, url: "/breaking-bad" },
+  ])), {
+    rottenTomatoes: 96, metacritic: 87,
+    links: { rottenTomatoes: "https://www.rottentomatoes.com/tv/breaking_bad", metacritic: "https://www.metacritic.com/tv/breaking-bad/" },
+  });
+  // A full address, another host, a path that climbs or carries a query is no link; the score stays.
+  assert.deepEqual(await mdblistRatings("movie", { provider: "imdb", value: "tt1" }, "secret", answer([
+    { source: "tomatoes", value: 50, url: "https://evil.example/m/x" },
+    { source: "metacritic", value: 60, url: "/../evil" },
+    { source: "letterboxd", value: 3, url: "/film/x?go=evil" },
+  ])), { rottenTomatoes: 50, metacritic: 60, letterboxd: 3 });
+});

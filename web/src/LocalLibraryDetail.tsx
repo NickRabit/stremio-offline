@@ -328,8 +328,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     };
   };
   // Opened as a show with its episode picker, the title is the series, as in the catalogue.
-  const chips = <TitleChips kind={t(episodes ? "catalog.oneSeries" : episode ? "episodes.one" : "catalog.oneMovie")} links={enrichment.links}
-    onTrailer={onTrailer} secureMode={secureMode}/>;
+  const chips = <TitleChips kind={t(episodes ? "catalog.oneSeries" : episode ? "episodes.one" : "catalog.oneMovie")} onTrailer={onTrailer} secureMode={secureMode}/>;
   const facts = [item.year, runtimeLabel(enrichment.meta?.runtime, localeTag()), sources?.length === 1 && item.size ? bytes(item.size) : ""].filter(Boolean).join(" · ");
   const pieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: title });
   const scores = ratingsFrom(titleExtras.extras, enrichment.meta);
@@ -359,7 +358,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(onGallery ? { onGallery: (images) => onGallery(images, item.path, bound) } : {})}
     {...(facts ? { facts } : {})}
     originalLine={pieces.originalLine}
-    ratings={<DetailRatings age={pieces.ageBadge} imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd}/>}
+    ratings={<DetailRatings age={pieces.ageBadge} imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd} {...(scores.links ? { links: scores.links } : {})} sites={enrichment.links ?? []}/>}
     heroExtra={pieces.nextLine}
     {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
     {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}

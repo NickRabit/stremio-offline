@@ -9,6 +9,22 @@ export interface MdblistRatings {
   rottenTomatoes?: number;
   metacritic?: number;
   letterboxd?: number;
+  /** The title's own page on each site, when MDBList names one that looks right. */
+  links?: { rottenTomatoes?: string; metacritic?: string; letterboxd?: string };
+}
+
+/** MDBList gives each site's page as a path; only a path of the expected shape becomes a link,
+ *  so nothing it sends can point a viewer anywhere but the three sites. */
+function siteLink(source: "tomatoes" | "metacritic" | "letterboxd", type: "movie" | "series", url: unknown): string | undefined {
+  if (typeof url !== "string") return undefined;
+  if (source === "tomatoes") {
+    return /^\/(?:m|tv)\/[A-Za-z0-9_-]+\/?$/.test(url) ? `https://www.rottentomatoes.com${url}` : undefined;
+  }
+  if (source === "metacritic") {
+    const slug = /^\/([a-z0-9-]+)\/?$/.exec(url)?.[1];
+    return slug ? `https://www.metacritic.com/${type === "movie" ? "movie" : "tv"}/${slug}/` : undefined;
+  }
+  return /^\/film\/[a-z0-9-]+\/?$/.test(url) ? `https://letterboxd.com${url.endsWith("/") ? url : `${url}/`}` : undefined;
 }
 
 interface CacheEntry {
@@ -56,27 +72,37 @@ const finiteInRange = (value: unknown, minimum: number, maximum: number): number
     ? value
     : undefined;
 
-function parseRatings(value: unknown): MdblistRatings {
+function parseRatings(value: unknown, type: "movie" | "series"): MdblistRatings {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const ratings = (value as { ratings?: unknown }).ratings;
   if (!Array.isArray(ratings)) return {};
   const result: MdblistRatings = {};
+  const links: NonNullable<MdblistRatings["links"]> = {};
   for (const raw of ratings) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-    const row = raw as { source?: unknown; value?: unknown };
+    const row = raw as { source?: unknown; value?: unknown; url?: unknown };
     if (typeof row.source !== "string") continue;
     if (row.source === "tomatoes" && result.rottenTomatoes === undefined) {
       const score = finiteInRange(row.value, 0, 100);
-      if (score !== undefined) result.rottenTomatoes = Math.round(score);
+      if (score === undefined) continue;
+      result.rottenTomatoes = Math.round(score);
+      const link = siteLink("tomatoes", type, row.url);
+      if (link) links.rottenTomatoes = link;
     } else if (row.source === "metacritic" && result.metacritic === undefined) {
       const score = finiteInRange(row.value, 0, 100);
-      if (score !== undefined) result.metacritic = Math.round(score);
+      if (score === undefined) continue;
+      result.metacritic = Math.round(score);
+      const link = siteLink("metacritic", type, row.url);
+      if (link) links.metacritic = link;
     } else if (row.source === "letterboxd" && result.letterboxd === undefined) {
       const score = finiteInRange(row.value, 0, 5);
-      if (score !== undefined) result.letterboxd = Math.round(score * 10) / 10;
+      if (score === undefined) continue;
+      result.letterboxd = Math.round(score * 10) / 10;
+      const link = siteLink("letterboxd", type, row.url);
+      if (link) links.letterboxd = link;
     }
   }
-  return result;
+  return Object.keys(links).length ? { ...result, links } : result;
 }
 
 function remember(key: string, value: MdblistRatings, ttl: number, now: number): void {
@@ -133,7 +159,7 @@ async function runLookup(
       cancelResponseBody(response);
       return { status: response.status };
     }
-    return { status: response.status, ratings: parseRatings(await readJson(response, signal)) };
+    return { status: response.status, ratings: parseRatings(await readJson(response, signal), type) };
   };
   const url = lookupUrl(type, id, apiKey);
   const options = { signal: controller.signal, deadlineMs: TIMEOUT_MS };

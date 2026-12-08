@@ -735,4 +735,12 @@ class TitleExtrasTest {
     compose.waitForIdle()
     compose.onNodeWithTag(titlePersonTag("Jane Doe")).assertIsFocused()
   }
+
+  @Test
+  fun `metascore colour follows Metacritic's own bands`() {
+    assertEquals(metascoreColor(61), metascoreColor(100))
+    assertEquals(metascoreColor(40), metascoreColor(60))
+    assertEquals(metascoreColor(0), metascoreColor(39))
+    assertTrue(metascoreColor(61) != metascoreColor(60) && metascoreColor(40) != metascoreColor(39))
+  }
 }

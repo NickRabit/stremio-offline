@@ -415,6 +415,12 @@ test("siteLinks builds the row the language and the kind call for", () => {
     { site: "tmdb", url: "https://www.themoviedb.org/movie/31410?language=cs-CZ" },
     { site: "imdb", url: "https://www.imdb.com/title/tt0090257/" },
   ]);
+  // Slovak readers get ČSFD too, on its Slovak site, and TMDB in Slovak.
+  assert.deepEqual(siteLinks("movie", "tt0090257", ids, "sk"), [
+    { site: "csfd", url: "https://www.csfd.sk/film/6672/" },
+    { site: "tmdb", url: "https://www.themoviedb.org/movie/31410?language=sk-SK" },
+    { site: "imdb", url: "https://www.imdb.com/title/tt0090257/" },
+  ]);
   assert.deepEqual(siteLinks("movie", "tt0090257", ids, "en"), [
     { site: "imdb", url: "https://www.imdb.com/title/tt0090257/" },
     { site: "tmdb", url: "https://www.themoviedb.org/movie/31410" },

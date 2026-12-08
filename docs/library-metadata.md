@@ -232,6 +232,31 @@ Lookups use a bounded memory cache for 24 hours; there is no disk cache. Free
 MDBList keys allow 1,000 requests a day for the whole account. The server also
 pauses MDBList lookups when the service asks it to retry later.
 
+### The ratings row
+
+In the full title detail on the web and desktop, the ratings row is also where
+the title's sites are linked. Each score opens its own page on that site: IMDb,
+TMDB, Rotten Tomatoes, Metacritic and Letterboxd. The site chips that used to
+sit above the title are gone from the three full details. The catalogue side
+panel and the library menu keep them, because they have no ratings row.
+
+- **Sites without a score.** A site with a page but no score is still a link:
+  IMDb or TMDB without a score, and ČSFD.
+- **ČSFD.** It has no API, and its pages sit behind a bot challenge, so it is
+  never a score, only a link. It appears for Czech and Slovak readers only;
+  Slovak readers get `csfd.sk`.
+- **Compact marks.**
+  - A Rotten Tomatoes score under 60 % is drawn green ("rotten").
+  - The Metascore sits in Metacritic's own colour bands.
+  - Letterboxd is shown as its three dots.
+  - The full names are in the tooltip and the accessible label.
+- **Narrow columns.** In a column of 560 px or less, the row gets tighter and
+  drops TMDB's vote count. Between 430 and 560 px it also drops the `MC` label,
+  so a tablet keeps one line. A phone shows two centred lines, with the label
+  kept.
+- **Children and Android TV.** A child account sees the scores but no links.
+  Android TV shows the same marks without links.
+
 ## Related
 
 - [libraries.md](libraries.md) — roots, types, per-library switches, removal.

@@ -2533,17 +2533,35 @@ p.next-episode b{color:var(--accent2)}
 .library-detail-source>small{color:#c3ccd8;font-size:12px}
 .source-will-play{font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--accent2)}
 .source-file{flex-basis:100%;min-width:0;max-width:100%;font:500 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.detail-ratings{display:flex;flex-wrap:wrap;gap:8px}
-.detail-rate{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;background:#ffffff10;border:1px solid #ffffff1c;font-size:13px;font-weight:700}
+.detail-ratings{display:flex;flex-wrap:wrap;gap:6px;container-type:inline-size}
+.detail-rate{display:inline-flex;flex:none;white-space:nowrap;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:8px;background:#ffffff10;border:1px solid #ffffff1c;font-size:13px;font-weight:700}
 .detail-rate b{font-size:10px;font-weight:900;letter-spacing:.4px;padding:2px 4px;border-radius:3px}
 .detail-rate .imdb{background:#f5c518;color:#111}
 .detail-rate .tmdb{background:linear-gradient(90deg,#90cea1,#01b4e4);color:#0d253f}
 .detail-rate .rt{background:#fa320a;color:#fff}
-.detail-rate .metacritic{background:#ffcc33;color:#111}
-.detail-rate .letterboxd{background:#202830;color:#00e054}
+/* Rotten Tomatoes calls a score under 60 % rotten and draws it as a green splat. */
+.detail-rate .rt.rotten{background:#0ac855;color:#08240f}
+.detail-rate .metacritic{background:#ffffff1f;color:#f1f4f8}
+.detail-rate .metascore{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 3px;border-radius:4px;color:#111;font-weight:800}
+.detail-rate .metascore.good{background:#00ce7a}
+.detail-rate .metascore.mixed{background:#ffbd3f}
+.detail-rate .metascore.bad{background:#ff6874}
+.detail-rate .letterboxd{display:inline-flex;gap:2px;padding:0;background:none}
+.detail-rate .letterboxd i{width:7px;height:7px;border-radius:50%;background:#ff8000}
+.detail-rate .letterboxd i:nth-child(2){background:#00e054}
+.detail-rate .letterboxd i:nth-child(3){background:#40bcf4}
 .detail-rate.age{border-color:#f1f4f866;background:transparent;padding:0 8px}
+a.detail-rate{color:inherit;text-decoration:none;transition:border-color .15s,background .15s}
+a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;background:#ffffff1c}
+/* A finger needs more than the pill: the site chips these links replace grew the same way. */
+@media(pointer:coarse){.detail-rate{height:32px}}
+.detail-rate .csfd{background:#ba0305;color:#fff}
 .detail-rate.age .age-badge{border:0;padding:0;vertical-align:0}
 .detail-rate small{font-weight:600;color:var(--muted);font-size:11px}
+/* A narrow column keeps every score on one line: tighter pills, and TMDB's vote count, the least of them, gives way. */
+@container (max-width:560px){.detail-rate:not(.age){padding:0 5px;gap:4px}.detail-rate b{padding:2px 3px;letter-spacing:.2px}.detail-rate small{display:none}}
+/* MC gives way only where that keeps the row on one line; a phone wraps anyway, and a touch never shows the tooltip. */
+@container (min-width:430px) and (max-width:560px){.detail-rate .metacritic{display:none}}
 .library-detail-synopsis.is-clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .detail-more{border:0;background:none;padding:0;color:var(--accent2);font-weight:700;font-size:13px;justify-self:start;min-height:0}
 .detail-crew{margin:0;font-size:13px;color:#aab4c2}
