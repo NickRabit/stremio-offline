@@ -473,3 +473,31 @@ test("Plex keeps the order it was asked for and merges two listings by the same 
   assert.deepEqual(mixed.calls.map((call) => call.args.sort), ["addedAt:desc", "addedAt:desc"]);
   assert.deepEqual(merged.items.map((item) => item.name), ["Bravo", "Delta", "Echo"]);
 });
+
+test("a Plex search across films and shows pages past the first page", async () => {
+  const hits = Array.from({ length: 25 }, (_, index) => ({
+    ratingKey: String(100 + index), key: `/library/metadata/${100 + index}`, type: "movie",
+    title: `Film ${String(index).padStart(2, "0")}`, librarySectionID: 1, librarySectionUUID: films.uuid,
+  }));
+  const made = transport((call) => {
+    const all = call.args.type === 1 ? hits : [];
+    const rows = all.slice(call.args.start, call.args.start + call.args.size);
+    return {
+      MediaContainer: {
+        size: rows.length, totalSize: all.length, offset: call.args.start,
+        librarySectionID: 1, librarySectionUUID: films.uuid, ...(rows.length === 0 ? {} : { Metadata: rows }),
+      },
+    };
+  });
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await made.provider.pageDirectory("token", "account", { kind: "library", id: "1" }, films, {
+      mode: "titles", limit: 20, search: "Film", searchTypes: "all", ...(cursor === undefined ? {} : { cursor }),
+    });
+    seen.push(...page.items.map((item) => item.name));
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  assert.equal(seen.length, 25);
+  assert.equal(new Set(seen).size, 25);
+});

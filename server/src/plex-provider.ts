@@ -451,7 +451,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     const rawCount = rows.length;
     const total = totalFrom(container, response.headers);
     if (rawCount === 0 && start < total) throw invalidResponse("The Plex page is inconsistent with its total.");
-    if (start + rawCount > total) throw invalidResponse("The Plex page is inconsistent with its total.");
+    // An empty page from at or past the end is a real answer (the other type of a merged search);
+    // rows reaching past the total are not.
+    if (rawCount > 0 && start + rawCount > total) throw invalidResponse("The Plex page is inconsistent with its total.");
     const page: SectionPage = { items, total, rawCount };
     if (rawCount > 0 && start + rawCount < total) {
       page.cursor = encodeCursor({ offset: start + rawCount, accountId, target, search });
@@ -552,7 +554,8 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
 
     const types = options.searchTypes === "movie" ? [1]
       : options.searchTypes === "series" ? [2]
-      : options.searchTypes === "all" ? [1, 2]
+      // A Plex section holds one type, so "all" asks only for that one when it is known.
+      : options.searchTypes === "all" ? sectionTypesForDirectory(library, undefined)
       : sectionTypesForDirectory(library, options.type);
     let total = 0;
     let rawCount = 0;
