@@ -82,7 +82,8 @@ export class ListSync {
 
   private drain(): void {
     while (this.running < MAX_RUNNING) {
-      const waiter = this.queue.shift() ?? this.manualWaiters.shift();
+      // Someone is waiting on a manual refresh; background syncs can wait their turn.
+      const waiter = this.manualWaiters.shift() ?? this.queue.shift();
       if (!waiter) return;
       this.running += 1;
       waiter.start();

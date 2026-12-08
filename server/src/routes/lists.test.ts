@@ -632,6 +632,13 @@ test("linked item edits are refused until unlink keeps the titles", async (t) =>
   assert.equal((await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
     type: "movie", id: "tt2", name: "Two", origin: { kind: "catalog" },
   })).status, 201);
+
+  // Unlinking again changes nothing, so it must not write the list row.
+  let sourceWrites = 0;
+  const setSource = harness.lists.setSource.bind(harness.lists);
+  harness.lists.setSource = async (...args) => { sourceWrites += 1; return setSource(...args); };
+  assert.equal((await call(harness, owner, "PATCH", `/api/lists/${list.id}`, { source: null })).status, 200);
+  assert.equal(sourceWrites, 0);
 });
 
 test("manual sync succeeds, records failure and refuses readers or unlinked lists", async (t) => {

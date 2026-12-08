@@ -87,6 +87,30 @@ test("ListSync runs at most two syncs and queues each list once", async (t) => {
   assert.equal(maxActive, 2);
 });
 
+test("a manual refresh goes ahead of queued background syncs", async (t) => {
+  const { store } = await fixture(t);
+  for (let index = 0; index < 5; index += 1) await linked(store, `lst_${index}`, index + 1);
+  const order: string[] = [];
+  const releases: Array<() => void> = [];
+  const fetchImpl: FetchLike = async (raw) => {
+    order.push(new URL(raw).pathname);
+    await new Promise<void>((resolve) => releases.push(resolve));
+    return listJson();
+  };
+  const sync = new ListSync(store, () => "secret", fetchImpl, () => NOW);
+  for (let index = 0; index < 4; index += 1) sync.scheduleIfDue(store.get(`lst_${index}`)!);
+  await waitFor(() => releases.length === 2);
+  const manual = sync.syncNow("lst_4", new AbortController().signal);
+  releases.shift()!();
+  await waitFor(() => releases.length === 2);
+  assert.equal(order[2], "/lists/5/items");
+  while (releases.length || order.length < 5) {
+    if (releases.length) releases.shift()!();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  await manual;
+});
+
 test("ListSync drops lazy work beyond the 20-entry queue", async (t) => {
   const { store } = await fixture(t);
   for (let index = 0; index < 23; index += 1) await linked(store, `lst_${index}`, index + 1);

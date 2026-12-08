@@ -254,8 +254,10 @@ export function MdblistListDialog({ onClose, onCreated }: {
   </div>;
 }
 
-export function ListImportDialog({ lists, onClose, onCreated }: {
+export function ListImportDialog({ lists, tmdb = true, onClose, onCreated }: {
   lists: ListSummary[];
+  /** Whether Letterboxd films can be matched; without TMDB only IMDb files import. */
+  tmdb?: boolean;
   onClose: () => void;
   onCreated: (list: ListSummary) => void;
 }) {
@@ -287,10 +289,13 @@ export function ListImportDialog({ lists, onClose, onCreated }: {
     try {
       // Only a Letterboxd list export carries its own name; a watchlist or diary export does not.
       const letterboxd = /^\uFEFF?Letterboxd list export/.test(text);
-      const fallbackName = target === "new" && !name.trim() && !letterboxd ? t("lists.import.defaultName") : undefined;
+      // A typed name always wins; the default name stands in only for a file that has none.
+      const sentName = target !== "new" ? undefined
+        : name.trim() ? name.trim()
+          : letterboxd ? undefined : t("lists.import.defaultName");
       const imported = await api.importList({
         text,
-        ...(fallbackName === undefined ? {} : { name: fallbackName }),
+        ...(sentName === undefined ? {} : { name: sentName }),
         ...(target === "new" ? {} : { listId: target }),
       });
       setResult(imported);
@@ -312,6 +317,7 @@ export function ListImportDialog({ lists, onClose, onCreated }: {
       </div>
       <div className="dialog-body">
         <p className="identify-hint">{t("lists.import.hint")}</p>
+        {!tmdb && <p className="identify-hint">{t("err.listImportNeedsTmdb")}</p>}
         <label className="user-edit-field"><span>{t("lists.import.file")}</span>
           <input type="file" accept=".csv,text/csv" aria-label={t("lists.import.file")} disabled={busy}
             onChange={(event) => void chooseFile(event.target.files?.[0])}/>

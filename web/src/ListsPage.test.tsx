@@ -147,6 +147,40 @@ describe("ListsPage", () => {
     expect(host.textContent).not.toContain("From MDBList…");
   });
 
+  it("shows the note about a list brought in from MDBList on that list, and drops it on the way back", async () => {
+    const copied = list({ id: "lst_copied", name: "Big copy", count: 999 });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: copied, items: [], total: 0 });
+    vi.spyOn(api, "resolveMdblist").mockResolvedValue({ lists: [{
+      id: 7, name: "Big copy", user: "ada", slug: "big", items: 1544, mediatype: "movie", url: "https://mdblist.com/lists/ada/big",
+    }] });
+    vi.spyOn(api, "createList").mockResolvedValue({ ...copied, fetched: { skipped: 1, truncated: true } });
+    await render();
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.includes(label))!;
+      await act(async () => { button.click(); await Promise.resolve(); });
+    };
+    await click("Add from outside");
+    await click("From MDBList…");
+    const address = host.querySelector<HTMLInputElement>('input[aria-label="MDBList list address"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address, "https://mdblist.com/lists/ada/big");
+      address.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Find");
+    await flush();
+    const copy = [...host.querySelectorAll<HTMLButtonElement>(".list-mdblist-result button")].find((button) => button.textContent === "Copy once")!;
+    await act(async () => { copy.click(); await Promise.resolve(); });
+    await flush();
+    expect(host.querySelector(".list-detail-view")).not.toBeNull();
+    const note = host.querySelector(".list-detail-view .notice")?.textContent ?? "";
+    expect(note).toContain("1 titles without an IMDb id were left out");
+    expect(note).toContain("Only the first 1,000 titles are shown");
+    await click("All lists");
+    await flush();
+    expect(host.querySelector(".notice")).toBeNull();
+  });
+
   it("moves a title down with the full reordered key list and updates the grid", async () => {
     const own = list({ count: 3 });
     const items = [item("movie", "a", "Alpha"), item("series", "b", "Beta"), item("series", "c", "Gamma")];

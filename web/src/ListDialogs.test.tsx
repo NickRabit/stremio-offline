@@ -110,4 +110,29 @@ describe("list import dialog", () => {
     expect(host.textContent).toContain("4 did not fit");
     expect(host.textContent).toContain("Missing (1999)");
   });
+
+  it("sends the name the user typed and warns when Letterboxd cannot be matched", async () => {
+    vi.spyOn(api, "importList").mockResolvedValue({
+      list: list({ id: "lst_watch", name: "My watchlist" }),
+      added: 1, duplicates: 0, skipped: 0, overLimit: 0, unmatchedCount: 0, unmatched: [],
+    });
+    await act(async () => {
+      root.render(<ListImportDialog lists={[]} tmdb={false} onClose={() => undefined} onCreated={() => undefined}/>);
+    });
+    expect(host.textContent).toContain("A Letterboxd file needs a TMDB key");
+    const text = "Date,Name,Year,Letterboxd URI\n2026-01-01,Heat,1995,https://letterboxd.com/film/heat/";
+    const file = new File([text], "watchlist.csv", { type: "text/csv" });
+    Object.defineProperty(file, "text", { value: async () => text });
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); await Promise.resolve(); });
+    const name = host.querySelector<HTMLInputElement>('input[maxlength="100"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "  My watchlist ");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const run = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Import"))!;
+    await act(async () => { run.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(api.importList).toHaveBeenCalledWith({ text, name: "My watchlist" });
+  });
 });

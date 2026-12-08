@@ -271,15 +271,17 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     setMdblistOpen(false);
     setImportOpen(false);
     setOutsideOpen(false);
-    setOutsideNotice([
+    open(list, [
       fetched?.skipped ? t("lists.mdblist.skipped", { count: fetched.skipped }) : "",
       fetched?.truncated ? t("lists.linked.truncated") : "",
     ].filter(Boolean).join(" "));
-    open(list);
   };
 
-  const open = (list: ListSummary) => {
+  // A note about the list just brought in from outside belongs to that list only: opening any
+  // other list, or going back, clears it.
+  const open = (list: ListSummary, notice = "") => {
     epoch.current += 1;
+    setOutsideNotice(notice);
     setSelectedId(list.id);
   };
 
@@ -326,7 +328,6 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
         </div>}
         <ShapeToggle shape={shape} onToggle={onToggleShape}/>
       </div>
-      {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
       {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
       {overview === null ? <div className="loading" role="status">{t("common.loading")}</div>
         : !overview.available ? <p className="notice">{t("lists.unavailable")}</p>
@@ -348,7 +349,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
       {mdblistOpen && overview?.mdblist && <MdblistListDialog
         onClose={() => setMdblistOpen(false)}
         onCreated={(list, fetched) => created(list, fetched)}/>}
-      {importOpen && overview && <ListImportDialog lists={overview.lists} onClose={() => setImportOpen(false)}
+      {importOpen && overview && <ListImportDialog lists={overview.lists} tmdb={overview.tmdb} onClose={() => setImportOpen(false)}
         onCreated={(list) => setOverview((shown) => shown ? {
           ...shown,
           lists: shown.lists.some((candidate) => candidate.id === list.id)
@@ -359,7 +360,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   }
 
   return <div className="favorites-view lists-view list-detail-view">
-    <button type="button" className="lists-back" onClick={() => { epoch.current += 1; setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
+    <button type="button" className="lists-back" onClick={() => { epoch.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
+    {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
     {busy && !current ? <div className="loading" role="status">{t("common.loading")}</div>
       : current && <>

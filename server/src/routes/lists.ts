@@ -414,7 +414,8 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const list = owner(user, String(req.params.id));
     const body = bodyOf(req);
     const patch: { name?: string; description?: string | null; sort?: ReturnType<typeof listSort> } = {};
-    const unlink = Object.prototype.hasOwnProperty.call(body, "source") && body.source === null;
+    // Unlinking a list that follows nothing changes nothing, so it writes nothing.
+    const unlink = Object.prototype.hasOwnProperty.call(body, "source") && body.source === null && list.source !== undefined;
     if (Object.prototype.hasOwnProperty.call(body, "name")) patch.name = listName(body.name);
     if (Object.prototype.hasOwnProperty.call(body, "description")) {
       patch.description = body.description === null ? null : listDescription(body.description) ?? "";
