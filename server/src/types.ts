@@ -12,6 +12,7 @@ export interface DownloadTargetSettings {
   explicit?: true;
 }
 export interface AddonDownloadSettings { movie: DownloadTargetSettings; series: DownloadTargetSettings }
+export type AddonOrders = { catalogs?: string[]; search?: string[] };
 
 export interface AddonRecord {
   key: string;

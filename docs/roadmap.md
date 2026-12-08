@@ -53,7 +53,7 @@ metadata store, or scheduler for each platform.
 | Proposed | Home spotlight | A slideshow at the top of Home with titles from up to three chosen catalogues or libraries, like Stremio's Board Spotlight. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
-| Proposed | Addon order per resource | An addon order for catalogues, search and streams separately, as Stremio now offers for free; today one order covers everything. See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
+| Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.x). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
 | Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
@@ -899,9 +899,10 @@ in the code today.
   macOS and Windows media overlays, headphones and the phone's lock screen can
   play, pause and seek, with the title and artwork shown. Nothing in the web
   or desktop client used `navigator.mediaSession` before.
-- **Addon order per resource** (Stremio, now free): separate orders for
-  catalogues, search and streams. Today one order per account
-  (`PUT /api/addons/order`) covers all three.
+- **Addon order per resource** (Stremio, now free): implemented with separate
+  orders for catalogs, search and streams. Streams keep
+  `PUT /api/addons/order`; custom orders use
+  `GET /api/addons/orders` and `PUT /api/addons/orders/:resource`.
 - **Source filter by description text** (Stremio, now free): hide or prefer
   sources whose description contains a word, such as a release group. It fits
   as one more condition in [Download rules](downloads.md#download-rules) and

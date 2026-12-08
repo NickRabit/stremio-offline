@@ -17,7 +17,7 @@ import type { LibraryMetaRecord, TitleUnit } from "../library-match.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryRecord } from "../libraries.js";
 import { defaultPrefs, type Store, type StoredSourceProfile, type UserPrefs } from "../store.js";
-import type { AddonRecord, AddonRole, CatalogDefinition, MetaItem } from "../types.js";
+import type { AddonOrders, AddonRecord, AddonRole, CatalogDefinition, MetaItem } from "../types.js";
 import type { UserRecord } from "../users.js";
 import { metadata, resetImdbTargets } from "../addons.js";
 import { mediaResources } from "../media-resources.js";
@@ -66,6 +66,8 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   libraries?: LibraryRecord[];
   viewer?: UserRecord | null;
   addonOrder?: Record<string, string[]>;
+  addonOrders?: AddonOrders;
+  personalAddonOrders?: Record<string, AddonOrders>;
   bound?: Record<string, LibraryMetaRecord>;
   access?: CatalogDeps["requireAccess"];
   localCopies?: CatalogDeps["localCopies"];
@@ -89,13 +91,14 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
   const signals: AbortSignal[] = [];
   const store = {
     addons: () => records,
+    addonOrders: () => options.addonOrders,
     libraries: () => options.libraries ?? [],
     sourceProfiles: () => options.profiles ?? [],
     remoteLibraries: () => options.remoteLibraries ?? [],
     mediaConnections: () => options.mediaConnections ?? [],
     users: () => (viewer ? [viewer] : []),
     // The caller's own addon priority, which every chooser list is ordered by.
-    userData: (id: string) => ({ addonOrder: options.addonOrder?.[id] ?? [] }),
+    userData: (id: string) => ({ addonOrder: options.addonOrder?.[id] ?? [], addonOrders: options.personalAddonOrders?.[id] }),
     settings: () => ({ tmdbApiKey: options.tmdbApiKey }),
   } as unknown as Store;
   const deps: CatalogDeps = {
@@ -2659,6 +2662,35 @@ test("an administrator's own stored order is not applied to what they are shown"
   await withStubbedAddons((url) => json({ streams: [{ url: `https://cdn.example/${new URL(url).host}/movie.mp4` }] }), async () => {
     const items = await (await api(harness.base, "/api/streams/movie/tt1")).json() as Array<{ addonKey: string }>;
     assert.deepEqual(items.map((item) => item.addonKey), ["first", "second"]);
+  });
+});
+
+test("catalogs, search and streams each use their own effective order", async (t) => {
+  const records = [
+    addon("source-first", [], { role: "source", allowedUsers: [alice.id], resources: ["stream"] }),
+    addon("source-second", [], { role: "source", allowedUsers: [alice.id], resources: ["stream"] }),
+    addon("catalog-first", [{ type: "movie", id: "top", extra: [{ name: "search" }] }], { allowedUsers: [alice.id] }),
+    addon("catalog-second", [{ type: "movie", id: "top", extra: [{ name: "search" }] }], { allowedUsers: [alice.id] }),
+  ];
+  const harness = await mount(records, null, {
+    viewer: alice,
+    addonOrder: { [alice.id]: ["source-second", "source-first"] },
+    addonOrders: {
+      catalogs: ["catalog-second", "catalog-first"],
+      search: ["catalog-first", "catalog-second"],
+    },
+  });
+  t.after(harness.close);
+
+  const catalogs = await (await api(harness.base, "/api/catalogs")).json() as Array<{ addonKey: string }>;
+  assert.deepEqual(catalogs.map((catalog) => catalog.addonKey), ["catalog-second", "catalog-first"]);
+
+  const searchable = await (await api(harness.base, "/api/searchable")).json() as Array<{ addonKey: string }>;
+  assert.deepEqual(searchable.map((catalog) => catalog.addonKey), ["catalog-first", "catalog-second"]);
+
+  await withStubbedAddons((url) => json({ streams: [{ url: `https://cdn.example/${new URL(url).host}/movie.mp4` }] }), async () => {
+    const sources = await (await api(harness.base, "/api/stream-sources/movie/tt1")).json() as Array<{ key: string }>;
+    assert.deepEqual(sources.map((source) => source.key), ["source-second", "source-first"]);
   });
 });
 

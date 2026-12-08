@@ -23,7 +23,7 @@ import { restrictedMiddleware } from "../restricted.js";
 import { hashRecoveryCode, totpAt, TOTP_STEP_SECONDS } from "../totp.js";
 import { ForbiddenError, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "../roles.js";
 import type { Store } from "../store.js";
-import type { AddonRecord, MetaItem, PublicStream, StreamItem } from "../types.js";
+import type { AddonOrders, AddonRecord, MetaItem, PublicStream, StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
 import {
   AddonLookupLimiter,
@@ -61,6 +61,7 @@ interface Active {
 interface FakeState {
   users: UserRecord[];
   addons: AddonRecord[];
+  addonOrders?: AddonOrders;
   libraries: LibraryRecord[];
   settings: Record<string, unknown>;
   mediaConnections: unknown[];
@@ -119,6 +120,8 @@ interface Harness {
   imageSources: Map<string, { url: string; type: string; bytes: Buffer }>;
   uiLanguages: Map<string, string>;
   addonOrder: Map<string, string[]>;
+  addonOrders: Map<string, AddonOrders>;
+  setInstanceAddonOrders(orders: AddonOrders | undefined): void;
   libraries: LibraryRecord[];
   mediaConnections: MediaConnectionRecord[];
   remoteLibraries: RemoteLibraryRecord[];
@@ -470,6 +473,7 @@ const mount = async (options: {
   const homeRowCalls: Harness["homeRowCalls"] = [];
   const actAsInstallationCalls: Harness["actAsInstallationCalls"] = [];
   const addonOrder = new Map<string, string[]>();
+  const addonOrders = new Map<string, AddonOrders>();
   const addonCatalogCalls: AddonCatalogCall[] = [];
   const titleMetaCalls: TitleMetaCall[] = [];
   const languageCalls: string[] = [];
@@ -511,6 +515,7 @@ const mount = async (options: {
   const state: FakeState = {
     users,
     addons: [],
+    addonOrders: undefined,
     libraries,
     settings,
     mediaConnections,
@@ -523,9 +528,10 @@ const mount = async (options: {
   const store = {
     users: () => state.users,
     addons: () => state.addons,
+    addonOrders: () => state.addonOrders,
     libraries: () => state.libraries,
     settings: () => state.settings,
-    userData: (id: string) => ({ addonOrder: addonOrder.get(id) }),
+    userData: (id: string) => ({ addonOrder: addonOrder.get(id), addonOrders: addonOrders.get(id) }),
     prefs: (id: string) => ({ uiLanguage: uiLanguages.get(id) ?? "en" }),
     mediaConnections: () => state.mediaConnections,
     remoteLibraries: () => state.remoteLibraries,
@@ -580,6 +586,8 @@ const mount = async (options: {
     imageSources,
     uiLanguages,
     addonOrder,
+    addonOrders,
+    setInstanceAddonOrders: (orders) => { state.addonOrders = orders; },
     libraries,
     mediaConnections,
     remoteLibraries,
@@ -2117,6 +2125,46 @@ test("the TV manifest mirrors every granted catalogue addon as its own row", asy
   };
   assert.equal(childManifest.catalogs.some((entry) => entry.name?.startsWith("Child only – ")), false);
   assert.equal(childManifest.catalogs.some((entry) => entry.id.startsWith("ad.")), false);
+});
+
+test("TV catalog rows use the catalog order while metadata ownership keeps the streams order", async (t) => {
+  const harness = await mount({
+    titleMeta: async (type, id) => ({
+      id,
+      type,
+      name: "Shared title",
+      background: "https://art.example/shared.jpg",
+    }),
+  });
+  t.after(harness.close);
+  const shared = (key: string, name: string): AddonRecord => {
+    const record = catalogueAddon(key, name, [ADULT]);
+    record.manifest = {
+      ...record.manifest,
+      idPrefixes: ["shared:"],
+      resources: (record.manifest.resources ?? []).map((resource) =>
+        typeof resource === "object" && resource.name === "meta"
+          ? { ...resource, idPrefixes: ["shared:"] }
+          : resource),
+    };
+    return record;
+  };
+  const first = shared("first", "First");
+  const second = shared("second", "Second");
+  harness.addons.push(first, second);
+  harness.addonOrder.set(ADULT, ["first", "second"]);
+  harness.setInstanceAddonOrders({ catalogs: ["second", "first"] });
+
+  const manifestUrl = await issue(harness, ADULT);
+  const manifest = await (await fetch(manifestUrl)).json() as { catalogs: Array<{ id: string }> };
+  assert.deepEqual(
+    manifest.catalogs.map((catalog) => catalog.id).filter((id) => id.startsWith("ad.")),
+    [addonCatalogueId("second", "popular"), addonCatalogueId("first", "popular")],
+  );
+
+  const detail = await metaOf(harness, manifestUrl, "movie", "shared:1");
+  const owner = new URL(detail.meta!.background).pathname.split("/").at(-3)!;
+  assert.equal(Buffer.from(owner, "base64url").toString(), "first");
 });
 
 test("the manifest puts the account's Home rows first and keeps the rest for Discover", async (t) => {

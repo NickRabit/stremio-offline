@@ -52,6 +52,7 @@ async function mount(options: {
   const prefs = { ...defaultPrefs(), uiLanguage: "cs" as const };
   const store = {
     addons: () => [],
+    addonOrders: () => undefined,
     libraries: () => [],
     sourceProfiles: () => [],
     remoteLibraries: () => [],

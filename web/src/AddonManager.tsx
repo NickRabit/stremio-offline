@@ -8,7 +8,7 @@ import { DownloadRuleEditor } from "./DownloadRuleEditor";
 import { Heading, hideBroken } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
 import { t, useI18n } from "./i18n";
-import type { Addon, AddonDownloadSettings, LibraryView, UserAccount } from "./types";
+import type { Addon, AddonDownloadSettings, AddonOrdersView, LibraryView, UserAccount } from "./types";
 import { homeCatalogSelectionKey } from "../../server/src/home";
 import { useUnsavedDraft } from "./unsaved-drafts";
 
@@ -40,8 +40,8 @@ const cloneDownloadSettings = (value: AddonDownloadSettings): AddonDownloadSetti
 /** The addon page: a summary card per addon and one dialog that owns its settings.
  *  Only the two list actions -- the on/off switch and the priority arrows -- write
  *  straight away; everything else is staged in the dialog and saved in one PATCH. */
-export function AddonManager({ addons, libraries = [], restricted = false, admin = true, embedded = false, refreshSetting, onChanged, onNotify, onError }:
-  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; embedded?: boolean; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
+export function AddonManager({ addons, libraries = [], restricted = false, admin = true, child = false, embedded = false, refreshSetting, onChanged, onOrderChanged, onNotify, onError }:
+  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; child?: boolean; embedded?: boolean; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onOrderChanged?: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
   useI18n();
   const [url, setUrl] = useState(""); const [role, setRole] = useState<Addon["role"]>("both");
   const [adding, setAdding] = useState(false);
@@ -49,12 +49,28 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [orderView, setOrderView] = useState<"streams" | "catalogs" | "search">("streams");
+  const [orderData, setOrderData] = useState<AddonOrdersView | null>(null);
+  const [orderRevision, setOrderRevision] = useState(0);
   useUnsavedDraft(url.trim() !== "", url);
   const editing = addons.find((addon) => addon.key === editingKey) ?? null;
   // An administrator sets the instance's order through `move`; everybody else sets their
   // own after filtering. Restricted mode shows the list read-only, whatever the role.
   const manages = admin && !restricted;
   const personal = !admin && !restricted;
+  const showOrderTabs = (manages || personal) && !child && addons.some((addon) => addon.manifest.catalogs?.length);
+  const effectiveOrderView = showOrderTabs ? orderView : "streams";
+
+  useEffect(() => {
+    if (!showOrderTabs) return;
+    let alive = true;
+    api.addonOrders().then((next) => {
+      if (alive) setOrderData(next);
+    }, (error) => {
+      if (alive) onError(error);
+    });
+    return () => { alive = false; };
+  }, [addons, showOrderTabs, orderRevision]);
 
   // A manifest is only read when the addon is added, so nothing here notices when the
   // provider adds a catalogue or stops serving a resource. This asks them all again.
@@ -83,13 +99,32 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     try {
       if (manages) await api.moveAddon(addon.key, direction);
       else {
-        const order = movedOrder(addons, addon.key, direction);
+        const order = movedStreamsOrder(addons, addon.key, direction);
         if (!order) return;
         await api.setAddonOrder(order);
       }
       await onChanged();
     }
     catch (error) { onError(error); }
+  };
+  const moveResource = async (resource: "catalogs" | "search", addon: Addon, direction: -1 | 1) => {
+    const current = orderData?.[resource];
+    if (!current) return;
+    const displayed = current.keys.filter((key) => addons.some((entry) => entry.key === key));
+    const order = movedOrder(displayed, addon.key, direction);
+    if (!order) return;
+    try {
+      await api.setAddonResourceOrder(resource, order);
+      setOrderRevision((revision) => revision + 1);
+      await onOrderChanged?.();
+    } catch (error) { onError(error); }
+  };
+  const resetResourceOrder = async (resource: "catalogs" | "search") => {
+    try {
+      await api.setAddonResourceOrder(resource, null);
+      setOrderRevision((revision) => revision + 1);
+      await onOrderChanged?.();
+    } catch (error) { onError(error); }
   };
 
   const needle = filter.trim().toLowerCase();
@@ -98,7 +133,12 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     { key: "sources", title: t("addons.streamSources"), text: t("addons.streamSourcesText"), ordered: true, list: addons.filter((addon) => addon.role !== "catalog") },
     { key: "catalogs", title: t("addons.catalogsTitle"), text: t("addons.catalogsText"), ordered: false, list: addons.filter((addon) => addon.role === "catalog") },
   ].filter((group) => group.list.length > 0);
-  const anyMatch = groups.some((group) => group.list.some(matches));
+  const orderTabs = showOrderTabs && <FilterTabs className="addon-order-tabs" label={t("addons.orderFor")}
+    value={orderView} onChange={setOrderView} tabs={[
+      { value: "streams", label: t("addons.orderStreams") },
+      { value: "catalogs", label: t("addons.orderCatalogs") },
+      { value: "search", label: t("addons.orderSearch") },
+    ]}/>;
 
   const form = manages && <form className="panel addon-form" onSubmit={submit}>
     <label><span>{t("addons.manifestUrl")}</span>
@@ -123,6 +163,33 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
         onEdit={() => setEditingKey(addon.key)}/>)}</div>
     </div>;
   });
+  const customResource = effectiveOrderView === "streams" ? undefined : effectiveOrderView;
+  const customOrder = customResource ? orderData?.[customResource] ?? { source: "streams" as const, keys: [] } : undefined;
+  const customAddons = customOrder?.keys
+    .map((key) => addons.find((addon) => addon.key === key))
+    .filter((addon): addon is Addon => Boolean(addon)) ?? [];
+  const customVisible = customAddons.filter(matches);
+  const anyMatch = customResource
+    ? customVisible.length > 0
+    : groups.some((group) => group.list.some(matches));
+  const customView = customResource && customOrder && <div className="addon-group">
+    <div className="subhead">
+      <h3>{t(customResource === "catalogs" ? "addons.orderCatalogs" : "addons.orderSearch")}</h3>
+      <span>{t(customResource === "catalogs" ? "addons.orderCatalogsText" : "addons.orderSearchText")}</span>
+    </div>
+    <p className="addon-order-note">
+      {t(customOrder.source === "streams" ? "addons.orderFollowsSources"
+        : customOrder.source === "instance" ? "addons.orderFollowsInstance" : "addons.orderOwn")}
+      {customOrder.source === "own" && <> <button type="button" onClick={() => void resetResourceOrder(customResource)}>{t("addons.orderReset")}</button></>}
+    </p>
+    {customVisible.length
+      ? <div className="addon-grid">{customVisible.map((addon, index) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
+        index={index} total={customVisible.length} reorderable={!needle} upLabel={t("addons.moveUp")} downLabel={t("addons.moveDown")}
+        onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void moveResource(customResource, addon, direction)}
+        onEdit={() => setEditingKey(addon.key)}/>)}</div>
+      : !needle && <p className="identify-hint">{t(customResource === "catalogs" ? "addons.orderCatalogsEmpty" : "addons.orderSearchEmpty")}</p>}
+  </div>;
+  const contentView = customResource ? customView : groupsView;
   const editDialog = editing && <AddonEditDialog key={editing.key} addon={editing} libraries={libraries}
     onClose={() => setEditingKey(null)} onChanged={onChanged} onNotify={onNotify} onError={onError}
     onRemoved={() => setEditingKey(null)}/>;
@@ -137,7 +204,8 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     </div>}
     {refreshSetting}
     {manages && adding && form}
-    {groupsView}
+    {orderTabs}
+    {contentView}
     {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
     {editDialog}
   </div>;
@@ -150,15 +218,17 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     {addons.length > 0 && <div className="addon-tools">
       {toolContent}
     </div>}
-    {groupsView}
+    {orderTabs}
+    {contentView}
     {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
     {editDialog}
   </section>;
 }
 
 /** The summary: everything needed to pick an addon out of a long list, and nothing to set. */
-function AddonRow({ addon, manage, personal, index, total, reorderable, onToggle, onMove, onEdit }:
+function AddonRow({ addon, manage, personal, index, total, reorderable, upLabel, downLabel, onToggle, onMove, onEdit }:
   { addon: Addon; manage: boolean; personal: boolean; index: number; total: number; reorderable: boolean;
+    upLabel?: string; downLabel?: string;
     onToggle: (enabled: boolean) => void; onMove: (direction: -1 | 1) => void; onEdit: () => void }) {
   const catalogs = addon.manifest.catalogs?.length ?? 0;
   return <article className={`panel addon-card${addon.enabled ? "" : " disabled"}`}>
@@ -187,11 +257,11 @@ function AddonRow({ addon, manage, personal, index, total, reorderable, onToggle
     {(manage || personal) && <footer className="addon-card-footer">
       {index >= 0 && total > 1 && <span className="addon-order">
         <button type="button" className="icon-button" disabled={!reorderable || index === 0}
-          title={reorderable ? t("addons.higherPriority") : t("addons.orderFiltered")}
-          aria-label={t("addons.higherPriority")} onClick={() => onMove(-1)}><ArrowUp/></button>
+          title={reorderable ? upLabel ?? t("addons.higherPriority") : t("addons.orderFiltered")}
+          aria-label={upLabel ?? t("addons.higherPriority")} onClick={() => onMove(-1)}><ArrowUp/></button>
         <button type="button" className="icon-button" disabled={!reorderable || index === total - 1}
-          title={reorderable ? t("addons.lowerPriority") : t("addons.orderFiltered")}
-          aria-label={t("addons.lowerPriority")} onClick={() => onMove(1)}><ArrowDown/></button>
+          title={reorderable ? downLabel ?? t("addons.lowerPriority") : t("addons.orderFiltered")}
+          aria-label={downLabel ?? t("addons.lowerPriority")} onClick={() => onMove(1)}><ArrowDown/></button>
       </span>}
       {manage && <button type="button" onClick={onEdit}><SlidersHorizontal/> {t("addons.editAddon")}</button>}
     </footer>}
@@ -201,14 +271,20 @@ function AddonRow({ addon, manage, personal, index, total, reorderable, onToggle
 /** The whole list's key order after moving one addon inside its group. The other group --
  *  the catalogues, which carry no arrows -- keeps its places; the source order is what the
  *  picker ranks by. */
-function movedOrder(addons: Addon[], key: string, direction: -1 | 1): string[] | undefined {
-  const sources = addons.filter((addon) => addon.role !== "catalog");
-  const index = sources.findIndex((addon) => addon.key === key);
-  const next = Math.max(0, Math.min(sources.length - 1, index + direction));
+function movedOrder(keys: string[], key: string, direction: -1 | 1): string[] | undefined {
+  const index = keys.indexOf(key);
+  const next = Math.max(0, Math.min(keys.length - 1, index + direction));
   if (index < 0 || next === index) return undefined;
-  const keys = sources.map((addon) => addon.key);
-  const [moved] = keys.splice(index, 1);
-  keys.splice(next, 0, moved);
+  const moved = [...keys];
+  const [entry] = moved.splice(index, 1);
+  moved.splice(next, 0, entry);
+  return moved;
+}
+
+function movedStreamsOrder(addons: Addon[], key: string, direction: -1 | 1): string[] | undefined {
+  const sources = addons.filter((addon) => addon.role !== "catalog");
+  const keys = movedOrder(sources.map((addon) => addon.key), key, direction);
+  if (!keys) return undefined;
   return addons.map((addon) => (addon.role !== "catalog" ? keys.shift()! : addon.key));
 }
 

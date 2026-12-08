@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { AddonRecord } from "./types.js";
+import type { AddonOrders, AddonRecord } from "./types.js";
 import { hashPassword, type AuthState } from "./auth.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { normalizeDownloadSettings } from "./naming.js";
@@ -224,6 +224,8 @@ export interface State { schemaVersion?: number;
   /** Libraries removed without forgetting, so a folder added again keeps what it remembers. */
   departed?: DepartedLibrary[];
   addons: AddonRecord[];
+  /** Optional catalog and search orders; absent means both follow the streams order. */
+  addonOrders?: AddonOrders;
   /** The instance's half of the settings; a person's half lives under `userData`. */
   settings: InstanceSettings;
   defaultsInstalled: boolean;
@@ -406,6 +408,7 @@ export class Store {
     }
   }
   addons() { return this.state.addons; }
+  addonOrders(): AddonOrders | undefined { return this.state.addonOrders; }
   settings() { return this.state.settings; }
   /** One person's settings over the defaults. A read with no request in hand -- a
    *  background refresh or the scan -- has no user to speak for and answers the defaults. */

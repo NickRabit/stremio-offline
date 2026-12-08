@@ -13,7 +13,7 @@ import {
   revealAddonInstallation,
   revokeAddonInstallation,
 } from "../addon-installation.js";
-import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, STREAM_TIMEOUT_MS, streams as addonStreams, supports } from "../addons.js";
+import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, storeOrderSource, STREAM_TIMEOUT_MS, streams as addonStreams, supports } from "../addons.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { addonIdentity } from "../addon-identity.js";
 import { verifyPassword } from "../auth.js";
@@ -1011,6 +1011,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     store, currentUser, libraryTarget, localCopies, libraryTitles, titleFiles, titleArtwork, imdbOfTmdb,
     trackMedia, tickets, stopOwnedPlayback, libraryKey, authorityOf,
   } = deps;
+  const orderSource = storeOrderSource(store);
   const lookups = deps.lookups ?? new AddonLookupLimiter();
   const remoteArtLookups = deps.remoteArtLookups ?? new AddonLookupLimiter(Date.now, REMOTE_ART_LIMIT);
   const remotePageCursors = deps.remotePageCursors ?? new RemotePageCursors();
@@ -1031,11 +1032,13 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const viewer: Viewer = { id: install.id, role: install.role };
     return orderedForUser(
       allowedAddons(store.addons(), viewer),
-      orderFor(install, (id) => store.userData(id).addonOrder),
+      orderFor(install, "streams", orderSource),
     ).filter((addon) => addon.enabled && addon.role !== "source"
       && !isTvAddonUrl(addon.manifestUrl)
       && Boolean(readAddonInstallationAccount(store, install, { addonKey: addon.key })));
   };
+  const catalogAddons = (install: UserRecord): AddonRecord[] =>
+    orderedForUser(mirroredAddons(install), orderFor(install, "catalogs", orderSource));
 
   const metaPrefixes = (install: UserRecord) => metaPrefixesOf(mirroredAddons(install));
   /** What a Home row was built with: the account's rights (role and child flags move
@@ -1296,7 +1299,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     const homeOrder = deps.home.order(req);
     const language = deps.languageOf(install.id);
     const allGenres = uiText("tvAddon.allGenres", language);
-    const addons = mirroredAddons(install);
+    const addons = catalogAddons(install);
     const mirrorRows: Array<{ addon: AddonRecord; definition: CatalogDefinition; catalog: TvManifestCatalog }> = [];
     for (const addon of addons) {
       for (const definition of addon.manifest.catalogs ?? []) {
@@ -2541,7 +2544,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       ? []
       : orderedForUser(
         allowedAddons(store.addons(), viewer),
-        orderFor(install, (userId) => store.userData(userId).addonOrder),
+        orderFor(install, "streams", orderSource),
       ).filter((addon) => !isTvAddonUrl(addon.manifestUrl));
     // What each provider was when it was asked: one switched off, given another role or
     // refreshed meanwhile is not the provider whose answer came back.

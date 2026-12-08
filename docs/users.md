@@ -5,10 +5,19 @@ the **administrator**. Everything after that is one instance shared by the
 people in the household: an administrator adds an account per person, and
 decides which libraries and addons each of them sees.
 
-An account is a real identity, not a second interface. Its own addon order,
+An account is a real identity, not a second interface. Its own addon orders,
 preferred languages, tile settings, favourites, watch history, resume
 positions and the sort, filter and layout of the library and download queue are
 kept apart from everybody else's, and its unfinished downloads belong to it.
+
+Addons have three orders: **Sources**, **Catalogs** and **Search**, all edited in
+**Settings → Add-ons**. The sources order is the original addon order and also
+ranks streams and subtitles. An administrator sets the instance defaults.
+An ordinary account may set its own order for any of the three; its catalogs and
+search orders start with its own list, then follow the administrator's list for
+that resource, then its sources order, and finally any addon neither list names
+in instance order. Its sources order uses only its own list over the instance
+order. An administrator's stored personal lists are not applied.
 
 A new administrator password needs at least 12 characters. Other accounts need
 at least six. New passwords are checked for common choices. Existing passwords
@@ -55,8 +64,8 @@ dialog:
   exist — same status, same body — so the interface cannot be used to discover
   what is on the disk or on the media server.
 - **Addons.** An account may use only the addons ticked for it. Its catalogue,
-  search and streams are built from those, and it can arrange their priority
-  order for itself without changing anyone else's.
+  search and streams are built from those, and it can arrange a separate order
+  for sources, catalogs and search for itself without changing anyone else's.
 - **Downloads.** *Download to the library* lets the account queue files onto the
   server, and to send a single download to another granted library it can
   write to, into a folder it picks there ([downloads.md](downloads.md#choosing-the-place-for-one-download));

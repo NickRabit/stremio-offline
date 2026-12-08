@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { publicAvatar, type PublicAvatar, type StoredAvatar } from "./avatars.js";
 import { DEFAULT_SESSION_DAYS, verifyPassword } from "./auth.js";
 import { AppError } from "./errors.js";
+import type { AddonOrders } from "./types.js";
 
 export type Role = "admin" | "user";
 export type UnlockMethod = "none" | "pin" | "password";
@@ -110,6 +111,8 @@ export interface UserData {
   /** Per-user addon priority, addon keys only. Unknown keys are ignored and
    *  missing ones sort after, in the global order. */
   addonOrder?: string[];
+  /** Optional catalog and search orders, apart from the streams order. */
+  addonOrders?: AddonOrders;
   /** Per-account library / queue browse chrome. Shape pinned in views.ts. */
   views?: Record<string, unknown>;
   /** Per-account catalog search history and preferences. Shape pinned in search-state.ts. */

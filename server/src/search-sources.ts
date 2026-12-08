@@ -1,7 +1,6 @@
 import {
   allowedAddons,
   fetchCatalogPage,
-  orderFor,
   orderedForUser,
   searchableCatalogs,
   supportsSkip,
@@ -46,7 +45,7 @@ export interface SourceContext {
 export interface DiscoverDeps {
   user(userId: string): UserRecord | undefined;
   addons(): AddonRecord[];
-  addonOrder(userId: string): string[] | undefined;
+  addonOrder(user: { id: string; role: string }): string[] | undefined;
   libraries(): LibraryRecord[];
   localIndex: LocalSearchIndex;
   remote: {
@@ -504,7 +503,7 @@ export async function discoverSources(
   }
 
   if (request.sources.includes("catalog")) {
-    const order = orderFor(user, (id) => deps.addonOrder(id));
+    const order = deps.addonOrder(user);
     const allowed = user.child && !user.catalogue
       ? []
       : orderedForUser(allowedAddons(deps.addons(), viewer), order);
