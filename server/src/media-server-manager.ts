@@ -108,6 +108,9 @@ import { bumpPermissions, dormantGrants, findUserById, usersToBump, type UserRec
  *  (`requireAccess`), captured before the first await and re-run on every authority check. */
 export interface MediaServerAuthority {
   actor: Pick<UserRecord, "id" | "secret">;
+  /** The signed-in session's id, where state belongs to one session rather than the account
+   *  (a pending Plex sign-in). */
+  session?: string;
   assertCurrent(): void;
 }
 
@@ -2097,7 +2100,7 @@ export class MediaServerManager {
       };
     }
     const page = await this.upstream(connection, request, () => session.provider.pageDirectory(session.token, connection.accountId, target, providerLibraryScope(library), {
-      mode: preferChildren && target.kind === "library" && library.type !== "mixed" ? "titles" : "folders",
+      mode: preferChildren && target.kind === "library" && library.type !== "mixed" ? "titles" : this.capabilities(connection.provider).browseModes.includes("folders") ? "folders" : "titles",
       ...(preferChildren && target.kind === "library" && library.type !== "mixed" ? { type: library.type } : {}),
       limit: 12,
     }, request));

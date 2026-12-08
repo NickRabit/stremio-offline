@@ -402,3 +402,18 @@ test("a fresh Plex guard proof failure invalidates content and refuses cached re
     await harness.close();
   }
 });
+
+test("a Plex library preview asks for the titles listing Plex supports", async () => {
+  const harness = await setup({ plexReady: true });
+  try {
+    const pin = await linkedPin(harness.manager, "create");
+    const connection = await harness.manager.createPlexConnection(authority(), {
+      provider: "plex", pin, resource: 0, connection: 0, allowLan: false, allowLoopback: false,
+    });
+    const library = await harness.manager.attachLibrary(authority(), connection.id, { remoteId: "1" });
+    const preview = await harness.manager.previewDirectory(authority(), library.id);
+    assert.ok(preview.posters.length > 0, "the films' own posters draw the fan");
+  } finally {
+    await harness.close();
+  }
+});
