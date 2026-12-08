@@ -96,6 +96,24 @@ test("Plex ownership proof accepts owner-only access and refuses open or rejecte
   }
 });
 
+test("Plex ownership proof passes a failed no-token probe through instead of calling it open access", async () => {
+  const identity = await fixture("identity");
+  for (const code of ["unavailable", "timeout", "rate-limited", "busy", "cancelled", "not-found"] as const) {
+    const provider = createPlexProvider(transport(async (operation, token) => {
+      if (operation === "identity") return identity;
+      if (operation === "ownerProbe" && token !== undefined) return {};
+      throw new MediaServerError(code, "transient");
+    }));
+    await assert.rejects(provider.currentAccount("server-token", "12345678"), { code }, code);
+  }
+  const unreadable = createPlexProvider(transport(async (operation, token) => {
+    if (operation === "identity") return identity;
+    if (operation === "ownerProbe" && token !== undefined) return {};
+    throw new MediaServerError("invalid-response", "not JSON");
+  }));
+  await assert.rejects(unreadable.currentAccount("server-token", "12345678"), { code: "unsupported-policy" });
+});
+
 test("Plex library discovery maps movie and show sections and drops everything else", async () => {
   const sections = await fixture("sections");
   const provider = createPlexProvider(transport(async () => sections));

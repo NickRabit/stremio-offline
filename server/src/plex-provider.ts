@@ -27,6 +27,7 @@ import {
   isPlexPartPath,
   isPlexSubtitlePath,
   type PlexOperationArgs,
+  type PlexSectionSort,
 } from "./plex-vocabulary.js";
 
 const MINIMUM_VERSION = [1, 43, 3, 10861] as const;
@@ -210,6 +211,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       await plex.requestJson("ownerProbe", {}, undefined, signal);
     } catch (error) {
       if (error instanceof MediaServerError && (error.code === "authentication-required" || error.code === "forbidden")) return;
+      // Only an answer means open access; a body that does not parse still came with a 2xx.
+      // Every other failure (unavailable, timeout, rate limit) is not a verdict and goes up unchanged.
+      if (!(error instanceof MediaServerError) || error.code !== "invalid-response") throw error;
       throw new MediaServerError("unsupported-policy", "The Plex server lets this address in without sign-in.");
     }
     throw new MediaServerError("unsupported-policy", "The Plex server lets this address in without sign-in.");
@@ -463,11 +467,22 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return known === "movie" ? [1] : known === "series" ? [2] : [1, 2];
   }
 
-  function sortValue(options: ProviderDirectoryOptions): "titleSort" | "addedAt:desc" {
+  /** Same contract as the Jellyfin provider: the requested field, ascending unless `desc` is asked for. */
+  function sortValue(options: ProviderDirectoryOptions): PlexSectionSort {
     const sort = options.sort ?? "name";
-    if (sort === "name") return "titleSort";
-    if (sort === "added") return "addedAt:desc";
+    const suffix = options.order === "desc" ? ":desc" : "";
+    if (sort === "name") return `titleSort${suffix}`;
+    if (sort === "added") return `addedAt${suffix}`;
     throw invalid("The Plex sort is not supported.");
+  }
+
+  /** Merges two section listings by the key Plex sorted each of them with. */
+  function compareBy(sort: PlexSectionSort): (left: ProviderItem, right: ProviderItem) => number {
+    const direction = sort.endsWith(":desc") ? -1 : 1;
+    if (sort.startsWith("addedAt")) {
+      return (left, right) => direction * (left.addedAt ?? "").localeCompare(right.addedAt ?? "");
+    }
+    return (left, right) => direction * left.name.localeCompare(right.name);
   }
 
   function pageOffset(options: { cursor?: string }, accountId: string, target: ProviderTarget, search: string): number {
@@ -567,7 +582,8 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       total += result.total;
       rawCount += result.rawCount;
     }
-    page.items.sort((left, right) => left.name.localeCompare(right.name));
+    // One section listing is already in Plex's order; only two merged listings need ordering again.
+    if (types.length > 1) page.items.sort(compareBy(sort));
     page.items = page.items.slice(0, limit);
     page.total = total;
     if (rawCount > 0 && start + limit < total) {
