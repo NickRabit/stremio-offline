@@ -50,21 +50,30 @@ const MAX_PAUSE_MS = 24 * 60 * 60_000;
 const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, InFlight>();
 let pausedUntil = 0;
+let quotaRemaining: number | undefined;
+let quotaDay = "";
+let warnedQuotaDay = "";
 
 export function resetMdblistCache(): void {
   cache.clear();
   for (const entry of inFlight.values()) entry.controller.abort();
   inFlight.clear();
   pausedUntil = 0;
+  quotaRemaining = undefined;
+  quotaDay = "";
+  warnedQuotaDay = "";
 }
 
 const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new OutboundError("cancelled");
 };
 
+export const redactMdblist = (text: string, apiKey: string): string =>
+  apiKey ? text.split(apiKey).join("[redacted]") : text;
+
 const reasonOf = (error: unknown, apiKey: string) => {
   const reason = error instanceof Error ? error.message : String(error);
-  return reason.split(apiKey).join("[redacted]");
+  return redactMdblist(reason, apiKey);
 };
 
 const finiteInRange = (value: unknown, minimum: number, maximum: number): number | undefined =>
@@ -117,6 +126,35 @@ function remember(key: string, value: MdblistRatings, ttl: number, now: number):
 const retryAfterMs = (response: Response, now: number): number =>
   Math.min(MAX_PAUSE_MS, parseRetryAfter(response.headers.get("retry-after"), now) ?? DEFAULT_PAUSE_MS);
 
+const utcDay = (at = Date.now()): string => new Date(at).toISOString().slice(0, 10);
+
+export function mdblistPaused(now = Date.now()): boolean {
+  return now < pausedUntil;
+}
+
+export function pauseMdblist(retryAfterHeader: string | null, now = Date.now()): void {
+  const retryMs = Math.min(MAX_PAUSE_MS, parseRetryAfter(retryAfterHeader, now) ?? DEFAULT_PAUSE_MS);
+  pausedUntil = Math.max(pausedUntil, now + retryMs);
+}
+
+export function noteMdblistQuota(headers: Headers, now = Date.now()): void {
+  const header = headers.get("x-ratelimit-remaining");
+  if (header === null || !/^\d+$/.test(header.trim())) return;
+  const remaining = Number(header);
+  if (!Number.isSafeInteger(remaining) || remaining < 0) return;
+  const day = utcDay(now);
+  quotaRemaining = remaining;
+  quotaDay = day;
+  if (remaining < 50 && warnedQuotaDay !== day) {
+    warnedQuotaDay = day;
+    log("WARN", "MDBList daily quota is running low", { remaining });
+  }
+}
+
+export function mdblistQuotaLow(now = Date.now()): boolean {
+  return quotaRemaining !== undefined && quotaRemaining < 50 && quotaDay === utcDay(now);
+}
+
 const lookupUrl = (
   type: "movie" | "series",
   id: { provider: "imdb" | "tmdb"; value: string },
@@ -147,8 +185,10 @@ async function runLookup(
   // guardedBody holds the deadline over the whole lookup -- the host queue, DNS, the
   // response and the body -- so a slow MDBList can never keep the detail open past it.
   const read = async (response: Response, signal: AbortSignal): Promise<LookupOutcome> => {
+    noteMdblistQuota(response.headers, now());
     if (response.status === 429) {
       const retryMs = retryAfterMs(response, now());
+      pauseMdblist(response.headers.get("retry-after"), now());
       cancelResponseBody(response);
       return { status: 429, retryMs };
     }
@@ -171,7 +211,6 @@ async function runLookup(
       return outcome.ratings;
     }
     if (outcome.status === 429) {
-      pausedUntil = now() + (outcome.retryMs ?? DEFAULT_PAUSE_MS);
       return {};
     }
     remember(cacheKey(type, id, apiKey), {}, outcome.status === 404 ? SUCCESS_TTL_MS : FAILURE_TTL_MS, now());
@@ -266,6 +305,8 @@ export async function verifyMdblistKey(apiKey: string, fetchImpl: FetchLike = gu
   const url = new URL(`${API}/user`);
   url.searchParams.set("apikey", apiKey);
   const read = async (response: Response) => {
+    noteMdblistQuota(response.headers);
+    if (response.status === 429) pauseMdblist(response.headers.get("retry-after"));
     cancelResponseBody(response);
     return response.ok;
   };

@@ -208,6 +208,11 @@
   <string name="lists_empty">Aucune liste pour l\'instant. Ouvrez un titre et choisissez Ajouter à une liste.</string>
   <string name="lists_empty_list">Cette liste est vide.</string>
   <string name="lists_unavailable">Les listes ne peuvent pas être enregistrées sur ce serveur pour le moment.</string>
+  <string name="lists_linked">MDBList</string>
+  <string name="lists_linked_error_unavailable">MDBList est injoignable ; les derniers titres sont affichés</string>
+  <string name="lists_linked_error_not_found">La liste n’existe plus sur MDBList</string>
+  <string name="lists_linked_error_quota">La limite quotidienne de MDBList est atteinte ; la liste sera actualisée plus tard</string>
+  <string name="lists_linked_error_no_key">La clé MDBList a été supprimée dans les Paramètres</string>
   <string name="tv_lists_create_on_web">Les listes se créent sur le web. Créez-en une là-bas et elle apparaîtra ici.</string>
   <string name="resume_title">Continuer à regarder</string>
   <string name="resume_filter_all">Tout</string>

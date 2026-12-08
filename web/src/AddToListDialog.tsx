@@ -37,7 +37,7 @@ export function AddToListDialog({ title, onClose }: { title: AddToListTitle; onC
       .then(([answer, held]) => {
         if (!live) return;
         setAvailable(answer.available);
-        setLists(answer.lists.filter((list) => list.own));
+        setLists(answer.lists.filter((list) => list.own && !list.source));
         setContaining(new Set(held));
       })
       .catch((failure) => { if (live) { setAvailable(false); setError(describeError(failure)); } });

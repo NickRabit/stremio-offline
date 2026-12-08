@@ -214,6 +214,11 @@
   <string name="lists_empty">Zatím tu nejsou žádné seznamy. Otevřete titul a zvolte Přidat do seznamu.</string>
   <string name="lists_empty_list">Seznam je prázdný.</string>
   <string name="lists_unavailable">Seznamy teď na tomto serveru nelze ukládat.</string>
+  <string name="lists_linked">MDBList</string>
+  <string name="lists_linked_error_unavailable">MDBList není dostupný; zobrazují se poslední tituly</string>
+  <string name="lists_linked_error_not_found">Seznam už na MDBList neexistuje</string>
+  <string name="lists_linked_error_quota">Denní limit MDBList je vyčerpaný; aktualizuje se později</string>
+  <string name="lists_linked_error_no_key">Klíč MDBList byl v Nastavení odebrán</string>
   <string name="tv_lists_create_on_web">Seznamy se vytvářejí na webu. Založte tam seznam a objeví se tady.</string>
   <string name="resume_title">Pokračovat ve sledování</string>
   <string name="resume_filter_all">Vše</string>

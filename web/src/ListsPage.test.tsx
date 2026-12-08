@@ -69,6 +69,8 @@ describe("ListsPage", () => {
   it("groups own and shared lists with counts and owner names", async () => {
     vi.spyOn(api, "lists").mockResolvedValue({
       available: true,
+      mdblist: true,
+      tmdb: true,
       lists: [
         list({ id: "a", name: "Mine", count: 2 }),
         list({ id: "b", name: "Friends", own: false, count: 4, owner: { id: "other", name: "Bob" }, shares: undefined }),
@@ -84,12 +86,12 @@ describe("ListsPage", () => {
   });
 
   it("shows empty and unavailable states", async () => {
-    vi.spyOn(api, "lists").mockResolvedValueOnce({ available: true, lists: [] });
+    vi.spyOn(api, "lists").mockResolvedValueOnce({ available: true, mdblist: true, tmdb: true, lists: [] });
     await render();
     expect(host.textContent).toContain("No lists yet.");
     act(() => root.unmount());
     root = createRoot(host);
-    vi.mocked(api.lists).mockResolvedValueOnce({ available: false, lists: [] });
+    vi.mocked(api.lists).mockResolvedValueOnce({ available: false, mdblist: false, tmdb: false, lists: [] });
     await render();
     expect(host.textContent).toContain("Lists cannot be stored on this server right now.");
     expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("New list"))).toBe(false);
@@ -98,7 +100,7 @@ describe("ListsPage", () => {
   it("keeps owner controls off a shared list", async () => {
     const onPinned = vi.fn();
     const shared = list({ id: "shared", name: "Friends", own: false, owner: { id: "other", name: "Bob" }, shares: undefined });
-    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [shared] });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [shared] });
     vi.spyOn(api, "list").mockResolvedValue({ list: shared, items: [item("movie", "tt1", "Heat")], total: 1 });
     await render(onPinned);
     await open("Friends");
@@ -113,10 +115,42 @@ describe("ListsPage", () => {
     expect(host.querySelector(".list-detail-actions")!.textContent).toContain("Unpin from Home");
   });
 
+  it("shows linked status and only owner refresh and unlink controls", async () => {
+    const linked = list({
+      id: "linked",
+      name: "MDBList weekend",
+      source: {
+        kind: "mdblist",
+        url: "https://mdblist.com/lists/ada/weekend",
+        syncedAt: new Date().toISOString(),
+        truncated: true,
+      },
+    });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [linked] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: linked, items: [item("movie", "tt1", "Heat")], total: 1 });
+    await render();
+    await open("MDBList weekend");
+    expect(host.querySelector(".list-linked-status")?.textContent).toContain("MDBList");
+    expect(host.querySelector(".list-linked-status")?.textContent).toContain("Only the first 1,000 titles are shown");
+    expect(host.querySelector(".list-detail-actions")?.textContent).toContain("Refresh");
+    expect(host.querySelector(".list-detail-actions")?.textContent).toContain("Unlink");
+    expect(host.querySelector(".list-title-tile .browse-menu")).toBeNull();
+    expect(host.querySelector(".list-title-tile .browse-actions")).toBeNull();
+  });
+
+  it("hides the MDBList entry point when no key is configured", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [] });
+    await render();
+    const outside = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Add from outside"))!;
+    await act(async () => { outside.click(); });
+    expect(host.textContent).toContain("From a file (IMDb, Letterboxd)…");
+    expect(host.textContent).not.toContain("From MDBList…");
+  });
+
   it("moves a title down with the full reordered key list and updates the grid", async () => {
     const own = list({ count: 3 });
     const items = [item("movie", "a", "Alpha"), item("series", "b", "Beta"), item("series", "c", "Gamma")];
-    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [own] });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [own] });
     vi.spyOn(api, "list").mockImplementation(async (_id, offset = 0) => ({ list: own, items: offset ? [] : items, total: items.length }));
     await render();
     await open("Weekend");
@@ -127,7 +161,7 @@ describe("ListsPage", () => {
 
   it("removes a title and takes its tile away", async () => {
     const own = list({ count: 1 });
-    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [own] });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [own] });
     vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [item("movie", "tt1", "Heat")], total: 1 });
     await render();
     await open("Weekend");
@@ -140,7 +174,7 @@ describe("ListsPage", () => {
   it("confirms deletion and returns to the overview", async () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     const own = list({ count: 0 });
-    vi.spyOn(api, "lists").mockResolvedValue({ available: true, lists: [own] });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [own] });
     vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [], total: 0 });
     await render();
     await open("Weekend");

@@ -3361,6 +3361,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 /* Lists */
 /* Lists borrow the Favourites page: heading, toolbar, grid and cards. Only what a list adds is here. */
 .lists-toolbar>.primary{flex:0 0 auto}
+.lists-outside{position:relative;flex:0 0 auto}
+.lists-outside-menu{top:calc(100% + 6px);right:auto;left:0}
 @media(min-width:701px) and (min-height:501px){.lists-toolbar button:not(.shape-toggle){min-height:31px;padding:0 12px;font-size:12px}.lists-toolbar button:not(.shape-toggle) svg{width:15px;height:15px}}
 .lists-toolbar>.list-detail-actions{margin-left:auto}
 .lists-toolbar>.list-detail-actions~.shape-toggle{margin-left:0}
@@ -3381,18 +3383,38 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .lists-back{justify-self:start;display:inline-flex;align-items:center;gap:6px}
 .lists-back svg{width:16px}
 .list-detail-heading p{max-width:720px;margin:6px 0 0;color:var(--muted);line-height:1.55}
+.list-linked-status{display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;margin-top:9px;color:var(--muted);font-size:11px}
+.list-linked-status .scope-badge{display:inline-flex;align-items:center;gap:5px;text-decoration:none}
+.list-linked-status svg{width:12px;height:12px}
 .list-detail-actions{display:flex;flex-wrap:wrap;gap:8px}
 .list-detail-actions>button{display:inline-flex;align-items:center;gap:7px}
 .list-detail-actions svg{width:15px;height:15px}
 .list-sort{width:auto;min-width:170px}
 @media(max-width:700px){
   .lists-toolbar>.primary,.lists-toolbar>.list-sort{flex:1 1 0;min-width:0}
+  .lists-outside{flex:1 1 100%}
+  .lists-outside>button{width:100%}
+  .lists-outside-menu{width:100%;min-width:0;max-width:none}
   .lists-toolbar>.list-detail-actions{display:grid;grid-template-columns:1fr 1fr}
   .list-detail-actions>button{justify-content:center;min-width:0;padding:10px 8px;font-size:13px;white-space:nowrap}
   .list-detail-actions>button svg{flex:none}
 }
 .list-move-up-icon{transform:rotate(180deg)}
 .add-to-list-card,.list-edit-card,.list-share-card{width:min(560px,100%)}
+.list-mdblist-card{width:min(760px,100%)}
+.list-import-card{width:min(620px,100%)}
+.list-dialog-search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.list-mdblist-results{display:grid;gap:8px}
+.list-mdblist-result{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#0d1117}
+.list-mdblist-result>div{min-width:0}
+.list-mdblist-result strong,.list-mdblist-result small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list-mdblist-result small{color:var(--muted);font-size:10px;margin-top:3px}
+.list-mdblist-kind{color:var(--accent2);font-size:10px;font-weight:800;white-space:nowrap}
+.list-mdblist-result button{white-space:nowrap;font-size:11px;padding:7px 10px}
+.list-import-result{display:grid;gap:7px;padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:#0d1117;color:var(--muted);font-size:11px;line-height:1.5}
+.list-import-result p,.list-import-result ul{margin:0}
+.list-import-result ul{padding-left:18px;margin-top:4px}
+@media(max-width:700px){.list-mdblist-result{grid-template-columns:minmax(0,1fr) auto}.list-mdblist-result button{width:100%}.list-dialog-search{grid-template-columns:1fr}.list-dialog-search button{min-height:44px}}
 .add-to-list-new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:14px}
 .list-edit-card textarea{min-height:120px;resize:vertical}
 @keyframes remote-root-pulse{50%{opacity:.55}}

@@ -311,12 +311,17 @@ export const api = {
   seasonRatings: (id: string, season: number, signal?: AbortSignal) =>
     request<SeasonRatings>(`/api/meta/series/${encodeURIComponent(id)}/seasons/${season}/ratings`, { signal }),
   filmSeries: (type: string, id: string, language?: string) => request<FilmSeriesResponse>(`/api/meta/${encodeURIComponent(type)}/${encodeURIComponent(id)}/film-series${language ? `?${q({ language })}` : ""}`),
-  lists: () => request<{ lists: ListSummary[]; available: boolean }>("/api/lists"),
-  createList: (body: { name: string; description?: string; sort?: ListSort }) =>
-    request<ListSummary>("/api/lists", { method: "POST", body: JSON.stringify(body) }),
+  lists: () => request<{ lists: ListSummary[]; available: boolean; mdblist: boolean; tmdb: boolean }>("/api/lists"),
+  createList: (body: {
+    name?: string;
+    description?: string;
+    sort?: ListSort;
+    source?: { kind: "mdblist"; id: number; mode: "link" | "copy" };
+  }) =>
+    request<ListSummary & { fetched?: { skipped: number; truncated: boolean } }>("/api/lists", { method: "POST", body: JSON.stringify(body) }),
   list: (id: string, offset = 0, limit = 60) =>
     request<{ list: ListSummary; items: ListItemView[]; total: number }>(`/api/lists/${encodeURIComponent(id)}?${q({ offset, limit })}`),
-  updateList: (id: string, patch: { name?: string; description?: string | null; sort?: ListSort; shares?: string[] }) =>
+  updateList: (id: string, patch: { name?: string; description?: string | null; sort?: ListSort; shares?: string[]; source?: null }) =>
     request<ListSummary>(`/api/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteList: (id: string) => request<void>(`/api/lists/${encodeURIComponent(id)}`, { method: "DELETE" }),
   addToList: (id: string, item: {
@@ -329,6 +334,28 @@ export const api = {
     request<void>(`/api/lists/${encodeURIComponent(id)}/order`, { method: "PUT", body: JSON.stringify({ keys }) }),
   pinList: (id: string, pinned: boolean) =>
     request<{ pinned: boolean }>(`/api/lists/${encodeURIComponent(id)}/pin`, { method: "PUT", body: JSON.stringify({ pinned }) }),
+  syncList: (id: string) =>
+    request<ListSummary>(`/api/lists/${encodeURIComponent(id)}/sync`, { method: "POST", timeoutMs: 35_000 }),
+  searchMdblist: (query: string, signal?: AbortSignal) =>
+    request<{ lists: Array<{ id: number; name: string; user: string; slug: string; items: number; mediatype?: "movie" | "show"; url: string; description?: string }> }>(
+      `/api/mdblist/lists/search?${q({ q: query })}`,
+      { signal },
+    ),
+  resolveMdblist: (url: string, signal?: AbortSignal) =>
+    request<{ lists: Array<{ id: number; name: string; user: string; slug: string; items: number; mediatype?: "movie" | "show"; url: string; description?: string }> }>(
+      `/api/mdblist/lists/resolve?${q({ url })}`,
+      { signal },
+    ),
+  importList: (body: { format?: "auto" | "imdb" | "letterboxd"; text: string; name?: string; listId?: string }) =>
+    request<{
+      list: ListSummary;
+      added: number;
+      duplicates: number;
+      skipped: number;
+      overLimit: number;
+      unmatchedCount: number;
+      unmatched: Array<{ name: string; year?: string }>;
+    }>("/api/lists/import", { method: "POST", body: JSON.stringify(body), timeoutMs: 100_000 }),
   listsContaining: (type: "movie" | "series", id: string) =>
     request<{ lists: string[] }>(`/api/lists/containing?${q({ type, id })}`).then((answer) => answer.lists),
   shareTargets: () => request<{ accounts: Array<{ id: string; name: string }> }>("/api/share-targets").then((answer) => answer.accounts),

@@ -249,6 +249,7 @@ private fun listCaption(list: ListSummary, shared: Boolean): String = listOfNotN
   list.owner.name.takeIf { shared && it.isNotBlank() }?.let {
     stringResource(R.string.lists_shared_by, it)
   },
+  list.source?.let { stringResource(R.string.lists_linked) },
   if (list.pinned) stringResource(R.string.lists_pinned) else null,
 ).joinToString(" · ")
 
@@ -286,6 +287,14 @@ private fun ListDetail(
       color = Tokens.Muted,
       fontSize = 11.sp,
     )
+    list.source?.let {
+      Text(
+        stringResource(R.string.lists_linked),
+        color = Tokens.Accent,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+      )
+    }
     FocusButton(
       text = stringResource(if (list.pinned) R.string.lists_unpin else R.string.lists_pin),
       onClick = onPin,

@@ -37,7 +37,7 @@ import { publicAddon, publicAddonRestricted, restoreAddonHosts } from "./securit
 import { withProxiedArtwork } from "./addon-view.js";
 import { RestrictedError, restrictedMiddleware, restrictedMode } from "./restricted.js";
 import { OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "./roles.js";
-import { GuardRejection, outbound } from "./outbound.js";
+import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { images } from "./images.js";
 import { configureSecureMode, secureMode, securityHeaders } from "./secure.js";
@@ -56,6 +56,7 @@ import { FilmSeriesMembers } from "./film-series-members.js";
 import { FilmSeriesNames } from "./film-series-names.js";
 import { TitleFactsStore } from "./title-facts.js";
 import { ListStore } from "./lists.js";
+import { ListSync } from "./list-sync.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
 import { createLibraryCandidates } from "./library-candidates.js";
@@ -252,6 +253,7 @@ const signInPolicy = new SignInPolicy({
 const filmSeriesMembers = new FilmSeriesMembers();
 const titleFacts = new TitleFactsStore();
 const listStore = new ListStore();
+const listSync = new ListSync(listStore, () => store.settings().mdblistApiKey, guardedFetch);
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
   reportProgress();
@@ -1102,11 +1104,17 @@ app.use("/api/client-log/bundle", express.json({ limit: "1mb" }));
 // larger ceiling: a path that merely starts with it keeps the ordinary one. The predicated
 // parser sits above the route's 8 MiB ceiling so an over-limit body still gets the key.
 const mediaImportBody = express.json({ limit: "9mb" });
+const listImportBody = express.json({ limit: "3mb" });
 const isMediaServerImportPath = (path: string): boolean => {
   const trimmed = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
   return trimmed.toLowerCase() === "/api/media-servers/import";
 };
 app.use((req, res, next) => req.method === "POST" && isMediaServerImportPath(req.path) ? mediaImportBody(req, res, next) : next());
+const isListImportPath = (path: string): boolean => {
+  const trimmed = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+  return trimmed.toLowerCase() === "/api/lists/import";
+};
+app.use((req, res, next) => req.method === "POST" && isListImportPath(req.path) ? listImportBody(req, res, next) : next());
 app.use(express.json({ limit: "256kb" }));
 /** Measures how much the response actually sends and reports it to the statistics.
  * It counts at write time, so what the client asked for and then abandoned by closing
@@ -2050,6 +2058,9 @@ registerListRoutes(app, {
   remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)),
   posterOf,
   proxied: (value) => images.proxied(value),
+  mdblistKey: () => store.settings().mdblistApiKey,
+  tmdb: () => tmdbConfigOf(prefsOf().uiLanguage),
+  listSync,
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */
@@ -3669,7 +3680,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {

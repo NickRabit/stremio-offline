@@ -6,13 +6,18 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import express from "express";
+import type { FetchLike } from "../debrid.js";
 import { messageKeyOf } from "../errors.js";
 import { ListStore, type StoredList } from "../lists.js";
+import { ListSync } from "../list-sync.js";
+import { resetMdblistCache } from "../mdblist.js";
 import type { PublicRemoteLibrary } from "../media-server-types.js";
 import { roleMiddleware } from "../roles.js";
+import { outbound } from "../outbound.js";
 import { openAppDatabase, type AppDatabase, type Statement } from "../storage/app-database.js";
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
+import type { TmdbConfig } from "../tmdb.js";
 import { registerListRoutes } from "./lists.js";
 
 const owner = { id: "usr_owner", username: "Owner", role: "user", permissions: {}, permissionsVersion: 1 } as UserRecord;
@@ -41,7 +46,16 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function mount(t: TestContext, options: { persistent: boolean } = { persistent: true }): Promise<Harness> {
+async function mount(t: TestContext, options: {
+  persistent?: boolean;
+  mdblistKey?: string;
+  tmdb?: TmdbConfig;
+  fetchImpl?: FetchLike;
+  listSync?: ListSync;
+} = {}): Promise<Harness> {
+  resetMdblistCache();
+  outbound.closeAfterOutage(0);
+  const persistent = options.persistent ?? true;
   const users = [owner, recipient, stranger, child, disabled, administrator];
   const accounts = new Map(users.map((user) => [user.id, { ...user }]));
   const currentUser = (req: express.Request) => accounts.get(String(req.headers["x-user"] ?? ""));
@@ -49,7 +63,7 @@ async function mount(t: TestContext, options: { persistent: boolean } = { persis
   let nextId = 1;
   let database: AppDatabase | undefined;
   let dataDir: string | undefined;
-  if (options.persistent) {
+  if (persistent) {
     dataDir = await mkdtemp(path.join(os.tmpdir(), "list-routes-"));
     database = await openAppDatabase({ dataDir });
   }
@@ -70,7 +84,7 @@ async function mount(t: TestContext, options: { persistent: boolean } = { persis
   };
   const store = { users: () => [...accounts.values()] } as unknown as Store;
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "3mb" }));
   app.use("/api", roleMiddleware({
     isOpen: () => false,
     isInternal: () => false,
@@ -89,6 +103,12 @@ async function mount(t: TestContext, options: { persistent: boolean } = { persis
     remoteLibraries: async (req) => remote.get(currentUser(req)?.id ?? "") ?? [],
     posterOf: (value) => value === undefined || value === null ? undefined : String(value),
     proxied: (value) => value === undefined ? undefined : `proxied:${value}`,
+    mdblistKey: () => options.mdblistKey,
+    tmdb: () => options.tmdb,
+    fetchImpl: options.fetchImpl,
+    listSync: options.listSync ?? (options.fetchImpl && options.mdblistKey
+      ? new ListSync(lists, () => options.mdblistKey, options.fetchImpl!, () => clock)
+      : undefined),
     now: () => new Date(clock++),
     newId: () => `lst_${(nextId++).toString(16).padStart(12, "0")}`,
   });
@@ -469,7 +489,9 @@ test("removing an owner account clears the child Home list after the list store 
 test("without a database reads are empty and every write is unavailable", async (t) => {
   const harness = await mount(t, { persistent: false });
   t.after(() => harness.close());
-  assert.deepEqual((await call(harness, owner, "GET", "/api/lists")).body, { lists: [], available: false });
+  assert.deepEqual((await call(harness, owner, "GET", "/api/lists")).body, {
+    lists: [], available: false, mdblist: false, tmdb: false,
+  });
   assert.equal((await call(harness, owner, "GET", "/api/lists/lst_777777777777")).status, 404);
   assert.deepEqual((await call(harness, owner, "GET", "/api/lists/containing?type=movie&id=tt1")).body, { lists: [] });
 
@@ -486,5 +508,339 @@ test("without a database reads are empty and every write is unavailable", async 
     const answer = await call(harness, owner, method, route, body);
     assert.equal(answer.status, 503, `${method} ${route}`);
     assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listsUnavailable");
+  }
+});
+
+const mdblistFetch = (opts: {
+  infoStatus?: number;
+  itemsStatus?: number;
+  movies?: unknown[];
+  search?: unknown[];
+  onRequest?: (url: URL) => void;
+  gate?: Promise<void>;
+} = {}): FetchLike => async (raw) => {
+  const url = new URL(raw);
+  opts.onRequest?.(url);
+  await opts.gate;
+  const info = {
+    id: 12,
+    user_name: "ada",
+    name: "Weekend",
+    slug: "weekend",
+    description: "Three films",
+    mediatype: "movie",
+    items: 2,
+  };
+  const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+  if (url.pathname === "/lists/search") return response(opts.search ?? [info]);
+  if (url.pathname === "/lists/12" || url.pathname === "/lists/ada/weekend") {
+    return response(opts.infoStatus ? { error: "no" } : [info], opts.infoStatus);
+  }
+  if (url.pathname === "/lists/12/items") {
+    return response(opts.itemsStatus ? { error: "no" } : {
+      movies: opts.movies ?? [
+        { imdb_id: "tt0000001", title: "One", rank: 0 },
+        { imdb_id: "bad", title: "Skipped", rank: 1 },
+      ],
+      shows: [],
+      pagination: { total: 2, has_more: false },
+    }, opts.itemsStatus);
+  }
+  return response({}, 404);
+};
+
+test("MDBList link and copy create the requested list and report fetched items", async (t) => {
+  const calls: string[] = [];
+  const harness = await mount(t, {
+    mdblistKey: "secret",
+    fetchImpl: mdblistFetch({ onRequest: (url) => calls.push(url.pathname) }),
+  });
+  t.after(() => harness.close());
+  const linked = await call(harness, owner, "POST", "/api/lists", {
+    source: { kind: "mdblist", id: 12, mode: "link" },
+  });
+  assert.equal(linked.status, 201);
+  const linkedBody = linked.body as ReturnType<typeof summary> & {
+    source?: { kind: string; url: string };
+    fetched: { skipped: number; truncated: boolean };
+  };
+  assert.equal(linkedBody.name, "Weekend");
+  assert.equal(linkedBody.source?.kind, "mdblist");
+  assert.equal(linkedBody.source?.url, "https://mdblist.com/lists/ada/weekend");
+  assert.deepEqual(linkedBody.fetched, { skipped: 1, truncated: false });
+  assert.deepEqual(harness.lists.items(linkedBody.id).map((item) => item.titleId), ["tt0000001"]);
+
+  const copied = await call(harness, owner, "POST", "/api/lists", {
+    source: { kind: "mdblist", id: 12, mode: "copy" },
+  });
+  assert.equal(copied.status, 201);
+  assert.equal((copied.body as { source?: unknown }).source, undefined);
+  assert.equal(calls.filter((pathname) => pathname === "/lists/12/items").length, 2);
+});
+
+test("a failed MDBList create inserts nothing and maps every kind", async (t) => {
+  const cases: Array<[number | undefined, string]> = [
+    [404, "err.mdblistListNotFound"],
+    [429, "err.mdblistQuota"],
+    [500, "err.mdblistUnavailable"],
+  ];
+  for (const [status, key] of cases) {
+    const harness = await mount(t, {
+      mdblistKey: "secret",
+      fetchImpl: mdblistFetch({ infoStatus: status }),
+    });
+    const answer = await call(harness, owner, "POST", "/api/lists", {
+      source: { kind: "mdblist", id: 12, mode: "link" },
+    });
+    assert.equal((answer.body as { messageKey?: string }).messageKey, key);
+    assert.equal(harness.lists.ownedBy(owner.id).length, 0);
+    await harness.close();
+  }
+  const noKey = await mount(t);
+  t.after(() => noKey.close());
+  const answer = await call(noKey, owner, "POST", "/api/lists", {
+    source: { kind: "mdblist", id: 12, mode: "link" },
+  });
+  assert.equal((answer.body as { messageKey?: string }).messageKey, "err.mdblistNoKey");
+  assert.equal(noKey.lists.ownedBy(owner.id).length, 0);
+});
+
+test("linked item edits are refused until unlink keeps the titles", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await harness.lists.create(owner.id, { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_linked_edit", {
+    source: { kind: "mdblist", id: 4, url: "https://mdblist.com/lists/ada/weekend" },
+    items: [{ type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] } }],
+  });
+  const routes: Array<[string, string, unknown?]> = [
+    ["POST", `/api/lists/${list.id}/items`, { type: "movie", id: "tt2", origin: { kind: "catalog" } }],
+    ["DELETE", `/api/lists/${list.id}/items/movie/tt1`],
+    ["PUT", `/api/lists/${list.id}/order`, { keys: ["movie:tt1"] }],
+  ];
+  for (const [method, route, body] of routes) {
+    const answer = await call(harness, owner, method, route, body);
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listLinked");
+    assert.equal(answer.status, 409);
+  }
+  const unlinked = await call(harness, owner, "PATCH", `/api/lists/${list.id}`, { source: null });
+  assert.equal(unlinked.status, 200);
+  assert.equal((unlinked.body as { source?: unknown }).source, undefined);
+  assert.deepEqual(harness.lists.items(list.id).map((item) => item.titleId), ["tt1"]);
+  assert.equal((await call(harness, owner, "POST", `/api/lists/${list.id}/items`, {
+    type: "movie", id: "tt2", name: "Two", origin: { kind: "catalog" },
+  })).status, 201);
+});
+
+test("manual sync succeeds, records failure and refuses readers or unlinked lists", async (t) => {
+  const harness = await mount(t, { mdblistKey: "secret", fetchImpl: mdblistFetch() });
+  t.after(() => harness.close());
+  const list = await harness.lists.create(owner.id, { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_sync_route", {
+    source: { kind: "mdblist", id: 12, url: "https://mdblist.com/lists/ada/weekend", syncedAt: "2026-01-01T00:00:00.000Z" },
+    items: [{ type: "movie", titleId: "ttold", name: "Old", origins: { catalog: true, remote: [] } }],
+  });
+  await harness.lists.setShares(list.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+  assert.equal((await call(harness, recipient, "POST", `/api/lists/${list.id}/sync`)).status, 403);
+  const synced = await call(harness, owner, "POST", `/api/lists/${list.id}/sync`);
+  assert.equal(synced.status, 200);
+  assert.equal((synced.body as { source?: { error?: string } }).source?.error, undefined);
+  assert.deepEqual(harness.lists.items(list.id).map((item) => item.titleId), ["tt0000001"]);
+
+  const failing = await mount(t, {
+    mdblistKey: "secret",
+    fetchImpl: mdblistFetch({ itemsStatus: 500 }),
+  });
+  t.after(() => failing.close());
+  const failed = await failing.lists.create(owner.id, { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_sync_fail", {
+    source: { kind: "mdblist", id: 12, url: "https://mdblist.com/lists/ada/weekend" },
+    items: [{ type: "movie", titleId: "ttkeep", name: "Keep", origins: { catalog: true, remote: [] } }],
+  });
+  const failure = await call(failing, owner, "POST", `/api/lists/${failed.id}/sync`);
+  assert.equal((failure.body as { source?: { error?: string } }).source?.error, "unavailable");
+  assert.deepEqual(failing.lists.items(failed.id).map((item) => item.titleId), ["ttkeep"]);
+  const plain = await createList(failing.lists, "lst_not_linked");
+  assert.equal((await call(failing, owner, "POST", `/api/lists/${plain.id}/sync`)).status, 409);
+});
+
+test("MDBList search caches a repeat and enforces the per-account hourly limit", async (t) => {
+  let requests = 0;
+  const harness = await mount(t, {
+    mdblistKey: "secret",
+    fetchImpl: mdblistFetch({
+      search: [],
+      onRequest: () => { requests += 1; },
+    }),
+  });
+  t.after(() => harness.close());
+  await call(harness, owner, "GET", "/api/mdblist/lists/search?q=Heat");
+  await call(harness, owner, "GET", "/api/mdblist/lists/search?q= heat ");
+  assert.equal(requests, 1);
+  for (let index = 0; index < 29; index += 1) {
+    assert.equal((await call(harness, owner, "GET", `/api/mdblist/lists/search?q=query-${index}`)).status, 200);
+  }
+  const refused = await call(harness, owner, "GET", "/api/mdblist/lists/search?q=one-more");
+  assert.equal(refused.status, 429);
+  assert.equal((refused.body as { messageKey?: string }).messageKey, "err.mdblistQuota");
+});
+
+test("list reads schedule one stale linked sync and do not schedule a fresh one", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let requests = 0;
+  const harness = await mount(t, {
+    mdblistKey: "secret",
+    fetchImpl: mdblistFetch({ gate, onRequest: () => { requests += 1; } }),
+  });
+  t.after(() => harness.close());
+  const stale = await harness.lists.create(owner.id, { name: "Stale", sort: "manual" }, "2020-01-01T00:00:00.000Z", "lst_stale", {
+    source: { kind: "mdblist", id: 12, url: "https://mdblist.com/lists/ada/weekend", syncedAt: "2020-01-01T00:00:00.000Z" },
+  });
+  await call(harness, owner, "GET", "/api/lists");
+  await call(harness, owner, "GET", "/api/lists");
+  const started = Date.now();
+  while (requests === 0 && Date.now() - started < 2_000) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(requests, 1);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  requests = 0;
+  await harness.lists.setSource(stale.id, {
+    ...stale.source!,
+    syncedAt: "2099-01-01T00:00:00.000Z",
+  });
+  await call(harness, owner, "GET", "/api/lists");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(requests, 0);
+});
+
+test("without an MDBList key search is refused and list availability flags are false", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const search = await call(harness, owner, "GET", "/api/mdblist/lists/search?q=heat");
+  assert.equal(search.status, 409);
+  assert.equal((search.body as { messageKey?: string }).messageKey, "err.mdblistNoKey");
+  assert.deepEqual((await call(harness, owner, "GET", "/api/lists")).body, {
+    lists: [], available: true, mdblist: false, tmdb: false,
+  });
+});
+
+test("Letterboxd import needs TMDB and uses the matching result", async (t) => {
+  const noKey = await mount(t);
+  t.after(() => noKey.close());
+  const text = "Date,Name,Year,Letterboxd URI\n2026-01-01,Heat,1995,https://letterboxd.com/film/heat/";
+  const refused = await call(noKey, owner, "POST", "/api/lists/import", { text, name: "Weekend" });
+  assert.equal(refused.status, 409);
+  assert.equal((refused.body as { messageKey?: string }).messageKey, "err.listImportNeedsTmdb");
+
+  const tmdb: TmdbConfig = { apiKey: "secret", language: "en" };
+  const fake: FetchLike = async (raw) => {
+    const url = new URL(raw);
+    const response = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    if (url.pathname.startsWith("/3/search/movie")) {
+      return response({ results: [{ id: 2, title: "Heat", release_date: "1995-01-01" }] });
+    }
+    return response({ imdb_id: "tt0113277" });
+  };
+  const harness = await mount(t, { tmdb, fetchImpl: fake });
+  t.after(() => harness.close());
+  const imported = await call(harness, owner, "POST", "/api/lists/import", { text, name: "Weekend" });
+  assert.equal(imported.status, 201);
+  const body = imported.body as { list: ReturnType<typeof summary>; added: number };
+  assert.equal(body.added, 1);
+  assert.deepEqual(harness.lists.items(body.list.id).map((item) => item.titleId), ["tt0113277"]);
+});
+
+test("import counts duplicates and titles that do not fit an existing list", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const list = await createList(harness.lists, "lst_import_full");
+  const filler = Array.from({ length: 999 }, (_, index) => ({
+    type: "movie" as const,
+    titleId: `tt${String(index + 1000).padStart(7, "0")}`,
+    name: `Filler ${index}`,
+    origins: { catalog: true, remote: [] },
+  }));
+  await harness.lists.addItems(list.id, filler, "2026-01-01T00:00:00.000Z");
+  const existing = filler[0]!.titleId;
+  const text = [
+    "Position,Const,Title,Year,Title Type",
+    `1,${existing},Duplicate,2020,Movie`,
+    "2,tt9000001,New one,2020,Movie",
+    "3,tt9000002,New two,2020,Movie",
+  ].join("\n");
+  const answer = await call(harness, owner, "POST", "/api/lists/import", { text, listId: list.id });
+  const body = answer.body as { added: number; duplicates: number; overLimit: number };
+  assert.deepEqual({ added: body.added, duplicates: body.duplicates, overLimit: body.overLimit }, {
+    added: 1, duplicates: 1, overLimit: 1,
+  });
+  assert.equal(harness.lists.items(list.id).length, 1000);
+});
+
+test("import answers every unmatched Letterboxd row and samples fifty", async (t) => {
+  const tmdb: TmdbConfig = { apiKey: "secret", language: "en" };
+  const harness = await mount(t, {
+    tmdb,
+    fetchImpl: async () => new Response(JSON.stringify({ results: [] }), {
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  t.after(() => harness.close());
+  const rows = Array.from({ length: 60 }, (_, index) => `2026-01-01,Missing ${index},,https://letterboxd.com/film/missing-${index}/`);
+  const text = ["Date,Name,Year,Letterboxd URI", ...rows].join("\n");
+  const answer = await call(harness, owner, "POST", "/api/lists/import", { text, name: "Missing" });
+  assert.equal(answer.status, 201);
+  const body = answer.body as { unmatchedCount: number; unmatched: unknown[]; added: number };
+  assert.equal(body.unmatchedCount, 60);
+  assert.equal(body.unmatched.length, 50);
+  assert.equal(body.added, 0);
+});
+
+test("IMDb import, limits and target access use the list import answer", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const text = "Position,Const,Title,Year,Title Type\n1,tt0000001,One,2020,Movie\n2,tt0000001,One again,2020,Movie\n3,bad,Bad,2020,Movie\n";
+  const imported = await call(harness, owner, "POST", "/api/lists/import", { text, name: "Imported" });
+  assert.equal(imported.status, 201);
+  const body = imported.body as {
+    list: ReturnType<typeof summary>; added: number; duplicates: number; skipped: number; overLimit: number; unmatchedCount: number;
+  };
+  assert.equal(body.added, 1);
+  assert.equal(body.duplicates, 1);
+  assert.equal(body.skipped, 1);
+  assert.equal(body.unmatchedCount, 0);
+  assert.equal((await call(harness, owner, "POST", "/api/lists/import", { text: "Name,Year\nHeat,1995" })).status, 400);
+  const tooLarge = await call(harness, owner, "POST", "/api/lists/import", { text: "x".repeat(2 * 1024 * 1024 + 1), name: "Large" });
+  assert.equal((tooLarge.body as { messageKey?: string }).messageKey, "err.listImportTooLarge");
+});
+
+test("an import refuses a linked target and follows owner visibility", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const linked = await harness.lists.create(owner.id, { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_import_linked", {
+    source: { kind: "mdblist", id: 1, url: "https://mdblist.com/lists/ada/list" },
+  });
+  const shared = await createList(harness.lists, "lst_import_shared", "Shared");
+  await harness.lists.setShares(shared.id, [recipient.id], "2026-01-02T00:00:00.000Z");
+  const invisible = await createList(harness.lists, "lst_import_hidden", "Hidden", stranger.id);
+  const text = "Position,Const,Title,Year,Title Type\n1,tt0000001,One,2020,Movie";
+  assert.equal((await call(harness, owner, "POST", "/api/lists/import", { text, listId: linked.id })).status, 409);
+  assert.equal((await call(harness, recipient, "POST", "/api/lists/import", { text, listId: shared.id })).status, 403);
+  assert.equal((await call(harness, recipient, "POST", "/api/lists/import", { text, listId: invisible.id })).status, 404);
+});
+
+test("new child-reachable list routes stay refused for a child", async (t) => {
+  const harness = await mount(t);
+  t.after(() => harness.close());
+  const text = "Position,Const,Title,Year,Title Type\n1,tt0000001,One,2020,Movie";
+  for (const [method, route, body] of [
+    ["GET", "/api/mdblist/lists/search?q=heat"],
+    ["GET", "/api/mdblist/lists/resolve?url=12"],
+    ["POST", "/api/lists/import", { text }],
+    ["POST", "/api/lists/lst_123/sync"],
+  ] as const) {
+    const answer = await call(harness, child, method, route, body);
+    assert.equal(answer.status, 403);
+    assert.equal((answer.body as { messageKey?: string }).messageKey, "err.notAllowed");
   }
 });

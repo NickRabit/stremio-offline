@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type express from "express";
+import type { FetchLike } from "../debrid.js";
 import { AppError } from "../errors.js";
 import type { Viewer } from "../libraries.js";
+import { parseCsv } from "../csv.js";
 import {
   itemAvailability,
   itemVisible,
+  LIST_LIMITS,
   listDescription,
   listName,
   listSort,
@@ -17,9 +20,22 @@ import {
   type StoredList,
   type StoredListItem,
 } from "../lists.js";
+import { detectListFile, matchListFile } from "../list-import.js";
+import type { ListSync } from "../list-sync.js";
 import { isMediaServerKind, type MediaServerKind, type PublicRemoteLibrary } from "../media-server-types.js";
+import { mdblistPaused } from "../mdblist.js";
+import {
+  MdblistError,
+  mdblistListCacheKey,
+  mdblistListInfo,
+  mdblistListItems,
+  mdblistSearchLists,
+  parseMdblistListUrl,
+  type MdblistListInfo,
+} from "../mdblist-lists.js";
 import { ForbiddenError } from "../roles.js";
 import type { Store } from "../store.js";
+import type { TmdbConfig } from "../tmdb.js";
 import type { UserRecord } from "../users.js";
 import { asyncRoute, viewerOf } from "./context.js";
 
@@ -32,6 +48,10 @@ export interface ListRouteDeps {
   remoteLibraries(req: express.Request): Promise<PublicRemoteLibrary[]>;
   posterOf(value: unknown): string | undefined;
   proxied(value: string | undefined): string | undefined;
+  mdblistKey?(): string | undefined;
+  tmdb?(): TmdbConfig | undefined;
+  listSync?: ListSync;
+  fetchImpl?: FetchLike;
   now?: () => Date;
   newId?: () => string;
 }
@@ -54,6 +74,16 @@ const missingTitleId = () => new AppError("Missing title id.", "err.missingTitle
 const listNotFound = () => new AppError("This list does not exist.", "err.listNotFound", 404);
 const listsUnavailable = () => new AppError("Lists cannot be stored right now.", "err.listsUnavailable", 503);
 const invalidRequest = () => new AppError("The request was not understood.", "err.invalidRequest", 400);
+const linked = () => new AppError(
+  "This list follows MDBList; unlink it to edit its titles.",
+  "err.listLinked",
+  409,
+);
+const importFormat = () => new AppError("This file is not an IMDb or Letterboxd export.", "err.listImportFormat", 400);
+const mdblistQuota = () => new AppError("MDBList's limit is used up for now. Try again later.", "err.mdblistQuota", 429);
+const MD_BLIST_CACHE_MS = 10 * 60_000;
+const MD_BLIST_CACHE_LIMIT = 200;
+const MD_BLIST_CALL_LIMIT = 30;
 const adultEnabled = (user: UserRecord | undefined): user is UserRecord =>
   Boolean(user && !user.disabled && !user.child);
 const bodyOf = (req: express.Request): Record<string, unknown> =>
@@ -63,6 +93,10 @@ const nameOf = (users: UserRecord[], id: string) => users.find((user) => user.id
 export function registerListRoutes(app: express.Application, deps: ListRouteDeps): void {
   const nowOf = () => deps.now?.() ?? new Date();
   const newId = () => deps.newId?.() ?? `lst_${randomBytes(6).toString("hex")}`;
+  const mdblistKey = () => deps.mdblistKey?.()?.trim() || undefined;
+  const tmdb = () => deps.tmdb?.();
+  const mdblistInfoCache = new Map<string, { expiresAt: number; value: MdblistListInfo[] }>();
+  const mdblistCalls = new Map<string, number[]>();
   const actor = (req: express.Request): { user: UserRecord; viewer: Viewer } => {
     const user = deps.currentUser(req);
     const viewer = viewerOf(user);
@@ -80,6 +114,68 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const access = readable(user, listId);
     if (!access.own) throw new ForbiddenError();
     return access.list;
+  };
+
+  const assertEditable = (list: StoredList) => {
+    if (list.source) throw linked();
+  };
+
+  const rememberMdblist = (key: string, value: MdblistListInfo[]) => {
+    const now = Date.now();
+    mdblistInfoCache.delete(key);
+    mdblistInfoCache.set(key, { expiresAt: now + MD_BLIST_CACHE_MS, value });
+    while (mdblistInfoCache.size > MD_BLIST_CACHE_LIMIT) {
+      const oldest = mdblistInfoCache.keys().next().value;
+      if (oldest === undefined) break;
+      mdblistInfoCache.delete(oldest);
+    }
+    for (const info of value) rememberMdblistInfoByListId(info);
+  };
+
+  const rememberMdblistInfoByListId = (info: MdblistListInfo) => {
+    const key = `id:${info.id}`;
+    mdblistInfoCache.delete(key);
+    mdblistInfoCache.set(key, { expiresAt: Date.now() + MD_BLIST_CACHE_MS, value: [info] });
+    while (mdblistInfoCache.size > MD_BLIST_CACHE_LIMIT) {
+      const oldest = mdblistInfoCache.keys().next().value;
+      if (oldest === undefined) break;
+      mdblistInfoCache.delete(oldest);
+    }
+  };
+
+  const cachedMdblist = (key: string): MdblistListInfo[] | undefined => {
+    const found = mdblistInfoCache.get(key);
+    if (!found) return undefined;
+    if (found.expiresAt <= Date.now()) {
+      mdblistInfoCache.delete(key);
+      return undefined;
+    }
+    return found.value;
+  };
+
+  const consumeMdblistCall = (userId: string) => {
+    const now = Date.now();
+    const recent = (mdblistCalls.get(userId) ?? []).filter((at) => at > now - 60 * 60_000);
+    if (recent.length >= MD_BLIST_CALL_LIMIT) throw mdblistQuota();
+    recent.push(now);
+    mdblistCalls.set(userId, recent);
+  };
+
+  const requireMdblist = () => {
+    const key = mdblistKey();
+    if (!key) throw new MdblistError("noKey");
+    return key;
+  };
+
+  const infoForId = async (id: number): Promise<MdblistListInfo> => {
+    const key = `id:${id}`;
+    const cached = cachedMdblist(key);
+    if (cached?.[0]) return cached[0];
+    const lists = await mdblistListInfo({ id }, requireMdblist(), { fetchImpl: deps.fetchImpl });
+    rememberMdblist(key, lists);
+    const found = lists.find((list) => list.id === id) ?? lists[0];
+    if (!found) throw new MdblistError("notFound");
+    return found;
   };
 
   const remoteState = async (req: express.Request) => {
@@ -128,6 +224,16 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       count: items.length,
       posters,
       updatedAt: list.updatedAt,
+      ...(list.source === undefined ? {} : {
+        source: {
+          kind: "mdblist" as const,
+          url: list.source.url,
+          ...(list.source.syncedAt === undefined ? {} : { syncedAt: list.source.syncedAt }),
+          ...(list.source.error === undefined ? {} : { error: list.source.error }),
+          ...(list.source.skipped === undefined ? {} : { skipped: list.source.skipped }),
+          ...(list.source.truncated === undefined ? {} : { truncated: list.source.truncated }),
+        },
+      }),
       ...(own ? {
         shares: deps.lists.shares(list.id).map((share) => ({ id: share.userId, name: nameOf(users, share.userId) })),
       } : {}),
@@ -147,16 +253,19 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
   app.get("/api/lists", asyncRoute(async (req, res) => {
     const { user, viewer } = actor(req);
     if (!deps.lists.persistent) {
-      res.json({ lists: [], available: false });
+      res.json({ lists: [], available: false, mdblist: Boolean(mdblistKey()), tmdb: Boolean(tmdb()) });
       return;
     }
     const view = await viewing(req, user, viewer);
     const own = deps.lists.ownedBy(user.id)
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id));
+    for (const list of own) deps.listSync?.scheduleIfDue(list);
     const summaries = own.map((list) => summary(list, true, list.pinned, view));
     if (adultEnabled(user)) {
       const users = deps.store.users();
-      const shared = deps.lists.sharedWith(user.id)
+      const sharedLists = deps.lists.sharedWith(user.id);
+      for (const { list } of sharedLists) deps.listSync?.scheduleIfDue(list);
+      const shared = sharedLists
         .map(({ list, pinned }) => summary(list, false, pinned, view))
         .sort((left, right) =>
           nameOf(users, left.owner.id).localeCompare(nameOf(users, right.owner.id), undefined, { sensitivity: "base" })
@@ -164,22 +273,106 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
           || left.id.localeCompare(right.id));
       summaries.push(...shared);
     }
-    res.json({ lists: summaries, available: true });
+    res.json({ lists: summaries, available: true, mdblist: Boolean(mdblistKey()), tmdb: Boolean(tmdb()) });
   }));
 
   app.post("/api/lists", asyncRoute(async (req, res) => {
     const { user, viewer } = actor(req);
     if (!deps.lists.persistent) throw listsUnavailable();
     const body = bodyOf(req);
-    const name = listName(body.name);
-    const description = listDescription(body.description);
-    const sort = body.sort === undefined ? "manual" : listSort(body.sort);
     if (deps.lists.ownedBy(user.id).length >= 200) {
       throw new AppError("An account can have at most 200 lists.", "err.listLimit");
     }
+    const description = listDescription(body.description);
+    const sort = body.sort === undefined ? "manual" : listSort(body.sort);
+    const rawSource = body.source;
+    if (rawSource !== undefined) {
+      if (!rawSource || typeof rawSource !== "object" || Array.isArray(rawSource)) throw invalidRequest();
+      const source = rawSource as Record<string, unknown>;
+      const id = source.id;
+      const mode = source.mode;
+      if (source.kind !== "mdblist" || !Number.isSafeInteger(id) || Number(id) <= 0 || (mode !== "link" && mode !== "copy")) {
+        throw invalidRequest();
+      }
+      const apiKey = requireMdblist();
+      const info = await (async () => {
+        consumeMdblistCall(user.id);
+        return infoForId(Number(id));
+      })();
+      const fetched = await mdblistListItems(info.id, apiKey, { fetchImpl: deps.fetchImpl });
+      const now = nowOf().toISOString();
+      const name = typeof body.name === "string" && body.name.trim()
+        ? listName(body.name)
+        : listName(Array.from(info.name).slice(0, LIST_LIMITS.name).join(""));
+      const input = { name, ...(description ? { description } : {}), sort };
+      const listSource = mode === "link"
+        ? {
+          kind: "mdblist" as const,
+          id: info.id,
+          url: info.url,
+          ...(info.mediatype === undefined ? {} : { mediatype: info.mediatype }),
+          syncedAt: now,
+          skipped: fetched.skipped,
+          truncated: fetched.truncated,
+        }
+        : undefined;
+      const list = await deps.lists.create(user.id, input, now, newId(), {
+        ...(listSource === undefined ? {} : { source: listSource }),
+        items: fetched.items.map((item) => ({
+          ...item,
+          origins: { catalog: true, remote: [] },
+        })),
+      });
+      const view = await viewing(req, user, viewer);
+      res.status(201).json({
+        ...summary(list, true, list.pinned, view),
+        fetched: { skipped: fetched.skipped, truncated: fetched.truncated },
+      });
+      return;
+    }
+    const name = listName(body.name);
     const list = await deps.lists.create(user.id, { name, ...(description ? { description } : {}), sort }, nowOf().toISOString(), newId());
     const view = await viewing(req, user, viewer);
     res.status(201).json(summary(list, true, list.pinned, view));
+  }));
+
+  app.get("/api/mdblist/lists/search", asyncRoute(async (req, res) => {
+    const { user } = actor(req);
+    const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (Array.from(query).length < 2 || Array.from(query).length > 100) {
+      throw new AppError("Type at least 2 characters.", "err.mdblistQuery", 400);
+    }
+    const apiKey = requireMdblist();
+    if (mdblistPaused()) throw mdblistQuota();
+    const cacheKey = `search:${query.toLowerCase()}`;
+    const cached = cachedMdblist(cacheKey);
+    if (cached) {
+      res.json({ lists: cached });
+      return;
+    }
+    consumeMdblistCall(user.id);
+    const lists = await mdblistSearchLists(query, apiKey, { fetchImpl: deps.fetchImpl });
+    rememberMdblist(cacheKey, lists);
+    res.json({ lists });
+  }));
+
+  app.get("/api/mdblist/lists/resolve", asyncRoute(async (req, res) => {
+    actor(req);
+    const address = typeof req.query.url === "string" ? req.query.url : "";
+    const ref = parseMdblistListUrl(address);
+    if (!ref) throw new AppError("This is not an MDBList list address.", "err.mdblistListAddress", 400);
+    const apiKey = requireMdblist();
+    if (mdblistPaused()) throw mdblistQuota();
+    const cacheKey = `resolve:${mdblistListCacheKey(ref)}`;
+    const cached = cachedMdblist(cacheKey);
+    if (cached) {
+      res.json({ lists: cached });
+      return;
+    }
+    consumeMdblistCall(actor(req).user.id);
+    const lists = await mdblistListInfo(ref, apiKey, { fetchImpl: deps.fetchImpl });
+    rememberMdblist(cacheKey, lists);
+    res.json({ lists });
   }));
 
   app.get("/api/lists/containing", (req, res) => {
@@ -201,6 +394,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
   app.get("/api/lists/:id", asyncRoute(async (req, res) => {
     const { user, viewer } = actor(req);
     const access = readable(user, String(req.params.id));
+    deps.listSync?.scheduleIfDue(access.list);
     const view = await viewing(req, user, viewer);
     const items = visibleItems(access.list, view);
     const offsetValue = Number(req.query.offset ?? 0);
@@ -220,6 +414,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const list = owner(user, String(req.params.id));
     const body = bodyOf(req);
     const patch: { name?: string; description?: string | null; sort?: ReturnType<typeof listSort> } = {};
+    const unlink = Object.prototype.hasOwnProperty.call(body, "source") && body.source === null;
     if (Object.prototype.hasOwnProperty.call(body, "name")) patch.name = listName(body.name);
     if (Object.prototype.hasOwnProperty.call(body, "description")) {
       patch.description = body.description === null ? null : listDescription(body.description) ?? "";
@@ -240,6 +435,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
 
     const now = nowOf().toISOString();
     let updated = Object.keys(patch).length ? await deps.lists.update(list.id, patch, now) : list;
+    if (unlink) updated = await deps.lists.setSource(list.id, undefined);
     if (shares !== undefined) {
       await deps.lists.setShares(list.id, shares, now);
       updated = deps.lists.get(list.id)!;
@@ -261,6 +457,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const { user, viewer } = actor(req);
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
+    assertEditable(list);
     const body = bodyOf(req);
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (!id) throw missingTitleId();
@@ -311,6 +508,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const { user } = actor(req);
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
+    assertEditable(list);
     await deps.lists.removeItem(list.id, String(req.params.type), String(req.params.titleId), nowOf().toISOString());
     res.status(204).end();
   }));
@@ -319,6 +517,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const { user } = actor(req);
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
+    assertEditable(list);
     const keys = bodyOf(req).keys;
     if (!Array.isArray(keys) || keys.some((key) => typeof key !== "string")) {
       throw new AppError("The order does not match the list.", "err.listOrder");
@@ -335,6 +534,88 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     if (typeof pinned !== "boolean") throw invalidRequest();
     await deps.lists.setPinned(access.list.id, user.id, pinned);
     res.json({ pinned });
+  }));
+
+  app.post("/api/lists/:id/sync", asyncRoute(async (req, res) => {
+    const { user, viewer } = actor(req);
+    if (!deps.lists.persistent) throw listsUnavailable();
+    const list = owner(user, String(req.params.id));
+    if (!list.source) throw new AppError("This list is not linked to MDBList.", "err.listNotLinked", 409);
+    if (!deps.listSync) throw listsUnavailable();
+    consumeMdblistCall(user.id);
+    const synced = await deps.listSync.syncNow(list.id, new AbortController().signal);
+    const view = await viewing(req, user, viewer);
+    res.json(summary(synced, true, synced.pinned, view));
+  }));
+
+  app.post("/api/lists/import", asyncRoute(async (req, res) => {
+    const { user, viewer } = actor(req);
+    if (!deps.lists.persistent) throw listsUnavailable();
+    const body = bodyOf(req);
+    const text = typeof body.text === "string" ? body.text : "";
+    if (Buffer.byteLength(text, "utf8") > 2 * 1024 * 1024) {
+      throw new AppError("The file is too large (at most 2 MB).", "err.listImportTooLarge", 413);
+    }
+    const requestedFormat = body.format === undefined || body.format === "auto" ? "auto" : body.format;
+    if (requestedFormat !== "auto" && requestedFormat !== "imdb" && requestedFormat !== "letterboxd") throw importFormat();
+    const detected = detectListFile(parseCsv(text));
+    if (!detected || (requestedFormat !== "auto" && requestedFormat !== detected.format)) throw importFormat();
+    if (detected.format === "letterboxd" && !tmdb()) {
+      throw new AppError(
+        "A Letterboxd file needs a TMDB key to find the films.",
+        "err.listImportNeedsTmdb",
+        409,
+      );
+    }
+
+    const rawTarget = typeof body.listId === "string" ? body.listId.trim() : "";
+    const target = rawTarget ? owner(user, rawTarget) : undefined;
+    if (target) assertEditable(target);
+    if (!target && deps.lists.ownedBy(user.id).length >= LIST_LIMITS.lists) {
+      throw new AppError("An account can have at most 200 lists.", "err.listLimit");
+    }
+
+    const controller = new AbortController();
+    const matched = await matchListFile(detected, {
+      ...(tmdb() === undefined ? {} : { tmdb: tmdb() }),
+      fetchImpl: deps.fetchImpl,
+      signal: controller.signal,
+    });
+    const present = new Set((target ? deps.lists.items(target.id) : []).map((item) => `${item.type}:${item.titleId}`));
+    const seen = new Set<string>();
+    const candidates: typeof matched.items = [];
+    let duplicates = 0;
+    for (const item of matched.items) {
+      const key = `${item.type}:${item.titleId}`;
+      if (present.has(key) || seen.has(key)) duplicates += 1;
+      else {
+        seen.add(key);
+        candidates.push(item);
+      }
+    }
+    const capacity = target ? Math.max(0, LIST_LIMITS.items - deps.lists.items(target.id).length) : LIST_LIMITS.items;
+    const items = candidates.slice(0, capacity);
+    const overLimit = candidates.length - items.length;
+    const now = nowOf().toISOString();
+    let list: StoredList;
+    if (target) {
+      await deps.lists.addItems(target.id, items, now);
+      list = deps.lists.get(target.id)!;
+    } else {
+      const fallback = typeof body.name === "string" && body.name.trim() ? body.name : detected.name;
+      const name = listName(Array.from(fallback?.trim() || "").slice(0, LIST_LIMITS.name).join(""));
+      list = await deps.lists.create(user.id, { name, sort: "manual" }, now, newId(), { items });
+    }
+    const view = await viewing(req, user, viewer);
+    res.status(201).json({
+      list: summary(list, true, list.pinned, view),
+      added: items.length,
+      duplicates,
+      skipped: matched.skipped,
+      overLimit,
+      unmatchedCount: matched.unmatched.length,
+      unmatched: matched.unmatched.slice(0, 50),
+    });
   }));
 
   app.get("/api/share-targets", (req, res) => {

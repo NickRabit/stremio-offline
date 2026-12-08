@@ -198,6 +198,11 @@ lists.addToTitle
 lists.empty
 lists.emptyList
 lists.unavailable
+lists.linked
+lists.linked.error.unavailable
+lists.linked.error.notFound
+lists.linked.error.quota
+lists.linked.error.noKey
 tv.listsCreateOnWeb
 resume.title
 resume.filterAll

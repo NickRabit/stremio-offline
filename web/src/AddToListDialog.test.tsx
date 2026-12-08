@@ -25,7 +25,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  vi.spyOn(api, "lists").mockResolvedValue({ lists: [list("a", "Favourites"), list("b", "Weekend"), list("c", "Shared", false)], available: true });
+  vi.spyOn(api, "lists").mockResolvedValue({ lists: [list("a", "Favourites"), list("b", "Weekend"), list("c", "Shared", false)], available: true, mdblist: true, tmdb: true });
   vi.spyOn(api, "listsContaining").mockResolvedValue(["a"]);
   vi.spyOn(api, "addToList").mockResolvedValue({
     type: "movie", id: "tt1", name: "Heat", year: "1995", addedAt: "2026-01-01T00:00:00.000Z", available: [],
@@ -57,6 +57,15 @@ describe("AddToListDialog", () => {
     expect(checkbox("Favourites")?.checked).toBe(true);
     expect(checkbox("Weekend")?.checked).toBe(false);
     expect(checkbox("Shared")).toBeUndefined();
+  });
+
+  it("leaves linked lists out", async () => {
+    const linked = list("linked", "MDBList");
+    linked.source = { kind: "mdblist", url: "https://mdblist.com/lists/ada/weekend" };
+    vi.mocked(api.lists).mockResolvedValueOnce({ lists: [linked, list("own", "Own")], available: true, mdblist: true, tmdb: true });
+    await render();
+    expect(checkbox("MDBList")).toBeUndefined();
+    expect(checkbox("Own")).toBeDefined();
   });
 
   it("adds and removes immediately with the title's origin", async () => {
@@ -133,7 +142,7 @@ describe("AddToListDialog", () => {
   });
 
   it("shows the unavailable state without list controls", async () => {
-    vi.mocked(api.lists).mockResolvedValueOnce({ lists: [], available: false });
+    vi.mocked(api.lists).mockResolvedValueOnce({ lists: [], available: false, mdblist: false, tmdb: false });
     await render();
     expect(host.textContent).toContain("Lists cannot be stored on this server right now.");
     expect(host.querySelector('.add-to-list-new')).toBeNull();
