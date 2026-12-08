@@ -108,6 +108,10 @@ interface CatalogApi : SearchHistoryApi {
   suspend fun updateSettingFlag(field: String, value: Boolean): SettingsResponse
   /** Writes the whole personal Home arrangement, or clears it with a `null`. */
   suspend fun updateHomeLayout(layout: HomeLayoutDto?): SettingsResponse
+  /** Writes the subtitle looks named in [styles] (`subtitleStyle`, `subtitleStyleHdr`); a null
+   *  value clears that look. */
+  suspend fun updateSubtitleStyles(styles: Map<String, SubtitleStyleDto?>): SettingsResponse =
+    throw ApiError(ApiFailure.Generic)
   suspend fun progressList(): List<ProgressEntryDto>
   suspend fun watchlist(): List<WatchlistEntryDto>
   /** [addonKey] is the addon the title was starred from, so that addon's Home switch can hide it. */

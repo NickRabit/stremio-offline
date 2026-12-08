@@ -142,3 +142,14 @@ fun applySubtitleLook(view: SubtitleView, look: SubtitleLook) {
   applySubtitleLook(Media3SubtitleTarget(view), look)
   view.tag = look
 }
+
+/** The wire shape of [this] look, every field present as the server requires. */
+fun SubtitleLook.toDto(): SubtitleStyleDto = SubtitleStyleDto(
+  size = size,
+  color = color.key,
+  textOpacity = textOpacity,
+  background = background.key,
+  backgroundOpacity = backgroundOpacity,
+  edge = edge.key,
+  position = position,
+)

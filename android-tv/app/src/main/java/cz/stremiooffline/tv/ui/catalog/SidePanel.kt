@@ -56,6 +56,9 @@ const val TagSidePanelList = "side_panel_list"
 
 private val PanelShape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
 
+/** How much of the screen's right side a panel covers; the rest still shows what is beneath. */
+val SidePanelWidth = 360.dp
+
 /**
  * A panel from the right, the TV's replacement for a dialog. Back closes it, and while it is up
  * it keeps the D-pad inside itself: [initialFocus] is taken a frame after it opens so the panel
@@ -98,7 +101,7 @@ fun SidePanel(
     Column(
       modifier = Modifier
         .fillMaxHeight()
-        .width(360.dp)
+        .width(SidePanelWidth)
         .focusGroup()
         .focusProperties { exit = { FocusRequester.Cancel } }
         .focusRequester(panelFocus)
