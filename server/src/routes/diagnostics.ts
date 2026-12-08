@@ -198,7 +198,12 @@ export function registerDiagnosticsRoutes(app: express.Application, deps: Diagno
       app: bundleText(raw.app, 60) ?? "", device: bundleText(raw.device, 120) ?? "",
       ...(note ? { note } : {}), lines,
     });
-    log("INFO", "Client log bundle stored", { id: summary.id, user: who, client: summary.client, device: summary.device, lines: summary.lines });
+    const errors = lines.filter((line) => line.level === "ERROR").length;
+    const crash = lines.find((line) => line.message.startsWith("Uncaught exception"));
+    log(crash ? "WARN" : "INFO", "Client log bundle stored", {
+      id: summary.id, user: who, client: summary.client, app: summary.app, device: summary.device,
+      lines: summary.lines, errors, ...(crash ? { crash: oneLine(crash.message).slice(0, 300) } : {}),
+    });
     res.status(201).json({ id: summary.id });
   }));
 

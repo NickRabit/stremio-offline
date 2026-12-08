@@ -37,6 +37,18 @@ class AppLogTest {
   }
 
   @Test
+  fun `a crash includes its cause chain`() {
+    val file = AppLog.crashFile(Files.createTempDirectory("applog").toFile())
+
+    AppLog.writeCrash(file, "main", RuntimeException("outer", IllegalStateException("inner")))
+
+    val crash = AppLog.readCrash(file)!!
+    assertTrue(crash.startsWith("Uncaught exception on main\n"))
+    assertTrue(crash.contains("Caused by"))
+    assertTrue(crash.contains("inner"))
+  }
+
+  @Test
   fun `the crash handler records the crash and the bundle carries it first`() {
     val file = AppLog.crashFile(Files.createTempDirectory("applog").toFile())
     val handler = AppLog.crashHandler(file, null)

@@ -5,10 +5,13 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.EncodeDefault
@@ -78,6 +81,8 @@ class ApiClient(
   private val address: ServerAddress,
   private val cookieStore: CookieStore,
   baseClient: OkHttpClient = OkHttpClient(),
+  /** Where a response the caller no longer wants is closed: never the thread that cancelled it. */
+  private val discardDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : TvApi, ProfileApi {
 
   private val json = ApiJson
@@ -1071,9 +1076,16 @@ class ApiClient(
       .decode<DownloadsResponseDto>() ?: throw ApiError(ApiFailure.Generic)
 
   /** Best effort: a line that could not be filed must never break the screen that sent it. */
-  override suspend fun clientLog(level: String, message: String, context: Map<String, String>?) {
+  override suspend fun clientLog(level: String, message: String, context: Map<String, String>?): Boolean {
     val payload = json.encodeToString(ClientLogRequestDto.serializer(), ClientLogRequestDto("tv", level, message, context))
-    runCatching { request(Request.Builder().url(address.resolve("/api/client-log")).post(payload.toRequestBody(mediaType)).build()) }
+    return try {
+      request(Request.Builder().url(address.resolve("/api/client-log")).post(payload.toRequestBody(mediaType)).build())
+      true
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      false
+    }
   }
 
   override suspend fun sendClientLogBundle(bundle: ClientLogBundleDto): String {
@@ -1300,26 +1312,15 @@ class ApiClient(
 
   private fun encode(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-  private suspend fun call(request: Request, http: OkHttpClient = client): Response = suspendCancellableCoroutine { continuation ->
+  private suspend fun call(request: Request, http: OkHttpClient = client): Response =
+    call(request, http, logFailure = true)
+
+  private suspend fun callCancellable(request: Request, logFailure: Boolean = true): Response =
+    call(request, client, logFailure)
+
+  private suspend fun call(request: Request, http: OkHttpClient, logFailure: Boolean): Response = suspendCancellableCoroutine { continuation ->
     val started = System.currentTimeMillis()
     val call = http.newCall(request)
-    continuation.invokeOnCancellation { call.cancel() }
-    call.enqueue(object : okhttp3.Callback {
-      override fun onFailure(call: okhttp3.Call, e: IOException) {
-        if (!continuation.isActive) return
-        AppLog.apiFailure(request.method, request.url.encodedPath, null, System.currentTimeMillis() - started)
-        continuation.resumeWithException(ApiError(ApiFailure.Unreachable))
-      }
-
-      override fun onResponse(call: okhttp3.Call, response: Response) {
-        continuation.resume(response) { response.close() }
-      }
-    })
-  }
-
-  private suspend fun callCancellable(request: Request, logFailure: Boolean = true): Response = suspendCancellableCoroutine { continuation ->
-    val started = System.currentTimeMillis()
-    val call = client.newCall(request)
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : okhttp3.Callback {
       override fun onFailure(call: okhttp3.Call, e: IOException) {
@@ -1329,9 +1330,25 @@ class ApiClient(
       }
 
       override fun onResponse(call: okhttp3.Call, response: Response) {
-        if (continuation.isActive) continuation.resume(response) else response.close()
+        continuation.resume(response) { _, response, _ -> closeOffMain(response) }
       }
     })
+  }
+
+  private fun closeOffMain(response: Response) {
+    discardDispatcher.dispatch(EmptyCoroutineContext) {
+      try {
+        response.close()
+      } catch (error: Throwable) {
+        AppLog.warn(
+          "Discarded response close failed",
+          mapOf(
+            "path" to response.request.url.encodedPath,
+            "error" to "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
+          ),
+        )
+      }
+    }
   }
 
   /** Like `use`, but the response is closed on the IO dispatcher: closing an unread body drains

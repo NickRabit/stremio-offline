@@ -1118,8 +1118,9 @@ open class FakeTvApi : TvApi {
     }
   }
 
-  override suspend fun clientLog(level: String, message: String, context: Map<String, String>?) {
+  override suspend fun clientLog(level: String, message: String, context: Map<String, String>?): Boolean {
     clientLogLines += Triple(level, message, context)
+    return true
   }
 
   override suspend fun sendClientLogBundle(bundle: ClientLogBundleDto): String {

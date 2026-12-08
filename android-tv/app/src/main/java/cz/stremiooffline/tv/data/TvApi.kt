@@ -308,8 +308,9 @@ interface TvApi : LibraryApi, FavoritesApi, ListsApi, ResumeApi, DetailApi, Play
   /** One poll of the sidecar URL the descriptor named, at the current position and delay. */
   suspend fun sidecar(url: String, position: Double, delay: Double): SidecarFetch?
 
-  /** One rate-limited line for the server's log; best effort, so a failure is swallowed. */
-  suspend fun clientLog(level: String, message: String, context: Map<String, String>? = null)
+  /** One rate-limited line for the server's log; best effort, so a failure is swallowed and
+   *  reported only as false. */
+  suspend fun clientLog(level: String, message: String, context: Map<String, String>? = null): Boolean
 
   /** Uploads the app's diagnostics bundle; answers the id the server filed it under. */
   suspend fun sendClientLogBundle(bundle: ClientLogBundleDto): String
