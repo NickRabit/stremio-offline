@@ -465,12 +465,20 @@ class SettingsViewModel(
   private var subtitleStyleChanges = 0
   /** What the server last said it keeps, which a failed newest change goes back to. */
   private var confirmedSubtitleStyles = SubtitleStyles()
+  /**
+   * Off until a read has answered. A press before it would step the default look and send all
+   * seven fields, replacing the look the account keeps with "default plus one change".
+   */
+  private var subtitleStylesLoaded = false
 
   /** A change made while the screen was still loading wins over the read that answers after it. */
   private fun subtitleStylesAfterRead(settings: SettingsResponse?): SubtitleStyles {
     if (subtitleStyleChanges > 0) return state.subtitleStyles
     val value = SubtitleStyles(settings?.subtitleStyle, settings?.subtitleStyleHdr)
-    if (settings != null) confirmedSubtitleStyles = value
+    if (settings != null) {
+      confirmedSubtitleStyles = value
+      subtitleStylesLoaded = true
+    }
     return value
   }
 
@@ -481,7 +489,7 @@ class SettingsViewModel(
       if (next.sdr != before.sdr) put("subtitleStyle", next.sdr)
       if (next.hdr != before.hdr) put("subtitleStyleHdr", next.hdr)
     }
-    if (changed.isEmpty()) return
+    if (changed.isEmpty() || !subtitleStylesLoaded) return
     val change = ++subtitleStyleChanges
     state = state.copy(subtitleStyles = next, error = null)
     viewModelScope.launch {
@@ -491,7 +499,11 @@ class SettingsViewModel(
         if (change != subtitleStyleChanges) return@launch
         state = state.copy(subtitleStyles = confirmedSubtitleStyles)
       } catch (error: ApiError) {
-        if (change != subtitleStyleChanges) return@launch
+        // An older press that failed still says so; only the newest decides the look shown.
+        if (change != subtitleStyleChanges) {
+          state = state.copy(error = error.failure)
+          return@launch
+        }
         state = state.copy(subtitleStyles = confirmedSubtitleStyles, error = error.failure)
       }
     }

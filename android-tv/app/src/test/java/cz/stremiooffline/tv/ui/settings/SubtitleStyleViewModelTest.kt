@@ -120,22 +120,32 @@ class SubtitleStyleViewModelTest {
 
     assertEquals(75, api.settingsValue.subtitleStyle?.size)
     assertEquals(75, viewModel.state.subtitleStyles.sdr?.size)
+    // The lost change still says so, though the newest one decides what shows.
+    assertEquals(ApiFailure.Generic, viewModel.state.error)
   }
 
+  // Review finding: a press before the read stepped the default look and sent all seven
+  // fields, so the account's saved yellow 150 % look became "default plus one change".
   @Test
-  fun `a change made while the screen loads wins over the late read`() = runTest(dispatcher) {
+  fun `a press before the saved looks arrive changes nothing on the server`() = runTest(dispatcher) {
     val api = fake()
     val languages = CompletableDeferred<Unit>()
     api.languagesGate = languages
     val viewModel = SettingsViewModel(api, onLocale = {})
     advanceUntilIdle()
 
-    viewModel.saveSubtitleStyles(SubtitleStyles(saved.copy(color = "cyan"), null))
+    viewModel.saveSubtitleStyles(SubtitleStyles(SubtitleStyleDto(color = "cyan"), null))
     advanceUntilIdle()
     languages.complete(Unit)
     advanceUntilIdle()
 
-    assertEquals("cyan", viewModel.state.subtitleStyles.sdr?.color)
-    assertTrue(api.subtitleStylePatches.isNotEmpty())
+    assertTrue(api.subtitleStylePatches.isEmpty())
+    assertEquals(saved, api.settingsValue.subtitleStyle)
+    assertEquals(SubtitleStyles(saved, null), viewModel.state.subtitleStyles)
+
+    // Once the looks are known, a press is written as usual.
+    viewModel.saveSubtitleStyles(SubtitleStyles(saved.copy(color = "cyan"), null))
+    advanceUntilIdle()
+    assertEquals("cyan", api.settingsValue.subtitleStyle?.color)
   }
 }

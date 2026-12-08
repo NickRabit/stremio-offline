@@ -156,4 +156,20 @@ class NightAudioProcessorTest {
     val lifted = run(processor, sine(2, 0.6, floatArrayOf(0.01f, 0.01f)))
     assertTrue(rms(lifted, 2, 0, rate / 4) > 0.01 / sqrt(2.0) * 2)
   }
+
+  // Review finding: a new format arrives through configure while the old pipeline still drains
+  // its buffers through this object; reading them in the new layout scrambled them.
+  @Test
+  fun `buffers still in the old layout are read in it until the flush`() {
+    val stereo = sine(2, 0.3, floatArrayOf(0.02f, 0.02f))
+    val expected = run(processor(2), stereo)
+
+    val processor = processor(2)
+    processor.configure(AudioFormat(rate, 6, C.ENCODING_PCM_16BIT))
+    assertArrayEquals(expected, run(processor, stereo))
+
+    processor.flush()
+    val surround = run(processor, sine(6, 0.5, FloatArray(6) { 0.05f }))
+    assertEquals(NightAudioProcessor.CENTRE_GAIN.toDouble(), rms(surround, 6, 2, rate / 4) / rms(surround, 6, 0, rate / 4), 0.02)
+  }
 }

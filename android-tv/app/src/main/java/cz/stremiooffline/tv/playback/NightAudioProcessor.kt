@@ -42,16 +42,13 @@ class NightAudioProcessor : BaseAudioProcessor() {
   private var gain = 1f
   private var frame = FloatArray(0)
 
+  /**
+   * Only checked here: the old pipeline may still drain buffers in the previous layout through
+   * this same object, so the layout is taken over in [onFlush], as Media3's own processors do.
+   */
   override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
     val encoding = inputAudioFormat.encoding
     if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) return AudioFormat.NOT_SET
-    channels = inputAudioFormat.channelCount
-    float = encoding == C.ENCODING_PCM_FLOAT
-    val rate = inputAudioFormat.sampleRate.toFloat()
-    attack = coefficient(ATTACK_SECONDS, rate)
-    release = coefficient(RELEASE_SECONDS, rate)
-    smoothing = coefficient(GAIN_SMOOTHING_SECONDS, rate)
-    frame = FloatArray(channels)
     return inputAudioFormat
   }
 
@@ -113,6 +110,17 @@ class NightAudioProcessor : BaseAudioProcessor() {
   }
 
   override fun onFlush() {
+    // [inputAudioFormat] is the configured one from here on.
+    val format = inputAudioFormat
+    if (format.encoding == C.ENCODING_PCM_16BIT || format.encoding == C.ENCODING_PCM_FLOAT) {
+      channels = format.channelCount
+      float = format.encoding == C.ENCODING_PCM_FLOAT
+      val rate = format.sampleRate.toFloat()
+      attack = coefficient(ATTACK_SECONDS, rate)
+      release = coefficient(RELEASE_SECONDS, rate)
+      smoothing = coefficient(GAIN_SMOOTHING_SECONDS, rate)
+      if (frame.size != channels) frame = FloatArray(channels)
+    }
     envelope = 0f
     gain = 1f
   }
