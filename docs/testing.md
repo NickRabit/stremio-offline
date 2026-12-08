@@ -585,3 +585,23 @@ application against either owned local provider fixtures or a generated large
 catalogue. Read the [request audit](media-server-request-audit.md) for current
 normal-operation costs, cache behavior and proposed optimization acceptance
 criteria. Real-provider and generated results are distinct evidence layers.
+
+## Plex against a local test server
+
+`scripts/plex-dev-fixture.mjs` (`npm run plex:dev-fixture`) is a host-only
+stand-in for plex.tv and a token check in front of a local test Plex Media
+Server. It is not shipped in the image. `npm test` runs
+`scripts/plex-dev-fixture.test.mjs`.
+
+Start a test Plex Media Server in Docker with test media (the reviewer's
+command). The fixture's default PMS address is `http://127.0.0.1:32499`. Then:
+
+```sh
+npm run plex:dev-fixture
+NODE_ENV=development PLEX_DEV_PLEXTV_URL=http://127.0.0.1:32510 PLEX_DEV_ALLOW_HTTP=1 npm run dev:server
+```
+
+Add a Plex server in Settings (enable *allow this computer*, the loopback
+address switch). The fake plex.tv
+listens on `--plextv-port` (default 32510) and the token proxy on `--proxy-port`
+(default 32500). `--pms` is the local server the proxy forwards to.

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMediaServerTransport, createMediaServerTransportFor, type MediaServerFetch } from "./media-server-security.js";
 import { jellyfinVocabulary } from "./media-server-security.js";
-import { plexTvVocabulary, plexVocabulary } from "./plex-vocabulary.js";
+import { plexDevOverrides, readPlexDevOverrides } from "./plex-dev.js";
+import { createPlexTvVocabulary, plexTvVocabulary, plexVocabulary } from "./plex-vocabulary.js";
 
 const host = "192-168-1-5.0123456789abcdef0123456789abcdef.plex.direct";
 const lookupAll = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -250,4 +251,113 @@ test("the plex.tv vocabulary uses only fixed hosts and creates a strong PIN with
   assert.equal(requests[0]!.headers.get("x-plex-client-identifier"), "mconn_pin");
   assert.equal(requests[0]!.body, "");
   await transport.close();
+});
+
+test("Plex development overrides are ignored unless NODE_ENV is development", () => {
+  assert.equal(plexDevOverrides.plexTvUrl, undefined);
+  assert.equal(plexDevOverrides.allowHttp, false);
+  const set = {
+    PLEX_DEV_PLEXTV_URL: "http://127.0.0.1:32510/extra?x=1",
+    PLEX_DEV_ALLOW_HTTP: "1",
+  };
+  for (const nodeEnv of ["production", undefined, "test"] as const) {
+    const env: NodeJS.ProcessEnv = { ...set };
+    if (nodeEnv !== undefined) env.NODE_ENV = nodeEnv;
+    const dev = readPlexDevOverrides(env);
+    assert.deepEqual(dev, { plexTvUrl: undefined, allowHttp: false });
+    assert.throws(
+      () => createMediaServerTransportFor("plex", { baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, dev),
+      { code: "invalid-input" },
+    );
+    assert.equal(
+      createPlexTvVocabulary(dev).json("https://plex.tv", "createPin", { clientId: "mconn_dev" }).url,
+      "https://plex.tv/api/v2/pins?strong=true",
+    );
+    assert.equal(
+      createPlexTvVocabulary(dev).json("https://plex.tv", "resources", { clientId: "mconn_dev" }).url,
+      "https://clients.plex.tv/api/v2/resources?includeHttps=1&includeIPv6=1",
+    );
+  }
+  assert.throws(
+    () => createMediaServerTransportFor("plex", { baseUrl: "http://media.example", allowLan: false, allowLoopback: false }),
+    { code: "invalid-input" },
+  );
+});
+
+test("development overrides retarget plex.tv and accept an http Plex address", async () => {
+  const dev = readPlexDevOverrides({
+    NODE_ENV: "development",
+    PLEX_DEV_PLEXTV_URL: "http://127.0.0.1:32510/",
+    PLEX_DEV_ALLOW_HTTP: "1",
+  });
+  assert.equal(dev.plexTvUrl, "http://127.0.0.1:32510");
+  assert.equal(dev.allowHttp, true);
+  const vocabulary = createPlexTvVocabulary(dev);
+  assert.equal(vocabulary.json("https://plex.tv", "createPin", { clientId: "mconn_dev" }).url, "http://127.0.0.1:32510/api/v2/pins?strong=true");
+  assert.equal(vocabulary.json("https://plex.tv", "pollPin", { clientId: "mconn_dev", pinId: 7 }).url, "http://127.0.0.1:32510/api/v2/pins/7");
+  assert.equal(vocabulary.json("https://plex.tv", "user", { clientId: "mconn_dev" }).url, "http://127.0.0.1:32510/api/v2/user");
+  assert.equal(
+    vocabulary.json("https://clients.plex.tv", "resources", { clientId: "mconn_dev" }).url,
+    "http://127.0.0.1:32510/api/v2/resources?includeHttps=1&includeIPv6=1",
+  );
+
+  const urls: string[] = [];
+  const transport = createMediaServerTransport(
+    { baseUrl: dev.plexTvUrl!, allowLan: false, allowLoopback: true, deviceId: "mconn_dev" },
+    {
+      fetch: async (url) => {
+        urls.push(url);
+        return new Response(JSON.stringify({ id: 1 }), { headers: { "content-type": "application/json" } });
+      },
+    },
+    vocabulary,
+  );
+  await transport.requestJson("user", { clientId: "mconn_dev" }, "dev-account-token");
+  assert.deepEqual(urls, ["http://127.0.0.1:32510/api/v2/user"]);
+  await transport.close();
+
+  const httpServer = createMediaServerTransportFor("plex", {
+    baseUrl: "http://media.example:32400",
+    allowLan: false,
+    allowLoopback: false,
+  }, dev);
+  await httpServer.close();
+  const loopback = createMediaServerTransportFor("plex", {
+    baseUrl: "http://127.0.0.1:32500",
+    allowLan: false,
+    allowLoopback: true,
+  }, dev);
+  await loopback.close();
+  assert.throws(
+    () => createMediaServerTransportFor("plex", { baseUrl: "http://127.0.0.1:32500", allowLan: false, allowLoopback: false }, dev),
+    { code: "unsafe-address" },
+  );
+  assert.throws(
+    () => createMediaServerTransportFor("plex", { baseUrl: "http://10.0.0.8:32400", allowLan: false, allowLoopback: false }, dev),
+    { code: "unsafe-address" },
+  );
+  assert.throws(
+    () => createMediaServerTransportFor("plex", { baseUrl: "https://media.example", allowLan: false, allowLoopback: false }, dev),
+    { code: "invalid-input" },
+  );
+
+  const httpOnly = readPlexDevOverrides({ NODE_ENV: "development", PLEX_DEV_ALLOW_HTTP: "1" });
+  assert.equal(httpOnly.plexTvUrl, undefined);
+  const named = createMediaServerTransportFor("plex", { baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, httpOnly);
+  await named.close();
+  assert.equal(
+    createPlexTvVocabulary(httpOnly).json("https://plex.tv", "user", { clientId: "mconn_dev" }).url,
+    "https://plex.tv/api/v2/user",
+  );
+
+  const urlOnly = readPlexDevOverrides({ NODE_ENV: "development", PLEX_DEV_PLEXTV_URL: "http://127.0.0.1:32510" });
+  assert.equal(urlOnly.allowHttp, false);
+  assert.throws(
+    () => createMediaServerTransportFor("plex", { baseUrl: "http://media.example", allowLan: false, allowLoopback: false }, urlOnly),
+    { code: "invalid-input" },
+  );
+  assert.throws(
+    () => readPlexDevOverrides({ NODE_ENV: "development", PLEX_DEV_PLEXTV_URL: "http://127.0.0.1:32510/api" }),
+    { code: "invalid-input" },
+  );
 });

@@ -3,8 +3,10 @@ import { log } from "./logger.js";
 import type { MediaServerAuthority } from "./media-server-manager.js";
 import { MediaServerError, MEDIA_SERVER_LIMITS, validateMediaServerToken } from "./media-server-types.js";
 import { createMediaServerTransport, type MediaServerTransport, type MediaServerTransportConfig } from "./media-server-security.js";
+import type { PlexDevOverrides } from "./plex-dev.js";
+import { plexDevOverrides } from "./plex-dev.js";
 import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
-import { plexTvVocabulary } from "./plex-vocabulary.js";
+import { createPlexTvVocabulary } from "./plex-vocabulary.js";
 
 export interface PlexConnectionView {
   index: number;
@@ -75,6 +77,8 @@ interface PendingSignIn {
 export interface PlexSignInStoreOptions {
   transportFactory?: (config: MediaServerTransportConfig) => MediaServerTransport<PlexTvOperationArgs>;
   clock?: () => number;
+  /** The start-up read. Omitted uses the process read; tests pass another frozen object. */
+  dev?: PlexDevOverrides;
 }
 
 const PIN_LIFETIME_MS = 15 * 60_000;
@@ -110,16 +114,26 @@ const accountId = (value: unknown): string => {
   throw new MediaServerError("invalid-response", "The Plex account identifier is malformed.");
 };
 
-const resourceConnection = (value: unknown, index: number): (PlexConnectionView & { uri: string }) | undefined => {
+const resourceConnection = (
+  value: unknown,
+  index: number,
+  dev: PlexDevOverrides,
+): (PlexConnectionView & { uri: string }) | undefined => {
   const connection = asObject(value, "The Plex resource connection");
-  if (connection.protocol !== "https" || connection.relay === true) return undefined;
+  const httpDev = dev.allowHttp && connection.protocol === "http";
+  if ((connection.protocol !== "https" && !httpDev) || connection.relay === true) return undefined;
   const raw = bounded(connection.uri, MEDIA_SERVER_LIMITS.url, "resource URI");
   let uri: URL;
   try { uri = new URL(raw); }
   catch { return undefined; }
-  if (uri.protocol !== "https:" || !uri.hostname.endsWith(".plex.direct") || uri.username || uri.password) return undefined;
+  if (uri.username || uri.password) return undefined;
+  if (httpDev) {
+    if (uri.protocol !== "http:") return undefined;
+  } else if (uri.protocol !== "https:" || !uri.hostname.endsWith(".plex.direct")) {
+    return undefined;
+  }
   if (typeof connection.local !== "boolean") throw new MediaServerError("invalid-response", "The Plex resource locality flag is malformed.");
-  const port = uri.port === "" ? 443 : Number(uri.port);
+  const port = uri.port === "" ? (uri.protocol === "http:" ? 80 : 443) : Number(uri.port);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) return undefined;
   return { index, local: connection.local, host: uri.hostname, port, uri: raw };
 };
@@ -133,7 +147,7 @@ const projectResource = (resource: PlexResource, restricted: boolean): PlexResou
   connections: resource.connections.map(({ index, local, host, port }) => ({ index, local, host, port })),
 });
 
-const parseResource = (raw: unknown, index: number, restricted: boolean): PlexResource | undefined => {
+const parseResource = (raw: unknown, index: number, restricted: boolean, dev: PlexDevOverrides): PlexResource | undefined => {
   const resource = asObject(raw, "The Plex resource");
   const provided = typeof resource.provides === "string" ? resource.provides.split(",") : [];
   if (!provided.includes("server")) return undefined;
@@ -142,7 +156,7 @@ const parseResource = (raw: unknown, index: number, restricted: boolean): PlexRe
   const clientIdentifier = bounded(resource.clientIdentifier, MEDIA_SERVER_LIMITS.upstreamId, "resource client identifier");
   const connections = Array.isArray(resource.connections)
     ? resource.connections.flatMap((entry, connectionIndex) => {
-        const parsed = resourceConnection(entry, connectionIndex);
+        const parsed = resourceConnection(entry, connectionIndex, dev);
         return parsed === undefined ? [] : [parsed];
       })
     : [];
@@ -163,15 +177,22 @@ const parseResource = (raw: unknown, index: number, restricted: boolean): PlexRe
   };
 };
 
+const plexTvTransportConfig = (dev: PlexDevOverrides, deviceId: string): MediaServerTransportConfig =>
+  dev.plexTvUrl === undefined
+    ? { baseUrl: "https://plex.tv", allowLan: false, allowLoopback: false, deviceId }
+    : { baseUrl: dev.plexTvUrl, allowLan: false, allowLoopback: true, deviceId };
+
 export class PlexSignInStore {
   private readonly pending = new Map<string, PendingSignIn>();
   private readonly clock: () => number;
+  private readonly dev: PlexDevOverrides;
   private readonly transportFactory: (config: MediaServerTransportConfig) => MediaServerTransport<PlexTvOperationArgs>;
 
   constructor(options: PlexSignInStoreOptions = {}) {
     this.clock = options.clock ?? (() => Date.now());
+    this.dev = options.dev ?? plexDevOverrides;
     this.transportFactory = options.transportFactory
-      ?? ((config) => createMediaServerTransport(config, {}, plexTvVocabulary));
+      ?? ((config) => createMediaServerTransport(config, {}, createPlexTvVocabulary(this.dev)));
   }
 
   async create(
@@ -210,7 +231,7 @@ export class PlexSignInStore {
     this.pending.set(handle, entry);
     let transport: MediaServerTransport<PlexTvOperationArgs> | undefined;
     try {
-      transport = this.transportFactory({ baseUrl: "https://plex.tv", allowLan: false, allowLoopback: false, deviceId: entry.clientId });
+      transport = this.transportFactory(plexTvTransportConfig(this.dev, entry.clientId));
       const raw = asObject(await transport.requestJson("createPin", { clientId: entry.clientId }, undefined, signal), "The Plex PIN");
       entry.pinId = safePositiveInt(raw.id);
       entry.code = bounded(raw.code, 256, "PIN code");
@@ -300,7 +321,7 @@ export class PlexSignInStore {
   }
 
   private async pollUpstream(entry: PendingSignIn, signal?: AbortSignal): Promise<void> {
-    const transport = this.transportFactory({ baseUrl: "https://plex.tv", allowLan: false, allowLoopback: false, deviceId: entry.clientId });
+    const transport = this.transportFactory(plexTvTransportConfig(this.dev, entry.clientId));
     try {
       const pin = asObject(await transport.requestJson("pollPin", { clientId: entry.clientId, pinId: entry.pinId }, undefined, signal), "The Plex PIN");
       if (pin.authToken === undefined || pin.authToken === null) return;
@@ -314,7 +335,7 @@ export class PlexSignInStore {
         if (!Array.isArray(rawResources)) throw new MediaServerError("invalid-response", "The Plex resources are malformed.");
         if (rawResources.length > MEDIA_SERVER_LIMITS.connections) throw new MediaServerError("invalid-response", "The Plex resources are too many.");
         const resources = rawResources.flatMap((raw, index) => {
-          const parsed = parseResource(raw, index, user.restricted as boolean);
+          const parsed = parseResource(raw, index, user.restricted as boolean, this.dev);
           return parsed === undefined ? [] : [parsed];
         });
         entry.linked = { accountId: id, restricted: user.restricted, resources };

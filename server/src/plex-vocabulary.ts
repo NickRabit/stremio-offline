@@ -1,4 +1,6 @@
 import { build } from "./build.js";
+import type { PlexDevOverrides } from "./plex-dev.js";
+import { plexDevOverrides } from "./plex-dev.js";
 import type {
   ArtworkRequest,
   BuiltRequest,
@@ -286,7 +288,10 @@ const plexHeaders = (deviceId: string, token?: string): Record<string, string> =
   ...(token === undefined ? {} : { "x-plex-token": token }),
 });
 
-const tvJson = <O extends keyof PlexTvOperationArgs>(operation: O, args: PlexTvOperationArgs[O]): BuiltRequest => {
+const tvJson = (
+  plexOrigin: string,
+  clientsOrigin: string,
+) => <O extends keyof PlexTvOperationArgs>(operation: O, args: PlexTvOperationArgs[O]): BuiltRequest => {
   if (typeof args !== "object" || args === null || Array.isArray(args)) throw invalid("The Plex request arguments are malformed.");
   clientId((args as Record<string, unknown>).clientId);
   for (const key of Object.keys(args)) {
@@ -296,38 +301,44 @@ const tvJson = <O extends keyof PlexTvOperationArgs>(operation: O, args: PlexTvO
     case "createPin":
       return {
         method: "POST",
-        url: "https://plex.tv/api/v2/pins?strong=true",
+        url: `${plexOrigin}/api/v2/pins?strong=true`,
         body: "",
         token: "forbidden",
       };
     case "pollPin":
       return {
         method: "GET",
-        url: `https://plex.tv/api/v2/pins/${pinId((args as Record<string, unknown>).pinId)}`,
+        url: `${plexOrigin}/api/v2/pins/${pinId((args as Record<string, unknown>).pinId)}`,
         token: "forbidden",
       };
     case "user":
-      return { method: "GET", url: "https://plex.tv/api/v2/user", token: "required" };
+      return { method: "GET", url: `${plexOrigin}/api/v2/user`, token: "required" };
     case "resources":
-      return { method: "GET", url: "https://clients.plex.tv/api/v2/resources?includeHttps=1&includeIPv6=1", token: "required" };
+      return { method: "GET", url: `${clientsOrigin}/api/v2/resources?includeHttps=1&includeIPv6=1`, token: "required" };
   }
 };
 
-export const plexTvVocabulary: MediaServerVocabulary<PlexTvOperationArgs> = {
-  json(_baseUrl, operation, args) {
-    return tvJson(operation, args);
-  },
-  original(_baseUrl: string, _request: OriginalMediaRequest): string {
-    throw unsupported();
-  },
-  artwork(_baseUrl: string, _request: ArtworkRequest): string {
-    throw unsupported();
-  },
-  asset(_baseUrl: string, _request: MediaServerAssetRequest): string {
-    throw unsupported();
-  },
-  headers(deviceId, token, kind) {
-    if (kind !== "json") throw unsupported();
-    return plexHeaders(deviceId, token);
-  },
-};
+/** Both plex.tv origins become the development origin when one was read at start-up. Paths stay. */
+export function createPlexTvVocabulary(dev: PlexDevOverrides = plexDevOverrides): MediaServerVocabulary<PlexTvOperationArgs> {
+  const buildTv = tvJson(dev.plexTvUrl ?? "https://plex.tv", dev.plexTvUrl ?? "https://clients.plex.tv");
+  return {
+    json(_baseUrl, operation, args) {
+      return buildTv(operation, args);
+    },
+    original(_baseUrl: string, _request: OriginalMediaRequest): string {
+      throw unsupported();
+    },
+    artwork(_baseUrl: string, _request: ArtworkRequest): string {
+      throw unsupported();
+    },
+    asset(_baseUrl: string, _request: MediaServerAssetRequest): string {
+      throw unsupported();
+    },
+    headers(deviceId, token, kind) {
+      if (kind !== "json") throw unsupported();
+      return plexHeaders(deviceId, token);
+    },
+  };
+}
+
+export const plexTvVocabulary: MediaServerVocabulary<PlexTvOperationArgs> = createPlexTvVocabulary();

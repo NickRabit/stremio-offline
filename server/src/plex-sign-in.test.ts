@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { readPlexDevOverrides } from "./plex-dev.js";
 import { PlexSignInStore } from "./plex-sign-in.js";
-import type { MediaServerTransport } from "./media-server-security.js";
+import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
 import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
 
 const fixture = async (name: string): Promise<unknown> =>
@@ -150,6 +151,83 @@ test("Plex sign-ins expire, are single-use and are capacity-limited before netwo
   const again = await store.create(authority("usr_a"), { purpose: "create" });
   assert.notEqual(again.handle, first.handle);
   await assert.rejects(store.poll(authority("usr_a"), first.handle), { code: "invalid-input" });
+});
+
+test("development mode keeps an http Plex connection and points plex.tv at the override", async () => {
+  const resources = [{
+    name: "Dev Plex",
+    provides: "server",
+    owned: true,
+    productVersion: "1.2.3",
+    clientIdentifier: "machine-1",
+    accessToken: "dev-server-token",
+    connections: [
+      { protocol: "http", address: "127.0.0.1", port: 32500, uri: "http://127.0.0.1:32500", local: true, relay: false },
+      { protocol: "http", address: "10.0.0.2", port: 32400, uri: "http://10.0.0.2:32400", local: true, relay: true },
+      { protocol: "https", address: "media.example", port: 443, uri: "https://media.example", local: false, relay: false },
+      {
+        protocol: "https",
+        address: "192.168.1.5",
+        port: 32400,
+        uri: "https://192-168-1-5.0123456789abcdef0123456789abcdef.plex.direct:32400",
+        local: true,
+        relay: false,
+      },
+    ],
+  }];
+  const transport: MediaServerTransport<PlexTvOperationArgs> = {
+    requestJson: async (operation) => {
+      if (operation === "createPin") return { id: 1001, code: "abcdefghijabcdefghijabcde", expiresIn: 900 };
+      if (operation === "pollPin") return { id: 1001, code: "abcdefghijabcdefghijabcde", expiresIn: 900, authToken: "dev-account-token" };
+      if (operation === "user") return { id: 4242, uuid: "dev", username: "dev-owner", restricted: false, home: false, homeAdmin: false };
+      if (operation === "resources") return resources;
+      throw new Error("unexpected operation");
+    },
+    requestOriginal: async () => { throw new Error("unused"); },
+    requestArtwork: async () => { throw new Error("unused"); },
+    requestAsset: async () => { throw new Error("unused"); },
+    noteRateLimit: () => undefined,
+    close: async () => undefined,
+  };
+  const active = readPlexDevOverrides({
+    NODE_ENV: "development",
+    PLEX_DEV_PLEXTV_URL: "http://127.0.0.1:32510",
+    PLEX_DEV_ALLOW_HTTP: "1",
+  });
+  const seen: MediaServerTransportConfig[] = [];
+  const store = new PlexSignInStore({
+    dev: active,
+    clock: () => 5_000,
+    transportFactory: (config) => { seen.push(config); return transport; },
+  });
+  const created = await store.create(authority(), { purpose: "create" });
+  assert.deepEqual(seen[0], { baseUrl: "http://127.0.0.1:32510", allowLan: false, allowLoopback: true, deviceId: seen[0]!.deviceId });
+  const linked = await store.poll(authority(), created.handle);
+  assert.equal(linked.state, "linked");
+  assert.deepEqual(linked.resources![0]!.connections, [
+    { index: 0, local: true, host: "127.0.0.1", port: 32500 },
+    { index: 3, local: true, host: "192-168-1-5.0123456789abcdef0123456789abcdef.plex.direct", port: 32400 },
+  ]);
+
+  for (const nodeEnv of ["production", undefined, "test"] as const) {
+    const env: NodeJS.ProcessEnv = { PLEX_DEV_PLEXTV_URL: "http://127.0.0.1:32510", PLEX_DEV_ALLOW_HTTP: "1" };
+    if (nodeEnv !== undefined) env.NODE_ENV = nodeEnv;
+    const inactive = readPlexDevOverrides(env);
+    const plain: MediaServerTransportConfig[] = [];
+    const off = new PlexSignInStore({
+      dev: inactive,
+      clock: () => 5_000,
+      transportFactory: (config) => { plain.push(config); return transport; },
+    });
+    const again = await off.create(authority(), { purpose: "create" });
+    assert.equal(plain[0]!.baseUrl, "https://plex.tv");
+    assert.equal(plain[0]!.allowLoopback, false);
+    assert.equal(plain[0]!.allowLan, false);
+    const view = await off.poll(authority(), again.handle);
+    assert.deepEqual(view.resources![0]!.connections, [
+      { index: 3, local: true, host: "192-168-1-5.0123456789abcdef0123456789abcdef.plex.direct", port: 32400 },
+    ]);
+  }
 });
 
 test("a Plex reauthentication shows only the connection's own server", async () => {

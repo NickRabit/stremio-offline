@@ -16,6 +16,8 @@ import {
 import type { ProviderTarget } from "./media-server-provider.js";
 import { build } from "./build.js";
 import { noteProviderCall, type ProviderCallKind } from "./provider-stats.js";
+import type { PlexDevOverrides } from "./plex-dev.js";
+import { plexDevOverrides } from "./plex-dev.js";
 import { plexVocabulary } from "./plex-vocabulary.js";
 
 /** Requests the metadata transport is allowed to make, with the exact argument fields each
@@ -2044,6 +2046,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
 export function createMediaServerTransportFor(
   kind: MediaServerKind,
   config: MediaServerTransportConfig,
+  dev: PlexDevOverrides = plexDevOverrides,
 ): MediaServerTransport {
   switch (kind) {
     case "jellyfin":
@@ -2052,7 +2055,9 @@ export function createMediaServerTransportFor(
     case "plex": {
       const baseUrl = normalizeMediaServerUrl(config.baseUrl);
       const url = new URL(baseUrl);
-      if (url.protocol !== "https:" || !url.hostname.endsWith(".plex.direct")) {
+      const directHttps = url.protocol === "https:" && url.hostname.endsWith(".plex.direct");
+      const devHttp = dev.allowHttp && url.protocol === "http:";
+      if (!directHttps && !devHttp) {
         throw invalid("The Plex media-server address must be an HTTPS .plex.direct address.");
       }
       return createMediaServerTransport(config, {}, plexVocabulary) as unknown as MediaServerTransport;

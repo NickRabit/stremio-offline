@@ -153,6 +153,7 @@ import { IntroSegmentsCache } from "./intro-segments.js";
 import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission } from "./routes/source-profile-selection.js";
 import { SourceAdmissionRejected } from "./source-admission.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
+import { plexDevOverrides, plexDevOverridesActive } from "./plex-dev.js";
 import { remoteDownloadAccessible } from "./media-server-download.js";
 import { SignInHistory } from "./sign-in-history.js";
 import { reconcilePendingSignIns } from "./sign-in-issuance.js";
@@ -409,6 +410,9 @@ if (savedLevel) setLevel(savedLevel);
 log("INFO", "Server starting", { ...build, logLevel: currentLevel() });
 configureSecureMode(() => store.settings().secureMode !== false);
 await initLogger(); startLogMaintenance();
+if (plexDevOverridesActive(plexDevOverrides)) {
+  log("WARN", "Plex development overrides are active; never use them in production");
+}
 reportProgress();
 if (restrictedMode()) log("INFO", "Restricted mode enabled");
 if (database) images.attachDatabase(database);

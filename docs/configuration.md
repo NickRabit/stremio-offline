@@ -349,3 +349,17 @@ is missing, invalid or already used. The key is created in the web interface
 under **Settings → Account** while signed in; its digest is stored in
 `state.json` and it is never included in a settings backup. An operator or
 administrator password reset invalidates an outstanding key.
+
+## Development only
+
+`PLEX_DEV_PLEXTV_URL` and `PLEX_DEV_ALLOW_HTTP` are read once at start-up and
+only when `NODE_ENV` is exactly `development`. The Docker image sets
+`NODE_ENV=production`. An unset `NODE_ENV`, `production`, `test`, and every
+other value ignore both variables completely. Do not set them on a shared
+instance. When either one is active the server logs one warning: "Plex
+development overrides are active; never use them in production".
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PLEX_DEV_PLEXTV_URL` | *(unset)* | Replaces both `https://plex.tv` and `https://clients.plex.tv` with this one origin. The paths stay the same. `http` and loopback are allowed for those plex.tv requests only. |
+| `PLEX_DEV_ALLOW_HTTP` | *(unset)* | Set to `1` to accept an `http:` Plex server address and any host name. The address policy (`allowLan` / `allowLoopback`) still applies, as it does for Jellyfin. Resource lists then also keep `http` connections. |

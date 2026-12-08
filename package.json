@@ -20,7 +20,7 @@
   ],
   "scripts": {
     "build": "npm run build -w @stremio-offline/source-selection && npm run build -w web && npm run build -w server",
-    "test": "npm run test -w @stremio-offline/source-selection && npm run test -w server && npm run test -w web && npm run test -w desktop && npm run test:media-client",
+    "test": "npm run test -w @stremio-offline/source-selection && npm run test -w server && npm run test -w web && npm run test -w desktop && npm run test:media-client && node --test scripts/plex-dev-fixture.test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:leadcap": "playwright test -c playwright.leadcap.config.ts",
     "test:e2e:restricted": "playwright test -c playwright.restricted.config.ts",
@@ -32,6 +32,7 @@
     "complexity": "node scripts/complexity-report.mjs",
     "android:strings": "node scripts/android-strings.mjs",
     "notify:strings": "node scripts/notify-strings.mjs",
+    "plex:dev-fixture": "node scripts/plex-dev-fixture.mjs",
     "test:media-client": "node --test --test-timeout=120000 scripts/media-client-verification.test.mjs",
     "test:coverage": "node scripts/coverage-report.mjs"
   },
