@@ -84,14 +84,20 @@
 .title-chips .follow-chip.on{color:#17120a;border-color:#f0d089;background:#f0d089;font-weight:700}.title-chips .follow-chip.on:hover{background:#f5dca6}
 .title-chips .follow-chip-download{display:inline-flex;align-items:center}
 .detail-copy>.title-chips{margin:0 0 7px}
-/* The catalogue panel reads like the full detail: the kind on the left, then the trailer,
-   following, the star, Add to list and the way into the full detail together on the right. */
-.detail-panel .hero .title-chips .pill,.detail-panel .hero .title-chips .title-age{order:-1}
-.detail-panel .hero .title-chips:not(:has(.title-age)) .pill,.detail-panel .hero .title-chips .title-age{margin-right:auto}
-.detail-panel .hero .title-chips .follow-chip{order:1}
-.detail-panel .hero .title-chips .watch-star{order:2}
-.detail-panel .hero .title-chips .list-chip{order:3}
-.detail-panel .hero .title-chips .detail-info{order:4;margin-left:0;width:auto;min-width:0;aspect-ratio:1}
+/* The catalogue panel reads like the full detail: the kind, the trailer and the age rating on the
+   left; the star, Add to list, following and the way into the full detail on the right. That way
+   in is the panel's main step, so it wears the accent. */
+.detail-panel .hero .title-chips .pill{order:-3}
+.detail-panel .hero .title-chips .trailer-action{order:-2}
+.detail-panel .hero .title-chips .title-age{order:-1}
+.detail-panel .hero .title-chips .title-age,.detail-panel .hero .title-chips:not(:has(.title-age)) .trailer-action,.detail-panel .hero .title-chips:not(:has(.title-age)):not(:has(.trailer-action)) .pill{margin-right:auto}
+.detail-panel .hero .title-chips .watch-star{order:1}
+.detail-panel .hero .title-chips .list-chip{order:2}
+.detail-panel .hero .title-chips .follow-chip{order:3}
+.detail-panel .hero .title-chips .detail-info{order:4;margin-left:0;width:auto;min-width:0;aspect-ratio:1;border-color:var(--accent);background:#ff5b3826;color:var(--accent2)}
+.detail-panel .hero .title-chips .detail-info:hover,.detail-panel .hero .title-chips .detail-info:focus-visible{background:var(--accent);color:#fff}
+.mobile-detail-head .detail-info-head{border-color:var(--accent);background:#ff5b3826;color:var(--accent2)}
+.mobile-detail-head .detail-info-head:hover,.mobile-detail-head .detail-info-head:focus-visible{background:var(--accent);color:#fff}
 /* In the panel the actions are icons: the names stay in their accessible labels and tooltips. */
 .detail-panel .hero .title-chips .trailer-action{font-size:0;gap:0}
 .detail-panel .hero .title-chips .follow-chip-label{display:none}
@@ -110,14 +116,13 @@ a.detail-rate:focus-visible,.library-detail-chips>a.title-action:focus-visible{o
 .library-detail-chips>.title-action{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:24px;min-height:24px;padding:0 9px;border:1px solid var(--line);border-radius:99px;background:#0b0e13cc;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.02em;line-height:1;white-space:nowrap}
 .library-detail-chips>.title-action svg{width:13px;height:13px}
 .library-detail-chips>.title-action:hover,.library-detail-chips>.title-action:focus-visible{border-color:#ffffff40;color:var(--text)}
-/* The kind stays on the left; the actions gather on the right, so the row reads as what the title
-   is, then what can be done with it. The first action takes the free space in front of it. */
-/* The trailer leads the actions, in front of the follow chip the caller's row draws. */
-/* What the title is (the kind and the age rating) on the left; the last of them takes the free
-   space, so the actions gather on the right. */
-.library-detail-chips .pill,.library-detail-chips .title-age{order:-2}
-.library-detail-chips>.title-action.trailer{order:-1}
-.library-detail-chips:not(:has(.title-age)) .pill,.library-detail-chips .title-age{margin-right:auto}
+/* Left: the kind, the trailer and the age rating; the last of them takes the free space. Right:
+   the favourite, Add to list and following (the caller's row draws the follow chip first). */
+.library-detail-chips .pill{order:-3}
+.library-detail-chips>.title-action.trailer{order:-2}
+.library-detail-chips .title-age{order:-1}
+.library-detail-chips .follow-chip{order:1}
+.library-detail-chips .title-age,.library-detail-chips:not(:has(.title-age))>.title-action.trailer,.library-detail-chips:not(:has(.title-age)):not(:has(>.title-action.trailer)) .pill{margin-right:auto}
 .library-detail-chips>.title-age{flex:0 0 auto;display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid #f1f4f866;border-radius:99px;font-size:11px;font-weight:800}
 .title-chips .title-age{border-color:#f1f4f866;color:var(--text)}
 .title-age .age-badge{border:0;padding:0;vertical-align:0}
