@@ -126,6 +126,8 @@ fun PlayerOverlayShell(
   diagnosticsFocus: FocusRequester? = null,
   /** The server-delivered cue over the picture, or null when nothing is on screen. */
   subtitleText: String? = null,
+  /** The account's subtitle look for [subtitleText]. */
+  subtitleLook: SubtitleLook = DEFAULT_SUBTITLE_LOOK,
   /** Panels and the next-episode card: drawn above the OSD, over the picture they cover. */
   topLayer: @Composable () -> Unit = {},
   content: @Composable () -> Unit,
@@ -357,7 +359,7 @@ fun PlayerOverlayShell(
     }
 
     // Above the picture and the OSD scrim, lifted clear of the controls, below the panels.
-    subtitleText?.let { SubtitleOverlay(it, lifted = controls) }
+    subtitleText?.let { SubtitleOverlay(it, lifted = controls, look = subtitleLook) }
 
     if (skipLabel != null && !modal) {
       Text(

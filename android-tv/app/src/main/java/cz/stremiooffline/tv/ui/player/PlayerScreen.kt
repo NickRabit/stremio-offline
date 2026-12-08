@@ -1258,6 +1258,7 @@ fun PlayerScreen(
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
   val qualityShown = state.started
 
+  val subtitleLook = effectiveSubtitleLook(settings, hdr = state.playing?.hdr != null)
   PlayerOverlayShell(
     position = timelinePosition,
     duration = state.duration,
@@ -1312,6 +1313,7 @@ fun PlayerScreen(
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
+    subtitleLook = subtitleLook,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
       mediaKey(event.key, exoPlayer, playing, onExit) ?: false
@@ -1479,18 +1481,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    AndroidView(
-      factory = { ctx ->
-        PlayerView(ctx).apply {
-          useController = false
-          player = exoPlayer
-          isFocusable = false
-          isFocusableInTouchMode = false
-          descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        }
-      },
-      modifier = Modifier.fillMaxSize(),
-    )
+    PlayerVideoSurface(exoPlayer, subtitleLook)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -1749,4 +1740,22 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
   if (target.remoteItem == null) return emptyList()
   val selected = (target.remoteSources + offered).firstOrNull { it.sourceId.isNotBlank() && it.sourceId == target.sourceId }
   return selected?.subtitles.orEmpty()
+}
+
+/** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
+@Composable
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook) {
+  AndroidView(
+    factory = { ctx ->
+      PlayerView(ctx).apply {
+        useController = false
+        player = exoPlayer
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+      }
+    },
+    update = { view -> view.subtitleView?.let { applySubtitleLook(it, subtitleLook) } },
+    modifier = Modifier.fillMaxSize(),
+  )
 }
