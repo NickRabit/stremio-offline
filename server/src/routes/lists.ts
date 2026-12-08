@@ -343,13 +343,13 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       throw new AppError("Type at least 2 characters.", "err.mdblistQuery", 400);
     }
     const apiKey = requireMdblist();
-    if (mdblistPaused()) throw mdblistQuota();
     const cacheKey = `search:${query.toLowerCase()}`;
     const cached = cachedMdblist(cacheKey);
     if (cached) {
       res.json({ lists: cached });
       return;
     }
+    if (mdblistPaused()) throw mdblistQuota();
     consumeMdblistCall(user.id);
     const lists = await mdblistSearchLists(query, apiKey, { fetchImpl: deps.fetchImpl });
     rememberMdblist(cacheKey, lists);
@@ -362,13 +362,13 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const ref = parseMdblistListUrl(address);
     if (!ref) throw new AppError("This is not an MDBList list address.", "err.mdblistListAddress", 400);
     const apiKey = requireMdblist();
-    if (mdblistPaused()) throw mdblistQuota();
     const cacheKey = `resolve:${mdblistListCacheKey(ref)}`;
     const cached = cachedMdblist(cacheKey);
     if (cached) {
       res.json({ lists: cached });
       return;
     }
+    if (mdblistPaused()) throw mdblistQuota();
     consumeMdblistCall(actor(req).user.id);
     const lists = await mdblistListInfo(ref, apiKey, { fetchImpl: deps.fetchImpl });
     rememberMdblist(cacheKey, lists);
@@ -575,6 +575,10 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       throw new AppError("An account can have at most 200 lists.", "err.listLimit");
     }
 
+    // Settle the new list's name before matching, which may spend a minute and many TMDB calls.
+    const fallback = typeof body.name === "string" && body.name.trim() ? body.name : detected.name;
+    const name = target ? undefined : listName(Array.from(fallback?.trim() || "").slice(0, LIST_LIMITS.name).join(""));
+
     const controller = new AbortController();
     const matched = await matchListFile(detected, {
       ...(tmdb() === undefined ? {} : { tmdb: tmdb() }),
@@ -602,9 +606,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       await deps.lists.addItems(target.id, items, now);
       list = deps.lists.get(target.id)!;
     } else {
-      const fallback = typeof body.name === "string" && body.name.trim() ? body.name : detected.name;
-      const name = listName(Array.from(fallback?.trim() || "").slice(0, LIST_LIMITS.name).join(""));
-      list = await deps.lists.create(user.id, { name, sort: "manual" }, now, newId(), { items });
+      list = await deps.lists.create(user.id, { name: name!, sort: "manual" }, now, newId(), { items });
     }
     const view = await viewing(req, user, viewer);
     res.status(201).json({

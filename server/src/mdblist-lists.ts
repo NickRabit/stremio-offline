@@ -140,13 +140,12 @@ async function request(
     }
   };
   try {
-    return await guardedBody(
-      url.toString(),
-      {},
-      read,
-      { signal: opts.signal, deadlineMs: limits.timeout },
-      opts.fetchImpl ?? guardedFetch,
-    );
+    // guardedFetch already takes a host slot; passing it into guardedBody would take a second
+    // one for the same request, as the ratings client in mdblist.ts also avoids.
+    const options = { signal: opts.signal, deadlineMs: limits.timeout };
+    return opts.fetchImpl === undefined || opts.fetchImpl === guardedFetch
+      ? await guardedBody(url.toString(), {}, read, options)
+      : await guardedBody(url.toString(), {}, read, options, opts.fetchImpl);
   } catch (error) {
     if (error instanceof MdblistError) throw error;
     if (error instanceof OutboundError && error.code === "http-404") throw new MdblistError("notFound");

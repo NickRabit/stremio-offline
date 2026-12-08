@@ -751,6 +751,24 @@ test("Letterboxd import needs TMDB and uses the matching result", async (t) => {
   assert.deepEqual(harness.lists.items(body.list.id).map((item) => item.titleId), ["tt0113277"]);
 });
 
+test("a nameless import into a new list is refused before any title lookup", async (t) => {
+  const tmdb: TmdbConfig = { apiKey: "secret", language: "en" };
+  let lookups = 0;
+  const harness = await mount(t, {
+    tmdb,
+    fetchImpl: async () => {
+      lookups += 1;
+      return new Response(JSON.stringify({ results: [] }), { headers: { "content-type": "application/json" } });
+    },
+  });
+  t.after(() => harness.close());
+  const text = "Date,Name,Year,Letterboxd URI\n2026-01-01,Heat,1995,https://letterboxd.com/film/heat/";
+  const answer = await call(harness, owner, "POST", "/api/lists/import", { text });
+  assert.equal(answer.status, 400);
+  assert.equal((answer.body as { messageKey?: string }).messageKey, "err.listName");
+  assert.equal(lookups, 0);
+});
+
 test("import counts duplicates and titles that do not fit an existing list", async (t) => {
   const harness = await mount(t);
   t.after(() => harness.close());

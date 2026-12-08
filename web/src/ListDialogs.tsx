@@ -285,8 +285,8 @@ export function ListImportDialog({ lists, onClose, onCreated }: {
     setBusy(true);
     setError("");
     try {
-      const letterboxd = /^Letterboxd list export/m.test(text)
-        || /^Date,Name,Year,Letterboxd URI/m.test(text);
+      // Only a Letterboxd list export carries its own name; a watchlist or diary export does not.
+      const letterboxd = /^\uFEFF?Letterboxd list export/.test(text);
       const fallbackName = target === "new" && !name.trim() && !letterboxd ? t("lists.import.defaultName") : undefined;
       const imported = await api.importList({
         text,
