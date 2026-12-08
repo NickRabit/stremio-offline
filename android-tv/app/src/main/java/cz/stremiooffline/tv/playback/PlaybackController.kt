@@ -1419,6 +1419,7 @@ class PlaybackController(
         revision = if (bumpRevision) it.revision + 1 else it.revision,
         trackRevision = it.trackRevision + 1,
         error = null,
+        lastErrorDetails = emptyMap(),
       )
     }
   }

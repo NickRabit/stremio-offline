@@ -8,7 +8,7 @@ object CrashReporter {
   suspend fun sendOnce(
     crashFile: File,
     appVersion: String,
-    clientLog: suspend (level: String, message: String, context: Map<String, String>?) -> Unit,
+    clientLog: suspend (level: String, message: String, context: Map<String, String>?) -> Boolean,
   ): Boolean {
     if (!crashFile.isFile) return false
     val modified = crashFile.lastModified()
@@ -17,7 +17,8 @@ object CrashReporter {
     val reported = runCatching { marker.readText().trim().toLongOrNull() }.getOrNull()
     if (reported == modified) return false
     val summary = CrashSummary.parse(AppLog.readCrash(crashFile) ?: return false) ?: return false
-    clientLog("ERROR", "App crashed in the previous run", summary + ("app" to appVersion))
+    // Only a line the server took marks the crash: a television often starts before its network.
+    if (!clientLog("ERROR", "App crashed in the previous run", summary + ("app" to appVersion))) return false
     runCatching { marker.writeText(modified.toString()) }
     return true
   }

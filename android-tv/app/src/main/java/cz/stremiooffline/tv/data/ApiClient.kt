@@ -5,6 +5,7 @@ import cz.stremiooffline.tv.playback.VersionProgress
 import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -1072,9 +1073,16 @@ class ApiClient(
       .decode<DownloadsResponseDto>() ?: throw ApiError(ApiFailure.Generic)
 
   /** Best effort: a line that could not be filed must never break the screen that sent it. */
-  override suspend fun clientLog(level: String, message: String, context: Map<String, String>?) {
+  override suspend fun clientLog(level: String, message: String, context: Map<String, String>?): Boolean {
     val payload = json.encodeToString(ClientLogRequestDto.serializer(), ClientLogRequestDto("tv", level, message, context))
-    runCatching { request(Request.Builder().url(address.resolve("/api/client-log")).post(payload.toRequestBody(mediaType)).build()) }
+    return try {
+      request(Request.Builder().url(address.resolve("/api/client-log")).post(payload.toRequestBody(mediaType)).build())
+      true
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      false
+    }
   }
 
   override suspend fun sendClientLogBundle(bundle: ClientLogBundleDto): String {

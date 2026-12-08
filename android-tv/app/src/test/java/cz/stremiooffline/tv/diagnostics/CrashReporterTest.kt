@@ -12,8 +12,9 @@ class CrashReporterTest {
   fun `the same crash is sent once and a newer crash is sent again`() = runTest {
     val file = AppLog.crashFile(Files.createTempDirectory("crash-reporter").toFile())
     val sent = mutableListOf<Triple<String, String, Map<String, String>?>>()
-    suspend fun clientLog(level: String, message: String, context: Map<String, String>?) {
+    suspend fun clientLog(level: String, message: String, context: Map<String, String>?): Boolean {
       sent += Triple(level, message, context)
+      return true
     }
 
     AppLog.writeCrash(file, "main", RuntimeException("outer", IllegalStateException("inner")))
@@ -35,5 +36,23 @@ class CrashReporterTest {
     assertTrue(file.setLastModified(previousModified + 1_000))
     assertEquals(true, CrashReporter.sendOnce(file, "1.2.3", ::clientLog))
     assertEquals(2, sent.size)
+  }
+
+  @Test
+  fun `a crash whose report failed is sent again on the next start`() = runTest {
+    val file = AppLog.crashFile(Files.createTempDirectory("crash-reporter-retry").toFile())
+    AppLog.writeCrash(file, "main", IllegalStateException("offline at start"))
+    var attempts = 0
+    var accept = false
+    suspend fun clientLog(level: String, message: String, context: Map<String, String>?): Boolean {
+      attempts++
+      return accept
+    }
+
+    assertEquals(false, CrashReporter.sendOnce(file, "1.2.3", ::clientLog))
+    accept = true
+    assertEquals(true, CrashReporter.sendOnce(file, "1.2.3", ::clientLog))
+    assertEquals(false, CrashReporter.sendOnce(file, "1.2.3", ::clientLog))
+    assertEquals(2, attempts)
   }
 }
