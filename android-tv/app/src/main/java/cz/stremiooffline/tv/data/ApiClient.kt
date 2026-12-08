@@ -70,6 +70,8 @@ sealed interface MeResult {
 
 /** The decoder typed GETs share, including `GET /api/source-profiles`. Unknown keys stay ignored. */
 internal val ApiJson = Json { ignoreUnknownKeys = true }
+internal val SubtitleStyleJson = Json { encodeDefaults = true }
+internal val SUBTITLE_STYLE_FIELDS = setOf("subtitleStyle", "subtitleStyleHdr")
 
 /** The typed API of one Stremio Offline server. No call retries on its own. */
 class ApiClient(
@@ -463,6 +465,18 @@ class ApiClient(
   /** The whole personal Home arrangement travels as one `homeLayout` object. */
   override suspend fun updateHomeLayout(layout: HomeLayoutDto?): SettingsResponse {
     val payload = HomeLayoutJson.encodeToString(HomeLayoutPatch.serializer(), HomeLayoutPatch(layout))
+    return request(Request.Builder().url(address.resolve("/api/settings")).patch(payload.toRequestBody(mediaType)).build())
+      .decode() ?: throw ApiError(ApiFailure.Generic)
+  }
+
+  /** Every field travels, defaults included: the server accepts a look only with all seven. */
+  override suspend fun updateSubtitleStyles(styles: Map<String, SubtitleStyleDto?>): SettingsResponse {
+    require(styles.keys.all { it in SUBTITLE_STYLE_FIELDS }) { "not a subtitle style field" }
+    val payload = buildJsonObject {
+      for ((field, style) in styles) {
+        put(field, style?.let { SubtitleStyleJson.encodeToJsonElement(SubtitleStyleDto.serializer(), it) } ?: JsonNull)
+      }
+    }.toString()
     return request(Request.Builder().url(address.resolve("/api/settings")).patch(payload.toRequestBody(mediaType)).build())
       .decode() ?: throw ApiError(ApiFailure.Generic)
   }

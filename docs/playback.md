@@ -247,6 +247,36 @@ when the player has a next or previous episode. Seeks from these controls go
 through the player's own timeline, so a converted stream seeks the same way as
 <kbd>←</kbd> <kbd>→</kbd>. Closing the player clears what it published.
 
+### Speed, subtitle appearance and night audio
+
+**Speed** runs from 0.5× to 2× in quarter steps, with the pitch kept. It is
+remembered on the current device, a badge such as `1.5×` shows any speed other
+than normal, and "Ends at" divides what is left by it. On the web and desktop
+it is the first row of the player settings (<kbd>&lt;</kbd> and <kbd>&gt;</kbd>
+step it); on Android TV it is the first row of the **Quality** panel, where
+**OK** goes round the steps and **Left**/**Right** stop at the ends. While the
+TV sends AC-3, E-AC-3 or DTS to the amplifier as it is (passthrough), the sound
+cannot be stretched: the TV plays at normal speed, the badge shows that, and the
+row says why. Above 1.5× a converted stream can outrun the server's conversion
+and stall; the web offers to go back to normal speed, the TV does not yet.
+
+**Subtitle appearance** -- size, colour, text opacity, background (none, box or
+line) and its opacity, edge (shadow, outline or none) and height above the
+bottom -- is stored with the account, so the web, the desktop app and Android TV
+draw subtitles alike. An HDR title can use its own look, which starts as the
+normal one with the text at 75 %. On the web it is in **Settings → Subtitles**;
+on Android TV in **Settings → Subtitle appearance**, a panel with a full-size
+preview where **Left**/**Right** change a value and every change is saved at
+once. Untouched, the TV keeps its own system subtitle style, as before.
+
+**Night audio** (Android TV, in the **Audio and subtitles** panel under the
+audio tracks) presses loud scenes towards quiet ones and lifts dialogue: the
+centre channel of a 5.1 or 7.1 track by 4 dB, the part common to both sides of
+a stereo one by 3 dB, with the bass channel 6 dB lower. It runs in the TV's own
+player, so direct play stays direct play and the server does no extra work. It
+is remembered on the device. It cannot change sound passed through to an
+amplifier as a bitstream, and the row says so for such a track.
+
 ## Audio tracks and subtitles
 
 The player lists audio tracks and subtitles, including off. Subtitles come from

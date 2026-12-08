@@ -74,6 +74,7 @@ import cz.stremiooffline.tv.data.SearchScope
 import cz.stremiooffline.tv.data.SearchableCatalogDto
 import cz.stremiooffline.tv.data.SeasonRatingsDto
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.SubtitleStyleDto
 import cz.stremiooffline.tv.data.ShuffleNextDto
 import cz.stremiooffline.tv.data.ShuffleStartDto
 import cz.stremiooffline.tv.data.SidecarFetch
@@ -797,6 +798,25 @@ open class FakeTvApi : TvApi {
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
       else -> settingsValue
     }
+    return settingsValue
+  }
+
+  /** Each `updateSubtitleStyles()` body in order. */
+  var subtitleStylePatches: MutableList<Map<String, SubtitleStyleDto?>> = mutableListOf()
+  /** Keyed by the 0-based `updateSubtitleStyles()` call: that call waits for its gate. */
+  val subtitleStyleGates: MutableMap<Int, CompletableDeferred<Unit>> = mutableMapOf()
+  /** Keyed by the 0-based `updateSubtitleStyles()` call: that call fails. */
+  val subtitleStyleFailuresAt: MutableMap<Int, ApiFailure> = mutableMapOf()
+
+  override suspend fun updateSubtitleStyles(styles: Map<String, SubtitleStyleDto?>): SettingsResponse {
+    val index = subtitleStylePatches.size
+    subtitleStylePatches += styles
+    subtitleStyleGates[index]?.await()
+    subtitleStyleFailuresAt[index]?.let { throw ApiError(it) }
+    var next = settingsValue
+    if ("subtitleStyle" in styles) next = next.copy(subtitleStyle = styles["subtitleStyle"])
+    if ("subtitleStyleHdr" in styles) next = next.copy(subtitleStyleHdr = styles["subtitleStyleHdr"])
+    settingsValue = next
     return settingsValue
   }
 

@@ -97,6 +97,7 @@ const val TagSettingsRowSwitchProfile = "settings_row_switch_profile"
 const val TagSettingsRowUiLanguage = "settings_row_ui_language"
 const val TagSettingsRowAudio = "settings_row_audio"
 const val TagSettingsRowSubtitle = "settings_row_subtitle"
+const val TagSettingsRowSubtitleStyle = "settings_row_subtitle_style"
 const val TagSettingsRowStreamSort = "settings_row_stream_sort"
 const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
@@ -122,7 +123,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, StreamSort, StartView, UpNext, HomeLayout, ClearHistory }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, StartView, UpNext, HomeLayout, ClearHistory }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -190,6 +191,7 @@ fun SettingsRoute(
     onUiLanguage = viewModel::setUiLanguage,
     onAudioLanguage = viewModel::setAudioLanguage,
     onSubtitleLanguage = viewModel::setSubtitleLanguage,
+    onSubtitleStyles = viewModel::saveSubtitleStyles,
     onStreamSort = viewModel::setStreamSort,
     onStartView = viewModel::setStartView,
     onUpNextAt = viewModel::setUpNextAt,
@@ -240,6 +242,7 @@ fun SettingsScreen(
   onUiLanguage: (String) -> Unit,
   onAudioLanguage: (String) -> Unit,
   onSubtitleLanguage: (String) -> Unit,
+  onSubtitleStyles: (SubtitleStyles) -> Unit = {},
   onStreamSort: (String) -> Unit,
   onStartView: (String) -> Unit,
   onUpNextAt: (String) -> Unit,
@@ -275,6 +278,7 @@ fun SettingsScreen(
   val uiFocus = remember { FocusRequester() }
   val audioFocus = remember { FocusRequester() }
   val subtitleFocus = remember { FocusRequester() }
+  val subtitleStyleFocus = remember { FocusRequester() }
   val streamSortFocus = remember { FocusRequester() }
   val startFocus = remember { FocusRequester() }
   val upNextFocus = remember { FocusRequester() }
@@ -407,6 +411,12 @@ fun SettingsScreen(
         value = subtitleName,
         onClick = { openPanel(SettingsPanel.SubtitleLanguage, subtitleFocus) },
         modifier = Modifier.testTag(TagSettingsRowSubtitle).focusRequester(subtitleFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_subtitle_style_title),
+        value = subtitleStyleSummary(state.subtitleStyles),
+        onClick = { openPanel(SettingsPanel.SubtitleStyle, subtitleStyleFocus) },
+        modifier = Modifier.testTag(TagSettingsRowSubtitleStyle).focusRequester(subtitleStyleFocus),
       )
       SettingsRow(
         label = stringResource(R.string.settings_stream_sort),
@@ -571,6 +581,12 @@ fun SettingsScreen(
       panelFocus = panelFocus,
       onClose = { closePanel() },
       onPick = { closePanel(); onSubtitleLanguage(it) },
+    )
+    SettingsPanel.SubtitleStyle -> SubtitleStylePanel(
+      styles = state.subtitleStyles,
+      onChange = onSubtitleStyles,
+      onClose = { closePanel() },
+      panelFocus = panelFocus,
     )
     SettingsPanel.StreamSort -> StreamSortPanel(
       profiles = sourceProfiles,

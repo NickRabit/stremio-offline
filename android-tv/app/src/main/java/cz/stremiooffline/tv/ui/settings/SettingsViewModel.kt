@@ -17,6 +17,7 @@ import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.SearchStateDto
 import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.SourceProfileDto
+import cz.stremiooffline.tv.data.SubtitleStyleDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.diagnostics.AppLog
 import kotlinx.coroutines.CancellationException
@@ -38,10 +39,15 @@ data class SettingsState(
   val hideSpoilers: Boolean = false,
   /** A Continue watching card plays at once instead of opening its detail. */
   val resumePlays: Boolean = false,
+  /** The account's saved subtitle looks, shown and edited in the Subtitle appearance panel. */
+  val subtitleStyles: SubtitleStyles = SubtitleStyles(),
   val serverVersion: String? = null,
   /** The last write that failed; the screen shows it and the row already holds the old value. */
   val error: ApiFailure? = null,
 )
+
+/** The base subtitle look and the one for HDR video; null is "not saved" (default, or follow the base). */
+data class SubtitleStyles(val sdr: SubtitleStyleDto? = null, val hdr: SubtitleStyleDto? = null)
 
 /** What the Send diagnostics row shows after OK. */
 sealed interface DiagnosticsState {
@@ -126,6 +132,8 @@ class SettingsViewModel(
   init {
     viewModelScope.launch {
       val settings = runCatching { api.settings() }.getOrNull()
+      // The looks are usable as soon as they are known, not after the slower reads below.
+      state = state.copy(subtitleStyles = subtitleStylesAfterRead(settings))
       languages = runCatching { api.languages() }.getOrDefault(emptyList())
       sourceProfiles = runCatching { api.sourceProfiles() }.getOrDefault(emptyList())
       val version = runCatching { api.serverVersion() }.getOrNull()
@@ -139,6 +147,7 @@ class SettingsViewModel(
         skipSegmentsAuto = settings?.skipSegmentsAuto ?: false,
         hideSpoilers = (settings?.hideSpoilers ?: false).also { if (settings != null) SpoilerSetting.lastKnown = it },
         resumePlays = resumeAfterRead(settings),
+        subtitleStyles = subtitleStylesAfterRead(settings),
         serverVersion = version,
       )
     }
@@ -448,6 +457,56 @@ class SettingsViewModel(
         if (press != resumePresses) return@launch
         state = state.copy(resumePlays = confirmedResumePlays, error = error.failure)
         ResumeOpenSetting.lastKnown = confirmedResumePlays
+      }
+    }
+  }
+
+  /** Style changes are written in order, so the server ends on the last one. */
+  private val subtitleStyleWrites = Mutex()
+  /** Counts the changes, so only the newest one decides what the panel shows. */
+  private var subtitleStyleChanges = 0
+  /** What the server last said it keeps, which a failed newest change goes back to. */
+  private var confirmedSubtitleStyles = SubtitleStyles()
+  /**
+   * Off until a read has answered. A press before it would step the default look and send all
+   * seven fields, replacing the look the account keeps with "default plus one change".
+   */
+  private var subtitleStylesLoaded = false
+
+  /** A change made while the screen was still loading wins over the read that answers after it. */
+  private fun subtitleStylesAfterRead(settings: SettingsResponse?): SubtitleStyles {
+    if (subtitleStyleChanges > 0) return state.subtitleStyles
+    val value = SubtitleStyles(settings?.subtitleStyle, settings?.subtitleStyleHdr)
+    if (settings != null) {
+      confirmedSubtitleStyles = value
+      subtitleStylesLoaded = true
+    }
+    return value
+  }
+
+  /** Shows [next] at once and writes the looks that differ from what the panel showed before. */
+  fun saveSubtitleStyles(next: SubtitleStyles) {
+    val before = state.subtitleStyles
+    val changed = buildMap {
+      if (next.sdr != before.sdr) put("subtitleStyle", next.sdr)
+      if (next.hdr != before.hdr) put("subtitleStyleHdr", next.hdr)
+    }
+    if (changed.isEmpty() || !subtitleStylesLoaded) return
+    val change = ++subtitleStyleChanges
+    state = state.copy(subtitleStyles = next, error = null)
+    viewModelScope.launch {
+      try {
+        val answer = subtitleStyleWrites.withLock { api.updateSubtitleStyles(changed) }
+        confirmedSubtitleStyles = SubtitleStyles(answer.subtitleStyle, answer.subtitleStyleHdr)
+        if (change != subtitleStyleChanges) return@launch
+        state = state.copy(subtitleStyles = confirmedSubtitleStyles)
+      } catch (error: ApiError) {
+        // An older press that failed still says so; only the newest decides the look shown.
+        if (change != subtitleStyleChanges) {
+          state = state.copy(error = error.failure)
+          return@launch
+        }
+        state = state.copy(subtitleStyles = confirmedSubtitleStyles, error = error.failure)
       }
     }
   }

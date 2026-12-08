@@ -109,6 +109,7 @@ class SettingsScreenTest {
     press(Key.DirectionDown); focusRow(TagSettingsRowUiLanguage)
     press(Key.DirectionDown); focusRow(TagSettingsRowAudio)
     press(Key.DirectionDown); focusRow(TagSettingsRowSubtitle)
+    press(Key.DirectionDown); focusRow(TagSettingsRowSubtitleStyle)
     press(Key.DirectionDown); focusRow(TagSettingsRowStreamSort)
     press(Key.DirectionDown); focusRow(TagSettingsRowStartView)
     press(Key.DirectionDown); focusRow(TagSettingsRowUpNext)
@@ -127,7 +128,7 @@ class SettingsScreenTest {
     compose.onNodeWithTag(TagSettingsRowDevice).assertExists().assert(notFocusable)
     compose.onNodeWithTag(TagSettingsRowVersion).assertExists().assert(notFocusable)
 
-    repeat(7) { press(Key.DirectionDown) }
+    repeat(8) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     // The playback rows, Home, then the switch, then Send diagnostics: the device facts
     // between and under them are not focusable.
@@ -155,7 +156,7 @@ class SettingsScreenTest {
     val root = compose.onRoot().fetchSemanticsNode()
     val rows = listOf(
       TagSettingsRowServer, TagSettingsRowAccount, TagSettingsRowAvatar, TagSettingsRowUiLanguage, TagSettingsRowAudio,
-      TagSettingsRowSubtitle, TagSettingsRowStreamSort, TagSettingsRowStartView, TagSettingsRowUpNext,
+      TagSettingsRowSubtitle, TagSettingsRowSubtitleStyle, TagSettingsRowStreamSort, TagSettingsRowStartView, TagSettingsRowUpNext,
       TagSettingsRowSkipSegments, TagSettingsRowHideSpoilers, TagSettingsRowResumeOpen, TagSettingsRowHomeLayout, TagSettingsRowPreferConversion,
       TagSettingsRowDiagnostics,
     )
@@ -180,7 +181,7 @@ class SettingsScreenTest {
   @Test
   fun `the prefer conversion row sits between the start page and the device`() {
     mount(fake())
-    repeat(7) { press(Key.DirectionDown) }
+    repeat(8) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowUpNext)
@@ -216,7 +217,7 @@ class SettingsScreenTest {
   fun `OK on the Continue watching row switches to play at once and back, and Home follows`() {
     val api = fake()
     mount(api)
-    repeat(11) { press(Key.DirectionDown) }
+    repeat(12) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowResumeOpen)
     compose.onNodeWithTag(TagSettingsRowResumeOpen).assertTextContains("Open the title detail", substring = true)
 
@@ -247,7 +248,7 @@ class SettingsScreenTest {
   fun `OK on the prefer conversion row flips it and stores it on the device`() {
     preferences().preferConversion = false
     mount(fake())
-    repeat(13) { press(Key.DirectionDown) }
+    repeat(14) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowPreferConversion)
     compose.onNodeWithTag(TagSettingsRowPreferConversion).assertTextContains("Off", substring = true)
 
@@ -261,7 +262,7 @@ class SettingsScreenTest {
   fun `toggling the prefer conversion row writes nothing to the server`() {
     val api = fake()
     mount(api)
-    repeat(13) { press(Key.DirectionDown) }
+    repeat(14) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowPreferConversion)
 
     press(Key.DirectionCenter)
@@ -407,7 +408,7 @@ class SettingsScreenTest {
   fun `the start page panel writes the start view`() {
     val api = fake()
     mount(api)
-    repeat(7) { press(Key.DirectionDown) }
+    repeat(8) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     press(Key.DirectionCenter)
 
@@ -423,7 +424,7 @@ class SettingsScreenTest {
   fun `the start page panel opens on the fallback when the setting is unknown`() {
     val api = FakeTvApi().apply { settingsValue = SettingsResponse(startView = "following") }
     mount(api)
-    repeat(7) { press(Key.DirectionDown) }
+    repeat(8) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStartView)
     press(Key.DirectionCenter)
 
@@ -462,7 +463,7 @@ class SettingsScreenTest {
     cz.stremiooffline.tv.diagnostics.AppLog.clear()
     cz.stremiooffline.tv.diagnostics.AppLog.record("WARN", "API GET /api/home", mapOf("status" to "403"))
     mount(api)
-    repeat(14) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -481,7 +482,7 @@ class SettingsScreenTest {
     api.bundleFailure = ApiFailure.Forbidden
     api.bundleFailureMessage = "Client logs are turned off on this server."
     mount(api)
-    repeat(14) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -496,7 +497,7 @@ class SettingsScreenTest {
     val api = fake()
     api.bundleFailure = ApiFailure.Unreachable
     mount(api)
-    repeat(14) { press(Key.DirectionDown) }
+    repeat(15) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -516,7 +517,7 @@ class SettingsScreenTest {
   private fun openStreamSort(api: FakeTvApi) {
     compose.waitUntil(5_000) { api.sourceProfilesCalls >= 1 }
     compose.waitForIdle()
-    repeat(6) { press(Key.DirectionDown) }
+    repeat(7) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStreamSort)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagSettingsPanel).assertExists()
@@ -621,7 +622,7 @@ class SettingsScreenTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagSettingsRowStreamSort).assertTextContains("Nightly", substring = true)
-    repeat(6) { press(Key.DirectionDown) }
+    repeat(7) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowStreamSort)
     press(Key.DirectionCenter)
 

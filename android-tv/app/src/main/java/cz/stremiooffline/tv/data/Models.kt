@@ -44,6 +44,23 @@ data class SettingsResponse(
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,
   val resumeOpen: String? = null,
+  /** The account's subtitle look; absent is the default look. */
+  val subtitleStyle: SubtitleStyleDto? = null,
+  /** The look while HDR or Dolby Vision plays; absent follows [subtitleStyle]. */
+  val subtitleStyleHdr: SubtitleStyleDto? = null,
+)
+
+/** One saved subtitle look as the server sends it (`server/src/subtitle-style.ts`). The player
+ *  normalises it field by field, so a value this app does not know takes that field's default. */
+@Serializable
+data class SubtitleStyleDto(
+  val size: Int = 100,
+  val color: String = "white",
+  val textOpacity: Int = 100,
+  val background: String = "none",
+  val backgroundOpacity: Int = 75,
+  val edge: String = "shadow",
+  val position: Int = 0,
 )
 
 /** One content language `GET /api/languages` offers. The name is the server's Czech label

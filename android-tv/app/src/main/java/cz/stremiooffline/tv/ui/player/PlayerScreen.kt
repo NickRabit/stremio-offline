@@ -71,6 +71,8 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.TvPreferences
+import cz.stremiooffline.tv.playback.NightAudioProcessor
+import cz.stremiooffline.tv.playback.NightAudioRenderersFactory
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.playback.NextEpisode
 import cz.stremiooffline.tv.playback.PlaybackController
@@ -153,7 +155,7 @@ fun PlayerScreen(
   /** The next episode's play that detail resolved; it replaces the episode that ended. */
   nextTarget: PlayTarget? = null,
   onNextTargetTaken: () -> Unit = {},
-  createPlayer: (Context, okhttp3.OkHttpClient) -> ExoPlayer = ::buildExoPlayer,
+  createPlayer: (Context, okhttp3.OkHttpClient, NightAudioProcessor) -> ExoPlayer = ::buildExoPlayer,
   /** The wall clock the age of a listed source is measured on. */
   clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -174,8 +176,10 @@ fun PlayerScreen(
   val scope = rememberCoroutineScope()
   val state by controller.state.collectAsStateWithLifecycle()
 
-  val exoPlayer = remember(api) { createPlayer(context, api.http) }
+  val nightAudio = rememberNightAudio()
+  val exoPlayer = remember(api) { createPlayer(context, api.http, nightAudio.processor) }
   val mediaSession = remember(exoPlayer) { MediaSession.Builder(context, exoPlayer).build() }
+  val speed = rememberPlayerSpeed(exoPlayer)
 
   var attempt by remember { mutableIntStateOf(0) }
   // The episode the start effect starts. A next episode replaces it, so Try again after a failed
@@ -1258,6 +1262,7 @@ fun PlayerScreen(
   val sourcesShown = state.started && (offeredSources.isNotEmpty() || sourcesAsking)
   val qualityShown = state.started
 
+  val subtitleLook = effectiveSubtitleLook(settings, hdr = state.playing?.hdr != null)
   PlayerOverlayShell(
     position = timelinePosition,
     duration = state.duration,
@@ -1312,6 +1317,8 @@ fun PlayerScreen(
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
+    subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
+    speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
       mediaKey(event.key, exoPlayer, playing, onExit) ?: false
@@ -1335,6 +1342,9 @@ fun PlayerScreen(
             restoreFocus = tracksFocus
           },
           initialFocus = tracksEntry,
+          nightAudio = nightAudio.on,
+          nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
+          onNightAudio = nightAudio::toggle,
         )
       }
 
@@ -1411,6 +1421,9 @@ fun PlayerScreen(
             restoreFocus = qualityFocus
           },
           initialFocus = qualityEntry,
+          speed = speed.requested,
+          speedHeld = speed.held,
+          onSpeedStep = speed::step,
         )
       }
 
@@ -1479,18 +1492,7 @@ fun PlayerScreen(
       }
     },
   ) {
-    AndroidView(
-      factory = { ctx ->
-        PlayerView(ctx).apply {
-          useController = false
-          player = exoPlayer
-          isFocusable = false
-          isFocusableInTouchMode = false
-          descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        }
-      },
-      modifier = Modifier.fillMaxSize(),
-    )
+    PlayerVideoSurface(exoPlayer, subtitleLook)
 
     if (state.error == null && (!state.started || advancing || state.switching)) LoadingOverlay(title = if (advancing) currentNext?.title ?: title else title)
   }
@@ -1503,10 +1505,12 @@ internal fun playerBufferBytes(memoryClassMb: Int, lowRam: Boolean): Int =
     else -> C.LENGTH_UNSET
   }
 
-internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient): ExoPlayer {
+internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightAudio: NightAudioProcessor? = null): ExoPlayer {
   val activityManager = context.getSystemService(ActivityManager::class.java)
   val targetBufferBytes = playerBufferBytes(activityManager.memoryClass, activityManager.isLowRamDevice)
-  return ExoPlayer.Builder(context)
+  val builder = ExoPlayer.Builder(context)
+  if (nightAudio != null) builder.setRenderersFactory(NightAudioRenderersFactory(context, nightAudio))
+  return builder
     .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()
@@ -1749,4 +1753,22 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
   if (target.remoteItem == null) return emptyList()
   val selected = (target.remoteSources + offered).firstOrNull { it.sourceId.isNotBlank() && it.sourceId == target.sourceId }
   return selected?.subtitles.orEmpty()
+}
+
+/** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
+@Composable
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?) {
+  AndroidView(
+    factory = { ctx ->
+      PlayerView(ctx).apply {
+        useController = false
+        player = exoPlayer
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+      }
+    },
+    update = { view -> view.subtitleView?.let { applySubtitleLook(it, subtitleLook) } },
+    modifier = Modifier.fillMaxSize(),
+  )
 }

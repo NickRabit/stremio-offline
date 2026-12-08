@@ -100,6 +100,12 @@ the overlay was built to avoid.
 
 ### Android TV (later PR)
 
+**Implemented in 0.7.213:** a Speed row at the top of the Quality panel, the
+speed kept per device in `TvPreferences`, a badge in the OSD and Ends at
+divided by the speed. Media3 reports the speed it really runs at: a passthrough
+sink holds 1×, so the badge shows 1× and the row explains why. No stall hint
+yet on a converted stream above 1.5×.
+
 `ExoPlayer.setPlaybackSpeed()`, where Media3 keeps the pitch. It needs one row
 in the tracks or quality panel, strings through `android-tv/strings.keys`, and
 the speed passed to `PlayerClock`.
@@ -318,6 +324,12 @@ to skip the redundant save. Mixed requests still apply other changes.
 
 ### Android TV
 
+**Implemented in 0.7.213** as described below, with **Settings → Subtitle
+appearance** on the TV: a side panel with a full-size preview, one PATCH per
+change (the newest press wins, a failed write returns to the server's value).
+A style the account never set keeps Media3's system defaults for embedded
+tracks, so an untouched TV looks as it did.
+
 - **Compose renderer:** `SubtitleOverlay(text, lifted, style)` maps the
   presets to a size multiplier, colour and alpha, stroke or shadow, a
   background and extra bottom padding.
@@ -477,8 +489,8 @@ The first three PRs share `Player.tsx`. Land those changes in sequence.
    for the `::cue` copy.
 3. Subtitle styling: server, web player, Settings with preview, translations
    (M).
-4. Subtitle styling on Android TV (M).
-5. Speed on Android TV (S–M).
+4. Subtitle styling on Android TV (M). Shipped in 0.7.213.
+5. Speed on Android TV (S–M). Shipped in 0.7.213.
 6. Optionally PiP v2 or v3, after a spike and the owner's decision.
 
 Steps 1 and 2 are independent and fit a cheaper implementer. Step 3 is
