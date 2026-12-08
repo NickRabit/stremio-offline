@@ -5,6 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,6 +24,7 @@ import cz.stremiooffline.tv.ui.theme.Tokens
 
 const val TagQualityPanel = "quality_panel"
 const val TagQualityForceNote = "quality_force_note"
+const val TagSpeedRow = "quality_speed"
 
 fun qualityRowTag(name: String): String = "quality_row_$name"
 
@@ -35,7 +42,7 @@ internal fun qualityLabel(choice: QualityChoice): String = when (choice) {
 }
 
 /**
- * The Quality panel: the server's own choice, three real transcodes, and the forced conversion
+ * The Quality panel: the playback speed first, then the server's own choice, three real transcodes, and the forced conversion
  * for when the picture or the sound plays badly. The ticked row is re-derived from the answered
  * descriptor by the caller.
  */
@@ -48,6 +55,11 @@ fun PlayerQualityPanel(
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
   initialFocus: FocusRequester? = null,
+  /** The speed the player runs at; the row sits above the heights, as on the web. */
+  speed: Float = 1f,
+  /** The asked-for speed could not be applied, so the row says why. */
+  speedHeld: Boolean = false,
+  onSpeedStep: (Int) -> Unit = {},
 ) {
   val chosenHeight = when (choice) {
     QualityChoice.P1080 -> 1080
@@ -70,6 +82,25 @@ fun PlayerQualityPanel(
     modifier = modifier.testTag(TagQualityPanel),
     initialFocus = initialFocus,
   ) {
+    val locale = LocalConfiguration.current.locales[0]
+    val speedText = if (speed == 1f) stringResource(R.string.player_speed_normal) else formatSpeed(speed, locale)
+    PanelOption(
+      text = stringResource(R.string.player_speed),
+      supportingText = if (speedHeld) speedText + "\n" + stringResource(R.string.tv_speed_held) else speedText,
+      // OK goes round the steps; LEFT and RIGHT stop at the ends, so a held RIGHT never drops to 0.5×.
+      onClick = { onSpeedStep(if (speed >= PLAYBACK_SPEEDS.last()) -(PLAYBACK_SPEEDS.size - 1) else 1) },
+      modifier = Modifier
+        .testTag(TagSpeedRow)
+        .onPreviewKeyEvent { event ->
+          val step = when (event.key) {
+            Key.DirectionLeft -> -1
+            Key.DirectionRight -> 1
+            else -> return@onPreviewKeyEvent false
+          }
+          if (event.type == KeyEventType.KeyDown) onSpeedStep(step)
+          true
+        },
+    )
     PanelOption(
       text = stringResource(R.string.player_quality_original),
       onClick = onOriginal,

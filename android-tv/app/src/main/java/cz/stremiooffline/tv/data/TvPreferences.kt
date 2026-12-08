@@ -16,8 +16,16 @@ open class TvPreferences(context: Context) {
       prefs.edit().putBoolean(KEY_PREFER_CONVERSION, value).apply()
     }
 
+  /** The player's speed, kept per device like the web's `player-speed`; 1 when nothing was chosen. */
+  open var playbackSpeed: Float
+    get() = prefs.getFloat(KEY_PLAYBACK_SPEED, 1f)
+    set(value) {
+      prefs.edit().putFloat(KEY_PLAYBACK_SPEED, value).apply()
+    }
+
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
+    const val KEY_PLAYBACK_SPEED = "playback_speed"
   }
 }

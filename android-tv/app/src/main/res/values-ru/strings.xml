@@ -319,6 +319,9 @@
   <string name="tv_now_playing">Воспроизводится</string>
   <string name="tv_force_conversion">Конвертировать на сервере</string>
   <string name="tv_force_conversion_note">Используйте, если изображение или звук воспроизводится плохо. Сервер перекодирует видео.</string>
+  <string name="player_speed">Скорость</string>
+  <string name="player_speed_normal">Обычная</string>
+  <string name="tv_speed_held">Звук идёт на усилитель без изменений, поэтому скорость остаётся обычной.</string>
   <string name="tv_prefer_conversion">Предпочитать конвертацию на сервере</string>
   <string name="tv_prefer_conversion_note">Каждое воспроизведение начинается как в браузере, поэтому сервер конвертирует то, что телевизор не может воспроизвести. Медленнее запуск и выше нагрузка на сервер.</string>
   <string name="tv_on">Включено</string>

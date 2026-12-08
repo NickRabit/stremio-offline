@@ -313,6 +313,9 @@
   <string name="tv_now_playing">Playing</string>
   <string name="tv_force_conversion">Convert on the server</string>
   <string name="tv_force_conversion_note">Use when the picture or sound plays badly. The server re-encodes the video.</string>
+  <string name="player_speed">Speed</string>
+  <string name="player_speed_normal">Normal</string>
+  <string name="tv_speed_held">The sound goes to the amplifier unchanged, so the speed stays normal.</string>
   <string name="tv_prefer_conversion">Prefer server conversion</string>
   <string name="tv_prefer_conversion_note">Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.</string>
   <string name="tv_on">On</string>

@@ -313,6 +313,9 @@
   <string name="tv_now_playing">Reproduzindo</string>
   <string name="tv_force_conversion">Converter no servidor</string>
   <string name="tv_force_conversion_note">Use quando a imagem ou o som reproduzir mal. O servidor recodifica o vídeo.</string>
+  <string name="player_speed">Velocidade</string>
+  <string name="player_speed_normal">Normal</string>
+  <string name="tv_speed_held">O som vai para o amplificador sem alterações, então a velocidade continua normal.</string>
   <string name="tv_prefer_conversion">Preferir conversão no servidor</string>
   <string name="tv_prefer_conversion_note">Cada reprodução começa como num navegador, então o servidor converte o que a TV não consegue reproduzir. Início mais lento e mais carga no servidor.</string>
   <string name="tv_on">Ativado</string>

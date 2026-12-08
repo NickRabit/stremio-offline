@@ -176,6 +176,7 @@ fun PlayerScreen(
 
   val exoPlayer = remember(api) { createPlayer(context, api.http) }
   val mediaSession = remember(exoPlayer) { MediaSession.Builder(context, exoPlayer).build() }
+  val speed = rememberPlayerSpeed(exoPlayer)
 
   var attempt by remember { mutableIntStateOf(0) }
   // The episode the start effect starts. A next episode replaces it, so Try again after a failed
@@ -1314,6 +1315,7 @@ fun PlayerScreen(
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
     subtitleLook = subtitleLook,
+    speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
       mediaKey(event.key, exoPlayer, playing, onExit) ?: false
@@ -1413,6 +1415,9 @@ fun PlayerScreen(
             restoreFocus = qualityFocus
           },
           initialFocus = qualityEntry,
+          speed = speed.requested,
+          speedHeld = speed.held,
+          onSpeedStep = speed::step,
         )
       }
 

@@ -128,6 +128,8 @@ fun PlayerOverlayShell(
   subtitleText: String? = null,
   /** The account's subtitle look for [subtitleText]. */
   subtitleLook: SubtitleLook = DEFAULT_SUBTITLE_LOOK,
+  /** The speed the player really runs at, for the OSD's badge and Ends at. */
+  speed: Float = 1f,
   /** Panels and the next-episode card: drawn above the OSD, over the picture they cover. */
   topLayer: @Composable () -> Unit = {},
   content: @Composable () -> Unit,
@@ -355,6 +357,7 @@ fun PlayerOverlayShell(
         onDiagnostics = onDiagnostics,
         diagnosticsLabel = diagnosticsLabel,
         diagnosticsFocus = diagnosticsFocus,
+        speed = speed,
       )
     }
 

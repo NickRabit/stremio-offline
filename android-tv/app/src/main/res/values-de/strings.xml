@@ -313,6 +313,9 @@
   <string name="tv_now_playing">Läuft</string>
   <string name="tv_force_conversion">Auf dem Server konvertieren</string>
   <string name="tv_force_conversion_note">Verwenden, wenn Bild oder Ton schlecht wiedergegeben wird. Der Server kodiert das Video neu.</string>
+  <string name="player_speed">Geschwindigkeit</string>
+  <string name="player_speed_normal">Normal</string>
+  <string name="tv_speed_held">Der Ton geht unverändert an den Verstärker, daher bleibt die Geschwindigkeit normal.</string>
   <string name="tv_prefer_conversion">Serverkonvertierung bevorzugen</string>
   <string name="tv_prefer_conversion_note">Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.</string>
   <string name="tv_on">Ein</string>

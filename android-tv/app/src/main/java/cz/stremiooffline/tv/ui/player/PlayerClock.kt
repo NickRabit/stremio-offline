@@ -51,15 +51,17 @@ fun PlayerClock(modifier: Modifier = Modifier) {
   )
 }
 
-fun endsAt(nowMs: Long, position: Double, duration: Double): Long? {
+/** When the title ends at [speed]: the remaining content time is divided by it, as on the web. */
+fun endsAt(nowMs: Long, position: Double, duration: Double, speed: Float = 1f): Long? {
   if (!duration.isFinite() || duration <= 0) return null
   val start = position.coerceAtLeast(0.0)
   if (!(start < duration)) return null
-  return nowMs + ((duration - start) * 1000).toLong()
+  val rate = if (speed > 0f) speed.toDouble() else 1.0
+  return nowMs + ((duration - start) / rate * 1000).toLong()
 }
 
 @Composable
-fun PlayerEndsAt(position: Double, duration: Double, modifier: Modifier = Modifier) {
+fun PlayerEndsAt(position: Double, duration: Double, modifier: Modifier = Modifier, speed: Float = 1f) {
   val clock = LocalWallClock.current
   val context = LocalContext.current
   var now by remember { mutableLongStateOf(clock()) }
@@ -70,7 +72,7 @@ fun PlayerEndsAt(position: Double, duration: Double, modifier: Modifier = Modifi
     }
   }
   // The minute tick only recomposes a paused player; while playing the position moves it along.
-  val end = endsAt(maxOf(now, clock()), position, duration) ?: return
+  val end = endsAt(maxOf(now, clock()), position, duration, speed) ?: return
   val format = remember(context) { DateFormat.getTimeFormat(context) }
   Text(
     stringResource(R.string.player_ends_at, format.format(Date(end))),

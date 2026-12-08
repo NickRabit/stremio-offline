@@ -303,6 +303,9 @@ player.qualityOriginal
 tv.nowPlaying
 tv.forceConversion
 tv.forceConversionNote
+player.speed
+player.speedNormal
+tv.speedHeld
 tv.preferConversion
 tv.preferConversionNote
 tv.on

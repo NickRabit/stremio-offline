@@ -319,6 +319,9 @@
   <string name="tv_now_playing">Prehráva sa</string>
   <string name="tv_force_conversion">Prevádzať na serveri</string>
   <string name="tv_force_conversion_note">Použite, keď sa obraz alebo zvuk prehráva zle. Server video prekóduje.</string>
+  <string name="player_speed">Rýchlosť</string>
+  <string name="player_speed_normal">Normálna</string>
+  <string name="tv_speed_held">Zvuk ide do zosilňovača bez zmeny, preto rýchlosť zostáva normálna.</string>
   <string name="tv_prefer_conversion">Preferovať prevod na serveri</string>
   <string name="tv_prefer_conversion_note">Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.</string>
   <string name="tv_on">Zapnuté</string>

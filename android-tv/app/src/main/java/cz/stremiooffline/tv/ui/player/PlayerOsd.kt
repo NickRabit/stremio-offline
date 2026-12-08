@@ -50,6 +50,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -210,8 +211,12 @@ fun Osd(
   onDiagnostics: () -> Unit = {},
   diagnosticsLabel: String = "",
   diagnosticsFocus: FocusRequester? = null,
+  /** The speed the player really runs at: a badge beside the stream facts and the Ends at time. */
+  speed: Float = 1f,
 ) {
-  val badges = playingBadges(facts)
+  val locale = LocalConfiguration.current.locales[0]
+  // A forgotten speed stays visible, as on the web.
+  val badges = playingBadges(facts) + listOfNotNull(if (speed != 1f) formatSpeed(speed, locale) else null)
   val chapterIndex = if (chapters.size >= 2) chapterAt(chapters, position) else -1
   val chapterLabel = if (chapterIndex >= 0) {
     val numbered = stringResource(R.string.player_chapter_number, chapterIndex + 1)
@@ -256,7 +261,7 @@ fun Osd(
         horizontalAlignment = Alignment.End,
       ) {
         PlayerClock()
-        PlayerEndsAt(position, duration)
+        PlayerEndsAt(position, duration, speed = speed)
       }
     }
 

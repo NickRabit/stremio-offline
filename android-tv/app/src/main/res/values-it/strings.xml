@@ -313,6 +313,9 @@
   <string name="tv_now_playing">In riproduzione</string>
   <string name="tv_force_conversion">Converti sul server</string>
   <string name="tv_force_conversion_note">Usalo quando immagine o audio si sentono male. Il server ricodifica il video.</string>
+  <string name="player_speed">Velocità</string>
+  <string name="player_speed_normal">Normale</string>
+  <string name="tv_speed_held">L’audio arriva all’amplificatore invariato, quindi la velocità resta normale.</string>
   <string name="tv_prefer_conversion">Preferisci la conversione sul server</string>
   <string name="tv_prefer_conversion_note">Ogni riproduzione parte come in un browser, quindi il server converte ciò che il televisore non riesce a leggere. Avvio più lento e carico maggiore sul server.</string>
   <string name="tv_on">Attivo</string>
