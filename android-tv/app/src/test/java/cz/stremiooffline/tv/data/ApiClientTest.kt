@@ -116,6 +116,22 @@ class ApiClientTest {
   }
 
   @Test
+  fun `a close that throws on the IO thread is recorded once`() {
+    AppLog.clear()
+
+    runCancellationScenario(
+      responseBody = statusResponseBody(),
+      request = { status() },
+      throwOnClose = true,
+    )
+
+    val line = AppLog.snapshot().single { it.message == "Discarded response close failed" }
+    assertEquals("WARN", line.level)
+    assertEquals("/api/status", line.context?.get("path"))
+    assertTrue(line.context?.get("error")?.startsWith("IllegalStateException: ") == true)
+  }
+
+  @Test
   fun `something that is not the server is incompatible`() = runTest {
     server.enqueue(MockResponse().setBody("<html>hello</html>"))
     assertFailure(ApiFailure.Incompatible) { client(start()).status() }
@@ -919,7 +935,11 @@ class ApiClientTest {
   private fun statusResponseBody(): String =
     """{"status":"ok","version":"0.5.36","padding":"""" + "x".repeat(64 * 1024) + "\"}"
 
-  private fun runCancellationScenario(responseBody: String, request: suspend ApiClient.() -> Unit) = runBlocking {
+  private fun runCancellationScenario(
+    responseBody: String,
+    request: suspend ApiClient.() -> Unit,
+    throwOnClose: Boolean = false,
+  ) = runBlocking {
     server.enqueue(MockResponse().setChunkedBody(responseBody, 1024).throttleBody(1024, 100, TimeUnit.MILLISECONDS))
     val proceed = CountDownLatch(1)
     val intercepted = CountDownLatch(1)
@@ -931,7 +951,7 @@ class ApiClientTest {
       if (!proceed.await(5, TimeUnit.SECONDS)) throw java.io.IOException("response was not released")
       val response = chain.proceed(chain.request())
       response.newBuilder()
-        .body(TrackingResponseBody(response.body, closeThread, closeCount, close))
+        .body(TrackingResponseBody(response.body, closeThread, closeCount, close, throwOnClose))
         .build()
     }.build()
     val address = start()
@@ -997,6 +1017,7 @@ class ApiClientTest {
     private val closeThread: AtomicReference<String?>,
     private val closeCount: AtomicInteger,
     private val close: CountDownLatch,
+    private val throwOnClose: Boolean,
   ) : okhttp3.ResponseBody() {
     override fun contentType() = body.contentType()
     override fun contentLength() = body.contentLength()
@@ -1007,6 +1028,7 @@ class ApiClientTest {
         closeCount.incrementAndGet()
         close.countDown()
         super.close()
+        if (throwOnClose) throw IllegalStateException("response close failed")
         if (thread.startsWith("fake-main")) throw IllegalStateException("response closed on fake-main")
       }
     }.buffer()

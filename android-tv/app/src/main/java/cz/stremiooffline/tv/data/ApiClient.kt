@@ -1328,7 +1328,14 @@ class ApiClient(
     Dispatchers.IO.dispatch(EmptyCoroutineContext) {
       try {
         response.close()
-      } catch (_: Throwable) {
+      } catch (error: Throwable) {
+        AppLog.warn(
+          "Discarded response close failed",
+          mapOf(
+            "path" to response.request.url.encodedPath,
+            "error" to "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
+          ),
+        )
       }
     }
   }

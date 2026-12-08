@@ -78,6 +78,7 @@ import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.diagnostics.AppLog
+import cz.stremiooffline.tv.diagnostics.CrashReporter
 import cz.stremiooffline.tv.ui.components.BrandMark
 import cz.stremiooffline.tv.ui.components.outlineIcon
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
@@ -307,14 +308,19 @@ fun Shell(
   }
   // A crash the previous run left is worth one line on the way in; sending it is a Settings row.
   val crashContext = LocalContext.current
+  val appVersion = remember(crashContext) {
+    runCatching { crashContext.packageManager.getPackageInfo(crashContext.packageName, 0).versionName }.getOrNull().orEmpty()
+  }
   val crashHint = stringResource(R.string.tv_crash_hint)
   LaunchedEffect(Unit) {
-    if (AppLog.readCrash(AppLog.crashFile(crashContext.filesDir)) == null) return@LaunchedEffect
+    val crashFile = AppLog.crashFile(crashContext.filesDir)
+    if (AppLog.readCrash(crashFile) == null) return@LaunchedEffect
     hint = crashHint
     hintScope.launch {
       delay(4_000)
       if (hint == crashHint) hint = null
     }
+    CrashReporter.sendOnce(crashFile, appVersion) { level, message, context -> api.clientLog(level, message, context) }
   }
   // Bumped each time Library comes back into view, so re-entering refreshes without losing focus.
   var libraryRefreshToken by remember { mutableIntStateOf(0) }
@@ -528,6 +534,7 @@ fun Shell(
     if (child && shellState.selected != current) shellState.pick(current)
   }
   LaunchedEffect(current) {
+    AppLog.info("Screen", mapOf("section" to current.route))
     detailLookup.cancel()
     if (current == Section.Library) {
       if (librarySeen) libraryRefreshToken++
@@ -553,6 +560,14 @@ fun Shell(
 
   // A detail or the player covers the section it was opened from; the hidden section's own Back
   // handlers must not consume Back while it is up.
+  val visibleDetail = when {
+    personScreen != null -> "person"
+    catalogDetail != null -> "detail"
+    else -> null
+  }
+  LaunchedEffect(visibleDetail, catalogDetail, personScreen) {
+    if (visibleDetail != null) AppLog.info("Detail open", mapOf("kind" to visibleDetail))
+  }
   val overlayOpen = catalogDetail != null || player != null || personScreen != null || avatarPickerOpen
   val noImdbNotice = stringResource(R.string.person_no_imdb)
 
