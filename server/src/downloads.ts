@@ -388,6 +388,7 @@ export interface DebridEngine {
  *  false answer pauses the job before any byte or commit. */
 export interface RemoteDownloadBackend {
   current(job: DownloadJob): boolean;
+  versionStamp(job: DownloadJob, signal: AbortSignal): Promise<string | undefined>;
   open(job: DownloadJob, args: { method: "GET" | "HEAD"; range?: string }, signal: AbortSignal): Promise<Response>;
   revalidate(job: DownloadJob, signal: AbortSignal): Promise<void>;
   readSubtitle(job: DownloadJob, subtitle: RemoteDownloadSubtitle, signal: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string }>;
@@ -4429,6 +4430,20 @@ export class DownloadQueue {
       if (job.segments && offset !== job.total) {
         await unlink(partial).catch(() => undefined);
         job.segments = undefined; job.received = 0; offset = 0;
+      }
+      if (job.remoteDownload && this.remoteDownload) {
+        const stamp = await this.remoteDownload.versionStamp(job, controller.signal);
+        const recorded = job.remoteDownload.versionStamp;
+        if (offset > 0 && stamp !== recorded) {
+          await unlink(partial).catch(() => undefined);
+          offset = 0;
+          job.received = 0;
+          job.total = undefined;
+        }
+        if (stamp !== recorded) {
+          job.remoteDownload = canonicalRemoteDownloadReference({ ...job.remoteDownload, versionStamp: stamp });
+          await this.save();
+        }
       }
       const hinted = Number(stream.behaviorHints?.videoSize) || undefined;
       // Three attempts should mean "it failed three times in a row", not "three times ever".

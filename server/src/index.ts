@@ -526,6 +526,7 @@ const remoteDownloadBackend: RemoteDownloadBackend = {
       remoteAccess: remoteDownloadAccess,
     }, job);
   },
+  versionStamp: (job, signal) => mediaServers.remoteVersionStamp(jobAuthority(job), job.remoteDownload!, signal),
   open: (job, args, signal) => mediaServers.openDownloadOriginal(jobAuthority(job), job.remoteDownload!, args, signal),
   revalidate: (job, signal) => mediaServers.revalidateDownloadOriginal(jobAuthority(job), job.remoteDownload!, signal),
   readSubtitle: async (job, subtitle, signal) => {

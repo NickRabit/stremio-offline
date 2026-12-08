@@ -158,6 +158,44 @@ test("Plex subtitle assets accept text/html but still require SubRip timing", as
   await transport.close();
 });
 
+test("Plex original and subtitle statuses map to playback and credential errors", async () => {
+  const expected = new Map([
+    [401, { code: "authentication-required", message: "The media server refused the credentials." }],
+    [403, { code: "playback-not-allowed", message: "The media server does not allow playback of this item." }],
+    [404, { code: "not-found", message: "The media server has no such item." }],
+    [503, { code: "playback-not-allowed", message: "The media server refused the stream." }],
+    [509, { code: "playback-not-allowed", message: "The media server refused the stream." }],
+  ] as const);
+  for (const [status, wanted] of expected) {
+    const transport = createMediaServerTransport(
+      { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
+      { lookupAll, fetch: async () => new Response(null, { status }) },
+      plexVocabulary,
+    );
+    const matches = (error: unknown) => {
+      const mediaError = error as { code?: string; message?: string; status?: number };
+      assert.equal(mediaError.code, wanted.code);
+      assert.equal(mediaError.message, wanted.message);
+      assert.equal(mediaError.status, status);
+      return true;
+    };
+    await assert.rejects(transport.requestOriginal({
+      itemId: "2",
+      mediaSourceId: "3",
+      method: "GET",
+      path: "/library/parts/3/1796682542/file.mkv",
+    }, "token"), matches);
+    await assert.rejects(transport.requestAsset({
+      kind: "subtitle",
+      itemId: "2",
+      mediaSourceId: "3",
+      index: 0,
+      path: "/library/streams/5",
+    }, "token"), matches);
+    await transport.close();
+  }
+});
+
 test("a Plex suffix range reuses the validated original path on its HEAD probe and GET", async () => {
   const requests: Array<{ method: string; range: string | null; path: string }> = [];
   const transport = createMediaServerTransport(

@@ -188,7 +188,7 @@ export interface MediaServerProvider {
   /** Whether `itemId` lies inside the library `libraryRemoteId` for this account. */
   inLibrary(token: string, accountId: string, itemId: string, library: ProviderLibraryScope, signal?: AbortSignal): Promise<boolean>;
   versions(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderVersion[]>;
-  originalPath?(token: string, accountId: string, itemId: string, mediaSourceId: string, signal?: AbortSignal): Promise<string>;
+  originalPath?(token: string, accountId: string, itemId: string, mediaSourceId: string, signal?: AbortSignal): Promise<{ path: string; stamp: string }>;
   subtitlePath?(token: string, accountId: string, itemId: string, mediaSourceId: string, index: number, signal?: AbortSignal): Promise<string>;
   playbackInfo?(
     token: string,

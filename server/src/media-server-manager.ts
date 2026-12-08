@@ -2233,7 +2233,7 @@ export class MediaServerManager {
     const connection = this.requireConnection(library.connectionId);
     const requested = requestItemId(itemId);
     try {
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+      const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
       if (report.kind === "playing") {
         const answer = await this.versionsUnder(authority, request, library, connection, session, requested, "cached");
         const version = answer.versions.find((candidate) => candidate.id === report.mediaSourceId);
@@ -2492,7 +2492,7 @@ export class MediaServerManager {
     const user = this.currentActor(authority, request);
     let admission: PlaybackAdmission | undefined;
     try {
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: options?.download === true }, request);
+      const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: options?.download === true }, request);
       this.recheckRef(authority, request, ref);
       if (options?.shared) {
         // One playback preparation reads the item the way the detail and the sources did a
@@ -2647,7 +2647,7 @@ export class MediaServerManager {
     if (!args || (args.method !== "GET" && args.method !== "HEAD")) throw invalid("The media-server request method is not supported.");
     if (args.range !== undefined && (typeof args.range !== "string" || args.range.length > 128)) throw invalid("The media-server byte range is malformed.");
     const { library, connection } = this.recheckRef(authority, request, ref);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: options?.download === true }, request);
+    const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: options?.download === true }, request);
     this.recheckRef(authority, request, ref);
     const user = this.currentActor(authority, request);
     const wantedKind = options?.download === true ? "download" : "playback";
@@ -2799,13 +2799,33 @@ export class MediaServerManager {
     const { library, connection } = this.recheckDownloadRef(authority, request, reference);
     const user = this.currentActor(authority, request);
     try {
-      const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: true }, request);
+      const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: true }, request);
       this.recheckDownloadRef(authority, request, reference);
       await this.proveDownloadOriginal(authority, request, reference, library, connection, session, user);
     } catch (error) {
       this.deleteOriginalProof(user.id, library.id, connection.id, connection.generation, connection.secretRef, reference.itemId, reference.mediaSourceId);
       throw error;
     }
+  }
+
+  /** The provider's identity for the exact original a durable copy names. Kinds without a
+   *  provider path have no stamp and keep the ordinary range resume. */
+  async remoteVersionStamp(authority: MediaServerAuthority, reference: RemoteDownloadReference, signal?: AbortSignal): Promise<string | undefined> {
+    const request = this.requestSignal(signal);
+    if (!isRemoteDownloadReference(reference)) throw notFound("That media-server item does not exist.");
+    const { library, connection } = this.recheckDownloadRef(authority, request, reference);
+    if (!this.providerFor(connection).provider.originalPath) return undefined;
+    const session = await this.guardSession(authority, connection, {
+      libraryRemoteId: library.remoteId,
+      libraryRemoteUuid: library.remoteUuid,
+      download: true,
+    }, request);
+    this.recheckDownloadRef(authority, request, reference);
+    const resolved = await this.upstream(connection, request, () => session.provider.originalPath!(
+      session.token, connection.accountId, reference.itemId, reference.mediaSourceId, request,
+    ));
+    this.recheckDownloadRef(authority, request, reference);
+    return resolved.stamp;
   }
 
   /** Opens one original file for a local library copy over the binary transport, with the same
@@ -2818,7 +2838,7 @@ export class MediaServerManager {
     if (!args || (args.method !== "GET" && args.method !== "HEAD")) throw invalid("The media-server request method is not supported.");
     if (args.range !== undefined && (typeof args.range !== "string" || args.range.length > 128)) throw invalid("The media-server byte range is malformed.");
     const { library, connection } = this.recheckDownloadRef(authority, request, reference);
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: true }, request);
+    const session = await this.guardSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, download: true }, request);
     this.recheckDownloadRef(authority, request, reference);
     const user = this.currentActor(authority, request);
     const stored = this.originalProofFor(user, library, connection, reference.itemId, reference.mediaSourceId);
@@ -3377,7 +3397,7 @@ export class MediaServerManager {
     playSessionId: string | undefined,
     signal: AbortSignal,
   ): Promise<Response> {
-    const path = session.provider.originalPath
+    const resolved = session.provider.originalPath
       ? await this.upstream(connection, signal, () => session.provider.originalPath!(
         session.token, connection.accountId, itemId, mediaSourceId, signal,
       ))
@@ -3388,7 +3408,7 @@ export class MediaServerManager {
       method,
       ...(range === undefined ? {} : { range }),
       ...(playSessionId === undefined ? {} : { playSessionId }),
-      ...(path === undefined ? {} : { path }),
+      ...(resolved === undefined ? {} : { path: resolved.path }),
     }, session.token, signal));
   }
 
@@ -3942,6 +3962,16 @@ export class MediaServerManager {
     }
   }
 
+  private guardSession(
+    authority: MediaServerAuthority,
+    connection: MediaConnectionRecord,
+    options: { libraryRemoteId?: string; libraryRemoteUuid?: string; refresh?: boolean; download?: boolean },
+    signal: AbortSignal,
+  ): Promise<LiveSession> {
+    const refresh = options.refresh === true || this.capabilities(connection.provider).freshGuardFacts;
+    return this.liveSession(authority, connection, refresh ? { ...options, refresh: true } : options, signal);
+  }
+
   /** The live permission check every read repeats: the credential is re-read from the vault, so
    *  a removed or changed key still fails closed, and the remote identity, account policy and
    *  view list are proved. Those three facts are cached for a short window per runtime; the
@@ -4042,7 +4072,7 @@ export class MediaServerManager {
     const libraries = await this.coalesced(runtime, `views:${connection.accountId}`, signal, (inner) => runtime.provider.listLibraries(token, connection.accountId, inner));
     this.checkLive(signal);
     const facts: SessionFacts = { serverId: identity.serverId, accountId: account.accountId, policy: account.policy, libraries, at: this.clock() };
-    runtime.session = facts;
+    if (this.runtimes.get(connection.id) === runtime) runtime.session = facts;
     return facts;
   }
 

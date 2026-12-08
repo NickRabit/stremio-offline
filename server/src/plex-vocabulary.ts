@@ -241,6 +241,15 @@ export const plexVocabulary: MediaServerVocabulary<PlexOperationArgs> = {
     if (!isPlexSubtitlePath(request.path)) throw invalid("The Plex subtitle path is malformed.");
     return `${baseUrl}${request.path}`;
   },
+  mediaStatusError(_kind, status) {
+    if (status === 403) {
+      return new MediaServerError("playback-not-allowed", "The media server does not allow playback of this item.", status);
+    }
+    if (status === 503 || status === 509) {
+      return new MediaServerError("playback-not-allowed", "The media server refused the stream.", status);
+    }
+    return undefined;
+  },
   assetContentTypes(kind) {
     return kind === "subtitle"
       ? ["text/plain", "text/html", "application/x-subrip", "application/srt", "text/srt", "application/octet-stream"]

@@ -68,6 +68,8 @@ interface RemoteState {
   openError?: Error;
   subtitleCalls: RemoteDownloadSubtitle[];
   subtitleFailure?: number;
+  versionStamp?: string;
+  versionStampCalls: number;
   activeOpens: number;
   maxActiveOpens: number;
 }
@@ -75,7 +77,7 @@ interface RemoteState {
 const state = (total: number): RemoteState => ({
   allowed: true, ignoreRange: false, body: bytes(total), calls: [], cancelled: 0,
   revalidations: 0, revalidateFailure: "none", attempts: {}, chunkDelayMs: 0,
-  subtitleCalls: [], activeOpens: 0, maxActiveOpens: 0,
+  subtitleCalls: [], versionStampCalls: 0, activeOpens: 0, maxActiveOpens: 0,
 });
 
 const chunkStream = (buf: Buffer, start: number, end: number, remote: RemoteState, signal: AbortSignal): ReadableStream<Uint8Array> => {
@@ -144,6 +146,10 @@ const remoteBackend = (remote: RemoteState) => {
       return new Response(trackedStream(chunkStream(remote.body, offset, total - 1, remote, signal), remote), {
         status: 206, headers: { "content-range": `bytes ${offset}-${total - 1}/${total}`, "content-length": String(total - offset) },
       });
+    },
+    versionStamp: async () => {
+      remote.versionStampCalls += 1;
+      return remote.versionStamp;
     },
     revalidate: async (_job, signal) => {
       remote.revalidations += 1;
@@ -361,10 +367,59 @@ test("a paused remote copy resumes from its partial file with a range request", 
     const paused = h.queue.get(id)!;
     const kept = (await stat(partial)).size;
     assert.equal(paused.status, "paused");
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, undefined,
+      "a kind without originalPath keeps no stamp");
     assert.ok(kept > 0 && kept < h.remote.body.length, `partial kept: ${kept}`);
     await h.queue.resume(id);
     await waitFor(h.queue, () => h.queue.get(id)?.status === "completed");
     assert.ok(h.remote.calls.some((call) => call.range === `bytes=${kept}-`), "the resume uses the actual partial file size");
+    assert.equal(await readFile(h.file(h.queue.get(id)!.target)).then((buf) => buf.equals(h.remote.body)), true);
+  } finally { await close(h); }
+});
+
+test("a remote copy records the provider version stamp before its first byte", async () => {
+  const h = await harness({ total: 512 * 1024 });
+  try {
+    h.remote.versionStamp = "1796682542:524288";
+    const ref = reference({ provider: "plex" });
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    await waitFor(h.queue, () => h.queue.list()[0]?.status === "completed");
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, h.remote.versionStamp);
+  } finally { await close(h); }
+});
+
+test("a matching version stamp resumes from the partial file with a range", async () => {
+  const h = await harness({ total: 2 * MiB, chunkDelayMs: 6 });
+  try {
+    h.remote.versionStamp = "1796682542:2097152";
+    const ref = reference({ provider: "plex" });
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    const id = h.queue.list()[0]!.id;
+    await waitFor(h.queue, () => (h.queue.get(id)?.received ?? 0) > 0);
+    const partial = `${h.file(h.queue.get(id)!.target)}.part`;
+    await h.queue.pause(id);
+    const kept = (await stat(partial)).size;
+    await h.queue.resume(id);
+    await waitFor(h.queue, () => h.queue.get(id)?.status === "completed");
+    assert.ok(h.remote.calls.some((call) => call.range === `bytes=${kept}-`));
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, h.remote.versionStamp);
+  } finally { await close(h); }
+});
+
+test("a changed version stamp discards the partial and restarts from byte zero", async () => {
+  const h = await harness({ total: 2 * MiB, chunkDelayMs: 6 });
+  try {
+    h.remote.versionStamp = "1796682542:2097152";
+    const ref = reference({ provider: "plex" });
+    await h.queue.add("Movie", sealedStream(ref, h.remote.body.length), undefined, settings, OWNER, ref);
+    const id = h.queue.list()[0]!.id;
+    await waitFor(h.queue, () => (h.queue.get(id)?.received ?? 0) > 0);
+    await h.queue.pause(id);
+    h.remote.versionStamp = "1796682999:2097152";
+    await h.queue.resume(id);
+    await waitFor(h.queue, () => h.queue.get(id)?.status === "completed");
+    assert.equal(h.remote.calls.at(-1)?.range, undefined, "the changed version is requested from byte zero");
+    assert.equal(JSON.parse(await readFile(h.stateFile, "utf8"))[0].remoteDownload.versionStamp, h.remote.versionStamp);
     assert.equal(await readFile(h.file(h.queue.get(id)!.target)).then((buf) => buf.equals(h.remote.body)), true);
   } finally { await close(h); }
 });

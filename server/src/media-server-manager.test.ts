@@ -25,7 +25,13 @@ import {
 import { openRemoteContent, remoteSecretStamp, sealRemoteContent, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
-import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "./media-server-types.js";
+import {
+  MEDIA_SERVER_CAPABILITIES,
+  MediaServerError,
+  remoteProgressKey,
+  type MediaServerKind,
+  type MediaServerKindCapabilities,
+} from "./media-server-types.js";
 import type { LibraryRecord } from "./libraries.js";
 import { RemoteImageCache } from "./remote-image-cache.js";
 import { Store } from "./store.js";
@@ -1708,6 +1714,66 @@ test("revalidateOriginal refuses an item whose inLibrary proof is false", async 
   });
 });
 
+test("fresh guard kinds prove the account at every playback and copy guard checkpoint", async () => {
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({
+      id: "lib-1",
+      name: "Library lib-1",
+      type: "movie",
+      uuid: "11111111-1111-4111-8111-111111111111",
+    });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.detailOf.m1 = movie("m1");
+    harness.server.ancestorsOf.m1 = ["lib-1"];
+    harness.server.versionsOf.m1 = [{ id: "v1", name: "1080p", container: "mkv" }];
+    harness.server.original = { status: 200 };
+    harness.server.policy.contentDownloading = true;
+    await harness.manager.itemVersions(harness.admin, library.id, "m1");
+
+    const ref = refFor(harness, connection.id, library.id, "m1", "v1");
+    const download = downloadRefFor(harness, connection.id, library.id, "m1", "v1");
+    let proofs = providerCalls(harness, "user");
+    const prove = () => {
+      const before = proofs;
+      proofs = providerCalls(harness, "user");
+      assert.equal(proofs, before + 1);
+    };
+
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    prove();
+    await (await harness.manager.openOriginal(harness.admin, ref, { method: "GET" })).body?.cancel();
+    prove();
+    await harness.manager.reportPlayback(harness.admin, library.id, "m1", {
+      kind: "playing", mediaSourceId: "v1", playSessionId: "a".repeat(32),
+      positionTicks: 1, isPaused: false,
+    });
+    prove();
+    await harness.manager.revalidateDownloadOriginal(harness.admin, download);
+    prove();
+    await (await harness.manager.openDownloadOriginal(harness.admin, download, { method: "GET" })).body?.cancel();
+    prove();
+  }, {
+    capabilities: (kind) => ({
+      ...MEDIA_SERVER_CAPABILITIES[kind],
+      ready: true,
+      freshGuardFacts: kind === "plex",
+    }),
+  });
+});
+
+test("a cached-facts kind adds no account proof to a guard tick", async () => {
+  await withHarness(async (harness) => {
+    const { connection, library } = await seedPlayable(harness);
+    await harness.manager.browseItems(harness.admin, library.id, {});
+    const ref = refFor(harness, connection.id, library.id, "m1", "v1");
+    const before = providerCalls(harness, "user");
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    assert.equal(providerCalls(harness, "user"), before);
+  });
+});
+
 test("openOriginal refuses an item whose inLibrary proof is false", async () => {
   await withHarness(async (harness) => {
     const { connection, library } = await seedPlayable(harness);
@@ -3321,7 +3387,7 @@ test("manager capabilities gate content, browse defaults, browse writes and sort
     await harness.manager.browseDirectory(harness.admin, library.id, {});
     assert.equal(harness.server.directoryCalls.at(-1)!.options.mode, "titles", "the capabilities' first mode is the default");
   }, {
-    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["titles"], sorts: ["name"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false }),
   });
 });
 
@@ -3335,7 +3401,7 @@ test("manager readiness capabilities hide content while administrator setup rema
     assert.equal((await harness.manager.listAdminLibraries(harness.admin)).length, 1);
     assert.equal(harness.store.mediaConnections()[0]!.id, connection.id);
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: false, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: false, upstreamSignOut: true, freshGuardFacts: false }),
   });
 });
 
@@ -3518,7 +3584,7 @@ test("a kind without distinct library ids treats a same-id parent and item artwo
     assert.deepEqual(page.items.map((item) => item.id), ["m1"]);
     assert.deepEqual(harness.server.directoryCalls.at(-1)!.target, { kind: "item", id: "7" });
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false }),
   });
 });
 
@@ -4219,6 +4285,7 @@ test("a browse cursor bound to the library kind is refused for an item with the 
       namespacedItemIds: false,
       ready: true,
       upstreamSignOut: true,
+      freshGuardFacts: false,
     }),
   });
 });

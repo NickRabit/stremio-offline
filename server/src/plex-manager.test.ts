@@ -328,6 +328,18 @@ test("a granted member browses, opens, lists versions and fetches a Plex origina
     await response.body?.cancel();
     assert.equal(response.status, 200);
     assert.equal(harness.server.originalRequests.at(-1)!.path, "/library/parts/3/1796682542/file.mkv");
+    assert.equal(await harness.manager.remoteVersionStamp(authority(member), {
+      schemaVersion: 1,
+      ownerUserId: member.id,
+      connectionId: stored.id,
+      libraryId: library.id,
+      generation: stored.generation,
+      provider: "plex",
+      serverId: stored.serverId,
+      accountId: stored.accountId,
+      itemId: "2",
+      mediaSourceId: "3",
+    }), "1796682542:335288");
   } finally {
     await harness.close();
   }
@@ -344,6 +356,48 @@ test("a Plex ownership refusal marks the connection for reauthentication", async
     await assert.rejects(harness.manager.discoverLibraries(authority(), connection.id), { code: "authentication-required" });
     const listed = await harness.manager.listConnections(authority());
     assert.equal(listed.connections.find((item) => item.id === connection.id)!.status, "reauthentication-required");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a fresh Plex guard proof failure invalidates content and refuses cached reads", async () => {
+  const harness = await setup({ plexReady: true });
+  try {
+    const pin = await linkedPin(harness.manager, "create");
+    const connection = await harness.manager.createPlexConnection(authority(), {
+      provider: "plex", pin, resource: 0, connection: 0, allowLan: false, allowLoopback: false,
+    });
+    const library = await harness.manager.attachLibrary(authority(), connection.id, { remoteId: "1" });
+    await harness.manager.itemVersions(authority(), library.id, "2");
+    const stored = harness.store.mediaConnections().find((candidate) => candidate.id === connection.id)!;
+    const ref = openRemoteContent(sealRemoteContent({
+      provider: "plex",
+      serverId: stored.serverId,
+      accountId: stored.accountId,
+      itemId: "2",
+      connectionId: stored.id,
+      libraryId: library.id,
+      generation: stored.generation,
+      mediaSourceId: "3",
+      owner: {
+        userId: admin.id,
+        sid: `${admin.id}-fresh-guard`,
+        expiresAt: Date.now() + 3_600_000,
+        secretStamp: remoteSecretStamp(admin.secret),
+      },
+    }))!;
+    const invalidated: string[] = [];
+    harness.manager.setContentInvalidator(async (scope) => {
+      if (scope.connectionId !== undefined) invalidated.push(scope.connectionId);
+    });
+
+    harness.server.ownerTokenFailure = 403;
+    await assert.rejects(harness.manager.revalidateOriginal(authority(), ref), { code: "authentication-required" });
+    assert.deepEqual(invalidated, [connection.id]);
+    assert.equal((await harness.manager.listConnections(authority())).connections
+      .find((item) => item.id === connection.id)?.status, "reauthentication-required");
+    await assert.rejects(harness.manager.itemVersions(authority(), library.id, "2"), { code: "authentication-required" });
   } finally {
     await harness.close();
   }

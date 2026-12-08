@@ -279,7 +279,7 @@ test("Plex versions omit split media, map single parts and index external subtit
   assert.equal(await made.provider.subtitlePath!("token", "account", "2", "3", 1), "/library/streams/99");
 });
 
-test("Plex originalPath returns only one validated part path", async () => {
+test("Plex originalPath returns one validated part path and its version stamp", async () => {
   const cases: Array<[label: string, key: string, code: string]> = [
     ["good", "/library/parts/3/1796682542/file.mkv", ""],
     ["wrong id", "/library/parts/4/1796682542/file.mkv", "not-found"],
@@ -292,9 +292,15 @@ test("Plex originalPath returns only one validated part path", async () => {
     const made = await plexTransport();
     made.movieDetail.MediaContainer.Metadata[0].Media[0].Part[0].key = key;
     const result = made.provider.originalPath!("token", "account", "2", "3");
-    if (code === "") assert.equal(await result, key, label);
+    if (code === "") assert.deepEqual(await result, { path: key, stamp: "1796682542:335288" }, label);
     else await assert.rejects(result, { code }, label);
   }
+  const made = await plexTransport();
+  delete made.movieDetail.MediaContainer.Metadata[0].Media[0].Part[0].size;
+  assert.deepEqual(await made.provider.originalPath!("token", "account", "2", "3"), {
+    path: "/library/parts/3/1796682542/file.mkv",
+    stamp: "1796682542:?",
+  });
 });
 
 test("Plex paging sends starts and sizes, uses totalSize or its response header, and binds cursors", async () => {

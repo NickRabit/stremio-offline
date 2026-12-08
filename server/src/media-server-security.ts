@@ -62,6 +62,8 @@ export interface MediaServerVocabulary<Ops> {
   original(baseUrl: string, request: OriginalMediaRequest): string;
   artwork(baseUrl: string, request: ArtworkRequest): string;
   asset(baseUrl: string, request: MediaServerAssetRequest): string;
+  /** A kind-specific failure for a media body, before the shared status mapping applies. */
+  mediaStatusError?(kind: "original" | "subtitle", status: number): MediaServerError | undefined;
   assetContentTypes?(kind: "artwork" | "subtitle"): readonly string[];
   /** Every header the request carries, including the token when given. */
   headers(deviceId: string, token: string | undefined, kind: "json" | "original" | "artwork" | "asset", assetKind?: "artwork" | "subtitle"): Record<string, string>;
@@ -1580,7 +1582,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       const status = response.status;
       if (status !== 200 && status !== 206 && status !== 416) {
         void response.body?.cancel().catch(() => undefined);
-        throw statusFailure(status, new Headers(response.headers));
+        throw vocabulary.mediaStatusError?.("original", status) ?? statusFailure(status, new Headers(response.headers));
       }
       const upstream = new Headers(response.headers);
       // `accept-encoding: identity` is a request preference; if the server compressed anyway the
@@ -1972,7 +1974,10 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
       let mediaType = "";
       let declared: number | undefined;
       try {
-        if (response.status !== 200) throw statusFailure(response.status, upstream);
+        if (response.status !== 200) {
+          throw (checked.kind === "subtitle" ? vocabulary.mediaStatusError?.("subtitle", response.status) : undefined)
+            ?? statusFailure(response.status, upstream);
+        }
         const encoding = upstream.get("content-encoding");
         if (encoding !== null && encoding.trim().toLowerCase() !== "identity") {
           throw invalidResponse("The media server transformed the asset.");

@@ -880,7 +880,7 @@ test("without distinct library ids the item route proves an item while the libra
       tag: "root-tag",
     });
   }, {
-    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true }),
+    capabilities: () => ({ browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: false, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false }),
   });
 });
 

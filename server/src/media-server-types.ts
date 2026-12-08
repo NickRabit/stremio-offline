@@ -70,12 +70,14 @@ export interface MediaServerKindCapabilities {
   ready: boolean;
   /** Whether removing the local connection can also revoke its upstream credential. */
   upstreamSignOut: boolean;
+  /** Whether playback and copy guards must prove the account policy on every check. */
+  freshGuardFacts: boolean;
 }
 
 export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
-  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true },
-  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true },
-  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, namespacedItemIds: true, ready: false, upstreamSignOut: false },
+  jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false },
+  emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false },
+  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, namespacedItemIds: true, ready: false, upstreamSignOut: false, freshGuardFacts: true },
 };
 
 export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>

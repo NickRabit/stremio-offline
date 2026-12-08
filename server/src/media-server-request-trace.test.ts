@@ -472,6 +472,7 @@ const remoteQueue = async (harness: Harness) => {
   const reference = downloadRef(harness);
   const backend: RemoteDownloadBackend = {
     current: () => harness.server.policy.contentDownloading === true,
+    versionStamp: (job, signal) => harness.manager.remoteVersionStamp(harness.authority, job.remoteDownload!, signal),
     open: (job, args, signal) => harness.manager.openDownloadOriginal(harness.authority, job.remoteDownload!, args, signal),
     revalidate: (job, signal) => harness.manager.revalidateDownloadOriginal(harness.authority, job.remoteDownload!, signal),
     readSubtitle: async () => ({ bytes: new Uint8Array(), contentType: "text/vtt" }),

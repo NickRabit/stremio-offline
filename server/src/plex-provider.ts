@@ -786,12 +786,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     itemId: string,
     mediaSourceId: string,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ path: string; stamp: string }> {
     const key = requiredDigits(itemId, "item id");
     const body = (await metadataResponse(token, key, signal)).body;
     const part = findPart(body, key, mediaSourceId);
     if (!isPlexPartPath(part.key, mediaSourceId)) throw notFoundVersion();
-    return part.key;
+    const changestamp = /^\/library\/parts\/\d+\/(\d+)\//.exec(part.key)![1];
+    const size = optionalSafeInt(part.size);
+    return { path: part.key, stamp: `${changestamp}:${size ?? "?"}` };
   }
 
   async function subtitlePath(
