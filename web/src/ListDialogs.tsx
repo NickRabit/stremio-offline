@@ -247,7 +247,7 @@ export function MdblistListDialog({ onClose, onCreated }: {
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-foot">
-        <a className="button" href="https://mdblist.com" target="_blank" rel="noreferrer"><ExternalLink/>{t("lists.mdblist.title")}</a>
+        <a className="button" href="https://mdblist.com" target="_blank" rel="noreferrer"><ExternalLink/>mdblist.com</a>
         <button type="button" disabled={Boolean(busy)} onClick={onClose}>{t("common.close")}</button>
       </footer>
     </div>
