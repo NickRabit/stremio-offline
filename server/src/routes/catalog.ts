@@ -25,7 +25,7 @@ import { contentOf } from "../revocation.js";
 import { cancelResponseBody } from "../response-body.js";
 import type { UserPrefs } from "../store.js";
 import { trailerFor } from "../trailers.js";
-import { seasonRatings, titleExtras } from "../title-extras.js";
+import { imdbIdOfMeta, seasonRatings, titleExtras } from "../title-extras.js";
 import { tmdbExternalIdResult, tmdbGallery } from "../tmdb.js";
 import { tmdbIds } from "../tmdb-ids.js";
 import type { MetaItem, StreamItem } from "../types.js";
@@ -429,12 +429,19 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
   app.get("/api/links/:type/:id", asyncRoute(async (req, res) => {
     const disconnect = routeDisconnectSignal(req, res);
     try {
+      const type = String(req.params.type);
       const id = String(req.params.id);
       const language = normalizeLanguage(String(req.query.language ?? "")) ?? prefsOf(req).uiLanguage;
-      const imdbId = imdbOf(id);
+      // An addon that names titles its own way (`mpa:sosac-series:141`) still carries the IMDb id
+      // in its meta, the same one the ratings use; the links then name that title.
+      const imdbId = imdbOf(id) ?? ((type === "movie" || type === "series")
+        ? imdbIdOfMeta(await cachedMeta(type, id, language, viewerOf(currentUser(req)), { signal: disconnect.signal }).catch(() => null))
+        : undefined);
+      if (disconnect.signal.aborted) return;
       const ids = imdbId ? await externalIds.ids(imdbId, disconnect.signal) : {};
       if (disconnect.signal.aborted) return;
-      res.json({ links: siteLinks(String(req.params.type), id, ids ?? {}, language) });
+      requireAccess(req);
+      res.json({ links: siteLinks(type, imdbId && !imdbOf(id) ? imdbId : id, ids ?? {}, language) });
     } catch (error) {
       if (disconnect.signal.aborted) return;
       throw error;
