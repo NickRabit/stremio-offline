@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,61 @@ import { AppError } from "./errors.js";
 import { type LibraryRecord } from "./libraries.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { LIBRARY_ID, deferred, downloadLibrary, listen, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
+
+test("a generated title directory cannot escape its library through a symlink", async () => {
+  const { directory, queue, downloads } = await tempQueue();
+  const outside = await mkdtemp(path.join(os.tmpdir(), "stremio-download-outside-"));
+  try {
+    await mkdir(downloads, { recursive: true });
+    await writeFile(path.join(outside, "sentinel"), "keep");
+    await symlink(outside, path.join(downloads, "Film"), "dir");
+
+    await assert.rejects(
+      queue.add(
+        "Film",
+        { url: "http://127.0.0.1:1/film.mp4" },
+        undefined,
+        { subfolder: "", layout: "structured", libraryId: LIBRARY_ID },
+      ),
+      (error: unknown) => error instanceof AppError && error.messageKey === "err.invalidPath",
+    );
+    assert.deepEqual(await readdir(outside), ["sentinel"]);
+    assert.equal(await readFile(path.join(outside, "sentinel"), "utf8"), "keep");
+    assert.deepEqual(queue.list(), []);
+  } finally {
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("a generated title directory cannot alias a hidden nested library", async () => {
+  const { directory, queue, downloads } = await tempQueue({
+    targetAllowed: (library, relative, ownerUserId) =>
+      library.id !== LIBRARY_ID || relative !== "Hidden" || ownerUserId !== "hidden-owner",
+  });
+  try {
+    const hidden = path.join(downloads, "Hidden");
+    await mkdir(hidden, { recursive: true });
+    await symlink(hidden, path.join(downloads, "Alias"), "dir");
+
+    await assert.rejects(
+      queue.add(
+        "Alias",
+        { url: "http://127.0.0.1:1/film.mp4" },
+        undefined,
+        { subfolder: "", layout: "structured", libraryId: LIBRARY_ID },
+        "hidden-owner",
+      ),
+      (error: unknown) => error instanceof AppError && error.messageKey === "err.targetFolderMissing",
+    );
+    assert.deepEqual(await readdir(hidden), []);
+    assert.deepEqual(queue.list(), []);
+  } finally {
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("the queue refuses a destination that became another library's carve-out", async () => {
   const { directory, queue } = await tempQueue({
