@@ -321,12 +321,12 @@ export function validateArtworkTag(value: unknown): string {
 
 export const remoteArtworkPath = (libraryId: string, itemId: string, imageType: "Primary" | "Backdrop" | "Thumb", tag?: string): string => {
   const path = `/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/artwork/${imageType}`;
-  return tag === undefined ? path : `${path}?tag=${encodeURIComponent(tag)}`;
+  return `${path}?c=2${tag === undefined ? "" : `&tag=${encodeURIComponent(tag)}`}`;
 };
 
 export const remoteLibraryArtworkPath = (libraryId: string, imageType: "Primary" | "Backdrop" | "Thumb", tag?: string): string => {
   const path = `/api/remote-libraries/${encodeURIComponent(libraryId)}/artwork/${imageType}`;
-  return tag === undefined ? path : `${path}?tag=${encodeURIComponent(tag)}`;
+  return `${path}?c=2${tag === undefined ? "" : `&tag=${encodeURIComponent(tag)}`}`;
 };
 
 /** The picture a wide tile draws: the provider's landscape Thumb when the row has one, else its

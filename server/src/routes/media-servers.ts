@@ -5,7 +5,7 @@ import { log } from "../logger.js";
 import { ResourceError } from "../media-resources.js";
 import { ForbiddenError } from "../roles.js";
 import { MEDIA_SERVER_LIMITS, MediaServerError, isMediaServerError } from "../media-server-types.js";
-import { IMAGE_CACHE_CONTROL, IMAGE_IMMUTABLE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
+import { REMOTE_IMAGE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
 import { composeMosaic, MosaicCache, mosaicShape } from "../mosaic.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
 import { readPlaybackReport, type MediaServerPlaybackReporter } from "../media-server-playing.js";
@@ -19,6 +19,8 @@ export interface MediaServersDeps extends RouteContext {
   mediaServers: MediaServerManager;
   /** Composed fans: one picture per tile that stands for several films. */
   mosaics: MosaicCache;
+  /** Composition is replaceable so a route test can hold it at the guard boundary. */
+  mosaicComposer?: typeof composeMosaic;
   mediaSources: MediaServerSources;
   remotePersonal: MediaServerPersonal;
   playbackReports: MediaServerPlaybackReporter;
@@ -237,7 +239,7 @@ const streamName = (req: express.Request): string | undefined => {
 };
 
 export function registerMediaServerRoutes(app: express.Application, deps: MediaServersDeps): void {
-  const { mediaServers, mosaics, mediaSources, remotePersonal, playbackReports, ownerOf, currentUser, requireAccess } = deps;
+  const { mediaServers, mosaics, mosaicComposer = composeMosaic, mediaSources, remotePersonal, playbackReports, ownerOf, currentUser, requireAccess } = deps;
   const remoteItems = new RemoteItemMatcher(deps.libraryCandidates, { timeoutMs: deps.remoteMatchTimeoutMs });
 
   /** The one request guard: the acting account, the captured library and connection, the abort
@@ -397,36 +399,39 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     // until one of those pictures changes: the tile asks for it with its own shape.
     if (posters.length < 2) return { posters };
     const parent = parentId === undefined ? "" : `&parent=${encodeURIComponent(parentId)}`;
-    return { posters, mosaic: `/api/remote-libraries/${encodeURIComponent(String(req.params.id))}/mosaic?v=${encodeURIComponent(MosaicCache.stamp(versions))}${parent}` };
+    return { posters, mosaic: `/api/remote-libraries/${encodeURIComponent(String(req.params.id))}/mosaic?c=2&v=${encodeURIComponent(MosaicCache.stamp(versions))}${parent}` };
   }, 200, true));
   /** One folder's fan, composed here from the pictures the tile would have drawn itself. The
    *  address carries the stamp of those pictures and the shape the tile draws, so a changed fan
-   *  is a new address; the bytes are kept under both. Private, a year, and immutable only when
-   *  the stamp the client asked for is still the current one. */
+   *  is a new address; the bytes are kept under both. */
   app.get("/api/remote-libraries/:id/mosaic", asyncRoute(async (req, res) => {
     const requested = req.query as Record<string, unknown>;
     for (const key of Object.keys(requested)) {
-      if (key !== "parent" && key !== "shape" && key !== "v") throw malformed("The mosaic request has an unknown query field.");
+      if (key !== "c" && key !== "parent" && key !== "shape" && key !== "v") throw malformed("The mosaic request has an unknown query field.");
     }
+    if (requested.c !== undefined && requested.c !== "2") throw malformed("The mosaic cache generation is not supported.");
     const shape = mosaicShape(requested.shape);
-    const { sources, versions } = await guardRequest<{ sources: Buffer[]; versions: string[] }>(req, res, true, (request, authority, signal) => {
+    const result = await guardRequest<{ sources: Buffer[]; versions: string[]; composed: Buffer }>(req, res, true, async (request, authority, signal) => {
       assertNoBody(request);
-      return mediaServers.mosaicSources(authority, request.params.id, requested.parent, signal);
+      const { sources, versions } = await mediaServers.mosaicSources(authority, request.params.id, requested.parent, signal);
+      if (sources.length < 2) return { sources, versions, composed: Buffer.alloc(0) };
+      const stamp = MosaicCache.stamp(versions);
+      const key = `${String(request.params.id)}\u0000${String(requested.parent ?? "")}\u0000${shape}\u0000${stamp}`;
+      const composed = await mosaics.compose(key, () => mosaicComposer(sources, shape, signal));
+      return { sources, versions, composed };
     });
+    const { sources, versions, composed } = result;
     if (sources.length < 2) return void res.status(404).end();
     const stamp = MosaicCache.stamp(versions);
-    const versioned = typeof requested.v === "string" && requested.v === stamp;
     const etag = `"${stamp}"`;
     if (req.headers["if-none-match"] === etag) {
       res.setHeader("etag", etag);
-      res.setHeader("cache-control", versioned ? IMAGE_IMMUTABLE_CACHE_CONTROL : IMAGE_CACHE_CONTROL);
+      res.setHeader("cache-control", REMOTE_IMAGE_CACHE_CONTROL);
       return void res.status(304).end();
     }
-    const key = `${String(req.params.id)}\u0000${String(requested.parent ?? "")}\u0000${shape}\u0000${stamp}`;
-    const composed = await mosaics.compose(key, () => composeMosaic(sources, shape));
     res.setHeader("content-type", "image/jpeg");
     res.setHeader("x-content-type-options", "nosniff");
-    res.setHeader("cache-control", versioned ? IMAGE_IMMUTABLE_CACHE_CONTROL : IMAGE_CACHE_CONTROL);
+    res.setHeader("cache-control", REMOTE_IMAGE_CACHE_CONTROL);
     res.setHeader("etag", etag);
     res.send(composed);
   }));
@@ -446,10 +451,9 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   // Fixed Primary|Backdrop only and at most the optional `tag`, `size` and `surface` queries.
   // The body is collected and sent with Content-Length: Mobile Safari does not store a chunked
   // poster, so a repeat visit would fetch it again. The grant is still re-checked on every
-  // chunk before anything is written. A failure or a disconnect sends no body. The browser may
-  // keep a successful response for a year, and it is immutable only when the `tag` query equals
-  // the membership proof's tag. An If-None-Match that does arrive is a local 304 once the
-  // manager's checks still hold.
+  // chunk before anything is written. A failure or a disconnect sends no body. The browser
+  // revalidates a successful response, and an If-None-Match is a local 304 once the manager's
+  // checks still hold.
   const artworkRoute = (targetKind: "library" | "item") => asyncRoute(async (req, res) => {
     let response: Response;
     try {
@@ -457,8 +461,9 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
         assertNoBody(request);
         const query = request.query as Record<string, unknown>;
         for (const key of Object.keys(query)) {
-          if (key !== "tag" && key !== "size" && key !== "surface") throw malformed("The media-server request has an unknown query field.");
+          if (key !== "c" && key !== "tag" && key !== "size" && key !== "surface") throw malformed("The media-server request has an unknown query field.");
         }
+        if (query.c !== undefined && query.c !== "2") throw malformed("The image cache generation is not supported.");
         const tag = query.tag;
         const size = query.size;
         const surface = query.surface;

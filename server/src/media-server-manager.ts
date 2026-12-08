@@ -436,16 +436,11 @@ const ifNoneMatchMatches = (header: string, etag: string): boolean => {
   return false;
 };
 
-/** A year: a tag in the URL is the picture's version, so a new image is a new address and shows
- *  up at once. A URL whose tag equals the membership proof's tag is immutable; an untagged one
- *  is a year without it. A request that arrives still rechecks the grant, and a matching ETag
- *  is a local 304. A revoked grant or a disabled library may keep a poster a browser already
- *  holds for up to a year; that tradeoff is accepted. */
-export const IMAGE_CACHE_CONTROL = "private, max-age=31536000";
-export const IMAGE_IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable";
+/** Grant-protected artwork must be revalidated on every use. */
+export const REMOTE_IMAGE_CACHE_CONTROL = "private, no-cache";
 
-const artworkNotModified = (etag: string, cacheControl: string): Response =>
-  new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl } });
+const artworkNotModified = (etag: string): Response =>
+  new Response(null, { status: 304, headers: { etag, "cache-control": REMOTE_IMAGE_CACHE_CONTROL } });
 
 /** A native-browse cursor. It binds the acting account, the library, the connection generation,
  *  the requested parent, mode, type, search and the sort pair, plus the provider's own page
@@ -2388,6 +2383,12 @@ export class MediaServerManager {
     const size = readArtworkSize(options?.size);
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     this.recheckContent(authority, request, library.id, connection);
+    // A client revalidating a picture it already holds, under an address that names its version,
+    // needs only the local grant check: the bytes are not sent again, so no upstream proof is spent.
+    if (tag !== undefined && ifNoneMatch !== undefined) {
+      const held = `"${size === undefined ? tag : `${tag}:${size}`}"`;
+      if (ifNoneMatchMatches(ifNoneMatch, held)) return artworkNotModified(held);
+    }
     let proof = this.proofFor(user, library, connection, target);
     if (!proof) {
       proof = await this.proveArtwork(authority, request, library, connection, session, target);
@@ -2401,13 +2402,11 @@ export class MediaServerManager {
     // picture, so it becomes its own cache entry and its own validator instead of being fetched
     // from the provider on every visit. A request that names no tag is the current one.
     const versionTag = tag ?? proofTag;
-    const versioned = tag !== undefined && tag === proofTag;
-    const cacheControl = versioned ? IMAGE_IMMUTABLE_CACHE_CONTROL : IMAGE_CACHE_CONTROL;
     const etagValue = versionTag === undefined ? undefined : size === undefined ? versionTag : `${versionTag}:${size}`;
     const etag = etagValue === undefined ? undefined : `"${etagValue}"`;
     if (etag !== undefined && ifNoneMatch !== undefined && ifNoneMatchMatches(ifNoneMatch, etag)) {
       this.recheckContent(authority, request, library.id, connection);
-      return artworkNotModified(etag, cacheControl);
+      return artworkNotModified(etag);
     }
     const upstream = {
       target,
@@ -2430,7 +2429,7 @@ export class MediaServerManager {
       try {
         this.recheckContent(authority, request, library.id, connection);
         noteImage(imageSurface(options?.surface, "remote"), body.source);
-        return this.scopedCachedImage(authority, request, library, connection, body, etag, cacheControl);
+        return this.scopedCachedImage(authority, request, library, connection, body, etag, REMOTE_IMAGE_CACHE_CONTROL);
       } catch (error) {
         await body.stream.cancel().catch(() => undefined);
         throw error;
@@ -2441,7 +2440,7 @@ export class MediaServerManager {
     try {
       this.recheckContent(authority, request, library.id, connection);
       noteImage(imageSurface(options?.surface, "remote"), "upstream");
-      return this.scopedImage(authority, request, library, connection, response, etag, cacheControl);
+      return this.scopedImage(authority, request, library, connection, response, etag, REMOTE_IMAGE_CACHE_CONTROL);
     } catch (error) {
       await response.body?.cancel().catch(() => undefined);
       throw error;

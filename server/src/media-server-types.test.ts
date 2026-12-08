@@ -210,8 +210,8 @@ test("the item projection strips the internal image flag and still carries both 
   assert.equal("hasPrimaryImage" in projected, false, "the internal flag never reaches a client");
   assert.equal("hasBackdropImage" in projected, false, "no second internal flag leaks either");
   assert.equal(projected.premiereDate, "2026-09-30T20:00:00.000Z", "the public premiere date reaches the client");
-  assert.equal(projected.poster, "/api/remote-libraries/rlib_00000000000000000000000000000000/items/f1/artwork/Primary");
-  assert.equal(projected.wide, "/api/remote-libraries/rlib_00000000000000000000000000000000/items/f1/artwork/Backdrop");
+  assert.equal(projected.poster, "/api/remote-libraries/rlib_00000000000000000000000000000000/items/f1/artwork/Primary?c=2");
+  assert.equal(projected.wide, "/api/remote-libraries/rlib_00000000000000000000000000000000/items/f1/artwork/Backdrop?c=2");
 });
 
 test("the item projection omits a path only for a fact the metadata proves absent", () => {
@@ -220,8 +220,8 @@ test("the item projection omits a path only for a fact the metadata proves absen
     { id: "i1", name: "Present", type: "movie", providerIds: {}, hasPrimaryImage: true, hasBackdropImage: true },
     libraryId,
   );
-  assert.equal(present.poster, `/api/remote-libraries/${libraryId}/items/i1/artwork/Primary`);
-  assert.equal(present.wide, `/api/remote-libraries/${libraryId}/items/i1/artwork/Backdrop`);
+  assert.equal(present.poster, `/api/remote-libraries/${libraryId}/items/i1/artwork/Primary?c=2`);
+  assert.equal(present.wide, `/api/remote-libraries/${libraryId}/items/i1/artwork/Backdrop?c=2`);
   assert.equal("hasPrimaryImage" in present, false);
   assert.equal("hasBackdropImage" in present, false);
 
@@ -235,15 +235,15 @@ test("the item projection omits a path only for a fact the metadata proves absen
   assert.equal("hasBackdropImage" in absent, false);
 
   const unknown = publicRemoteItem({ id: "i3", name: "Unknown", type: "movie", providerIds: {} }, libraryId);
-  assert.equal(unknown.poster, `/api/remote-libraries/${libraryId}/items/i3/artwork/Primary`, "an unknown primary keeps the legacy path");
-  assert.equal(unknown.wide, `/api/remote-libraries/${libraryId}/items/i3/artwork/Backdrop`, "an unknown backdrop keeps the legacy path");
+  assert.equal(unknown.poster, `/api/remote-libraries/${libraryId}/items/i3/artwork/Primary?c=2`, "an unknown primary keeps the legacy path");
+  assert.equal(unknown.wide, `/api/remote-libraries/${libraryId}/items/i3/artwork/Backdrop?c=2`, "an unknown backdrop keeps the legacy path");
 
   const halfKnown = publicRemoteItem(
     { id: "i4", name: "Half", type: "movie", providerIds: {}, hasPrimaryImage: false },
     libraryId,
   );
   assert.equal("poster" in halfKnown, false, "each role is decided on its own fact");
-  assert.equal(halfKnown.wide, `/api/remote-libraries/${libraryId}/items/i4/artwork/Backdrop`);
+  assert.equal(halfKnown.wide, `/api/remote-libraries/${libraryId}/items/i4/artwork/Backdrop?c=2`);
 });
 
 test("the artwork tag contract is a bounded URL-safe alphabet", () => {
@@ -260,25 +260,25 @@ test("the item projection emits a tagged same-origin URL and scrubs the internal
     { id: "i1", name: "Tagged", type: "movie", providerIds: {}, hasPrimaryImage: true, hasBackdropImage: true, primaryImageTag: "p.1~x", backdropImageTag: "b-2", childCount: 4 },
     libraryId,
   );
-  assert.equal(projected.poster, `/api/remote-libraries/${libraryId}/items/i1/artwork/Primary?tag=p.1~x`);
-  assert.equal(projected.wide, `/api/remote-libraries/${libraryId}/items/i1/artwork/Backdrop?tag=b-2`);
+  assert.equal(projected.poster, `/api/remote-libraries/${libraryId}/items/i1/artwork/Primary?c=2&tag=p.1~x`);
+  assert.equal(projected.wide, `/api/remote-libraries/${libraryId}/items/i1/artwork/Backdrop?c=2&tag=b-2`);
   assert.equal(projected.childCount, 4, "the child count is ordinary metadata and stays on the projection");
   assert.equal("primaryImageTag" in projected, false, "the raw tag never leaves the server");
   assert.equal("backdropImageTag" in projected, false);
   const untagged = publicRemoteItem({ id: "i2", name: "Legacy", type: "movie", providerIds: {} }, libraryId);
-  assert.equal(untagged.poster, `/api/remote-libraries/${libraryId}/items/i2/artwork/Primary`, "an unknown fact keeps the legacy untagged URL");
+  assert.equal(untagged.poster, `/api/remote-libraries/${libraryId}/items/i2/artwork/Primary?c=2`, "an unknown fact keeps the legacy untagged URL");
 });
 
 test("remoteArtworkPath encodes a tag defensively and accepts no library or role injection", () => {
   const libraryId = "rlib_00000000000000000000000000000000";
   assert.equal(
     remoteArtworkPath(libraryId, "i", "Primary", "a&b"),
-    `/api/remote-libraries/${libraryId}/items/i/artwork/Primary?tag=a%26b`,
+    `/api/remote-libraries/${libraryId}/items/i/artwork/Primary?c=2&tag=a%26b`,
   );
-  assert.equal(remoteArtworkPath(libraryId, "i", "Backdrop"), `/api/remote-libraries/${libraryId}/items/i/artwork/Backdrop`);
+  assert.equal(remoteArtworkPath(libraryId, "i", "Backdrop"), `/api/remote-libraries/${libraryId}/items/i/artwork/Backdrop?c=2`);
   assert.equal(
     remoteLibraryArtworkPath(libraryId, "Primary", "a&b"),
-    `/api/remote-libraries/${libraryId}/artwork/Primary?tag=a%26b`,
+    `/api/remote-libraries/${libraryId}/artwork/Primary?c=2&tag=a%26b`,
   );
 });
 
@@ -288,12 +288,12 @@ test("a wide tile draws the Thumb when the row has one and the Backdrop otherwis
     { id: "i1", name: "Both", type: "movie", providerIds: {}, primaryImageTag: "p1", backdropImageTag: "b1", thumbImageTag: "t1" },
     libraryId,
   );
-  assert.equal(both.wide, `/api/remote-libraries/${libraryId}/items/i1/artwork/Thumb?tag=t1`, "the landscape still wins");
-  assert.equal(both.fanart, `/api/remote-libraries/${libraryId}/items/i1/artwork/Backdrop?tag=b1`, "the hero keeps the Backdrop");
+  assert.equal(both.wide, `/api/remote-libraries/${libraryId}/items/i1/artwork/Thumb?c=2&tag=t1`, "the landscape still wins");
+  assert.equal(both.fanart, `/api/remote-libraries/${libraryId}/items/i1/artwork/Backdrop?c=2&tag=b1`, "the hero keeps the Backdrop");
 
   const withoutThumb = publicRemoteItem({ id: "i2", name: "Backdrop", type: "movie", providerIds: {}, backdropImageTag: "b2" }, libraryId);
-  assert.equal(withoutThumb.wide, `/api/remote-libraries/${libraryId}/items/i2/artwork/Backdrop?tag=b2`);
-  assert.equal(withoutThumb.fanart, `/api/remote-libraries/${libraryId}/items/i2/artwork/Backdrop?tag=b2`);
+  assert.equal(withoutThumb.wide, `/api/remote-libraries/${libraryId}/items/i2/artwork/Backdrop?c=2&tag=b2`);
+  assert.equal(withoutThumb.fanart, `/api/remote-libraries/${libraryId}/items/i2/artwork/Backdrop?c=2&tag=b2`);
 
   const neither = publicRemoteItem(
     { id: "i3", name: "Neither", type: "movie", providerIds: {}, hasThumbImage: false, hasBackdropImage: false },
@@ -306,7 +306,7 @@ test("a wide tile draws the Thumb when the row has one and the Backdrop otherwis
     { id: "i4", name: "Still", type: "movie", providerIds: {}, hasPrimaryImage: false, hasBackdropImage: false, hasThumbImage: true, thumbImageTag: "t4" },
     libraryId,
   );
-  assert.equal(thumbOnly.wide, `/api/remote-libraries/${libraryId}/items/i4/artwork/Thumb?tag=t4`);
+  assert.equal(thumbOnly.wide, `/api/remote-libraries/${libraryId}/items/i4/artwork/Thumb?c=2&tag=t4`);
   assert.equal("poster" in thumbOnly, false);
   assert.equal("fanart" in thumbOnly, false, "a proven-absent backdrop emits no hero picture");
   assert.equal("hasThumbImage" in thumbOnly, false, "the internal thumb facts never reach a client");

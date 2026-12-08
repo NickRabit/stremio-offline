@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
-import { MosaicCache } from "../mosaic.js";
+import { composeMosaic, MosaicCache } from "../mosaic.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -167,7 +167,11 @@ interface Harness {
   close(): Promise<void>;
 }
 
-const mount = async (options: { remoteMatchTimeoutMs?: number; capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities } = {}): Promise<Harness> => {
+const mount = async (options: {
+  remoteMatchTimeoutMs?: number;
+  capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
+  mosaicComposer?: typeof composeMosaic;
+} = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-media-servers-"));
   const users = [admin, bob];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -240,6 +244,7 @@ const mount = async (options: { remoteMatchTimeoutMs?: number; capabilities?: (k
     ...ctx,
     mediaServers: manager,
     mosaics: new MosaicCache(path.join(tmpdir(), `mos-${randomBytes(6).toString("hex")}`)),
+    ...(options.mosaicComposer === undefined ? {} : { mosaicComposer: options.mosaicComposer }),
     mediaSources,
     remotePersonal,
     playbackReports: playbackReporter,
@@ -331,10 +336,18 @@ test("GET rejects an empty JSON body before upstream work", async () => {
   });
 });
 
-const api = (base: string, pathname: string, init: { method?: string; body?: unknown; user?: string } = {}) =>
+const api = (
+  base: string,
+  pathname: string,
+  init: { method?: string; body?: unknown; user?: string; headers?: Record<string, string> } = {},
+) =>
   fetch(`${base}${pathname}`, {
     method: init.method ?? "GET",
-    headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...(init.user ? { "x-user": init.user } : {}) },
+    headers: {
+      ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+      ...(init.user ? { "x-user": init.user } : {}),
+      ...init.headers,
+    },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
 
@@ -777,7 +790,7 @@ test("a granted member browses and previews natively, and only GET reaches those
 
     const preview = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/preview`, { user: BOB });
     assert.equal(preview.status, 200);
-    assert.deepEqual(await preview.json(), { posters: [`/api/remote-libraries/${harness.libraryId}/artwork/Primary?tag=root-tag`] });
+    assert.deepEqual(await preview.json(), { posters: [`/api/remote-libraries/${harness.libraryId}/artwork/Primary?c=2&tag=root-tag`] });
 
     const children = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/preview?artwork=children`, { user: BOB });
     assert.equal(children.status, 200);
@@ -794,6 +807,101 @@ test("a granted member browses and previews natively, and only GET reaches those
   });
 });
 
+const seedMosaic = (harness: Harness): void => {
+  harness.server.directories["lib-1"] = [
+    { ...movie("m1", "Alien"), hasPrimaryImage: true, primaryImageTag: "p1" },
+    { ...movie("m2", "Aliens"), hasPrimaryImage: true, primaryImageTag: "p2" },
+  ];
+  harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
+};
+
+test("remote artwork and mosaics revalidate their cache generation and grant", async () => {
+  await withHarness(async (harness) => {
+    harness.server.libraries[0]!.primaryImageTag = "root-tag";
+    harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
+    const artworkPath = `/api/remote-libraries/${harness.libraryId}/artwork/Primary?c=2`;
+    const artwork = await api(harness.base, artworkPath, { user: BOB });
+    const artworkEtag = artwork.headers.get("etag");
+    assert.equal(artwork.status, 200);
+    assert.equal(artwork.headers.get("cache-control"), "private, no-cache");
+    assert.ok(artworkEtag);
+    await artwork.arrayBuffer();
+    const artworkNotModified = await api(harness.base, artworkPath, {
+      user: BOB, headers: { "if-none-match": artworkEtag! },
+    });
+    assert.equal(artworkNotModified.status, 304);
+    assert.equal(artworkNotModified.headers.get("cache-control"), "private, no-cache");
+
+    seedMosaic(harness);
+    const preview = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/preview?artwork=children`, { user: BOB });
+    const { mosaic } = await preview.json() as { mosaic: string };
+    assert.match(mosaic, new RegExp(`^/api/remote-libraries/${harness.libraryId}/mosaic\\?c=2&v=`));
+    const mosaicPath = `${new URL(mosaic, harness.base).pathname}${new URL(mosaic, harness.base).search}`;
+    const first = await api(harness.base, mosaicPath, { user: BOB });
+    const etag = first.headers.get("etag");
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.equal(first.headers.get("cache-control"), "private, no-cache");
+    assert.ok(etag);
+    await first.arrayBuffer();
+
+    const oldUrl = new URL(mosaic, harness.base);
+    oldUrl.searchParams.delete("c");
+    const old = await api(harness.base, `${oldUrl.pathname}${oldUrl.search}`, { user: BOB });
+    assert.equal(old.status, 200, "an old address still works");
+    assert.equal(old.headers.get("cache-control"), "private, no-cache");
+    await old.arrayBuffer();
+
+    const notModified = await api(harness.base, mosaicPath, {
+      user: BOB, headers: { "if-none-match": etag! },
+    });
+    assert.equal(notModified.status, 304);
+    assert.equal(notModified.headers.get("cache-control"), "private, no-cache");
+    assert.equal((await api(harness.base, `${mosaicPath.replace("c=2", "c=3")}`, { user: BOB })).status, 400);
+
+    harness.loseAccess();
+    const revokedArtwork = await api(harness.base, artworkPath, {
+      user: BOB, headers: { "if-none-match": artworkEtag! },
+    });
+    assert.equal(revokedArtwork.status, 404, "a revoked artwork grant cannot reach its 304");
+    const revokedMosaic = await api(harness.base, mosaicPath, {
+      user: BOB, headers: { "if-none-match": etag! },
+    });
+    assert.equal(revokedMosaic.status, 404, "a revoked mosaic grant cannot reach its 304");
+  }, {
+    mosaicComposer: async () => Buffer.from("mosaic-bytes"),
+  });
+});
+
+test("a grant revoked while mosaic composition is queued yields no image bytes", async () => {
+  const entered = (() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  })();
+  const release = (() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  })();
+  await withHarness(async (harness) => {
+    seedMosaic(harness);
+    const pending = api(harness.base, `/api/remote-libraries/${harness.libraryId}/mosaic?c=2`, { user: BOB });
+    await entered.promise;
+    harness.loseAccess();
+    release.resolve();
+    const response = await pending;
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("content-type")?.startsWith("image/"), false);
+    assert.equal((await response.text()).includes("mosaic-bytes"), false);
+  }, {
+    mosaicComposer: async () => {
+      entered.resolve();
+      await release.promise;
+      return Buffer.from("mosaic-bytes");
+    },
+  });
+});
+
 test("the artwork route forwards only the two fixed sizes and refuses anything else", async () => {
   await withHarness(async (harness) => {
     harness.server.artwork = { bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" };
@@ -802,6 +910,7 @@ test("the artwork route forwards only the two fixed sizes and refuses anything e
     const plain = await api(harness.base, path, { user: BOB });
     assert.equal(plain.status, 200);
     assert.equal(plain.headers.get("content-length"), "4", "a poster carries its length so Safari can store it");
+    assert.equal(plain.headers.get("cache-control"), "private, no-cache");
     assert.equal(plain.headers.get("x-image-from"), null, "the copy the bytes came from stays off the response");
     assert.deepEqual([...Buffer.from(await plain.arrayBuffer())], [0xff, 0xd8, 0xff, 0xe0]);
     assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "m1" }, imageType: "Primary" }, "a plain poster keeps the tile request");
@@ -812,7 +921,7 @@ test("the artwork route forwards only the two fixed sizes and refuses anything e
     await detail.arrayBuffer();
     assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "m1" }, imageType: "Primary", size: "detail" }, "an accepted size reaches the transport");
 
-    const tile = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1/artwork/Backdrop?tag=t1&size=tile`, { user: BOB });
+    const tile = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1/artwork/Backdrop?c=2&tag=t1&size=tile`, { user: BOB });
     assert.equal(tile.status, 200);
     assert.equal(tile.headers.get("content-length"), "4");
     await tile.arrayBuffer();
@@ -823,6 +932,7 @@ test("the artwork route forwards only the two fixed sizes and refuses anything e
     assert.equal((await api(harness.base, `${path}?size=1920`, { user: BOB })).status, 400, "an arbitrary width is refused");
     assert.equal((await api(harness.base, `${path}?size=detail&size=wide`, { user: BOB })).status, 400, "a repeated size is refused");
     assert.equal((await api(harness.base, `${path}?tag=bad%20tag`, { user: BOB })).status, 400, "a malformed tag is still refused");
+    assert.equal((await api(harness.base, `${path}?c=3`, { user: BOB })).status, 400, "another cache generation is refused");
     assert.equal(harness.server.artworkRequests.length, 3, "only the three accepted requests reached the transport");
   });
 });

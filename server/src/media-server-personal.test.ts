@@ -910,7 +910,7 @@ test("cards project resume rows and hide unstarted, finished and watched ones", 
     const resume = await harness.personal.cards(harness.admin, { filter: "resume" });
     assert.deepEqual(resume.items.map((card) => card.itemId), ["m1"]);
     assert.equal(resume.items[0]!.kind, "remote");
-    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary$/);
+    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary\?c=2$/);
     assert.equal(JSON.stringify(resume).includes("media-server:"), false);
     const favorites = await harness.personal.cards(harness.admin, { filter: "favorites" });
     assert.deepEqual(favorites.items.map((card) => card.itemId), ["s1"]);
@@ -942,7 +942,7 @@ test("a role the provider reports absent is remembered and keeps the card URL of
   });
 });
 
-test("a row written before the absence flags still emits both untagged URLs", async () => {
+test("a row written before the absence flags still emits both current URLs", async () => {
   await withHarness(async (harness) => {
     await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 12, duration: 100 });
     const stored = harness.store.userData(ADA).remoteMedia as Record<string, Record<string, unknown>>;
@@ -956,8 +956,8 @@ test("a row written before the absence flags still emits both untagged URLs", as
 
     const resume = await harness.personal.cards(harness.admin, { filter: "resume" });
     assert.equal(resume.items.length, 1);
-    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary$/);
-    assert.match(resume.items[0]!.wide!, /\/items\/m1\/artwork\/Backdrop$/);
+    assert.match(resume.items[0]!.poster!, /\/items\/m1\/artwork\/Primary\?c=2$/);
+    assert.match(resume.items[0]!.wide!, /\/items\/m1\/artwork\/Backdrop\?c=2$/);
     assert.equal(resume.items[0]!.poster!.includes("tag="), false, "a planted tag never reaches the card");
   });
 });
@@ -973,8 +973,8 @@ test("a card of a row with a Thumb carries the Thumb, the card of a row without 
 
     const resume = await harness.personal.cards(harness.admin, { filter: "resume" });
     const byItem = new Map(resume.items.map((card) => [card.itemId, card]));
-    assert.match(byItem.get("m1")!.wide!, /\/items\/m1\/artwork\/Thumb$/);
-    assert.match(byItem.get("m2")!.wide!, /\/items\/m2\/artwork\/Backdrop$/);
+    assert.match(byItem.get("m1")!.wide!, /\/items\/m1\/artwork\/Thumb\?c=2$/);
+    assert.match(byItem.get("m2")!.wide!, /\/items\/m2\/artwork\/Backdrop\?c=2$/);
   });
 });
 

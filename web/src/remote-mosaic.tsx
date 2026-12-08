@@ -38,7 +38,8 @@ type TileRef = RefObject<HTMLElement | null>;
 /** The picture the last answer named. A repeat visit paints it while the next answer is on its
  *  way, instead of showing the folder's own frame and then swapping it. */
 const mosaicMemory = new Map<string, string>();
-const MOSAIC_STORAGE = "stremio.remote-mosaic.";
+const MOSAIC_STORAGE_OLD = "stremio.remote-mosaic.";
+const MOSAIC_STORAGE = "stremio.remote-mosaic.v2:";
 
 const mosaicKey = (libraryId: string, parentId: string | undefined, preferChildren: boolean) =>
   `${libraryId}|${parentId ?? ""}|${preferChildren ? "c" : "o"}`;
@@ -73,7 +74,7 @@ export function clearRemoteMosaicCache(): void {
     const drop: string[] = [];
     for (let index = 0; index < sessionStorage.length; index += 1) {
       const name = sessionStorage.key(index);
-      if (name?.startsWith(MOSAIC_STORAGE)) drop.push(name);
+      if (name?.startsWith(MOSAIC_STORAGE) || name?.startsWith(MOSAIC_STORAGE_OLD)) drop.push(name);
     }
     for (const name of drop) sessionStorage.removeItem(name);
   } catch { /* unavailable */ }

@@ -2838,7 +2838,7 @@ test("readArtwork streams bounded bytes for a fixed role and refuses other roles
     const response = await harness.manager.readArtwork(harness.admin, library.id, "show", "Backdrop");
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "image/png");
-    assert.equal(response.headers.get("cache-control"), "private, max-age=31536000");
+    assert.equal(response.headers.get("cache-control"), "private, no-cache");
     assert.deepEqual(await imageBytes(response), [1, 2, 3]);
     assert.deepEqual(harness.server.artworkRequests.at(-1), { target: { kind: "item", id: "show" }, imageType: "Backdrop" });
     await assert.rejects(harness.manager.readArtwork(harness.admin, library.id, "m1", "Logo"), { code: "invalid-input" });
@@ -3351,7 +3351,7 @@ test("browseDirectory reads one provider page for the root and never touches the
     assert.equal(snapshotCalls, 0, "the native browse never asks for a snapshot");
     assert.deepEqual(page.items.map((item) => item.id), ["f1", "m1", "m2"]);
     assert.equal(page.items[0].type, "folder");
-    assert.equal(page.items[0].poster, `/api/remote-libraries/${library.id}/items/f1/artwork/Primary`);
+    assert.equal(page.items[0].poster, `/api/remote-libraries/${library.id}/items/f1/artwork/Primary?c=2`);
     assert.equal(page.total, 3);
     assert.equal(page.stale, false);
     assert.equal(page.cursor, undefined);
@@ -3647,20 +3647,20 @@ test("previewDirectory prefers owned posters and bounds fallback to one child pa
     const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "music" });
 
     const root = await harness.manager.previewDirectory(harness.admin, library.id);
-    assert.deepEqual(root.posters, [`/api/remote-libraries/${library.id}/artwork/Primary?tag=root-tag`], "a library root's own view image, tagged");
+    assert.deepEqual(root.posters, [`/api/remote-libraries/${library.id}/artwork/Primary?c=2&tag=root-tag`], "a library root's own view image, tagged");
     assert.equal(harness.server.directoryCalls.length, 0, "the root's own poster needs no child page");
 
     harness.server.detailOf["f1"] = { ...folder("f1"), hasPrimaryImage: true, primaryImageTag: "folder-tag" };
     harness.server.ancestorsOf["f1"] = ["music"];
     const folderPreview = await harness.manager.previewDirectory(harness.admin, library.id, "f1");
-    assert.deepEqual(folderPreview.posters, [`/api/remote-libraries/${library.id}/items/f1/artwork/Primary?tag=folder-tag`]);
+    assert.deepEqual(folderPreview.posters, [`/api/remote-libraries/${library.id}/items/f1/artwork/Primary?c=2&tag=folder-tag`]);
     assert.equal(harness.server.directoryCalls.length, 0, "a folder's own poster needs no child page");
 
     harness.server.detailOf["f2"] = { ...folder("f2"), hasPrimaryImage: false };
     harness.server.ancestorsOf["f2"] = ["music"];
     harness.server.directories["f2"] = [{ ...folder("child"), hasPrimaryImage: true, primaryImageTag: "child-tag" }, folder("empty")];
     assert.deepEqual((await harness.manager.previewDirectory(harness.admin, library.id, "f2")).posters,
-      [`/api/remote-libraries/${library.id}/items/child/artwork/Primary?tag=child-tag`]);
+      [`/api/remote-libraries/${library.id}/items/child/artwork/Primary?c=2&tag=child-tag`]);
     assert.equal(harness.server.directoryCalls.length, 1, "one child page, without traversing nested folders");
     harness.server.artwork = { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xdb]), contentType: "image/jpeg" };
     const imagesBefore = harness.server.calls.filter((call) => call === "detail").length;
@@ -3696,8 +3696,8 @@ test("previewDirectory draws an unidentified show from its episodes when no seas
 
     const preview = await harness.manager.previewDirectory(harness.admin, library.id, "sh1");
     assert.deepEqual(preview.posters, [
-      `/api/remote-libraries/${library.id}/items/e1/artwork/Primary?tag=e1-tag`,
-      `/api/remote-libraries/${library.id}/items/e2/artwork/Primary?tag=e2-tag`,
+      `/api/remote-libraries/${library.id}/items/e1/artwork/Primary?c=2&tag=e1-tag`,
+      `/api/remote-libraries/${library.id}/items/e2/artwork/Primary?c=2&tag=e2-tag`,
     ]);
     assert.deepEqual(harness.server.directoryCalls.map((call) => call.options.type ?? null), [null, "episode"],
       "the season page first, then one bounded episode page");
@@ -3925,8 +3925,7 @@ test("a remote poster read twice is served from the cache without a second upstr
   await withHarness(async (harness) => {
     const library = await taggedLibrary(harness);
     const first = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
-    assert.equal(first.headers.get("cache-control"), "private, max-age=31536000");
-    assert.equal(first.headers.get("cache-control")!.includes("immutable"), false, "an untagged URL is not immutable");
+    assert.equal(first.headers.get("cache-control"), "private, no-cache");
     assert.deepEqual(await imageBytes(first), [1, 2, 3]);
     assert.deepEqual(harness.server.artworkRequests, [{ target: { kind: "item", id: "a1" }, imageType: "Primary", tag: "t1" }], "the proof tag travels upstream");
 
@@ -3936,14 +3935,14 @@ test("a remote poster read twice is served from the cache without a second upstr
   }, { cacheRemoteImages: true });
 });
 
-test("a URL whose tag equals the proof tag is a cache hit and is immutable", async () => {
+test("a URL whose tag equals the proof tag is a cache hit and is revalidated", async () => {
   await withHarness(async (harness) => {
     const library = await taggedLibrary(harness);
     const plain = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary");
     await imageBytes(plain);
 
     const tagged = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "t1" });
-    assert.equal(tagged.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    assert.equal(tagged.headers.get("cache-control"), "private, no-cache");
     assert.deepEqual(await imageBytes(tagged), [1, 2, 3]);
     assert.equal(harness.server.artworkRequests.length, 1, "the same proof tag is the same cache entry");
   }, { cacheRemoteImages: true });
@@ -3955,7 +3954,7 @@ test("a client tag that differs from the proof tag is cached under its own tag",
     for (let index = 0; index < 2; index += 1) {
       const response = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "other" });
       assert.deepEqual(await imageBytes(response), [1, 2, 3]);
-      assert.equal(response.headers.get("cache-control")!.includes("immutable"), false, "an outdated address is not immutable");
+      assert.equal(response.headers.get("cache-control"), "private, no-cache", "an outdated address is revalidated");
     }
     assert.deepEqual(harness.server.artworkRequests, [
       { target: { kind: "item", id: "a1" }, imageType: "Primary", tag: "t1" },
@@ -4107,6 +4106,7 @@ test("a matching If-None-Match is a local 304 with zero upstream work and a revo
     const response = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { ifNoneMatch: `"tag1"` });
     assert.equal(response.status, 304);
     assert.equal(response.headers.get("etag"), `"tag1"`);
+    assert.equal(response.headers.get("cache-control"), "private, no-cache");
     assert.equal(harness.server.calls.length, before, "a 304 makes no upstream call");
     assert.equal(harness.server.artworkRequests.length, 0, "and no image bytes are fetched");
 
@@ -4117,6 +4117,30 @@ test("a matching If-None-Match is a local 304 with zero upstream work and a revo
       "a revoked grant reads as missing even for a conditional request",
     );
   });
+});
+
+test("revalidating a tagged picture after the proof window spends no upstream proof", async () => {
+  let now = 1_000_000;
+  await withHarness(async (harness) => {
+    const library = await directoryLibrary(harness, "music");
+    harness.server.directories["music"] = [{ ...artMovie("a1"), primaryImageTag: "tag1" }];
+    harness.server.artwork = { bytes: new Uint8Array([1]), contentType: "image/png" };
+    await harness.manager.browseDirectory(harness.admin, library.id, {});
+    now += 6 * 60_000;
+    const before = harness.server.calls.length;
+    const response = await harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "tag1", ifNoneMatch: `"tag1"` });
+    assert.equal(response.status, 304);
+    const after = harness.server.calls.slice(before);
+    assert.deepEqual(after.filter((operation) => /item|detail/i.test(operation)), [], "no item proof was fetched upstream");
+    assert.equal(harness.server.artworkRequests.length, 0);
+
+    await harness.manager.patchLibrary(harness.admin, library.id, { enabled: false });
+    await assert.rejects(
+      harness.manager.readArtwork(harness.admin, library.id, "a1", "Primary", undefined, { tag: "tag1", ifNoneMatch: `"tag1"` }),
+      { code: "not-found" },
+      "a revoked grant still refuses the revalidation",
+    );
+  }, { clock: () => now });
 });
 
 test("a detail artwork variant carries its own ETag that a tile conditional can never satisfy", async () => {
@@ -4332,7 +4356,7 @@ test("visible library roots use cached own posters without any upstream request"
     const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "music" });
     const before = harness.server.calls.length;
     const roots = await harness.manager.visibleLibraries(harness.admin);
-    assert.equal(roots[0]?.poster, `/api/remote-libraries/${library.id}/artwork/Primary?tag=root-tag`);
+    assert.equal(roots[0]?.poster, `/api/remote-libraries/${library.id}/artwork/Primary?c=2&tag=root-tag`);
     assert.equal(harness.server.calls.length, before);
     now += 30_001;
     assert.equal((await harness.manager.visibleLibraries(harness.admin))[0]?.poster, undefined);
