@@ -52,6 +52,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const [orderView, setOrderView] = useState<"streams" | "catalogs" | "search">("streams");
   const [orderData, setOrderData] = useState<AddonOrdersView | null>(null);
   const [orderRevision, setOrderRevision] = useState(0);
+  const [orderBusy, setOrderBusy] = useState(false);
   useUnsavedDraft(url.trim() !== "", url);
   const editing = addons.find((addon) => addon.key === editingKey) ?? null;
   // An administrator sets the instance's order through `move`; everybody else sets their
@@ -113,19 +114,20 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     const displayed = current.keys.filter((key) => addons.some((entry) => entry.key === key));
     const order = movedOrder(displayed, addon.key, direction);
     if (!order) return;
+    await saveResourceOrder(resource, order);
+  };
+  // A second click before the new order is back would move from the stale list and undo the first.
+  const saveResourceOrder = async (resource: "catalogs" | "search", order: string[] | null) => {
+    setOrderBusy(true);
     try {
       await api.setAddonResourceOrder(resource, order);
+      if (order) setOrderData((current) => current && { ...current, [resource]: { source: "own", keys: order } });
       setOrderRevision((revision) => revision + 1);
       await onOrderChanged?.();
     } catch (error) { onError(error); }
+    finally { setOrderBusy(false); }
   };
-  const resetResourceOrder = async (resource: "catalogs" | "search") => {
-    try {
-      await api.setAddonResourceOrder(resource, null);
-      setOrderRevision((revision) => revision + 1);
-      await onOrderChanged?.();
-    } catch (error) { onError(error); }
-  };
+  const resetResourceOrder = (resource: "catalogs" | "search") => saveResourceOrder(resource, null);
 
   const needle = filter.trim().toLowerCase();
   const matches = (addon: Addon) => !needle || addon.manifest.name.toLowerCase().includes(needle);
@@ -164,7 +166,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     </div>;
   });
   const customResource = effectiveOrderView === "streams" ? undefined : effectiveOrderView;
-  const customOrder = customResource ? orderData?.[customResource] ?? { source: "streams" as const, keys: [] } : undefined;
+  const customOrder = customResource ? orderData?.[customResource] : undefined;
   const customAddons = customOrder?.keys
     .map((key) => addons.find((addon) => addon.key === key))
     .filter((addon): addon is Addon => Boolean(addon)) ?? [];
@@ -172,7 +174,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const anyMatch = customResource
     ? customVisible.length > 0
     : groups.some((group) => group.list.some(matches));
-  const customView = customResource && customOrder && <div className="addon-group">
+  const customView = customResource && (!customOrder ? <p className="identify-hint">{t("common.loading")}</p> : <div className="addon-group">
     <div className="subhead">
       <h3>{t(customResource === "catalogs" ? "addons.orderCatalogs" : "addons.orderSearch")}</h3>
       <span>{t(customResource === "catalogs" ? "addons.orderCatalogsText" : "addons.orderSearchText")}</span>
@@ -180,15 +182,15 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     <p className="addon-order-note">
       {t(customOrder.source === "streams" ? "addons.orderFollowsSources"
         : customOrder.source === "instance" ? "addons.orderFollowsInstance" : "addons.orderOwn")}
-      {customOrder.source === "own" && <> <button type="button" onClick={() => void resetResourceOrder(customResource)}>{t("addons.orderReset")}</button></>}
+      {customOrder.source === "own" && <> <button type="button" disabled={orderBusy} onClick={() => void resetResourceOrder(customResource)}>{t("addons.orderReset")}</button></>}
     </p>
     {customVisible.length
       ? <div className="addon-grid">{customVisible.map((addon, index) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
-        index={index} total={customVisible.length} reorderable={!needle} upLabel={t("addons.moveUp")} downLabel={t("addons.moveDown")}
+        index={index} total={customVisible.length} reorderable={!needle && !orderBusy} upLabel={t("addons.moveUp")} downLabel={t("addons.moveDown")}
         onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void moveResource(customResource, addon, direction)}
         onEdit={() => setEditingKey(addon.key)}/>)}</div>
       : !needle && <p className="identify-hint">{t(customResource === "catalogs" ? "addons.orderCatalogsEmpty" : "addons.orderSearchEmpty")}</p>}
-  </div>;
+  </div>);
   const contentView = customResource ? customView : groupsView;
   const editDialog = editing && <AddonEditDialog key={editing.key} addon={editing} libraries={libraries}
     onClose={() => setEditingKey(null)} onChanged={onChanged} onNotify={onNotify} onError={onError}

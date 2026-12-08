@@ -17,7 +17,9 @@ An ordinary account may set its own order for any of the three; its catalogs and
 search orders start with its own list, then follow the administrator's list for
 that resource, then its sources order, and finally any addon neither list names
 in instance order. Its sources order uses only its own list over the instance
-order. An administrator's stored personal lists are not applied.
+order. An administrator's stored personal lists are not applied. The settings
+backup keeps the sources order (the order of the addons it lists) but not the
+catalogs and search orders.
 
 A new administrator password needs at least 12 characters. Other accounts need
 at least six. New passwords are checked for common choices. Existing passwords

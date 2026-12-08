@@ -248,6 +248,44 @@ it("falls back to the grouped streams view when no catalog addon remains", async
   expect(host.textContent).not.toContain("The order in which addon catalogs are offered.");
 });
 
+it("says it is loading instead of claiming no catalog addon while the orders are on their way", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => String(input) === "/api/addons/orders"
+    ? new Promise<Response>((resolve) => { answer = resolve; })
+    : Promise.resolve(json([])));
+  await render([catalogue("c1", "First catalog"), catalogue("c2", "Second catalog")], { admin: false });
+  await act(async () => { button("Catalogs")!.click(); });
+  expect(host.textContent).toContain("Loading…");
+  expect(host.textContent).not.toContain("No addon here offers catalogs.");
+  await act(async () => { answer(json({ catalogs: { source: "streams", keys: ["c1", "c2"] }, search: { source: "streams", keys: [] } })); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Second catalog"));
+});
+
+it("holds the arrows while a catalog move is saved, so a second click cannot undo the first", async () => {
+  let saved: (response: Response) => void = () => undefined;
+  let stored = ["c1", "c2", "c3"];
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/addons/orders") {
+      return Promise.resolve(json({ catalogs: { source: "streams", keys: stored }, search: { source: "streams", keys: [] } }));
+    }
+    if (init?.method === "PUT") {
+      stored = (JSON.parse(init.body as string) as { order: string[] }).order;
+      return new Promise<Response>((resolve) => { saved = resolve; });
+    }
+    return Promise.resolve(json([]));
+  });
+  await render([catalogue("c1", "First"), catalogue("c2", "Second"), catalogue("c3", "Third")], { admin: false });
+  await act(async () => { button("Catalogs")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+  const arrows = () => [...host.querySelectorAll<HTMLButtonElement>(".addon-card .addon-order button")];
+  await act(async () => { arrows()[1]!.click(); });
+  expect(arrows().every((arrow) => arrow.disabled)).toBe(true);
+  await act(async () => { saved(new Response(null, { status: 204 })); });
+  await vi.waitFor(() => expect(arrows().some((arrow) => !arrow.disabled)).toBe(true));
+  const titles = [...host.querySelectorAll(".addon-card h3")].map((heading) => heading.textContent);
+  expect(titles).toEqual(["Second", "First", "Third"]);
+});
+
 it("the dialog fetches the real address, which the list hides", async () => {
   await render([addon()]);
   await openEditor();
