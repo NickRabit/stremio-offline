@@ -85,7 +85,9 @@ class SubtitleStyleTest {
     assertEquals(custom.toLook(), effectiveSubtitleLook(both, hdr = false))
     assertEquals(custom.toLook(), effectiveSubtitleLook(baseOnly, hdr = true))
     assertEquals(custom.toLook(), effectiveSubtitleLook(baseOnly, hdr = false))
-    assertEquals(DEFAULT_SUBTITLE_LOOK, effectiveSubtitleLook(SettingsResponse(), hdr = true))
+    assertNull("no saved look leaves the system caption style", effectiveSubtitleLook(SettingsResponse(), hdr = true))
+    // A look saved with every field at its default is still a choice, unlike no look at all.
+    assertEquals(DEFAULT_SUBTITLE_LOOK, effectiveSubtitleLook(SettingsResponse(subtitleStyle = SubtitleStyleDto()), hdr = false))
     assertEquals(hdrStyle.toLook(), effectiveSubtitleLook(SettingsResponse(subtitleStyleHdr = hdrStyle), hdr = true))
   }
 
@@ -137,20 +139,22 @@ class SubtitleStyleTest {
   }
 
   @Test
-  fun `media3 gets the look's size and lift, and the default restores its own settings`() {
+  fun `media3 gets the look's size and lift, and no saved look restores its own settings`() {
     val target = RecordingTarget()
     applySubtitleLook(target, DEFAULT_SUBTITLE_LOOK.copy(size = 200, position = 20))
     assertEquals(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 2f, target.lastSize, 0.0001f)
     assertEquals(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + 0.2f, target.lastPadding, 0.0001f)
     applySubtitleLook(target, DEFAULT_SUBTITLE_LOOK)
-    assertEquals(listOf("look", "defaults"), target.calls)
+    applySubtitleLook(target, null)
+    assertEquals(listOf("look", "look", "defaults"), target.calls)
   }
 
   @Test
   fun `a real subtitle view goes from a custom look back to the default`() {
     val view = SubtitleView(ApplicationProvider.getApplicationContext())
     applySubtitleLook(view, custom.toLook())
-    applySubtitleLook(view, DEFAULT_SUBTITLE_LOOK)
+    applySubtitleLook(view, null)
+    assertNull(view.tag)
     applySubtitleLook(view, hdrStyle.toLook())
     assertEquals(hdrStyle.toLook(), view.tag)
   }

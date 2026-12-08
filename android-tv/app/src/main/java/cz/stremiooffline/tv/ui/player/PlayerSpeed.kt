@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import cz.stremiooffline.tv.data.TvPreferences
 import java.text.NumberFormat
 import java.util.Locale
@@ -62,7 +63,9 @@ class PlayerSpeed internal constructor(requested: Float, private val apply: (Flo
 /**
  * The player's speed, remembered per device like the web's `player-speed`: the TV is the living
  * room's, not the account's. It is set once on the player, which keeps it across every source the
- * screen loads; a source that Media3 had held at 1× gets the asked-for speed again once it is ready.
+ * screen loads; a new source, which Media3 may have held at 1× for the one before, is asked for
+ * the chosen speed again. Not on every return to ready: a passthrough track would flick to the
+ * chosen speed after each seek until the sink held it at 1× again.
  */
 @Composable
 fun rememberPlayerSpeed(player: Player): PlayerSpeed {
@@ -83,8 +86,8 @@ fun rememberPlayerSpeed(player: Player): PlayerSpeed {
         speed.effective = playbackParameters.speed
       }
 
-      override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_READY && player.playbackParameters.speed != speed.requested) speed.reapply()
+      override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && player.playbackParameters.speed != speed.requested) speed.reapply()
       }
     }
     player.addListener(listener)

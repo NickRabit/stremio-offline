@@ -823,9 +823,8 @@ Subtitle styling is specified in
 - **Subtitle styling** (Nuvio, Stremio): size, colour, background, outline and
   vertical position per account, with an optional separate style for HDR and
   Dolby Vision, where white text is blinding. Implemented on the web and
-  desktop in 0.7.170. Android TV still draws subtitles at a fixed 4.5 % of the
-  screen height (`PlayerSubtitleOverlay.kt`) and should read the same account
-  styles.
+  desktop in 0.7.170, and on Android TV in 0.7.213 for both of its renderers,
+  with its own Settings panel.
 - **Styled ASS/SSA subtitles** (Stremio's Smart TV app, November 2026): show
   anime and fansub subtitles with their original fonts, colours and positions
   instead of flattening them to plain text.

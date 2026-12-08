@@ -70,8 +70,16 @@ fun SubtitleStyleDto?.toLook(): SubtitleLook {
 
 /** The web's `effectiveSubtitleStyle`: the HDR look while HDR plays and one is saved, otherwise
  *  the base look, otherwise the default. */
-fun effectiveSubtitleLook(settings: SettingsResponse, hdr: Boolean): SubtitleLook =
-  if (hdr && settings.subtitleStyleHdr != null) settings.subtitleStyleHdr.toLook() else settings.subtitleStyle.toLook()
+/**
+ * The account's look for this title, or null when it never saved one. Null, not the default look,
+ * is what leaves Media3's system caption style in place: a look saved with every field at its
+ * default is still the viewer's choice and is drawn as such.
+ */
+fun effectiveSubtitleLook(settings: SettingsResponse, hdr: Boolean): SubtitleLook? = when {
+  hdr && settings.subtitleStyleHdr != null -> settings.subtitleStyleHdr.toLook()
+  settings.subtitleStyle != null -> settings.subtitleStyle.toLook()
+  else -> null
+}
 
 private fun argb(alphaPercent: Int, rgb: Int): Int =
   ((alphaPercent * 255 + 50) / 100 shl 24) or (rgb and 0xFFFFFF)
@@ -123,8 +131,8 @@ class Media3SubtitleTarget(private val view: SubtitleView) : SubtitleViewTarget 
  * Sets Media3's renderer, which draws embedded text tracks in direct play, to [look]. The default
  * look restores what PlayerView sets up, so the same view can go back and forth.
  */
-fun applySubtitleLook(target: SubtitleViewTarget, look: SubtitleLook) {
-  if (look.isDefault) {
+fun applySubtitleLook(target: SubtitleViewTarget, look: SubtitleLook?) {
+  if (look == null) {
     target.useSystemDefaults()
   } else {
     target.useLook(
@@ -137,7 +145,7 @@ fun applySubtitleLook(target: SubtitleViewTarget, look: SubtitleLook) {
 
 /** Sets [view] only when the look changed: the player recomposes often, and the default look
  *  reads the system caption settings each time it is applied. */
-fun applySubtitleLook(view: SubtitleView, look: SubtitleLook) {
+fun applySubtitleLook(view: SubtitleView, look: SubtitleLook?) {
   if (view.tag == look) return
   applySubtitleLook(Media3SubtitleTarget(view), look)
   view.tag = look

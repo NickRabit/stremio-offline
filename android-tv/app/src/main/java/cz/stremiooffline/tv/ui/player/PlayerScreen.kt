@@ -1317,7 +1317,7 @@ fun PlayerScreen(
     diagnosticsLabel = stringResource(R.string.diag_title),
     diagnosticsFocus = diagnosticsFocus,
     subtitleText = subtitleText,
-    subtitleLook = subtitleLook,
+    subtitleLook = subtitleLook ?: DEFAULT_SUBTITLE_LOOK,
     speed = speed.effective,
     modifier = Modifier.onPreviewKeyEvent { event ->
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1757,7 +1757,7 @@ internal fun remoteSelectedSubtitles(target: PlayTarget, offered: List<StreamDto
 
 /** The picture: Media3's view, which also draws embedded text tracks in direct play in [subtitleLook]. */
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?) {
   AndroidView(
     factory = { ctx ->
       PlayerView(ctx).apply {

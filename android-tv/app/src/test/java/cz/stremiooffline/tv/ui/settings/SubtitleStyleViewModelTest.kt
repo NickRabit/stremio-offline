@@ -129,14 +129,14 @@ class SubtitleStyleViewModelTest {
   @Test
   fun `a press before the saved looks arrive changes nothing on the server`() = runTest(dispatcher) {
     val api = fake()
-    val languages = CompletableDeferred<Unit>()
-    api.languagesGate = languages
+    val read = CompletableDeferred<Unit>()
+    api.settingsReadGate = read
     val viewModel = SettingsViewModel(api, onLocale = {})
     advanceUntilIdle()
 
     viewModel.saveSubtitleStyles(SubtitleStyles(SubtitleStyleDto(color = "cyan"), null))
     advanceUntilIdle()
-    languages.complete(Unit)
+    read.complete(Unit)
     advanceUntilIdle()
 
     assertTrue(api.subtitleStylePatches.isEmpty())
@@ -147,5 +147,24 @@ class SubtitleStyleViewModelTest {
     viewModel.saveSubtitleStyles(SubtitleStyles(saved.copy(color = "cyan"), null))
     advanceUntilIdle()
     assertEquals("cyan", api.settingsValue.subtitleStyle?.color)
+  }
+
+  // Review finding: the looks waited for the languages, source profiles and version reads too.
+  @Test
+  fun `the looks can be edited while the slower reads are still out`() = runTest(dispatcher) {
+    val api = fake()
+    val languages = CompletableDeferred<Unit>()
+    api.languagesGate = languages
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+
+    assertEquals(SubtitleStyles(saved, null), viewModel.state.subtitleStyles)
+    viewModel.saveSubtitleStyles(SubtitleStyles(saved.copy(color = "cyan"), null))
+    advanceUntilIdle()
+    languages.complete(Unit)
+    advanceUntilIdle()
+
+    assertEquals("cyan", api.settingsValue.subtitleStyle?.color)
+    assertEquals("cyan", viewModel.state.subtitleStyles.sdr?.color)
   }
 }

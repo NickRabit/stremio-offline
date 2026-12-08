@@ -132,6 +132,8 @@ class SettingsViewModel(
   init {
     viewModelScope.launch {
       val settings = runCatching { api.settings() }.getOrNull()
+      // The looks are usable as soon as they are known, not after the slower reads below.
+      state = state.copy(subtitleStyles = subtitleStylesAfterRead(settings))
       languages = runCatching { api.languages() }.getOrDefault(emptyList())
       sourceProfiles = runCatching { api.sourceProfiles() }.getOrDefault(emptyList())
       val version = runCatching { api.serverVersion() }.getOrNull()

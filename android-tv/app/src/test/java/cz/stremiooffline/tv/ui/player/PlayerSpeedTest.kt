@@ -270,4 +270,24 @@ class PlayerSpeedTest {
     assertEquals(21_000L, endsAt(1_000L, 10.0, 20.0, speed = 0.5f))
     assertEquals(11_000L, endsAt(1_000L, 10.0, 20.0, speed = 0f))
   }
+
+  // Review finding: the speed was asked for again on every return to ready, so a passthrough
+  // track flicked to the chosen speed after each seek before the sink held it at 1× again.
+  @Test
+  fun `a held speed is asked for again only when a new source loads`() {
+    TvPreferences(context).playbackSpeed = 1.5f
+    mount()
+    assertEquals(1.5f, playerSpeed())
+
+    // What the sink does for a bitstream: Media3 reports 1×.
+    compose.runOnUiThread { player!!.setPlaybackSpeed(1f) }
+    compose.waitForIdle()
+    compose.runOnUiThread { player!!.seekTo(5_000) }
+    compose.waitForIdle()
+    assertEquals(1f, playerSpeed())
+
+    compose.runOnUiThread { player!!.setMediaItem(androidx.media3.common.MediaItem.fromUri("http://localhost/next.mp4")) }
+    compose.waitForIdle()
+    assertEquals(1.5f, playerSpeed())
+  }
 }
