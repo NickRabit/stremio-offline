@@ -98,12 +98,11 @@ export function DetailRatings({ age, imdb, tmdb, tmdbVotes, rottenTomatoes, meta
   const rottenTomatoesValue = inRange(rottenTomatoes, 0, 100);
   const metacriticValue = inRange(metacritic, 0, 100);
   const letterboxdValue = inRange(letterboxd, 0, 5);
-  const percent = (value: number) => new Intl.NumberFormat(localeTag(), { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
-  const rottenTomatoesText = rottenTomatoesValue === undefined ? undefined : percent(rottenTomatoesValue);
-  const metacriticText = metacriticValue === undefined ? undefined
-    : new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 0 }).format(metacriticValue);
-  // Letterboxd rates out of five; a percentage reads like the other scores and not like IMDb's ten.
-  const letterboxdText = letterboxdValue === undefined ? undefined : percent(Math.round(letterboxdValue * 20));
+  // Every score is drawn out of ten, like IMDb and TMDB: Rotten Tomatoes and Metacritic count to
+  // a hundred, Letterboxd to five.
+  const rottenTomatoesText = rottenTomatoesValue === undefined ? undefined : scoreText(rottenTomatoesValue / 10);
+  const metacriticText = metacriticValue === undefined ? undefined : scoreText(metacriticValue / 10);
+  const letterboxdText = letterboxdValue === undefined ? undefined : scoreText(letterboxdValue * 2);
   const csfdUrl = site("csfd");
   const imdbUrl = site("imdb");
   const tmdbUrl = site("tmdb");

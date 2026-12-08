@@ -450,8 +450,10 @@ private fun RatingsRow(
         modifier = Modifier.testTag(TagTitleExtrasTmdb),
       )
     }
+    // Every score is drawn out of ten, like IMDb and TMDB: Rotten Tomatoes and Metacritic count
+    // to a hundred, Letterboxd to five.
     rottenTomatoes?.let { value ->
-      val text = percentText(value, locale)
+      val text = ratingText((value / 10.0).toString(), locale)
       val description = stringResource(R.string.detail_rating_rotten_tomatoes, text)
       // Rotten Tomatoes calls a score under 60 % rotten and draws it as a green splat.
       val rotten = value < 60
@@ -466,7 +468,7 @@ private fun RatingsRow(
       )
     }
     metacritic?.let { value ->
-      val text = NumberFormat.getIntegerInstance(locale).format(value)
+      val text = ratingText((value / 10.0).toString(), locale)
       RatingPill(
         label = "MC",
         value = text,
@@ -479,8 +481,7 @@ private fun RatingsRow(
       )
     }
     letterboxd?.let { value ->
-      // Letterboxd rates out of five; a percentage reads like the other scores, not like IMDb's ten.
-      val text = percentText(Math.round(value * 20).toInt(), locale)
+      val text = ratingText((value * 2).toString(), locale)
       RatingPill(
         label = "Letterboxd",
         value = text,
@@ -564,12 +565,6 @@ internal fun ratingText(value: String, locale: Locale): String {
     isGroupingUsed = false
   }.format(number)
 }
-
-private fun percentText(value: Int, locale: Locale): String =
-  NumberFormat.getPercentInstance(locale).apply {
-    minimumFractionDigits = 0
-    maximumFractionDigits = 0
-  }.format(value / 100.0)
 
 private fun compactVotes(votes: Long, locale: Locale): String {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -263,10 +263,13 @@ step.
   never a score, only a link. It appears for Czech and Slovak readers only;
   Slovak readers get `csfd.sk`.
 - **Compact marks.**
-  - A Rotten Tomatoes score under 60 % is drawn green ("rotten").
+  - A Rotten Tomatoes score under 6.0 (60 %) is drawn green ("rotten").
   - The Metascore sits in Metacritic's own colour bands.
-  - Letterboxd is shown as its three dots. Its score out of five is shown as a
-    percentage (4.3 → 86 %), so it does not read like IMDb's score out of ten.
+  - Letterboxd is shown as its three dots.
+  - Every score is shown out of ten with one decimal, like IMDb and TMDB, and
+    without a percent sign: Rotten Tomatoes 91 % reads 9.1, Metascore 82 reads
+    8.2, Letterboxd 4.3 of five reads 8.6. The colours still follow each site's
+    own scale.
   - The full names are in the tooltip and the accessible label.
 - **Narrow columns.** In a column of 560 px or less, the row gets tighter and
   drops TMDB's vote count. Between 430 and 560 px it also drops the `MC` label,

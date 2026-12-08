@@ -31,12 +31,14 @@ describe("DetailRatings critic scores", () => {
     const row = host.querySelector(".detail-ratings")!;
     expect([...row.querySelectorAll(".detail-rate b")].map((label) => label.className.split(" ")[0]))
       .toEqual(["tmdb", "rt", "metacritic", "letterboxd"]);
-    const percent = new Intl.NumberFormat(localeTag(), { style: "percent", maximumFractionDigits: 0 }).format(0.91);
+    // Every score reads out of ten: 91 % → 9.1, Metascore 82 → 8.2, Letterboxd 4.3 of five → 8.6.
+    const score = (value: number) => new Intl.NumberFormat(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
+    const percent = score(9.1);
     expect(row.querySelector(".rt")!.parentElement!.textContent).toBe(`RT${percent}`);
-    expect(row.querySelector(".metacritic")!.parentElement!.getAttribute("aria-label")).toBe("Metacritic 82");
-    expect(row.querySelector(".metascore")!.textContent).toBe("82");
+    expect(row.querySelector(".metacritic")!.parentElement!.getAttribute("aria-label")).toBe(`Metacritic ${score(8.2)}`);
+    expect(row.querySelector(".metascore")!.textContent).toBe(score(8.2));
     expect(row.querySelector(".metascore")!.className).toBe("metascore good");
-    const letterboxd = new Intl.NumberFormat(localeTag(), { style: "percent", maximumFractionDigits: 0 }).format(0.86);
+    const letterboxd = score(8.6);
     expect(row.querySelector(".letterboxd")!.parentElement!.getAttribute("aria-label")).toBe(`Letterboxd ${letterboxd}`);
     expect(row.querySelector(".letterboxd")!.parentElement!.textContent).toBe(letterboxd);
     expect(row.querySelector(".letterboxd")!.getAttribute("aria-hidden")).toBe("true");

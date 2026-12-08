@@ -327,14 +327,12 @@ class TitleExtrasTest {
     fun left(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.left
     val order = listOf(TagTitleExtrasTmdb, TagTitleExtrasRottenTomatoes, TagTitleExtrasMetacritic, TagTitleExtrasLetterboxd)
     assertEquals(order, order.sortedBy(::left))
-    val percent = java.text.NumberFormat.getPercentInstance(java.util.Locale.getDefault()).apply {
-      minimumFractionDigits = 0
-      maximumFractionDigits = 0
-    }
-    compose.onNodeWithText(percent.format(0.91)).assertExists()
-    compose.onNodeWithText("82").assertExists()
-    // Letterboxd's 4.3 out of five reads as 86 %.
-    compose.onNodeWithText(percent.format(0.86)).assertExists()
+    // Every score reads out of ten: 91 % → 9.1, Metascore 82 → 8.2, Letterboxd 4.3 of five → 8.6.
+    val locale = java.util.Locale.getDefault()
+    compose.onNodeWithText(ratingText("9.1", locale)).assertExists()
+    compose.onNodeWithText(ratingText("8.2", locale)).assertExists()
+    compose.onNodeWithText(ratingText("8.6", locale)).assertExists()
+    compose.onNodeWithText("82").assertDoesNotExist()
     compose.onNodeWithText("4.3").assertDoesNotExist()
   }
 
@@ -375,7 +373,7 @@ class TitleExtrasTest {
 
     compose.onNodeWithTag(TagTitleExtrasRatings).assertExists()
     compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertExists()
-    compose.onNodeWithText(java.text.NumberFormat.getPercentInstance(java.util.Locale.getDefault()).format(0.86)).assertExists()
+    compose.onNodeWithText(ratingText("8.6", java.util.Locale.getDefault())).assertExists()
   }
 
   @Test
