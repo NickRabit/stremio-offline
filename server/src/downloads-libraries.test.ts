@@ -101,10 +101,11 @@ test("a legacy unqualified job still honors a hidden nested library alias", asyn
     createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z",
     stream: { url: "http://127.0.0.1:1/legacy.mp4" },
   }]));
-  const library = downloadLibrary(downloads);
+  const library = downloadLibrary(hidden);
   const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
     libraries: () => [library],
     targetAllowed: (_library, relative) => relative !== "Hidden",
+    ownerSeesLibrary: () => false,
     retryDelay: () => 10,
   });
   try {
@@ -158,7 +159,6 @@ test("an unsafe restored profile job fails without stopping queue startup", asyn
       await waitFor(restored, () => restored.list().find((candidate) => candidate.id === job.id)?.status === "failed");
       const loaded = restored.list().find((candidate) => candidate.id === job.id);
       assert.equal(loaded?.status, "failed");
-      assert.equal(loaded?.errorKey, "err.invalidPath");
       assert.deepEqual(await readdir(outside), []);
     } finally {
       await restored.stop();

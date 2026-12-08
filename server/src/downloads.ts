@@ -2,7 +2,7 @@ import { AppError, messageKeyOf } from "./errors.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, stat, statfs, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, rename, rm, stat, statfs, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -36,7 +36,7 @@ import {
   type RemoteDownloadReference, type RemoteDownloadSubtitle,
 } from "./media-server-download.js";
 import { playlistArgs } from "./probe.js";
-import { defaultLibrary, isInside, libraryPath, libraryVisible, parseLibraryPath, realTarget, relativeWithin, toPosix, type DefaultLibrarySettings, type LibraryRecord, type Viewer } from "./libraries.js";
+import { defaultLibrary, foldPath, isInside, libraryPath, libraryVisible, parseLibraryPath, realTarget, relativeWithin, toPosix, type DefaultLibrarySettings, type LibraryRecord, type Viewer } from "./libraries.js";
 import type { UserRecord } from "./users.js";
 import {
   planSegments, segmentCount, segmentedBytes, segmentSize, usableSegments, type Segment,
@@ -1724,8 +1724,22 @@ export class DownloadQueue {
         continue;
       }
       if (!named) log("WARN", "The library a download waited for did not come back, using the default", { id: job.id, title: job.title, library: waited });
-      if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
-      await this.ensureTarget(job, library);
+      try {
+        if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
+        await this.ensureTarget(job, library);
+      } catch (error) {
+        if (!(error instanceof UnsafeDownloadTargetError) && !(error instanceof HiddenNestedTargetError)) throw error;
+        job.status = "failed";
+        this.setError(job, error.message, error.messageKey);
+        job.pauseReason = undefined;
+        job.pausedAt = undefined;
+        job.libraryGone = undefined;
+        job.speed = 0;
+        job.updatedAt = new Date(this.now()).toISOString();
+        log("ERROR", "A download waiting for its library has an unsafe target", { id: job.id, reason: error.messageKey });
+        woke = true;
+        continue;
+      }
       job.libraryId = library.id;
       job.libraryGone = undefined;
       job.pauseReason = undefined;
@@ -1778,11 +1792,17 @@ export class DownloadQueue {
         item,
         root: await realTarget(item.root),
       })))).filter(({ root }) => isInside(realParent, root)).map(({ item }) => item);
+    const ownerId = this.ownerOf(job);
+    if (this.ownerSeesLibrary) {
+      for (const library of configured) {
+        if (!this.ownerSeesLibrary(ownerId, library.id)) throw new HiddenNestedTargetError();
+      }
+    }
     if (this.targetAllowed) {
       for (const library of configured) {
         const libraryRoot = await realTarget(library.root);
         const relative = toPosix(path.relative(libraryRoot, realParent));
-        if (!this.targetAllowed(library, relative, this.ownerOf(job))) throw new HiddenNestedTargetError();
+        if (!this.targetAllowed(library, relative, ownerId)) throw new HiddenNestedTargetError();
       }
     }
     return path.join(path.resolve(located.root), path.relative(realRoot, realParent), path.basename(target));
@@ -2245,13 +2265,15 @@ export class DownloadQueue {
       if (this.jobs.some((job) => job.target === target)) continue;
       if (this.targetsInFlight.has(target)) continue;
       const full = await this.safeTargetPath(job, path.join(root, relative), { root, libraryId: library?.id });
-      if ([...this.targetsInFlight.values()].includes(full)) continue;
+      const physical = foldPath(path.normalize(full));
+      if ([...this.targetsInFlight.values()].some((reserved) => foldPath(path.normalize(reserved)) === physical)) continue;
+      this.targetsInFlight.set(target, full);
       const occupied = await Promise.all(this.jobs.map(async (existing) => {
         if (!existing.target) return false;
-        return (await this.jobPath(existing).catch(() => undefined)) === full;
+        const existingPath = await this.jobPath(existing).catch(() => undefined);
+        return existingPath !== undefined && foldPath(path.normalize(existingPath)) === physical;
       }));
-      if (occupied.some(Boolean)) continue;
-      this.targetsInFlight.set(target, full);
+      if (occupied.some(Boolean)) { this.targetsInFlight.delete(target); continue; }
       if (await exists(full) || await exists(`${full}.part`)) { this.targetsInFlight.delete(target); continue; }
       return target;
     }
@@ -2694,10 +2716,17 @@ export class DownloadQueue {
     this.debridPersistencePending.delete(id);
     this.active.get(id)?.abort();
     if (job.status !== "completed" && job.target) {
-      const partial = await this.jobPath(job);
-      if (partial) await this.dropPartial(job, `${partial}.part`, "A removed download left a temporary file behind");
-      const subtitleFiles = await this.subtitleFiles(job);
-      if (subtitleFiles) await this.dropPartial(job, subtitleFiles.partial, "A removed download left a temporary file behind");
+      try {
+        const partial = await this.jobPath(job);
+        if (partial) await this.dropPartial(job, `${partial}.part`, "A removed download left a temporary file behind");
+        const subtitleFiles = await this.subtitleFiles(job);
+        if (subtitleFiles) await this.dropPartial(job, subtitleFiles.partial, "A removed download left a temporary file behind");
+      } catch (error) {
+        log("WARN", "A removed download's unsafe target was left untouched", {
+          id: job.id,
+          reason: messageKeyOf(error) ?? (error instanceof Error ? error.message : String(error)),
+        });
+      }
     }
     this.pump();
   }
@@ -4146,8 +4175,8 @@ export class DownloadQueue {
     await unlink(partial).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
-    const output = await this.openTarget(partial, OPEN_RESERVE);
-    await output.close();
+    const staging = await mkdtemp(path.join(path.dirname(partial), ".stremio-offline-hls-"));
+    const staged = path.join(staging, "output.part");
     job.received = 0; job.total = undefined; job.segments = undefined;
 
     const claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
@@ -4165,7 +4194,7 @@ export class DownloadQueue {
       "-movflags", "+faststart",
       // The file being written is a .part, so the container cannot be inferred
       // from its name.
-      "-f", "mp4", "-y", partial,
+      "-f", "mp4", "-y", staged,
     ];
 
     log("INFO", "Assembling a playlist", { id: job.id, target: job.target });
@@ -4174,6 +4203,7 @@ export class DownloadQueue {
       child = trackMedia(spawn(ffmpegPath(), args, { stdio: ["ignore", "ignore", "pipe"] }));
     } catch (error) {
       claim.release();
+      await rm(staging, { recursive: true, force: true });
       throw error;
     }
 
@@ -4199,12 +4229,13 @@ export class DownloadQueue {
       if (assemblyFailure) child.kill("SIGKILL");
     };
     const progress = setInterval(() => {
-      void stat(partial).then((info) => checkBounds(info.size), () => checkBounds());
+      void stat(staged).then((info) => checkBounds(info.size), () => checkBounds());
     }, 1000);
 
     const abort = () => child.kill("SIGKILL");
     controller.signal.addEventListener("abort", abort);
 
+    let written = 0;
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once("error", reject);
@@ -4219,14 +4250,15 @@ export class DownloadQueue {
         const detail = redactMediaText(stderr.trim().split("\n").pop() ?? "");
         throw new SourceError(`The playlist could not be assembled. ${detail}`.trim());
       }
+      written = await stat(staged).then((info) => info.size, () => 0);
+      if (!written) throw new IncompleteDownloadError(0, undefined);
+      await rename(staged, partial);
     } finally {
       clearInterval(progress);
       controller.signal.removeEventListener("abort", abort);
       claim.release();
+      await rm(staging, { recursive: true, force: true });
     }
-
-    const written = await stat(partial).then((info) => info.size, () => 0);
-    if (!written) throw new IncompleteDownloadError(0, undefined);
 
     job.received = written; job.total = written;
     if (!await this.commit(job, partial, target, controller.signal)) return;
