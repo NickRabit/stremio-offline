@@ -1,8 +1,10 @@
 # Plex Media Server as a third media server
 
-Status: proposed; analysis and design only, nothing implemented. Written on
-2026-12-07 against `main` at 0.7.211, PMS 1.43.6.11212 and the PMS API
-specification 1.2.5 published at [developer.plex.tv/pms](https://developer.plex.tv/pms/).
+Status: implemented in 0.7.212 (PR #1000) for servers the plex.tv account
+owns. Written on 2026-12-07 against `main` at 0.7.211, PMS 1.43.6.11212 and the
+PMS API specification 1.2.5 published at [developer.plex.tv/pms](https://developer.plex.tv/pms/).
+The design below is what was built; [Implementation notes](#implementation-notes-0-7-212)
+at the end list where the build settled an open point or departs from it.
 Roadmap row: [Plex as a third media server](roadmap.md#rechecked-on-2026-12-03).
 
 Related: [Jellyfin and Emby libraries](media-server-libraries-spec.md),
@@ -1091,6 +1093,33 @@ before the slice that depends on it:
 | Does a plain Part read ever answer `503`/`509` without a prior decision call? | 3 |
 | Which subtitle `ext` values does `/library/streams/{id}` serve for a sidecar? | 3 |
 | Does a Part read count as a "download" for Plex when `download=1` is absent? | 5 |
+
+## Implementation notes (0.7.212)
+
+Settled while building and testing against a local PMS and the owner's
+Synology Plex; the sections above are otherwise unchanged.
+
+- **Not yet measured:** the ownership proof against a real plex.tv friend or
+  managed (Plex Home) account. Owned servers were tested end to end.
+- An empty PMS page carries no `Metadata` key and is read as an empty page.
+- Progress keys carry the section UUID, so a rebuilt server that reuses rating
+  keys never mixes watch state; remote artwork cache keys carry it too.
+- Playback guards reuse the 30-second session facts (`freshGuardFacts: false`)
+  instead of proving the account for every byte range: 44 control requests in
+  30 s of playback became 5. See
+  [Plex measurement](media-server-request-audit.md#plex-measurement-07212).
+- Catalogue matching answers from a warm ten-minute section index before any
+  guid query, and callers that miss together share one scan of the section.
+- A season of a show is paged within the season, so episodes beyond the first
+  200 of a long show are found; play-random under a show or season reads only
+  that parent's episodes.
+- A resumed copy is refused when the part's version stamp changed after the
+  resume was planned; its next start begins from the first byte.
+- A second sign-in from the same admin session replaces the pending one, and
+  signing in again offers only that connection's own server.
+- The development harness (`PLEX_DEV_PLEXTV_URL`, `PLEX_DEV_ALLOW_HTTP`,
+  `scripts/plex-dev-fixture.mjs`) works only with `NODE_ENV=development`; see
+  [Configuration](configuration.md#development-only).
 
 ## Sources
 

@@ -56,7 +56,7 @@ and a laptop can queue a download into the NAS library.
   follow, your libraries and rows from addon catalogs. Each account chooses
   which rows show and in what order.
 - **Catalogs and metadata** from any standard addon manifest, Cinemeta included.
-- **A rich title detail** for catalogue, library and Jellyfin/Emby titles alike:
+- **A rich title detail** for catalogue, library and Jellyfin, Emby or Plex titles alike:
   IMDb and TMDB ratings, the age rating, the cast and crew with photos (select
   a name to search for it), trailers and extras, similar titles, and exactly
   which source, video, audio and file will play. A series shows its episodes,
@@ -64,7 +64,7 @@ and a laptop can queue a download into the NAS library.
   same. Photos, the age rating and similar titles need a TMDB key in
   **Settings -> Services**; without one the detail shows the addon's names.
 - **Search everywhere**: one search across addon catalogs, local libraries and
-  Jellyfin or Emby servers, narrowed to films or series, in the browser and on
+  Jellyfin, Emby or Plex servers, narrowed to films or series, in the browser and on
   the TV.
 - **Playback that costs what it has to.** Direct play when the browser can
   handle the file, remux when only the container is wrong, a real transcode only
@@ -92,9 +92,10 @@ and a laptop can queue a download into the NAS library.
 - **Several libraries** — another disk, films and series kept apart, a friend's
   folder mounted read-only — and a metadata scan that turns a folder of files
   into titles with posters and descriptions.
-- **Jellyfin and Emby libraries**, shared with selected local users. Browse, search
+- **Jellyfin, Emby and Plex libraries**, shared with selected local users. Browse, search
   and play original media through this server, with favorites and watch history
-  kept locally. Remote files and history stay read-only. See
+  kept locally. Remote files and history stay read-only. Plex signs in with a
+  code on plex.tv, so no Plex password is typed here. See
   [Remote media servers](docs/media-server-management.md).
 - **Ten interface languages** in the web and desktop apps: English, Czech,
   Slovak, German, Spanish, French, Italian, Polish, Brazilian Portuguese and
@@ -104,7 +105,7 @@ and a laptop can queue a download into the NAS library.
   An administrator adds one per person and decides which libraries and addons
   each of them sees.
 - **Your library inside Stremio and Nuvio.** A private addon link per account
-  puts the app's Home rows, libraries, Jellyfin and Emby libraries and addon
+  puts the app's Home rows, libraries, Jellyfin, Emby and Plex libraries and addon
   catalogues into Stremio or Nuvio, on a Samsung TV or any other client.
   Everything plays through the server; the TV never sees an addon, a debrid
   service or a token. See [Your library in Stremio and Nuvio](docs/tv-addon.md).
