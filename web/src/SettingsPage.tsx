@@ -86,6 +86,42 @@ export function TmdbSettings({ configured, onSave, onError, restricted = false }
   </section>;
 }
 
+export function MdblistSettings({ configured, onSave, onError, restricted = false }: { configured: boolean; onSave: (patch: SettingsPatch) => Promise<void>; onError: (error: unknown) => void; restricted?: boolean }) {
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  useUnsavedDraft(apiKey.trim() !== "", apiKey);
+  const submit = async () => {
+    const value = apiKey.trim();
+    if (!value) return;
+    setBusy(true);
+    try { await onSave({ mdblistApiKey: value }); setApiKey(""); }
+    catch (error) { onError(error); }
+    finally { setBusy(false); }
+  };
+  const clear = async () => {
+    if (!confirm(t("mdblist.removeConfirm"))) return;
+    setBusy(true);
+    try { await onSave({ mdblistApiKey: "" }); setApiKey(""); }
+    catch (error) { onError(error); }
+    finally { setBusy(false); }
+  };
+  return <section className="panel settings-section credentials-section">
+    <SettingsSectionHead icon={<KeyRound/>} title={t("mdblist.title")} text={t("mdblist.sectionText")}/>
+    {configured
+      ? <p className="credentials-status" role="status">{t("mdblist.stored")}</p>
+      : <p className="credentials-status muted">{t("mdblist.missing")}</p>}
+    {!restricted && <div className="credentials-row"><label className="credentials-field">
+      <span>{t(configured ? "mdblist.replaceKey" : "mdblist.apiKey")}</span>
+      <PasswordInput autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => setApiKey(event.target.value)}
+        aria-label={t("mdblist.keyLabel")} placeholder={configured ? "••••••••" : t("mdblist.keyPlaceholder")}/>
+    </label>
+    <div className="setting-actions">
+      <button className="primary" disabled={busy || !apiKey.trim()} onClick={() => void submit()}>{t(configured ? "mdblist.replaceKey" : "mdblist.saveKey")}</button>
+      {configured && <button className="danger" disabled={busy} onClick={() => void clear()}>{t("common.remove")}</button>}
+    </div></div>}
+  </section>;
+}
+
 export function RealDebridSettings({ configured, onSave, onError, restricted = false }: { configured: boolean; onSave: (patch: SettingsPatch) => Promise<void>; onError: (error: unknown) => void; restricted?: boolean }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -670,6 +706,7 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       </>}
       {section === "services" && <>
       <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
+      <MdblistSettings configured={settings.mdblistConfigured ?? false} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       </>}

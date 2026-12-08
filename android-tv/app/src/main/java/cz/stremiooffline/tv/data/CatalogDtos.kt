@@ -144,6 +144,9 @@ data class TitleRatingsDto(
   val imdb: String? = null,
   val tmdb: Double? = null,
   val tmdbVotes: Long? = null,
+  val rottenTomatoes: Int? = null,
+  val metacritic: Int? = null,
+  val letterboxd: Double? = null,
 )
 
 @Serializable

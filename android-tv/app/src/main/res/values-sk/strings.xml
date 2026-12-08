@@ -633,6 +633,7 @@
   <string name="detail_original_language">Pôvodný jazyk %1$s</string>
   <string name="detail_next_episode">Ďalšia epizóda %1$s · %2$s</string>
   <string name="detail_age_rating">Veková hranica %1$s</string>
+  <string name="detail_rating_rotten_tomatoes">Rotten Tomatoes %1$s</string>
   <string name="detail_in_library">V knižnici</string>
   <string name="detail_will_play">Prehrá sa</string>
   <string name="detail_tech_video">Video</string>

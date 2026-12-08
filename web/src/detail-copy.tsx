@@ -10,35 +10,69 @@ const SCORE = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
 const LINE_ROLES = ["director", "creator", "novel"] as const;
 
 const scoreText = (value: number) => new Intl.NumberFormat(localeTag(), SCORE).format(value);
+const inRange = (value: unknown, minimum: number, maximum: number): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : undefined;
 
 /** IMDb from the extras when the server sent one, otherwise the catalogue meta the host already has. */
-export function ratingsFrom(extras: TitleExtras | null | undefined, meta?: { [key: string]: unknown } | null): { imdb?: string; tmdb?: number; tmdbVotes?: number } {
+export function ratingsFrom(extras: TitleExtras | null | undefined, meta?: { [key: string]: unknown } | null): {
+  imdb?: string;
+  tmdb?: number;
+  tmdbVotes?: number;
+  rottenTomatoes?: number;
+  metacritic?: number;
+  letterboxd?: number;
+} {
   const ratings = extras?.ratings ?? {};
   const raw = typeof ratings.imdb === "string" ? ratings.imdb.trim() : "";
   const imdb = /^\d+(\.\d+)?$/.test(raw) ? raw : imdbRating(meta ?? null) ?? undefined;
   const tmdb = typeof ratings.tmdb === "number" && Number.isFinite(ratings.tmdb) ? ratings.tmdb : undefined;
   const tmdbVotes = tmdb !== undefined && typeof ratings.tmdbVotes === "number" && Number.isFinite(ratings.tmdbVotes) && ratings.tmdbVotes >= 0
     ? ratings.tmdbVotes : undefined;
+  const rottenTomatoes = inRange(ratings.rottenTomatoes, 0, 100);
+  const metacritic = inRange(ratings.metacritic, 0, 100);
+  const letterboxd = inRange(ratings.letterboxd, 0, 5);
   return {
     ...(imdb ? { imdb } : {}),
     ...(tmdb !== undefined ? { tmdb } : {}),
     ...(tmdbVotes !== undefined ? { tmdbVotes } : {}),
+    ...(rottenTomatoes !== undefined ? { rottenTomatoes } : {}),
+    ...(metacritic !== undefined ? { metacritic } : {}),
+    ...(letterboxd !== undefined ? { letterboxd } : {}),
   };
 }
 
-/** Age, IMDb and TMDB, each only when it is known. The site names are trademarks. */
-export function DetailRatings({ age, imdb, tmdb, tmdbVotes }: { age?: ReactNode; imdb?: string; tmdb?: number; tmdbVotes?: number }) {
+/** Age and the known critic scores. The site names are trademarks. */
+export function DetailRatings({ age, imdb, tmdb, tmdbVotes, rottenTomatoes, metacritic, letterboxd }: {
+  age?: ReactNode;
+  imdb?: string;
+  tmdb?: number;
+  tmdbVotes?: number;
+  rottenTomatoes?: number;
+  metacritic?: number;
+  letterboxd?: number;
+}) {
   useI18n();
   const imdbNumber = imdb === undefined ? Number.NaN : Number(imdb);
   const imdbText = Number.isFinite(imdbNumber) ? scoreText(imdbNumber) : undefined;
   const tmdbText = tmdb !== undefined && Number.isFinite(tmdb) ? scoreText(tmdb) : undefined;
   const votes = tmdbText !== undefined && tmdbVotes !== undefined
     ? new Intl.NumberFormat(localeTag(), { notation: "compact" }).format(tmdbVotes) : undefined;
-  if (!age && !imdbText && !tmdbText) return null;
+  const rottenTomatoesValue = inRange(rottenTomatoes, 0, 100);
+  const metacriticValue = inRange(metacritic, 0, 100);
+  const letterboxdValue = inRange(letterboxd, 0, 5);
+  const rottenTomatoesText = rottenTomatoesValue === undefined ? undefined
+    : new Intl.NumberFormat(localeTag(), { style: "percent", maximumFractionDigits: 0 }).format(rottenTomatoesValue / 100);
+  const metacriticText = metacriticValue === undefined ? undefined
+    : new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 0 }).format(metacriticValue);
+  const letterboxdText = letterboxdValue === undefined ? undefined : scoreText(letterboxdValue);
+  if (!age && !imdbText && !tmdbText && rottenTomatoesText === undefined && metacriticText === undefined && letterboxdText === undefined) return null;
   return <div className="detail-ratings">
     {age ? <span className="detail-rate age">{age}</span> : null}
     {imdbText ? <span className="detail-rate"><b className="imdb">IMDb</b>{imdbText}</span> : null}
     {tmdbText ? <span className="detail-rate"><b className="tmdb">TMDB</b>{tmdbText}{votes ? <small>{votes}</small> : null}</span> : null}
+    {rottenTomatoesText ? <span className="detail-rate" title={t("detail.ratingRottenTomatoes", { value: rottenTomatoesText })} aria-label={t("detail.ratingRottenTomatoes", { value: rottenTomatoesText })}><b className="rt">RT</b>{rottenTomatoesText}</span> : null}
+    {metacriticText ? <span className="detail-rate"><b className="metacritic">Metacritic</b>{metacriticText}</span> : null}
+    {letterboxdText ? <span className="detail-rate"><b className="letterboxd">Letterboxd</b>{letterboxdText}</span> : null}
   </div>;
 }
 

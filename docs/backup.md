@@ -11,9 +11,9 @@ There are two different things called a backup, and they protect different data.
 | Media | No | No — back the library folders up separately |
 | Use it for | Moving the configuration to a new instance | Getting this instance back after a disk failure |
 
-Both contain secrets in the clear: personalized addon URLs, the Real-Debrid token
-and the TMDB key, and the instance backup also holds the account password
-hashes. Store them like passwords. The settings export is described in
+Both contain secrets in the clear: personalized addon URLs, the Real-Debrid token,
+the TMDB key and the MDBList key, and the instance backup also holds the account
+password hashes. Store them like passwords. The settings export is described in
 [Backing up the configuration](downloads.md#backing-up-the-configuration).
 
 ## What lives in `DATA_PATH`

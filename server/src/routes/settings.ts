@@ -15,6 +15,7 @@ import { HOME_FILTER_LIMIT, HOME_LAYOUT_FEED_LIMIT, HOME_LAYOUT_ROW_LIMIT, homeC
 import { LANGUAGE_NAMES, isUiLanguage, normalizeLanguage } from "../language.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { currentLevel, log, parseLevel, setLevel } from "../logger.js";
+import { verifyMdblistKey } from "../mdblist.js";
 import { publicAddon, publicAddonRestricted } from "../security.js";
 import { assertStillAdmin, ForbiddenError } from "../roles.js";
 import {
@@ -490,6 +491,11 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       tmdbApiKey = String(req.body.tmdbApiKey).trim();
       if (tmdbApiKey) await verifyTmdbKey(tmdbApiKey);
     }
+    let mdblistApiKey: string | undefined;
+    if (req.body.mdblistApiKey !== undefined) {
+      mdblistApiKey = String(req.body.mdblistApiKey).trim();
+      if (mdblistApiKey) await verifyMdblistKey(mdblistApiKey);
+    }
     const languageBefore = prefsOf(req).uiLanguage;
     const userId = accountIdOf(req);
     const touchesPrefs = PERSONAL_SETTINGS.some((key) => req.body[key] !== undefined);
@@ -678,6 +684,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       }
       if (realDebridToken !== undefined) state.settings.realDebridToken = realDebridToken;
       if (tmdbApiKey !== undefined) state.settings.tmdbApiKey = tmdbApiKey;
+      if (mdblistApiKey !== undefined) {
+        if (mdblistApiKey) state.settings.mdblistApiKey = mdblistApiKey;
+        else delete state.settings.mdblistApiKey;
+      }
       if (userId && touchesPrefs) mutateData(state, userId, (data) => { data.prefs = prefs; });
       // A save that changes nothing is not written to disk.
       if (touched() === unchanged) return false;

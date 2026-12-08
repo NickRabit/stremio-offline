@@ -175,7 +175,7 @@ class CatalogApiTest {
     server.enqueue(
       MockResponse().setBody(
         """{"people":[],"related":[],"source":"tmdb","nextEpisode":{"season":6,"episode":3},""" +
-          """"ratings":{"imdb":"9.3","tmdb":8.7,"tmdbVotes":31720},"videos":[{""" +
+          """"ratings":{"imdb":"9.3","tmdb":8.7,"tmdbVotes":31720,"rottenTomatoes":91,"metacritic":82,"letterboxd":4.3},"videos":[{""" +
           """"key":"11charsYTid","name":"Trailer","kind":"trailer",""" +
           """"thumbnail":"https://i.ytimg.com/vi/11charsYTid/hqdefault.jpg","language":"cs"}]}""",
       ),
@@ -188,6 +188,9 @@ class CatalogApiTest {
     assertEquals("9.3", extras.ratings.imdb)
     assertEquals(8.7, extras.ratings.tmdb)
     assertEquals(31_720L, extras.ratings.tmdbVotes)
+    assertEquals(91, extras.ratings.rottenTomatoes)
+    assertEquals(82, extras.ratings.metacritic)
+    assertEquals(4.3, extras.ratings.letterboxd)
     assertEquals("11charsYTid", extras.videos.single().key)
     assertEquals("trailer", extras.videos.single().kind)
     assertEquals("https://i.ytimg.com/vi/11charsYTid/hqdefault.jpg", extras.videos.single().thumbnail)
@@ -201,6 +204,9 @@ class CatalogApiTest {
 
     assertNull(extras.ratings.imdb)
     assertNull(extras.ratings.tmdb)
+    assertNull(extras.ratings.rottenTomatoes)
+    assertNull(extras.ratings.metacritic)
+    assertNull(extras.ratings.letterboxd)
     assertTrue(extras.videos.isEmpty())
   }
 

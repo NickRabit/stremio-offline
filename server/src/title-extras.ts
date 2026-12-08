@@ -1,4 +1,4 @@
-import { createHash, randomUUID, scryptSync } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FetchLike } from "./debrid.js";
@@ -7,6 +7,8 @@ import { OutboundError } from "./outbound.js";
 import { normalizeLanguage } from "./language.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { log } from "./logger.js";
+import { keyFingerprint } from "./key-fingerprint.js";
+import { mdblistRatings, type MdblistRatings } from "./mdblist.js";
 import {
   tmdbExternalIdResult,
   tmdbIdOf,
@@ -40,6 +42,9 @@ export interface TitleRatings {
   imdb?: string;
   tmdb?: number;
   tmdbVotes?: number;
+  rottenTomatoes?: number;
+  metacritic?: number;
+  letterboxd?: number;
 }
 
 export interface TitleVideo {
@@ -69,6 +74,7 @@ export interface TitleExtras {
 export interface TitleExtrasDeps {
   /** undefined when the instance has no TMDB key. */
   tmdb?: TmdbConfig;
+  mdblist?: { apiKey: string };
   fetchImpl?: FetchLike;
   meta: () => Promise<MetaItem | null>;
   copies: (type: string, id: string) => Promise<unknown[]>;
@@ -195,18 +201,7 @@ const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new OutboundError("cancelled");
 };
 
-const fingerprints = new Map<string, string>();
-/** Names an API key inside cache keys. The key is a secret, so it goes through a slow
- *  derivation rather than a plain digest, once per key and process. */
-export const keyFingerprint = (apiKey: string): string => {
-  let fingerprint = fingerprints.get(apiKey);
-  if (!fingerprint) {
-    fingerprint = scryptSync(apiKey, "stremio-offline:tmdb-key", 6).toString("hex");
-    if (fingerprints.size >= 8) fingerprints.clear();
-    fingerprints.set(apiKey, fingerprint);
-  }
-  return fingerprint;
-};
+export { keyFingerprint };
 const diskName = (key: string) => `${createHash("sha256").update(key).digest("hex").slice(0, 32)}.json`;
 const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -630,6 +625,29 @@ function imdbIdOfMeta(meta: MetaItem | null): string | undefined {
   return undefined;
 }
 
+function mdblistId(id: string): { provider: "imdb" | "tmdb"; value: string } | undefined {
+  const imdb = /(?:^|:)(tt\d+)$/.exec(id)?.[1];
+  if (imdb) return { provider: "imdb", value: imdb };
+  const tmdb = /^tmdb:(\d+)$/.exec(id)?.[1];
+  return tmdb ? { provider: "tmdb", value: tmdb } : undefined;
+}
+
+function mdblistPart(
+  type: "movie" | "series",
+  id: string | undefined,
+  deps: TitleExtrasDeps,
+): Promise<MdblistRatings> {
+  const apiKey = deps.mdblist?.apiKey.trim();
+  if (!apiKey || !id) return Promise.resolve({});
+  const lookupId = mdblistId(id);
+  if (!lookupId) return Promise.resolve({});
+  return mdblistRatings(type, lookupId, apiKey, {
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+    ...(deps.signal ? { signal: deps.signal } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
+  });
+}
+
 export async function titleExtras(
   type: string,
   id: string,
@@ -643,20 +661,27 @@ export async function titleExtras(
   const direct = /(?:^|:)tt\d+$/.test(id) || /^tmdb:\d+$/.test(id);
   let meta: MetaItem | null;
   let part: CachedTmdbExtras | null;
+  let mdblist: MdblistRatings;
   if (direct) {
-    const tmdb = deps.tmdb
+    const tmdbLookup = deps.tmdb
       ? cachedTmdbPart(type, id, language, { ...deps, tmdb: deps.tmdb }, now)
       : Promise.resolve(null);
-    [meta, part] = await Promise.all([deps.meta(), tmdb]);
+    const mdblistLookup = mdblistPart(type, id, deps);
+    [meta, part, mdblist] = await Promise.all([deps.meta(), tmdbLookup, mdblistLookup]);
   } else {
     meta = await deps.meta();
     throwIfCancelled(deps.signal);
     // An addon that names titles its own way (`mpa:sosac:…`) still carries the IMDb id in the meta;
     // without it the title would have no TMDB answer at all.
     const lookupId = imdbIdOfMeta(meta) ?? id;
-    part = deps.tmdb
-      ? await cachedTmdbPart(type, lookupId, language, { ...deps, tmdb: deps.tmdb }, now)
-      : null;
+    const mdblistLookup = mdblistPart(type, imdbIdOfMeta(meta), deps);
+    const tmdbLookup = deps.tmdb
+      ? cachedTmdbPart(type, lookupId, language, { ...deps, tmdb: deps.tmdb }, now)
+      : Promise.resolve(null);
+    [part, mdblist] = await Promise.all([
+      tmdbLookup,
+      mdblistLookup,
+    ]);
   }
   throwIfCancelled(deps.signal);
   const people = part?.people.length ? part.people : addonPeople(meta);
@@ -674,6 +699,9 @@ export async function titleExtras(
       ...(imdb ? { imdb } : {}),
       ...(part?.tmdb != null ? { tmdb: part.tmdb } : {}),
       ...(part?.tmdbVotes != null ? { tmdbVotes: part.tmdbVotes } : {}),
+      ...(mdblist.rottenTomatoes != null ? { rottenTomatoes: mdblist.rottenTomatoes } : {}),
+      ...(mdblist.metacritic != null ? { metacritic: mdblist.metacritic } : {}),
+      ...(mdblist.letterboxd != null ? { letterboxd: mdblist.letterboxd } : {}),
     },
     videos: part?.videos ?? [],
     ...(part?.ageRating ? { ageRating: part.ageRating } : {}),

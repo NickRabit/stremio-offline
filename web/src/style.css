@@ -2538,6 +2538,9 @@ p.next-episode b{color:var(--accent2)}
 .detail-rate b{font-size:10px;font-weight:900;letter-spacing:.4px;padding:2px 4px;border-radius:3px}
 .detail-rate .imdb{background:#f5c518;color:#111}
 .detail-rate .tmdb{background:linear-gradient(90deg,#90cea1,#01b4e4);color:#0d253f}
+.detail-rate .rt{background:#fa320a;color:#fff}
+.detail-rate .metacritic{background:#ffcc33;color:#111}
+.detail-rate .letterboxd{background:#202830;color:#00e054}
 .detail-rate.age{border-color:#f1f4f866;background:transparent;padding:0 8px}
 .detail-rate.age .age-badge{border:0;padding:0;vertical-align:0}
 .detail-rate small{font-weight:600;color:var(--muted);font-size:11px}

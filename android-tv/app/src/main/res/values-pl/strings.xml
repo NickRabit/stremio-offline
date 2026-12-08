@@ -633,6 +633,7 @@
   <string name="detail_original_language">Język oryginalny %1$s</string>
   <string name="detail_next_episode">Następny odcinek %1$s · %2$s</string>
   <string name="detail_age_rating">Kategoria wiekowa %1$s</string>
+  <string name="detail_rating_rotten_tomatoes">Rotten Tomatoes %1$s</string>
   <string name="detail_in_library">W bibliotece</string>
   <string name="detail_will_play">Do odtworzenia</string>
   <string name="detail_tech_video">Wideo</string>

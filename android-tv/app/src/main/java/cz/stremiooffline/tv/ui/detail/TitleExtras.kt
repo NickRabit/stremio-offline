@@ -110,6 +110,9 @@ const val TagTitleExtrasNextEpisode = "title_extras_next_episode"
 const val TagTitleExtrasRatings = "title_extras_ratings"
 const val TagTitleExtrasImdb = "title_extras_imdb"
 const val TagTitleExtrasTmdb = "title_extras_tmdb"
+const val TagTitleExtrasRottenTomatoes = "title_extras_rotten_tomatoes"
+const val TagTitleExtrasMetacritic = "title_extras_metacritic"
+const val TagTitleExtrasLetterboxd = "title_extras_letterboxd"
 const val TagTitleExtrasVideos = "title_extras_videos"
 const val TagTitleTech = "title_tech"
 
@@ -322,6 +325,9 @@ fun TitleExtraFacts(
   val imdb = extras.ratings.imdb?.trim()?.takeIf { it.isNotEmpty() }
     ?: imdbFallback?.trim()?.takeIf { it.isNotEmpty() }
   val tmdb = extras.ratings.tmdb
+  val rottenTomatoes = extras.ratings.rottenTomatoes
+  val metacritic = extras.ratings.metacritic
+  val letterboxd = extras.ratings.letterboxd
   val factsLine = if (imdb != null) {
     metaLine.split(" · ").filterNot { it.startsWith("★") }.joinToString(" · ")
   } else {
@@ -358,8 +364,17 @@ fun TitleExtraFacts(
     if (factsLine.isNotBlank()) {
       Text(factsLine, color = Tokens.Muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
-    if (age != null || imdb != null || tmdb != null) {
-      RatingsRow(age = age, imdb = imdb, tmdb = tmdb, tmdbVotes = extras.ratings.tmdbVotes, locale = uiLocale)
+    if (age != null || imdb != null || tmdb != null || rottenTomatoes != null || metacritic != null || letterboxd != null) {
+      RatingsRow(
+        age = age,
+        imdb = imdb,
+        tmdb = tmdb,
+        tmdbVotes = extras.ratings.tmdbVotes,
+        rottenTomatoes = rottenTomatoes,
+        metacritic = metacritic,
+        letterboxd = letterboxd,
+        locale = uiLocale,
+      )
     }
     if (nextEpisodeShown) {
       val next = extras.nextEpisode ?: return@Column
@@ -390,6 +405,9 @@ private fun RatingsRow(
   imdb: String?,
   tmdb: Double?,
   tmdbVotes: Long?,
+  rottenTomatoes: Int?,
+  metacritic: Int?,
+  letterboxd: Double?,
   locale: Locale,
 ) {
   Row(
@@ -432,6 +450,37 @@ private fun RatingsRow(
         modifier = Modifier.testTag(TagTitleExtrasTmdb),
       )
     }
+    rottenTomatoes?.let { value ->
+      val text = percentText(value, locale)
+      val description = stringResource(R.string.detail_rating_rotten_tomatoes, text)
+      RatingPill(
+        label = "RT",
+        value = text,
+        labelColor = Color.White,
+        labelBackground = SolidColor(Color(0xFFFA320A)),
+        modifier = Modifier
+          .testTag(TagTitleExtrasRottenTomatoes)
+          .semantics { contentDescription = description },
+      )
+    }
+    metacritic?.let { value ->
+      RatingPill(
+        label = "Metacritic",
+        value = NumberFormat.getIntegerInstance(locale).format(value),
+        labelColor = Color(0xFF111111),
+        labelBackground = SolidColor(Color(0xFFFFCC33)),
+        modifier = Modifier.testTag(TagTitleExtrasMetacritic),
+      )
+    }
+    letterboxd?.let { value ->
+      RatingPill(
+        label = "Letterboxd",
+        value = ratingText(value.toString(), locale),
+        labelColor = Color(0xFF00E054),
+        labelBackground = SolidColor(Color(0xFF202830)),
+        modifier = Modifier.testTag(TagTitleExtrasLetterboxd),
+      )
+    }
   }
 }
 
@@ -471,6 +520,12 @@ internal fun ratingText(value: String, locale: Locale): String {
     isGroupingUsed = false
   }.format(number)
 }
+
+private fun percentText(value: Int, locale: Locale): String =
+  NumberFormat.getPercentInstance(locale).apply {
+    minimumFractionDigits = 0
+    maximumFractionDigits = 0
+  }.format(value / 100.0)
 
 private fun compactVotes(votes: Long, locale: Locale): String {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

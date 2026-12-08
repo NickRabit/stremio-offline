@@ -543,7 +543,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(onGallery ? { onGallery: (images: GalleryImage[]) => onGallery(images, effective) } : {})}
       {...(factText ? { facts: factText } : {})}
       originalLine={pieces.originalLine}
-      ratings={<DetailRatings age={pieces.ageBadge} imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes}/>}
+      ratings={<DetailRatings age={pieces.ageBadge} imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd}/>}
       heroExtra={pieces.nextLine}
       people={titleExtras.extras?.people}
       trailer={trailer ?? trailerFromExtras(titleExtras.extras, locale)}

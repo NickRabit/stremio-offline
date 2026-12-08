@@ -553,6 +553,7 @@ detail.originalTitle
 detail.originalLanguage
 detail.nextEpisode
 detail.ageRating
+detail.ratingRottenTomatoes
 detail.inLibrary
 detail.willPlay
 detail.tech.video

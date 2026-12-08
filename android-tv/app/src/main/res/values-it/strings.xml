@@ -599,6 +599,7 @@
   <string name="detail_original_language">Lingua originale %1$s</string>
   <string name="detail_next_episode">Prossimo episodio %1$s · %2$s</string>
   <string name="detail_age_rating">Classificazione per età %1$s</string>
+  <string name="detail_rating_rotten_tomatoes">Rotten Tomatoes %1$s</string>
   <string name="detail_in_library">In una libreria</string>
   <string name="detail_will_play">In riproduzione</string>
   <string name="detail_tech_video">Video</string>

@@ -220,6 +220,18 @@ stream-only addon. Any other catalogue addon that declares metadata is used as
 well for browsing and for an explicit search, and stays fully removable — but it
 is never evidence for an automatic binding.
 
+## Ratings from MDBList
+
+An administrator can save an MDBList API key in **Settings → Services**, next to
+the TMDB key. Without a key the server makes no MDBList request and title details
+stay unchanged. With a key, web, desktop and Android TV title details can show
+Rotten Tomatoes critics, Metacritic critics and Letterboxd beside IMDb and TMDB
+when MDBList knows the title.
+
+Lookups use a bounded memory cache for 24 hours; there is no disk cache. Free
+MDBList keys allow 1,000 requests a day for the whole account. The server also
+pauses MDBList lookups when the service asks it to retry later.
+
 ## Related
 
 - [libraries.md](libraries.md) — roots, types, per-library switches, removal.

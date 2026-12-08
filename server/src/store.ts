@@ -104,6 +104,8 @@ export interface InstanceSettings {
   realDebridToken: string;
   /** Stored locally; never returned by GET /api/settings. */
   tmdbApiKey: string;
+  /** Stored locally; never returned by GET /api/settings. */
+  mdblistApiKey?: string;
   /** Administrators must enrol before they can use anything else. */
   requireAdminTwoFactor?: boolean;
 }
@@ -151,11 +153,20 @@ export interface UserPrefs {
  *  server stores it that way. */
 export type Settings = InstanceSettings & UserPrefs;
 
-export type PublicSettings = Omit<InstanceSettings, "realDebridToken" | "tmdbApiKey"> & { realDebridConfigured: boolean; tmdbConfigured: boolean };
+export type PublicSettings = Omit<InstanceSettings, "realDebridToken" | "tmdbApiKey" | "mdblistApiKey"> & {
+  realDebridConfigured: boolean;
+  tmdbConfigured: boolean;
+  mdblistConfigured: boolean;
+};
 
 export function publicSettings(settings: InstanceSettings): PublicSettings {
-  const { realDebridToken: token, tmdbApiKey: apiKey, ...rest } = settings;
-  return { ...rest, realDebridConfigured: Boolean(token), tmdbConfigured: Boolean(apiKey) };
+  const { realDebridToken: token, tmdbApiKey: apiKey, mdblistApiKey: mdblistKey, ...rest } = settings;
+  return {
+    ...rest,
+    realDebridConfigured: Boolean(token),
+    tmdbConfigured: Boolean(apiKey),
+    mdblistConfigured: Boolean(mdblistKey),
+  };
 }
 
 /** The instance half an ordinary account is answered with, and the only part of it the

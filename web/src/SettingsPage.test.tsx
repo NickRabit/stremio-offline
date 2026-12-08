@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { SettingsPage } from "./SettingsPage";
+import { MdblistSettings, SettingsPage } from "./SettingsPage";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./types";
@@ -481,6 +481,36 @@ describe("SettingsPage search and external opens", () => {
     await selectTab(en["settings.section.services"]);
     expect(grid()).toContain(en["debrid.title"]);
     expect(grid()).toContain(en["tmdb.title"]);
+  });
+
+  it("shows the MDBList key in Services and saves a replacement", async () => {
+    stubSourceProfiles();
+    const { onSave } = await render({ mdblistConfigured: true }, false, "admin");
+    await selectTab(en["settings.section.services"]);
+    const section = [...host.querySelectorAll<HTMLElement>(".credentials-section")]
+      .find((candidate) => candidate.textContent?.includes(en["mdblist.title"]))!;
+    expect(section).toBeTruthy();
+    expect(section.textContent).toContain(en["mdblist.stored"]);
+    const input = section.querySelector<HTMLInputElement>(`input[aria-label="${en["mdblist.keyLabel"]}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "mdblist-key");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["mdblist.replaceKey"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+    expect(onSave).toHaveBeenCalledWith({ mdblistApiKey: "mdblist-key" });
+  });
+
+  it("keeps the MDBList key read-only for a restricted account", async () => {
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<MdblistSettings configured={false} restricted onSave={vi.fn(() => Promise.resolve())} onError={vi.fn()}/>);
+    });
+    expect(host.textContent).toContain(en["mdblist.missing"]);
+    expect(host.querySelector(`input[aria-label="${en["mdblist.keyLabel"]}"]`)).toBeNull();
+    expect(host.querySelector("button")).toBeNull();
   });
 
   it("finds Addons by the manifest URL setting", async () => {

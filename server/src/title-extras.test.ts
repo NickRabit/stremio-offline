@@ -18,6 +18,7 @@ import {
   type TitleExtrasDeps,
 } from "./title-extras.js";
 import { clearTmdbCache, type TmdbConfig } from "./tmdb.js";
+import { resetMdblistCache } from "./mdblist.js";
 import type { MetaItem } from "./types.js";
 
 const config: TmdbConfig = { apiKey: "test-key", language: "cs" };
@@ -45,10 +46,12 @@ const fresh = (t: TestContext) => {
   detachTitleExtrasDisk();
   clearTitleExtrasCache();
   clearTmdbCache();
+  resetMdblistCache();
   t.after(() => {
     detachTitleExtrasDisk();
     clearTitleExtrasCache();
     clearTmdbCache();
+    resetMdblistCache();
   });
 };
 
@@ -558,6 +561,133 @@ test("a direct IMDb id starts TMDB work before metadata resolves", async (t) => 
   }
   releaseMeta({ id: "tt0111161", type: "movie", name: "Film" });
   assert.equal((await result).source, "tmdb");
+});
+
+test("a direct IMDb id starts the MDBList lookup before metadata resolves", async (t) => {
+  fresh(t);
+  let releaseMeta!: (meta: MetaItem) => void;
+  const meta = new Promise<MetaItem>((resolve) => { releaseMeta = resolve; });
+  let fetchStarted!: () => void;
+  const started = new Promise<void>((resolve) => { fetchStarted = resolve; });
+  const result = titleExtras("movie", "tt4444444", "en", deps(async () => {
+    fetchStarted();
+    return json({ ratings: [{ source: "letterboxd", value: 3.7 }] });
+  }, {
+    tmdb: undefined,
+    mdblist: { apiKey: "mdblist-key" },
+    meta: () => meta,
+  }));
+
+  await Promise.race([
+    started,
+    new Promise<void>((_resolve, reject) => {
+      setTimeout(() => reject(new Error("MDBList did not start before metadata")), 5_000).unref();
+    }),
+  ]);
+  releaseMeta({ id: "tt4444444", type: "movie", name: "Film" });
+  assert.equal((await result).ratings.letterboxd, 3.7);
+});
+
+test("MDBList critic ratings join the title extras", async (t) => {
+  fresh(t);
+  const calls: string[] = [];
+  const fetchImpl: FetchLike = async (raw) => {
+    calls.push(raw);
+    return json({
+      ratings: [
+        { source: "tomatoes", value: 91 },
+        { source: "metacritic", value: 82 },
+        { source: "letterboxd", value: 4.26 },
+      ],
+    });
+  };
+  const result = await titleExtras("movie", "tt1234567", "en", deps(fetchImpl, {
+    tmdb: undefined,
+    mdblist: { apiKey: "mdblist-key" },
+    meta: async () => ({ id: "tt1234567", type: "movie", name: "Film", imdbRating: "8.5" }),
+  }));
+
+  assert.deepEqual(result.ratings, {
+    imdb: "8.5",
+    rottenTomatoes: 91,
+    metacritic: 82,
+    letterboxd: 4.3,
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0]!).pathname, "/imdb/movie/tt1234567");
+});
+
+test("an MDBList failure leaves IMDb and TMDB ratings intact", async (t) => {
+  fresh(t);
+  const fetchImpl: FetchLike = async (raw) => {
+    const url = new URL(raw);
+    if (url.hostname === "api.mdblist.com") return json({ error: "down" }, 500);
+    if (url.pathname === "/3/find/tt2222222") return json({ movie_results: [{ id: 222 }], tv_results: [] });
+    if (url.pathname === "/3/movie/222") {
+      return json({
+        vote_average: 8.04,
+        vote_count: 50,
+        credits: { cast: [], crew: [] },
+        recommendations: { results: [] },
+        release_dates: { results: [] },
+      });
+    }
+    throw new Error(`Unexpected URL ${raw}`);
+  };
+  const result = await titleExtras("movie", "tt2222222", "en", deps(fetchImpl, {
+    mdblist: { apiKey: "mdblist-key" },
+    meta: async () => ({ id: "tt2222222", type: "movie", name: "Film", imdbRating: "8.5" }),
+  }));
+
+  assert.deepEqual(result.ratings, { imdb: "8.5", tmdb: 8, tmdbVotes: 50 });
+  assert.equal(result.source, "tmdb");
+});
+
+test("without MDBList deps title extras make no MDBList request", async (t) => {
+  fresh(t);
+  let requests = 0;
+  const fetchImpl: FetchLike = async (raw) => {
+    requests += 1;
+    throw new Error(`No request was expected: ${raw}`);
+  };
+  const result = await titleExtras("movie", "tt3333333", "en", deps(fetchImpl, {
+    tmdb: undefined,
+    meta: async () => ({ id: "tt3333333", type: "movie", name: "Film" }),
+  }));
+
+  assert.equal(requests, 0);
+  assert.equal(result.ratings.rottenTomatoes, undefined);
+});
+
+test("a TMDB id is looked up through MDBList's tmdb provider", async (t) => {
+  fresh(t);
+  const calls: string[] = [];
+  const result = await titleExtras("movie", "tmdb:123", "en", deps(async (raw) => {
+    calls.push(raw);
+    return json({ ratings: [{ source: "tomatoes", value: 88 }] });
+  }, {
+    tmdb: undefined,
+    mdblist: { apiKey: "mdblist-key" },
+  }));
+
+  assert.equal(result.ratings.rottenTomatoes, 88);
+  assert.equal(new URL(calls[0]!).pathname, "/tmdb/movie/123");
+});
+
+test("a non-IMDb addon id uses the IMDb id carried by meta for MDBList", async (t) => {
+  fresh(t);
+  const calls: string[] = [];
+  const result = await titleExtras("series", "mpa:show", "en", deps(async (raw) => {
+    calls.push(raw);
+    return json({ ratings: [{ source: "metacritic", value: 73 }] });
+  }, {
+    tmdb: undefined,
+    mdblist: { apiKey: "mdblist-key" },
+    meta: async () => ({ id: "mpa:show", type: "series", name: "Show", imdb_id: "tt7654321" }),
+  }));
+
+  assert.equal(result.ratings.metacritic, 73);
+  assert.equal(new URL(calls[0]!).pathname, "/imdb/show/tt7654321");
 });
 
 test("without a TMDB key the addon names answer and no related titles are invented", async (t) => {

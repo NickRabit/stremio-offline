@@ -15,7 +15,7 @@ import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { MediaServerAuthority, MediaServerManager } from "../media-server-manager.js";
 import { prepareMediaServerConfiguration } from "../media-server-store.js";
 import { assertStillAdmin, ForbiddenError } from "../roles.js";
-import { publicAddon } from "../security.js";
+import { publicAddon, setFetchTransport } from "../security.js";
 import { defaultInstanceSettings, defaultPrefs, type State, type Store, type StoredSourceProfile, type UserPrefs } from "../store.js";
 import type { AddonRecord } from "../types.js";
 import { emptyUserData, type Role, type UserData, type UserRecord } from "../users.js";
@@ -246,6 +246,86 @@ test("GET /api/settings answers the configured booleans and never the stored sec
   assert.equal(body.tmdbConfigured, true);
 });
 
+test("an administrator can save an MDBList key and only its configured state is returned", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const requests: string[] = [];
+  setFetchTransport(async (url) => {
+    requests.push(url.toString());
+    return Response.json({ username: "ada" });
+  });
+  t.after(() => setFetchTransport());
+
+  const saved = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { mdblistApiKey: "  mdblist-secret  " },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(harness.state.settings.mdblistApiKey, "mdblist-secret");
+  assert.equal(requests.length, 1);
+  const verifyUrl = new URL(requests[0]!);
+  assert.equal(verifyUrl.origin + verifyUrl.pathname, "https://api.mdblist.com/user");
+  assert.equal(verifyUrl.searchParams.get("apikey"), "mdblist-secret");
+
+  const admin = await (await api(harness.base, "/api/settings", { user: "ada" })).json() as Record<string, unknown>;
+  assert.equal("mdblistApiKey" in admin, false);
+  assert.equal(admin.mdblistConfigured, true);
+  const ordinary = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+  assert.equal("mdblistApiKey" in ordinary, false);
+  assert.equal("mdblistConfigured" in ordinary, false);
+});
+
+test("a refused MDBList key is not stored and an empty key removes the saved one", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.state.settings.mdblistApiKey = "old-secret";
+  let requests = 0;
+  setFetchTransport(async () => {
+    requests += 1;
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  });
+  t.after(() => setFetchTransport());
+
+  const refused = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { mdblistApiKey: "refused-secret" },
+  });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.mdblistKeyRejected");
+  assert.equal(harness.state.settings.mdblistApiKey, "old-secret");
+
+  const cleared = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { mdblistApiKey: "" },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal("mdblistApiKey" in harness.state.settings, false);
+  assert.equal(requests, 1);
+});
+
+test("an ordinary account cannot set an MDBList key", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  let requests = 0;
+  setFetchTransport(async () => {
+    requests += 1;
+    return Response.json({});
+  });
+  t.after(() => setFetchTransport());
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { mdblistApiKey: "not-allowed" },
+  });
+  assert.equal(response.status, 403);
+  assert.equal(requests, 0);
+  assert.equal(harness.state.settings.mdblistApiKey, undefined);
+});
+
 test("a metadata language change rebuilds entries without dropping the file walk", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -264,7 +344,7 @@ test("GET /api/settings tells an ordinary account nothing about the instance it 
 
   for (const key of ["concurrentDownloads", "parallelPerProvider", "downloadSegments", "libraryAutoScan",
     "libraryScanPauseOnDownload", "logLevel", "addonRefreshHours", "defaultMovieLibrary", "defaultSeriesLibrary",
-    "tmdbConfigured", "realDebridToken", "tmdbApiKey"]) {
+    "tmdbConfigured", "mdblistConfigured", "realDebridToken", "tmdbApiKey", "mdblistApiKey"]) {
     assert.equal(key in carol, false, `${key} is the operator's business`);
   }
   // Kept on purpose: without the one the interface offers torrent sources it cannot save,
@@ -420,6 +500,7 @@ test("PATCH /api/settings answers an ordinary account with the same narrowed vie
   assert.equal(body.tileSize, "large");
   assert.equal("concurrentDownloads" in body, false);
   assert.equal("tmdbConfigured" in body, false);
+  assert.equal("mdblistConfigured" in body, false);
 });
 
 test("PATCH /api/settings keeps the extra-large tile step and drops an unknown one", async (t) => {

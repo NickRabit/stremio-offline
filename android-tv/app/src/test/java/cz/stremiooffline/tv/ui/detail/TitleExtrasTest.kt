@@ -299,6 +299,84 @@ class TitleExtrasTest {
   }
 
   @Test
+  fun `critic ratings draw Rotten Tomatoes Metacritic and Letterboxd after TMDB`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto(
+        ratings = TitleRatingsDto(
+          tmdb = 8.7,
+          rottenTomatoes = 91,
+          metacritic = 82,
+          letterboxd = 4.3,
+        ),
+      )
+    }
+    compose.setContent {
+      TitleExtraFacts(
+        state = state,
+        name = "Movie",
+        metaLine = "1994 · Drama",
+        uiLanguage = "en",
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTitleExtrasTmdb).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasRottenTomatoes).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasMetacritic).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertExists()
+    fun left(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.left
+    val order = listOf(TagTitleExtrasTmdb, TagTitleExtrasRottenTomatoes, TagTitleExtrasMetacritic, TagTitleExtrasLetterboxd)
+    assertEquals(order, order.sortedBy(::left))
+    val percent = java.text.NumberFormat.getPercentInstance(java.util.Locale.getDefault()).apply {
+      minimumFractionDigits = 0
+      maximumFractionDigits = 0
+    }.format(0.91)
+    compose.onNodeWithText(percent).assertExists()
+    compose.onNodeWithText("82").assertExists()
+    compose.onNodeWithText("4.3").assertExists()
+  }
+
+  @Test
+  fun `critic rating pills stay absent when the DTO has no critic scores`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto(ratings = TitleRatingsDto(imdb = "9.3", tmdb = 8.7))
+    }
+    compose.setContent {
+      TitleExtraFacts(
+        state = state,
+        name = "Movie",
+        metaLine = "1994 · Drama",
+        uiLanguage = "en",
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTitleExtrasRottenTomatoes).assertDoesNotExist()
+    compose.onNodeWithTag(TagTitleExtrasMetacritic).assertDoesNotExist()
+    compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a lone Letterboxd score still draws the ratings row`() {
+    val state = TitleExtrasState().apply {
+      extras = TitleExtrasDto(ratings = TitleRatingsDto(letterboxd = 4.3))
+    }
+    compose.setContent {
+      TitleExtraFacts(
+        state = state,
+        name = "Movie",
+        metaLine = "1994 · Drama",
+        uiLanguage = "en",
+      )
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTitleExtrasRatings).assertExists()
+    compose.onNodeWithTag(TagTitleExtrasLetterboxd).assertExists()
+    compose.onNodeWithText("4.3").assertExists()
+  }
+
+  @Test
   fun `the original title and language share one line under the title`() {
     val state = TitleExtrasState().apply {
       extras = TitleExtrasDto(

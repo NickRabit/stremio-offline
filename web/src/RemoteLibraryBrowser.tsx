@@ -2101,7 +2101,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             {...(onGallery ? { onGallery: (images) => onGallery(images, catalogue) } : {})}
             {...(heroItem && detailFacts(heroItem) ? { facts: detailFacts(heroItem) } : {})}
             originalLine={detailPieces.originalLine}
-            ratings={<DetailRatings age={detailPieces.ageBadge} imdb={detailScores.imdb} tmdb={detailScores.tmdb} tmdbVotes={detailScores.tmdbVotes}/>}
+            ratings={<DetailRatings age={detailPieces.ageBadge} imdb={detailScores.imdb} tmdb={detailScores.tmdb} tmdbVotes={detailScores.tmdbVotes} rottenTomatoes={detailScores.rottenTomatoes} metacritic={detailScores.metacritic} letterboxd={detailScores.letterboxd}/>}
             heroExtra={detailPieces.nextLine}
             {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
             {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}
