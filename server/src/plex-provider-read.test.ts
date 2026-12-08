@@ -403,11 +403,21 @@ test("Plex matching narrows by GUID, title or a reusable bounded index and verif
   assert.deepEqual(byIndex.map((item) => item.id), ["2"]);
   const indexCalls = made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined && call.args.title === undefined).length;
   assert.equal(indexCalls, 1);
+  const guidCalls = () => made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid !== undefined).length;
+  const guidsBefore = guidCalls();
   await provider.findByProviderIds("token", "account", { kind: "library", id: "1" }, films, { tmdb: "2002" }, "movie");
   assert.equal(
     made.calls.filter((call) => call.operation === "sectionAll" && call.args.guid === undefined && call.args.title === undefined).length,
     indexCalls,
   );
+  // The warm index answers on its own: neither a hit nor a miss pages a guid query again.
+  const warmHit = await provider.findByProviderIds("token", "account", { kind: "library", id: "1" }, films, { imdb: "tt0000002" }, "movie");
+  assert.deepEqual(warmHit.map((item) => item.id), ["2"]);
+  assert.deepEqual(
+    await provider.findByProviderIds("token", "account", { kind: "library", id: "1" }, films, { imdb: "tt9999999" }, "movie"),
+    [],
+  );
+  assert.equal(guidCalls(), guidsBefore);
 });
 
 test("Plex matching gives no answer for an index over its row cap", async () => {

@@ -122,6 +122,22 @@ session facts. A catalogue-named version saves through `/api/progress` and costs
 provider request at all; a version only the media server names saves through the
 item's remote state, which is now served from what the guard just read.
 
+## Plex measurement, 0.7.212
+
+Measured against a real Plex Media Server on the LAN, counting every upstream request
+the server made. The PR as reviewed proved the session afresh at every playback and
+copy guard checkpoint, and for Plex one proof is an identity read plus two ownership
+probes and the section list. **Thirty seconds of playback cost 4 media requests and 44
+control requests.** Plex guards now share the 30-second session window like Jellyfin
+and Emby, which is the guard period the Plex specification names; a revoked token
+still stops playback within one period, and an upstream refusal of a range still
+invalidates the connection at once.
+
+Catalogue matching also paged one `guid=` query per title, hit or miss, even while
+the bounded provider-id index of the same section was warm. A warm index now answers
+on its own, so a catalogue page or a film-series row asks Plex nothing for titles it
+does not hold; a title added to Plex shows up once the index refreshes (10 minutes).
+
 ## Recommended next changes
 
 1. Share raw successful Detail and PlaybackInfo reads across ordinary item,

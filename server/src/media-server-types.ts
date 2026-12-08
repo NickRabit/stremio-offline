@@ -77,7 +77,7 @@ export interface MediaServerKindCapabilities {
 export const MEDIA_SERVER_CAPABILITIES: Readonly<Record<MediaServerKind, MediaServerKindCapabilities>> = {
   jellyfin: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false },
   emby: { browseModes: ["folders", "titles"], sorts: ["name", "added", "size"], distinctLibraryIds: true, namespacedItemIds: false, ready: true, upstreamSignOut: true, freshGuardFacts: false },
-  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, namespacedItemIds: true, ready: true, upstreamSignOut: false, freshGuardFacts: true },
+  plex: { browseModes: ["titles"], sorts: ["name", "added"], distinctLibraryIds: false, namespacedItemIds: true, ready: true, upstreamSignOut: false, freshGuardFacts: false },
 };
 
 export const capabilitiesOf = (kind: string): MediaServerKindCapabilities | undefined =>

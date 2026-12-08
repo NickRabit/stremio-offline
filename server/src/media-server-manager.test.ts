@@ -1762,6 +1762,34 @@ test("fresh guard kinds prove the account at every playback and copy guard check
   });
 });
 
+test("Plex guards reuse the session facts between periods instead of proving the account per range", async () => {
+  // Each proof costs Plex an identity read and two ownership probes, and a player asks for many
+  // ranges a minute: the shared 30-second session window is the guard period the spec names.
+  await withHarness(async (harness) => {
+    const connection = await connect(harness, { provider: "plex" });
+    harness.server.libraries.push({
+      id: "lib-1",
+      name: "Library lib-1",
+      type: "movie",
+      uuid: "11111111-1111-4111-8111-111111111111",
+    });
+    const library = await harness.manager.attachLibrary(harness.admin, connection.id, { remoteId: "lib-1" });
+    harness.server.detailOf.m1 = movie("m1");
+    harness.server.ancestorsOf.m1 = ["lib-1"];
+    harness.server.versionsOf.m1 = [{ id: "v1", name: "1080p", container: "mkv" }];
+    harness.server.original = { status: 200 };
+    await harness.manager.itemVersions(harness.admin, library.id, "m1");
+    const ref = refFor(harness, connection.id, library.id, "m1", "v1");
+    const before = providerCalls(harness, "user");
+    await harness.manager.revalidateOriginal(harness.admin, ref);
+    await (await harness.manager.openOriginal(harness.admin, ref, { method: "GET" })).body?.cancel();
+    await (await harness.manager.openOriginal(harness.admin, ref, { method: "GET" })).body?.cancel();
+    assert.equal(providerCalls(harness, "user"), before);
+  }, {
+    capabilities: (kind) => ({ ...MEDIA_SERVER_CAPABILITIES[kind], ready: true }),
+  });
+});
+
 test("a cached-facts kind adds no account proof to a guard tick", async () => {
   await withHarness(async (harness) => {
     const { connection, library } = await seedPlayable(harness);

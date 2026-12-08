@@ -871,6 +871,9 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return result.items.filter((item) => item.type === type);
   }
 
+  const indexKey = (library: ProviderLibraryScope, type: "movie" | "series") =>
+    `${library.remoteId}:${library.uuid ?? ""}:${type}`;
+
   async function buildIndex(
     token: string,
     accountId: string,
@@ -878,7 +881,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     type: "movie" | "series",
     signal?: AbortSignal,
   ): Promise<IndexEntry | undefined> {
-    const key = `${library.remoteId}:${library.uuid ?? ""}:${type}`;
+    const key = indexKey(library, type);
     const cached = indexes.get(key);
     if (cached && Date.now() - cached.at <= INDEX_TTL_MS) return cached;
     const target: ProviderTarget = { kind: "library", id: library.remoteId };
@@ -959,24 +962,32 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     }
     if (valid.length === 0) return [];
 
-    let candidates: ProviderItem[] = [];
-    for (const [scheme, value] of valid) {
-      candidates = await matchingPage(token, accountId, library, type, { guid: `${scheme}://${value}` }, signal);
-      if (candidates.length > 0) break;
-    }
-    if (candidates.length === 0 && nameHint !== undefined) {
-      candidates = await matchingPage(token, accountId, library, type, { title: nameHint }, signal);
-    }
-    if (candidates.length === 0 && nameHint === undefined) {
-      const index = await buildIndex(token, accountId, library, type, signal);
-      if (index) {
-        const keys: string[] = [];
-        for (const [scheme, value] of valid) {
-          for (const key of index.ids.get(`${scheme}:${value}`) ?? []) {
-            if (!keys.includes(key)) keys.push(key);
-          }
+    const fromIndex = (index: IndexEntry): ProviderItem[] => {
+      const keys: string[] = [];
+      for (const [scheme, value] of valid) {
+        for (const key of index.ids.get(`${scheme}:${value}`) ?? []) {
+          if (!keys.includes(key)) keys.push(key);
         }
-        candidates = keys.map((id) => ({ id, name: "", type, providerIds: {} }));
+      }
+      return keys.map((id) => ({ id, name: "", type, providerIds: {} }));
+    };
+    // A warm index already holds every row's ids from the same listing a guid query would page
+    // through, so it answers without a request: a catalogue page asks about many titles at once,
+    // and most of them are not in the library at all.
+    const warm = nameHint === undefined ? indexes.get(indexKey(library, type)) : undefined;
+    const warmIndex = warm && warm.ids.size > 0 && Date.now() - warm.at <= INDEX_TTL_MS ? warm : undefined;
+    let candidates: ProviderItem[] = warmIndex ? fromIndex(warmIndex) : [];
+    if (!warmIndex) {
+      for (const [scheme, value] of valid) {
+        candidates = await matchingPage(token, accountId, library, type, { guid: `${scheme}://${value}` }, signal);
+        if (candidates.length > 0) break;
+      }
+      if (candidates.length === 0 && nameHint !== undefined) {
+        candidates = await matchingPage(token, accountId, library, type, { title: nameHint }, signal);
+      }
+      if (candidates.length === 0 && nameHint === undefined) {
+        const index = await buildIndex(token, accountId, library, type, signal);
+        if (index) candidates = fromIndex(index);
       }
     }
 

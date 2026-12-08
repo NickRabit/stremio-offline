@@ -132,7 +132,7 @@ const fakeTv = async (): Promise<FakeTv> => {
   return state;
 };
 
-const setup = async (options: { plexReady?: boolean } = {}) => {
+const setup = async (options: { plexReady?: boolean; clock?: () => number } = {}) => {
   const dir = await mkdtemp(path.join(tmpdir(), "plex-manager-"));
   const users = [admin, member];
   await writeFile(path.join(dir, "state.json"), JSON.stringify({
@@ -155,6 +155,7 @@ const setup = async (options: { plexReady?: boolean } = {}) => {
     transportFactory: () => server.transport,
     plexTvTransportFactory: () => tv.transport,
     networkStartIntervalMs: 0,
+    ...(options.clock ? { clock: options.clock } : {}),
     ...(options.plexReady === true
       ? { capabilities: (kind) => kind === "plex"
         ? { ...MEDIA_SERVER_CAPABILITIES.plex, ready: true }
@@ -361,8 +362,9 @@ test("a Plex ownership refusal marks the connection for reauthentication", async
   }
 });
 
-test("a fresh Plex guard proof failure invalidates content and refuses cached reads", async () => {
-  const harness = await setup({ plexReady: true });
+test("a Plex guard proof failure in the next period invalidates content and refuses cached reads", async () => {
+  let now = Date.now();
+  const harness = await setup({ plexReady: true, clock: () => now });
   try {
     const pin = await linkedPin(harness.manager, "create");
     const connection = await harness.manager.createPlexConnection(authority(), {
@@ -393,6 +395,8 @@ test("a fresh Plex guard proof failure invalidates content and refuses cached re
     });
 
     harness.server.ownerTokenFailure = 403;
+    // Guards share the 30-second session window; the next period proves the account again.
+    now += 31_000;
     await assert.rejects(harness.manager.revalidateOriginal(authority(), ref), { code: "authentication-required" });
     assert.deepEqual(invalidated, [connection.id]);
     assert.equal((await harness.manager.listConnections(authority())).connections
