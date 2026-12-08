@@ -472,9 +472,9 @@ private fun RatingsRow(
       RatingPill(
         label = "MC",
         value = text,
-        labelColor = Tokens.Text,
-        labelBackground = SolidColor(Color.White.copy(alpha = 0.12f)),
-        valueBackground = metascoreColor(value),
+        // The Metascore's band colours the MC mark, the way Rotten Tomatoes colours its own.
+        labelColor = Color(0xFF111111),
+        labelBackground = SolidColor(metascoreColor(value)),
         modifier = Modifier
           .testTag(TagTitleExtrasMetacritic)
           .semantics { contentDescription = "Metacritic $text" },
@@ -520,7 +520,6 @@ private fun RatingPill(
   labelColor: Color,
   labelBackground: Brush,
   modifier: Modifier = Modifier,
-  valueBackground: Color? = null,
   labelSlot: (@Composable () -> Unit)? = null,
 ) {
   val shape = RoundedCornerShape(5.dp)
@@ -543,17 +542,7 @@ private fun RatingPill(
         modifier = Modifier.background(labelBackground, shape).padding(horizontal = 5.dp, vertical = 2.dp),
       )
     }
-    if (valueBackground != null) {
-      Text(
-        value,
-        color = Color(0xFF111111),
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier.background(valueBackground, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp),
-      )
-    } else {
-      Text(value, color = Tokens.Text, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
-    }
+    Text(value, color = Tokens.Text, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
   }
 }
 

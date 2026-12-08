@@ -264,7 +264,8 @@ step.
   Slovak readers get `csfd.sk`.
 - **Compact marks.**
   - A Rotten Tomatoes score under 6.0 (60 %) is drawn green ("rotten").
-  - The Metascore sits in Metacritic's own colour bands.
+  - The `MC` mark takes Metacritic's own colour band for the score (green,
+    yellow, red), the way the Rotten Tomatoes mark turns green.
   - Letterboxd is shown as its three dots.
   - Every score is shown out of ten with one decimal, like IMDb and TMDB, and
     without a percent sign: Rotten Tomatoes 91 % reads 9.1, Metascore 82 reads
@@ -272,9 +273,8 @@ step.
     own scale.
   - The full names are in the tooltip and the accessible label.
 - **Narrow columns.** In a column of 560 px or less, the row gets tighter and
-  drops TMDB's vote count. Between 430 and 560 px it also drops the `MC` label,
-  so a tablet keeps one line. A phone shows two centred lines, with the label
-  kept.
+  drops TMDB's vote count. A tablet keeps one line. A phone shows two centred
+  lines.
 - **Children.** The detail does not load the title extras for a child account,
   so a child sees neither the MDBList scores nor any links.
 - **Android TV.** It shows the same marks, without links.

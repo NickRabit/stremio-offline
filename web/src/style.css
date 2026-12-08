@@ -2580,11 +2580,10 @@ p.next-episode b{color:var(--accent2)}
 .detail-rate .rt{background:#fa320a;color:#fff}
 /* Rotten Tomatoes calls a score under 60 % rotten and draws it as a green splat. */
 .detail-rate .rt.rotten{background:#0ac855;color:#08240f}
-.detail-rate .metacritic{background:#ffffff1f;color:#f1f4f8}
-.detail-rate .metascore{display:inline-grid;place-items:center;min-width:22px;height:20px;padding:0 3px;border-radius:4px;color:#111;font-weight:800}
-.detail-rate .metascore.good{background:#00ce7a}
-.detail-rate .metascore.mixed{background:#ffbd3f}
-.detail-rate .metascore.bad{background:#ff6874}
+.detail-rate .metacritic{color:#111}
+.detail-rate .metacritic.good{background:#00ce7a}
+.detail-rate .metacritic.mixed{background:#ffbd3f}
+.detail-rate .metacritic.bad{background:#ff6874}
 .detail-rate .letterboxd{display:inline-flex;gap:2px;padding:0;background:none}
 .detail-rate .letterboxd i{width:7px;height:7px;border-radius:50%;background:#ff8000}
 .detail-rate .letterboxd i:nth-child(2){background:#00e054}
@@ -2600,7 +2599,6 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 /* A narrow column keeps every score on one line: tighter pills, and TMDB's vote count, the least of them, gives way. */
 @container (max-width:560px){.detail-rate:not(.age){padding:0 5px;gap:4px}.detail-rate b{padding:2px 3px;letter-spacing:.2px}.detail-rate small{display:none}}
 /* MC gives way only where that keeps the row on one line; a phone wraps anyway, and a touch never shows the tooltip. */
-@container (min-width:430px) and (max-width:560px){.detail-rate .metacritic{display:none}}
 .library-detail-synopsis.is-clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .detail-more{border:0;background:none;padding:0;color:var(--accent2);font-weight:700;font-size:13px;justify-self:start;min-height:0}
 .detail-crew{margin:0;font-size:13px;color:#aab4c2}

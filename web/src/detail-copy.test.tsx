@@ -36,8 +36,9 @@ describe("DetailRatings critic scores", () => {
     const percent = score(9.1);
     expect(row.querySelector(".rt")!.parentElement!.textContent).toBe(`RT${percent}`);
     expect(row.querySelector(".metacritic")!.parentElement!.getAttribute("aria-label")).toBe(`Metacritic ${score(8.2)}`);
-    expect(row.querySelector(".metascore")!.textContent).toBe(score(8.2));
-    expect(row.querySelector(".metascore")!.className).toBe("metascore good");
+    // The Metascore's band colours the MC mark, the way Rotten Tomatoes colours its own.
+    expect(row.querySelector(".metacritic")!.parentElement!.textContent).toBe(`MC${score(8.2)}`);
+    expect(row.querySelector(".metacritic")!.className).toBe("metacritic good");
     const letterboxd = score(8.6);
     expect(row.querySelector(".letterboxd")!.parentElement!.getAttribute("aria-label")).toBe(`Letterboxd ${letterboxd}`);
     expect(row.querySelector(".letterboxd")!.parentElement!.textContent).toBe(letterboxd);

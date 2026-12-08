@@ -120,7 +120,7 @@ export function DetailRatings({ age, imdb, tmdb, tmdbVotes, rottenTomatoes, meta
       : null}
     {metacriticText && metacriticValue !== undefined
       ? <RatePill href={child ? undefined : links?.metacritic} site="Metacritic" label={`Metacritic ${metacriticText}`}>
-        <b className="metacritic">MC</b><span className={`metascore ${metascoreTone(metacriticValue)}`}>{metacriticText}</span>
+        <b className={`metacritic ${metascoreTone(metacriticValue)}`}>MC</b>{metacriticText}
       </RatePill>
       : null}
     {letterboxdText
