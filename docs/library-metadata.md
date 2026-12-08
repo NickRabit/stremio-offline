@@ -249,9 +249,9 @@ Play as well. The kind sits on the left and the actions gather on the right.
 On a phone the actions are round icons without labels. The trailer leads them,
 and stays under Play too.
 
-The catalogue side panel is narrower, so its whole row sits on the right: the
-kind, the trailer, following, the list star, Add to list and the way into the
-full detail.
+The catalogue side panel is narrower, so its whole row sits together from the
+left: the kind, the trailer, following, the list star, Add to list and the way
+into the full detail.
 
 - **Sites without a score.** A site with a page but no score is still a link:
   IMDb or TMDB without a score, and ČSFD.

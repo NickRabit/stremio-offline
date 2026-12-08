@@ -84,9 +84,8 @@
 .title-chips .follow-chip.on{color:#17120a;border-color:#f0d089;background:#f0d089;font-weight:700}.title-chips .follow-chip.on:hover{background:#f5dca6}
 .title-chips .follow-chip-download{display:inline-flex;align-items:center}
 .detail-copy>.title-chips{margin:0 0 7px}
-/* The catalogue panel is narrow, so its whole row sits together on the right: the kind, then the
+/* The catalogue panel is narrow, so its whole row sits together from the left: the kind, then the
    trailer, following, the list star, Add to list and the way into the full detail last. */
-.detail-panel .hero .title-chips{justify-content:flex-end}
 .detail-panel .hero .title-chips .pill{order:-1}
 .detail-panel .hero .title-chips .follow-chip{order:1}
 .detail-panel .hero .title-chips .watch-star,.detail-panel .hero .title-chips .list-chip{order:2}
