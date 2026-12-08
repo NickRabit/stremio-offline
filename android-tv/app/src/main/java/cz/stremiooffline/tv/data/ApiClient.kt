@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.EncodeDefault
@@ -1300,26 +1301,15 @@ class ApiClient(
 
   private fun encode(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-  private suspend fun call(request: Request, http: OkHttpClient = client): Response = suspendCancellableCoroutine { continuation ->
+  private suspend fun call(request: Request, http: OkHttpClient = client): Response =
+    call(request, http, logFailure = true)
+
+  private suspend fun callCancellable(request: Request, logFailure: Boolean = true): Response =
+    call(request, client, logFailure)
+
+  private suspend fun call(request: Request, http: OkHttpClient, logFailure: Boolean): Response = suspendCancellableCoroutine { continuation ->
     val started = System.currentTimeMillis()
     val call = http.newCall(request)
-    continuation.invokeOnCancellation { call.cancel() }
-    call.enqueue(object : okhttp3.Callback {
-      override fun onFailure(call: okhttp3.Call, e: IOException) {
-        if (!continuation.isActive) return
-        AppLog.apiFailure(request.method, request.url.encodedPath, null, System.currentTimeMillis() - started)
-        continuation.resumeWithException(ApiError(ApiFailure.Unreachable))
-      }
-
-      override fun onResponse(call: okhttp3.Call, response: Response) {
-        continuation.resume(response) { response.close() }
-      }
-    })
-  }
-
-  private suspend fun callCancellable(request: Request, logFailure: Boolean = true): Response = suspendCancellableCoroutine { continuation ->
-    val started = System.currentTimeMillis()
-    val call = client.newCall(request)
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : okhttp3.Callback {
       override fun onFailure(call: okhttp3.Call, e: IOException) {
@@ -1329,9 +1319,18 @@ class ApiClient(
       }
 
       override fun onResponse(call: okhttp3.Call, response: Response) {
-        if (continuation.isActive) continuation.resume(response) else response.close()
+        continuation.resume(response) { _, response, _ -> closeOffMain(response) }
       }
     })
+  }
+
+  private fun closeOffMain(response: Response) {
+    Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+      try {
+        response.close()
+      } catch (_: Throwable) {
+      }
+    }
   }
 
   /** Like `use`, but the response is closed on the IO dispatcher: closing an unread body drains

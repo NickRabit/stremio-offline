@@ -5,16 +5,25 @@ import java.io.ByteArrayInputStream
 import java.security.KeyStore
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -26,6 +35,9 @@ import okhttp3.EventListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,6 +97,22 @@ class ApiClientTest {
 
     assertTrue(observed.get()!!.isCanceled())
     assertTrue(failed.await(1, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun `cancelled status response is closed once off the fake main thread`() {
+    runCancellationScenario(
+      responseBody = statusResponseBody(),
+      request = { status() },
+    )
+  }
+
+  @Test
+  fun `cancelled poll response is closed once off the fake main thread`() {
+    runCancellationScenario(
+      responseBody = "{}",
+      request = { pollGlobalSearch("search", 0) },
+    )
   }
 
   @Test
@@ -888,6 +916,65 @@ class ApiClientTest {
     return ServerAddress.parse(server.url("/").toString())!!
   }
 
+  private fun statusResponseBody(): String =
+    """{"status":"ok","version":"0.5.36","padding":"""" + "x".repeat(64 * 1024) + "\"}"
+
+  private fun runCancellationScenario(responseBody: String, request: suspend ApiClient.() -> Unit) = runBlocking {
+    server.enqueue(MockResponse().setChunkedBody(responseBody, 1024).throttleBody(1024, 100, TimeUnit.MILLISECONDS))
+    val proceed = CountDownLatch(1)
+    val intercepted = CountDownLatch(1)
+    val closeThread = AtomicReference<String?>()
+    val closeCount = AtomicInteger()
+    val close = CountDownLatch(1)
+    val http = OkHttpClient.Builder().addInterceptor { chain ->
+      intercepted.countDown()
+      if (!proceed.await(5, TimeUnit.SECONDS)) throw java.io.IOException("response was not released")
+      val response = chain.proceed(chain.request())
+      response.newBuilder()
+        .body(TrackingResponseBody(response.body, closeThread, closeCount, close))
+        .build()
+    }.build()
+    val address = start()
+    val api = ApiClient(address, CookieStore(address.origin, Memory()), http)
+
+    val executor = Executors.newSingleThreadExecutor { Thread(it, "fake-main") }
+    val fakeMain = RecordingDispatcher(executor)
+    val uncaught = CopyOnWriteArrayList<Throwable>()
+    val coroutineHandler = CoroutineExceptionHandler { _, error -> uncaught += error }
+    val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+    val fakeMainBlocked = CountDownLatch(1)
+    val releaseFakeMain = CountDownLatch(1)
+    try {
+      val scope = CoroutineScope(fakeMain + coroutineHandler)
+      val job = scope.launch { api.request() }
+      assertTrue(intercepted.await(5, TimeUnit.SECONDS))
+
+      executor.execute {
+        fakeMainBlocked.countDown()
+        releaseFakeMain.await()
+      }
+      assertTrue(fakeMainBlocked.await(5, TimeUnit.SECONDS))
+
+      fakeMain.recordNextDispatch()
+      proceed.countDown()
+      assertTrue(fakeMain.resumeQueued.await(5, TimeUnit.SECONDS))
+
+      job.cancel()
+      releaseFakeMain.countDown()
+      withTimeout(5_000) { job.join() }
+
+      assertTrue(close.await(5, TimeUnit.SECONDS))
+      assertEquals(1, closeCount.get())
+      assertTrue(closeThread.get()?.startsWith("fake-main") != true)
+      assertEquals(emptyList<Throwable>(), uncaught)
+    } finally {
+      releaseFakeMain.countDown()
+      Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+      executor.shutdownNow()
+    }
+  }
+
   private fun client(address: ServerAddress, cookies: CookieStore = CookieStore(address.origin, Memory())) =
     ApiClient(address, cookies)
 
@@ -903,6 +990,41 @@ class ApiClientTest {
   private class Memory : SessionPersistence {
     override fun loadSession(origin: String): String? = null
     override fun saveSession(origin: String, value: String?) = Unit
+  }
+
+  private class TrackingResponseBody(
+    private val body: okhttp3.ResponseBody,
+    private val closeThread: AtomicReference<String?>,
+    private val closeCount: AtomicInteger,
+    private val close: CountDownLatch,
+  ) : okhttp3.ResponseBody() {
+    override fun contentType() = body.contentType()
+    override fun contentLength() = body.contentLength()
+    override fun source(): BufferedSource = object : ForwardingSource(body.source()) {
+      override fun close() {
+        val thread = Thread.currentThread().name
+        closeThread.set(thread)
+        closeCount.incrementAndGet()
+        close.countDown()
+        super.close()
+        if (thread.startsWith("fake-main")) throw IllegalStateException("response closed on fake-main")
+      }
+    }.buffer()
+  }
+
+  private class RecordingDispatcher(private val executor: java.util.concurrent.ExecutorService) : CoroutineDispatcher() {
+    val resumeQueued = CountDownLatch(1)
+    private val recordNextDispatch = AtomicBoolean()
+
+    fun recordNextDispatch() {
+      recordNextDispatch.set(true)
+    }
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+      if (recordNextDispatch.compareAndSet(true, false)) resumeQueued.countDown()
+      executor.execute(block)
+    }
+
   }
 
   private class Tls(val socketFactory: SSLSocketFactory, val trustManager: X509TrustManager)
