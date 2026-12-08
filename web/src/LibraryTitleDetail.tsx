@@ -16,6 +16,7 @@ import { audioFactsText, audioFormat } from "./release-audio";
 import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
 import { useSourceInspection } from "./source-inspection";
+import { trailerAction } from "./trailers";
 import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
 
 export interface LibraryTitleDetailProps {
@@ -381,11 +382,17 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   // The chips are the hero's own row rather than the first line of the copy: the corner art sits
   // beside that row, and a row it narrows is a row that wraps on a phone. The star lives with the
   // other secondary actions, so a row of chips no longer has to lead with it.
-  // The title's own actions also join the kind at the top: following, the favourite and a list
-  // concern the whole title, so a series does not hide them under its episodes. The favourite and
-  // the list stay in the action row as well, where they have always been.
+  // The title's own actions also join the kind at the top: the trailer, following, the favourite
+  // and a list concern the whole title, so a series does not hide them under its episodes. They
+  // stay in the action row under Play as well, where they have always been.
   const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
-  const titleActions = onToggleFavorite || onAddToList ? <>
+  const topTrailer = trailerAction(trailer, secureMode ?? false);
+  const titleActions = topTrailer || onToggleFavorite || onAddToList ? <>
+    {topTrailer && (topTrailer.kind === "external"
+      ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")}>
+        <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
+      : <button type="button" className="title-action trailer" title={t("trailers.openHint")} aria-label={t("trailers.watch")}
+        onClick={() => onTrailer?.(topTrailer.trailer)}><Play/><span className="title-action-label">{t("detail.action.trailer")}</span></button>)}
     {onToggleFavorite && <button type="button" className={`title-action watch-star${favorite ? " on" : ""}`} aria-pressed={favorite ?? false}
       disabled={favoriteDisabled ?? false} aria-label={favoriteName} title={favoriteTitle ?? favoriteName}
       onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}

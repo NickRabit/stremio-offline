@@ -237,15 +237,21 @@ pauses MDBList lookups when the service asks it to retry later.
 In the full title detail on the web and desktop, the ratings row is also where
 the title's sites are linked. Each score opens its own page on that site: IMDb,
 TMDB, Rotten Tomatoes, Metacritic and Letterboxd. The site chips that used to
-sit above the title are gone from the three full details. The catalogue side
-panel and the library menu keep them, because they have no ratings row.
+sit above the title are gone from the three full details and from the catalogue
+side panel, which draws the same ratings row under its facts. The library menu
+keeps them, because it has no ratings row.
 
 The row above the title holds the kind (film or series) and the title's own
 actions, in this order: following (a catalogue series), the favourite star and
 Add to list. They concern the whole title, so a series no longer hides them
 under its episode list. The favourite and the list stay in the action row under
 Play as well. The kind sits on the left and the actions gather on the right.
-On a phone the actions are round icons without labels.
+On a phone the actions are round icons without labels. The trailer leads them,
+and stays under Play too.
+
+The catalogue side panel is narrower, so its whole row sits on the right: the
+kind, the trailer, following, the list star, Add to list and the way into the
+full detail.
 
 - **Sites without a score.** A site with a page but no score is still a link:
   IMDb or TMDB without a score, and ČSFD.
