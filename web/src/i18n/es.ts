@@ -1531,7 +1531,7 @@ export const es: Catalog = {
   "addons.homeRowsAllNote": "Todas, incluidas las que el complemento añada después.",
   "addons.homeRowsSearch": "Buscar catálogo",
   "addons.homeRowsNoMatch": "Ningún catálogo coincide con la búsqueda.",
-  "addons.accessOf": "{count} de {total} cuentas",
+  "addons.accessOf": "{count} de {total}",
   "addons.accessAll": "Todos",
   "addons.accessNone": "Nadie",
   "addons.accessWhat": "Una cuenta sin acceso no ve el complemento en absoluto: ni catálogos, ni búsqueda, ni fuentes. Los administradores siempre lo tienen.",

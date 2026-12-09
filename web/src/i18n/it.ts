@@ -1531,7 +1531,7 @@ export const it: Catalog = {
   "addons.homeRowsAllNote": "Tutte, anche quelle che il componente aggiungerà in seguito.",
   "addons.homeRowsSearch": "Cerca catalogo",
   "addons.homeRowsNoMatch": "Nessun catalogo corrisponde alla ricerca.",
-  "addons.accessOf": "{count} account su {total}",
+  "addons.accessOf": "{count} su {total}",
   "addons.accessAll": "Tutti",
   "addons.accessNone": "Nessuno",
   "addons.accessWhat": "Un account senza accesso non vede affatto il componente: né cataloghi, né ricerca, né fonti. Gli amministratori lo hanno sempre.",

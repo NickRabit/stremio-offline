@@ -458,7 +458,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
             {behaviourCheck("showInContinueWatching", t("addons.showInContinueWatching"), t("addons.showInContinueWatchingHint"))}
           </div>
         </section>}
-        {draft.role === "source" && <p className="addon-role-keeps">{t("addons.roleSourceKeeps")}</p>}
+        {draft.role === "source" && catalogDefinitions.length > 0 && <p className="addon-role-keeps">{t("addons.roleSourceKeeps")}</p>}
         <section className="addon-edit-section">
           <div className="addon-edit-head">
             <h3>{t("addons.sectionAccess")}</h3>

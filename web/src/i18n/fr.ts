@@ -1531,7 +1531,7 @@ export const fr: Catalog = {
   "addons.homeRowsAllNote": "Toutes, y compris celles que l’extension ajoutera plus tard.",
   "addons.homeRowsSearch": "Rechercher un catalogue",
   "addons.homeRowsNoMatch": "Aucun catalogue ne correspond à la recherche.",
-  "addons.accessOf": "{count} comptes sur {total}",
+  "addons.accessOf": "{count} sur {total}",
   "addons.accessAll": "Tout le monde",
   "addons.accessNone": "Personne",
   "addons.accessWhat": "Un compte sans accès ne voit pas du tout l’extension : ni catalogues, ni recherche, ni sources. Les administrateurs l’ont toujours.",

@@ -257,9 +257,9 @@ it("saves access without dropping ids the account list does not show", async () 
   expect(visibleLabels).toEqual(["Access for kid", "Access for off"]);
   // The kept administrator id has no switch, so only the ticked "off" counts.
   const summary = () => section("Access")?.querySelector(".addon-edit-head-actions small")?.textContent;
-  expect(summary()).toBe("0 of 1 accounts");
+  expect(summary()).toBe("0 of 1");
   await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Access for kid"]')!.click(); });
-  expect(summary()).toBe("1 of 1 accounts");
+  expect(summary()).toBe("1 of 1");
   await act(async () => { button("Save changes")!.click(); });
   await act(async () => { await Promise.resolve(); });
 
@@ -292,11 +292,11 @@ it("explains dormant access rows, keeps them editable, and applies Everyone or N
   expect(access.textContent).toContain("The account is disabled. Access stays saved.");
   expect(access.textContent).toContain("Child");
   expect(access.textContent).toContain("User");
-  expect(access.querySelector(".addon-edit-head-actions small")?.textContent).toBe("0 of 1 accounts");
+  expect(access.querySelector(".addon-edit-head-actions small")?.textContent).toBe("0 of 1");
 
   await act(async () => { button("Everyone")!.click(); });
   expect([...access.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every((input) => input.checked)).toBe(true);
-  expect(access.querySelector(".addon-edit-head-actions small")?.textContent).toBe("1 of 1 accounts");
+  expect(access.querySelector(".addon-edit-head-actions small")?.textContent).toBe("1 of 1");
   await act(async () => { button("Nobody")!.click(); });
   expect([...access.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].some((input) => input.checked)).toBe(false);
 
@@ -414,6 +414,13 @@ it("hides Home and Behaviour for the source role without losing their draft valu
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Show in Continue watching"]')!.checked).toBe(false);
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Show on Home"]')!.checked).toBe(false);
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Top (movie)"]')!.checked).toBe(false);
+});
+
+it("a sources-only addon without catalogs does not talk about catalog settings", async () => {
+  await render([addon({ role: "source", manifest: { ...addon().manifest, catalogs: [], resources: ["stream"] } })]);
+  await openEditor();
+  expect(host.textContent).toContain("Sources to play only. Its catalogs and search are not used.");
+  expect(host.textContent).not.toContain("The catalog settings stay saved; this role just does not use them.");
 });
 
 it("shows the masked address until Change reveals and saves the full URL", async () => {

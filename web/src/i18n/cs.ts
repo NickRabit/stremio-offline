@@ -1605,7 +1605,7 @@ export const cs: Catalog = {
   "addons.homeRowsAllNote": "Všechny, i ty, které doplněk přidá později.",
   "addons.homeRowsSearch": "Hledat katalog",
   "addons.homeRowsNoMatch": "Hledání neodpovídá žádný katalog.",
-  "addons.accessOf": "{count} z {total} účtů",
+  "addons.accessOf": "{count} z {total}",
   "addons.accessAll": "Všem",
   "addons.accessNone": "Nikomu",
   "addons.accessWhat": "Kdo přístup nemá, doplněk vůbec nevidí: jeho katalogy, hledání ani zdroje. Správci ho mají vždy.",

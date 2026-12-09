@@ -1531,7 +1531,7 @@ export const de: Catalog = {
   "addons.homeRowsAllNote": "Alle, auch solche, die das Add-on später hinzufügt.",
   "addons.homeRowsSearch": "Katalog suchen",
   "addons.homeRowsNoMatch": "Kein Katalog passt zur Suche.",
-  "addons.accessOf": "{count} von {total} Konten",
+  "addons.accessOf": "{count} von {total}",
   "addons.accessAll": "Allen",
   "addons.accessNone": "Niemandem",
   "addons.accessWhat": "Ein Konto ohne Zugriff sieht das Add-on gar nicht: keine Kataloge, keine Suche, keine Quellen. Administratoren haben ihn immer.",

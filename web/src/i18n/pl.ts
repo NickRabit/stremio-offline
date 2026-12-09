@@ -1533,7 +1533,7 @@ export const pl: Catalog = {
   "addons.homeRowsAllNote": "Wszystkie, także te, które dodatek doda później.",
   "addons.homeRowsSearch": "Szukaj katalogu",
   "addons.homeRowsNoMatch": "Żaden katalog nie pasuje do wyszukiwania.",
-  "addons.accessOf": "{count} z {total} kont",
+  "addons.accessOf": "{count} z {total}",
   "addons.accessAll": "Wszystkim",
   "addons.accessNone": "Nikomu",
   "addons.accessWhat": "Konto bez dostępu w ogóle nie widzi dodatku: ani katalogów, ani wyszukiwania, ani źródeł. Administratorzy mają go zawsze.",

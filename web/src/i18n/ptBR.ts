@@ -1531,7 +1531,7 @@ export const ptBR: Catalog = {
   "addons.homeRowsAllNote": "Todas, inclusive as que o complemento adicionar depois.",
   "addons.homeRowsSearch": "Buscar catálogo",
   "addons.homeRowsNoMatch": "Nenhum catálogo corresponde à busca.",
-  "addons.accessOf": "{count} de {total} contas",
+  "addons.accessOf": "{count} de {total}",
   "addons.accessAll": "Todos",
   "addons.accessNone": "Ninguém",
   "addons.accessWhat": "Uma conta sem acesso não vê o complemento: nem catálogos, nem busca, nem fontes. Os administradores sempre têm acesso.",

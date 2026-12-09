@@ -1533,7 +1533,7 @@ export const ru: Catalog = {
   "addons.homeRowsAllNote": "Все, включая те, что дополнение добавит позже.",
   "addons.homeRowsSearch": "Искать каталог",
   "addons.homeRowsNoMatch": "Ни один каталог не подходит под поиск.",
-  "addons.accessOf": "{count} из {total} аккаунтов",
+  "addons.accessOf": "{count} из {total}",
   "addons.accessAll": "Всем",
   "addons.accessNone": "Никому",
   "addons.accessWhat": "Аккаунт без доступа вообще не видит дополнение: ни каталогов, ни поиска, ни источников. У администраторов доступ есть всегда.",

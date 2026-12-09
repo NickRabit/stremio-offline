@@ -1608,7 +1608,7 @@ export const en = {
   "addons.homeRowsAllNote": "All of them, including ones the addon adds later.",
   "addons.homeRowsSearch": "Search catalogs",
   "addons.homeRowsNoMatch": "No catalog matches the search.",
-  "addons.accessOf": "{count} of {total} accounts",
+  "addons.accessOf": "{count} of {total}",
   "addons.accessAll": "Everyone",
   "addons.accessNone": "Nobody",
   "addons.accessWhat": "An account without access does not see the addon at all: no catalogs, search or sources. Administrators always have it.",

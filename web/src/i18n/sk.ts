@@ -1533,7 +1533,7 @@ export const sk: Catalog = {
   "addons.homeRowsAllNote": "Všetky, aj tie, ktoré doplnok pridá neskôr.",
   "addons.homeRowsSearch": "Hľadať katalóg",
   "addons.homeRowsNoMatch": "Vyhľadávaniu nezodpovedá žiadny katalóg.",
-  "addons.accessOf": "{count} z {total} účtov",
+  "addons.accessOf": "{count} z {total}",
   "addons.accessAll": "Všetkým",
   "addons.accessNone": "Nikomu",
   "addons.accessWhat": "Kto prístup nemá, doplnok vôbec nevidí: jeho katalógy, vyhľadávanie ani zdroje. Správcovia ho majú vždy.",
