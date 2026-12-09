@@ -934,6 +934,7 @@ fun Shell(
     blocked = player != null || lifecycleState != Lifecycle.State.RESUMED,
     onAction = ::onHomeAction,
     now = idleNow,
+    isBlocked = { player != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
   )
 }
 

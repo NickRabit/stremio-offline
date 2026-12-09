@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -42,6 +45,15 @@ fun IdleScreen(
   imageUrl: (String) -> String?,
   modifier: Modifier = Modifier,
 ) {
+  val loader = sessionImageLoader()
+  val context = LocalContext.current
+  val screen = LocalContext.current.resources.displayMetrics
+  // The next picture is fetched while this one is shown, so the fade never goes to black first.
+  LaunchedEffect(slides, index) {
+    if (slides.size < 2) return@LaunchedEffect
+    val next = imageUrl(slides[(index + 1).mod(slides.size)].image) ?: return@LaunchedEffect
+    loader.enqueue(ImageRequest.Builder(context).data(next).size(screen.widthPixels, screen.heightPixels).build())
+  }
   Box(modifier.fillMaxSize().background(Color.Black).testTag(TagIdleScreen)) {
     if (slides.isEmpty()) return@Box
     Crossfade(
@@ -54,7 +66,7 @@ fun IdleScreen(
         AsyncImage(
           model = imageUrl(slide.image),
           contentDescription = null,
-          imageLoader = sessionImageLoader(),
+          imageLoader = loader,
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
         )

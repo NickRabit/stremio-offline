@@ -294,4 +294,91 @@ class IdleHostTest {
     compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
     assertEquals(1, api.homeRequests.size)
   }
+
+  @Test
+  fun `a player that opened before the recomposition wins at once and its keys pass through`() {
+    val api = api(card("first", "First"))
+    val actions = mutableListOf<HomeAction>()
+    var playerOpen = false
+    compose.setContent {
+      IdleHost(
+        api = api,
+        minutes = 10,
+        blocked = false,
+        onAction = { actions += it },
+        now = { compose.mainClock.currentTime },
+        isBlocked = { playerOpen },
+      )
+    }
+    compose.waitForIdle()
+    advance(10 * 60_000L)
+    settle()
+    compose.onNodeWithTag(TagIdleScreen).assertExists()
+
+    // The player has taken over but no frame has passed: its keys must not be eaten.
+    playerOpen = true
+    assertFalse(IdleInput.key(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER), now = compose.mainClock.currentTime))
+    assertFalse(IdleInput.key(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER), now = compose.mainClock.currentTime))
+    assertTrue(actions.isEmpty())
+  }
+
+  @Test
+  fun `a player opened while the slides load cancels the show`() {
+    var playerOpen = false
+    val api = FakeTvApi().apply {
+      homeHandler = {
+        playerOpen = true
+        HomeResponseDto(
+          order = listOf(HomeOrderEntry("tonight")),
+          rows = mapOf("tonight" to row(card("first", "First"))),
+        )
+      }
+    }
+    compose.setContent {
+      IdleHost(
+        api = api,
+        minutes = 10,
+        blocked = false,
+        onAction = {},
+        now = { compose.mainClock.currentTime },
+        isBlocked = { playerOpen },
+      )
+    }
+    compose.waitForIdle()
+    advance(10 * 60_000L)
+    settle()
+
+    assertEquals(1, api.homeRequests.size)
+    compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
+  }
+
+  @Test
+  fun `closing the player starts the full wait over`() {
+    val api = api(card("first", "First"))
+    val blocked = mutableStateOf(true)
+    compose.setContent {
+      IdleHost(
+        api = api,
+        minutes = 10,
+        blocked = blocked.value,
+        onAction = {},
+        now = { compose.mainClock.currentTime },
+      )
+    }
+    compose.waitForIdle()
+    advance(30 * 60_000L)
+    compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
+    assertTrue(api.homeRequests.isEmpty())
+
+    blocked.value = false
+    settle()
+    advance(10 * 60_000L - 1_000)
+    compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
+    assertTrue(api.homeRequests.isEmpty())
+
+    // The timer restarts on the frame that brought the change, a frame after the flip.
+    advance(1_100)
+    settle()
+    compose.onNodeWithTag(TagIdleScreen).assertExists()
+  }
 }

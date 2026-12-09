@@ -32,12 +32,15 @@ fun IdleHost(
   blocked: Boolean,
   onAction: (HomeAction) -> Unit,
   now: () -> Long = SystemClock::uptimeMillis,
+  /** The same condition read live, for the moments between a change and the recomposition that
+   *  brings [blocked]: the player opening or the app stopping must win at once. */
+  isBlocked: () -> Boolean = { blocked },
 ) {
   var showing by remember { mutableStateOf(false) }
   var slides by remember { mutableStateOf<List<IdleSlide>>(emptyList()) }
   var index by remember { mutableIntStateOf(0) }
   val active = showing && !blocked
-  val blockedNow by rememberUpdatedState(blocked)
+  val blockedLive by rememberUpdatedState(isBlocked)
   val actionNow by rememberUpdatedState(onAction)
 
   LaunchedEffect(blocked) {
@@ -52,7 +55,7 @@ fun IdleHost(
     IdleInput.lastInput.collectLatest { lastInput ->
       val remaining = lastInput + waitMs - now()
       if (remaining > 0) delay(remaining)
-      if (IdleInput.lastInput.value + waitMs > now()) return@collectLatest
+      if (IdleInput.lastInput.value + waitMs > now() || blockedLive()) return@collectLatest
 
       val fetched = try {
         val response = api.home(IdleRows)
@@ -62,11 +65,14 @@ fun IdleHost(
       } catch (_: Exception) {
         emptyList<HomeRow>()
       }
-      slides = idleSlides(fetched)
-      if (slides.isEmpty() || blocked) {
-        if (!blocked) IdleInput.lastInput.value = now()
+      val found = idleSlides(fetched)
+      // The fetch takes time: input or a player opened meanwhile cancels the show.
+      if (IdleInput.lastInput.value + waitMs > now() || blockedLive()) return@collectLatest
+      if (found.isEmpty()) {
+        IdleInput.lastInput.value = now()
         return@collectLatest
       }
+      slides = found
       index = 0
       showing = true
     }
@@ -80,8 +86,8 @@ fun IdleHost(
     }
   }
 
-  // The interceptors run from the activity, outside composition: a hide is announced at once, or the
-  // shell would not hear of it until something else in Compose changed.
+  // The interceptors run from the activity, outside composition; the hide is applied at once
+  // instead of on the next frame.
   fun hide() {
     showing = false
     Snapshot.sendApplyNotifications()
@@ -89,7 +95,7 @@ fun IdleHost(
 
   DisposableEffect(Unit) {
     val keyInterceptor: (KeyEvent) -> Boolean = key@{ event ->
-      if (!showing || blockedNow) return@key false
+      if (!showing || blockedLive()) return@key false
       if (event.action == KeyEvent.ACTION_UP) {
         val card = slides.getOrNull(index)?.card
         hide()
@@ -98,7 +104,7 @@ fun IdleHost(
       true
     }
     val touchInterceptor = touch@{
-      if (!showing || blockedNow) return@touch false
+      if (!showing || blockedLive()) return@touch false
       hide()
       true
     }
