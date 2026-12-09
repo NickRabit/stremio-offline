@@ -721,6 +721,37 @@ describe("CatalogueTitleDetail series", () => {
     expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: "large" }), expect.objectContaining({ season: 1, episode: 1, videoId: "tt-series:1:1" }), false);
   });
 
+  it("keeps the last source box standing, dimmed, while another season's episode is still read", async () => {
+    const allVideos = [episode("tt-series:1:1", 1, 1, "The first one"), episode("tt-series:2:1", 2, 1, "The next season")];
+    providerReply = () => json([{ key: "fast", name: "Fast" }, { key: "slow", name: "Slow" }]);
+    const slow = deferred<Response>();
+    // The quick addon has nothing for the new episode; the other one has not answered yet.
+    streamReply = (url) => url.searchParams.get("addon") === "slow" ? slow.promise : json([]);
+    await render({
+      target: { type: "series", id: "tt-series", name: "A show", season: 1, episode: 1, videoId: "tt-series:1:1", initialMeta: series(allVideos) },
+      initialSources: [addon("old", "Old episode row", 1_000)],
+    });
+    await until(() => host.querySelector(".detail-tech")?.textContent?.includes("Old episode row") === true);
+    const box = () => host.querySelector<HTMLElement>(".library-title-detail > dl");
+    const picker = host.querySelector<HTMLSelectElement>(".catalogue-episodes .season-select")!;
+    await act(async () => {
+      picker.value = "2";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await until(() => calls.streams.some((url) => url.searchParams.get("addon") === "fast"));
+    for (let step = 0; step < 3; step += 1) await flush();
+    expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
+    expect(box()?.classList.contains("detail-tech-stale")).toBe(true);
+    expect(box()?.textContent).toContain("Old episode row");
+    expect(box()?.hasAttribute("inert")).toBe(true);
+    expect(box()?.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => { slow.resolve(json([addon("new", "New episode row", 2_000)])); });
+    await until(() => box()?.textContent?.includes("New episode row") === true);
+    expect(box()?.classList.contains("detail-tech-stale")).toBe(false);
+    expect(host.querySelectorAll(".library-title-detail > dl")).toHaveLength(1);
+  });
+
   it("offline, offers the local copy for an episode the addon names by its own id", async () => {
     const hung = new Promise<Response>(() => undefined);
     localReply = () => json([local("Show/S01E02.mkv", "S01E02.mkv")]);

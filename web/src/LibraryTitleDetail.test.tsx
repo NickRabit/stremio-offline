@@ -1188,10 +1188,24 @@ describe("LibraryTitleDetail hero slots and the source that will play", () => {
     }] });
     expect(host.querySelector(".detail-tech")!.textContent).toContain("Films");
     expect(host.querySelector(".source-file")!.textContent).toBe("Heat.mkv");
-    rerender({ sources: null });
+    rerender({ identityKey: "t2", sources: null });
     expect(host.querySelector(".library-detail-source.detail-skeleton")).not.toBeNull();
     expect(host.querySelector(".detail-tech")).toBeNull();
     expect(host.querySelector(".source-file")).toBeNull();
+  });
+
+  it("keeps another episode's source box dimmed in place of the skeleton while its own is read", () => {
+    const heat = { sourceId: "lib:Films/Heat.mkv", kind: "library", playable: true, localPath: "Films/Heat.mkv", libraryName: "Films",
+      name: "Heat.mkv", behaviorHints: { filename: "Heat.mkv" } } as const;
+    render({ identityKey: "show:1:1", backdropKey: "show", sources: [heat] });
+    rerender({ identityKey: "show:2:1", backdropKey: "show", sources: null });
+    const stale = host.querySelector(".detail-tech.detail-tech-stale")!;
+    expect(stale.querySelector(".source-file")!.textContent).toBe("Heat.mkv");
+    expect(stale.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
+    rerender({ identityKey: "film", sources: null });
+    expect(host.querySelector(".detail-tech")).toBeNull();
+    expect(host.querySelector(".detail-tech-skeleton")).not.toBeNull();
   });
 
   it("draws the ratings that are known and leaves the row out when none are", () => {

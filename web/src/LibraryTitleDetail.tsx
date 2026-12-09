@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { cloneElement, Fragment, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -298,6 +298,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const pickerWanted = useRef(false);
   const seenRequest = useRef(pickerRequest);
   const seenIdentity = useRef(identityKey);
+  const lastTech = useRef<{ scope: string; box: ReactElement<HTMLAttributes<HTMLElement>> } | null>(null);
   if (identityKey !== seenIdentity.current) { seenIdentity.current = identityKey; pickerWanted.current = false; }
   if (pickerRequest !== seenRequest.current) { seenRequest.current = pickerRequest; pickerWanted.current = true; }
   useEffect(() => {
@@ -467,6 +468,70 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     open: () => onGallery(gallery ?? [], undefined),
   } : undefined;
 
+  const techBox: ReactElement<HTMLAttributes<HTMLElement>> | null = sources !== null && (ruleRefusal || shown) ? <dl className="detail-tech">
+    <dt>{t("detail.tech.source")}</dt>
+    <dd>
+      {ruleRefusal || !shown ? t("detail.willPlayChoose") : <>
+        {versionName && <strong className="detail-version">{versionName}</strong>}
+        {/* The place may be shortened on a narrow screen; the size never is. */}
+        {sourceLabel && <span className="source-line" title={sourceLabel}>
+          {placeName && <span className="source-place">{placeName}</span>}
+          {sizeLabel && <span className="source-size">{placeName ? ` · ${sizeLabel}` : sizeLabel}</span>}
+        </span>}
+        {moreCount > 0 && <button type="button" className="detail-versions" onClick={openPicker}>
+          {t("detail.moreVersions", { count: moreCount })} <ChevronDown/>
+        </button>}
+      </>}
+    </dd>
+    {/* Every row stands from the start, so nothing below moves as the file is read: a value
+        still on its way pulses in place, one nobody can tell reads as a dash. */}
+    {shown && <>
+      <dt>{t("detail.tech.video")}</dt>
+      {!(video || releaseHeight || readTracks?.videoHeight || addonQuality) ? techPending(checking) : <>
+        <dd>{video
+          ? <>{video.height}{video.tags.map((tag) => <span key={tag.text} className={tag.hdr ? "tag hdr" : "tag"}>{tag.text}</span>)}</>
+          : releaseHeight ? t("rules.resolutionValue", { height: Number(releaseHeight) })
+            : readTracks?.videoHeight ? t("rules.resolutionValue", { height: readTracks.videoHeight }) : addonQuality}</dd>
+      </>}
+      <dt>{t("detail.tech.audio")}</dt>
+      {!(audioNames.length > 0 || audioTag || inspectedAudio || audioUntagged) ? techPending(checking) : <>
+        <dd>{inspectedAudio
+          ? <>
+            {checkedAudioNames.join(", ")}
+            {audioTag && <span className="tag">{audioTag}</span>}
+            {fromFileTag}
+            {preferredMissingName && <span className="tag missing">
+              {t("detail.tech.missingLanguage", { language: preferredMissingName })}
+            </span>}
+          </>
+          : <>
+            {audioNames.join(", ")}
+            {audioTag && <span className="tag">{audioTag}</span>}
+            {checking && <span className="checking">{t("sources.probing")}</span>}
+            {audioUntagged && <span className="note">{t("detail.tech.languageUnknown")}</span>}
+          </>}</dd>
+      </>}
+      <dt>{t("detail.tech.subtitles")}</dt>
+      {!(subtitleNames.length > 0 || addonSubtitleCount > 0 || inspectedSubtitles || noSubtitleTracks) ? techPending(checking) : <>
+        <dd>
+          {inspectedSubtitles
+            ? <>{checkedSubtitleNames.join(", ")}{fromFileTag}</>
+            : noSubtitleTracks ? t("detail.tech.noneInFile") : subtitleNames.join(", ")}
+          {addonSubtitleCount > 0 && <span>{t("detail.subtitlesFromAddons", { count: addonSubtitleCount })}</span>}
+        </dd>
+      </>}
+      <dt>{t("detail.tech.file")}</dt>
+      <dd>{fileName && fileName !== placeName ? <span className="source-file" title={fileName}>{fileName}</span> : <span className="tech-none">—</span>}</dd>
+      {added && <>
+        <dt>{t("detail.tech.added")}</dt>
+        <dd>{added}</dd>
+      </>}
+    </>}
+  </dl> : null;
+  const techScope = backdropKey ?? identityKey;
+  if (techBox) lastTech.current = { scope: techScope, box: techBox };
+  const staleTech = lastTech.current?.scope === techScope ? lastTech.current.box : null;
+
   return <div className="library-title-detail"
     style={backdrop ? undefined : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
     <DetailBackdrop url={backdrop}/>
@@ -555,70 +620,14 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     </dl>}
     {/* The box keeps its place while the version is still being found, an episode's too, so the
         list below never drops when it lands. */}
-    {!sourceError && !deferred && (placeholder == null || Boolean(episodeCard)) && (sources === null || (!ruleRefusal && !shown && pickable.length > 0)) && <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
-      {TECH_SKELETON_ROWS.map((key) => <Fragment key={key}><dt>{t(key)}</dt><dd><i/></dd></Fragment>)}
-      {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
-    </dl>}
-    {sources !== null && (ruleRefusal || shown) && <dl className="detail-tech">
-      <dt>{t("detail.tech.source")}</dt>
-      <dd>
-        {ruleRefusal || !shown ? t("detail.willPlayChoose") : <>
-          {versionName && <strong className="detail-version">{versionName}</strong>}
-          {/* The place may be shortened on a narrow screen; the size never is. */}
-          {sourceLabel && <span className="source-line" title={sourceLabel}>
-            {placeName && <span className="source-place">{placeName}</span>}
-            {sizeLabel && <span className="source-size">{placeName ? ` · ${sizeLabel}` : sizeLabel}</span>}
-          </span>}
-          {moreCount > 0 && <button type="button" className="detail-versions" onClick={openPicker}>
-            {t("detail.moreVersions", { count: moreCount })} <ChevronDown/>
-          </button>}
-        </>}
-      </dd>
-      {/* Every row stands from the start, so nothing below moves as the file is read: a value
-          still on its way pulses in place, one nobody can tell reads as a dash. */}
-      {shown && <>
-        <dt>{t("detail.tech.video")}</dt>
-        {!(video || releaseHeight || readTracks?.videoHeight || addonQuality) ? techPending(checking) : <>
-          <dd>{video
-            ? <>{video.height}{video.tags.map((tag) => <span key={tag.text} className={tag.hdr ? "tag hdr" : "tag"}>{tag.text}</span>)}</>
-            : releaseHeight ? t("rules.resolutionValue", { height: Number(releaseHeight) })
-              : readTracks?.videoHeight ? t("rules.resolutionValue", { height: readTracks.videoHeight }) : addonQuality}</dd>
-        </>}
-        <dt>{t("detail.tech.audio")}</dt>
-        {!(audioNames.length > 0 || audioTag || inspectedAudio || audioUntagged) ? techPending(checking) : <>
-          <dd>{inspectedAudio
-            ? <>
-              {checkedAudioNames.join(", ")}
-              {audioTag && <span className="tag">{audioTag}</span>}
-              {fromFileTag}
-              {preferredMissingName && <span className="tag missing">
-                {t("detail.tech.missingLanguage", { language: preferredMissingName })}
-              </span>}
-            </>
-            : <>
-              {audioNames.join(", ")}
-              {audioTag && <span className="tag">{audioTag}</span>}
-              {checking && <span className="checking">{t("sources.probing")}</span>}
-              {audioUntagged && <span className="note">{t("detail.tech.languageUnknown")}</span>}
-            </>}</dd>
-        </>}
-        <dt>{t("detail.tech.subtitles")}</dt>
-        {!(subtitleNames.length > 0 || addonSubtitleCount > 0 || inspectedSubtitles || noSubtitleTracks) ? techPending(checking) : <>
-          <dd>
-            {inspectedSubtitles
-              ? <>{checkedSubtitleNames.join(", ")}{fromFileTag}</>
-              : noSubtitleTracks ? t("detail.tech.noneInFile") : subtitleNames.join(", ")}
-            {addonSubtitleCount > 0 && <span>{t("detail.subtitlesFromAddons", { count: addonSubtitleCount })}</span>}
-          </dd>
-        </>}
-        <dt>{t("detail.tech.file")}</dt>
-        <dd>{fileName && fileName !== placeName ? <span className="source-file" title={fileName}>{fileName}</span> : <span className="tech-none">—</span>}</dd>
-        {added && <>
-          <dt>{t("detail.tech.added")}</dt>
-          <dd>{added}</dd>
-        </>}
-      </>}
-    </dl>}
+    {!sourceError && !deferred && (placeholder == null || Boolean(episodeCard)) && (sources === null || (placeholder === null && !pickable.length) || (!ruleRefusal && !shown && pickable.length > 0)) && (staleTech
+      // Another episode of the same title keeps the last box standing, dimmed, until its own lands.
+      ? cloneElement(staleTech, { className: "detail-tech detail-tech-stale", role: "status", "aria-label": t("common.loading"), "aria-busy": true, inert: true })
+      : <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
+        {TECH_SKELETON_ROWS.map((key) => <Fragment key={key}><dt>{t(key)}</dt><dd><i/></dd></Fragment>)}
+        {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
+      </dl>)}
+    {techBox}
     {episodes}
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}

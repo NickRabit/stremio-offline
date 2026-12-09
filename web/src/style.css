@@ -3846,3 +3846,4 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .episode-card h3{min-height:calc(1.35em * 2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 
+.detail-tech.detail-tech-stale{opacity:.45;transition:opacity .15s ease}
