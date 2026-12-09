@@ -12,7 +12,10 @@ kept apart from everybody else's, and its unfinished downloads belong to it.
 
 Addons have three orders: **Sources**, **Catalogs** and **Search**, all edited in
 **Settings → Add-ons**. The sources order is the original addon order and also
-ranks streams and subtitles. An administrator sets the instance defaults.
+ranks streams and subtitles. The catalogs order also arranges the addon rows of
+the default Home once somebody sets one; until then Home keeps the instance
+order, and an account that arranged its own Home keeps its layout. An
+administrator sets the instance defaults.
 An ordinary account may set its own order for any of the three; its catalogs and
 search orders start with its own list, then follow the administrator's list for
 that resource, then its sources order, and finally any addon neither list names

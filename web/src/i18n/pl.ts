@@ -1486,7 +1486,7 @@ export const pl: Catalog = {
   "addons.orderStreams": "Źródła",
   "addons.orderCatalogs": "Katalogi",
   "addons.orderSearch": "Wyszukiwanie",
-  "addons.orderCatalogsText": "Kolejność, w jakiej są oferowane katalogi dodatków.",
+  "addons.orderCatalogsText": "Kolejność, w jakiej są oferowane katalogi dodatków i układane domyślne rzędy strony głównej. Własny układ strony głównej ma pierwszeństwo.",
   "addons.orderSearchText": "Kolejność, w jakiej są wyświetlane wyniki wyszukiwania z dodatków.",
   "addons.orderFollowsSources": "Dopóki jej nie zmienisz, odpowiada kolejności źródeł.",
   "addons.orderFollowsInstance": "Dopóki jej nie zmienisz, odpowiada kolejności ustawionej przez administratora.",

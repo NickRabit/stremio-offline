@@ -1558,7 +1558,7 @@ export const cs: Catalog = {
   "addons.orderStreams": "Zdroje",
   "addons.orderCatalogs": "Katalogy",
   "addons.orderSearch": "Hledání",
-  "addons.orderCatalogsText": "V jakém pořadí se nabízejí katalogy doplňků.",
+  "addons.orderCatalogsText": "V jakém pořadí se nabízejí katalogy doplňků a řadí výchozí řady na Domově. Vlastní rozvržení Domova má přednost.",
   "addons.orderSearchText": "V jakém pořadí se řadí výsledky hledání z doplňků.",
   "addons.orderFollowsSources": "Dokud ho nezměníte, řídí se pořadím zdrojů.",
   "addons.orderOwn": "Nastaveno zvlášť, nezávisle na pořadí zdrojů.",

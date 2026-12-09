@@ -1484,7 +1484,7 @@ export const es: Catalog = {
   "addons.orderStreams": "Fuentes",
   "addons.orderCatalogs": "Catálogos",
   "addons.orderSearch": "Búsqueda",
-  "addons.orderCatalogsText": "El orden en que se ofrecen los catálogos de los complementos.",
+  "addons.orderCatalogsText": "El orden en que se ofrecen los catálogos de los complementos y se colocan las filas predeterminadas de Inicio. Una distribución propia de Inicio tiene prioridad.",
   "addons.orderSearchText": "El orden en que se muestran los resultados de búsqueda de los complementos.",
   "addons.orderFollowsSources": "Sigue el orden de las fuentes hasta que lo cambie.",
   "addons.orderFollowsInstance": "Sigue el orden fijado por el administrador hasta que lo cambie.",

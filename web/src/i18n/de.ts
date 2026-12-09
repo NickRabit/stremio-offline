@@ -1484,7 +1484,7 @@ export const de: Catalog = {
   "addons.orderStreams": "Quellen",
   "addons.orderCatalogs": "Kataloge",
   "addons.orderSearch": "Suche",
-  "addons.orderCatalogsText": "In welcher Reihenfolge die Kataloge der Add-ons angeboten werden.",
+  "addons.orderCatalogsText": "In welcher Reihenfolge die Kataloge der Add-ons angeboten und die Standardreihen der Startseite angeordnet werden. Ein eigenes Startseiten-Layout hat Vorrang.",
   "addons.orderSearchText": "In welcher Reihenfolge Suchergebnisse der Add-ons erscheinen.",
   "addons.orderFollowsSources": "Folgt der Reihenfolge der Quellen, bis Sie sie ändern.",
   "addons.orderFollowsInstance": "Folgt der vom Administrator festgelegten Reihenfolge, bis Sie sie ändern.",

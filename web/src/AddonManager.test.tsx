@@ -240,12 +240,12 @@ it("falls back to the grouped streams view when no catalog addon remains", async
   });
   await render([source, first], { admin: false });
   await act(async () => { button("Catalogs")!.click(); });
-  await vi.waitFor(() => expect(host.textContent).toContain("The order in which addon catalogs are offered."));
+  await vi.waitFor(() => expect(host.textContent).toContain("The order in which addon catalogs are offered and default Home rows are arranged."));
 
   await render([source], { admin: false });
   expect(host.querySelector(".addon-order-tabs")).toBeNull();
   expect(host.textContent).toContain("Stream sources");
-  expect(host.textContent).not.toContain("The order in which addon catalogs are offered.");
+  expect(host.textContent).not.toContain("The order in which addon catalogs are offered and default Home rows are arranged.");
 });
 
 it("says it is loading instead of claiming no catalog addon while the orders are on their way", async () => {

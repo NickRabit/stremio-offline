@@ -1484,7 +1484,7 @@ export const fr: Catalog = {
   "addons.orderStreams": "Sources",
   "addons.orderCatalogs": "Catalogues",
   "addons.orderSearch": "Recherche",
-  "addons.orderCatalogsText": "L’ordre dans lequel les catalogues des extensions sont proposés.",
+  "addons.orderCatalogsText": "L’ordre dans lequel les catalogues des extensions sont proposés et les rangées par défaut de l’accueil disposées. Une disposition personnelle de l’accueil l’emporte.",
   "addons.orderSearchText": "L’ordre dans lequel les résultats de recherche des extensions sont affichés.",
   "addons.orderFollowsSources": "Suit l’ordre des sources tant que vous ne le modifiez pas.",
   "addons.orderFollowsInstance": "Suit l’ordre défini par l’administrateur tant que vous ne le modifiez pas.",

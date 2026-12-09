@@ -1486,7 +1486,7 @@ export const ru: Catalog = {
   "addons.orderStreams": "Источники",
   "addons.orderCatalogs": "Каталоги",
   "addons.orderSearch": "Поиск",
-  "addons.orderCatalogsText": "Порядок, в котором предлагаются каталоги дополнений.",
+  "addons.orderCatalogsText": "Порядок, в котором предлагаются каталоги дополнений и расставляются стандартные ряды на главной. Собственная раскладка главной важнее.",
   "addons.orderSearchText": "Порядок, в котором показываются результаты поиска из дополнений.",
   "addons.orderFollowsSources": "Совпадает с порядком источников, пока вы его не измените.",
   "addons.orderFollowsInstance": "Совпадает с порядком, заданным администратором, пока вы его не измените.",

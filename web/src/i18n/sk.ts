@@ -1486,7 +1486,7 @@ export const sk: Catalog = {
   "addons.orderStreams": "Zdroje",
   "addons.orderCatalogs": "Katalógy",
   "addons.orderSearch": "Vyhľadávanie",
-  "addons.orderCatalogsText": "V akom poradí sa ponúkajú katalógy doplnkov.",
+  "addons.orderCatalogsText": "V akom poradí sa ponúkajú katalógy doplnkov a radia predvolené rady na Domove. Vlastné rozloženie Domova má prednosť.",
   "addons.orderSearchText": "V akom poradí sa radia výsledky vyhľadávania z doplnkov.",
   "addons.orderFollowsSources": "Kým ho nezmeníte, riadi sa poradím zdrojov.",
   "addons.orderFollowsInstance": "Kým ho nezmeníte, riadi sa poradím, ktoré nastavil správca.",

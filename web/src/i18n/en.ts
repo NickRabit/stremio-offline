@@ -1561,7 +1561,7 @@ export const en = {
   "addons.orderStreams": "Sources",
   "addons.orderCatalogs": "Catalogs",
   "addons.orderSearch": "Search",
-  "addons.orderCatalogsText": "The order in which addon catalogs are offered.",
+  "addons.orderCatalogsText": "The order in which addon catalogs are offered and default Home rows are arranged. A personal Home layout takes precedence.",
   "addons.orderSearchText": "The order in which addon search results are listed.",
   "addons.orderFollowsSources": "Follows the order of sources until you change it.",
   "addons.orderOwn": "Set separately from the order of sources.",

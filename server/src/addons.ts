@@ -99,6 +99,23 @@ export const orderFor = (
   return order.length ? order : undefined;
 };
 
+/** The order Home's default addon rows follow: only a catalogs order somebody actually set,
+ *  never the streams fallback. Until then Home keeps the instance order it always had, so an
+ *  account's personal sources order does not quietly reshuffle its Home. */
+export const homeOrderFor = (
+  user: { id: string; role: string } | undefined,
+  source: AddonOrderSource,
+): string[] | undefined => {
+  const layers = user?.role === "admin"
+    ? [source.instance()?.catalogs]
+    : [user ? source.personal(user.id).addonOrders?.catalogs : undefined, source.instance()?.catalogs];
+  const order: string[] = [];
+  for (const layer of layers) {
+    for (const key of layer ?? []) if (!order.includes(key)) order.push(key);
+  }
+  return order.length ? order : undefined;
+};
+
 /** The order source for call sites holding the real store. */
 export const storeOrderSource = (store: Pick<Store, "addonOrders" | "userData">): AddonOrderSource => ({
   instance: () => store.addonOrders(),

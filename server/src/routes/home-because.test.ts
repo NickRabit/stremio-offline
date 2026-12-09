@@ -74,7 +74,7 @@ async function mount(options: {
   const cache = options.cache ?? fallbackCache;
   const app = express();
   const deps = {
-    store: { libraries: () => [], addons: () => [], settings: () => ({}) } as unknown as Store,
+    store: { libraries: () => [], addons: () => [], addonOrders: () => undefined, userData: () => ({}), settings: () => ({}) } as unknown as Store,
     currentUser,
     currentSession: () => undefined,
     needsSetup: () => false,

@@ -1484,7 +1484,7 @@ export const it: Catalog = {
   "addons.orderStreams": "Sorgenti",
   "addons.orderCatalogs": "Cataloghi",
   "addons.orderSearch": "Ricerca",
-  "addons.orderCatalogsText": "L’ordine in cui vengono offerti i cataloghi dei componenti aggiuntivi.",
+  "addons.orderCatalogsText": "L’ordine in cui vengono offerti i cataloghi dei componenti aggiuntivi e disposte le righe predefinite della Home. Una disposizione personale della Home ha la precedenza.",
   "addons.orderSearchText": "L’ordine in cui vengono elencati i risultati di ricerca dei componenti aggiuntivi.",
   "addons.orderFollowsSources": "Segue l’ordine delle sorgenti finché non lo cambia.",
   "addons.orderFollowsInstance": "Segue l’ordine impostato dall’amministratore finché non lo cambia.",

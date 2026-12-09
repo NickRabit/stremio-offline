@@ -1484,7 +1484,7 @@ export const ptBR: Catalog = {
   "addons.orderStreams": "Fontes",
   "addons.orderCatalogs": "Catálogos",
   "addons.orderSearch": "Pesquisa",
-  "addons.orderCatalogsText": "A ordem em que os catálogos dos complementos são oferecidos.",
+  "addons.orderCatalogsText": "A ordem em que os catálogos dos complementos são oferecidos e as fileiras padrão do Início são dispostas. Um layout próprio do Início tem prioridade.",
   "addons.orderSearchText": "A ordem em que os resultados de pesquisa dos complementos são listados.",
   "addons.orderFollowsSources": "Segue a ordem das fontes até que você a altere.",
   "addons.orderFollowsInstance": "Segue a ordem definida pelo administrador até que você a altere.",
