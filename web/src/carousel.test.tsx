@@ -76,8 +76,12 @@ const dragCards = async (cards: NodeListOf<HTMLElement>) => {
   await act(async () => { cards[0]!.dispatchEvent(pointer("pointerdown", 200, 100)); });
   await move(180, 100);
   await move(160, 100);
-  await release(160, 100);
-  await act(async () => { cards[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+  // A browser fires the click in the same task as the pointerup; awaiting in between lets the
+  // suppressor's zero timeout run first on a busy machine.
+  await act(async () => {
+    window.dispatchEvent(pointer("pointerup", 160, 100));
+    cards[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
 };
 
 it("drags sideways without activating the card", async () => {
