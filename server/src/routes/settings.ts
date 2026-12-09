@@ -668,7 +668,8 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
             ? rawSpotlight as string[]
             : storedSpotlight;
           const spotlight = [...new Set(postedSpotlight)]
-            .filter((id) => id !== "confirm" && arrangeable.has(id))
+            // Pinned lists are not known here; /api/home flags only the rows the account shows.
+            .filter((id) => id !== "confirm" && (arrangeable.has(id) || /^list:[\w-]{1,80}$/.test(id)))
             .slice(0, HOME_SPOTLIGHT_LIMIT);
           prefs.homeLayout = {
             order: ids(parsed.order),

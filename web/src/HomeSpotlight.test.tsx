@@ -123,4 +123,29 @@ describe("HomeSpotlight", () => {
     await render(["resume"], { resume: row([], "loading") });
     expect(host.querySelector(".home-spotlight-pending")).not.toBeNull();
   });
+
+  it("plays a resume slide when the account chose so, but opens a remote favourite like its shelf does", async () => {
+    const remote = (key: string): HomeCard => ({ kind: "remote", key, title: key, provider: "jellyfin", libraryId: "l", itemId: key, wide: `${key}.jpg` } as unknown as HomeCard);
+    const cardActions = actions();
+    await act(async () => {
+      root.render(<HomeSpotlight rows={["resume", "favorites"]} states={{ resume: row([remote("Resumed")]), favorites: row([remote("Liked")]) }}
+        actions={cardActions} resumePlays onVisible={undefined}/>);
+    });
+    act(() => (host.querySelector(".home-spotlight-slide.active") as HTMLButtonElement).click());
+    expect(cardActions.play).toHaveBeenCalledTimes(1);
+    act(() => (host.querySelector(".home-spotlight-next") as HTMLButtonElement).click());
+    act(() => (host.querySelector(".home-spotlight-slide.active") as HTMLButtonElement).click());
+    expect(cardActions.open).toHaveBeenCalledTimes(1);
+    expect(cardActions.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays on the shown slide when the rows are replaced and then grow", async () => {
+    const one: HomeRowId[] = ["resume"];
+    await render(one, { resume: row([card("A", "a.jpg"), card("B", "b.jpg"), card("C", "c.jpg")]) });
+    await render(one, { resume: row([card("X", "x.jpg"), card("Y", "y.jpg"), card("Z", "z.jpg")]) });
+    await act(async () => { vi.advanceTimersByTime(SPOTLIGHT_INTERVAL_MS); });
+    expect(activeTitle()).toBe("Y");
+    await render(one, { resume: row([card("B", "b.jpg"), card("Y", "y.jpg"), card("Z", "z.jpg"), card("W", "w.jpg")]) });
+    expect(activeTitle()).toBe("Y");
+  });
 });

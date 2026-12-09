@@ -1927,13 +1927,14 @@ test("PATCH /api/settings filters the Home spotlight, keeps it on omission and c
     body: {
       homeLayout: {
         order: ["resume"], hidden: [], feeds: [],
-        spotlight: ["resume", "confirm", "unknown", "resume", "favorites", "recent", "tonight"],
+        spotlight: ["resume", "confirm", "unknown", "resume", "list:lst_000000000001", "favorites", "recent"],
       },
     },
   });
   assert.equal(saved.status, 200);
   const first = harness.state.userData?.[CAROL]?.prefs.homeLayout as HomeLayout | undefined;
-  assert.deepEqual(first?.spotlight, ["resume", "favorites", "recent"]);
+  // A pinned list is shown on Home too; /api/home decides whether the account sees it.
+  assert.deepEqual(first?.spotlight, ["resume", "list:lst_000000000001", "favorites"]);
   assert.equal(first?.spotlight?.length, HOME_SPOTLIGHT_LIMIT);
 
   const omitted = await api(harness.base, "/api/settings", {
@@ -1943,7 +1944,7 @@ test("PATCH /api/settings filters the Home spotlight, keeps it on omission and c
   });
   assert.equal(omitted.status, 200);
   assert.deepEqual((harness.state.userData?.[CAROL]?.prefs.homeLayout as HomeLayout | undefined)?.spotlight,
-    ["resume", "favorites", "recent"]);
+    ["resume", "list:lst_000000000001", "favorites"]);
 
   const reset = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { homeLayout: null } });
   assert.equal(reset.status, 200);

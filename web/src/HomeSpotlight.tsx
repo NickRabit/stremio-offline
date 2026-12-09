@@ -16,15 +16,22 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   onVisible?: (row: HomeRowId) => void;
 }): JSX.Element | null {
   const slides = spotlightSlides(rows, states);
-  const [index, setIndex] = useState(0);
+  // The shown slide is kept by key, so rows that finish loading never move it; the index is
+  // the fallback when its slide is gone.
+  const [activeKey, setActiveKey] = useState<string | undefined>();
+  const [fallback, setFallback] = useState(0);
   const [paused, setPaused] = useState(false);
-  const activeKey = useRef<string | undefined>(slides[0]?.key);
   const hovering = useRef(false);
   const focused = useRef(false);
   const visible = useRef(onVisible);
   visible.current = onVisible;
   const rowsKey = rows.join("\n");
-  const slidesKey = slides.map((slide) => slide.key).join("\n");
+  const found = activeKey ? slides.findIndex((slide) => slide.key === activeKey) : -1;
+  const activeIndex = found >= 0 ? found : Math.min(fallback, Math.max(0, slides.length - 1));
+  // Adjusting state while rendering: the first slide shown is pinned before a row above it loads.
+  if (found < 0 && slides[activeIndex]) setActiveKey(slides[activeIndex].key);
+  const current = useRef({ slides, activeIndex });
+  current.current = { slides, activeIndex };
 
   useEffect(() => {
     if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -39,26 +46,13 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
   }, [rowsKey]);
 
   useEffect(() => {
-    if (!slides.length) {
-      activeKey.current = undefined;
-      setIndex(0);
-      return;
-    }
-    const kept = activeKey.current ? slides.findIndex((slide) => slide.key === activeKey.current) : -1;
-    const next = kept >= 0 ? kept : Math.min(index, slides.length - 1);
-    activeKey.current = slides[next]?.key;
-    setIndex(next);
-  }, [slidesKey]);
-
-  useEffect(() => {
     if (paused || slides.length < 2) return;
     const timer = window.setInterval(() => {
       if (hovering.current || focused.current || document.hidden) return;
-      setIndex((current) => {
-        const next = (current + 1) % slides.length;
-        activeKey.current = slides[next]?.key;
-        return next;
-      });
+      const { slides: shown, activeIndex: at } = current.current;
+      const next = (at + 1) % shown.length;
+      setActiveKey(shown[next]?.key);
+      setFallback(next);
     }, SPOTLIGHT_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [paused, slides.length]);
@@ -68,11 +62,10 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
     return settled ? null : <section className="home-spotlight home-spotlight-pending" aria-hidden="true"/>;
   }
 
-  const activeIndex = Math.min(index, slides.length - 1);
   const next = (activeIndex + 1) % slides.length;
   const goTo = (slideIndex: number) => {
-    activeKey.current = slides[slideIndex]?.key;
-    setIndex(slideIndex);
+    setActiveKey(slides[slideIndex]?.key);
+    setFallback(slideIndex);
   };
   const move = (direction: -1 | 1) => {
     goTo((activeIndex + direction + slides.length) % slides.length);
@@ -90,7 +83,7 @@ export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }:
         const active = slideIndex === activeIndex;
         return <button key={slide.key} className={`home-spotlight-slide${active ? " active" : ""}`}
           aria-hidden={!active} tabIndex={active ? 0 : -1} aria-label={slide.title}
-          onClick={() => openHomeCard(slide.card, actions, resumePlays)}>
+          onClick={() => openHomeCard(slide.card, actions, resumePlays && slide.row === "resume")}>
           <img src={slide.image} alt="" loading={active || slideIndex === next ? "eager" : "lazy"}/>
           <span className="home-spotlight-copy">
             <strong>{slide.title}</strong>
