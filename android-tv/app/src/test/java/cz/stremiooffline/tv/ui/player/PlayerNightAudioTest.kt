@@ -26,6 +26,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -45,6 +48,7 @@ class PlayerNightAudioTest {
 
   private val context: Context get() = ApplicationProvider.getApplicationContext()
   private var processor: NightAudioProcessor? = null
+  private val processors = mutableListOf<NightAudioProcessor>()
 
   private val api = FakeTvApi().apply {
     startAnswer = PlaybackDescriptorDto(
@@ -66,7 +70,11 @@ class PlayerNightAudioTest {
         api = api,
         target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
         onExit = {},
-        createPlayer = { context, http, night -> processor = night; buildExoPlayer(context, http, night) },
+        createPlayer = { context, http, night ->
+          processor = night
+          processors += night
+          buildExoPlayer(context, http, night)
+        },
       )
     }
     compose.waitForIdle()
@@ -102,11 +110,14 @@ class PlayerNightAudioTest {
   @Test
   fun `OK turns night audio on in the running player and the device keeps it`() {
     mount()
+    val offProcessor = processor!!
     openNightAudioRow()
 
     press(Key.DirectionCenter)
 
     assertTrue(processor!!.enabled)
+    assertNotSame(offProcessor, processor)
+    assertEquals(2, processors.size)
     assertTrue(TvPreferences(context).nightAudio)
     compose.onNodeWithTag(TagNightAudioRow).assertTextContains("On", substring = true)
     // The panel stays open on the row, so a second press can take it back at once.
@@ -114,7 +125,26 @@ class PlayerNightAudioTest {
 
     press(Key.DirectionCenter)
     assertFalse(processor!!.enabled)
+    assertNotSame(offProcessor, processor)
+    assertEquals(3, processors.size)
     assertFalse(TvPreferences(context).nightAudio)
+  }
+
+  @Test
+  fun `the custom audio sink is installed only while night audio is enabled`() {
+    val off = NightAudioProcessor()
+    val on = NightAudioProcessor().apply { enabled = true }
+
+    assertNull(enabledNightAudio(off))
+    assertSame(on, enabledNightAudio(on))
+    assertNull(enabledNightAudio(null))
+  }
+
+  @Test
+  fun `the player swap keeps the absolute position instead of the last poll`() {
+    assertEquals(125.0, absolutePlayerPosition(125_000, offset = 0.0), 0.001)
+    assertEquals(130.0, absolutePlayerPosition(125_000, offset = 5.0), 0.001)
+    assertEquals(5.0, absolutePlayerPosition(-1, offset = 5.0), 0.001)
   }
 
   @Test

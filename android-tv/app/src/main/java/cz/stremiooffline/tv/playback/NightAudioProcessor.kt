@@ -171,6 +171,8 @@ class NightAudioProcessor : BaseAudioProcessor() {
 /**
  * Media3's own renderers with [processor] in front of the speed stage. The sink is built exactly
  * as [DefaultRenderersFactory.buildAudioSink] builds it (Media3 1.11.1), with the processor added.
+ * Install it only while [processor] is enabled: replacing the sink for every player interrupted
+ * Passthrough E-AC-3 through a Shield and Sonos Arc.
  */
 @OptIn(UnstableApi::class)
 class NightAudioRenderersFactory(context: Context, private val processor: NightAudioProcessor) : DefaultRenderersFactory(context) {

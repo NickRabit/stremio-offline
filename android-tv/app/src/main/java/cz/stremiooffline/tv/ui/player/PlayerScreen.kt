@@ -59,6 +59,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
+import java.util.UUID
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.catalog.ProgressKey
 import cz.stremiooffline.tv.catalog.Streams
@@ -178,15 +179,18 @@ fun PlayerScreen(
   val state by controller.state.collectAsStateWithLifecycle()
 
   val nightAudio = rememberNightAudio()
-  val exoPlayer = remember(api) { createPlayer(context, api.http, nightAudio.processor) }
-  val mediaSession = remember(exoPlayer) { MediaSession.Builder(context, exoPlayer).build() }
+  val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
+  val mediaSession = remember(exoPlayer) {
+    MediaSession.Builder(context, exoPlayer).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
+  }
   val speed = rememberPlayerSpeed(exoPlayer)
 
   var attempt by remember { mutableIntStateOf(0) }
   // The episode the start effect starts. A next episode replaces it, so Try again after a failed
   // next start restarts that episode instead of the title the player was opened on.
   var currentTarget by remember(target) { mutableStateOf(target) }
-  var loadedUrl by remember { mutableStateOf<String?>(null) }
+  var loadedUrl by remember(exoPlayer) { mutableStateOf<String?>(null) }
+  var playerStartAt by remember { mutableStateOf<Double?>(null) }
   var playing by remember { mutableStateOf(false) }
   // The intent to play: true from the start, so the OSD offers Pause while the video is still buffering.
   var wantsPlay by remember { mutableStateOf(true) }
@@ -886,7 +890,7 @@ fun PlayerScreen(
 
   // The running picture holds still while its replacement starts, so the new one begins where the
   // viewer chose and the old one does not run on past that place.
-  LaunchedEffect(state.switching) {
+  LaunchedEffect(exoPlayer, state.switching) {
     if (state.switching) {
       resumeAfterSwitch = exoPlayer.playWhenReady
       if (resumeAfterSwitch) exoPlayer.pause()
@@ -935,7 +939,7 @@ fun PlayerScreen(
     )
   }
 
-  LaunchedEffect(state.revision) {
+  LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
     if (url != loadedUrl) {
       loadedUrl = url
@@ -949,7 +953,9 @@ fun PlayerScreen(
       }
       exoPlayer.prepare()
     }
-    exoPlayer.seekTo(((state.target - state.offset).coerceAtLeast(0.0) * 1000).toLong())
+    val target = playerStartAt ?: state.target
+    exoPlayer.seekTo(((target - state.offset).coerceAtLeast(0.0) * 1000).toLong())
+    playerStartAt = null
     exoPlayer.playWhenReady = !startPaused
     startPaused = false
     applyTracks()
@@ -989,7 +995,14 @@ fun PlayerScreen(
       }
     }
     exoPlayer.addListener(listener)
-    onDispose { exoPlayer.removeListener(listener) }
+    onDispose {
+      exoPlayer.removeListener(listener)
+      exoPlayer.release()
+    }
+  }
+
+  DisposableEffect(mediaSession) {
+    onDispose { mediaSession.release() }
   }
 
   LaunchedEffect(exoPlayer) {
@@ -1146,7 +1159,7 @@ fun PlayerScreen(
     PlayerLeave.requested = false
   }
 
-  DisposableEffect(lifecycle, context) {
+  DisposableEffect(lifecycle, context, exoPlayer) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_STOP -> {
@@ -1213,8 +1226,6 @@ fun PlayerScreen(
       AppLog.info("Player close")
       controller.release()
       closeShuffle()
-      mediaSession.release()
-      exoPlayer.release()
     }
   }
 
@@ -1348,7 +1359,13 @@ fun PlayerScreen(
           initialFocus = tracksEntry,
           nightAudio = nightAudio.on,
           nightAudioHeld = soundPassesThrough(state.mode, state.copyAudio, state.audioTrack?.codec, capabilities),
-          onNightAudio = nightAudio::toggle,
+          onNightAudio = {
+            val current = absolutePlayerPosition(exoPlayer.currentPosition, state.offset)
+            controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
+            playerStartAt = current
+            startPaused = !wantsPlay
+            nightAudio.toggle()
+          },
         )
       }
 
@@ -1513,12 +1530,18 @@ internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightA
   val activityManager = context.getSystemService(ActivityManager::class.java)
   val targetBufferBytes = playerBufferBytes(activityManager.memoryClass, activityManager.isLowRamDevice)
   val builder = ExoPlayer.Builder(context)
-  if (nightAudio != null) builder.setRenderersFactory(NightAudioRenderersFactory(context, nightAudio))
+  enabledNightAudio(nightAudio)?.let { builder.setRenderersFactory(NightAudioRenderersFactory(context, it)) }
   return builder
     .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()
 }
+
+internal fun enabledNightAudio(processor: NightAudioProcessor?): NightAudioProcessor? =
+  processor?.takeIf { it.enabled }
+
+internal fun absolutePlayerPosition(currentMs: Long, offset: Double): Double =
+  offset + currentMs.coerceAtLeast(0L) / 1000.0
 
 /**
  * The media keys work whether or not the OSD is up; a null answer means the key is not ours. Back
@@ -1800,7 +1823,10 @@ private fun PlayerVideoSurface(exoPlayer: ExoPlayer, subtitleLook: SubtitleLook?
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
       }
     },
-    update = { view -> view.subtitleView?.let { applySubtitleLook(it, subtitleLook) } },
+    update = { view ->
+      view.player = exoPlayer
+      view.subtitleView?.let { applySubtitleLook(it, subtitleLook) }
+    },
     modifier = Modifier.fillMaxSize(),
   )
 }

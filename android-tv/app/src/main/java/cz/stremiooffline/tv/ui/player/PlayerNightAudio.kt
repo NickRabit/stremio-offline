@@ -17,17 +17,18 @@ import cz.stremiooffline.tv.playback.NightAudioProcessor
  * device like the speed -- a quiet evening is about this room, not the account.
  */
 @Stable
-class NightAudio internal constructor(val processor: NightAudioProcessor, on: Boolean, private val store: (Boolean) -> Unit) {
+class NightAudio internal constructor(on: Boolean, private val store: (Boolean) -> Unit) {
   var on by mutableStateOf(on)
     private set
 
-  init {
-    processor.enabled = on
-  }
+  var processor by mutableStateOf(NightAudioProcessor().apply { enabled = on })
+    private set
 
   fun toggle() {
     on = !on
-    processor.enabled = on
+    // A player keeps the processor it was built with. The screen rebuilds the player when this
+    // changes, so no old and new pipeline ever share one processor.
+    processor = NightAudioProcessor().apply { enabled = on }
     store(on)
   }
 }
@@ -37,7 +38,7 @@ fun rememberNightAudio(): NightAudio {
   val context = LocalContext.current
   return remember(context) {
     val preferences = TvPreferences(context)
-    NightAudio(NightAudioProcessor(), preferences.nightAudio) { preferences.nightAudio = it }
+    NightAudio(preferences.nightAudio) { preferences.nightAudio = it }
   }
 }
 
