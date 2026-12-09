@@ -72,9 +72,9 @@ const stagingPath = async (target: string): Promise<string> => {
  *  reads as a taken name and not as an internal failure. */
 const nameTaken = () => new AppError("A file with that name already exists.", "err.nameTaken");
 
-/** Takes the target's name with an atomic create, because `rename` on its own replaces whatever
- *  is there without a word. A file is reserved with `O_CREAT | O_EXCL` and a folder with `mkdir`;
- *  the swap then renames the staged item over either empty placeholder. */
+/** Takes the target's name with an atomic create, because a POSIX `rename` on its own replaces
+ *  whatever is there without a word. A file is reserved with `O_CREAT | O_EXCL` and a folder with
+ *  `mkdir`; the swap then renames the staged item over the empty placeholder. */
 const reserveTarget = async (target: string, directory: boolean): Promise<{ ino: bigint; dev: bigint } | undefined> => {
   try {
     if (directory) await mkdir(target);
@@ -107,48 +107,29 @@ const releaseTarget = async (target: string, directory: boolean, reserved?: { in
       await rm(target, { force: true });
     }
   } catch (error) {
-    // Windows drops the folder placeholder before the swap, so by the time the fallback
-    // releases it there is nothing left -- and nothing left is nothing to warn about.
-    if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "ENOENT") return;
     log("WARN", "A reserved destination could not be released", {
       target, reason: (error instanceof Error ? error.message : String(error)).slice(0, 120),
     });
   }
 };
 
-/** Renames onto the reserved placeholder. Windows cannot rename a folder over an existing
- *  folder, not even the empty placeholder of its own making, so the placeholder goes first
- *  there, and for a moment the name is free. Another transfer that takes it in that moment
- *  makes the rename fail; the name is then taken back with the same atomic create the
- *  reservation used, or refused as taken if the other transfer still holds it. On Windows a
- *  folder swap that throws never leaves this call holding a placeholder. */
-const swapInto = async (staged: string, target: string, directory: boolean): Promise<void> => {
-  if (!directory || process.platform !== "win32") return rename(staged, target);
-  for (let attempt = 0; ; attempt += 1) {
-    await rmdir(target).catch(() => undefined);
-    try {
-      await rename(staged, target);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EPERM" && code !== "EEXIST" && code !== "ENOTEMPTY" && code !== "EACCES") throw error;
-      if (attempt >= 2) throw nameTaken();
-      await reserveTarget(target, true);
-    }
-  }
-};
+/** Which placeholder reserves a name for an item of this kind. A rename replaces an empty folder
+ *  only on POSIX: Windows renames with `MoveFileEx`, which refuses any folder at the destination
+ *  but replaces a file there, even with a folder. So a Windows folder reserves its name with a
+ *  file, and the rename swaps it in one step -- the name is never free in between, where a
+ *  concurrent transfer could take it, or find it still pending deletion and fail with `EPERM`. */
+const folderPlaceholder = (directory: boolean) => directory && process.platform !== "win32";
 
-/** Publishes the staged copy at a name only this call may take. A second transfer into the same
- *  name loses the reservation and is refused there: it never reaches the rename, so it cannot
- *  overwrite what the winner put in place. */
-const publish = async (temporary: string, target: string, directory: boolean): Promise<void> => {
-  const reserved = await reserveTarget(target, directory);
+/** Renames onto a name this call reserves first, and drops the reservation if the rename does
+ *  not land. A second transfer into the same name loses the reservation and is refused there: it
+ *  never reaches the rename, so it cannot overwrite what the winner put in place. */
+const renameReserved = async (source: string, target: string, directory: boolean): Promise<void> => {
+  const placeholder = folderPlaceholder(directory);
+  const reserved = await reserveTarget(target, placeholder);
   try {
-    await swapInto(temporary, target, directory);
+    await rename(source, target);
   } catch (error) {
-    // A Windows folder swap has already given its placeholder up; removing the name now could
-    // take the placeholder of the transfer that won it.
-    if (!(directory && process.platform === "win32")) await releaseTarget(target, directory, reserved);
+    await releaseTarget(target, placeholder, reserved);
     throw error;
   }
 };
@@ -185,18 +166,14 @@ export interface TransferResult {
  *  The destination is reserved first, the same way a staged copy reserves it, because a bare
  *  rename would quietly replace a name another move has already taken -- and here the loser
  *  would lose its source as well. The item's own kind picks the placeholder: a folder can only
- *  be renamed over an empty folder. */
+ *  be renamed over an empty folder, and on Windows only over a file. */
 export async function renameAcross(source: string, target: string): Promise<boolean> {
-  const directory = (await lstat(source)).isDirectory();
-  const reserved = await reserveTarget(target, directory);
   try {
-    await swapInto(source, target, directory);
+    // The placeholder goes with a failed rename, before the fallback: the copy that follows
+    // would otherwise meet it and refuse itself.
+    await renameReserved(source, target, (await lstat(source)).isDirectory());
     return true;
   } catch (error) {
-    // The rename never landed, so whatever is left of the placeholder is this call's to drop
-    // (Windows took the folder's before the swap). It has to go before the fallback: the copy
-    // that follows would otherwise meet it and refuse itself.
-    await releaseTarget(target, directory, reserved);
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
     log("INFO", "The move crosses a filesystem, copying instead", { source, target });
     return false;
@@ -236,7 +213,7 @@ export async function transferLibraryPath(
   try {
     await copyTree(source, temporary, progress);
     await checks?.beforePublish(temporary);
-    await publish(temporary, target, sourceInfo.isDirectory());
+    await renameReserved(temporary, target, sourceInfo.isDirectory());
   } catch (error) {
     // Only the staging path this call reserved is cleared; the item itself stays where it was.
     await rm(temporary, { recursive: true, force: true });
