@@ -74,7 +74,7 @@ import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.playback.NightAudioProcessor
-import cz.stremiooffline.tv.playback.NightAudioRenderersFactory
+import cz.stremiooffline.tv.playback.TvRenderersFactory
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.playback.NextEpisode
 import cz.stremiooffline.tv.playback.PlaybackController
@@ -987,6 +987,10 @@ fun PlayerScreen(
 
       override fun onTracksChanged(tracks: Tracks) {
         applyTracks()
+        val unplayed = unplayedAudio(tracks) ?: return
+        if (!AppLog.allowWarn("audio:none")) return
+        AppLog.warn("No playable audio track", mapOf("tracks" to unplayed))
+        scope.launch { api.clientLog("WARN", "No playable audio track", mapOf("tracks" to unplayed)) }
       }
 
       override fun onPlayerError(error: PlaybackException) {
@@ -1529,12 +1533,38 @@ internal fun playerBufferBytes(memoryClassMb: Int, lowRam: Boolean): Int =
 internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightAudio: NightAudioProcessor? = null): ExoPlayer {
   val activityManager = context.getSystemService(ActivityManager::class.java)
   val targetBufferBytes = playerBufferBytes(activityManager.memoryClass, activityManager.isLowRamDevice)
-  val builder = ExoPlayer.Builder(context)
-  enabledNightAudio(nightAudio)?.let { builder.setRenderersFactory(NightAudioRenderersFactory(context, it)) }
-  return builder
+  val renderers = TvRenderersFactory(context, enabledNightAudio(nightAudio)) { source, sent ->
+    AppLog.info(
+      "Audio bitstream",
+      mapOf(
+        "codec" to (source.sampleMimeType?.substringAfter('/') ?: "?"),
+        "channels" to source.channelCount.toString(),
+        "sentChannels" to sent.channelCount.toString(),
+      ),
+    )
+  }
+  return ExoPlayer.Builder(context)
+    .setRenderersFactory(renderers)
     .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()
+}
+
+/**
+ * The audio tracks, when the source has some and the device can play none of them, so the
+ * picture runs silent with no error. Null while any audio track plays or could play.
+ */
+internal fun unplayedAudio(tracks: Tracks): String? {
+  val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+  if (audio.isEmpty() || audio.any { it.isSelected || it.isSupported }) return null
+  return audio.flatMap { group ->
+    (0 until group.length).map { i ->
+      val format = group.getTrackFormat(i)
+      val codec = format.sampleMimeType?.substringAfter('/') ?: "?"
+      val support = if (group.isTrackSupported(i)) "supported" else "unsupported"
+      "$codec ${format.channelCount}ch ${format.language ?: "?"} $support"
+    }
+  }.joinToString("; ")
 }
 
 internal fun enabledNightAudio(processor: NightAudioProcessor?): NightAudioProcessor? =

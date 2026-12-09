@@ -1,15 +1,11 @@
 package cz.stremiooffline.tv.playback
 
-import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.exp
@@ -166,20 +162,4 @@ class NightAudioProcessor : BaseAudioProcessor() {
 
     private fun coefficient(seconds: Float, rate: Float): Float = exp(-1f / (seconds * rate))
   }
-}
-
-/**
- * Media3's own renderers with [processor] in front of the speed stage. The sink is built exactly
- * as [DefaultRenderersFactory.buildAudioSink] builds it (Media3 1.11.1), with the processor added.
- * Install it only while [processor] is enabled: replacing the sink for every player interrupted
- * Passthrough E-AC-3 through a Shield and Sonos Arc.
- */
-@OptIn(UnstableApi::class)
-class NightAudioRenderersFactory(context: Context, private val processor: NightAudioProcessor) : DefaultRenderersFactory(context) {
-  override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean): AudioSink =
-    DefaultAudioSink.Builder(context)
-      .setEnableFloatOutput(enableFloatOutput)
-      .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
-      .setAudioProcessors(arrayOf<AudioProcessor>(processor))
-      .build()
 }
