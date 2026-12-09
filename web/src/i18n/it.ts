@@ -646,6 +646,8 @@ export const it: Catalog = {
   "gallery.stillCount": { one: "1 fotogramma", other: "{count} fotogrammi" },
   "gallery.enlarge": "Ingrandire",
   "gallery.close": "Chiudi la galleria",
+  "carousel.previous": "Scorri indietro",
+  "carousel.next": "Scorri avanti",
   "gallery.previous": "Immagine precedente",
   "gallery.next": "Immagine successiva",
   "gallery.caption": "{label} · {index} di {total}",

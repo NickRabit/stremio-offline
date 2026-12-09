@@ -10,6 +10,7 @@ import { ArtworkProximity, NearImage } from "./artwork-proximity";
 import { FilterTabs } from "./FilterTabs";
 import { languageName, localeTag, serverText, t, useI18n } from "./i18n";
 import { useRovingTabs } from "./use-roving-tabs";
+import { Carousel } from "./carousel";
 import type { ActivityItem, CalendarEpisodeState, CalendarItem, UndatedCalendarItem, FollowView, LibraryView, NewEpisode, TileShape } from "./types";
 
 interface FollowingPageProps {
@@ -106,17 +107,20 @@ const sortFollows = (follows: FollowView[]): FollowView[] => [...follows].sort((
  *  nothing to play from the library directly. Nothing new, nothing drawn. */
 function NewEpisodesSection({ episodes, onOpen }: { episodes: NewEpisode[]; onOpen: (episode: NewEpisode) => void }) {
   useI18n();
+  const strip = useRef<HTMLDivElement>(null);
   if (!episodes.length) return null;
   return <section className="following-new-episodes">
     <h3>{t("home.newEpisodes")}</h3>
-    <div className="resume-strip">
-      {episodes.map((episode) => <button type="button" className="browse-item" key={`${episode.followId}:${episode.videoId}`} onClick={() => onOpen(episode)}>
-        <span className="browse-art">{episode.poster ? <NearImage src={episode.poster} alt=""/> : <Film/>}</span>
-        <strong>{episode.name}</strong>
-        <small>{codeOf(episode)}{episode.title ? ` · ${episode.title}` : ""}</small>
-        <small>{formatDay(episode.released)}</small>
-      </button>)}
-    </div>
+    <Carousel strip={strip}>
+      <div className="resume-strip" ref={strip}>
+        {episodes.map((episode) => <button type="button" className="browse-item" key={`${episode.followId}:${episode.videoId}`} onClick={() => onOpen(episode)}>
+          <span className="browse-art">{episode.poster ? <NearImage src={episode.poster} alt=""/> : <Film/>}</span>
+          <strong>{episode.name}</strong>
+          <small>{codeOf(episode)}{episode.title ? ` · ${episode.title}` : ""}</small>
+          <small>{formatDay(episode.released)}</small>
+        </button>)}
+      </div>
+    </Carousel>
   </section>;
 }
 

@@ -1,8 +1,9 @@
 import { ChevronRight, Download } from "lucide-react";
-import type { JSX } from "react";
+import { useRef, type JSX } from "react";
 import type { EpisodeRating } from "./episode-ratings";
 import { t, useI18n } from "./i18n";
 import { hideBroken } from "./settings-ui";
+import { useCarouselDrag } from "./carousel";
 
 export interface PickerEpisode {
   key: string;
@@ -39,6 +40,8 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
 
 export function EpisodePicker({ episodes, selectedKey, onPick, open, onOpenChange, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk }: Props): JSX.Element {
   const { locale } = useI18n();
+  const seasonStrip = useRef<HTMLDivElement>(null);
+  useCarouselDrag(seasonStrip);
   const seasons = [...new Set(episodes.map((episode) => episode.season).filter((value): value is number => typeof value === "number"))]
     .sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
   const selected = selectedKey === null ? undefined : episodes.find((episode) => episode.key === selectedKey);
@@ -77,7 +80,7 @@ export function EpisodePicker({ episodes, selectedKey, onPick, open, onOpenChang
           </button>}
           <span>{visibleEpisodes.length}</span>
         </div>
-        {showSeasonTiles && <div className="season-tiles" role="tablist" aria-label={t("episodes.season")}>
+        {showSeasonTiles && <div className="season-tiles" ref={seasonStrip} role="tablist" aria-label={t("episodes.season")}>
           {seasons.map((value) => {
             const poster = seasonPosters?.get(value);
             const current = value === activeSeason;

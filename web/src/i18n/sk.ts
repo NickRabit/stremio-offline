@@ -648,6 +648,8 @@ export const sk: Catalog = {
   "gallery.stillCount": { one: "1 fotografia", other: "{count} fotografií", few: "{count} fotografie" },
   "gallery.enlarge": "Zväčšiť",
   "gallery.close": "Zavrieť galériu",
+  "carousel.previous": "Posunúť späť",
+  "carousel.next": "Posunúť ďalej",
   "gallery.previous": "Predchádzajúci obrázok",
   "gallery.next": "Ďalší obrázok",
   "gallery.caption": "{label} · {index} z {total}",

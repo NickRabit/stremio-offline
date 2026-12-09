@@ -646,6 +646,8 @@ export const fr: Catalog = {
   "gallery.stillCount": { one: "{count} image fixe", other: "{count} images fixes" },
   "gallery.enlarge": "Agrandir",
   "gallery.close": "Fermer la galerie",
+  "carousel.previous": "Défiler en arrière",
+  "carousel.next": "Défiler en avant",
   "gallery.previous": "Image précédente",
   "gallery.next": "Image suivante",
   "gallery.caption": "{label} · {index} sur {total}",
