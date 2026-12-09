@@ -1,8 +1,8 @@
 import { AppError, messageKeyOf } from "./errors.js";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createWriteStream as fsCreateWriteStream } from "node:fs";
-import { mkdir, open, rename, stat, statfs, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, rename, rm, stat, statfs, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -36,7 +36,7 @@ import {
   type RemoteDownloadReference, type RemoteDownloadSubtitle,
 } from "./media-server-download.js";
 import { playlistArgs } from "./probe.js";
-import { defaultLibrary, libraryPath, libraryVisible, parseLibraryPath, relativeWithin, type DefaultLibrarySettings, type LibraryRecord, type Viewer } from "./libraries.js";
+import { defaultLibrary, foldPath, isInside, libraryPath, libraryVisible, parseLibraryPath, realTarget, relativeWithin, toPosix, type DefaultLibrarySettings, type LibraryRecord, type Viewer } from "./libraries.js";
 import type { UserRecord } from "./users.js";
 import {
   planSegments, segmentCount, segmentedBytes, segmentSize, usableSegments, type Segment,
@@ -78,6 +78,13 @@ import type {
 
 export const HLS_STALL_MS = 5 * 60_000;
 const HLS_MAX_MS = 12 * 60 * 60_000;
+
+const O_NOFOLLOW = (constants as typeof constants & { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+const OPEN_RESUME = constants.O_RDWR | O_NOFOLLOW;
+const OPEN_REPLACE = constants.O_RDWR | constants.O_CREAT | constants.O_TRUNC | O_NOFOLLOW;
+const OPEN_RESERVE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW;
+const OPEN_WRITE = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | O_NOFOLLOW;
+const OPEN_APPEND = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | O_NOFOLLOW;
 
 export type { DownloadStatus, PauseReason, QueueHalt };
 export type SubtitleMode = "off" | "optional" | "required";
@@ -698,6 +705,17 @@ class HiddenNestedTargetError extends AppError {
   }
 }
 
+class UnsafeDownloadTargetError extends AppError {
+  constructor() {
+    super(
+      "The download target leaves its library through a symbolic link.",
+      "err.invalidPath",
+      409,
+    );
+    this.name = "UnsafeDownloadTargetError";
+  }
+}
+
 /** How long a job waits for a library whose record has gone before taking the default. A folder
  *  removed without forgetting comes back with the same id when it is added again, which is
  *  usually a matter of a minute; half an hour of patience covers a mistake, and after that a
@@ -912,7 +930,7 @@ export class DownloadQueue {
   /** Admissions run one after another, so two clicks cannot both pass a duplicate check. */
   private admission: Promise<unknown> = Promise.resolve();
   /** Targets chosen but not yet covered by the job list, so a name is never handed out twice. */
-  private targetsInFlight = new Set<string>();
+  private targetsInFlight = new Map<string, string>();
   /** Jobs pushed but not yet written: the pump leaves them alone, so a job whose write fails
    *  is taken back out before anything started transferring it. */
   private admitting = new Set<string>();
@@ -933,7 +951,7 @@ export class DownloadQueue {
   private libraryWaking = false;
   private readonly now: () => number;
   private readonly freeSpace: (dir: string) => Promise<{ freeBytes?: number; totalBytes?: number }>;
-  private readonly createWriteStream: (file: string, options: { flags: string }) => NodeJS.WritableStream;
+  private readonly createWriteStream?: (file: string, options: { flags: string }) => NodeJS.WritableStream;
   private readonly renamePublication: (from: string, to: string) => Promise<void>;
   private readonly unlinkFile: (file: string) => Promise<void>;
   private readonly writeState: (file: string, data: string) => Promise<void>;
@@ -991,7 +1009,7 @@ export class DownloadQueue {
     this.libraryRetryMs = hooks.libraryRetryMs ?? 15_000;
     this.now = hooks.now ?? Date.now;
     this.freeSpace = hooks.freeSpace ?? volumeSpace;
-    this.createWriteStream = hooks.createWriteStream ?? fsCreateWriteStream;
+    this.createWriteStream = hooks.createWriteStream;
     this.renamePublication = hooks.renamePublication ?? rename;
     this.unlinkFile = hooks.unlinkFile ?? unlink;
     this.writeState = hooks.writeState ?? ((file, data) => writeFile(file, data, { mode: 0o600 }));
@@ -1316,8 +1334,15 @@ export class DownloadQueue {
         // A remote transfer never uses a segment plan; a restored one would issue doomed
         // segment GETs, so it is dropped with whatever the plan wrote.
         if (job.segments?.length) {
-          const abandoned = job.target ? this.jobPath(job) : undefined;
-          if (abandoned) await unlink(`${abandoned}.part`).catch(() => undefined);
+          try {
+            const abandoned = job.target ? await this.jobPath(job) : undefined;
+            if (abandoned) await unlink(`${abandoned}.part`);
+          } catch (error) {
+            log("WARN", "A restored remote download left its partial file in place", {
+              id: job.id,
+              reason: messageKeyOf(error) ?? (error instanceof Error ? error.message : String(error)),
+            });
+          }
           job.segments = undefined; job.received = 0; job.total = undefined; job.rangesIgnored = undefined;
         }
       } else if (job.stream?.url === REMOTE_DOWNLOAD_MARKER || isRemoteDownloadSource(job.stream) || (job.subtitle && isRemoteMediaStream({ url: job.subtitle.url }))) {
@@ -1335,7 +1360,14 @@ export class DownloadQueue {
       // names it; the retry removes the file first and discards the selection itself.
       if (job.status === "failed" && job.errorKey === "err.downloadCleanupFailed") continue;
       if (isExecutableDownloadSnapshot(job.sourceAdmission) && job.stream) {
-        await this.discardProfileSelection(job, false);
+        try {
+          await this.discardProfileSelection(job, false);
+        } catch (error) {
+          job.status = "failed";
+          this.setError(job, error instanceof Error ? error.message : String(error), messageKeyOf(error) ?? undefined);
+          log("ERROR", "A restored download has an unsafe target", { id: job.id, reason: messageKeyOf(error) ?? "path check failed" });
+          continue;
+        }
         if (job.status !== "paused" && job.status !== "failed") job.status = "queued";
       }
       if (job.sourceAdmission && job.stream) this.failSourceAdmission(job);
@@ -1459,7 +1491,8 @@ export class DownloadQueue {
     const { directory, base } = targetPath(job.media, job.title, extension, job.targetSettings ?? defaultDownloadSettings().movie);
     // The naming rules add folders of their own, so the folder is asked about, not the subfolder.
     if (library && this.targetAllowed && !this.targetAllowed(library, directory, this.ownerOf(job))) throw new HiddenNestedTargetError();
-    job.target = await this.uniqueTarget(library, directory, base, extension);
+    job.target = await this.uniqueTarget(job, library, directory, base, extension);
+    await this.jobPath(job);
     // The job list covers this name once the job is in it; a name chosen for a job that is
     // still being admitted stays reserved until that admission releases it.
     if (this.jobs.includes(job)) this.targetsInFlight.delete(job.target);
@@ -1531,8 +1564,14 @@ export class DownloadQueue {
   /** Removes the job's video and subtitle partials; a missing file is success. Returns the
    *  first failure instead of throwing. */
   private async removeAbandonedPartials(job: DownloadJob): Promise<unknown | undefined> {
-    const abandoned = this.jobPath(job);
-    const subtitleFiles = this.subtitleFiles(job);
+    let abandoned: string | undefined;
+    let subtitleFiles: { target: string; partial: string } | undefined;
+    try {
+      abandoned = await this.jobPath(job);
+      subtitleFiles = await this.subtitleFiles(job);
+    } catch (error) {
+      return error;
+    }
     const partials = [
       ...(job.target && abandoned ? [`${abandoned}.part`] : []),
       ...(subtitleFiles ? [subtitleFiles.partial] : []),
@@ -1567,8 +1606,8 @@ export class DownloadQueue {
   }
 
   private async discardProfileSelection(job: DownloadJob, markTried: boolean) {
-    const abandoned = job.target ? this.jobPath(job) : undefined;
-    const subtitleFiles = this.subtitleFiles(job);
+    const abandoned = job.target ? await this.jobPath(job) : undefined;
+    const subtitleFiles = await this.subtitleFiles(job);
     const failedUrl = markTried && !job.remoteDownload ? job.stream?.url : undefined;
     const failedTorrent = markTried && job.stream?.infoHash ? torrentKey(job.stream) : undefined;
     const failedRemote = markTried && job.remoteDownload
@@ -1685,8 +1724,22 @@ export class DownloadQueue {
         continue;
       }
       if (!named) log("WARN", "The library a download waited for did not come back, using the default", { id: job.id, title: job.title, library: waited });
-      if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
-      await this.ensureTarget(job, library);
+      try {
+        if (job.sourceAdmission && job.stream) await this.discardProfileSelection(job, false);
+        await this.ensureTarget(job, library);
+      } catch (error) {
+        if (!(error instanceof UnsafeDownloadTargetError) && !(error instanceof HiddenNestedTargetError)) throw error;
+        job.status = "failed";
+        this.setError(job, error.message, error.messageKey);
+        job.pauseReason = undefined;
+        job.pausedAt = undefined;
+        job.libraryGone = undefined;
+        job.speed = 0;
+        job.updatedAt = new Date(this.now()).toISOString();
+        log("ERROR", "A download waiting for its library has an unsafe target", { id: job.id, reason: error.messageKey });
+        woke = true;
+        continue;
+      }
       job.libraryId = library.id;
       job.libraryGone = undefined;
       job.pauseReason = undefined;
@@ -1714,10 +1767,65 @@ export class DownloadQueue {
     return { root: this.downloadDir, relative: job.target };
   }
 
+  /** Resolve one job-owned file through its real parent. Following a directory symlink is
+   *  allowed only while the resolved directory stays inside the library root and outside a
+   *  nested library this owner may not use. Leaf symlinks are refused by the no-follow opens. */
+  private async safeTargetPath(
+    job: Pick<DownloadJob, "target" | "libraryId" | "ownerUserId">,
+    target: string,
+    options: { root?: string; libraryId?: string } = {},
+  ): Promise<string> {
+    const located = options.root === undefined ? this.locate(job) : { root: options.root };
+    if (!located) {
+      throw new LibraryUnavailableError(job.libraryId ?? parseLibraryPath(job.target)!.libraryId, true);
+    }
+    const [realRoot, realParent] = await Promise.all([
+      realTarget(located.root),
+      realTarget(path.dirname(target)),
+    ]);
+    if (!isInside(realParent, realRoot)) throw new UnsafeDownloadTargetError();
+
+    const libraryId = options.libraryId ?? job.libraryId ?? parseLibraryPath(job.target)?.libraryId;
+    const configured = libraryId
+      ? this.libraries().filter((item) => item.id === libraryId)
+      : (await Promise.all(this.libraries().map(async (item) => ({
+        item,
+        root: await realTarget(item.root),
+      })))).filter(({ root }) => isInside(realParent, root)).map(({ item }) => item);
+    const ownerId = this.ownerOf(job);
+    if (libraryId === undefined && this.ownerSeesLibrary) {
+      for (const library of configured) {
+        if (!this.ownerSeesLibrary(ownerId, library.id)) throw new HiddenNestedTargetError();
+      }
+    }
+    if (this.targetAllowed) {
+      for (const library of configured) {
+        const libraryRoot = await realTarget(library.root);
+        const relative = toPosix(path.relative(libraryRoot, realParent));
+        if (!this.targetAllowed(library, relative, ownerId)) throw new HiddenNestedTargetError();
+      }
+    }
+    return path.join(path.resolve(located.root), path.relative(realRoot, realParent), path.basename(target));
+  }
+
+  private async assertLeafIsNotSymlink(file: string): Promise<void> {
+    const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (info?.isSymbolicLink()) throw new UnsafeDownloadTargetError();
+  }
+
+  private async openTarget(file: string, flags: number): Promise<FileHandle> {
+    await this.assertLeafIsNotSymlink(file);
+    return open(file, flags);
+  }
+
   /** Nothing when the target names a library this instance no longer has: there is no path to make. */
-  private jobPath(job: Pick<DownloadJob, "target" | "libraryId">) {
+  private async jobPath(job: Pick<DownloadJob, "target" | "libraryId" | "ownerUserId">) {
     const located = this.locate(job);
-    return located ? path.join(located.root, located.relative) : undefined;
+    if (!located) return undefined;
+    return this.safeTargetPath(job, path.join(located.root, located.relative));
   }
 
   async add(title: string, stream: StreamItem, media?: MediaInfo, targetSettings: DownloadTargetSettings = defaultDownloadSettings().movie, ownerUserId?: string, remoteDownload?: RemoteDownloadReference) {
@@ -1813,7 +1921,7 @@ export class DownloadQueue {
       const reachable = this.ownedBy(job, ownerUserId)
         || (libraryId !== undefined && (this.ownerSeesLibrary?.(ownerUserId ?? this.legacyOwnerId?.(), libraryId) ?? false));
       if (!reachable) continue;
-      const duplicatePath = this.jobPath(job);
+      const duplicatePath = await this.jobPath(job);
       if (duplicatePath && await exists(duplicatePath)) throw new AppError("This source is already in the library.", "err.sourceDownloaded");
     }
     const extension = streamExtension(stream);
@@ -2149,15 +2257,27 @@ export class DownloadQueue {
 
   /** History can be cleared, but the files stay. A free name therefore has to be looked for on
    *  disk as well, or a finished film would be quietly overwritten by downloading the same title. */
-  private async uniqueTarget(library: LibraryRecord | undefined, directory: string, base: string, extension: string) {
+  private async uniqueTarget(job: DownloadJob, library: LibraryRecord | undefined, directory: string, base: string, extension: string) {
     const root = library?.root ?? this.downloadDir;
     for (let copy = 1; copy <= 999; copy += 1) {
       const relative = joinTarget(directory, fitTargetName(root, directory, base, extension, copy), extension, copy);
       const target = library ? libraryPath(library.id, relative) : relative;
       if (this.jobs.some((job) => job.target === target)) continue;
       if (this.targetsInFlight.has(target)) continue;
-      this.targetsInFlight.add(target);
-      const full = path.join(root, relative);
+      const full = await this.safeTargetPath(job, path.join(root, relative), { root, libraryId: library?.id });
+      const physical = foldPath(path.normalize(full));
+      if ([...this.targetsInFlight.values()].some((reserved) => foldPath(path.normalize(reserved)) === physical)) continue;
+      this.targetsInFlight.set(target, full);
+      // Resolving every job walks the disk once per history entry; only a job with the same
+      // file name can be the same file under another spelling, so the rest are never resolved.
+      const name = foldPath(path.basename(full));
+      const occupied = await Promise.all(this.jobs.map(async (existing) => {
+        const located = existing.target ? this.locate(existing) : undefined;
+        if (!located || foldPath(path.basename(located.relative)) !== name) return false;
+        const existingPath = await this.jobPath(existing).catch(() => undefined);
+        return existingPath !== undefined && foldPath(path.normalize(existingPath)) === physical;
+      }));
+      if (occupied.some(Boolean)) { this.targetsInFlight.delete(target); continue; }
       if (await exists(full) || await exists(`${full}.part`)) { this.targetsInFlight.delete(target); continue; }
       return target;
     }
@@ -2600,10 +2720,17 @@ export class DownloadQueue {
     this.debridPersistencePending.delete(id);
     this.active.get(id)?.abort();
     if (job.status !== "completed" && job.target) {
-      const partial = this.jobPath(job);
-      if (partial) await this.dropPartial(job, `${partial}.part`, "A removed download left a temporary file behind");
-      const subtitleFiles = this.subtitleFiles(job);
-      if (subtitleFiles) await this.dropPartial(job, subtitleFiles.partial, "A removed download left a temporary file behind");
+      try {
+        const partial = await this.jobPath(job);
+        if (partial) await this.dropPartial(job, `${partial}.part`, "A removed download left a temporary file behind");
+        const subtitleFiles = await this.subtitleFiles(job);
+        if (subtitleFiles) await this.dropPartial(job, subtitleFiles.partial, "A removed download left a temporary file behind");
+      } catch (error) {
+        log("WARN", "A removed download's unsafe target was left untouched", {
+          id: job.id,
+          reason: messageKeyOf(error) ?? (error instanceof Error ? error.message : String(error)),
+        });
+      }
     }
     this.pump();
   }
@@ -3655,16 +3782,17 @@ export class DownloadQueue {
     return true;
   }
 
-  private subtitleFiles(job: DownloadJob) {
+  private async subtitleFiles(job: DownloadJob) {
     if (!job.target || !job.resolution?.subtitleLanguage || job.resolution.subtitleSource !== "addon") return undefined;
     const located = this.locate(job);
     if (!located) return undefined;
     const base = located.relative.slice(0, -path.extname(located.relative).length);
-    const target = path.join(located.root, `${base}.${job.resolution.subtitleLanguage}.vtt`);
+    const target = await this.safeTargetPath(job, path.join(located.root, `${base}.${job.resolution.subtitleLanguage}.vtt`));
     return { target, partial: `${target}.part` };
   }
 
   private async remoteSubtitleTarget(
+    job: DownloadJob,
     root: string,
     directory: string,
     base: string,
@@ -3675,7 +3803,7 @@ export class DownloadQueue {
     for (let copy = 1; copy <= 999; copy += 1) {
       const fitted = fitTargetName(root, directory, stem, ".srt", copy);
       const relative = joinTarget(directory, fitted, ".srt", copy);
-      const target = path.join(root, relative);
+      const target = await this.safeTargetPath(job, path.join(root, relative));
       if (used.has(target)) continue;
       if (await exists(target) || await exists(`${target}.part`)) continue;
       used.add(target);
@@ -3712,10 +3840,11 @@ export class DownloadQueue {
           return;
         }
         const asset = await backend.readSubtitle(job, subtitle, signal);
-        const target = await this.remoteSubtitleTarget(located.root, directory, base, subtitle.language, used);
+        const target = await this.remoteSubtitleTarget(job, located.root, directory, base, subtitle.language, used);
         const partial = `${target}.part`;
         await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(partial, asset.bytes, { mode: 0o600 });
+        await this.assertLeafIsNotSymlink(partial);
+        await writeFile(partial, asset.bytes, { mode: 0o600, flag: OPEN_WRITE });
         try {
           await rename(partial, target);
         } catch (error) {
@@ -3735,9 +3864,13 @@ export class DownloadQueue {
   }
 
   private async prepareSubtitle(job: DownloadJob, controller: AbortController) {
-    const files = this.subtitleFiles(job);
+    const files = await this.subtitleFiles(job);
     if (!files || !job.subtitle?.url) return;
-    if (await exists(files.partial)) return;
+    if (await exists(files.partial)) {
+      const info = await lstat(files.partial).catch(() => undefined);
+      if (!info?.isFile()) throw new UnsafeDownloadTargetError();
+      return;
+    }
     try {
       const response = await safeFetch(job.subtitle.url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]) });
       if (!response.ok) { await response.body?.cancel(); throw new SourceError(`The subtitle source answered HTTP ${response.status}.`); }
@@ -3745,7 +3878,8 @@ export class DownloadQueue {
       const text = subtitleVtt(await readMediaBytes(response), job.resolution?.subtitleLanguage);
       if (!text.includes(" --> ")) throw new SourceError("The subtitle file contains no cues.");
       await mkdir(path.dirname(files.partial), { recursive: true });
-      await writeFile(files.partial, text, { mode: 0o600 });
+      await this.assertLeafIsNotSymlink(files.partial);
+      await writeFile(files.partial, text, { mode: 0o600, flag: OPEN_WRITE });
       if (job.resolution) job.resolution.subtitleStatus = "ready";
     } catch (error) {
       if (controller.signal.aborted) throw error;
@@ -3755,6 +3889,12 @@ export class DownloadQueue {
       if (job.resolution) job.resolution.subtitleStatus = "missing";
       log("WARN", "Optional subtitles could not be downloaded", { id: job.id, reason: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  private async writeStream(file: string, resumed: boolean): Promise<NodeJS.WritableStream> {
+    if (this.createWriteStream) return this.createWriteStream(file, { flags: resumed ? "a" : "w" });
+    const handle = await this.openTarget(file, resumed ? OPEN_APPEND : OPEN_WRITE);
+    return handle.createWriteStream();
   }
 
   /** A finished download never replaces what took its name while it was in flight: the final
@@ -3769,7 +3909,7 @@ export class DownloadQueue {
     let reserved = target;
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
-        const handle = await open(reserved, "wx");
+        const handle = await this.openTarget(reserved, OPEN_RESERVE);
         await handle.close();
         return reserved;
       } catch (error) {
@@ -3778,9 +3918,9 @@ export class DownloadQueue {
         // rename: taking it back replaces nothing.
         const held = await stat(reserved).catch(() => undefined);
         if (held?.isFile() && held.size === 0) return reserved;
-        job.target = await this.uniqueTarget(library, directory, base, extension);
+        job.target = await this.uniqueTarget(job, library, directory, base, extension);
         this.targetsInFlight.delete(job.target);
-        reserved = this.jobPath(job) ?? target;
+        reserved = (await this.jobPath(job)) ?? target;
         log("INFO", "The download's name was taken meanwhile, it was published under another", { id: job.id, title: job.title, target: job.target });
       }
     }
@@ -3878,16 +4018,18 @@ export class DownloadQueue {
     if (!await continuePublication()) return false;
     // The partial subtitle was written beside the name the episode had while it downloaded;
     // the reservation may move the episode to "(2)", and the subtitle follows it there.
-    const written = this.subtitleFiles(job);
+    const written = await this.subtitleFiles(job);
     reserved = await this.reserveTarget(job, target);
     if (!await continuePublication()) return false;
     try {
-      const published = this.subtitleFiles(job);
+      const published = await this.subtitleFiles(job);
       const files = written && published ? { partial: written.partial, target: published.target } : undefined;
       subtitleTarget = files?.target;
       const moveSubtitle = Boolean(files && await exists(files.partial));
       if (!await continuePublication()) return false;
       if (moveSubtitle && files) {
+        const partial = await lstat(files.partial).catch(() => undefined);
+        if (!partial?.isFile()) throw new UnsafeDownloadTargetError();
         await rename(files.partial, files.target);
         subtitlePublished = true;
         if (!await continuePublication()) return false;
@@ -4034,7 +4176,11 @@ export class DownloadQueue {
    * per-byte hook on that path.
    */
   private async downloadPlaylist(job: DownloadJob, stream: StreamItem, partial: string, target: string, controller: AbortController) {
-    await unlink(partial).catch(() => undefined);
+    await unlink(partial).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const staging = await mkdtemp(path.join(path.dirname(partial), ".stremio-offline-hls-"));
+    const staged = path.join(staging, "output.part");
     job.received = 0; job.total = undefined; job.segments = undefined;
 
     const claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
@@ -4052,7 +4198,7 @@ export class DownloadQueue {
       "-movflags", "+faststart",
       // The file being written is a .part, so the container cannot be inferred
       // from its name.
-      "-f", "mp4", "-y", partial,
+      "-f", "mp4", "-y", staged,
     ];
 
     log("INFO", "Assembling a playlist", { id: job.id, target: job.target });
@@ -4061,6 +4207,7 @@ export class DownloadQueue {
       child = trackMedia(spawn(ffmpegPath(), args, { stdio: ["ignore", "ignore", "pipe"] }));
     } catch (error) {
       claim.release();
+      await rm(staging, { recursive: true, force: true });
       throw error;
     }
 
@@ -4086,12 +4233,13 @@ export class DownloadQueue {
       if (assemblyFailure) child.kill("SIGKILL");
     };
     const progress = setInterval(() => {
-      void stat(partial).then((info) => checkBounds(info.size), () => checkBounds());
+      void stat(staged).then((info) => checkBounds(info.size), () => checkBounds());
     }, 1000);
 
     const abort = () => child.kill("SIGKILL");
     controller.signal.addEventListener("abort", abort);
 
+    let written = 0;
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
         child.once("error", reject);
@@ -4106,14 +4254,15 @@ export class DownloadQueue {
         const detail = redactMediaText(stderr.trim().split("\n").pop() ?? "");
         throw new SourceError(`The playlist could not be assembled. ${detail}`.trim());
       }
+      written = await stat(staged).then((info) => info.size, () => 0);
+      if (!written) throw new IncompleteDownloadError(0, undefined);
+      await rename(staged, partial);
     } finally {
       clearInterval(progress);
       controller.signal.removeEventListener("abort", abort);
       claim.release();
+      await rm(staging, { recursive: true, force: true });
     }
-
-    const written = await stat(partial).then((info) => info.size, () => 0);
-    if (!written) throw new IncompleteDownloadError(0, undefined);
 
     job.received = written; job.total = written;
     if (!await this.commit(job, partial, target, controller.signal)) return;
@@ -4405,14 +4554,13 @@ export class DownloadQueue {
       if (!stream.url) throw new SourceError("Only a direct HTTP stream can be downloaded.");
       // The library this job's target names is not here any more: wait for it rather than
       // writing the file into the download directory, where nobody asked for it.
-      const located = this.locate(job);
-      if (!located) throw new LibraryUnavailableError(job.libraryId ?? parseLibraryPath(job.target)!.libraryId, true);
-      // The last moment before the disk is touched, on the path the file really takes.
-      const destination = this.libraries().find((item) => item.id === (job.libraryId ?? parseLibraryPath(job.target)?.libraryId));
-      if (destination && this.targetAllowed && !this.targetAllowed(destination, located.relative, this.ownerOf(job))) throw new HiddenNestedTargetError();
-      const target = path.join(located.root, located.relative);
-      const partial = `${target}.part`;
+      let target = await this.jobPath(job);
+      if (!target) throw new LibraryUnavailableError(job.libraryId ?? parseLibraryPath(job.target)!.libraryId, true);
       await mkdir(path.dirname(target), { recursive: true });
+      const confirmedTarget = await this.jobPath(job);
+      if (!confirmedTarget) throw new LibraryUnavailableError(job.libraryId ?? parseLibraryPath(job.target)!.libraryId, true);
+      target = confirmedTarget;
+      const partial = `${target}.part`;
       // A fresh rule pick must not inherit a stray part file; a selection that already received
       // bytes (paused by the window, say) keeps them, as `discardProfileSelection` resets both.
       if (job.sourceAdmission && job.received === 0 && !job.segments) await unlink(partial).catch(() => undefined);
@@ -4489,7 +4637,7 @@ export class DownloadQueue {
       if (plan) {
         job.segments = plan;
         start(segmentedBytes(plan));
-        if (job.total) await this.admitStorage(job.total - base, located.root);
+        if (job.total) await this.admitStorage(job.total - base, path.dirname(target));
         const plannedSegments = job.segments;
         const plannedTotal = job.total;
         const plannedReceived = job.received;
@@ -4500,7 +4648,7 @@ export class DownloadQueue {
           revert: () => { job.segments = previousSegments; job.total = previousTotal; job.received = previousReceived; },
         });
         const resumed = offset === job.total;
-        const handle = await open(partial, resumed ? "r+" : "w+");
+        const handle = await this.openTarget(partial, resumed ? OPEN_RESUME : OPEN_REPLACE);
         try {
           if (!resumed) await handle.truncate(job.total!);
           // A connection that dies quietly must not hold the others up, so every segment is
@@ -4552,7 +4700,7 @@ export class DownloadQueue {
         }
         job.total = expectedSize(sourceSize, hinted);
         start(offset);
-        if (job.total) await this.admitStorage(job.total - offset, located.root);
+        if (job.total) await this.admitStorage(job.total - offset, path.dirname(target));
         lastProgressAt = this.now();
         watchStall(() => lastProgressAt);
         const guard = this.startRemoteGuard(job, controller, () => { remoteStopped = true; });
@@ -4565,7 +4713,7 @@ export class DownloadQueue {
         } });
         try {
           // Counted once written: a pause measures the part file, and `received` must not promise more.
-          const sink = countWritten(this.createWriteStream(partial, { flags: resumed ? "a" : "w" }), note);
+          const sink = countWritten(await this.writeStream(partial, resumed), note);
           await pipeline(Readable.fromWeb(response.body.pipeThrough(monitor) as never), sink, { signal: controller.signal });
         } catch (error) {
           // A write that was out when the transfer stopped may still have landed.
@@ -4573,7 +4721,7 @@ export class DownloadQueue {
           throw error;
         } finally { guard?.(); }
         clearInterval(inactivity); inactivity = undefined;
-        const handle = await open(partial, "r+");
+        const handle = await this.openTarget(partial, OPEN_RESUME);
         try { await handle.sync(); } finally { await handle.close(); }
       }
       const expected = expectedSize(job.total, hinted);
@@ -4692,7 +4840,7 @@ export class DownloadQueue {
         job.rangesIgnored = true;
         // The segments wrote at offsets a single stream will not reproduce; resuming onto that
         // file would append over them and leave it silently corrupt.
-        const abandoned = this.jobPath(job);
+        const abandoned = await this.jobPath(job);
         if (abandoned) await unlink(`${abandoned}.part`).catch(() => undefined);
         job.received = 0; job.total = undefined; job.segments = undefined;
         job.status = "queued"; job.notBefore = undefined;
@@ -4702,7 +4850,7 @@ export class DownloadQueue {
         this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.pump(); }, 2000);
       } else if (kind === "transient" && (job.retryCount ?? 0) < 3) {
         if (error instanceof HttpSourceError && error.httpStatus === 416 && job.target) {
-          const stale = this.jobPath(job);
+          const stale = await this.jobPath(job);
           if (stale) await unlink(`${stale}.part`).catch(() => undefined);
           job.received = 0; job.total = undefined; job.segments = undefined;
         }

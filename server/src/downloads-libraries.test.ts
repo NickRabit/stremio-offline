@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,7 +7,196 @@ import { DownloadQueue } from "./downloads.js";
 import { AppError } from "./errors.js";
 import { type LibraryRecord } from "./libraries.js";
 import { defaultDownloadSettings } from "./naming.js";
-import { LIBRARY_ID, deferred, downloadLibrary, listen, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
+import { LIBRARY_ID, deferred, downloadLibrary, listen, queueAdmission, queuedFile, send, tempQueue, waitFor } from "./downloads-test-support.js";
+
+test("a generated title directory cannot escape its library through a symlink", async () => {
+  const { directory, queue, downloads } = await tempQueue();
+  const outside = await mkdtemp(path.join(os.tmpdir(), "stremio-download-outside-"));
+  try {
+    await mkdir(downloads, { recursive: true });
+    await writeFile(path.join(outside, "sentinel"), "keep");
+    await symlink(outside, path.join(downloads, "Film"), "dir");
+
+    await assert.rejects(
+      queue.add(
+        "Film",
+        { url: "http://127.0.0.1:1/film.mp4" },
+        undefined,
+        { subfolder: "", layout: "structured", libraryId: LIBRARY_ID },
+      ),
+      (error: unknown) => error instanceof AppError && error.messageKey === "err.invalidPath",
+    );
+    assert.deepEqual(await readdir(outside), ["sentinel"]);
+    assert.equal(await readFile(path.join(outside, "sentinel"), "utf8"), "keep");
+    assert.deepEqual(queue.list(), []);
+  } finally {
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("a generated title directory cannot alias a hidden nested library", async () => {
+  const { directory, queue, downloads } = await tempQueue({
+    targetAllowed: (library, relative, ownerUserId) =>
+      library.id !== LIBRARY_ID || relative !== "Hidden" || ownerUserId !== "hidden-owner",
+  });
+  try {
+    const hidden = path.join(downloads, "Hidden");
+    await mkdir(hidden, { recursive: true });
+    await symlink(hidden, path.join(downloads, "Alias"), "dir");
+
+    await assert.rejects(
+      queue.add(
+        "Alias",
+        { url: "http://127.0.0.1:1/film.mp4" },
+        undefined,
+        { subfolder: "", layout: "structured", libraryId: LIBRARY_ID },
+        "hidden-owner",
+      ),
+      (error: unknown) => error instanceof AppError && error.messageKey === "err.targetFolderMissing",
+    );
+    assert.deepEqual(await readdir(hidden), []);
+    assert.deepEqual(queue.list(), []);
+  } finally {
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("directory aliases reserve one physical download name", async () => {
+  const { directory, queue, downloads } = await tempQueue({ ownerAllowed: () => false });
+  try {
+    await mkdir(path.join(downloads, "Real"), { recursive: true });
+    await symlink(path.join(downloads, "Real"), path.join(downloads, "Alias"), "dir");
+
+    const first = await queue.add(
+      "Film",
+      { url: "http://127.0.0.1:1/first.mp4" },
+      undefined,
+      { subfolder: "Alias", layout: "structured", libraryId: LIBRARY_ID },
+    );
+    const second = await queue.add(
+      "Film",
+      { url: "http://127.0.0.1:1/second.mp4" },
+      undefined,
+      { subfolder: "Real", layout: "structured", libraryId: LIBRARY_ID },
+    );
+    assert.equal(first.target, `${LIBRARY_ID}/Alias/Film/Film.mp4`);
+    assert.equal(second.target, `${LIBRARY_ID}/Real/Film/Film (2).mp4`);
+  } finally {
+    await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("choosing a download name resolves only jobs that share its file name", async () => {
+  const { directory, queue, downloads } = await tempQueue();
+  await queue.stop();
+  // Finished history is never pumped, so every resolution below comes from choosing the name.
+  await writeFile(path.join(directory, "data", "downloads.json"), JSON.stringify(Array.from({ length: 20 }, (_, index) => ({
+    id: `done-${index}`, title: `Film ${index}`, status: "completed", target: `${LIBRARY_ID}/Film ${index}/Film ${index}.mp4`,
+    libraryId: LIBRARY_ID, received: 1, total: 1, speed: 0,
+    createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z",
+    stream: { url: `http://127.0.0.1:1/film-${index}.mp4` },
+  }))));
+  const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+    libraries: () => [downloadLibrary(downloads)],
+  });
+  try {
+    await restored.load();
+    const resolved: string[] = [];
+    const internals = restored as unknown as { jobPath(job: { target?: string }): Promise<string | undefined> };
+    const jobPath = internals.jobPath.bind(restored);
+    internals.jobPath = (job) => { resolved.push(job.target ?? ""); return jobPath(job); };
+
+    const added = await restored.add("Other", { url: "http://127.0.0.1:1/other.mp4" }, undefined, { subfolder: "", layout: "structured", libraryId: LIBRARY_ID });
+    assert.equal(added.target, `${LIBRARY_ID}/Other/Other.mp4`);
+    assert.deepEqual(resolved.filter((target) => target !== added.target), []);
+  } finally {
+    await restored.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a legacy unqualified job still honors a hidden nested library alias", async () => {
+  const { directory, queue, downloads } = await tempQueue();
+  await queue.stop();
+  const hidden = path.join(downloads, "Hidden");
+  await mkdir(hidden, { recursive: true });
+  await symlink(hidden, path.join(downloads, "Alias"), "dir");
+  await writeFile(path.join(directory, "data", "downloads.json"), JSON.stringify([{
+    id: "legacy-alias", title: "Legacy", status: "queued", target: "Alias/Legacy.mp4", received: 0, speed: 0,
+    createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z",
+    stream: { url: "http://127.0.0.1:1/legacy.mp4" },
+  }]));
+  const library = downloadLibrary(hidden);
+  const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+    libraries: () => [library],
+    targetAllowed: (_library, relative) => relative !== "Hidden",
+    ownerSeesLibrary: () => false,
+    retryDelay: () => 10,
+  });
+  try {
+    await restored.load();
+    await waitFor(restored, () => restored.list()[0]?.status === "failed");
+    assert.equal(restored.list()[0]?.errorKey, "err.targetFolderMissing");
+    assert.deepEqual(await readdir(hidden), []);
+  } finally {
+    await restored.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("an unsafe restored profile job fails without stopping queue startup", async () => {
+  const { directory, queue, downloads } = await tempQueue();
+  const targetDir = path.join(downloads, "Film");
+  const outside = await mkdtemp(path.join(os.tmpdir(), "stremio-restore-outside-"));
+  try {
+    const job = await queue.add(
+      "Film",
+      { url: "http://127.0.0.1:1/film.mp4", addonKey: "addon:http-only" },
+      undefined,
+      { subfolder: "", layout: "structured", libraryId: LIBRARY_ID },
+    );
+    await waitFor(queue, () => queue.get(job.id)?.status === "failed");
+    const frozen = (queue as unknown as { jobs: Array<Record<string, unknown>> }).jobs[0]!;
+    frozen.status = "queued";
+    frozen.error = undefined;
+    frozen.errorKey = undefined;
+    frozen.sourceAdmission = queueAdmission();
+    frozen.source = {
+      type: "movie", videoId: "tt-restore", tried: [],
+      selection: {
+        addonKeys: ["addon:http-only"], sourceStrategy: "priority", audioLanguage: "en",
+        audioMode: "preferred", subtitleMode: "off", targetSettings: defaultDownloadSettings().movie,
+      },
+    };
+    await (queue as unknown as { save(): Promise<void> }).save();
+    await queue.stop();
+    await rm(targetDir, { recursive: true, force: true });
+    await symlink(outside, targetDir, "dir");
+
+    const library = downloadLibrary(downloads);
+    const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+      libraries: () => [library],
+      targetAllowed: () => true,
+      retryDelay: () => 10,
+    });
+    try {
+      await restored.load();
+      await waitFor(restored, () => restored.list().find((candidate) => candidate.id === job.id)?.status === "failed");
+      const loaded = restored.list().find((candidate) => candidate.id === job.id);
+      assert.equal(loaded?.status, "failed");
+      assert.deepEqual(await readdir(outside), []);
+    } finally {
+      await restored.stop();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
 
 test("the queue refuses a destination that became another library's carve-out", async () => {
   const { directory, queue } = await tempQueue({
