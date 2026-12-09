@@ -36,7 +36,9 @@ test("a matched local series opens like its catalogue detail and Back leaves the
   await expect(detail).toBeVisible();
   await expect(detail.locator(".library-detail-hero h2")).toHaveText(series.folder);
   const episodeBlock = detail.locator(".catalogue-episodes");
-  await expect(episodeBlock.locator(".episode-current")).toBeVisible();
+  // The list is always open, and the chosen episode has its card under the hero.
+  await expect(episodeBlock.locator(".episode-list")).toBeVisible();
+  await expect(detail.locator(".episode-card")).toBeVisible();
   await expect(detail.locator(".library-detail-play .split-button")).toBeVisible();
   await expect(detail.locator("dl.detail-tech")).toBeVisible();
 
@@ -48,14 +50,13 @@ test("a matched local series opens like its catalogue detail and Back leaves the
   const fileRow = () => detail.locator(".detail-tech dt").filter({ hasText: "Soubor" })
     .locator("xpath=following-sibling::dd[1]");
 
-  const firstCode = (await episodeBlock.locator(".episode-current b").textContent())!.trim();
+  const firstCode = (await detail.locator(".episode-card h3 b").textContent())!.trim();
   const otherCode = series.files.map(codeFor).find((code) => code !== firstCode)!;
   await expect(fileRow()).toHaveText(fileFor(firstCode));
 
-  await episodeBlock.locator(".episode-current button").click();
-  await expect(episodeBlock.locator(".episode-list")).toBeVisible();
   await episodeBlock.locator(".episode-list button", { hasText: otherCode }).click();
-  await expect(episodeBlock.locator(".episode-current")).toContainText(otherCode);
+  await expect(detail.locator(".episode-card")).toContainText(otherCode);
+  await expect(episodeBlock.locator(".episode-list button.selected")).toContainText(otherCode);
   await expect(fileRow()).toHaveText(fileFor(otherCode));
   await expect(detail.locator(".library-detail-play .split-button")).toBeVisible();
 
@@ -72,9 +73,8 @@ test("the series detail keeps the chosen episode through its real folder listing
   const detail = page.locator(".library-local-detail");
   await expect(detail).toBeVisible();
   const episodeBlock = detail.locator(".catalogue-episodes");
-  await episodeBlock.locator(".episode-current button").click();
   await episodeBlock.locator(".episode-list button", { hasText: "01×02" }).click();
-  await expect(episodeBlock.locator(".episode-current")).toContainText("01×02");
+  await expect(detail.locator(".episode-card")).toContainText("01×02");
 
   await detail.locator('.detail-secondary button[title="Otevřít složku"]').click();
   await expect(detail).toHaveCount(0);
@@ -92,7 +92,7 @@ test("the series detail keeps the chosen episode through its real folder listing
 
   await page.getByRole("button", { name: "Detail titulu", exact: true }).click();
   await expect(detail).toBeVisible();
-  await expect(detail.locator(".episode-current")).toContainText("01×02");
+  await expect(detail.locator(".episode-card")).toContainText("01×02");
 });
 
 test("leaving the series folder ends its folder view", async ({ page }) => {
@@ -126,7 +126,7 @@ test("a Home episode card opens the local series on that episode", async ({ page
 
     const detail = page.locator(".library-local-detail");
     await expect(detail).toBeVisible();
-    await expect(detail.locator(".episode-current")).toContainText("01×02");
+    await expect(detail.locator(".episode-card")).toContainText("01×02");
     const current = page.locator('.crumbs button[aria-current="page"]');
     await expect(current).toHaveText(series.folder);
   } finally {

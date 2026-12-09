@@ -832,7 +832,7 @@ describe("title detail from the catalogue", () => {
     await until(() => host.querySelectorAll(".view-title-detail .catalogue-episodes .episode-list button").length === 2);
     const episodes = [...host.querySelectorAll<HTMLButtonElement>(".view-title-detail .catalogue-episodes .episode-list button")];
     await act(async () => { episodes[1]!.click(); });
-    await until(() => host.querySelector(".view-title-detail .episode-current")?.textContent?.includes("Second") ?? false);
+    await until(() => host.querySelector(".view-title-detail .episode-card")?.textContent?.includes("Second") ?? false);
     await flush();
 
     const scroller = host.querySelector(".view-title-detail .browse-scroll")!;
@@ -851,7 +851,7 @@ describe("title detail from the catalogue", () => {
     await act(async () => { catalogueSection()!.querySelector<HTMLButtonElement>(".library-back")!.click(); });
     await until(() => detailTitle() === "The Show");
     expect(top).toBe(180);
-    expect(host.querySelector(".view-title-detail .episode-current")?.textContent).toContain("Second");
+    expect(host.querySelector(".view-title-detail .episode-card")?.textContent).toContain("Second");
   });
 
   it("moves the shared catalogue player to the next episode's full context", async () => {

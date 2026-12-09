@@ -1,5 +1,5 @@
-import { ChevronRight, Download } from "lucide-react";
-import { useRef, type JSX } from "react";
+import { Download } from "lucide-react";
+import { useEffect, useRef, type JSX, type ReactNode } from "react";
 import type { EpisodeRating } from "./episode-ratings";
 import { t, useI18n } from "./i18n";
 import { hideBroken } from "./settings-ui";
@@ -10,15 +10,23 @@ export interface PickerEpisode {
   season?: number;
   episode?: number;
   title?: string;
+  /** The episode's own length, in minutes, when the provider or the catalogue names it. */
+  runtimeMinutes?: number;
+  /** How far the viewer got, 0 to 1: drawn as a bar along the row's bottom edge. */
+  progress?: number;
 }
+
+/** Poster tiles join the season list only where they help: few enough seasons to scan, and most
+ *  of them with a poster. A long-running show keeps the list alone. */
+export const SEASON_TILE_LIMIT = 12;
 
 interface Props {
   episodes: PickerEpisode[];
   selectedKey: string | null;
   onPick: (key: string) => void;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   loading: boolean;
+  /** Where a season change sends its first episode, when that is not a pick (a preview that reads nothing yet). */
+  onSeasonPick?: (key: string) => void;
   season: number | null;
   onSeason: (season: number) => void;
   headClassName?: string;
@@ -38,16 +46,27 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
   return season ?? selected?.season ?? seasons.find((value) => value > 0) ?? seasons[0] ?? 0;
 }
 
-export function EpisodePicker({ episodes, selectedKey, onPick, open, onOpenChange, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk }: Props): JSX.Element {
+/** The row the viewer just pressed. A host that draws the next episode as a new detail gets the
+ *  focus back on that row instead of losing it to the page. */
+let pressedKey: string | null = null;
+
+export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk }: Props): JSX.Element {
   const { locale } = useI18n();
   const seasonStrip = useRef<HTMLDivElement>(null);
   useCarouselDrag(seasonStrip);
   const seasons = [...new Set(episodes.map((episode) => episode.season).filter((value): value is number => typeof value === "number"))]
     .sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
-  const selected = selectedKey === null ? undefined : episodes.find((episode) => episode.key === selectedKey);
   const activeSeason = episodePickerSeason(episodes, selectedKey, season);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pressedKey === null || pressedKey !== selectedKey) return;
+    pressedKey = null;
+    const row = listRef.current?.querySelector<HTMLButtonElement>("button.selected");
+    if (row && !row.contains(document.activeElement)) row.focus({ preventScroll: true });
+  }, [selectedKey]);
   const visibleEpisodes = episodes.filter((episode) => seasons.length <= 1 || episode.season === activeSeason);
-  const showSeasonTiles = seasons.length > 1 && seasons.some((value) => Boolean(seasonPosters?.get(value)));
+  const postered = seasons.filter((value) => Boolean(seasonPosters?.get(value))).length;
+  const showSeasonTiles = seasons.length > 1 && seasons.length <= SEASON_TILE_LIMIT && postered * 2 >= seasons.length;
   const ratingFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const voteFormat = new Intl.NumberFormat(locale);
   // Another season makes its first episode the chosen one, so Play and the source row below never
@@ -56,17 +75,14 @@ export function EpisodePicker({ episodes, selectedKey, onPick, open, onOpenChang
     onSeason(next);
     const first = episodes.filter((episode) => episode.season === next)
       .sort((a, b) => (a.episode ?? Number.MAX_SAFE_INTEGER) - (b.episode ?? Number.MAX_SAFE_INTEGER))[0];
-    if (first && first.key !== selectedKey) {
-      onPick(first.key);
-      onOpenChange(true);
-    }
+    if (first && first.key !== selectedKey) (onSeasonPick ?? onPick)(first.key);
   };
 
   return <div className="catalogue-episodes">
-    {selectedKey === null || open ? <>
+    <>
       <div className={`subhead episode-head${headClassName ? ` ${headClassName}` : ""}`}><h3>{t("episodes.heading")}</h3>
         <div className="episode-tools">
-          {seasons.length > 1 && !showSeasonTiles && <select className="season-select" aria-label={t("episodes.season")} value={activeSeason}
+          {seasons.length > 1 && <select className="season-select" aria-label={t("episodes.season")} value={activeSeason}
             onChange={(event) => chooseSeason(Number(event.target.value))}>
             {seasons.map((value) => <option key={value} value={value}>{value === 0 ? t("episodes.specials") : t("episodes.seasonNumber", { season: value })}</option>)}
           </select>}
@@ -92,28 +108,51 @@ export function EpisodePicker({ episodes, selectedKey, onPick, open, onOpenChang
           })}
         </div>}
       </div>
-      {loading ? <div className="loading" role="status">{t("common.loading")}</div>
+      {/* A further page never takes the list away: the rows in hand stay, the rest join them. */}
+      {loading && !episodes.length ? <div className="loading" role="status">{t("common.loading")}</div>
         : !episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
-          : <div className="episode-list">{visibleEpisodes.map((episode, index) => {
+          : <div className="episode-list" ref={listRef}>{visibleEpisodes.map((episode, index) => {
             const rating = ratings?.get(episode.key);
             const ratingText = rating ? ratingFormat.format(rating.rating) : "";
             return <button type="button" key={episode.key}
-              className={episode.key === selectedKey ? "selected" : ""} onClick={() => {
-                onPick(episode.key);
-                onOpenChange(false);
-              }}>
+              className={episode.key === selectedKey ? "selected" : ""} aria-pressed={episode.key === selectedKey}
+              onClick={() => { pressedKey = episode.key; onPick(episode.key); }}>
               <b>{episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : index + 1}</b>
               <span>{episode.title || t("episodes.one")}</span>
               {rating && <small className="episode-rating" aria-label={t("episodes.rating", { rating: ratingText })}
                 title={t("episodes.ratingVotes", { votes: voteFormat.format(rating.votes) })}>★ {ratingText}</small>}
-              <ChevronRight/>
+              {episode.runtimeMinutes ? <small className="episode-length">{t("episodes.minutes", { minutes: Math.round(episode.runtimeMinutes) })}</small> : null}
+              {episode.progress != null && episode.progress > 0 && <i className="episode-progress" aria-hidden="true"
+                style={{ width: `${Math.round(Math.min(1, episode.progress) * 100)}%` }}/>}
             </button>;
           })}</div>}
-    </> : selected ? <div className="episode-current">
-      <small>{t("episodes.chosen")}</small>
-      <b>{selected.season != null ? `${pad(selected.season)}×${pad(selected.episode ?? 0)}` : t("episodes.part")}</b>
-      <span>{selected.title || t("episodes.one")}</span>
-      <button type="button" onClick={() => onOpenChange(true)}>{t("episodes.change")}</button>
-    </div> : null}
+    </>
   </div>;
+}
+
+/** The episode Play, the timeline and the source box now stand for, drawn under the hero. Picking
+ *  another one in the list rewrites it in place: no page change, nothing above it moves. */
+export function EpisodeCard({ episode, still, overview, rating, remainingMinutes }: {
+  episode: PickerEpisode;
+  still?: string;
+  overview?: string;
+  rating?: string;
+  remainingMinutes?: number;
+}): JSX.Element {
+  useI18n();
+  const meta: ReactNode[] = [];
+  if (rating) meta.push(`★ ${rating}`);
+  if (episode.runtimeMinutes) meta.push(t("episodes.minutes", { minutes: Math.round(episode.runtimeMinutes) }));
+  if (remainingMinutes && remainingMinutes > 0) meta.push(t("episodes.remaining", { minutes: Math.max(1, Math.round(remainingMinutes)) }));
+  // The still's box, the facts line and the synopsis's three lines are held from the start, so the
+  // card keeps one height while its picture, rating and text arrive.
+  return <section className="episode-card" aria-label={t("episodes.chosen")}>
+    <span className="episode-card-still">{still && <img key={still} src={still} alt="" loading="lazy" onError={hideBroken}/>}</span>
+    <div>
+      <h3><b>{episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : t("episodes.part")}</b> {episode.title || t("episodes.one")}</h3>
+      <p className="episode-card-meta">{meta.join(" · ")}</p>
+      {/* Some addons fill the synopsis with the episode's name; that says nothing new. */}
+      <p className="episode-card-overview">{overview && overview.trim() !== episode.title?.trim() ? overview : ""}</p>
+    </div>
+  </section>;
 }

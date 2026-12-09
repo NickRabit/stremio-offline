@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type JSX, type ReactNode } from "react";
 import { t } from "./i18n";
 
 const DEFAULT_GRADIENT = "linear-gradient(90deg,#121721 25%,transparent)";
@@ -14,29 +14,69 @@ export const LIBRARY_HERO_EMPTY_GRADIENT = "linear-gradient(160deg,#212836,#1014
  * the next one instead of leaving the hero without artwork, and when every candidate fails the
  * hero keeps its own gradient. Only an explicit detail asks; a listing row never calls this.
  */
-export function useBackdrop(candidates: Array<string | undefined>): string | undefined {
+/** The last picture each title showed, so a title drawn again (another episode of a show) starts
+ *  on it instead of on a poorer candidate. */
+const shownBackdrops = new Map<string, string>();
+
+export function useBackdrop(candidates: Array<string | undefined>, identity?: string): string | undefined {
   const list = candidates.filter((url): url is string => Boolean(url));
   const key = list.join("|");
-  const [chosen, setChosen] = useState<{ key: string; url: string | undefined }>({ key, url: list[0] });
+  const remembered = identity !== undefined ? shownBackdrops.get(identity) : undefined;
+  // `loaded` marks a picture the browser has actually drawn; only that one is held on to.
+  const [chosen, setChosen] = useState<{ identity: string | undefined; key: string; url: string | undefined; loaded: boolean }>(
+    { identity, key: remembered ? "" : key, url: remembered ?? list[0], loaded: Boolean(remembered) });
+  // Within one title the picture never jumps: while a better candidate is read the one on screen
+  // stays, the better one replaces it only once loaded, and a later, poorer list never demotes it.
+  // A moment with no candidates at all (the next episode's metadata still on its way) keeps it too.
+  const kept = identity !== undefined && chosen.identity === identity && chosen.loaded ? chosen.url : undefined;
   useEffect(() => {
     let live = true;
-    if (!list.length) { setChosen({ key, url: undefined }); return; }
-    setChosen({ key, url: list[0] });
+    if (!list.length) { setChosen({ identity, key, url: kept, loaded: kept !== undefined }); return; }
+    const at = kept !== undefined ? list.indexOf(kept) : -1;
+    // Only candidates ranked above the held picture are worth reading; one it does not rank stays.
+    const stop = kept === undefined ? list.length : at >= 0 ? at : 0;
+    if (kept === undefined) setChosen({ identity, key, url: list[0], loaded: false });
     let index = 0;
     const probe = () => {
       if (!live) return;
-      const url = list[index];
-      if (!url) { setChosen({ key, url: undefined }); return; }
+      if (index >= stop) { setChosen({ identity, key, url: kept, loaded: kept !== undefined }); return; }
+      const url = list[index]!;
       const image = new Image();
       image.onerror = () => { if (live) { index += 1; probe(); } };
-      image.onload = () => { if (live) setChosen({ key, url }); };
+      image.onload = () => {
+        if (!live) return;
+        if (identity !== undefined) shownBackdrops.set(identity, url);
+        setChosen({ identity, key, url, loaded: true });
+      };
       image.src = url;
     };
     probe();
     return () => { live = false; };
     // Keyed on the candidate list itself: another title re-probes from the start.
-  }, [key]);
-  return chosen.key === key ? chosen.url : list[0];
+  }, [key, identity]);
+  if (chosen.key === key && chosen.identity === identity) return chosen.url;
+  return kept ?? list[0];
+}
+
+/**
+ * The backdrop band of a library detail. It has a height of its own, never the detail's, so the
+ * picture neither grows nor shifts while episodes, sources or extras load below it, and it fades
+ * into the page at its foot. Another picture crossfades in over the one on screen.
+ */
+export function DetailBackdrop({ url }: { url: string | undefined }): JSX.Element {
+  const [layers, setLayers] = useState<Array<{ url: string; entering: boolean }>>(url ? [{ url, entering: false }] : []);
+  useEffect(() => {
+    setLayers((current) => {
+      if (!url) return [];
+      if (current.at(-1)?.url === url) return current;
+      return [...current.slice(-1).map((layer) => ({ ...layer, entering: false })), { url, entering: true }];
+    });
+  }, [url]);
+  return <div className="detail-backdrop" aria-hidden="true">
+    {layers.map((layer) => <i key={layer.url} className={layer.entering ? "entering" : undefined}
+      style={{ backgroundImage: `${LIBRARY_HERO_GRADIENT},url("${layer.url}")` }}
+      onAnimationEnd={() => setLayers((current) => current.slice(-1).map((last) => ({ ...last, entering: false })))}/>)}
+  </div>;
 }
 
 interface DetailHeroProps {

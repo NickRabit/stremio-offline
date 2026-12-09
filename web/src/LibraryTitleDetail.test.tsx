@@ -138,7 +138,7 @@ describe("LibraryTitleDetail sources", () => {
     // After the actions, exactly where the chosen source's rows will be drawn.
     const actions = host.querySelector(".library-detail-actions")!;
     expect(actions.compareDocumentPosition(skeleton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect([...skeleton.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Source", "Video", "Audio", "File"]);
+    expect([...skeleton.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Source", "Video", "Audio", "Subtitles", "File"]);
     // The device action waits disabled, so the row does not gain a button when the sources arrive.
     const device = host.querySelector<HTMLButtonElement>(".detail-secondary button[aria-label='Loading…']");
     expect(device?.disabled).toBe(true);
@@ -259,11 +259,13 @@ describe("LibraryTitleDetail sources", () => {
     expect(surface.querySelector(".library-detail-synopsis")).not.toBeNull();
   });
 
-  it("puts the chosen backdrop on the surface, not on the hero band", () => {
+  it("puts the chosen backdrop on a band of its own behind the surface, not on the hero", () => {
     render({ backdrops: ["/wide.jpg"] });
     const surface = host.querySelector<HTMLElement>(".library-title-detail")!;
     const hero = host.querySelector<HTMLElement>(".hero.library-detail-hero")!;
-    expect(surface.style.backgroundImage).toContain("/wide.jpg");
+    // The band has its own height, so the picture never rescales as the content below it grows.
+    expect(surface.style.backgroundImage).toBe("");
+    expect(host.querySelector<HTMLElement>(".library-title-detail>.detail-backdrop>i:last-child")!.style.backgroundImage).toContain("/wide.jpg");
     expect(hero.style.backgroundImage).toBe("");
   });
 
@@ -371,7 +373,9 @@ describe("LibraryTitleDetail saved position", () => {
     rerender({ sources: [remote("s1", "1080p", 1)], progress: { position: Number.NaN, duration: 100, sourceKey: key("s1") } });
     expect(saved()).toBeNull();
     rerender({ sources: [remote("s1", "1080p", 1)], progress: { position: 120, duration: 600, sourceKey: "somewhere-else" } });
-    expect(saved()).toBeNull();
+    // Another row's position is never shown; its room is held until the caller answers for this one.
+    expect(host.querySelector(".library-detail-progress:not(.detail-skeleton)")).toBeNull();
+    expect(host.textContent).not.toContain("2:00");
   });
 
   it("plays the chosen source ordinarily and starts it over from the same source", () => {
@@ -385,10 +389,11 @@ describe("LibraryTitleDetail saved position", () => {
     expect(onPlay.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ sourceId: "s2" }));
   });
 
-  it("offers neither control while nothing is saved", () => {
+  it("offers neither control while nothing is saved: start over keeps its place, disabled", () => {
     render({ sources: [remote("s1", "1080p", 1)], onClearProgress: vi.fn().mockResolvedValue(true) });
     expect(saved()).toBeNull();
-    expect(startOverButton()).toBeNull();
+    // The action row is one fixed set: an action this title cannot take now stays, disabled.
+    expect(startOverButton()!.disabled).toBe(true);
   });
 
   it("clears the selected source, disables the button while pending and hides the position on success", async () => {
@@ -868,7 +873,8 @@ describe("LibraryTitleDetail device download", () => {
     // proxy; nothing here keeps it from the device.
     expect(deviceButton()).not.toBeNull();
     rerender({ sources: [{ ...local, capabilities: capabilities(false) }], onDownloadToDevice });
-    expect(deviceButton()).toBeNull();
+    // A row that may not go to the device leaves the action in its place, disabled.
+    expect(deviceButton()!.disabled).toBe(true);
     rerender({ sources: [{ ...local, capabilities: capabilities(true) }], onDownloadToDevice });
     expect(deviceButton()).not.toBeNull();
   });
@@ -1255,7 +1261,9 @@ describe("LibraryTitleDetail video row of a local file", () => {
     expect(host.querySelector(".detail-tech")!.textContent).toContain("1080p");
 
     render({ sources: [local("films/12 let v řetězech.avi", "12 let v řetězech.avi")] });
-    expect(terms()).not.toContain("Video");
+    // The row keeps its place; with nothing to tell it reads as a dash, never the source badge.
+    const videoValue = [...host.querySelectorAll(".detail-tech dt")].find((term) => term.textContent === "Video")!.nextElementSibling!;
+    expect(videoValue.textContent).toBe("—");
     expect(host.querySelector(".detail-tech")!.textContent).not.toContain("LOCAL");
   });
 });
@@ -1424,3 +1432,33 @@ describe("LibraryTitleDetail source inspection", () => {
     expect(techRow("Subtitles")!.querySelector(".tag.verified")).not.toBeNull();
   });
 });
+
+describe("LibraryTitleDetail source box keeps its shape", () => {
+  it("draws every row at once, pulsing where the file is still being read", async () => {
+    let finish!: () => void;
+    const inspect = vi.fn(() => new Promise<never>((_, reject) => { finish = () => reject(new Error("gone")); }));
+    render({ sources: [addon("a1", "Heat.mkv", 2_000)], inspect });
+    const terms = [...host.querySelectorAll(".detail-tech dt")].map((term) => term.textContent);
+    expect(terms).toEqual(["Source", "Video", "Audio", "Subtitles", "File"]);
+    expect(host.querySelectorAll(".detail-tech .tech-loading").length).toBeGreaterThan(0);
+    await act(async () => { finish(); });
+    // A read that fails leaves the same rows, now with a dash where nothing is known.
+    expect([...host.querySelectorAll(".detail-tech dt")].map((term) => term.textContent)).toEqual(terms);
+    expect(host.querySelector(".detail-tech .tech-loading")).toBeNull();
+  });
+});
+
+describe("LibraryTitleDetail saved position while the caller catches up", () => {
+  it("keeps the bar for a moment the caller still names the previous version, and drops it when told", () => {
+    const sources = [remote("s1", "1080p", 1)];
+    render({ sources, progress: { position: 600, duration: 3600, sourceKey: key("s1") } });
+    expect(saved()).not.toBeNull();
+    // The caller has not caught up with the row on screen yet: the bar stays instead of blinking.
+    render({ sources, progress: { position: 600, duration: 3600, sourceKey: key("other") } });
+    expect(saved()).not.toBeNull();
+    // No position at all is an answer, and the bar goes.
+    render({ sources });
+    expect(saved()).toBeNull();
+  });
+});
+

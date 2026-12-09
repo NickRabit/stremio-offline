@@ -4,6 +4,8 @@ import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
 import { bytes } from "./settings-ui";
+import { genreLabel } from "./genres";
+import { EpisodeCard } from "./EpisodePicker";
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -82,13 +84,20 @@ interface Props {
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
   episodes?: ReactNode;
+  /** The episode's own name, for the card under the hero when this file is one of a show's. */
+  episodeTitle?: string;
+  /** The show's own folder, when this file is one episode of a series opened as a whole. */
+  seriesKey?: string;
 }
 
 /** The local counterpart of a remote title's detail: it discovers the exact file and, when the
  *  file or its folder is bound to a title, the other copies of that same title, then hands them to
  *  the shared shell. The catalogue hero, the synopsis and the source picker are the ones a remote
  *  library uses. */
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes }: Props) {
+/** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
+const knownSeries = new Map<string, CatalogueRef>();
+
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -114,7 +123,13 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   currentSelection.current = selectedKey;
   // The identity the source resolution already found: the film, or the exact episode of its show.
   // Nothing is asked about a title without one, and a loose number never stands in for a season.
-  const bound = boundRef(identity);
+  // Another episode of the same show keeps the show's title in hand while its own file is read,
+  // so the series lines above never blank out between two episodes.
+  const bound = boundRef(identity) ?? (identity === null && seriesKey ? knownSeries.get(seriesKey) ?? null : null);
+  useEffect(() => {
+    const own = boundRef(identity);
+    if (seriesKey && own?.type === "series") knownSeries.set(seriesKey, own);
+  }, [seriesKey, identity]);
   const catalogueStills = useCatalogueStills(bound, uiLanguage, Boolean(onGallery));
   const [stored, setStored] = useState<{ path: string; images: GalleryImage[] }>({ path: "", images: [] });
   const galleryWanted = Boolean(onGallery);
@@ -290,8 +305,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const filmSeries = useFilmSeries(bound?.type, bound?.id);
   // The binding and the title's extras arrive one after the other; the lines under the title wait
   // for both, never longer than the shared wait.
-  const copyPending = useCopyPending(item.path, identity === null || titleExtras.loading);
-  const trailerPending = useCopyPending(item.path, identity === null || titleExtras.loading);
+  const copyPending = useCopyPending(item.path, bound === null && identity === null || titleExtras.loading);
+  const trailerPending = useCopyPending(item.path, bound === null && identity === null || titleExtras.loading);
   const episode = isFile && item.season != null;
   const title = episode
     ? item.series?.name || (identity?.bound?.type === "series" ? identity.bound.name : "") || item.catalogName || item.label
@@ -329,11 +344,24 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   };
   // Opened as a show with its episode picker, the title is the series, as in the catalogue.
   const chips = <TitleChips kind={t(episodes ? "catalog.oneSeries" : episode ? "episodes.one" : "catalog.oneMovie")} onTrailer={onTrailer} secureMode={secureMode}/>;
-  const facts = [item.year, runtimeLabel(enrichment.meta?.runtime, localeTag()), sources?.length === 1 && item.size ? bytes(item.size) : ""].filter(Boolean).join(" · ");
+  // One facts line on every detail: year, genres, runtime. The size is the version's, in the source box.
+  const facts = [enrichment.meta?.releaseInfo?.trim() || item.year, ...(enrichment.meta?.genres ?? []).slice(0, 3).map(genreLabel),
+    runtimeLabel(enrichment.meta?.runtime, localeTag())].filter(Boolean).join(" · ");
+  // A show's episode keeps the show's synopsis and picture above; the episode's own go to its card.
+  const seriesSynopsis = synopsisOf(enrichment.meta?.description, titleExtras.extras);
+  const description = episode && episodes ? seriesSynopsis : synopsisOf(item.description, titleExtras.extras);
+  const episodeCard = episode && episodes ? <EpisodeCard episode={{
+    key: item.path,
+    ...(item.season != null ? { season: item.season } : {}),
+    ...(item.episode != null ? { episode: item.episode } : {}),
+    title: episodeTitle || item.label,
+  }} {...(item.wide ? { still: item.wide } : {})}
+    {...(item.description && item.description !== seriesSynopsis ? { overview: item.description } : {})}
+    {...(saved && saved.duration > 0 && saved.position > 0 ? { remainingMinutes: (saved.duration - saved.position) / 60 } : {})}/> : undefined;
   const pieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: title });
   const scores = ratingsFrom(titleExtras.extras, enrichment.meta);
   // Prefer full-resolution backdrops; unmatched files can still use their existing preview.
-  const backdrops = [enrichment.meta?.background, item.wide, item.poster];
+  const backdrops = episode && episodes ? [enrichment.meta?.background, item.poster] : [enrichment.meta?.background, item.wide, item.poster];
   // The corner counts what the opened gallery shows: the file's own artwork, the catalogue's
   // pictures and stills, and the pictures saved with the download.
   const gallery = mergeGallery(posterAndWide(item.poster, item.wide), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
@@ -348,10 +376,10 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
 
   return <><div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
     identityKey={item.path}
+    {...(episode && episodes ? { backdropKey: `local-series:${seriesKey ?? item.series?.name ?? title}` } : {})}
     inspect={(stream, signal) => api.inspect(stream, signal)}
     preferLocalCopy
     title={title}
-    {...(episode ? { subtitle: t("mediaServer.episodeLabel", { season: item.season ?? 0, episode: item.episode ?? 0 }) } : {})}
     poster={item.poster}
     backdrops={backdrops}
     gallery={gallery}
@@ -366,14 +394,15 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     secureMode={secureMode}
     {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(title ? { titleName: title } : {})}/> } : {})}
     copyPending={copyPending}
-    progressPending={Boolean(progress && progress.position > 0) && saved === null}
+    progressPending={Boolean(progress && progress.position > 0) && (saved === null || saved.sourceKey !== selectedKey)}
     trailerPending={trailerPending}
-    {...(synopsisOf(item.description, titleExtras.extras) ? { description: synopsisOf(item.description, titleExtras.extras) } : {})}
+    {...(description ? { description } : {})}
     chips={chips}
     favorite={favorite}
     onToggleFavorite={onToggleFavorite}
     {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
     episodes={episodes}
+    {...(episodeCard ? { episodeCard } : {})}
     {...(onOpenFolder ? { onOpenFolder } : {})}
     sources={sources}
     {...(folderSource ? { preferredSource: folderSource } : {})}
@@ -387,7 +416,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     }}
     sourceProfiles={sourceProfiles}
     {...(defaultSort ? { defaultSort } : {})}
-    {...(saved && saved.sourceKey === selectedKey ? { progress: saved } : {})}
+    {...(saved ? { progress: saved } : {})}
     onClearProgress={clearSelectedProgress}
     {...(!child && catalogue ? { sourceGroups: { groups: extra.groups, retry: extra.retry, renew: extra.renew, refind: extra.refind }, onOpenSources: () => setChooserOpen(true) } : {})}
     {...(!child && catalogue && onSaveAlternative ? {

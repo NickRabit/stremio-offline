@@ -461,7 +461,6 @@ export function App() {
   const [localDetail, setLocalDetail] = useState<{ item: TreeItem } | null>(null);
   const [localSeries, setLocalSeries] = useState<Extract<TreeItem, { kind: "folder" }> | null>(null);
   const [localSeriesEpisode, setLocalSeriesEpisode] = useState<{ path?: string; season?: number; episode?: number } | null>(null);
-  const [localSeriesPickerOpen, setLocalSeriesPickerOpen] = useState(false);
   const [localSeriesSeason, setLocalSeriesSeason] = useState<number | null>(null);
   const [localFolderView, setLocalFolderView] = useState<string | null>(null);
   const [localSeriesRefresh, setLocalSeriesRefresh] = useState(0);
@@ -754,7 +753,6 @@ export function App() {
       ...(options.episodePath ? { path: options.episodePath } : {}),
       ...(options.episode ? options.episode : {}),
     } : null);
-    setLocalSeriesPickerOpen(false);
     setLocalSeriesSeason(options.episode?.season ?? null);
     setBrowsePath(seriesPath);
     setRemoteOpen(false);
@@ -4039,13 +4037,15 @@ export function App() {
 
   const localLibraryDetailProps = (
     item: TreeItem,
-    options: { live?: TreeItem | null; episodes?: ReactNode; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void } = {},
+    options: { live?: TreeItem | null; episodes?: ReactNode; episodeTitle?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void } = {},
   ) => {
     const progress = options.live?.kind === "file" ? options.live.progress : item.kind === "file" ? item.progress : undefined;
     const favoritePath = options.favoritePath ?? item.path;
     return {
       item,
       ...(options.episodes !== undefined ? { episodes: options.episodes } : {}),
+      ...(options.episodeTitle ? { episodeTitle: options.episodeTitle } : {}),
+      ...(options.seriesKey ? { seriesKey: options.seriesKey } : {}),
       progressRevision: localProgressRevision,
       favorite: options.favorite ?? options.live?.favorite ?? item.favorite ?? false,
       ...(progress ? { progress } : {}),
@@ -4668,11 +4668,11 @@ export function App() {
                 }))}
                 selectedKey={seriesEpisode.path}
                 onPick={(path) => setLocalSeriesEpisode({ path })}
-                open={localSeriesPickerOpen}
-                onOpenChange={setLocalSeriesPickerOpen}
                 loading={false}
                 season={localSeriesSeason}
                 onSeason={setLocalSeriesSeason}/>,
+              episodeTitle: episodeName(seriesEpisode),
+              seriesKey: openLocalSeries.path,
               favorite: liveLocalSeries?.favorite ?? openLocalSeries.favorite ?? false,
               favoritePath: openLocalSeries.path,
               onOpenFolder: () => {

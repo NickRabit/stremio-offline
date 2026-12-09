@@ -586,8 +586,8 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(calls.personal[0]!.searchParams.get("filter")).toBe("resume");
     expect(calls.personal[0]!.searchParams.get("limit")).toBe("60");
     expect(host.querySelector(".library-title-detail .hero h2")!.textContent).toBe("Show");
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E2");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Second");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Second");
     expect(host.querySelector(".library-detail-play .split-button .primary")!.textContent).toContain("Play");
     expect(calls.sources.at(-1)!.pathname).toBe("/api/remote-libraries/rlib_a/items/e2/sources");
   });
@@ -617,8 +617,8 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E4");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Episode Four");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Episode Four");
     expect(calls.browse.some((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toBe(true);
   });
 
@@ -644,8 +644,8 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E2");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Episode 2");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Episode 2");
     expect(addonCalls.progress.filter((call) => call.path === "/api/progress")).toHaveLength(0);
   });
 
@@ -674,8 +674,8 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E4");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Episode Four");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Episode Four");
   });
 
   it.each([
@@ -705,8 +705,8 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E1");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Episode 1");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Episode 1");
   });
 
   it("keeps a newer server card without paging after the catalogue target", async () => {
@@ -737,8 +737,11 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E1");
-    expect(calls.browse.filter((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toHaveLength(1);
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    // The resume search read no page past the first; only the always-drawn list then reads the rest.
+    const reads = calls.browse.filter((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode");
+    expect(reads.map((url) => url.searchParams.get("cursor"))).toEqual([null, "later"]);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
   });
 
   it("stops looking for the catalogue episode after twenty additional pages", async () => {
@@ -762,8 +765,9 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Pilot");
-    expect(calls.browse.filter((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toHaveLength(21);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
+    // Twenty pages of search, then one read by the list, which stops on a page with nothing new.
+    expect(calls.browse.filter((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toHaveLength(22);
   });
 
   it("offers whole-series copying on a series page only when the caller authorizes it", async () => {
@@ -845,11 +849,11 @@ describe("RemoteLibraryBrowser listing", () => {
     await flush();
 
     // Another show's card in the same library is read and passed over; this show's one wins.
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S3 E5");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
     expect(calls.sources.at(-1)!.pathname).toBe("/api/remote-libraries/rlib_a/items/e61/sources");
   });
 
-  it("loads the remaining episode pages when the picker opens and picking another episode loads its versions", async () => {
+  it("loads the remaining episode pages for the always-open list and picking another episode loads its versions", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };
     const second: RemoteItem = { id: "e2", name: "Second", type: "episode", season: 1, episode: 2, seriesId: "ser1", providerIds: {} };
@@ -864,16 +868,11 @@ describe("RemoteLibraryBrowser listing", () => {
     await openRootLibrary();
     await click(tileButtons()[0]!);
     await flush();
-    const reads = calls.browse.length;
-
-    await click(host.querySelector(".episode-current button")!);
-    await flush();
-
-    expect(calls.browse).toHaveLength(reads + 1);
-    expect(calls.browse.at(-1)!.searchParams.get("cursor")).toBe("next");
+    // The list is always drawn, so its next page is read without being asked.
+    expect(calls.browse.filter((url) => url.searchParams.get("type") === "episode").map((url) => url.searchParams.get("cursor"))).toEqual([null, "next"]);
     await click(byText(".episode-list button", "Second")!);
     await flush();
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E2");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
     expect(calls.sources.at(-1)!.pathname).toBe("/api/remote-libraries/rlib_a/items/e2/sources");
   });
 
@@ -896,8 +895,8 @@ describe("RemoteLibraryBrowser listing", () => {
     await click(tileButtons()[0]!);
     await flush();
 
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E2");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Second");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Second");
   });
 
   it("backs out of an episode to the listing the series was opened from", async () => {
@@ -924,8 +923,8 @@ describe("RemoteLibraryBrowser listing", () => {
     await flush();
 
     expect(host.querySelector(".library-title-detail .hero h2")!.textContent).toBe("Show");
-    expect(host.querySelector(".library-title-detail .hero .meta-line")!.textContent).toBe("S1 E1");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Pilot");
+    expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
   });
 
   it("restores every loaded root row, cursor, offset and folder focus after a nested return", async () => {
@@ -1291,11 +1290,11 @@ describe("RemoteLibraryBrowser automatic pagination and navigation", () => {
       : json(page([show]));
     await openRootLibrary();
     await click(tileButtons()[0]!);
-    expect([...host.querySelectorAll(".crumbs button")].map((node) => node.textContent?.trim())).toEqual(["", "Library", "Music videos", "Show", "S1 E1 · Pilot"]);
+    expect([...host.querySelectorAll(".crumbs button")].map((node) => node.textContent?.trim())).toEqual(["", "Library", "Music videos", "Show"]);
     const current = host.querySelector<HTMLButtonElement>('.crumbs button[aria-current="page"]')!;
     expect(current.disabled).toBe(true);
     await click(byText(".crumbs button", "Show")!);
-    expect([...host.querySelectorAll(".crumbs button")].map((node) => node.textContent?.trim())).toEqual(["", "Library", "Music videos", "Show", "S1 E1 · Pilot"]);
+    expect([...host.querySelectorAll(".crumbs button")].map((node) => node.textContent?.trim())).toEqual(["", "Library", "Music videos", "Show"]);
     expect(host.querySelector(".library-title-detail .hero h2")!.textContent).toBe("Show");
   });
 
@@ -1473,8 +1472,7 @@ describe("RemoteLibraryBrowser preferences and detail", () => {
     expect(episodes.searchParams.get("parentId")).toBe("ser1");
     expect(episodes.searchParams.get("mode")).toBe("titles");
     expect(episodes.searchParams.get("limit")).toBe("60");
-    expect(host.querySelector(".episode-current")!.textContent).toContain("Pilot");
-    await click(host.querySelector(".episode-current button")!);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
     expect(host.querySelectorAll(".episode-list button")).toHaveLength(2);
   });
 
@@ -1554,7 +1552,7 @@ describe("RemoteLibraryBrowser preferences and detail", () => {
     expect(meta.textContent).toBe("2021 · 1 hr 25 mins · Movies");
     expect(host.querySelector(".browse-panel .library-desc")!.textContent).toBe("A quiet film.");
     await click(tileButtons()[0]!);
-    expect([...host.querySelectorAll(".remote-detail .meta-line")].map((node) => node.textContent)).toEqual(["2021 · 1 hr 25 mins · Drama"]);
+    expect([...host.querySelectorAll(".remote-detail .meta-line")].map((node) => node.textContent)).toEqual(["2021 · Drama · 1 hr 25 mins"]);
     expect(host.querySelector(".remote-detail .library-detail-synopsis")!.textContent).toBe("A quiet film.");
   });
 
@@ -1844,7 +1842,7 @@ it("uses the high-resolution native preview when a remote item has no backdrop o
   await click(tileButtons()[0]!);
   await flush();
   const surface = host.querySelector<HTMLElement>('.library-title-detail')!;
-  expect(surface.style.backgroundImage).toContain('size=detail');
+  expect(host.querySelector<HTMLElement>('.library-title-detail>.detail-backdrop>i:last-child')!.style.backgroundImage).toContain('size=detail');
   expect(surface.querySelector('.gallery-open img')?.getAttribute('src')).toBe(`${preview}&size=detail`);
   expect(calls.title).toHaveLength(0);
   await click(surface.querySelector('.gallery-open')!);
@@ -3289,7 +3287,7 @@ describe("RemoteLibraryBrowser addon sources", () => {
     await render({ addons: [addonWithRule()], downloadLibraries: [saveView()] });
     await click(host.querySelector(".remote-libraries button.library-open")!);
     await click(tileButtons()[0]!);
-    await untilBrowser(() => host.querySelector(".episode-current")?.textContent?.includes("First") === true);
+    await untilBrowser(() => host.querySelector(".episode-card")?.textContent?.includes("First") === true);
     await click(playButton());
     await untilBrowser(() => playbackCalls.length === 1);
     await untilBrowser(() => addonCalls.subtitles.some((url) => url.pathname === "/api/subtitles/series/tt7%3A1%3A1"));
@@ -3349,7 +3347,7 @@ describe("RemoteLibraryBrowser addon sources", () => {
     await render({ addons: [] });
     await click(host.querySelector(".remote-libraries button.library-open")!);
     await click(tileButtons()[0]!);
-    await untilBrowser(() => host.querySelector(".episode-current")?.textContent?.includes("First") === true);
+    await untilBrowser(() => host.querySelector(".episode-card")?.textContent?.includes("First") === true);
     await click(playButton());
     await untilBrowser(() => playbackCalls.length === 1);
     await untilBrowser(() => host.querySelector(".next-episode") !== null);

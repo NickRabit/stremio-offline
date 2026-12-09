@@ -35,8 +35,8 @@ test("a show played from the full detail carries its own episode and plays the n
   await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E2 · Druhý díl");
   await player.getByRole("button", { name: "Zavřít přehrávač", exact: true }).click();
   await expect(player).toHaveCount(0);
-  await expect(main.locator(".episode-current")).toContainText("01×02");
-  await expect(main.locator(".episode-current")).toContainText("Druhý díl");
+  await expect(main.locator(".episode-card")).toContainText("01×02");
+  await expect(main.locator(".episode-card")).toContainText("Druhý díl");
 });
 
 test("the player's save arrow opens the destination dialog above the playing episode", async ({ page }) => {
