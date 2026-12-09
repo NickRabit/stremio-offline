@@ -332,6 +332,10 @@
   <string name="tv_night_audio_passthrough">Zvuk ide do zosilňovača bez zmeny, preto ho nočný zvuk nemôže upraviť.</string>
   <string name="tv_prefer_conversion">Preferovať prevod na serveri</string>
   <string name="tv_prefer_conversion_note">Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.</string>
+  <string name="tv_idle_screen">Šetrič obrazovky</string>
+  <string name="tv_idle_screen_note">Obrázky z vašich knižníc, keď televízor necháte tak. Vlastné úsporné nastavenie televízora platí ďalej.</string>
+  <string name="tv_idle_screen_after">Po %1$s min</string>
+  <string name="tv_idle_screen_hint">OK otvorí titul · iné tlačidlo vráti späť</string>
   <string name="tv_on">Zapnuté</string>
   <string name="tv_off">Vypnuté</string>
   <string name="tv_chapters_button">Kapitoly</string>

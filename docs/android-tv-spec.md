@@ -308,6 +308,27 @@ leaves the last confirmed one in place.
 - HDR, Dolby Vision, passthrough and refresh-rate matching are detected and
   reported in diagnostics, not promised. No HDR-to-SDR conversion.
 
+### Idle screen
+
+After a chosen time without a key or a touch outside the player (Settings →
+Idle screen: off, 5, 10, 15 or 30 minutes, 10 by default, kept on the device
+in `TvPreferences`), the app covers the screen with a slow slideshow of the
+landscape artwork of the account's **Tonight** and **Recently added** rows.
+The server builds only the rows the account shows, and a child account only
+gets its own Recently added, so a child sees nothing from other libraries.
+
+- One picture at a time, cross-fading every 12 s, with the title, the year
+  and a hint at the bottom. Twenty pictures at most, no title twice.
+- OK opens the current title as its Home card would; any other key, Back
+  included, or a touch only returns. While it is shown every key is consumed
+  in `MainActivity.dispatchKeyEvent`, so nothing reaches the screen
+  underneath and the focus stays where it was.
+- Never while the player is open or the app is in the background; the timer
+  starts over when the player closes. Nothing to show, or a failed request,
+  shows nothing.
+- It never keeps the screen on: no `keepScreenOn`, no wake lock. The
+  television's own screensaver and sleep settings still apply.
+
 ## Languages
 
 The Android string resources are generated at build time from

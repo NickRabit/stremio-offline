@@ -326,6 +326,10 @@
   <string name="tv_night_audio_passthrough">Le son est envoyé tel quel à l’amplificateur, le mode nuit ne peut donc pas le modifier.</string>
   <string name="tv_prefer_conversion">Préférer la conversion sur le serveur</string>
   <string name="tv_prefer_conversion_note">Chaque lecture démarre comme dans un navigateur : le serveur convertit ce que la télévision ne peut pas lire. Démarrage plus lent et charge serveur plus élevée.</string>
+  <string name="tv_idle_screen">Écran de veille</string>
+  <string name="tv_idle_screen_note">Des images de vos bibliothèques quand la TV reste inutilisée. Les réglages de veille du téléviseur s’appliquent toujours.</string>
+  <string name="tv_idle_screen_after">Après %1$s min</string>
+  <string name="tv_idle_screen_hint">OK ouvre le titre · tout autre bouton revient</string>
   <string name="tv_on">Activé</string>
   <string name="tv_off">Désactivé</string>
   <string name="tv_chapters_button">Chapitres</string>

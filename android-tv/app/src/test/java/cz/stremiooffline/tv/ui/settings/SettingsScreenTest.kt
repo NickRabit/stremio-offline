@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.R
@@ -145,6 +146,8 @@ class SettingsScreenTest {
     press(Key.DirectionDown)
     focusRow(TagSettingsRowPreferConversion)
     press(Key.DirectionDown)
+    focusRow(TagSettingsRowIdleScreen)
+    press(Key.DirectionDown)
     focusRow(TagSettingsRowDiagnostics)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowDiagnostics)
@@ -158,7 +161,7 @@ class SettingsScreenTest {
       TagSettingsRowServer, TagSettingsRowAccount, TagSettingsRowAvatar, TagSettingsRowUiLanguage, TagSettingsRowAudio,
       TagSettingsRowSubtitle, TagSettingsRowSubtitleStyle, TagSettingsRowStreamSort, TagSettingsRowStartView, TagSettingsRowUpNext,
       TagSettingsRowSkipSegments, TagSettingsRowHideSpoilers, TagSettingsRowResumeOpen, TagSettingsRowHomeLayout, TagSettingsRowPreferConversion,
-      TagSettingsRowDiagnostics,
+      TagSettingsRowIdleScreen, TagSettingsRowDiagnostics,
     )
     rows.forEachIndexed { index, tag ->
       if (index > 0) press(Key.DirectionDown)
@@ -195,10 +198,14 @@ class SettingsScreenTest {
     focusRow(TagSettingsRowHomeLayout)
     press(Key.DirectionDown)
     focusRow(TagSettingsRowPreferConversion)
+    press(Key.DirectionDown)
+    focusRow(TagSettingsRowIdleScreen)
 
     val notFocusable = SemanticsMatcher.keyNotDefined(SemanticsProperties.Focused)
     compose.onNodeWithTag(TagSettingsRowDevice).assertExists().assert(notFocusable)
 
+    press(Key.DirectionUp)
+    focusRow(TagSettingsRowPreferConversion)
     press(Key.DirectionUp)
     focusRow(TagSettingsRowHomeLayout)
     press(Key.DirectionUp)
@@ -268,6 +275,29 @@ class SettingsScreenTest {
     press(Key.DirectionCenter)
 
     assertTrue(api.settingsPatches.isEmpty())
+  }
+
+  @Test
+  fun `the idle screen row shows ten minutes and cycles its stored choice`() {
+    preferences().idleScreenMinutes = 10
+    mount(fake())
+    compose.onNodeWithTag(TagSettingsRowIdleScreen).requestFocus()
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    compose.onNodeWithTag(TagSettingsRowIdleScreen)
+      .assertTextContains(context.getString(R.string.tv_idle_screen_after, "10"), substring = true)
+    compose.onNodeWithTag(TagSettingsRowIdleScreen)
+      .assertTextContains(context.getString(R.string.tv_idle_screen_note), substring = true)
+
+    listOf(15, 30, 0, 5, 10).forEach { expected ->
+      press(Key.DirectionCenter)
+      assertEquals(expected, preferences().idleScreenMinutes)
+      val value = if (expected == 0) {
+        context.getString(R.string.tv_off)
+      } else {
+        context.getString(R.string.tv_idle_screen_after, expected.toString())
+      }
+      compose.onNodeWithTag(TagSettingsRowIdleScreen).assertTextContains(value, substring = true)
+    }
   }
 
   @Test
@@ -463,7 +493,7 @@ class SettingsScreenTest {
     cz.stremiooffline.tv.diagnostics.AppLog.clear()
     cz.stremiooffline.tv.diagnostics.AppLog.record("WARN", "API GET /api/home", mapOf("status" to "403"))
     mount(api)
-    repeat(15) { press(Key.DirectionDown) }
+    repeat(16) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -482,7 +512,7 @@ class SettingsScreenTest {
     api.bundleFailure = ApiFailure.Forbidden
     api.bundleFailureMessage = "Client logs are turned off on this server."
     mount(api)
-    repeat(15) { press(Key.DirectionDown) }
+    repeat(16) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)
@@ -497,7 +527,7 @@ class SettingsScreenTest {
     val api = fake()
     api.bundleFailure = ApiFailure.Unreachable
     mount(api)
-    repeat(15) { press(Key.DirectionDown) }
+    repeat(16) { press(Key.DirectionDown) }
     focusRow(TagSettingsRowDiagnostics)
 
     press(Key.DirectionCenter)

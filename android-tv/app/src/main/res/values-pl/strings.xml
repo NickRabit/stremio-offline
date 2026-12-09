@@ -332,6 +332,10 @@
   <string name="tv_night_audio_passthrough">Dźwięk trafia do wzmacniacza bez zmian, więc tryb nocny nie może go zmienić.</string>
   <string name="tv_prefer_conversion">Preferuj konwersję na serwerze</string>
   <string name="tv_prefer_conversion_note">Każde odtwarzanie startuje jak w przeglądarce, więc serwer konwertuje to, czego telewizor nie odtworzy. Wolniejszy start i większe obciążenie serwera.</string>
+  <string name="tv_idle_screen">Wygaszacz ekranu</string>
+  <string name="tv_idle_screen_note">Obrazy z Twoich bibliotek, gdy telewizor nie jest używany. Ustawienia uśpienia telewizora nadal obowiązują.</string>
+  <string name="tv_idle_screen_after">Po %1$s min</string>
+  <string name="tv_idle_screen_hint">OK otwiera tytuł · inny przycisk wraca</string>
   <string name="tv_on">Włączone</string>
   <string name="tv_off">Wyłączone</string>
   <string name="tv_chapters_button">Rozdziały</string>

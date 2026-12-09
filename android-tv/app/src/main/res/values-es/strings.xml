@@ -326,6 +326,10 @@
   <string name="tv_night_audio_passthrough">El sonido va al amplificador sin cambios, así que el modo nocturno no puede modificarlo.</string>
   <string name="tv_prefer_conversion">Preferir conversión en el servidor</string>
   <string name="tv_prefer_conversion_note">Cada reproducción empieza como en un navegador, así que el servidor convierte lo que la TV no puede reproducir. Inicio más lento y más carga en el servidor.</string>
+  <string name="tv_idle_screen">Pantalla en reposo</string>
+  <string name="tv_idle_screen_note">Imágenes de tus bibliotecas cuando la tele se queda sin usar. Los ajustes de reposo del televisor siguen aplicándose.</string>
+  <string name="tv_idle_screen_after">Tras %1$s min</string>
+  <string name="tv_idle_screen_hint">OK abre el título · cualquier otro botón vuelve</string>
   <string name="tv_on">Activado</string>
   <string name="tv_off">Desactivado</string>
   <string name="tv_chapters_button">Capítulos</string>

@@ -30,10 +30,18 @@ open class TvPreferences(context: Context) {
       prefs.edit().putBoolean(KEY_NIGHT_AUDIO, value).apply()
     }
 
+  open var idleScreenMinutes: Int
+    get() = prefs.getInt(KEY_IDLE_SCREEN_MINUTES, 10)
+    set(value) {
+      prefs.edit().putInt(KEY_IDLE_SCREEN_MINUTES, value).apply()
+    }
+
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
     const val KEY_PLAYBACK_SPEED = "playback_speed"
     const val KEY_NIGHT_AUDIO = "night_audio"
+    const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
+    val IDLE_SCREEN_CHOICES = listOf(0, 5, 10, 15, 30)
   }
 }

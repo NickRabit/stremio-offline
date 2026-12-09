@@ -332,6 +332,10 @@
   <string name="tv_night_audio_passthrough">Звук идёт на усилитель без изменений, поэтому ночной звук не может его изменить.</string>
   <string name="tv_prefer_conversion">Предпочитать конвертацию на сервере</string>
   <string name="tv_prefer_conversion_note">Каждое воспроизведение начинается как в браузере, поэтому сервер конвертирует то, что телевизор не может воспроизвести. Медленнее запуск и выше нагрузка на сервер.</string>
+  <string name="tv_idle_screen">Заставка</string>
+  <string name="tv_idle_screen_note">Картинки из ваших библиотек, когда телевизор не используется. Собственные настройки сна телевизора продолжают действовать.</string>
+  <string name="tv_idle_screen_after">Через %1$s мин</string>
+  <string name="tv_idle_screen_hint">OK открывает фильм · любая другая кнопка возвращает</string>
   <string name="tv_on">Включено</string>
   <string name="tv_off">Выключено</string>
   <string name="tv_chapters_button">Главы</string>

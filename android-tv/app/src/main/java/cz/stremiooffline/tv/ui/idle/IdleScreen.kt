@@ -1,0 +1,106 @@
+package cz.stremiooffline.tv.ui.idle
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
+import cz.stremiooffline.tv.R
+import cz.stremiooffline.tv.ui.sessionImageLoader
+import cz.stremiooffline.tv.ui.theme.Tokens
+
+const val TagIdleScreen = "idle-screen"
+const val TagIdleTitle = "idle-title"
+
+private const val SlideFadeMs = 1_500
+
+@Composable
+fun IdleScreen(
+  slides: List<IdleSlide>,
+  index: Int,
+  imageUrl: (String) -> String?,
+  modifier: Modifier = Modifier,
+) {
+  Box(modifier.fillMaxSize().background(Color.Black).testTag(TagIdleScreen)) {
+    if (slides.isEmpty()) return@Box
+    Crossfade(
+      targetState = index,
+      animationSpec = tween(SlideFadeMs),
+      label = "idle-slide",
+    ) { target ->
+      val slide = slides[target.mod(slides.size)]
+      Box(Modifier.fillMaxSize()) {
+        AsyncImage(
+          model = imageUrl(slide.image),
+          contentDescription = null,
+          imageLoader = sessionImageLoader(),
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+          Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(210.dp)
+            .background(
+              Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f)),
+              ),
+            ),
+        )
+        Row(
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = Tokens.SafeX, vertical = Tokens.SafeY),
+          horizontalArrangement = Arrangement.spacedBy(32.dp),
+          verticalAlignment = Alignment.Bottom,
+        ) {
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              slide.title,
+              color = Tokens.Text,
+              fontSize = 36.sp,
+              fontWeight = FontWeight.ExtraBold,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag(TagIdleTitle),
+            )
+            slide.year?.takeIf { it.isNotBlank() }?.let { year ->
+              Text(year, color = Tokens.Text.copy(alpha = 0.78f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            }
+          }
+          Text(
+            stringResource(R.string.tv_idle_screen_hint),
+            color = Tokens.Muted,
+            fontSize = 13.sp,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            modifier = Modifier.weight(0.55f, fill = false),
+          )
+        }
+      }
+    }
+  }
+}
