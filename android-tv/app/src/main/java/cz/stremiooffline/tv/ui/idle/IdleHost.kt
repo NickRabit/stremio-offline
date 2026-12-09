@@ -5,12 +5,13 @@ import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import cz.stremiooffline.tv.data.HomeRow
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.decodeHomeRow
@@ -18,6 +19,7 @@ import cz.stremiooffline.tv.ui.home.HomeAction
 import cz.stremiooffline.tv.ui.home.actionFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private const val SlideDurationMs = 12_000L
 private val IdleRows = listOf("tonight", "recent")
@@ -31,38 +33,43 @@ fun IdleHost(
   onAction: (HomeAction) -> Unit,
   now: () -> Long = SystemClock::uptimeMillis,
 ) {
-  val lastInput by IdleInput.lastInput.collectAsState()
   var showing by remember { mutableStateOf(false) }
   var slides by remember { mutableStateOf<List<IdleSlide>>(emptyList()) }
   var index by remember { mutableIntStateOf(0) }
   val active = showing && !blocked
+  val blockedNow by rememberUpdatedState(blocked)
+  val actionNow by rememberUpdatedState(onAction)
 
   LaunchedEffect(blocked) {
     if (blocked) showing = false else IdleInput.lastInput.value = now()
   }
 
-  LaunchedEffect(minutes, blocked, lastInput, showing) {
+  // Input is followed inside the coroutine, not read in composition: a key press, a held seek key
+  // in the player included, only restarts this wait and never recomposes anything.
+  LaunchedEffect(minutes, blocked, showing) {
     if (minutes <= 0 || blocked || showing) return@LaunchedEffect
     val waitMs = minutes * 60_000L
-    val remaining = lastInput + waitMs - now()
-    if (remaining > 0) delay(remaining)
-    if (IdleInput.lastInput.value + waitMs > now()) return@LaunchedEffect
+    IdleInput.lastInput.collectLatest { lastInput ->
+      val remaining = lastInput + waitMs - now()
+      if (remaining > 0) delay(remaining)
+      if (IdleInput.lastInput.value + waitMs > now()) return@collectLatest
 
-    val fetched = try {
-      val response = api.home(IdleRows)
-      IdleRows.mapNotNull { id -> response.rows[id]?.let(::decodeHomeRow) }
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      emptyList<HomeRow>()
+      val fetched = try {
+        val response = api.home(IdleRows)
+        IdleRows.mapNotNull { id -> response.rows[id]?.let(::decodeHomeRow) }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        emptyList<HomeRow>()
+      }
+      slides = idleSlides(fetched)
+      if (slides.isEmpty() || blocked) {
+        if (!blocked) IdleInput.lastInput.value = now()
+        return@collectLatest
+      }
+      index = 0
+      showing = true
     }
-    slides = idleSlides(fetched)
-    if (slides.isEmpty() || blocked) {
-      if (!blocked) IdleInput.lastInput.value = now()
-      return@LaunchedEffect
-    }
-    index = 0
-    showing = true
   }
 
   LaunchedEffect(active, slides) {
@@ -73,18 +80,26 @@ fun IdleHost(
     }
   }
 
-  DisposableEffect(active) {
-    if (!active) return@DisposableEffect onDispose {}
-    val keyInterceptor: (KeyEvent) -> Boolean = { event ->
+  // The interceptors run from the activity, outside composition: a hide is announced at once, or the
+  // shell would not hear of it until something else in Compose changed.
+  fun hide() {
+    showing = false
+    Snapshot.sendApplyNotifications()
+  }
+
+  DisposableEffect(Unit) {
+    val keyInterceptor: (KeyEvent) -> Boolean = key@{ event ->
+      if (!showing || blockedNow) return@key false
       if (event.action == KeyEvent.ACTION_UP) {
         val card = slides.getOrNull(index)?.card
-        showing = false
-        if (event.keyCode in OpenTitleKeys && card != null) onAction(actionFor(card))
+        hide()
+        if (event.keyCode in OpenTitleKeys && !event.isCanceled && card != null) actionNow(actionFor(card))
       }
       true
     }
-    val touchInterceptor = {
-      showing = false
+    val touchInterceptor = touch@{
+      if (!showing || blockedNow) return@touch false
+      hide()
       true
     }
     IdleInput.interceptor = keyInterceptor

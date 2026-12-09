@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.shell
 
+import android.os.SystemClock
 import cz.stremiooffline.tv.ui.LocalChildAccount
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -240,6 +241,7 @@ fun Shell(
   /** The switcher found nobody to switch to; the session re-reads whether it may still switch. */
   onProfilesGone: () -> Unit = {},
   onAvatarChanged: (AvatarDto?) -> Unit = {},
+  idleNow: () -> Long = SystemClock::uptimeMillis,
 ) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateFlow.collectAsState()
@@ -931,6 +933,7 @@ fun Shell(
     minutes = idleScreenMinutes,
     blocked = player != null || lifecycleState != Lifecycle.State.RESUMED,
     onAction = ::onHomeAction,
+    now = idleNow,
   )
 }
 

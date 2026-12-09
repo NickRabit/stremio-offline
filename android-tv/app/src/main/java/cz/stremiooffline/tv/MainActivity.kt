@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.ui.AppRoot
 import cz.stremiooffline.tv.ui.idle.IdleInput
+import cz.stremiooffline.tv.ui.idle.IdleTouchGate
 import cz.stremiooffline.tv.ui.player.PlayerLeave
 import cz.stremiooffline.tv.ui.theme.StremioTheme
 import cz.stremiooffline.tv.watchnext.WatchNextLaunch
@@ -17,7 +18,7 @@ import cz.stremiooffline.tv.watchnext.watchNextKey
 /** An AppCompatActivity so `AppCompatDelegate.setApplicationLocales` can carry the per-app
  *  interface language on every API level, not only from Android 13 up. */
 class MainActivity : AppCompatActivity() {
-  private var consumingDismissTouch = false
+  private val touchGate = IdleTouchGate()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -64,16 +65,7 @@ class MainActivity : AppCompatActivity() {
     if (IdleInput.key(event)) true else super.dispatchKeyEvent(event)
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    if (consumingDismissTouch) {
-      if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) {
-        consumingDismissTouch = false
-      }
-      return true
-    }
-    if (ev.action == MotionEvent.ACTION_DOWN && IdleInput.touch()) {
-      consumingDismissTouch = true
-      return true
-    }
+    if (touchGate.consume(ev.actionMasked)) return true
     return super.dispatchTouchEvent(ev)
   }
 }

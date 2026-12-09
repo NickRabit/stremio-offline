@@ -18,7 +18,7 @@ import cz.stremiooffline.tv.ui.home.actionFor
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -201,7 +201,10 @@ class IdleHostTest {
 
     compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
     assertTrue(actions.isEmpty())
-    assertNull(IdleInput.interceptor)
+    assertFalse(IdleInput.key(
+      KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT),
+      now = compose.mainClock.currentTime,
+    ))
   }
 
   @Test
@@ -219,6 +222,51 @@ class IdleHostTest {
 
     compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
     assertEquals(listOf(actionFor(first)), actions)
+  }
+
+  @Test
+  fun `a key in the frame the screen turns on is consumed`() {
+    val api = api(card("first", "First"))
+    mount(api)
+
+    compose.mainClock.advanceTimeBy(10 * 60_000L, ignoreFrameDuration = true)
+
+    val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+    assertTrue(IdleInput.key(
+      down,
+      now = compose.mainClock.currentTime,
+    ))
+    settle()
+    compose.onNodeWithTag(TagIdleScreen).assertExists()
+    assertTrue(IdleInput.key(
+      KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER),
+      now = compose.mainClock.currentTime,
+    ))
+    settle()
+    compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a cancelled OK up dismisses without opening the title`() {
+    val api = api(card("first", "First"))
+    val actions = mutableListOf<HomeAction>()
+    mount(api, onAction = { actions += it })
+    advance(10 * 60_000L)
+    settle()
+
+    assertTrue(IdleInput.key(
+      KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER),
+      now = compose.mainClock.currentTime,
+    ))
+    val cancelledUp = KeyEvent.changeFlags(
+      KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER),
+      KeyEvent.FLAG_CANCELED,
+    )
+    assertTrue(IdleInput.key(cancelledUp, now = compose.mainClock.currentTime))
+    settle()
+
+    compose.onNodeWithTag(TagIdleScreen).assertDoesNotExist()
+    assertTrue(actions.isEmpty())
   }
 
   @Test
