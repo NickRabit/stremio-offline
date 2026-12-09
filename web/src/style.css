@@ -2459,9 +2459,9 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
 .catalogue-episodes{margin-top:2px}
 @media(max-width:700px){.catalogue-episodes .episode-head{gap:4px;flex-wrap:nowrap}.catalogue-episodes .episode-tools{gap:3px;flex-wrap:nowrap}.catalogue-episodes .episode-tools button{padding-inline:5px;flex-shrink:0}}
 .catalogue-episodes .episode-list{max-height:clamp(220px,calc(40vh / var(--ui-scale, 1)),420px)}
-.catalogue-episodes .episode-list button,.catalogue-episodes .episode-current{background:#0d111788}
+.catalogue-episodes .episode-list button{background:#0d111788}
 .catalogue-episodes .episode-list button:hover,.catalogue-episodes .episode-list button:focus-visible,.catalogue-episodes .episode-list button.selected{border-color:var(--accent)}
-.catalogue-episodes .episode-list button:has(.episode-rating){grid-template-columns:46px 1fr auto auto}
+.catalogue-episodes .episode-list button:has(.episode-rating){grid-template-columns:46px minmax(0,1fr) auto auto}
 .catalogue-episodes .episode-rating{color:var(--muted);font-size:11px;white-space:nowrap}
 .catalogue-episodes .season-tiles{display:flex;flex:1 0 100%;width:100%;gap:8px;overflow-x:auto;padding:0 0 8px}
 /* A backdrop can be light anywhere, so each tile and its label sit on the dark chip ground. */
@@ -2475,17 +2475,11 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
 .catalogue-episodes .season-tile>img{width:56px;aspect-ratio:2/3;object-fit:cover;border-radius:4px}
 .catalogue-episodes .season-tile-number{display:grid;place-items:center;width:56px;aspect-ratio:2/3;color:var(--muted);font-size:18px}
 .catalogue-episodes .season-tile>span:last-child{width:100%;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.catalogue-episodes .episode-current{grid-template-columns:auto auto minmax(0,1fr) auto;gap:9px;padding:8px 10px}
-.catalogue-episodes .episode-current small{color:var(--muted);font-size:9px}
-.catalogue-episodes .episode-current button{padding:5px 9px;color:var(--accent2);background:transparent;font-size:11px}
 @media(max-width:700px){.catalogue-episodes .episode-head:has(.season-tiles){flex-wrap:wrap}}
 @media(max-width:700px){
   body:has(main.view-title-detail){padding-bottom:0}
   main.view-title-detail{height:calc(calc(100dvh / var(--ui-scale, 1)) - 68px - env(safe-area-inset-bottom, 0px));padding-bottom:10px}
   main.view-title-detail .browse-scroll{padding:12px 12px calc(12px + env(safe-area-inset-bottom, 0px))}
-  .catalogue-episodes .episode-current{grid-template-columns:auto 1fr auto}
-  .catalogue-episodes .episode-current small{grid-column:1/-1}
-  .catalogue-episodes .episode-current button{grid-column:3;grid-row:2}
 }
 /* A phone held upright: the detail is pinned between the top bar and the tab bar rather than
    sized to fit the page. iPhone Safari in a browser tab leaves the page taller than the window
@@ -2689,8 +2683,8 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
   .title-extras{gap:18px}
   .extras-row h3 small{display:none}
   .library-detail-source:not(.detail-skeleton){width:auto;max-width:100%}
-  .library-title-detail{overflow-x:clip;min-width:0;background-size:auto 340px;background-repeat:no-repeat;background-position:62% top}
-  .library-title-detail::before{background:linear-gradient(0deg,#121721 0%,#121721 52%,#12172100 80%)}
+  .library-title-detail{overflow-x:clip;min-width:0}
+  .library-title-detail::before{display:none}
   .library-title-detail .library-detail-hero .detail-copy h2{font-size:28px;text-align:center}
   .library-title-detail .original-line,.library-title-detail .library-detail-hero .meta-line,.library-title-detail .detail-ratings{text-align:center}
   .library-title-detail .detail-ratings,.library-title-detail .library-detail-chips,.library-title-detail .detail-chips .title-chips{justify-content:center}
@@ -3734,3 +3728,121 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
 .password-field>.password-toggle:hover:not(:disabled){color:var(--text);background:#ffffff10}
 .password-field>.password-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .password-field>.password-toggle svg{width:17px;height:17px}
+
+/* The unified title detail: one column of blocks in one order (hero, the selected episode,
+   timeline, actions, source box, episodes, extras) wherever the title was opened from. */
+.library-title-detail>.episode-card{position:relative;z-index:1}
+.episode-card{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;padding:12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:#0b0e13b3;text-align:left}
+.episode-card h3{margin:0;font-size:14px;line-height:1.35}
+.episode-card h3 b{color:var(--accent);margin-right:6px}
+.episode-card-meta{margin:3px 0 0;font-size:11px;color:var(--muted)}
+.episode-card-overview{margin:6px 0 0;font-size:12px;line-height:1.5;color:#c9d1dc;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+/* The timeline runs the width of the column, as the blocks above and below it do. */
+.library-detail-progress{max-width:none}
+.library-detail-progress .progress{flex:1 1 auto;max-width:none}
+.library-title-detail .library-detail-progress.detail-skeleton>i{width:100%}
+/* The episode list is always open, so it is never cut to a scrolling box of its own. */
+.library-title-detail .catalogue-episodes .episode-list{max-height:none;overflow:visible}
+.catalogue-episodes .episode-list button{position:relative;overflow:hidden;grid-template-columns:46px minmax(0,1fr) auto auto;gap:10px;align-items:center}
+.catalogue-episodes .episode-list button.selected{background:#2a1712e6;box-shadow:inset 3px 0 var(--accent)}
+.catalogue-episodes .episode-list .episode-rating,.catalogue-episodes .episode-list .episode-length{font-size:10px;color:var(--muted);white-space:nowrap}
+.catalogue-episodes .episode-list .episode-length{grid-column:4;min-width:40px;text-align:right}
+.catalogue-episodes .episode-list .episode-rating{grid-column:3}
+.catalogue-episodes .episode-progress{position:absolute;left:0;bottom:0;height:3px;background:var(--accent)}
+/* A disabled action keeps its place and still reads as part of the set. */
+.library-title-detail .detail-icon:disabled{opacity:1;color:#7d8794}
+.library-title-detail .detail-icon:disabled>span{background:#151a22;opacity:.5}
+@media(max-width:700px){
+  .episode-card{grid-template-columns:88px minmax(0,1fr);gap:10px;padding:10px}
+  /* Play and To library side by side, as on a wide screen; each keeps its own arrow. */
+  .library-title-detail .library-detail-actions{grid-template-columns:1fr 1fr;gap:8px}
+  .library-title-detail .library-detail-actions>.detail-secondary{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:0;margin:6px -12px 0}
+  .library-title-detail .library-detail-actions>.library-detail-play,.library-title-detail .library-detail-actions>.library-detail-save{min-width:0}
+  .library-title-detail .library-detail-actions .split-button>button:first-child{padding:0 4px 0 8px;font-size:14px;gap:6px;white-space:nowrap;min-width:0}
+  .library-title-detail .library-detail-actions .split-button>.split-button-toggle{flex:0 0 44px;min-width:44px;padding:0}
+  .library-title-detail .library-detail-actions .split-button>button:first-child{padding-inline:4px;font-size:13.5px;min-width:0}
+  /* One line for the source: a long library name is shortened, the size stays whole. */
+  .library-title-detail .detail-tech .source-line{display:flex;min-width:0;max-width:100%;white-space:nowrap}
+  .library-title-detail .detail-tech .source-place{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .library-title-detail .detail-tech .source-size{flex:none}
+  .library-title-detail .library-detail-actions .library-detail-play .split-button>button:first-child{padding-left:8px}
+  .library-title-detail .detail-icon{font-size:10px;gap:5px}
+  .library-title-detail .detail-icon>span{width:40px;height:40px}
+  .library-title-detail .detail-icon>span svg{width:18px;height:18px}
+  /* The ratings stay on one line: smaller chips first, then the tightest ones. */
+  .library-title-detail .detail-ratings{flex-wrap:nowrap;gap:4px;justify-content:center;margin-inline:-12px}
+  .library-title-detail .detail-ratings .detail-rate:not(.age){padding:0 3px;gap:2px;font-size:11.5px}
+  .library-title-detail .detail-ratings .detail-rate b{font-size:9px;padding:2px 2px}
+  .library-title-detail .detail-ratings .detail-rate small{display:none}
+  .library-title-detail .detail-tech,.library-title-detail .detail-tech-skeleton{grid-template-columns:64px minmax(0,1fr);column-gap:10px;padding:12px}
+  /* The season list takes its own row; the two downloads share the next one. Tiles stay on wide screens. */
+  .library-title-detail .episode-head{flex-wrap:wrap}
+  .library-title-detail .episode-head>.episode-tools{width:100%;flex-wrap:wrap;justify-content:flex-start;margin-left:0}
+  .library-title-detail .episode-head>.episode-tools>.season-select{flex:1 1 100%;order:-1}
+  .library-title-detail .episode-head>.episode-tools>.episode-bulk{flex:1 1 0;justify-content:center;white-space:nowrap}
+  .library-title-detail .season-tiles{display:none}
+  .catalogue-episodes .episode-list button{grid-template-columns:42px minmax(0,1fr) auto auto}
+}
+/* On a phone the captions of the round actions do not fit their column on one line, and two
+   lines collide; the row shows the icons alone. The caption stays the button's accessible name
+   and its title says it on a long press. */
+@media(max-width:520px){
+  .library-title-detail .detail-secondary .detail-icon{font-size:0;gap:0;line-height:0}
+  .library-title-detail .detail-secondary .detail-icon>span{width:44px;height:44px}
+  .library-title-detail .detail-secondary .detail-icon>span svg{width:19px;height:19px}
+}
+/* The detail's backdrop: a band of its own height at the top that fades into the page, so the
+   picture never rescales while the content below it grows; a new picture crossfades in. */
+.library-title-detail>.detail-backdrop{position:absolute;top:0;left:0;right:0;z-index:-1;height:max(420px,calc(calc(100dvh / var(--ui-scale, 1)) - 310px));border-radius:10px 10px 0 0;overflow:hidden;pointer-events:none;-webkit-mask-image:linear-gradient(180deg,#000 62%,transparent 100%);mask-image:linear-gradient(180deg,#000 62%,transparent 100%)}
+.detail-backdrop>i{position:absolute;inset:0;background-size:cover;background-position:center top;background-repeat:no-repeat}
+.detail-backdrop>i.entering{animation:detail-backdrop-in .45s ease-out both}
+@keyframes detail-backdrop-in{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){.detail-backdrop>i.entering{animation-duration:1ms}}
+@media(max-width:700px){
+  .library-title-detail>.detail-backdrop{height:340px;-webkit-mask-image:linear-gradient(180deg,#000 40%,transparent 100%);mask-image:linear-gradient(180deg,#000 40%,transparent 100%)}
+  .detail-backdrop>i{background-position:62% top}
+}
+/* The source box keeps its rows from the start: a value still read pulses in place. */
+.detail-tech .tech-loading{display:inline-block;vertical-align:middle;width:min(140px,60%);height:10px;border-radius:99px;background:#ffffff1c;animation:detail-pulse 1.1s ease-in-out infinite alternate}
+.detail-tech .tech-none{color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.detail-tech .tech-loading{animation:none}}
+/* Every row of the source box is one line of one fixed height, in the skeleton and in the real box
+   alike, so the box never changes height as values, tags or checks come in. What does not fit
+   ends in an ellipsis; the full text is in the row's title. */
+.library-title-detail .detail-tech,.library-title-detail .detail-tech-skeleton{grid-auto-rows:20px;align-items:center;line-height:20px}
+.library-title-detail .detail-tech dt,.library-title-detail .detail-tech-skeleton dt{white-space:nowrap}
+.library-title-detail .detail-tech dd,.library-title-detail .detail-tech-skeleton dd{height:20px;min-height:0;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+.library-title-detail .detail-tech dd>*{flex:none}
+.library-title-detail .detail-tech dd>.source-line,.library-title-detail .detail-tech dd>.source-file{flex:0 1 auto;min-width:0}
+.library-title-detail .detail-tech .source-line{display:flex;max-width:100%;white-space:nowrap}
+.library-title-detail .detail-tech .source-place{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.library-title-detail .detail-tech .source-size{flex:none}
+.library-title-detail .detail-tech .tag{line-height:14px}
+/* The episode card holds its shape from the first frame: the still's box, one facts line and the
+   synopsis's three lines, whatever has arrived yet. */
+.episode-card>.episode-card-still{display:block;width:150px;aspect-ratio:16/9;border-radius:6px;background:#1b222d;overflow:hidden}
+.episode-card>.episode-card-still>img{display:block;width:100%;height:100%;object-fit:cover}
+.episode-card-meta{min-height:calc(11px * 1.35);line-height:1.35}
+.episode-card-overview{min-height:calc(1.5em * 3)}
+@media(max-width:700px){.episode-card>.episode-card-still{width:88px}}
+/* The hero's placeholders take the room the lines they stand for will take (original name, facts,
+   ratings; a clamped synopsis with its "more"; the crew), so nothing below drops when they land. */
+@media(min-width:701px){
+  .library-title-detail .detail-copy>.detail-copy-skeleton{box-sizing:border-box;height:77px;margin:6px 0 0;align-content:start}
+  .library-title-detail .detail-copy>.library-detail-synopsis.detail-skeleton{box-sizing:border-box;height:80px;margin:6px 0 0;align-content:start}
+  .library-title-detail .detail-copy>.detail-crew-skeleton{box-sizing:border-box;height:19px;margin:6px 0;display:flex;align-items:center}
+}
+@media(max-width:700px){
+  .library-title-detail .detail-copy>.detail-copy-skeleton{box-sizing:border-box;height:82px;margin:6px 0 0;align-content:start;justify-items:center}
+  .library-title-detail .detail-copy>.library-detail-synopsis.detail-skeleton{box-sizing:border-box;height:61px;margin:6px 0 0;align-content:start}
+  .library-title-detail .detail-copy>.detail-crew-skeleton{box-sizing:border-box;height:37px;margin:6px 0;display:flex;align-items:center;justify-content:center}
+  /* The original name keeps one line, the crew two, whether they arrive short or long. */
+  .library-title-detail .detail-copy>.original-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .library-title-detail .detail-copy>.detail-crew{min-height:calc(13px * 1.42 * 2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+}
+/* On a phone the episode's name gets two lines from the start, so a long one arriving late does
+   not push the card taller. */
+@media(max-width:700px){
+  .episode-card h3{min-height:calc(1.35em * 2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+}
+

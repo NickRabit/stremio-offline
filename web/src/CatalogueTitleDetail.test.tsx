@@ -609,13 +609,76 @@ describe("CatalogueTitleDetail resume", () => {
 describe("CatalogueTitleDetail series", () => {
   const videos = [episode("tt-series:1:1", 1, 1, "The first one"), episode("tt-series:1:2", 1, 2, "The second one")];
 
-  it("asks nothing and plays nothing until an episode is chosen", async () => {
+  it("opens on the first episode without asking the addons, and reads it only when Play is pressed", async () => {
     const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
     expect(calls.providers).toHaveLength(0);
     expect(calls.streams).toHaveLength(0);
     expect(episodeRows()).toHaveLength(2);
-    expect(playButton().disabled).toBe(true);
+    // The first episode stands for the title: its card, its row marked, and the source box saying
+    // the version is chosen at playback. Play is ready.
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The first one");
+    expect(episodeRows()[0]!.classList.contains("selected")).toBe(true);
+    expect(host.querySelector(".detail-tech")!.textContent).toContain(t("detail.sourceOnPlay"));
+    expect(playButton().disabled).toBe(false);
     await click(playButton());
+    await until(() => onPlay.mock.calls.length > 0);
+    expect(calls.streams[0]!.pathname).toBe("/api/streams/series/tt-series%3A1%3A1");
+    expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }),
+      expect.objectContaining({ season: 1, episode: 1, videoId: "tt-series:1:1" }), false);
+  });
+
+  it("reads the first episode's sources when the viewer asks to see them, and plays nothing", async () => {
+    const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
+    await click(host.querySelector(".detail-tech .detail-versions"));
+    await until(() => calls.streams.length > 0);
+    expect(calls.streams[0]!.pathname).toBe("/api/streams/series/tt-series%3A1%3A1");
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it("opens the chooser once the first episode's rows are in when the viewer asks for the sources", async () => {
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
+    await click(host.querySelector(".library-detail-play .split-button-toggle"));
+    await until(() => pickerRows().length > 0);
+    expect(calls.streams[0]!.pathname).toBe("/api/streams/series/tt-series%3A1%3A1");
+  });
+
+  it("moves only the preview when the viewer browses another season, and reads its sources on Play", async () => {
+    const allVideos = [
+      episode("tt-series:1:1", 1, 1, "The first one"),
+      episode("tt-series:2:1", 2, 1, "The next season"),
+    ];
+    const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(allVideos) } });
+    const picker = host.querySelector<HTMLSelectElement>(".catalogue-episodes .season-select")!;
+    await act(async () => {
+      picker.value = "2";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    for (let step = 0; step < 3; step += 1) await flush();
+    expect(calls.streams).toHaveLength(0);
+    expect(host.querySelector(".episode-card")?.textContent).toContain("The next season");
+    await click(playButton());
+    await until(() => onPlay.mock.calls.length > 0);
+    expect(calls.streams[0]!.pathname).toBe("/api/streams/series/tt-series%3A2%3A1");
+  });
+
+  it("drops a Play that is still waiting once the viewer picks another episode", async () => {
+    const late = deferred<Response>();
+    streamReply = (url) => url.pathname.endsWith("%3A1%3A1") ? late.promise : json([addon("a1", "1080p", 1_000)]);
+    const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
+    await click(playButton());
+    // Before the first episode's rows are in, the viewer only selects the second one.
+    await click(episodeRows()[1]!);
+    await until(() => calls.streams.some((url) => url.pathname.endsWith("%3A1%3A2")));
+    late.resolve(json([addon("a1", "1080p", 1_000)]));
+    for (let step = 0; step < 5; step += 1) await flush();
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it("plays nothing when the first episode has no row at all", async () => {
+    streamReply = () => json([]);
+    const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
+    await click(playButton());
+    for (let step = 0; step < 5; step += 1) await flush();
     expect(onPlay).not.toHaveBeenCalled();
   });
 
@@ -645,14 +708,13 @@ describe("CatalogueTitleDetail series", () => {
       initialSources: [addon("small", "720p", 10), addon("large", "1080p", 2_000_000_000)],
     });
     expect(calls.streams).toHaveLength(0);
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("The second one");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The second one");
     // The viewer takes the smaller row of this episode.
     await click(pickerArrow());
     await click(pickerRows()[1]!);
     await click(playButton());
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "small" }), expect.objectContaining({ videoId: "tt-series:1:2" }), false);
     // Another episode is asked for itself, and its own default stands: the pick did not travel.
-    await click(host.querySelector(".catalogue-episodes .episode-current button"));
     await click(episodeRows()[0]!);
     expect(calls.streams.at(-1)!.pathname).toBe("/api/streams/series/tt-series%3A1%3A1");
     await click(playButton());
@@ -683,7 +745,6 @@ describe("CatalogueTitleDetail series", () => {
       offline: true,
     });
     expect(host.querySelector(".offline-resume button")?.textContent).toContain("10:00");
-    await click(host.querySelector(".catalogue-episodes .episode-current button"));
     await click(episodeRows()[0]!);
     expect(host.querySelector(".offline-resume")).toBeNull();
   });
@@ -692,19 +753,18 @@ describe("CatalogueTitleDetail series", () => {
     const meta = series(videos);
     const target = { type: "series" as const, id: "tt-series", name: "A show", season: 1, episode: 1, videoId: "tt-series:1:1", initialMeta: meta };
     const { onPlay } = await render({ target, playingEpisode: { season: 1, episode: 1, videoId: "tt-series:1:1" } });
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("01×01");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("01×01");
 
     await rerender({ target, playingEpisode: { season: 1, episode: 2, videoId: "tt-series:1:2" } });
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("01×02");
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("The second one");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("01×02");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The second one");
     expect(calls.streams.at(-1)!.pathname).toBe("/api/streams/series/tt-series%3A1%3A2");
     expect(onPlay).not.toHaveBeenCalled();
 
-    await click(host.querySelector(".catalogue-episodes .episode-current button"));
     await click(episodeRows()[0]!);
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("01×01");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("01×01");
     await rerender({ target, playingEpisode: { season: 1, episode: 2, videoId: "tt-series:1:2" } });
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("01×01");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("01×01");
   });
 
   it("plays and queues a local copy of the chosen episode through its effective target", async () => {
@@ -760,8 +820,7 @@ describe("CatalogueTitleDetail series", () => {
       target: { type: "series", id: "tt-series", name: "A show", season: 1, episode: 2, videoId: "tt-series:1:2", initialMeta: series(videos), initialSource: picked },
       initialSources: [picked, addon("a1", "1080p", 1_000)],
     });
-    expect(host.querySelector(".catalogue-episodes .episode-current")!.textContent).toContain("The second one");
-    await click(host.querySelector(".catalogue-episodes .episode-current button"));
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The second one");
     await click(episodeRows()[0]!);
     await click(playButton());
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }), expect.objectContaining({ videoId: "tt-series:1:1" }), false);
@@ -902,7 +961,8 @@ describe("CatalogueTitleDetail episode ratings", () => {
     await render({ target });
 
     await until(() => host.querySelectorAll(".season-tile").length === 2 && host.querySelectorAll(".episode-rating").length === 3);
-    expect(host.querySelector(".season-select")).toBeNull();
+    // The season list is always there; the tiles join it for a show this short.
+    expect(host.querySelector(".season-select")).not.toBeNull();
     expect(host.querySelectorAll(".season-tile")[0]!.getAttribute("aria-selected")).toBe("true");
     expect(episodeRows().map((row) => row.querySelector(".episode-rating")?.textContent)).toEqual(["★ 8.1", "★ 8.4", "★ 8.7"]);
     expect(calls.ratings.map((url) => url.pathname)).toEqual(["/api/meta/series/tt-rated/seasons/1/ratings"]);

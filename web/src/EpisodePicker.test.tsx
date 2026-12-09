@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { EpisodePicker, type PickerEpisode } from "./EpisodePicker";
+import { EpisodeCard, EpisodePicker, type PickerEpisode } from "./EpisodePicker";
 import type { EpisodeRating } from "./episode-ratings";
 import { setLocale, t } from "./i18n";
 
@@ -11,23 +11,18 @@ const episodes: PickerEpisode[] = [
   { key: "/show/s02e01.mkv", season: 2, episode: 1, title: "Second season" },
 ];
 
-function Harness({ selected = null, open = true, onPick = vi.fn(), onOpenChange = vi.fn(), ratings, seasonPosters }: {
+function Harness({ selected = null, onPick = vi.fn(), ratings, seasonPosters }: {
   selected?: string | null;
-  open?: boolean;
   onPick?: (key: string) => void;
-  onOpenChange?: (open: boolean) => void;
   ratings?: ReadonlyMap<string, EpisodeRating>;
   seasonPosters?: ReadonlyMap<number, string>;
 }) {
   const [selectedKey, setSelectedKey] = useState(selected);
-  const [isOpen, setIsOpen] = useState(open);
   const [season, setSeason] = useState<number | null>(null);
   return <EpisodePicker
     episodes={episodes}
     selectedKey={selectedKey}
     onPick={(key) => { onPick(key); setSelectedKey(key); }}
-    open={isOpen}
-    onOpenChange={(next) => { onOpenChange(next); setIsOpen(next); }}
     loading={false}
     season={season}
     onSeason={setSeason}
@@ -57,15 +52,15 @@ const click = async (element: Element | null) => {
 };
 
 describe("EpisodePicker", () => {
-  it("shows the chosen episode until the viewer opens the list", async () => {
-    await act(async () => { root.render(<Harness selected="/show/s01e01.mkv" open={false}/>); });
+  it("always draws the list with the chosen episode marked", async () => {
+    await act(async () => { root.render(<Harness selected="/show/s01e01.mkv"/>); });
 
-    expect(host.querySelector(".episode-current")!.textContent).toContain("01×01First");
-    expect(host.querySelector(".episode-list")).toBeNull();
-
-    await click(host.querySelector(".episode-current button"));
+    // No collapsed "selected episode" box: the list is the one place to pick, always drawn.
     expect(host.querySelector(".episode-current")).toBeNull();
     expect(host.querySelectorAll(".episode-list button")).toHaveLength(1);
+    expect(host.querySelector(".episode-list button.selected")!.getAttribute("aria-pressed")).toBe("true");
+    // A row is a choice in place, not a link: no chevron promising another page.
+    expect(host.querySelector(".episode-list button svg")).toBeNull();
   });
 
   it("filters by the selected season and lists specials last", async () => {
@@ -105,16 +100,13 @@ describe("EpisodePicker", () => {
     expect(host.querySelector(".episode-current")).toBeNull();
   });
 
-  it("picks an episode and closes the list", async () => {
+  it("picks an episode and keeps the list where it is", async () => {
     const onPick = vi.fn();
-    const onOpenChange = vi.fn();
-    await act(async () => { root.render(<Harness onPick={onPick} onOpenChange={onOpenChange}/>); });
+    await act(async () => { root.render(<Harness onPick={onPick}/>); });
 
     await click(host.querySelector(".episode-list button"));
     expect(onPick).toHaveBeenCalledWith("/show/s01e01.mkv");
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(host.querySelector(".episode-list")).toBeNull();
-    expect(host.querySelector(".episode-current")!.textContent).toContain("First");
+    expect(host.querySelector(".episode-list")).not.toBeNull();
   });
 
   it("renders a localized rating only for the episode that has one", async () => {
@@ -137,12 +129,12 @@ describe("EpisodePicker", () => {
     expect(host.querySelector(".episode-rating")).toBeNull();
   });
 
-  it("uses season tiles when posters exist and otherwise keeps the select", async () => {
+  it("adds season tiles beside the list when most seasons have a poster, and keeps the list always", async () => {
     const onPick = vi.fn();
     const seasonPosters = new Map([[1, "/season-1.jpg"], [2, "/season-2.jpg"]]);
     await act(async () => { root.render(<Harness onPick={onPick} seasonPosters={seasonPosters}/>); });
 
-    expect(host.querySelector(".season-select")).toBeNull();
+    expect(host.querySelector(".season-select")).not.toBeNull();
     expect(host.querySelector(".season-tiles")!.getAttribute("role")).toBe("tablist");
     expect([...host.querySelectorAll("[role='tab']")].map((tile) => tile.textContent)).toEqual([
       "1. série", "2. série", "0Speciály",
@@ -158,5 +150,61 @@ describe("EpisodePicker", () => {
     await act(async () => { root.render(<Harness/>); });
     expect(host.querySelector(".season-tiles")).toBeNull();
     expect(host.querySelector(".season-select")).not.toBeNull();
+  });
+
+  it("keeps a long-running show or a mostly posterless one to the list alone", async () => {
+    const many = Array.from({ length: 13 }, (_, index) => ({ key: `/s${index + 1}`, season: index + 1, episode: 1, title: `S${index + 1}` }));
+    const posters = new Map(many.map((episode) => [episode.season, `/p${episode.season}.jpg`] as [number, string]));
+    await act(async () => { root.render(<EpisodePicker episodes={many} selectedKey="/s1" onPick={() => undefined} loading={false} season={null} onSeason={() => undefined} seasonPosters={posters}/>); });
+    expect(host.querySelector(".season-tiles")).toBeNull();
+    expect(host.querySelector(".season-select")).not.toBeNull();
+
+    const few = many.slice(0, 4);
+    const one = new Map([[1, "/p1.jpg"]]);
+    await act(async () => { root.render(<EpisodePicker episodes={few} selectedKey="/s1" onPick={() => undefined} loading={false} season={null} onSeason={() => undefined} seasonPosters={one}/>); });
+    expect(host.querySelector(".season-tiles")).toBeNull();
+  });
+
+  it("draws an episode's length and how far the viewer got", async () => {
+    const episodes = [{ key: "/a", season: 1, episode: 1, title: "A", runtimeMinutes: 49, progress: 0.44 }, { key: "/b", season: 1, episode: 2, title: "B" }];
+    await act(async () => { root.render(<EpisodePicker episodes={episodes} selectedKey="/a" onPick={() => undefined} loading={false} season={null} onSeason={() => undefined}/>); });
+    const rows = host.querySelectorAll(".episode-list button");
+    expect(rows[0]!.querySelector(".episode-length")!.textContent).toBe(t("episodes.minutes", { minutes: 49 }));
+    expect((rows[0]!.querySelector(".episode-progress") as HTMLElement).style.width).toBe("44%");
+    expect(rows[1]!.querySelector(".episode-length")).toBeNull();
+    expect(rows[1]!.querySelector(".episode-progress")).toBeNull();
+  });
+});
+
+describe("EpisodeCard", () => {
+  it("names the episode with its numbering, facts and synopsis, and keeps their room while they are unknown", async () => {
+    await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 4, episode: 1, title: "Pilot", runtimeMinutes: 49 }}
+      still="/still.jpg" overview="It starts." rating="7,0" remainingMinutes={26}/>); });
+    const card = host.querySelector(".episode-card")!;
+    expect(card.querySelector("h3")!.textContent).toBe("04×01 Pilot");
+    expect(card.querySelector(".episode-card-meta")!.textContent).toBe(`★ 7,0 · ${t("episodes.minutes", { minutes: 49 })} · ${t("episodes.remaining", { minutes: 26 })}`);
+    expect(card.querySelector(".episode-card-overview")!.textContent).toBe("It starts.");
+    expect(card.querySelector("img")!.getAttribute("src")).toBe("/still.jpg");
+
+    await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 1, episode: 1, title: "Pilot" }}/>); });
+    // The still's box and the text lines stay, empty, so the card never changes height as they land.
+    expect(host.querySelector(".episode-card-still")).not.toBeNull();
+    expect(host.querySelector(".episode-card img")).toBeNull();
+    expect(host.querySelector(".episode-card-meta")!.textContent).toBe("");
+    expect(host.querySelector(".episode-card-overview")!.textContent).toBe("");
+
+    await act(async () => { root.render(<EpisodeCard episode={{ key: "/a", season: 1, episode: 1, title: "Pilot" }} overview="Pilot"/>); });
+    expect(host.querySelector(".episode-card-overview")!.textContent).toBe("");
+  });
+});
+
+describe("EpisodePicker while more episodes load", () => {
+  it("keeps the rows it has instead of a loading screen", async () => {
+    const episodes = [{ key: "/a", season: 1, episode: 1, title: "A" }];
+    await act(async () => { root.render(<EpisodePicker episodes={episodes} selectedKey="/a" onPick={() => undefined} loading season={null} onSeason={() => undefined}/>); });
+    expect(host.querySelectorAll(".episode-list button")).toHaveLength(1);
+    expect(host.querySelector(".loading")).toBeNull();
+    await act(async () => { root.render(<EpisodePicker episodes={[]} selectedKey={null} onPick={() => undefined} loading season={null} onSeason={() => undefined}/>); });
+    expect(host.querySelector(".loading")).not.toBeNull();
   });
 });

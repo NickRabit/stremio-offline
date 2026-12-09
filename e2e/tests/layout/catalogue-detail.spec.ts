@@ -268,7 +268,7 @@ test("a series opens the full detail on the episode the catalogue had and lets a
   const main = page.locator("main.view-title-detail");
   await expect(main).toBeVisible();
   const episodes = main.locator(".catalogue-episodes");
-  await expect(episodes.locator(".episode-current")).toContainText("První díl");
+  await expect(main.locator(".episode-card")).toContainText("První díl");
   await expect(main.locator(".detail-tech")).toContainText(pickedRow);
   await expect(main.locator(".library-detail-actions").getByRole("button", { name: "Přehrát", exact: true })).toBeVisible();
   const back = main.locator(".browse-head .library-back");
@@ -276,15 +276,13 @@ test("a series opens the full detail on the episode the catalogue had and lets a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 
   // Another episode is picked inside the detail, which asks for that episode's own sources.
-  await episodes.locator(".episode-current button").click();
   const episodeRows = episodes.locator(".episode-list button");
   await expect(episodeRows).toHaveCount(2);
   await episodeRows.nth(1).click();
-  await expect(episodes.locator(".episode-current")).not.toContainText("První díl");
+  await expect(main.locator(".episode-card")).not.toContainText("První díl");
   await expect(main.locator(".library-detail-actions").getByRole("button", { name: "Přehrát", exact: true })).toBeVisible();
 
   // The labelled season menu reaches the other season's own episodes.
-  await episodes.locator(".episode-current button").click();
   await episodes.getByRole("combobox", { name: "Série" }).selectOption("2");
   await expect(episodeRows).toHaveCount(1);
   await expect(episodeRows.first()).toContainText("Nová série");
@@ -292,6 +290,51 @@ test("a series opens the full detail on the episode the catalogue had and lets a
   await back.click();
   await expect(main).toHaveCount(0);
   await expect(page.locator(".poster-grid .poster-card.selected")).toHaveCount(1);
+});
+
+test("a series nobody has started opens on its first episode, ready to play, and reads sources only on Play", async ({ page }) => {
+  await openCatalogue(page, /Seriály/);
+  await page.getByRole("button", { name: /Zkušební seriál/ }).click();
+  await expect(page.locator(".detail-panel").getByRole("heading", { name: "Epizody" })).toBeVisible();
+  const streams: string[] = [];
+  page.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/streams/")) streams.push(request.url()); });
+  await info(page).click();
+  const main = page.locator("main.view-title-detail");
+  await expect(main).toBeVisible();
+
+  // One shape for every series: the episode card under the hero, the list always open with that
+  // episode marked, and a source row that says the version is chosen at playback.
+  await expect(main.locator(".episode-card")).toContainText("01×01");
+  await expect(main.locator(".episode-card")).toContainText("První díl");
+  await expect(main.locator(".catalogue-episodes .episode-list button.selected")).toContainText("První díl");
+  await expect(main.locator(".detail-tech")).toContainText("vybere se při přehrání");
+  await expect(main.locator(".library-title-detail .hero")).not.toContainText(/S\d+ E\d+/);
+  const play = main.locator(".library-detail-actions").getByRole("button", { name: "Přehrát", exact: true });
+  await expect(play).toBeEnabled();
+  expect(streams).toEqual([]);
+
+  await play.click();
+  const player = page.locator(".player-overlay");
+  await expect(player).toBeVisible();
+  await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E1 · První díl");
+  expect(streams.length).toBeGreaterThan(0);
+});
+
+test("the detail's backdrop keeps its size while the content below it grows", async ({ page }) => {
+  await openCatalogue(page, /Seriály/);
+  await page.getByRole("button", { name: /Zkušební seriál/ }).click();
+  await expect(page.locator(".detail-panel").getByRole("heading", { name: "Epizody" })).toBeVisible();
+  await info(page).click();
+  const detail = page.locator("main.view-title-detail .library-title-detail");
+  await expect(detail.locator(".episode-card")).toBeVisible();
+  const band = detail.locator(".detail-backdrop");
+  const before = await band.boundingBox();
+  // Episodes, sources and extras load in below the hero; the picture must not rescale with them.
+  await detail.evaluate((surface) => { const filler = document.createElement("div"); filler.style.height = "2400px"; surface.append(filler); });
+  const after = await band.boundingBox();
+  expect(before).not.toBeNull();
+  expect(after!.height).toBe(before!.height);
+  expect(after!.width).toBe(before!.width);
 });
 
 test("detail carousels keep their first item under the strip's start", async ({ page }) => {
@@ -378,7 +421,6 @@ test("the full detail's season downloads stay solid under the pointer while the 
   await info(page).click();
   const main = page.locator("main.view-title-detail");
   const episodes = main.locator(".catalogue-episodes");
-  await episodes.locator(".episode-current button").click();
   const bulk = episodes.locator(".episode-bulk");
   await expect(bulk).toHaveCount(2);
   // Over the hero's backdrop a translucent hover reads as the button vanishing; the pointer may

@@ -208,22 +208,21 @@ test("a series opens on its resumed episode with the picker, source row and spli
   const crumbs = panel.locator(".crumbs button");
   await panel.locator(".browse-item").filter({ hasText: "Show" }).locator(".library-open").click();
   await expect(panel.locator(".library-title-detail .hero h2")).toHaveText("Show");
-  await expect(crumbs).toHaveText(["", "Knihovna", "Remote clips", "Show", "S1 E2 · Second"]);
-  await expect(panel.locator(".library-title-detail .hero .meta-line").first()).toHaveText("S1 E2");
-  await expect(panel.locator(".episode-current")).toContainText("Second");
+  // The crumbs end at the title and the hero is the show's; the episode is the card under it.
+  await expect(crumbs).toHaveText(["", "Knihovna", "Remote clips", "Show"]);
+  await expect(panel.locator(".library-title-detail .hero")).not.toContainText("S1 E2");
+  await expect(panel.locator(".episode-card")).toContainText("Second");
   await expect(panel.locator(".library-detail-play .split-button")).toBeVisible();
   await expect(panel.locator(".detail-tech")).toContainText("1080p");
   expect(remote.sources()).toBe(1);
 
-  await panel.locator(".episode-current button").click();
   await panel.locator(".episode-list button").filter({ hasText: "Pilot" }).click();
-  await expect(panel.locator(".library-title-detail .hero .meta-line").first()).toHaveText("S1 E1");
+  await expect(panel.locator(".episode-card")).toContainText("Pilot");
+  await expect(panel.locator(".library-title-detail .hero h2")).toHaveText("Show");
   await expect.poll(() => remote.sources()).toBe(2);
 
   await expect(panel.locator('.crumbs button[aria-current="page"]')).toBeDisabled();
-  // The series has no page of its own: its crumb opens the episode list, the chosen one marked.
-  await panel.locator(".crumbs button").filter({ hasText: "Show" }).click();
-  await expect(crumbs).toHaveText(["", "Knihovna", "Remote clips", "Show", "S1 E1 · Pilot"]);
+  await expect(crumbs).toHaveText(["", "Knihovna", "Remote clips", "Show"]);
   await expect(panel.locator(".episode-list button.selected")).toContainText("Pilot");
   // Back returns to the listing the series was opened from.
   await panel.locator(".library-back").click();
@@ -519,7 +518,7 @@ test("an unmatched remote clip uses its native preview as a full-resolution deta
   expect(sizes.every((size) => size === null), "listing previews keep the tile variant").toBe(true);
   await panel.locator(".browse-item").filter({ hasText: "Preview only" }).locator(".library-open").click();
   const detail = panel.locator(".library-title-detail");
-  await expect(detail).toHaveCSS("background-image", /size=detail/);
+  await expect(detail.locator(".detail-backdrop>i").last()).toHaveCSS("background-image", /size=detail/);
   await expect.poll(() => detail.locator(".gallery-open img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1920);
   expect(sizes).toContain("detail");
   expect(metadata, "a clip without provider IDs never guesses catalogue metadata").toEqual([]);

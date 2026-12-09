@@ -75,7 +75,9 @@ export function useSourceInspection(
   const read = useRef(inspect);
   current.current = stream;
   read.current = inspect;
-  const [result, setResult] = useState<{ sourceId: string | null; value: SourceInspection }>({ sourceId, value: IDLE });
+  // A readable file counts as being read from its first frame, so its rows pulse instead of
+  // flashing "unknown" before the read starts.
+  const [result, setResult] = useState<{ sourceId: string | null; value: SourceInspection }>({ sourceId, value: readable ? { state: "checking" } : IDLE });
 
   useEffect(() => {
     const wanted = current.current;
@@ -98,5 +100,6 @@ export function useSourceInspection(
     return () => controller.abort();
   }, [sourceId, readable]);
 
-  return result.sourceId === sourceId && readable ? result.value : IDLE;
+  if (!readable) return IDLE;
+  return result.sourceId === sourceId ? result.value : { state: "checking" };
 }

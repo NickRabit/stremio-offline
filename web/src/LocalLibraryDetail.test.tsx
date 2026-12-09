@@ -152,7 +152,8 @@ describe("LocalLibraryDetail discovery", () => {
     expect(calls.identity).toHaveLength(1);
     expect(calls.localStreams).toHaveLength(0);
     expect(host.querySelector(".library-title-detail h2")!.textContent).toBe("Heat.mkv");
-    expect([...host.querySelectorAll(".library-detail-hero .meta-line")].map((node) => node.textContent)).toContain("2.0 GB");
+    // The size is the version's: the source box names it, the facts line never does.
+    expect([...host.querySelectorAll(".library-detail-hero .meta-line")].map((node) => node.textContent).join(" ")).not.toContain("GB");
     expect(calls.extras).toEqual([]);
     await click(host.querySelector(".library-detail-play button.primary"));
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ localPath: "Films/Heat.mkv" }), undefined, null);
@@ -172,7 +173,7 @@ describe("LocalLibraryDetail discovery", () => {
     await render(file());
     await flush();
     const lines = [...host.querySelectorAll(".library-detail-hero .meta-line")].map((node) => node.textContent ?? "");
-    expect(lines).toContain("2 hrs 50 mins · 2.0 GB");
+    expect(lines).toContain("2 hrs 50 mins");
   });
 
   it("merges the copies of one title, drops the duplicate of the clicked file and defaults to the largest", async () => {
@@ -195,7 +196,8 @@ describe("LocalLibraryDetail discovery", () => {
     await render(file({ path: "Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2, catalogName: "The Second Episode" }));
     expect(calls.localStreams[0]!.pathname).toBe("/api/local-streams/series/tt9%3A1%3A2");
     expect(host.querySelector(".library-title-detail h2")!.textContent).toBe("Show");
-    expect([...host.querySelectorAll(".library-detail-hero .meta-line")].map((node) => node.textContent)).toContain("S1 E2");
+    // The hero is the show's: no episode numbering under its name.
+    expect([...host.querySelectorAll(".library-detail-hero .meta-line")].map((node) => node.textContent)).not.toContain("S1 E2");
   });
 
   it("reads a matched movie folder's versions without ever guessing a single file", async () => {
@@ -294,21 +296,28 @@ describe("LocalLibraryDetail actions", () => {
     identityHandler = () => json(identity());
     await render(file({ poster: "/existing-preview.jpg" }));
     await flush();
-    expect(host.querySelector<HTMLElement>(".library-title-detail")!.style.backgroundImage).toContain("/existing-preview.jpg");
+    expect(host.querySelector<HTMLElement>(".library-title-detail>.detail-backdrop>i:last-child")!.style.backgroundImage).toContain("/existing-preview.jpg");
     expect(calls.meta).toHaveLength(0);
   });
 
   it("asks the catalogue with the identity the source lookup already found, and never stretches the poster", async () => {
     identityHandler = () => json(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } }));
     copies = () => json([copy("Films/Heat.mkv", "Heat.mkv", 2_000_000_000)]);
+    // A browser swaps the backdrop only once the better picture has loaded; this one loads at once.
+    vi.stubGlobal("Image", class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) { setTimeout(() => this.onload?.(), 0); }
+    });
     const onGallery = vi.fn();
     await render(file({ poster: "/poster.jpg" }), { onGallery });
     expect(calls.identity).toHaveLength(1);
     await flush();
     expect(calls.meta.map((url) => url.pathname)).toEqual(["/api/meta/movie/tt1"]);
+    await flush();
     // The file has no wide artwork, so the catalogue backdrop stands in; the poster stays in the
     // corner and is never stretched across the surface.
-    const surface = host.querySelector<HTMLElement>(".library-title-detail")!;
+    const surface = host.querySelector<HTMLElement>(".library-title-detail>.detail-backdrop>i:last-child")!;
     expect(surface.style.backgroundImage).toContain("/catalogue-backdrop.jpg");
     expect(surface.style.backgroundImage).not.toContain("/poster.jpg");
     expect(host.querySelector<HTMLElement>(".hero.library-detail-hero")!.style.backgroundImage).toBe("");
@@ -734,8 +743,7 @@ describe("LocalLibraryDetail extra sources", () => {
     await flush();
     expect(calls.extras.map((url) => url.pathname)).toEqual(["/api/meta/movie/tt1/extras"]);
     expect(calls.meta.map((url) => url.pathname)).toEqual(["/api/meta/movie/tt1"]);
-    const line = [...host.querySelectorAll(".library-detail-hero .meta-line")].find((node) => node.textContent?.includes("GB"))!;
-    expect(line.querySelector(".age-badge")).toBeNull();
+    expect(host.querySelector(".library-detail-hero .meta-line .age-badge")).toBeNull();
     const ratings = host.querySelector(".detail-ratings")!;
     // The age rating sits in the top row, right after the kind, not among the scores.
     expect(ratings.querySelector(".age-badge")).toBeNull();

@@ -111,19 +111,19 @@ test("each episode of a matched series shows its own plot", async ({ page }) => 
   await expect(seriesDetail).toBeVisible();
   await expect(seriesDetail.locator(".library-detail-hero h2")).toHaveText(seriesName);
   const episodeBlock = seriesDetail.locator(".catalogue-episodes");
-  await expect(episodeBlock.locator(".episode-current")).toBeVisible();
+  await expect(seriesDetail.locator(".episode-card")).toBeVisible();
 
   const episodes = [
     { code: "01×01", plot: "V prvním dílu" },
     { code: "01×02", plot: "Ve druhém dílu" },
   ];
-  const current = (await episodeBlock.locator(".episode-current b").textContent())!.trim();
+  const current = (await seriesDetail.locator(".episode-card h3 b").textContent())!.trim();
   const ordered = current === episodes[0].code ? episodes : [episodes[1], episodes[0]];
   for (const [index, episode] of ordered.entries()) {
-    await expect(episodeBlock.locator(".episode-current")).toContainText(episode.code);
-    await expect(seriesDetail.locator(".library-detail-synopsis")).toContainText(episode.plot);
+    await expect(seriesDetail.locator(".episode-card")).toContainText(episode.code);
+    // The episode's own plot is in its card; the hero above keeps the show's.
+    await expect(seriesDetail.locator(".episode-card-overview")).toContainText(episode.plot);
     if (index === 0) {
-      await episodeBlock.locator(".episode-current button").click();
       await episodeBlock.locator(".episode-list button", { hasText: ordered[1].code }).click();
     }
   }

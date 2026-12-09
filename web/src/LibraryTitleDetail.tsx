@@ -4,7 +4,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RotateCcw, Star, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
-import { DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, LIBRARY_HERO_GRADIENT, useBackdrop } from "./DetailHero";
+import { DetailBackdrop, DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
 import { hideBroken } from "./settings-ui";
 import { languageName, t, useI18n } from "./i18n";
@@ -22,9 +22,9 @@ import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFact
 export interface LibraryTitleDetailProps {
   /** Scopes the viewer's source choice to one title, so another title opens with a fresh default. */
   identityKey: string;
+  /** Who the backdrop belongs to; a show's episodes share the show's. Defaults to identityKey. */
+  backdropKey?: string;
   title: string;
-  /** A line of context under the title, such as an episode's own numbering. */
-  subtitle?: string;
   poster?: string;
   /** The backdrops to try, best first, optionally ending with an existing preview. */
   backdrops?: Array<string | undefined>;
@@ -126,8 +126,19 @@ export interface LibraryTitleDetailProps {
   /** True while a saved position the caller already knows of is still being confirmed: its row
    *  and the from-start action hold their place instead of arriving later. */
   progressPending?: boolean;
-  /** The caller's own block under the hero: an episode's picker or the episode now on screen. */
+  /** The episode list, drawn after the source box so the actions stay right under the hero. */
   episodes?: ReactNode;
+  /** The selected episode, drawn right under the hero: what Play, the timeline and the source box
+   *  below now stand for. Picking another episode rewrites it in place. */
+  episodeCard?: ReactNode;
+  /** When the library got this file, drawn as the source box's last row. */
+  added?: string;
+  /** The sources are read only when the viewer asks for them: Play stays enabled and reads them
+   *  first, and the source box says the version is chosen then. Saves addon traffic for a title
+   *  opened only to look at. */
+  deferredPlay?: { onPlay: () => void; onShowSources: () => void };
+  /** Raised by the caller to open the chooser; it opens as soon as there are rows to choose from. */
+  pickerRequest?: number;
   /** The saved position of the selected source, keyed by its identity so another version's
    *  position can never be drawn. */
   progress?: { position: number; duration: number; sourceKey: string };
@@ -175,11 +186,16 @@ const videoLine = (facts: VideoFacts | undefined): { height: string; tags: Array
 /** The one detail body a playable title shares, local or remote: the catalogue hero, the synopsis
  *  and the sources with a split Play button. The provider-specific parts arrive as props, so the
  *  two containers cannot drift apart and a future add-on stream joins the same selector. */
-const TECH_SKELETON_ROWS = ["detail.tech.source", "detail.tech.video", "detail.tech.audio", "detail.tech.file"] as const;
+const TECH_SKELETON_ROWS = ["detail.tech.source", "detail.tech.video", "detail.tech.audio", "detail.tech.subtitles", "detail.tech.file"] as const;
 
-export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+/** A row of the source box whose value is not in yet (a pulse) or that nobody can tell (a dash). */
+const techPending = (checking: boolean) => <dd>{checking
+  ? <i className="tech-loading" role="status" aria-label={t("sources.probing")}/>
+  : <span className="tech-none">—</span>}</dd>;
+
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, deferredPlay, pickerRequest, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
-  const backdrop = useBackdrop(backdrops ?? []);
+  const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [clearing, setClearing] = useState<string | null>(null);
@@ -277,6 +293,18 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
     onOpenSources?.();
     setPickerOpen(true);
   };
+  // Another title drops a pending request, unless the request came with it (the episode the
+  // chooser was asked for is what changed the identity).
+  const pickerWanted = useRef(false);
+  const seenRequest = useRef(pickerRequest);
+  const seenIdentity = useRef(identityKey);
+  if (identityKey !== seenIdentity.current) { seenIdentity.current = identityKey; pickerWanted.current = false; }
+  if (pickerRequest !== seenRequest.current) { seenRequest.current = pickerRequest; pickerWanted.current = true; }
+  useEffect(() => {
+    if (!pickerWanted.current || sources === null || sources.length === 0) return;
+    pickerWanted.current = false;
+    openPicker();
+  }, [sources, pickerRequest]);
   const playOrChoose = (fromBeginning?: boolean) => {
     if (selected && fromBeginning === undefined) onPlay(selected);
     else if (selected) onPlay(selected, fromBeginning);
@@ -310,9 +338,16 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
       && (progress.position !== cleared.position || progress.duration !== cleared.duration)) setCleared(null);
   }, [cleared, selectionScope, progress?.position, progress?.duration]);
 
-  const savedPosition = progress && selectedKey && progress.sourceKey === selectedKey && !(cleared?.scope === selectionScope
+  const matchedPosition = progress && selectedKey && progress.sourceKey === selectedKey && !(cleared?.scope === selectionScope
     && cleared.position === progress.position && cleared.duration === progress.duration)
     && Number.isFinite(progress.position) && progress.position > 0 ? progress : null;
+  // A new selection reaches the caller one render later; until its position comes back for the new
+  // row, the bar on screen stays instead of vanishing for a frame and pulling everything up.
+  const shownPosition = useRef<{ identity: string; value: NonNullable<typeof progress> } | null>(null);
+  const catchingUp = !matchedPosition && progress && selectedKey && progress.sourceKey !== selectedKey
+    && shownPosition.current?.identity === identityKey;
+  const savedPosition = matchedPosition ?? (catchingUp ? shownPosition.current!.value : null);
+  shownPosition.current = savedPosition ? { identity: identityKey, value: savedPosition } : null;
   const fullDuration = Boolean(savedPosition && Number.isFinite(savedPosition.duration) && savedPosition.duration > 0);
   const percent = fullDuration ? Math.min(100, Math.max(0, Math.round((savedPosition!.position / savedPosition!.duration) * 100))) : 0;
   const clear = async (stream: Stream) => {
@@ -379,7 +414,11 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   // does a trailer not known yet: the row keeps its buttons where they will be.
   const deviceStandIn = sources === null && Boolean(onDownloadToDevice) && !canDownloadToDevice;
   const trailerStandIn = trailerPending && !trailer;
-  const hasSecondary = Boolean(trailer || trailerStandIn || savedPosition || progressPending || onToggleWatched || canDownloadToDevice || deviceStandIn || onToggleFavorite || onAddToList || onOpenFolder);
+  // The row is one fixed set in one order on every detail: an action this title cannot take right
+  // now stays in its place, disabled, so the row never reshuffles between titles. Only an action
+  // the account or the place cannot offer at all (a child's favourites, a remote folder) is left out.
+  const trailerShown = Boolean(trailerAction(trailer, secureMode ?? false));
+  const deferred = sources === null && deferredPlay !== undefined && !sourceError;
 
   // The chips are the hero's own row rather than the first line of the copy: the corner art sits
   // beside that row, and a row it narrows is a row that wraps on a phone. The star lives with the
@@ -404,7 +443,6 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
   const copy = <>
     <h2>{title}</h2>
-    {subtitle && <p className="meta-line">{subtitle}</p>}
     {copyPending
       ? <div className="detail-copy-skeleton detail-skeleton" aria-hidden="true"><i/><i/><b/></div>
       : <>
@@ -430,22 +468,25 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
   } : undefined;
 
   return <div className="library-title-detail"
-    style={backdrop ? { backgroundImage: `${LIBRARY_HERO_GRADIENT},url(${backdrop})` } : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
+    style={backdrop ? undefined : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
+    <DetailBackdrop url={backdrop}/>
     <DetailHero className="library-detail-hero"
       {...(chipRow ? { chips: chipRow } : {})}
       gallery={trigger ? <button type="button" className={`gallery-open ${trigger.wide ? "wide" : "poster"}`} title={t("gallery.openHint")} onClick={() => trigger.open()}>
         <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
       </button> : undefined}
       copy={copy}/>
-    {episodes}
+    {episodeCard}
     {sourceError ? <div className="remote-error" role="alert">
       <span>{sourceError}</span>
       {onRetry && <button type="button" onClick={onRetry}>{t("home.retry")}</button>}
-    </div> : sources === null ? (placeholder === undefined
+    </div> : sources === null ? (placeholder === undefined || deferred
       // The row a picked source will fill, at its own height: nothing below it moves when it lands.
       ? null : placeholder)
       : !pickable.length ? (placeholder === undefined ? <><p className="identify-hint">{t("mediaServer.noSources")}</p><p className="identify-hint">{t("mediaServer.noSourcesHint")}</p></> : placeholder) : null}
-    {!savedPosition && progressPending && <div className="library-detail-progress detail-skeleton" aria-hidden="true"><i/></div>}
+    {/* A position the caller still holds for the previous row is one on its way for this one. */}
+    {!savedPosition && (progressPending || Boolean(progress && selectedKey && progress.sourceKey !== selectedKey && progress.position > 0))
+      && <div className="library-detail-progress detail-skeleton" aria-hidden="true"><i/></div>}
     {savedPosition && <div className="library-detail-progress">
       {fullDuration && <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={t("player.position")}>
         <i style={{ width: `${percent}%` }}/>
@@ -458,7 +499,12 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
     </div>}
     <div className="library-detail-actions">
       <div className="actions library-detail-play">
-        {multiple ? <div className="split-button">
+        {deferred ? <div className="split-button">
+          <button ref={playRef} type="button" className="primary" onClick={() => deferredPlay!.onPlay()}><CirclePlay/> {t("player.play")}</button>
+          <button ref={arrowRef} type="button" className="split-button-toggle primary" aria-haspopup="dialog"
+            aria-label={t("library.chooseSource")} title={t("library.chooseSource")} onClick={() => deferredPlay!.onShowSources()}><ChevronDown/></button>
+        </div>
+          : multiple ? <div className="split-button">
           <button ref={playRef} type="button" className="primary" disabled={!selected && !ruleRefusal} onClick={() => playOrChoose()}><CirclePlay/> {t("player.play")}</button>
           <button ref={arrowRef} type="button" className="split-button-toggle primary" aria-haspopup="dialog" aria-expanded={pickerOpen}
             aria-label={t("library.chooseSource")} title={t("library.chooseSource")} onClick={openPicker}><ChevronDown/></button>
@@ -474,50 +520,72 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
         </div>
         : <button type="button" aria-label={t("save.toLibrary")} title={t("save.toLibrary")} disabled={!canSave}
           onClick={() => selected && canSave && onSaveToLibrary(selected)}><HardDrive/> <span className="library-detail-action-label">{t("save.toLibrary")}</span></button>)}
-      {hasSecondary && <div className="detail-secondary">
-        {trailerStandIn
-          ? <DetailIcon icon={<Play/>} label={t("detail.action.trailer")} disabled aria-label={t("common.loading")}/>
-          : <DetailTrailerButton trailer={trailer} secureMode={secureMode} onTrailer={onTrailer}/>}
-        {!savedPosition && progressPending && <DetailIcon icon={<ListRestart/>} label={t("detail.action.fromStart")} disabled aria-label={t("common.loading")}/>}
-        {savedPosition && <DetailIcon icon={<ListRestart/>} label={t("detail.action.fromStart")} aria-label={t("player.playFromStart")} title={t("player.playFromStart")}
-          onClick={() => playOrChoose(true)}/>}
-        {!onToggleWatched && progressPending && <DetailIcon icon={<Check/>} label={t("detail.action.watched")} disabled aria-label={t("common.loading")}/>}
-        {onToggleWatched && <DetailIcon icon={watched === undefined ? <RotateCcw/> : <Check/>} label={t("detail.action.watched")}
-          aria-pressed={watched} disabled={watchedDisabled ?? false} aria-label={watchedName} title={watchedName} onClick={() => onToggleWatched()}/>}
-        {canDownloadToDevice && <DetailIcon icon={<Download/>} label={t("detail.action.device")} aria-label={t("library.downloadToDevice")} title={t("library.downloadToDevice")}
-          onClick={() => selected && onDownloadToDevice?.(selected)}/>}
-        {deviceStandIn && <DetailIcon icon={<Download/>} label={t("detail.action.device")} disabled aria-label={t("common.loading")}/>}
+      <div className="detail-secondary">
+        {trailerShown
+          ? <DetailTrailerButton trailer={trailer} secureMode={secureMode} onTrailer={onTrailer}/>
+          : <DetailIcon icon={<Play/>} label={t("detail.action.trailer")} disabled aria-label={trailerStandIn ? t("common.loading") : t("detail.action.trailer")}/>}
+        {savedPosition
+          ? <DetailIcon icon={<ListRestart/>} label={t("detail.action.fromStart")} aria-label={t("player.playFromStart")} title={t("player.playFromStart")}
+            onClick={() => playOrChoose(true)}/>
+          : <DetailIcon icon={<ListRestart/>} label={t("detail.action.fromStart")} disabled
+            aria-label={progressPending ? t("common.loading") : t("player.playFromStart")}/>}
+        {onToggleWatched
+          ? <DetailIcon icon={watched === undefined ? <RotateCcw/> : <Check/>} label={t("detail.action.watched")}
+            aria-pressed={watched} disabled={watchedDisabled ?? false} aria-label={watchedName} title={watchedName} onClick={() => onToggleWatched()}/>
+          : <DetailIcon icon={<Check/>} label={t("detail.action.watched")} disabled aria-label={progressPending ? t("common.loading") : t("mediaServer.markWatched")}/>}
+        {onDownloadToDevice && (canDownloadToDevice
+          ? <DetailIcon icon={<Download/>} label={t("detail.action.device")} aria-label={t("library.downloadToDevice")} title={t("library.downloadToDevice")}
+            onClick={() => selected && onDownloadToDevice(selected)}/>
+          : <DetailIcon icon={<Download/>} label={t("detail.action.device")} disabled
+            aria-label={deviceStandIn ? t("common.loading") : t("library.downloadToDevice")}/>)}
         {onToggleFavorite && <DetailFavoriteButton favorite={favorite} disabled={favoriteDisabled} onToggle={onToggleFavorite}
           {...(favoriteAriaLabel ? { ariaLabel: favoriteAriaLabel } : {})} {...(favoriteTitle ? { title: favoriteTitle } : {})}/>}
         {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
-      </div>}
+      </div>
     </div>
     {/* The rows the chosen source will fill, in its own place and shape: nothing moves when it lands. */}
-    {sources === null && placeholder === undefined && !sourceError && <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
+    {deferred && <dl className="detail-tech">
+      <dt>{t("detail.tech.source")}</dt>
+      <dd>{t("detail.sourceOnPlay")}
+        <button type="button" className="detail-versions" onClick={() => deferredPlay!.onShowSources()}>
+          {t("detail.showSources")} <ChevronDown/>
+        </button>
+      </dd>
+    </dl>}
+    {/* The box keeps its place while the version is still being found, an episode's too, so the
+        list below never drops when it lands. */}
+    {!sourceError && !deferred && (placeholder == null || Boolean(episodeCard)) && (sources === null || (!ruleRefusal && !shown && pickable.length > 0)) && <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
       {TECH_SKELETON_ROWS.map((key) => <Fragment key={key}><dt>{t(key)}</dt><dd><i/></dd></Fragment>)}
+      {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}
     </dl>}
     {sources !== null && (ruleRefusal || shown) && <dl className="detail-tech">
       <dt>{t("detail.tech.source")}</dt>
       <dd>
         {ruleRefusal || !shown ? t("detail.willPlayChoose") : <>
           {versionName && <strong className="detail-version">{versionName}</strong>}
-          {sourceLabel}
+          {/* The place may be shortened on a narrow screen; the size never is. */}
+          {sourceLabel && <span className="source-line" title={sourceLabel}>
+            {placeName && <span className="source-place">{placeName}</span>}
+            {sizeLabel && <span className="source-size">{placeName ? ` · ${sizeLabel}` : sizeLabel}</span>}
+          </span>}
           {moreCount > 0 && <button type="button" className="detail-versions" onClick={openPicker}>
             {t("detail.moreVersions", { count: moreCount })} <ChevronDown/>
           </button>}
         </>}
       </dd>
+      {/* Every row stands from the start, so nothing below moves as the file is read: a value
+          still on its way pulses in place, one nobody can tell reads as a dash. */}
       {shown && <>
-        {(video || releaseHeight || readTracks?.videoHeight || addonQuality) && <>
-          <dt>{t("detail.tech.video")}</dt>
+        <dt>{t("detail.tech.video")}</dt>
+        {!(video || releaseHeight || readTracks?.videoHeight || addonQuality) ? techPending(checking) : <>
           <dd>{video
             ? <>{video.height}{video.tags.map((tag) => <span key={tag.text} className={tag.hdr ? "tag hdr" : "tag"}>{tag.text}</span>)}</>
             : releaseHeight ? t("rules.resolutionValue", { height: Number(releaseHeight) })
               : readTracks?.videoHeight ? t("rules.resolutionValue", { height: readTracks.videoHeight }) : addonQuality}</dd>
         </>}
-        {(audioNames.length > 0 || audioTag || inspectedAudio || checking || audioUntagged) && <>
-          <dt>{t("detail.tech.audio")}</dt>
+        <dt>{t("detail.tech.audio")}</dt>
+        {!(audioNames.length > 0 || audioTag || inspectedAudio || audioUntagged) ? techPending(checking) : <>
           <dd>{inspectedAudio
             ? <>
               {checkedAudioNames.join(", ")}
@@ -534,8 +602,8 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
               {audioUntagged && <span className="note">{t("detail.tech.languageUnknown")}</span>}
             </>}</dd>
         </>}
-        {(subtitleNames.length > 0 || addonSubtitleCount > 0 || inspectedSubtitles || noSubtitleTracks) && <>
-          <dt>{t("detail.tech.subtitles")}</dt>
+        <dt>{t("detail.tech.subtitles")}</dt>
+        {!(subtitleNames.length > 0 || addonSubtitleCount > 0 || inspectedSubtitles || noSubtitleTracks) ? techPending(checking) : <>
           <dd>
             {inspectedSubtitles
               ? <>{checkedSubtitleNames.join(", ")}{fromFileTag}</>
@@ -543,12 +611,15 @@ export function LibraryTitleDetail({ identityKey, title, subtitle, poster, backd
             {addonSubtitleCount > 0 && <span>{t("detail.subtitlesFromAddons", { count: addonSubtitleCount })}</span>}
           </dd>
         </>}
-        {fileName && fileName !== placeName && <>
-          <dt>{t("detail.tech.file")}</dt>
-          <dd><span className="source-file">{fileName}</span></dd>
+        <dt>{t("detail.tech.file")}</dt>
+        <dd>{fileName && fileName !== placeName ? <span className="source-file" title={fileName}>{fileName}</span> : <span className="tech-none">—</span>}</dd>
+        {added && <>
+          <dt>{t("detail.tech.added")}</dt>
+          <dd>{added}</dd>
         </>}
       </>}
     </dl>}
+    {episodes}
     {extras}
     {pickerOpen && <SourcePicker own={own} groups={groups} panel={sourceGroups} selected={selected} badgeOf={badgeOf} {...(addonPriority ? { priority: addonPriority } : {})}
       nativeLabel={nativeSourceLabel ?? t("sources.localFilter")} preferredLanguage={preferredLanguage ?? ""}
