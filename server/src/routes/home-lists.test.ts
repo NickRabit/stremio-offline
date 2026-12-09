@@ -93,7 +93,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function mount(t: TestContext, options: { deadlineMs?: number; now?: () => number } = {}): Promise<Harness> {
+async function mount(t: TestContext, options: { deadlineMs?: number; now?: () => number; listSync?: HomeDeps["listSync"] } = {}): Promise<Harness> {
   const dataDir = await mkdtemp(path.join(tmpdir(), "home-lists-"));
   const database: AppDatabase = await openAppDatabase({ dataDir });
   const lists = new ListStore();
@@ -129,6 +129,7 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
   const deps = {
     store,
     lists,
+    listSync: options.listSync,
     listLocalTitles: (viewer: { id: string }) => localTitles.get(viewer.id) ?? new Map(),
     remoteLibraries: async () => harness.remoteLibraries,
     matchingItems: async (_authority: unknown, libraryId: string, type: "movie" | "series", titleId: string) => {
@@ -255,6 +256,52 @@ test("pinned own lists become named rows and unpinning removes them everywhere",
   assert.equal(second.body.rows[rowId], undefined);
   const layoutAfter = await api(harness, ALICE, "/api/home/layout");
   assert.equal((layoutAfter.body.rows as Array<{ id: string }>).some((entry) => entry.id === rowId), false);
+});
+
+test("a pinned linked list draws stored items at once and schedules its due sync", async (t) => {
+  const scheduled: string[] = [];
+  const harness = await mount(t, {
+    listSync: {
+      scheduleIfDue: (list: StoredList) => { scheduled.push(list.id); },
+      syncNow: async () => { throw new Error("must not wait for a sync"); },
+    } as unknown as HomeDeps["listSync"],
+  });
+  const list = await harness.lists.create("usr_alice", { name: "MDBList", sort: "manual" }, "2020-01-01T00:00:00.000Z", "lst_linked_home", {
+    source: {
+      kind: "mdblist",
+      id: 4,
+      url: "https://mdblist.com/lists/ada/weekend",
+      syncedAt: "2020-01-01T00:00:00.000Z",
+    },
+    items: [{
+      type: "movie", titleId: "tt1", name: "Heat", origins: { catalog: true, remote: [] },
+    }],
+  });
+  await harness.lists.setPinned(list.id, ALICE, true);
+  const answer = await home(harness, ALICE, homeListRowId(list.id));
+  assert.equal(listCards(answer.body.rows[homeListRowId(list.id)])[0]?.id, "tt1");
+  assert.deepEqual(scheduled, [list.id]);
+});
+
+test("a child's Home list never schedules a linked sync", async (t) => {
+  const scheduled: string[] = [];
+  const harness = await mount(t, {
+    listSync: {
+      scheduleIfDue: (list: StoredList) => { scheduled.push(list.id); },
+      syncNow: async () => { throw new Error("unused"); },
+    } as unknown as HomeDeps["listSync"],
+  });
+  harness.users.get(CHILD)!.homeList = "lst_child_linked";
+  await harness.lists.create(ADMIN, { name: "Child", sort: "manual" }, "2020-01-01T00:00:00.000Z", "lst_child_linked", {
+    source: {
+      kind: "mdblist",
+      id: 8,
+      url: "https://mdblist.com/lists/ada/child",
+      syncedAt: "2020-01-01T00:00:00.000Z",
+    },
+  });
+  await home(harness, CHILD, homeListRowId("lst_child_linked"));
+  assert.deepEqual(scheduled, []);
 });
 
 test("shared pinning follows readability without writing the layout", async (t) => {

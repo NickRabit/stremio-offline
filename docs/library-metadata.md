@@ -231,6 +231,8 @@ when MDBList knows the title.
 Lookups use a bounded memory cache for 24 hours; there is no disk cache. Free
 MDBList keys allow 1,000 requests a day for the whole account. The server also
 pauses MDBList lookups when the service asks it to retry later.
+The same key serves linked lists; they share the daily quota and their lazy
+syncs stop first when it runs low.
 
 ### The ratings row
 

@@ -208,6 +208,11 @@
   <string name="lists_empty">Nessun elenco per ora. Apri un titolo e scegli Aggiungi a un elenco.</string>
   <string name="lists_empty_list">Questo elenco è vuoto.</string>
   <string name="lists_unavailable">Ora non è possibile salvare elenchi su questo server.</string>
+  <string name="lists_linked">MDBList</string>
+  <string name="lists_linked_error_unavailable">MDBList non è raggiungibile; sono mostrati gli ultimi titoli</string>
+  <string name="lists_linked_error_not_found">L’elenco non esiste più su MDBList</string>
+  <string name="lists_linked_error_quota">Il limite giornaliero di MDBList è esaurito; verrà aggiornato più tardi</string>
+  <string name="lists_linked_error_no_key">La chiave MDBList è stata rimossa nelle Impostazioni</string>
   <string name="tv_lists_create_on_web">Gli elenchi si creano sul web. Creane uno lì e comparirà qui.</string>
   <string name="resume_title">Continua a guardare</string>
   <string name="resume_filter_all">Tutti</string>

@@ -504,12 +504,30 @@ guard before the fix, not only unit tests.
 - Web i18n: every new key in all ten catalogues; Android TV strings through
   `strings.keys`.
 
+## Linked lists and file import
+
+An adult can link a public MDBList list from **Lists → Add from outside**. A
+linked list uses the ordinary list model, so it can be renamed, shared and
+pinned to Home like any other list. Its titles belong to MDBList: reads answer
+with the stored titles immediately and schedule one bounded, lazy refresh when
+the list is more than twelve hours old. The owner can refresh it manually or
+unlink it; unlinking keeps the current titles and makes them editable again.
+IMDb, Letterboxd and Trakt lists added to MDBList use the same path.
+
+The same menu imports the CSV exports from IMDb lists and watchlists and from
+Letterboxd lists and data exports. IMDb rows use their IMDb ids directly.
+Letterboxd rows are matched through TMDB and require a TMDB key. An import
+creates an ordinary list or adds to one of the caller's unlinked lists, counts
+duplicates and titles that did not fit, and lists a sample of unmatched titles.
+Neither path reads IMDb or Letterboxd pages.
+
 ## Out of scope
 
 - A public network of lists, reactions and comments (declined in the roadmap).
 - Lists edited by several accounts.
 - Play queues and playlists.
-- MDBList and Trakt lists as rows, which belong with More ratings and Trakt.
-- Importing IMDb or Letterboxd lists, a roadmap item of its own.
+- Automatic MDBList row kinds. MDBList lists reach Home by being linked and
+  pinned like any other list.
+- Trakt integration beyond Trakt lists already added to MDBList.
 - Collections read from Jellyfin or Emby (box sets), after step 1.
 - Catalogue-only titles in a child's Home list.

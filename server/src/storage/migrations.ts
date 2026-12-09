@@ -181,4 +181,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE title_facts (kind TEXT NOT NULL, tmdb_id INTEGER NOT NULL, genres TEXT NOT NULL, runtime INTEGER, checked_at INTEGER NOT NULL, PRIMARY KEY (kind, tmdb_id)) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 22,
+    statements: [
+      "ALTER TABLE lists ADD COLUMN source TEXT",
+    ],
+  },
 ];
