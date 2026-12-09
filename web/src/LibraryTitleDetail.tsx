@@ -1,4 +1,4 @@
-import { cloneElement, Fragment, useEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -529,8 +529,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     </>}
   </dl> : null;
   const techScope = backdropKey ?? identityKey;
-  if (techBox) lastTech.current = { scope: techScope, box: techBox };
   const staleTech = lastTech.current?.scope === techScope ? lastTech.current.box : null;
+  useLayoutEffect(() => { if (techBox) lastTech.current = { scope: techScope, box: techBox }; });
 
   return <div className="library-title-detail"
     style={backdrop ? undefined : { backgroundImage: LIBRARY_HERO_EMPTY_GRADIENT }}>
@@ -622,7 +622,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         list below never drops when it lands. */}
     {!sourceError && !deferred && (placeholder == null || Boolean(episodeCard)) && (sources === null || (placeholder === null && !pickable.length) || (!ruleRefusal && !shown && pickable.length > 0)) && (staleTech
       // Another episode of the same title keeps the last box standing, dimmed, until its own lands.
-      ? cloneElement(staleTech, { className: "detail-tech detail-tech-stale", role: "status", "aria-label": t("common.loading"), "aria-busy": true, inert: true })
+      ? cloneElement(staleTech, { className: "detail-tech detail-tech-stale", role: "status", "aria-label": t("common.loading"), "aria-busy": true },
+        <div className="detail-tech-stale-rows" inert>{staleTech.props.children}</div>)
       : <dl className="library-detail-source detail-skeleton detail-tech-skeleton" role="status" aria-label={t("common.loading")}>
         {TECH_SKELETON_ROWS.map((key) => <Fragment key={key}><dt>{t(key)}</dt><dd><i/></dd></Fragment>)}
         {added && <><dt>{t("detail.tech.added")}</dt><dd>{added}</dd></>}

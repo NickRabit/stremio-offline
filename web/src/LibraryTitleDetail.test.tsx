@@ -1201,7 +1201,8 @@ describe("LibraryTitleDetail hero slots and the source that will play", () => {
     rerender({ identityKey: "show:2:1", backdropKey: "show", sources: null });
     const stale = host.querySelector(".detail-tech.detail-tech-stale")!;
     expect(stale.querySelector(".source-file")!.textContent).toBe("Heat.mkv");
-    expect(stale.hasAttribute("inert")).toBe(true);
+    expect(stale.querySelector(".detail-tech-stale-rows")!.hasAttribute("inert")).toBe(true);
+    expect(stale.hasAttribute("inert")).toBe(false);
     expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
     rerender({ identityKey: "film", sources: null });
     expect(host.querySelector(".detail-tech")).toBeNull();

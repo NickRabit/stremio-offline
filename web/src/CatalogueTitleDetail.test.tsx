@@ -743,7 +743,8 @@ describe("CatalogueTitleDetail series", () => {
     expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
     expect(box()?.classList.contains("detail-tech-stale")).toBe(true);
     expect(box()?.textContent).toContain("Old episode row");
-    expect(box()?.hasAttribute("inert")).toBe(true);
+    expect(box()?.querySelector(".detail-tech-stale-rows")?.hasAttribute("inert")).toBe(true);
+    expect(box()?.getAttribute("role")).toBe("status");
     expect(box()?.getAttribute("aria-busy")).toBe("true");
 
     await act(async () => { slow.resolve(json([addon("new", "New episode row", 2_000)])); });
