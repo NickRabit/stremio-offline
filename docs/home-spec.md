@@ -79,9 +79,12 @@ re-ordered by a heuristic, which keeps scroll restoration honest.
 | 7 | Recently added | Files first seen by a library scan. | Needs new persisted data |
 | 8 | Downloads | The account's own jobs. A one-line summary, unless one has failed or is blocked, in which case only those jobs are cards. | Ready: the client already holds and polls the queue |
 
-Catalog feeds default to all selected. The add-on settings dialog can select
-individual feeds or none; the add-on's existing Show on Home switch remains the
-master switch. These settings are shared by accounts, while `allowedAddons`
+Catalog feeds default to all selected, including catalogs a later manifest
+refresh adds. The add-on settings dialog can select individual feeds or none, and
+its **Select all** goes back to that "all" (`homeCatalogs: null` in the PATCH, which
+removes the stored list); the Show on Home switch in the same section header
+remains the master switch, and the list is greyed out while it is off. These
+settings are shared by accounts, while `allowedAddons`
 filters each viewer's feed list and results by their current grant.
 
 Following is its own destination and is not rebuilt here, but its Overview tab now leads with

@@ -206,10 +206,10 @@ export function registerAddonsRoutes(app: express.Application, deps: AddonsDeps)
       throw new AppError("The list of accounts has to be an array.", "err.invalidRequest", 400);
     }
     const requestedUsers = req.body.allowedUsers === undefined ? undefined : (req.body.allowedUsers as unknown[]).map(String);
-    if (req.body.homeCatalogs !== undefined && !Array.isArray(req.body.homeCatalogs)) {
+    if (req.body.homeCatalogs !== undefined && req.body.homeCatalogs !== null && !Array.isArray(req.body.homeCatalogs)) {
       throw new AppError("The Home catalogue selection has to be a list.", "err.invalidRequest", 400);
     }
-    const requestedHomeCatalogs = req.body.homeCatalogs === undefined ? undefined
+    const requestedHomeCatalogs = req.body.homeCatalogs === undefined ? undefined : req.body.homeCatalogs === null ? null
       : [...new Set((req.body.homeCatalogs as unknown[]).filter((value): value is string => typeof value === "string"))];
     // Checked here as well as inside the write, so a refused list never costs a manifest fetch
     // and answers with its own reason; the write repeats it against the state it lands on.
@@ -261,7 +261,8 @@ export function registerAddonsRoutes(app: express.Application, deps: AddonsDeps)
       if (typeof req.body.globalSearch === "boolean") addon.globalSearch = req.body.globalSearch;
       if (typeof req.body.showInContinueWatching === "boolean") addon.showInContinueWatching = req.body.showInContinueWatching;
       if (typeof req.body.showOnHome === "boolean") addon.showOnHome = req.body.showOnHome;
-      if (requestedHomeCatalogs !== undefined) {
+      if (requestedHomeCatalogs === null) delete addon.homeCatalogs;
+      else if (requestedHomeCatalogs !== undefined) {
         const declared = new Set((reloaded?.manifest ?? addon.manifest).catalogs?.map((catalog) => homeCatalogSelectionKey(catalog.type, catalog.id)) ?? []);
         addon.homeCatalogs = requestedHomeCatalogs.filter((key) => declared.has(key));
       }

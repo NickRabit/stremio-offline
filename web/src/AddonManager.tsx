@@ -293,10 +293,15 @@ function movedStreamsOrder(addons: Addon[], key: string, direction: -1 | 1): str
 type Draft = {
   url: string; role: Addon["role"]; globalSearch: boolean; showInContinueWatching: boolean;
   showOnHome: boolean;
-  homeCatalogs: string[];
+  homeCatalogs: string[] | null;
   allowedUsers: string[];
   downloadSettings: AddonDownloadSettings;
 };
+
+const sameHomeCatalogs = (left: string[] | null, right: string[] | null) =>
+  left === null || right === null
+    ? left === right
+    : JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
 /** Everything an addon can be set to, staged in one draft and written with one PATCH.
  *  The address is fetched on open: the list hides it because a personalised URL carries
@@ -305,13 +310,13 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   { addon: Addon; libraries: LibraryView[]; onClose: () => void; onChanged: () => Promise<void>;
     onNotify: (message: string) => void; onError: (error: unknown) => void; onRemoved: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog);
   useDialogViewport(dialog);
   useI18n();
   const stored = addon.downloadSettings ?? emptyDownloadSettings();
   const catalogDefinitions = addon.manifest.catalogs ?? [];
   const allHomeCatalogs = catalogDefinitions.map((catalog) => homeCatalogSelectionKey(catalog.type, catalog.id));
-  const savedHomeCatalogs = addon.homeCatalogs?.filter((key) => allHomeCatalogs.includes(key)) ?? allHomeCatalogs;
+  const savedHomeCatalogs = addon.homeCatalogs === undefined ? null
+    : addon.homeCatalogs.filter((key) => allHomeCatalogs.includes(key));
   const [draft, setDraft] = useState<Draft>(() => ({
     url: "", role: addon.role, globalSearch: addon.globalSearch,
     showInContinueWatching: addon.showInContinueWatching !== false,
@@ -324,10 +329,13 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   const [loadedUrl, setLoadedUrl] = useState("");
   const [accounts, setAccounts] = useState<UserAccount[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [changingAddress, setChangingAddress] = useState(false);
+  const [homeSearch, setHomeSearch] = useState("");
+  const addressInput = useRef<HTMLInputElement>(null);
   const streams = providesStreams(addon);
   const urlChanged = Boolean(loadedUrl) && draft.url.trim() !== loadedUrl;
   const storageChanged = streams && JSON.stringify(draft.downloadSettings) !== JSON.stringify(stored);
-  const homeCatalogsChanged = JSON.stringify([...draft.homeCatalogs].sort()) !== JSON.stringify([...savedHomeCatalogs].sort());
+  const homeCatalogsChanged = !sameHomeCatalogs(draft.homeCatalogs, savedHomeCatalogs);
   const accessChanged = JSON.stringify([...draft.allowedUsers].sort()) !== JSON.stringify([...(addon.allowedUsers ?? [])].sort());
   const dirty = urlChanged || draft.role !== addon.role || draft.globalSearch !== addon.globalSearch
     || draft.showInContinueWatching !== (addon.showInContinueWatching !== false)
@@ -350,10 +358,15 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     return () => { alive = false; };
   }, []);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !dirty && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, dirty, onClose]);
+    if (changingAddress) addressInput.current?.focus();
+  }, [changingAddress]);
+
+  const requestClose = () => {
+    if (busy) return;
+    if (dirty && !confirm(t("addons.discardChanges"))) return;
+    onClose();
+  };
+  useDialogFocus(dialog, requestClose);
 
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
   const changeRule = (kind: "movie" | "series", patch: Partial<AddonDownloadSettings["movie"]>) =>
@@ -402,119 +415,201 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     void run(async () => { await api.deleteAddon(addon.key); await onChanged(); onNotify(t("addons.removed")); onRemoved(); });
   };
 
-  const check = (key: "globalSearch" | "showInContinueWatching" | "showOnHome", labelText: string, hint: string) =>
-    <label className="library-check" title={hint}>
+  const behaviourCheck = (key: "globalSearch" | "showInContinueWatching", labelText: string, hint: string) =>
+    <label className="library-check addon-behaviour-check">
       <span className="switch"><input type="checkbox" aria-label={labelText} checked={draft[key]} disabled={busy}
         onChange={(event) => update({ [key]: event.target.checked } as Partial<Draft>)}/><span/></span>
-      <span>{labelText}</span>
+      <span className="addon-behaviour-copy"><span>{labelText}</span><small>{hint}</small></span>
     </label>;
 
   const visibleAccounts = accounts?.filter((account) => account.role !== "admin")
     .sort((left, right) => left.username.localeCompare(right.username)) ?? [];
-  const behaviourSummary = [
-    draft.globalSearch ? t("addons.globalSearch") : "",
-    draft.showInContinueWatching ? t("addons.showInContinueWatching") : "",
-    draft.showOnHome ? t("addons.showOnHome") : "",
-  ].filter(Boolean).join(", ");
+  const dormantReason = (account: UserAccount) =>
+    account.disabled ? t("addons.accessDormantDisabled")
+      : account.child && account.catalogue === false ? t("addons.accessDormantChild")
+        : undefined;
+  const liveAccounts = visibleAccounts.filter((account) => !dormantReason(account));
   // Counts the switches that are on; an id kept for an account without a switch (an
   // administrator, who has access anyway) is saved but not counted.
-  const accessCount = accounts
-    ? visibleAccounts.filter((account) => draft.allowedUsers.includes(account.id)).length
-    : draft.allowedUsers.length;
-  const accessSummary = accessCount
-    ? t("addons.accessCount", { count: accessCount })
-    : t("addons.accessAdminsOnly");
+  const accessSummary = accounts === null
+    ? t("common.loading")
+    : visibleAccounts.length === 0
+      ? t("addons.accessAdminsOnly")
+      : t("addons.accessOf", {
+        count: liveAccounts.filter((account) => draft.allowedUsers.includes(account.id)).length,
+        total: liveAccounts.length,
+      });
+  const setEveryAccess = (checked: boolean) => {
+    const visibleIds = new Set(visibleAccounts.map((account) => account.id));
+    update({
+      allowedUsers: checked
+        ? [...new Set([...draft.allowedUsers, ...visibleIds])]
+        : draft.allowedUsers.filter((id) => !visibleIds.has(id)),
+    });
+  };
+  const homeNeedle = homeSearch.trim().toLocaleLowerCase();
+  const homeGroups = catalogDefinitions.reduce<Array<{ type: string; catalogs: typeof catalogDefinitions }>>((groups, catalog) => {
+    if (homeNeedle && !(catalog.name || catalog.id).toLocaleLowerCase().includes(homeNeedle)) return groups;
+    const group = groups.find((item) => item.type === catalog.type);
+    if (group) group.catalogs.push(catalog);
+    else groups.push({ type: catalog.type, catalogs: [catalog] });
+    return groups;
+  }, []);
+  const homeSummary = !draft.showOnHome ? t("addons.homeRowsOff")
+    : draft.homeCatalogs === null ? t("addons.homeRowsAllCount", { count: allHomeCatalogs.length })
+      : t("addons.homeRowsCount", {
+        selected: allHomeCatalogs.filter((key) => draft.homeCatalogs!.includes(key)).length,
+        total: allHomeCatalogs.length,
+      });
+  const roleHint = draft.role === "catalog" ? t("addons.roleCatalogHint")
+    : draft.role === "source" ? t("addons.roleSourceHint")
+      : t("addons.roleBothHint");
 
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={t("addons.editAddon")}
     >
     <form className="panel identify-card dialog-split addon-edit-card" onSubmit={(event) => { event.preventDefault(); if (dirty && valid) void save(); }}>
-      <div className="identify-head">
-        <h2>{addon.manifest.name}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
+      <div className="identify-head addon-edit-header">
+        <div className="addon-edit-title">
+          <div><h2>{addon.manifest.name}</h2>
+            <i className={`library-badge addon-edit-status ${addon.enabled ? "on" : "off"}`}>
+              {t(addon.enabled ? "addons.statusOn" : "addons.statusOff")}
+            </i></div>
+          <small>{t("addons.headerVersion", { version: addon.manifest.version })} · {t("addons.badgeCatalogs", { count: catalogDefinitions.length })}</small>
+        </div>
+        {addon.configurable && <a className="addon-edit-configure" href={configureUrl(loadedUrl)} target="_blank" rel="noreferrer noopener">
+          <ExternalLink/> {t("addons.configure")}</a>}
+        <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={requestClose}><X/></button>
       </div>
       <div className="dialog-body addon-edit-body">
         <section className="addon-edit-section">
-          <div className="library-picker-section-head"><h3>{t("addons.sectionIdentity")}</h3><p>{t("addons.manifestAddressHint")}</p></div>
-          <label className="manifest-field"><span>URL</span>
-            <input value={draft.url} disabled={busy || !loadedUrl} spellCheck={false} placeholder={t("common.loading")}
-              aria-label={t("addons.manifestUrl")} onChange={(event) => update({ url: event.target.value })}/></label>
-          <label className="manifest-field"><span>{t("addons.role")}</span>
-            <RoleSwitch roles={ROLES.filter((value) => !(addon.essential && value === "source"))} current={draft.role} busy={busy}
-              set={(value) => update({ role: value })}/></label>
-          {addon.configurable && <a className="addon-configure" href={configureUrl(loadedUrl)} target="_blank" rel="noreferrer noopener">
-            <ExternalLink/> {t("addons.configure")}</a>}
+          <div className="addon-edit-head"><h3>{t("addons.role")}</h3></div>
+          <RoleSwitch roles={ROLES.filter((value) => !(addon.essential && value === "source"))} current={draft.role} busy={busy}
+            set={(value) => update({ role: value })}/>
+          <p>{roleHint}</p>
         </section>
-        {addon.role !== "source" && <details className="addon-edit-section">
-          <summary><h3>{t("addons.sectionBehaviour")}</h3><small className="addon-edit-summary">{behaviourSummary}</small></summary>
-          <div className="library-edit-controls">
-            {check("globalSearch", t("addons.globalSearch"), t("addons.globalSearchHint"))}
-            {check("showInContinueWatching", t("addons.showInContinueWatching"), t("addons.showInContinueWatchingHint"))}
-            {check("showOnHome", t("addons.showOnHome"), t("addons.showOnHomeHint"))}
+        {draft.role !== "source" && catalogDefinitions.length > 0 && <section className="addon-edit-section">
+          <div className="addon-edit-head">
+            <h3>{t("addons.homeRows")}</h3>
+            <div className="addon-edit-head-actions">
+              <small>{homeSummary}</small>
+              <label className="library-check">
+                <span className="switch"><input type="checkbox" aria-label={t("addons.showOnHome")} checked={draft.showOnHome}
+                  disabled={busy} onChange={(event) => update({ showOnHome: event.target.checked })}/><span/></span>
+              </label>
+            </div>
           </div>
-        </details>}
-        {addon.role !== "source" && catalogDefinitions.length > 0 && <details className="addon-edit-section">
-          <summary><h3>{t("addons.homeFeeds")}</h3><small className="addon-edit-summary">
-            {`${draft.homeCatalogs.length} / ${allHomeCatalogs.length}`}
-          </small></summary>
           <p>{t("addons.homeFeedsHint")}</p>
-          <div className="addon-feed-actions">
-            <button type="button" disabled={busy} onClick={() => update({ homeCatalogs: allHomeCatalogs })}>{t("addons.homeFeedsAll")}</button>
-            <button type="button" disabled={busy} onClick={() => update({ homeCatalogs: [] })}>{t("addons.homeFeedsNone")}</button>
+          {draft.homeCatalogs === null && <p>{t("addons.homeRowsAllNote")}</p>}
+          <div className={`addon-home-controls${draft.showOnHome ? "" : " disabled"}`}>
+            <div className="addon-home-search">
+              <input value={homeSearch} disabled={busy || !draft.showOnHome} aria-label={t("addons.homeRowsSearch")}
+                placeholder={t("addons.homeRowsSearch")} onChange={(event) => setHomeSearch(event.target.value)}/>
+              <div className="addon-feed-actions">
+                <button type="button" disabled={busy || !draft.showOnHome} onClick={() => update({ homeCatalogs: null })}>{t("addons.homeFeedsAll")}</button>
+                <button type="button" disabled={busy || !draft.showOnHome} onClick={() => update({ homeCatalogs: [] })}>{t("addons.homeFeedsNone")}</button>
+              </div>
+            </div>
+            <div className="addon-feed-groups">{homeGroups.map((group) => <div className="addon-feed-group" key={group.type}>
+              <h4>{group.type === "movie" ? t("catalog.movies") : group.type === "series" ? t("catalog.series") : group.type}</h4>
+              <div className="addon-feed-list">{group.catalogs.map((catalog) => {
+                const key = homeCatalogSelectionKey(catalog.type, catalog.id);
+                const name = catalog.name || catalog.id;
+                const checked = draft.homeCatalogs === null || draft.homeCatalogs.includes(key);
+                return <label className="library-check" key={key}>
+                  <span className="switch"><input type="checkbox" aria-label={`${name} (${catalog.type})`} checked={checked}
+                    disabled={busy || !draft.showOnHome} onChange={(event) => update({
+                      homeCatalogs: event.target.checked
+                        ? draft.homeCatalogs === null ? allHomeCatalogs : [...draft.homeCatalogs, key]
+                        : (draft.homeCatalogs === null ? allHomeCatalogs : draft.homeCatalogs).filter((item) => item !== key),
+                    })}/><span/></span>
+                  <span>{name}</span>
+                </label>;
+              })}</div>
+            </div>)}</div>
+            {homeSearch.trim() && homeGroups.length === 0 && <p className="identify-hint">{t("addons.homeRowsNoMatch")}</p>}
           </div>
-          <div className="addon-feed-list">{catalogDefinitions.map((catalog) => {
-            const key = homeCatalogSelectionKey(catalog.type, catalog.id);
-            const label = `${catalog.name || catalog.id} (${catalog.type})`;
-            const checked = draft.homeCatalogs.includes(key);
-            return <label className="library-check" key={key}>
-              <span className="switch"><input type="checkbox" aria-label={label} checked={checked} disabled={busy}
-                onChange={(event) => update({ homeCatalogs: event.target.checked
-                  ? [...draft.homeCatalogs, key]
-                  : draft.homeCatalogs.filter((item) => item !== key) })}/><span/></span>
-              <span>{label}</span>
-            </label>;
-          })}</div>
-        </details>}
-        <details className="addon-edit-section">
-          <summary><h3>{t("addons.sectionAccess")}</h3><small className="addon-edit-summary">{accessSummary}</small></summary>
-          <p>{t("addons.accessHint")}</p>
+        </section>}
+        {draft.role !== "source" && <section className="addon-edit-section">
+          <div className="addon-edit-head"><h3>{t("addons.sectionBehaviour")}</h3></div>
+          <div className="addon-behaviour-list">
+            {behaviourCheck("globalSearch", t("addons.globalSearch"), t("addons.globalSearchHint"))}
+            {behaviourCheck("showInContinueWatching", t("addons.showInContinueWatching"), t("addons.showInContinueWatchingHint"))}
+          </div>
+        </section>}
+        {draft.role === "source" && catalogDefinitions.length > 0 && <p className="addon-role-keeps">{t("addons.roleSourceKeeps")}</p>}
+        <section className="addon-edit-section">
+          <div className="addon-edit-head">
+            <h3>{t("addons.sectionAccess")}</h3>
+            <div className="addon-edit-head-actions">
+              <small>{accessSummary}</small>
+              {accounts !== null && visibleAccounts.length > 0 && <>
+                <button type="button" disabled={busy} onClick={() => setEveryAccess(true)}>{t("addons.accessAll")}</button>
+                <button type="button" disabled={busy} onClick={() => setEveryAccess(false)}>{t("addons.accessNone")}</button>
+              </>}
+            </div>
+          </div>
+          <p>{t("addons.accessWhat")}</p>
           <div className="addon-feed-list addon-access-list">
             {visibleAccounts.map((account) => {
               const checked = draft.allowedUsers.includes(account.id);
-              return <label className="library-check" key={account.id}>
-                <span className="switch"><input type="checkbox" aria-label={t("addons.accessFor", { name: account.username })}
-                  checked={checked} disabled={busy} onChange={(event) => update({
-                    allowedUsers: event.target.checked
-                      ? [...draft.allowedUsers, account.id]
-                      : draft.allowedUsers.filter((id) => id !== account.id),
-                  })}/><span/></span>
-                <span>{account.username}</span>
-              </label>;
+              const reason = dormantReason(account);
+              return <div className={`addon-access-row${reason ? " dormant" : ""}`} key={account.id}>
+                <label className="library-check">
+                  <span className="switch"><input type="checkbox" aria-label={t("addons.accessFor", { name: account.username })}
+                    checked={checked} disabled={busy} onChange={(event) => update({
+                      allowedUsers: event.target.checked
+                        ? [...draft.allowedUsers, account.id]
+                        : draft.allowedUsers.filter((id) => id !== account.id),
+                    })}/><span/></span>
+                  <span className="addon-access-copy">
+                    <span>{account.username} <i className="library-badge">{t(account.child ? "users.childBadge" : "users.ordinary")}</i></span>
+                    {reason && <small>{reason}</small>}
+                  </span>
+                </label>
+              </div>;
             })}
           </div>
           {accounts && visibleAccounts.length === 0 && <p className="identify-hint">{t("addons.accessNoAccounts")}</p>}
-        </details>
-        {streams && <details className="addon-edit-section">
-          <summary><h3>{t("addons.whereToStore")}</h3></summary>
+        </section>
+        {streams && <section className="addon-edit-section">
+          <div className="addon-edit-head"><h3>{t("addons.whereToStore")}</h3></div>
           <p>{t("addons.whereToStoreHint")}</p>
           <DownloadRuleEditor settings={draft.downloadSettings} libraries={libraries} disabled={busy} onChange={changeRule}/>
-        </details>}
-        <details className="addon-edit-section">
-          <summary><h3>{t("addons.sectionActions")}</h3></summary>
+        </section>}
+        <section className="addon-edit-section">
+          <div className="addon-edit-head">
+            <h3>{t("addons.addressTitle")}</h3>
+            <small>{t("addons.addressToken")}</small>
+          </div>
+          <div className="addon-address-row">
+            {changingAddress
+              ? <input ref={addressInput} value={draft.url} disabled={busy || !loadedUrl} spellCheck={false}
+                aria-label={t("addons.manifestUrl")} onChange={(event) => update({ url: event.target.value })}/>
+              : <input value={addon.displayUrl ?? ""} readOnly disabled={busy} placeholder={t("common.loading")}
+                aria-label={t("addons.manifestUrl")}/>}
+            <button type="button" className="icon-button" aria-label={t("addons.copyUrl")} title={t("addons.copyUrl")}
+              disabled={busy || !loadedUrl} onClick={() => void run(async () => { await copyText(loadedUrl); onNotify(t("addons.urlCopied")); })}><Copy/></button>
+            {!changingAddress && <button type="button" disabled={busy || !loadedUrl} onClick={() => setChangingAddress(true)}>{t("addons.addressChange")}</button>}
+          </div>
+          {changingAddress && <p>{t("addons.addressChangeHint")}</p>}
           <div className="addon-edit-actions">
             <button type="button" disabled={busy} onClick={() => void refresh()}><RefreshCw/> {t("addons.refresh")}</button>
-            <button type="button" disabled={busy || !loadedUrl} onClick={() => void run(async () => { await copyText(draft.url); onNotify(t("addons.urlCopied")); })}><Copy/> {t("addons.copyUrl")}</button>
             <button type="button" disabled={busy} onClick={() => void exportManifest()}><FileJson/> {t("addons.exportJson")}</button>
           </div>
+          <p className="identify-hint">{t("addons.immediateHint")}</p>
           {!addon.essential && <details className="library-admin-danger">
             <summary><Trash2/> {t("addons.removeOptions")}</summary>
             <div><button type="button" className="danger" disabled={busy} onClick={remove}><Trash2/> {t("addons.removeAddon")}</button></div>
           </details>}
           {addon.essential && <p className="identify-hint">{t("addons.essential")}</p>}
-        </details>
+        </section>
       </div>
       <footer className="dialog-foot addon-edit-footer">
-        <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-        <button className="primary" disabled={busy || !dirty || !valid}>{t(busy ? "common.saving" : "addons.saveChanges")}</button>
+        {dirty && <p className="identify-hint addon-edit-unsaved">{t("addons.unsaved")}</p>}
+        <div className="addon-edit-footer-actions">
+          <button type="button" disabled={busy} onClick={requestClose}>{t("common.cancel")}</button>
+          <button className="primary" disabled={busy || !dirty || !valid}>{t(busy ? "common.saving" : "addons.saveChanges")}</button>
+        </div>
       </footer>
     </form>
   </div>;
