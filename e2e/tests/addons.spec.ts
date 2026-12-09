@@ -34,6 +34,35 @@ test.describe("addons", () => {
     await expect(page.getByText("Všechny manifesty jsou aktuální.")).toBeVisible();
   });
 
+  test("a catalog order is saved through the resource order route", async ({ page }) => {
+    const addons = await page.request.get("/api/addons").then((response) => response.json()) as Array<{
+      key: string;
+      manifest: { name: string; catalogs?: unknown[] };
+    }>;
+    const first = addons.find((addon) => addon.manifest.catalogs?.length) ?? addons[0]!;
+    const second = { ...first, key: "e2e-catalog-second", manifest: { ...first.manifest, name: "E2E druhý katalog" } };
+    const keys = [first.key, second.key];
+    await page.route("**/api/addons", async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const response = await route.fetch();
+      return route.fulfill({ response, json: [...addons, second] });
+    });
+    await page.route("**/api/addons/orders", (route) => route.fulfill({
+      json: {
+        catalogs: { source: "streams", keys },
+        search: { source: "streams", keys },
+      },
+    }));
+    await page.route("**/api/addons/orders/catalogs", (route) => route.fulfill({ status: 204 }));
+
+    await openAddons(page);
+    await page.getByRole("button", { name: "Katalogy", exact: true }).click();
+    const saved = page.waitForRequest((request) =>
+      request.method() === "PUT" && request.url().endsWith("/api/addons/orders/catalogs"));
+    await page.getByRole("button", { name: "Posunout níž", exact: true }).first().click();
+    expect((await saved).postDataJSON()).toEqual({ order: [second.key, first.key] });
+  });
+
   test("the refresh interval is a setting and survives a reload", async ({ page }) => {
     await page.goto("/");
     await openSettings(page, "Doplňky");

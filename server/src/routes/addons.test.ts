@@ -16,7 +16,7 @@ import { defaultDownloadSettings } from "../naming.js";
 import { roleMiddleware } from "../roles.js";
 import { publicAddon, setDnsLookup, setFetchTransport } from "../security.js";
 import type { Store } from "../store.js";
-import type { AddonRecord, AddonRole } from "../types.js";
+import type { AddonOrders, AddonRecord, AddonRole } from "../types.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { StopContentOptions } from "../revocation.js";
 import { registerAddonsRoutes, type AddonsDeps } from "./addons.js";
@@ -27,8 +27,11 @@ interface Harness {
   viewed: AddonRecord[];
   stored: () => AddonRecord[];
   data: (id: string) => UserData | undefined;
+  setChild(value: boolean): void;
   refreshes: RefreshOutcome[][];
+  updates: unknown[];
   stopCalls: StopContentOptions[];
+  instanceOrders: () => AddonOrders | undefined;
   /** How many writes are waiting for `releaseWrites`, so a test can interleave two of them. */
   pendingWrites(): number;
   holdWrites(): void;
@@ -55,6 +58,19 @@ const ordinary = { id: BOB, username: "bob", role: "user" } as unknown as UserRe
 const other = { id: CAROL, username: "carol", role: "user" } as unknown as UserRecord;
 /** An addon both ordinary accounts may see; one without `allowedUsers` is the administrator's alone. */
 const granted = (key: string): AddonRecord => ({ ...addon(key), allowedUsers: [BOB, CAROL] });
+const catalogued = (key: string, options: { role?: AddonRole; search?: boolean; catalogs?: boolean } = {}): AddonRecord => {
+  const record = granted(key);
+  return {
+    ...record,
+    role: options.role ?? "both",
+    manifest: {
+      ...record.manifest,
+      ...(options.catalogs === false ? {} : {
+        catalogs: [{ type: "movie", id: "top", ...(options.search === false ? {} : { extra: [{ name: "search" }] }) }],
+      }),
+    },
+  };
+};
 
 interface MountOptions {
   publicAddonView?: AddonsDeps["publicAddonView"];
@@ -65,28 +81,38 @@ interface MountOptions {
 const mount = async (records: AddonRecord[] = [addon("alpha")], options: MountOptions = {}): Promise<Harness> => {
   // `users` lives in the state, not only behind `store.users()`: a mutator reads the state,
   // and the write-time role check is one of the things that does.
-  const state = { addons: records, users: [admin, ordinary, other], userData: { [BOB]: emptyUserData(), [CAROL]: emptyUserData() } as Record<string, UserData> };
+  const state = { addons: records, users: [admin, ordinary, other], userData: { [BOB]: emptyUserData(), [CAROL]: emptyUserData() } as Record<string, UserData>, addonOrders: undefined as AddonOrders | undefined };
   const viewed: AddonRecord[] = [];
   const refreshes: RefreshOutcome[][] = [];
   const stopCalls: StopContentOptions[] = [];
+  const updates: unknown[] = [];
+  let child = false;
   const userOf = (req: express.Request) =>
-    req.header("x-user") === BOB ? ordinary : req.header("x-user") === CAROL ? other : admin;
+    req.header("x-user") === BOB ? (child ? { ...ordinary, child: true } : ordinary) : req.header("x-user") === CAROL ? other : admin;
   // A write can be held, so two requests can both read the state before either mutator runs.
   let held: Array<() => void> = [];
   let holding = false;
   const store = {
     addons: () => state.addons,
+    addonOrders: () => state.addonOrders,
     libraries: () => [],
     users: () => state.users,
     userData: (id: string) => state.userData[id] ?? emptyUserData(),
-    update: async (mutate: (value: typeof state) => void) => {
+    update: async (mutate: (value: typeof state) => unknown) => {
       if (holding) {
         await new Promise<void>((resolve, reject) => {
-          held.push(() => { try { mutate(state); resolve(); } catch (error) { reject(error); } });
+          held.push(() => {
+            try {
+              updates.push(mutate(state));
+              resolve();
+            } catch (error) {
+              reject(error);
+            }
+          });
         });
         return;
       }
-      mutate(state);
+      updates.push(mutate(state));
     },
   } as unknown as Store;
   const deps: AddonsDeps = {
@@ -134,10 +160,13 @@ const mount = async (records: AddonRecord[] = [addon("alpha")], options: MountOp
     base: `http://127.0.0.1:${port}`,
     viewed,
     refreshes,
+    updates,
     stopCalls,
+    instanceOrders: () => state.addonOrders,
     stored: () => state.addons,
     demote: (id: string) => { state.users = state.users.map((user) => user.id === id ? { ...user, role: "user" } as UserRecord : user); },
     data: (id: string) => state.userData[id],
+    setChild: (value) => { child = value; },
     pendingWrites: () => held.length,
     holdWrites: () => { holding = true; },
     releaseWrites: () => { const waiting = held; held = []; for (const run of waiting) run(); },
@@ -221,6 +250,142 @@ test("GET /api/addons answers an ordinary user with the addons granted to them",
 
   const user = await (await api(harness.base, "/api/addons", { user: BOB })).json() as Array<{ key: string }>;
   assert.deepEqual(user.map((item) => item.key), ["beta"], "a user sees only what was granted to them");
+});
+
+test("GET /api/addons/orders reports where each custom order comes from", async (t) => {
+  const harness = await mount([catalogued("alpha"), catalogued("beta")]);
+  t.after(harness.close);
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: ["beta", "alpha"] } });
+
+  const adminOrders = await (await api(harness.base, "/api/addons/orders")).json() as {
+    catalogs: { source: string; keys: string[] };
+    search: { source: string; keys: string[] };
+  };
+  assert.deepEqual(adminOrders.catalogs, { source: "own", keys: ["beta", "alpha"] });
+
+  const bobOrders = await (await api(harness.base, "/api/addons/orders", { user: BOB })).json() as {
+    catalogs: { source: string; keys: string[] };
+    search: { source: string; keys: string[] };
+  };
+  assert.deepEqual(bobOrders.catalogs, { source: "instance", keys: ["beta", "alpha"] });
+  assert.equal(bobOrders.search.source, "streams");
+});
+
+test("GET /api/addons/orders lists only the addons that take part in each resource", async (t) => {
+  const harness = await mount([
+    catalogued("searchable"),
+    catalogued("browse-only", { search: false }),
+    catalogued("source", { role: "source" }),
+    addon("without-catalogs"),
+  ]);
+  t.after(harness.close);
+
+  const body = await (await api(harness.base, "/api/addons/orders")).json() as {
+    catalogs: { source: string; keys: string[] };
+    search: { source: string; keys: string[] };
+  };
+  assert.deepEqual(body.catalogs, { source: "streams", keys: ["searchable", "browse-only"] });
+  assert.deepEqual(body.search, { source: "streams", keys: ["searchable"] });
+});
+
+test("an administrator stores the instance catalog order without touching account data", async (t) => {
+  const harness = await mount([catalogued("alpha"), catalogued("beta")]);
+  t.after(harness.close);
+  const bobBefore = structuredClone(harness.data(BOB));
+
+  assert.equal((await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: ["beta", "alpha"] } })).status, 204);
+  assert.deepEqual(harness.instanceOrders(), { catalogs: ["beta", "alpha"] });
+  assert.deepEqual(harness.data(BOB), bobBefore);
+  assert.equal(harness.data(ADA), undefined);
+
+  const bobOrders = await (await api(harness.base, "/api/addons/orders", { user: BOB })).json() as {
+    catalogs: { source: string; keys: string[] };
+  };
+  assert.deepEqual(bobOrders.catalogs, { source: "instance", keys: ["beta", "alpha"] });
+});
+
+test("an ordinary account's custom order wins only for that account", async (t) => {
+  const harness = await mount([catalogued("alpha"), catalogued("beta"), catalogued("gamma")]);
+  t.after(harness.close);
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: ["gamma", "alpha", "beta"] } });
+  const carolBefore = structuredClone(harness.data(CAROL));
+
+  assert.equal((await api(harness.base, "/api/addons/orders/catalogs", {
+    method: "PUT", user: BOB, body: { order: ["beta", "alpha"] },
+  })).status, 204);
+  assert.deepEqual(harness.data(BOB)?.addonOrders, { catalogs: ["beta", "alpha"] });
+  assert.deepEqual(harness.data(CAROL), carolBefore);
+  assert.deepEqual(harness.instanceOrders(), { catalogs: ["gamma", "alpha", "beta"] });
+
+  const ordersOf = async (user?: string) => (await (await api(harness.base, "/api/addons/orders", { user })).json()) as {
+    catalogs: { source: string; keys: string[] };
+  };
+  assert.deepEqual((await ordersOf(BOB)).catalogs, { source: "own", keys: ["beta", "alpha", "gamma"] });
+  assert.deepEqual((await ordersOf(CAROL)).catalogs, { source: "instance", keys: ["gamma", "alpha", "beta"] });
+});
+
+test("resetting or filtering a custom order to empty removes the whole optional object", async (t) => {
+  const harness = await mount([catalogued("alpha"), catalogued("beta")]);
+  t.after(harness.close);
+
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", user: BOB, body: { order: ["beta", "alpha"] } });
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", user: BOB, body: { order: null } });
+  assert.equal(harness.data(BOB)?.addonOrders, undefined);
+
+  await api(harness.base, "/api/addons/orders/search", { method: "PUT", user: BOB, body: { order: ["alpha"] } });
+  await api(harness.base, "/api/addons/orders/search", { method: "PUT", user: BOB, body: { order: ["missing"] } });
+  assert.equal(harness.data(BOB)?.addonOrders, undefined);
+
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: ["alpha"] } });
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: null } });
+  assert.equal(harness.instanceOrders(), undefined);
+});
+
+test("writes that change nothing return false and do not touch the state", async (t) => {
+  const harness = await mount([catalogued("alpha"), catalogued("beta")]);
+  t.after(harness.close);
+
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", user: BOB, body: { order: ["alpha"] } });
+  harness.updates.length = 0;
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", user: BOB, body: { order: ["alpha"] } });
+  assert.deepEqual(harness.updates, [false]);
+
+  harness.updates.length = 0;
+  await api(harness.base, "/api/addons/orders/search", { method: "PUT", user: BOB, body: { order: null } });
+  assert.deepEqual(harness.updates, [false]);
+
+  await api(harness.base, "/api/addons/order", { method: "PUT", user: BOB, body: { order: ["alpha"] } });
+  harness.updates.length = 0;
+  await api(harness.base, "/api/addons/order", { method: "PUT", user: BOB, body: { order: ["alpha"] } });
+  assert.deepEqual(harness.updates, [false]);
+});
+
+test("custom order routes refuse malformed input, unknown resources and children", async (t) => {
+  const harness = await mount([catalogued("alpha")]);
+  t.after(harness.close);
+
+  const unknown = await api(harness.base, "/api/addons/orders/streams", { method: "PUT", body: { order: ["alpha"] } });
+  assert.equal(unknown.status, 400);
+  assert.equal((await failure(unknown)).messageKey, "err.invalidRequest");
+
+  const malformed = await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: "alpha" } });
+  assert.equal(malformed.status, 400);
+  assert.equal((await failure(malformed)).messageKey, "err.invalidRequest");
+
+  harness.setChild(true);
+  assert.equal((await api(harness.base, "/api/addons/orders", { user: BOB })).status, 403);
+  assert.equal((await api(harness.base, "/api/addons/orders/catalogs", {
+    method: "PUT", user: BOB, body: { order: ["alpha"] },
+  })).status, 403);
+});
+
+test("GET /api/addons keeps streams in their own order after a catalog order is set", async (t) => {
+  const harness = await mount([catalogued("alpha"), catalogued("beta")]);
+  t.after(harness.close);
+  await api(harness.base, "/api/addons/orders/catalogs", { method: "PUT", body: { order: ["beta", "alpha"] } });
+
+  const streams = await (await api(harness.base, "/api/addons")).json() as Array<{ key: string }>;
+  assert.deepEqual(streams.map((addon) => addon.key), ["alpha", "beta"]);
 });
 
 test("PATCH /api/addons/:key sets allowedUsers and collapses duplicates", async (t) => {

@@ -18,7 +18,7 @@ import { ListStore } from "../lists.js";
 import { ResourceError } from "../media-resources.js";
 import type { Store, UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
-import type { AddonRecord, MetaItem } from "../types.js";
+import type { AddonOrders, AddonRecord, MetaItem } from "../types.js";
 import { homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type RemoteHomeCard } from "../home.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 import { registerHomeRoutes, type CompletedJobView, type HomeDeps } from "./home.js";
@@ -51,6 +51,8 @@ const instancePrefs: UserPrefs = {
 
 interface Harness {
   base: string;
+  /** The instance-wide addon orders the fake store answers. */
+  instanceOrders?: AddonOrders;
   /** The accounts the harness answers as child accounts. */
   children: Set<string>;
   /** The child accounts with catalogue browsing ticked. */
@@ -177,7 +179,7 @@ const mount = async (options: {
     return id && users.has(id) ? id : undefined;
   };
   const personalDeps: PersonalDeps = {
-    store: { libraries: () => libraries, addons: () => addons, settings: () => ({ ...instancePrefs }) } as unknown as Store,
+    store: { libraries: () => libraries, addons: () => addons, addonOrders: () => state.instanceOrders, userData: (id: string) => users.get(id) ?? emptyUserData(), settings: () => ({ ...instancePrefs }) } as unknown as Store,
     nestedHidden: () => false,
     needsSetup: () => false,
     currentSession: () => undefined,
@@ -2037,6 +2039,36 @@ test("Home draws the account's saved row order", async (t) => {
 
   const body = await (await api(harness.base, "/api/home", ALICE)).json() as { order: Array<{ id: string }> };
   assert.deepEqual(body.order.map((entry) => entry.id), [...defaultOrder].reverse());
+});
+
+test("Home's default addon rows follow the catalogs order, not a personal sources order", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const extra = cinemeta({ key: "extra", manifestUrl: "https://extra/manifest.json",
+    manifest: { id: "org.extra", name: "Extra", version: "1", catalogs: [{ type: "movie", id: "new", name: "New" }] } });
+  harness.addons.push(cinemeta({ allowedUsers: [ALICE, BOB] }), { ...extra, allowedUsers: [ALICE, BOB] });
+  const movie = homeCatalogRowId("cinemeta", "movie", "top");
+  const series = homeCatalogRowId("cinemeta", "series", "top");
+  const added = homeCatalogRowId("extra", "movie", "new");
+  const addonRows = async (user: string) => ((await (await api(harness.base, "/api/home", user)).json()) as { order: Array<{ id: string }> })
+    .order.map((entry) => entry.id).filter((id) => id.startsWith("catalog:"));
+
+  // A personal sources order alone leaves Home as it always was.
+  harness.data(ALICE).addonOrder = ["extra", "cinemeta"];
+  assert.deepEqual(await addonRows(ALICE), [movie, series, added]);
+
+  // The administrator's catalogs order becomes everybody's default.
+  harness.instanceOrders = { catalogs: ["extra", "cinemeta"] };
+  assert.deepEqual(await addonRows(ADMIN), [added, movie, series]);
+  assert.deepEqual(await addonRows(BOB), [added, movie, series]);
+
+  // An account's own catalogs order wins over the administrator's.
+  harness.data(BOB).addonOrders = { catalogs: ["cinemeta"] };
+  assert.deepEqual(await addonRows(BOB), [movie, series, added]);
+
+  // A saved personal layout still decides where its rows go.
+  harness.data(ALICE).prefs.homeLayout = { order: [movie, series, added], hidden: [], feeds: [] };
+  assert.deepEqual(await addonRows(ALICE), [movie, series, added]);
 });
 
 test("a random filter row is marked for shuffling and the other sorts are not", async (t) => {

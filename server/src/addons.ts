@@ -1,13 +1,16 @@
 import { AppError } from "./errors.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Viewer } from "./libraries.js";
-import type { AddonRecord, AddonRole, CatalogDefinition, MetaItem, StremioManifest, StreamItem, SubtitleItem } from "./types.js";
+import type { Store } from "./store.js";
+import type { AddonOrders, AddonRecord, AddonRole, CatalogDefinition, MetaItem, StremioManifest, StreamItem, SubtitleItem } from "./types.js";
 import { validateRemoteUrl } from "./security.js";
 import { GuardRejection, OutboundError, guardedJson } from "./outbound.js";
 import { defaultDownloadSettings } from "./naming.js";
 import { log } from "./logger.js";
 import { normalizeLanguage } from "./language.js";
 import { imdbOf } from "./external-ids.js";
+
+export type { AddonOrders } from "./types.js";
 
 const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -65,15 +68,59 @@ export const addonAllowed = (addon: AddonRecord, viewer: Viewer): boolean =>
 export const allowedAddons = (addons: AddonRecord[], viewer: Viewer): AddonRecord[] =>
   addons.filter((addon) => addonAllowed(addon, viewer));
 
-/** The order one account reads its addons in: its own, and only if it is an ordinary account.
- *  An administrator reads the instance order, because that is the one their arrows edit --
- *  showing them a personal overlay while the note says "this applies to everybody" would be a
- *  lie, and reordering from that view would scramble the global list. An order kept from
- *  before a promotion stays stored and is simply not applied. */
+export type AddonOrderResource = "catalogs" | "search" | "streams";
+/** The orders that can be set apart from the streams order. */
+export const CUSTOM_ORDER_RESOURCES = ["catalogs", "search"] as const;
+export type CustomOrderResource = typeof CUSTOM_ORDER_RESOURCES[number];
+
+export interface AddonOrderSource {
+  instance(): AddonOrders | undefined;
+  personal(userId: string): { addonOrder?: string[]; addonOrders?: AddonOrders };
+}
+
+/** The effective order one account reads for a resource. An administrator reads the
+ *  instance order, because that is the one their arrows edit. An ordinary account's
+ *  catalog and search orders layer over the instance's and fall back to its streams order. */
 export const orderFor = (
   user: { id: string; role: string } | undefined,
-  stored: (id: string) => string[] | undefined,
-): string[] | undefined => (user && user.role !== "admin" ? stored(user.id) : undefined);
+  resource: AddonOrderResource,
+  source: AddonOrderSource,
+): string[] | undefined => {
+  const personal = user && user.role !== "admin" ? source.personal(user.id) : undefined;
+  const layers = resource === "streams"
+    ? [personal?.addonOrder]
+    : user?.role === "admin"
+      ? [source.instance()?.[resource]]
+      : [personal?.addonOrders?.[resource], source.instance()?.[resource], personal?.addonOrder];
+  const order: string[] = [];
+  for (const layer of layers) {
+    for (const key of layer ?? []) if (!order.includes(key)) order.push(key);
+  }
+  return order.length ? order : undefined;
+};
+
+/** The order Home's default addon rows follow: only a catalogs order somebody actually set,
+ *  never the streams fallback. Until then Home keeps the instance order it always had, so an
+ *  account's personal sources order does not quietly reshuffle its Home. */
+export const homeOrderFor = (
+  user: { id: string; role: string } | undefined,
+  source: AddonOrderSource,
+): string[] | undefined => {
+  const layers = user?.role === "admin"
+    ? [source.instance()?.catalogs]
+    : [user ? source.personal(user.id).addonOrders?.catalogs : undefined, source.instance()?.catalogs];
+  const order: string[] = [];
+  for (const layer of layers) {
+    for (const key of layer ?? []) if (!order.includes(key)) order.push(key);
+  }
+  return order.length ? order : undefined;
+};
+
+/** The order source for call sites holding the real store. */
+export const storeOrderSource = (store: Pick<Store, "addonOrders" | "userData">): AddonOrderSource => ({
+  instance: () => store.addonOrders(),
+  personal: (userId) => store.userData(userId),
+});
 
 /** The addons this account sees, in the order it prefers them. Unknown keys
  *  are dropped and unlisted addons follow in the instance's own order, so a

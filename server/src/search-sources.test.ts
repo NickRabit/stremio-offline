@@ -325,6 +325,26 @@ test("globalSearch false, disabled and ungranted addons are never catalog target
   assert.deepEqual(sources.map((source) => source.label), ["NORMAL · movies catalog"]);
 });
 
+test("catalog targets follow the resolved search order supplied by the caller", async () => {
+  const addons = [addon("alpha"), addon("beta"), addon("gamma")];
+  let asked: { id: string; role: string } | undefined;
+  const sources = await discoverSources(deps({
+    addons: () => addons,
+    addonOrder: (viewer) => {
+      asked = viewer;
+      return ["beta", "gamma"];
+    },
+  }), authority(), request(), "ss_test");
+
+  assert.equal(asked?.id, USER_ID);
+  assert.equal(asked?.role, "user");
+  assert.deepEqual(sources.map((source) => source.label), [
+    "BETA · movies catalog",
+    "GAMMA · movies catalog",
+    "ALPHA · movies catalog",
+  ]);
+});
+
 test("Search everywhere skips addon catalogues for a child without catalogue browsing", async () => {
   const child = { ...user, child: true } as UserRecord;
   const withoutCatalogue = await discoverSources(

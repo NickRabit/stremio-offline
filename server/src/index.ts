@@ -8,7 +8,7 @@ import { constants } from "node:fs";
 import { access, mkdir, readdir, realpath, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, subtitles, type MetaProvider } from "./addons.js";
+import { addonAllowed, allowedAddons, catalog, fetchCatalogPage, loadAddon, metadata, orderFor, orderedForUser, searchAll, searchableCatalogs, storeOrderSource, subtitles, type MetaProvider } from "./addons.js";
 import { addonInstallationSid, readAddonInstallation } from "./addon-installation.js";
 import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
@@ -2096,7 +2096,7 @@ if (searchEverywhereEnabled()) {
   const discoverDeps: DiscoverDeps = {
     user: (id) => findUserById(store.users(), id),
     addons: () => store.addons(),
-    addonOrder: (id) => store.userData(id).addonOrder,
+    addonOrder: (user) => orderFor(user, "search", storeOrderSource(store)),
     libraries: () => store.libraries(),
     localIndex: index,
     remote: {
@@ -2128,7 +2128,7 @@ if (searchEverywhereEnabled()) {
       if (!user || user.disabled) return [];
       const addons = orderedForUser(
         allowedAddons(store.addons(), user),
-        orderFor(user, (id) => store.userData(id).addonOrder),
+        orderFor(user, "search", storeOrderSource(store)),
       );
       return searchableCatalogs(
         addons,

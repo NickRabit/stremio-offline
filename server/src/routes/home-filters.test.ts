@@ -78,6 +78,8 @@ async function mount(t: TestContext, options: { libraries?: LibraryRecord[]; now
     store: {
       libraries: () => libraries,
       addons: () => [],
+      addonOrders: () => undefined,
+      userData: () => ({}),
       settings: () => ({ tmdbApiKey: harness.tmdbKey ? "key" : "" }),
     } as unknown as Store,
     lists,

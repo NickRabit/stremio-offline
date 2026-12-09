@@ -38,6 +38,17 @@ const addon = (over: Partial<Addon> = {}): Addon => ({
   manifest: { id: "org.test", name: "Test source", version: "1.0.0", description: "Streams things", resources: ["stream"] },
   ...over,
 });
+const catalogue = (key: string, name: string, search = true): Addon => addon({
+  key,
+  role: "catalog",
+  manifest: {
+    ...addon().manifest,
+    id: `org.${key}`,
+    name,
+    resources: ["catalog"],
+    catalogs: [{ id: "top", type: "movie", ...(search ? {} : { extra: [] }) }],
+  },
+});
 
 const library: LibraryView = {
   id: "lib_1", name: "Films", type: "movie", root: "/downloads/Films", enabled: true, order: 0,
@@ -149,6 +160,144 @@ it("an ordinary user reorders their own list and is told the order is theirs alo
   const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
   expect(put[0]).toBe("/api/addons/order");
   expect(JSON.parse(put[1].body as string)).toEqual({ order: ["a2", "a1"] });
+});
+
+it("an ordinary user sees resource tabs and can move a catalog in its own order", async () => {
+  const source = addon();
+  const secondSource = addon({ key: "a2", manifest: { ...addon().manifest, id: "org.test2", name: "Second source" } });
+  const first = catalogue("c1", "First catalog");
+  const second = catalogue("c2", "Second catalog");
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/addons/orders") {
+      return Promise.resolve(json({
+        catalogs: { source: "streams", keys: ["c1", "c2"] },
+        search: { source: "streams", keys: ["c1", "c2"] },
+      }));
+    }
+    if (init?.method === "PUT") return Promise.resolve(new Response(null, { status: 204 }));
+    return Promise.resolve(json({ manifestUrl: "https://addon.test/abc123/manifest.json", role: "source" }));
+  });
+  await render([source, secondSource, first, second], { admin: false });
+
+  expect(host.querySelector(".addon-order-tabs")?.textContent).toContain("SourcesCatalogsSearch");
+  await act(async () => { button("Catalogs")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Follows the order of sources until you change it."));
+
+  const down = host.querySelectorAll<HTMLButtonElement>(".addon-card .addon-order button")[1]!;
+  await act(async () => { down.click(); });
+  await act(async () => { await Promise.resolve(); });
+  const customPut = fetchMock.mock.calls.find(([input, init]) =>
+    String(input) === "/api/addons/orders/catalogs" && init?.method === "PUT")!;
+  expect(JSON.parse(customPut[1].body as string)).toEqual({ order: ["c2", "c1"] });
+
+  await act(async () => { button("Sources")!.click(); });
+  const sourceDown = host.querySelectorAll<HTMLButtonElement>(".addon-card .addon-order button")[1]!;
+  await act(async () => { sourceDown.click(); });
+  await act(async () => { await Promise.resolve(); });
+  const streamPut = fetchMock.mock.calls.find(([input, init]) =>
+    String(input) === "/api/addons/order" && init?.method === "PUT")!;
+  expect(JSON.parse(streamPut[1].body as string)).toEqual({ order: ["a2", "a1", "c1", "c2"] });
+});
+
+it("shows the administrator fallback and a reset for an existing custom order", async () => {
+  const first = catalogue("c1", "First catalog");
+  const second = catalogue("c2", "Second catalog");
+  let source: "instance" | "own" = "instance";
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/addons/orders") {
+      return Promise.resolve(json({
+        catalogs: { source, keys: ["c1", "c2"] },
+        search: { source: "streams", keys: ["c1", "c2"] },
+      }));
+    }
+    if (init?.method === "PUT") return Promise.resolve(new Response(null, { status: 204 }));
+    return Promise.resolve(json([]));
+  });
+  await render([first, second], { admin: false });
+  await act(async () => { button("Catalogs")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Follows the order the administrator set until you change it."));
+
+  source = "own";
+  await act(async () => { button("Sources")!.click(); });
+  await act(async () => { button("Catalogs")!.click(); });
+  await render([first, second], { admin: false });
+  await vi.waitFor(() => expect(host.textContent).toContain("Set separately from the order of sources."));
+  await act(async () => { button("Use the default order")!.click(); });
+  await act(async () => { await Promise.resolve(); });
+  const reset = fetchMock.mock.calls.find(([input, init]) =>
+    String(input) === "/api/addons/orders/catalogs" && init?.method === "PUT")!;
+  expect(JSON.parse(reset[1].body as string)).toEqual({ order: null });
+});
+
+it("does not fetch or show resource tabs in restricted mode or for a child", async () => {
+  const records = [catalogue("c1", "First catalog")];
+  await render(records, { restricted: true });
+  expect(host.querySelector(".addon-order-tabs")).toBeNull();
+  expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/addons/orders")).toBe(false);
+
+  await render(records, { admin: false, child: true });
+  expect(host.querySelector(".addon-order-tabs")).toBeNull();
+  expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/addons/orders")).toBe(false);
+});
+
+it("falls back to the grouped streams view when no catalog addon remains", async () => {
+  const source = addon();
+  const first = catalogue("c1", "First catalog");
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    if (String(input) === "/api/addons/orders") {
+      return Promise.resolve(json({
+        catalogs: { source: "streams", keys: ["c1"] },
+        search: { source: "streams", keys: ["c1"] },
+      }));
+    }
+    return Promise.resolve(json([]));
+  });
+  await render([source, first], { admin: false });
+  await act(async () => { button("Catalogs")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("The order in which addon catalogs are offered and default Home rows are arranged."));
+
+  await render([source], { admin: false });
+  expect(host.querySelector(".addon-order-tabs")).toBeNull();
+  expect(host.textContent).toContain("Stream sources");
+  expect(host.textContent).not.toContain("The order in which addon catalogs are offered and default Home rows are arranged.");
+});
+
+it("says it is loading instead of claiming no catalog addon while the orders are on their way", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => String(input) === "/api/addons/orders"
+    ? new Promise<Response>((resolve) => { answer = resolve; })
+    : Promise.resolve(json([])));
+  await render([catalogue("c1", "First catalog"), catalogue("c2", "Second catalog")], { admin: false });
+  await act(async () => { button("Catalogs")!.click(); });
+  expect(host.textContent).toContain("Loading…");
+  expect(host.textContent).not.toContain("No addon here offers catalogs.");
+  await act(async () => { answer(json({ catalogs: { source: "streams", keys: ["c1", "c2"] }, search: { source: "streams", keys: [] } })); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Second catalog"));
+});
+
+it("holds the arrows while a catalog move is saved, so a second click cannot undo the first", async () => {
+  let saved: (response: Response) => void = () => undefined;
+  let stored = ["c1", "c2", "c3"];
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/addons/orders") {
+      return Promise.resolve(json({ catalogs: { source: "streams", keys: stored }, search: { source: "streams", keys: [] } }));
+    }
+    if (init?.method === "PUT") {
+      stored = (JSON.parse(init.body as string) as { order: string[] }).order;
+      return new Promise<Response>((resolve) => { saved = resolve; });
+    }
+    return Promise.resolve(json([]));
+  });
+  await render([catalogue("c1", "First"), catalogue("c2", "Second"), catalogue("c3", "Third")], { admin: false });
+  await act(async () => { button("Catalogs")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Third"));
+  const arrows = () => [...host.querySelectorAll<HTMLButtonElement>(".addon-card .addon-order button")];
+  await act(async () => { arrows()[1]!.click(); });
+  expect(arrows().every((arrow) => arrow.disabled)).toBe(true);
+  await act(async () => { saved(new Response(null, { status: 204 })); });
+  await vi.waitFor(() => expect(arrows().some((arrow) => !arrow.disabled)).toBe(true));
+  const titles = [...host.querySelectorAll(".addon-card h3")].map((heading) => heading.textContent);
+  expect(titles).toEqual(["Second", "First", "Third"]);
 });
 
 it("opens every settings section in one visible column", async () => {

@@ -661,6 +661,27 @@ const beforeAccounts = () => ({
   watchedSeries: { tt1: { name: "Show", poster: "img:show", addonKey: "cinemeta", season: 1, episode: 4, updatedAt: "2026-01-03T00:00:00.000Z" } },
 });
 
+test("a state without addonOrders loads and saves without gaining the field", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-addon-orders-"));
+  try {
+    const file = path.join(directory, "state.json");
+    await writeFile(file, JSON.stringify(beforeAccounts()));
+    const store = new Store(directory);
+    await store.load();
+    assert.equal(store.addonOrders(), undefined);
+
+    await store.update((state) => { state.addonsRefreshedAt = "2026-01-05T00:00:00.000Z"; });
+    const saved = JSON.parse(await readFile(file, "utf8")) as {
+      addonOrders?: unknown;
+      userData: Record<string, { addonOrders?: unknown }>;
+    };
+    assert.equal("addonOrders" in saved, false);
+    assert.equal(Object.values(saved.userData).some((data) => "addonOrders" in data), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a state from before the accounts shape migrates and the owner finds their data again", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-"));
   try {
