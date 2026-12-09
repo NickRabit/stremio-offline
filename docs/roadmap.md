@@ -843,11 +843,12 @@ cannot be processed and the option must say so.
 the centre channel +4 dB on 5.1 and 7.1, the mid of a stereo track +3 dB, the
 LFE −6 dB, then a compressor (threshold −28 dBFS, 4:1, 9 dB makeup, 10 ms
 attack, 250 ms release) and a soft limiter. A follow-up confined the processor
-to players where night audio is on: the otherwise unchanged custom sink
-interrupted Passthrough E-AC-3 through a Shield and Sonos Arc. Switching the
-option reloads the stream at the same position. The row names passthrough from
-the codec in use and the TV's declared passthrough formats; checking that on
-the Philips set with a receiver is still to do.
+to players where night audio is on. It also decodes E-AC-3 7.1 rather than
+passing it through: the Shield, Samsung TV and Sonos Arc advertised the layout
+but stayed silent, while E-AC-3 5.1 worked. Switching the option reloads the
+stream at the same position. The row names passthrough from the codec in use
+and the TV's declared passthrough formats; checking that on the Philips set
+with a receiver is still to do.
 
 ### Smarter Home rows
 

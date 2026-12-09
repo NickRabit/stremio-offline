@@ -74,7 +74,7 @@ import cz.stremiooffline.tv.data.UNKNOWN_MEDIA_SERVER_LABEL
 import cz.stremiooffline.tv.data.mediaServerJoinedLabel
 import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.playback.NightAudioProcessor
-import cz.stremiooffline.tv.playback.NightAudioRenderersFactory
+import cz.stremiooffline.tv.playback.TvAudioRenderersFactory
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.playback.NextEpisode
 import cz.stremiooffline.tv.playback.PlaybackController
@@ -1529,9 +1529,8 @@ internal fun playerBufferBytes(memoryClassMb: Int, lowRam: Boolean): Int =
 internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightAudio: NightAudioProcessor? = null): ExoPlayer {
   val activityManager = context.getSystemService(ActivityManager::class.java)
   val targetBufferBytes = playerBufferBytes(activityManager.memoryClass, activityManager.isLowRamDevice)
-  val builder = ExoPlayer.Builder(context)
-  enabledNightAudio(nightAudio)?.let { builder.setRenderersFactory(NightAudioRenderersFactory(context, it)) }
-  return builder
+  return ExoPlayer.Builder(context)
+    .setRenderersFactory(TvAudioRenderersFactory(context, enabledNightAudio(nightAudio)))
     .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()
