@@ -700,6 +700,8 @@ export const cs: Catalog = {
   "gallery.stillCount": { one: "1 náhled", few: "{count} náhledy", other: "{count} náhledů" },
   "gallery.enlarge": "Zvětšit",
   "gallery.close": "Zavřít galerii",
+  "carousel.previous": "Posunout zpět",
+  "carousel.next": "Posunout dál",
   "gallery.previous": "Předchozí obrázek",
   "gallery.next": "Další obrázek",
   "gallery.caption": "{label} · {index} z {total}",

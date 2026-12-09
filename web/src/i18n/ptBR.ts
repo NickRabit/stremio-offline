@@ -646,6 +646,8 @@ export const ptBR: Catalog = {
   "gallery.stillCount": { one: "{count} imagem", other: "{count} imagens" },
   "gallery.enlarge": "Ampliar",
   "gallery.close": "Fechar galeria",
+  "carousel.previous": "Rolar para trás",
+  "carousel.next": "Rolar para frente",
   "gallery.previous": "Imagem anterior",
   "gallery.next": "Próxima imagem",
   "gallery.caption": "{label} · {index} de {total}",

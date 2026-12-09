@@ -646,6 +646,8 @@ export const de: Catalog = {
   "gallery.stillCount": { one: "1 Standbild", other: "{count} Standbilder" },
   "gallery.enlarge": "Vergrößern",
   "gallery.close": "Galerie schließen",
+  "carousel.previous": "Zurückblättern",
+  "carousel.next": "Weiterblättern",
   "gallery.previous": "Vorheriges Bild",
   "gallery.next": "Nächstes Bild",
   "gallery.caption": "{label} · {index} von {total}",
