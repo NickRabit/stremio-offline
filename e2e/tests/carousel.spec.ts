@@ -7,18 +7,15 @@ const seedFilm = (request: APIRequestContext) =>
 
 const mockOverflowingMovies = async (page: Page) => {
   await page.route("**/api/home**", async (route) => {
-    if (new URL(route.request().url()).pathname !== "/api/home") return route.continue();
+    const url = new URL(route.request().url());
+    if (url.pathname !== "/api/home" || !(url.searchParams.get("rows") ?? "").includes("catalog:")) return route.continue();
     const response = await route.fetch();
-    const body = await response.json() as {
-      order: Array<{ id: string; title?: string }>;
-      rows: Record<string, { items: Array<Record<string, unknown>> }>;
-    };
-    const feed = body.order.find((entry) => entry.title?.includes("Filmy"));
-    if (!feed) throw new Error("The Home fixture has no Films shelf");
-    const row = body.rows[feed.id];
-    const base = row?.items[0];
-    if (!row || !base) throw new Error("The Home Films shelf has no card to repeat");
-    row.items = Array.from({ length: 20 }, (_, index) => ({ ...base, key: `carousel:${index}` }));
+    const body = await response.json() as { rows: Record<string, { items?: Array<Record<string, unknown>> }> };
+    // The fixture catalogue holds too few titles to overflow a row; repeating them does.
+    for (const [id, row] of Object.entries(body.rows)) {
+      const base = row.items?.[0];
+      if (id.startsWith("catalog:") && base) row.items = Array.from({ length: 20 }, (_, index) => ({ ...base, key: `carousel:${index}` }));
+    }
     await route.fulfill({ response, json: body });
   });
 };
@@ -27,7 +24,7 @@ const filmsShelf = (page: Page) =>
   page.locator(".home-row", { has: page.getByRole("heading", { name: /Filmy/ }) });
 
 const assertOverflows = async (strip: Locator) => {
-  expect(await strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+  await expect.poll(() => strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
 };
 
 test.beforeEach(async ({ request }) => { await forgetFilm(request); });
@@ -53,7 +50,9 @@ test("drag scrolls Home without opening a title", async ({ page }) => {
   const startY = artBox!.y + artBox!.height / 2;
   await page.mouse.move(startX, startY);
   await page.mouse.down();
-  await page.mouse.move(startX - 300, shelfBox!.y + shelfBox!.height + 200, { steps: 10 });
+  await page.mouse.move(startX - 300, startY, { steps: 10 });
+  // Released below the shelf: no click lands on a card, and the next genuine one still must.
+  await page.mouse.move(startX - 300, shelfBox!.y + shelfBox!.height + 200, { steps: 5 });
   await page.mouse.up();
 
   expect(await strip.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
