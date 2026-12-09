@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,8 @@ import coil3.request.ImageRequest
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
+
+private val NarrowWidth = 600.dp
 
 const val TagIdleScreen = "idle-screen"
 const val TagIdleTitle = "idle-title"
@@ -81,19 +84,19 @@ fun IdleScreen(
               ),
             ),
         )
-        Row(
-          modifier = Modifier
+        // A phone is too narrow for the title and the hint side by side: the hint goes under it.
+        BoxWithConstraints(
+          Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .padding(horizontal = Tokens.SafeX, vertical = Tokens.SafeY),
-          horizontalArrangement = Arrangement.spacedBy(32.dp),
-          verticalAlignment = Alignment.Bottom,
         ) {
-          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          val narrow = maxWidth < NarrowWidth
+          val title: @Composable () -> Unit = {
             Text(
               slide.title,
               color = Tokens.Text,
-              fontSize = 36.sp,
+              fontSize = if (narrow) 28.sp else 36.sp,
               fontWeight = FontWeight.ExtraBold,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
@@ -103,14 +106,31 @@ fun IdleScreen(
               Text(year, color = Tokens.Text.copy(alpha = 0.78f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
             }
           }
-          Text(
-            stringResource(R.string.tv_idle_screen_hint),
-            color = Tokens.Muted,
-            fontSize = 13.sp,
-            textAlign = TextAlign.End,
-            maxLines = 2,
-            modifier = Modifier.weight(0.55f, fill = false),
-          )
+          val hint: @Composable (Modifier) -> Unit = { hintModifier ->
+            Text(
+              stringResource(R.string.tv_idle_screen_hint),
+              color = Tokens.Muted,
+              fontSize = 13.sp,
+              textAlign = if (narrow) TextAlign.Start else TextAlign.End,
+              maxLines = 2,
+              modifier = hintModifier,
+            )
+          }
+          if (narrow) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              title()
+              hint(Modifier.padding(top = 6.dp))
+            }
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(32.dp),
+              verticalAlignment = Alignment.Bottom,
+            ) {
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { title() }
+              hint(Modifier.weight(0.55f, fill = false))
+            }
+          }
         }
       }
     }
