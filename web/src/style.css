@@ -2466,8 +2466,11 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
 .catalogue-episodes .season-tiles{display:flex;flex:1 0 100%;width:100%;gap:8px;overflow-x:auto;padding:0 0 8px}
 /* A backdrop can be light anywhere, so each tile and its label sit on the dark chip ground. */
 .catalogue-episodes .season-tile{display:flex;flex:0 0 64px;flex-direction:column;align-items:center;gap:5px;width:64px;min-width:0;padding:4px;background:#0b0e13cc;border:1px solid var(--line);border-radius:8px;color:var(--text)}
-.catalogue-episodes .season-tile:hover,.catalogue-episodes .season-tile:focus-visible{border-color:#ffffff59}
-.catalogue-episodes .season-tile.current{border-color:var(--accent);background:#ff5b3833;box-shadow:0 0 0 1px var(--accent)}
+/* The full detail draws its header over the hero's backdrop, so the pointer only lights the edge,
+   as it does an episode row; a translucent fill there reads as the control vanishing. */
+.catalogue-episodes .episode-head button:hover,.catalogue-episodes .episode-head button:focus-visible{background:#0b0e13cc}
+.catalogue-episodes .season-tile:hover,.catalogue-episodes .season-tile:focus-visible{border-color:var(--accent)}
+.catalogue-episodes .episode-head .season-tile.current{border-color:var(--accent);background:#3c1d1a;box-shadow:0 0 0 1px var(--accent)}
 .catalogue-episodes .season-tile.current>span:last-child{color:var(--accent2);font-weight:800}
 .catalogue-episodes .season-tile>img{width:56px;aspect-ratio:2/3;object-fit:cover;border-radius:4px}
 .catalogue-episodes .season-tile-number{display:grid;place-items:center;width:56px;aspect-ratio:2/3;color:var(--muted);font-size:18px}

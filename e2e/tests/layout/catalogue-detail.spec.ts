@@ -355,3 +355,38 @@ test("rotating in a title detail preserves the catalogue row and the next page c
   await more.click();
   await expect(grid.locator('[data-catalog-key="movie:tt-rotate-80"]')).toBeVisible();
 });
+
+test("the full detail's season downloads stay solid under the pointer while the panel keeps its look", async ({ page }) => {
+  await openCatalogue(page, /Seriály/);
+  await page.getByRole("button", { name: /Zkušební seriál/ }).click();
+  const panel = page.locator(".detail-panel");
+  await expect(panel.getByRole("heading", { name: "Epizody" })).toBeVisible();
+  const backgroundAlpha = (locator: ReturnType<Page["locator"]>) => locator.evaluate((element) => {
+    const match = getComputedStyle(element).backgroundColor.match(/rgba?\(([^)]+)\)/);
+    const parts = match ? match[1]!.split(",").map((part) => Number(part.trim())) : [];
+    return parts.length === 4 ? parts[3]! : 1;
+  });
+
+  // The side panel is the catalogue's own and keeps its translucent orange hover.
+  const panelBulk = panel.locator(".episode-head").getByRole("button", { name: /Celý seriál/ });
+  if (await panelBulk.isVisible()) {
+    await panelBulk.hover();
+    await expect.poll(() => panelBulk.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(255, 91, 56, 0.15)");
+  }
+
+  await panel.getByRole("button", { name: /První díl/ }).click();
+  await info(page).click();
+  const main = page.locator("main.view-title-detail");
+  const episodes = main.locator(".catalogue-episodes");
+  await episodes.locator(".episode-current button").click();
+  const bulk = episodes.locator(".episode-bulk");
+  await expect(bulk).toHaveCount(2);
+  // Over the hero's backdrop a translucent hover reads as the button vanishing; the pointer may
+  // only light the edge, the way it does an episode row.
+  for (const button of await bulk.all()) {
+    const resting = await backgroundAlpha(button);
+    await button.hover();
+    await expect.poll(() => button.evaluate((element) => getComputedStyle(element).borderColor)).toBe("rgb(255, 91, 56)");
+    expect(await backgroundAlpha(button)).toBeGreaterThanOrEqual(resting);
+  }
+});
