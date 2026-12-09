@@ -66,7 +66,7 @@ fun IdleScreen(
         AsyncImage(
           model = imageUrl(slide.image),
           contentDescription = null,
-          imageLoader = loader,
+          imageLoader = sessionImageLoader(),
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize(),
         )
