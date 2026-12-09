@@ -1058,6 +1058,29 @@ test("tmdbSeasonRatings filters unrated rows, enforces five votes and rejects ou
   assert.deepEqual(result.episodeNumbers, [1, 2, 3, 4, 5, 6, 7], "every listed episode, rated or not, dated or not");
 });
 
+test("tmdbSeasonRatings passes the asked language's episode names and overviews, not TMDB's numbered stand-ins", async () => {
+  clearTmdbCache();
+  const asked: string[] = [];
+  const reply = (language: string) => async (url: string) => {
+    asked.push(url);
+    return json({ episodes: language === "cs" ? [
+      { id: 11, episode_number: 1, air_date: "2025-03-30", name: "Ten, kdo neutekl", overview: "  Harry řeší krizi.  " },
+      { id: 12, episode_number: 2, air_date: "2025-04-06", name: "Epizoda 2", overview: "" },
+      { id: 13, episode_number: 3, air_date: "2025-04-13", name: "Epizoda 7", overview: "" },
+    ] : [{ id: 11, episode_number: 1, air_date: "2025-03-30", name: "Stick or Twist", overview: "Harry fixes a crisis." }] });
+  };
+  const czech = await tmdbSeasonRatings("tmdb:247718", 1, { ...config, language: "cs" }, reply("cs"));
+  assert.deepEqual(czech.texts, [
+    { episode: 1, airDate: "2025-03-30", tmdbEpisodeId: 11, title: "Ten, kdo neutekl", overview: "Harry řeší krizi." },
+    // A real name that only happens to end in a number other than its own stays.
+    { episode: 3, airDate: "2025-04-13", tmdbEpisodeId: 13, title: "Epizoda 7" },
+  ]);
+  // Another language is another read, never the cached Czech rows.
+  const english = await tmdbSeasonRatings("tmdb:247718", 1, { ...config, language: "en" }, reply("en"));
+  assert.equal(english.texts[0]?.title, "Stick or Twist");
+  assert.equal(asked.length, 2);
+});
+
 test("tmdbSeasonRatings includes a rated special from season zero", async () => {
   clearTmdbCache();
   const result = await tmdbSeasonRatings("tmdb:1396", 0, config, async (url) => {
@@ -1138,7 +1161,7 @@ test("malformed season bodies are not cached and invalid rows do not hide valid 
       requests += 1;
       return json(body);
     });
-    assert.deepEqual(result, { episodes: [], seasonAirDates: [], episodeNumbers: [] });
+    assert.deepEqual(result, { episodes: [], seasonAirDates: [], episodeNumbers: [], texts: [] });
   }
   assert.equal(requests, 3, "each malformed answer is retried");
 
@@ -1152,7 +1175,7 @@ test("malformed season bodies are not cached and invalid rows do not hide valid 
 
 test("tmdbSeasonRatings answers empty for an unknown title or an unreadable season", async () => {
   clearTmdbCache();
-  const empty = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  const empty = { episodes: [], seasonAirDates: [], episodeNumbers: [], texts: [] };
   assert.deepEqual(await tmdbSeasonRatings("tt0000000", 1, config, async () => json({ movie_results: [], tv_results: [] })), empty);
   assert.deepEqual(await tmdbSeasonRatings("tmdb:1397", 1, config, async () => json({}, 500)), empty);
 });

@@ -134,6 +134,8 @@ export interface SeasonRatings {
   episodes: Array<{ episode: number; airDate: string | null; tmdbEpisodeId: number; rating: number; votes: number }>;
   seasonAirDates: Array<{ episode: number; airDate: string }>;
   episodeNumbers: number[];
+  /** Absent on an answer from a server that predates translated episode texts. */
+  texts?: Array<{ episode: number; airDate: string | null; tmdbEpisodeId?: number; title?: string; overview?: string }>;
 }
 export interface FilmSeriesPart {
   tmdbId: number;

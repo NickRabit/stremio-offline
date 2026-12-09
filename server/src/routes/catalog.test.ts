@@ -411,8 +411,8 @@ test("GET series season ratings answers TMDB rows, rejects a malformed season an
     if (url.pathname === "/3/find/tt1254207") return json({ tv_results: [{ id: 1396 }] });
     if (url.pathname === "/3/tv/1396/season/1") {
       return json({ episodes: [
-        { id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.46, vote_count: 12 },
-        { id: 12, episode_number: 2, air_date: "2026-01-08", vote_average: 9.1, vote_count: 4 },
+        { id: 11, episode_number: 1, air_date: "2026-01-01", vote_average: 8.46, vote_count: 12, name: "Pilot", overview: "Česky." },
+        { id: 12, episode_number: 2, air_date: "2026-01-08", vote_average: 9.1, vote_count: 4, name: "Epizoda 2", overview: "" },
       ] });
     }
     throw new Error(`Unexpected URL ${raw}`);
@@ -426,6 +426,7 @@ test("GET series season ratings answers TMDB rows, rejects a malformed season an
         { episode: 2, airDate: "2026-01-08" },
       ],
       episodeNumbers: [1, 2],
+      texts: [{ episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 11, title: "Pilot", overview: "Česky." }],
     });
   });
 
@@ -440,7 +441,7 @@ test("GET series season ratings answers TMDB rows, rejects a malformed season an
   t.after(withoutKey.close);
   const empty = await api(withoutKey.base, "/api/meta/series/tt1254207/seasons/1/ratings");
   assert.equal(empty.status, 200);
-  assert.deepEqual(await empty.json(), { episodes: [], seasonAirDates: [], episodeNumbers: [] });
+  assert.deepEqual(await empty.json(), { episodes: [], seasonAirDates: [], episodeNumbers: [], texts: [] });
 });
 
 const library = (id: string, visibleTo?: string[]): LibraryRecord => ({

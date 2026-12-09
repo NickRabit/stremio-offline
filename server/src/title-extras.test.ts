@@ -1144,7 +1144,7 @@ test("a disk entry written without seasons is still served without a TMDB reques
 test("seasonRatings needs TMDB and resolves an addon id through the meta IMDb id", async (t) => {
   fresh(t);
   let metaCalls = 0;
-  const empty = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  const empty = { episodes: [], seasonAirDates: [], episodeNumbers: [], texts: [] };
   assert.deepEqual(await seasonRatings("mpa:x", 1, {
     meta: async () => {
       metaCalls += 1;

@@ -5,7 +5,7 @@ import { useChildMode } from "./child-mode";
 import { catalogueGalleryImages, galleryLabel, mergeGallery, type GalleryImage } from "./gallery-images";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
 import { EpisodeCard, EpisodePicker, episodePickerSeason } from "./EpisodePicker";
-import { matchSeasonRatings, useSeasonRatings, type RatingCandidate } from "./episode-ratings";
+import { matchSeasonRatings, matchSeasonTexts, useSeasonRatings, type RatingCandidate } from "./episode-ratings";
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -511,9 +511,9 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const seasonRatings = useSeasonRatings(id, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
   const seasonPosters = useMemo(() => new Map((titleExtras.extras?.seasons ?? []).flatMap((season) =>
     season.poster ? [[season.season, season.poster] as const] : [])), [titleExtras.extras?.seasons]);
-  const episodeRatings = useMemo(() => {
+  const ratingCandidates = useMemo(() => {
     if (!seasonRatings || type !== "series") return undefined;
-    const candidates = videos.flatMap((video, index) => {
+    return videos.flatMap((video, index) => {
       if (video.season !== activeSeason || typeof video.episode !== "number") return [];
       const candidate: RatingCandidate = {
         key: String(video.id ?? index),
@@ -522,6 +522,12 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       };
       return [{ candidate, videoId: video.id == null ? null : String(video.id) }];
     });
+  }, [seasonRatings, type, videos, activeSeason]);
+  const episodeTexts = useMemo(() => seasonRatings && ratingCandidates
+    ? matchSeasonTexts(ratingCandidates.map((row) => row.candidate), seasonRatings) : undefined, [seasonRatings, ratingCandidates]);
+  const episodeRatings = useMemo(() => {
+    if (!seasonRatings || !ratingCandidates) return undefined;
+    const candidates = ratingCandidates;
     const matched = matchSeasonRatings(candidates.map((row) => row.candidate), seasonRatings);
     if (!hideSpoilers) return matched;
     const visible = new Map(matched);
@@ -529,22 +535,25 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       if (videoId === null || !startedEpisodeIds?.has(videoId)) visible.delete(candidate.key);
     }
     return visible;
-  }, [seasonRatings, type, videos, activeSeason, hideSpoilers, startedEpisodeIds]);
+  }, [seasonRatings, ratingCandidates, hideSpoilers, startedEpisodeIds]);
   const shownEpisode = episode ?? previewEpisode;
   const shownKey = shownEpisode ? selectedKey : null;
   const spoilerHidden = Boolean(hideSpoilers && shownEpisode && !(shownEpisode.id != null && startedEpisodeIds?.has(String(shownEpisode.id))));
   const shownRating = shownKey ? episodeRatings?.get(shownKey) : undefined;
+  const shownText = shownKey ? episodeTexts?.get(shownKey) : undefined;
+  const shownTitle = shownText?.title ?? (shownEpisode ? shownEpisode.title || shownEpisode.name : undefined);
+  const shownOverview = shownText?.overview ?? shownEpisode?.overview;
   const episodeCard = type === "series" && shownEpisode ? <EpisodeCard episode={{
     key: shownKey ?? "",
     ...(shownEpisode.season != null ? { season: shownEpisode.season } : {}),
     ...(shownEpisode.episode != null ? { episode: shownEpisode.episode } : {}),
-    ...(shownEpisode.title || shownEpisode.name ? { title: shownEpisode.title || shownEpisode.name } : {}),
+    ...(shownTitle ? { title: shownTitle } : {}),
   }} {...(!spoilerHidden && shownEpisode.thumbnail ? { still: shownEpisode.thumbnail } : {})}
-    {...(!spoilerHidden && shownEpisode.overview ? { overview: shownEpisode.overview } : {})}
+    {...(!spoilerHidden && shownOverview ? { overview: shownOverview } : {})}
     {...(shownRating ? { rating: new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(shownRating.rating) } : {})}
     {...(progress && progress.duration > 0 && progress.position > 0 ? { remainingMinutes: (progress.duration - progress.position) / 60 } : {})}/> : undefined;
   const episodePicker = type !== "series" ? undefined : <EpisodePicker
-    episodes={pickerEpisodes}
+    episodes={episodeTexts?.size ? pickerEpisodes.map((row) => episodeTexts.get(row.key)?.title ? { ...row, title: episodeTexts.get(row.key)!.title! } : row) : pickerEpisodes}
     selectedKey={selectedKey}
     onPick={(key) => {
       const index = pickerEpisodes.findIndex((candidate) => candidate.key === key);
