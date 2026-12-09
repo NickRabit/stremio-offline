@@ -2165,6 +2165,60 @@ test("confirm stays administrator-only whatever the layout says", async (t) => {
   assert.equal(confirm?.label, "home.toConfirm");
 });
 
+test("Home flags only shown spotlight rows and the layout returns its stored choices", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).prefs.homeLayout = {
+    order: ["resume", "favorites", "completed", "recent"],
+    hidden: ["completed"],
+    feeds: [],
+    spotlight: ["resume", "completed", "recent"],
+  };
+
+  const home = await (await api(harness.base, "/api/home", ALICE)).json() as {
+    order: Array<{ id: string; spotlight?: true }>;
+  };
+  const byId = new Map(home.order.map((entry) => [entry.id, entry]));
+  assert.equal(byId.get("resume")?.spotlight, true);
+  assert.equal(byId.get("recent")?.spotlight, true);
+  assert.equal(byId.get("completed"), undefined, "a hidden row is not in the Home order");
+  assert.equal(byId.get("confirm"), undefined);
+  assert.equal(home.order.filter((entry) => entry.spotlight).length, 2);
+
+  const layout = await (await api(harness.base, "/api/home/layout", ALICE)).json() as {
+    layout: { spotlight: string[] };
+  };
+  assert.deepEqual(layout.layout.spotlight, ["resume", "completed", "recent"],
+    "the layout keeps hidden choices but never confirm or more than three");
+
+  harness.data(ALICE).prefs.homeLayout = {
+    order: ["resume", "favorites", "completed", "recent"], hidden: ["completed"], feeds: [], spotlight: ["confirm", "resume"],
+  };
+  const noConfirm = await (await api(harness.base, "/api/home", ALICE)).json() as {
+    order: Array<{ id: string; spotlight?: true }>;
+  };
+  assert.equal(noConfirm.order.some((entry) => entry.id === "confirm" && entry.spotlight), false);
+});
+
+test("a child never receives a Home spotlight or a stored spotlight in its layout", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.children.add(ALICE);
+  harness.data(ALICE).prefs.homeLayout = {
+    order: ["recent", "resume"], hidden: [], feeds: [], spotlight: ["recent", "resume"],
+  };
+
+  const home = await (await api(harness.base, "/api/home", ALICE)).json() as {
+    order: Array<{ id: string; spotlight?: true }>;
+  };
+  assert.equal(home.order.some((entry) => entry.spotlight), false);
+
+  const layout = await (await api(harness.base, "/api/home/layout", ALICE)).json() as {
+    layout: { spotlight: string[] };
+  };
+  assert.deepEqual(layout.layout.spotlight, []);
+});
+
 test("one account's layout leaves the other's Home alone", async (t) => {
   const harness = await mount();
   t.after(harness.close);

@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState, type JSX } from "react";
+import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import type { HomeRowId } from "../../server/src/home";
+import type { HomeRows } from "./home-state";
+import { openHomeCard, type HomeCardActions } from "./HomeCard";
+import { spotlightSlides } from "./home-spotlight";
+import { t } from "./i18n";
+
+export const SPOTLIGHT_INTERVAL_MS = 8000;
+
+export function HomeSpotlight({ rows, states, actions, resumePlays, onVisible }: {
+  rows: HomeRowId[];
+  states: HomeRows;
+  actions: HomeCardActions;
+  resumePlays: boolean;
+  onVisible?: (row: HomeRowId) => void;
+}): JSX.Element | null {
+  const slides = spotlightSlides(rows, states);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const activeKey = useRef<string | undefined>(slides[0]?.key);
+  const hovering = useRef(false);
+  const focused = useRef(false);
+  const visible = useRef(onVisible);
+  visible.current = onVisible;
+  const rowsKey = rows.join("\n");
+  const slidesKey = slides.map((slide) => slide.key).join("\n");
+
+  useEffect(() => {
+    if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setPaused(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    for (const row of rows) {
+      if (row.startsWith("catalog:")) visible.current?.(row);
+    }
+  }, [rowsKey]);
+
+  useEffect(() => {
+    if (!slides.length) {
+      activeKey.current = undefined;
+      setIndex(0);
+      return;
+    }
+    const kept = activeKey.current ? slides.findIndex((slide) => slide.key === activeKey.current) : -1;
+    const next = kept >= 0 ? kept : Math.min(index, slides.length - 1);
+    activeKey.current = slides[next]?.key;
+    setIndex(next);
+  }, [slidesKey]);
+
+  useEffect(() => {
+    if (paused || slides.length < 2) return;
+    const timer = window.setInterval(() => {
+      if (hovering.current || focused.current || document.hidden) return;
+      setIndex((current) => {
+        const next = (current + 1) % slides.length;
+        activeKey.current = slides[next]?.key;
+        return next;
+      });
+    }, SPOTLIGHT_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [paused, slides.length]);
+
+  const settled = rows.every((row) => states[row]?.status === "ok" || states[row]?.status === "error");
+  if (!slides.length) {
+    return settled ? null : <section className="home-spotlight home-spotlight-pending" aria-hidden="true"/>;
+  }
+
+  const activeIndex = Math.min(index, slides.length - 1);
+  const next = (activeIndex + 1) % slides.length;
+  const goTo = (slideIndex: number) => {
+    activeKey.current = slides[slideIndex]?.key;
+    setIndex(slideIndex);
+  };
+  const move = (direction: -1 | 1) => {
+    goTo((activeIndex + direction + slides.length) % slides.length);
+  };
+
+  return <section className="home-spotlight" aria-roledescription="carousel" aria-label={t("home.spotlight")}
+    onPointerEnter={() => { hovering.current = true; }}
+    onPointerLeave={() => { hovering.current = false; }}
+    onFocus={() => { focused.current = true; }}
+    onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused.current = false;
+    }}>
+    <div className="home-spotlight-slides">
+      {slides.map((slide, slideIndex) => {
+        const active = slideIndex === activeIndex;
+        return <button key={slide.key} className={`home-spotlight-slide${active ? " active" : ""}`}
+          aria-hidden={!active} tabIndex={active ? 0 : -1} aria-label={slide.title}
+          onClick={() => openHomeCard(slide.card, actions, resumePlays)}>
+          <img src={slide.image} alt="" loading={active || slideIndex === next ? "eager" : "lazy"}/>
+          <span className="home-spotlight-copy">
+            <strong>{slide.title}</strong>
+            {slide.caption && <small>{slide.caption}</small>}
+          </span>
+        </button>;
+      })}
+    </div>
+    {slides.length > 1 && <div className="home-spotlight-controls">
+      <button type="button" className="home-spotlight-previous" aria-label={t("home.spotlightPrevious")} onClick={() => move(-1)}><ChevronLeft/></button>
+      <button type="button" className="home-spotlight-toggle" aria-label={paused ? t("home.spotlightPlay") : t("home.spotlightPause")}
+        aria-pressed={paused} onClick={() => setPaused((current) => !current)}>{paused ? <Play/> : <Pause/>}</button>
+      {slides.map((slide, slideIndex) => <button type="button" key={`dot:${slide.key}`}
+        className={`home-spotlight-dot${slideIndex === activeIndex ? " active" : ""}`}
+        aria-label={t("home.spotlightGoTo", { index: slideIndex + 1, count: slides.length })}
+        aria-current={slideIndex === activeIndex ? "true" : undefined}
+        onClick={() => goTo(slideIndex)}/>)}
+      <button type="button" className="home-spotlight-next" aria-label={t("home.spotlightNext")} onClick={() => move(1)}><ChevronRight/></button>
+    </div>}
+  </section>;
+}

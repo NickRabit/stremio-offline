@@ -6,7 +6,7 @@ import { normalizeSearchText, SettingsSectionHead } from "./settings-ui";
 import { t, useI18n, type Key } from "./i18n";
 import { homeFeedTitle } from "./home-state";
 import type { HomeFilterRow, HomeLayout, HomeLayoutEntry, HomeLayoutResponse } from "../../server/src/home";
-import { HOME_FILTER_LIMIT, homeFeedSelectionKey, parseHomeCatalogRowId } from "../../server/src/home";
+import { HOME_FILTER_LIMIT, HOME_SPOTLIGHT_LIMIT, homeFeedSelectionKey, parseHomeCatalogRowId } from "../../server/src/home";
 
 /** A row's own feed key, so "Remove" can name it in `feeds`. */
 const feedKeyOf = (id: string): string | undefined => {
@@ -107,6 +107,10 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   const matchingOffered = offered.filter((row) => normalizeSearchText(labelTextOf(row)).includes(addNeedle));
   const personal = new Set(draft.feeds);
   const shownOf = (id: string) => !draft.hidden.includes(id);
+  const spotlight = draft.spotlight ?? [];
+  const spotlightOffered = arranged.filter((row) => row.id !== "confirm" && shownOf(row.id));
+  const spotlightShown = spotlightOffered.filter((row) => spotlight.includes(row.id));
+  const spotlightFull = spotlightShown.length >= HOME_SPOTLIGHT_LIMIT;
 
   const move = (id: string, direction: -1 | 1) => {
     const ids = arranged.map((row) => row.id);
@@ -118,10 +122,24 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     save({ ...draft, order: ids });
   };
   const toggle = (id: string) => save({ ...draft, hidden: shownOf(id) ? [...draft.hidden, id] : draft.hidden.filter((held) => held !== id) });
+  const toggleSpotlight = (id: string) => {
+    const checked = spotlight.includes(id);
+    if (!checked && spotlightShown.length >= HOME_SPOTLIGHT_LIMIT) return;
+    const next = checked
+      ? spotlight.filter((held) => held !== id)
+      : [...spotlightShown.map((row) => row.id), id, ...spotlight.filter((held) => held !== id && !spotlightShown.some((row) => row.id === held))];
+    save({ ...draft, spotlight: next });
+  };
   const add = (id: string) => { const key = feedKeyOf(id); if (key) save({ ...draft, feeds: [...draft.feeds, key] }); };
   const removeFeed = (id: string) => {
     const key = feedKeyOf(id);
-    save({ ...draft, feeds: draft.feeds.filter((held) => held !== key), order: draft.order.filter((held) => held !== id), hidden: draft.hidden.filter((held) => held !== id) });
+    save({
+      ...draft,
+      feeds: draft.feeds.filter((held) => held !== key),
+      order: draft.order.filter((held) => held !== id),
+      hidden: draft.hidden.filter((held) => held !== id),
+      ...(draft.spotlight ? { spotlight: draft.spotlight.filter((held) => held !== id) } : {}),
+    });
   };
   const saveFilter = (filter: HomeFilterRow | Omit<HomeFilterRow, "id">) => {
     const filters = draft.filters ?? [];
@@ -139,6 +157,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       filters: (draft.filters ?? []).filter((held) => !isSavedFilter(held) || held.id !== filter.id),
       order: draft.order.filter((held) => held !== id),
       hidden: draft.hidden.filter((held) => held !== id),
+      ...(draft.spotlight ? { spotlight: draft.spotlight.filter((held) => held !== id) } : {}),
     });
   };
   const filterCount = draft.filters?.length ?? 0;
@@ -175,6 +194,23 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
         </li>;
       })}
     </ul>
+    <div className="home-spotlight-settings">
+      <h4>{t("settings.homeSpotlight")}</h4>
+      <p>{t("settings.homeSpotlightHint")}</p>
+      <ul>
+        {spotlightOffered.map((row) => {
+          const checked = spotlight.includes(row.id);
+          return <li key={row.id}>
+            <label>
+              <input type="checkbox" checked={checked} disabled={disabled || (!checked && spotlightFull)}
+                onChange={() => toggleSpotlight(row.id)}/>
+              <span>{labelTextOf(row)}</span>
+            </label>
+          </li>;
+        })}
+      </ul>
+      {spotlightFull && <small>{t("settings.homeSpotlightFull")}</small>}
+    </div>
     <div className="home-layout-filter-add">
       <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
       {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}

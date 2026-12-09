@@ -30,11 +30,28 @@ function captionOf(card: HomeCardData, locale: string): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-const titleOf = (card: HomeCardData): string =>
-  card.series ? card.series
-  : card.kind === "favorite" || card.kind === "recent" || card.kind === "tonight" || card.kind === "confirm" ? card.label
-  : card.kind === "episode" || card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title" ? card.name
-  : card.title;
+export function homeCardTitle(card: HomeCardData): string {
+  return card.series ? card.series
+    : card.kind === "favorite" || card.kind === "recent" || card.kind === "tonight" || card.kind === "confirm" ? card.label
+    : card.kind === "episode" || card.kind === "discovery" || card.kind === "favorite-catalogue" || card.kind === "list-title" ? card.name
+    : card.title;
+}
+
+/** What a click on the card itself does; the spotlight opens its slides the same way. */
+export function openHomeCard(card: HomeCardData, actions: HomeCardActions, resumePlays: boolean): void {
+  const resuming = card.kind === "remote" || card.kind === "resume-catalogue" || card.kind === "resume-file";
+  // Continue watching opens the title's detail on the version it was played from, or plays at
+  // once when the account chose so; the card menu offers the other one.
+  if (resuming) { if (resumePlays) actions.play(card); else actions.open(card); return; }
+  if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue" || card.kind === "list-title") { actions.open(card); return; }
+  // A favourite bound to a title is that title, whatever kind of copy it is.
+  if (card.kind === "favorite" && card.title) { actions.open(card); return; }
+  // A Tonight card the libraries bound to a title opens that title instead of its folder.
+  if (card.kind === "tonight" && card.title) { actions.open(card); return; }
+  if (card.kind === "completed" || card.kind === "recent") { actions.open(card); return; }
+  if ((card.kind === "favorite" || card.kind === "tonight") && card.itemKind === "folder") { actions.reveal(card.path); return; }
+  actions.play(card);
+}
 
 /** Kinds that point at a library path the card or its menu can reveal. */
 const hasPath = (card: HomeCardData): card is Extract<HomeCardData, { path: string }> =>
@@ -55,7 +72,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const percent = cardProgress(card);
-  const title = titleOf(card);
+  const title = homeCardTitle(card);
   const caption = captionOf(card, localeTag());
   const folder = (card.kind === "favorite" || card.kind === "tonight") && card.itemKind === "folder";
   const poster = card.kind === "confirm" ? card.candidate.poster : card.poster;
@@ -66,23 +83,10 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
   const menu = card.kind !== "episode" && card.kind !== "discovery" && card.kind !== "confirm" && card.kind !== "favorite-catalogue" && card.kind !== "list-title";
 
   const resuming = card.kind === "remote" || card.kind === "resume-catalogue" || card.kind === "resume-file";
-  const primary = () => {
-    // Continue watching opens the title's detail on the version it was played from, or plays at
-    // once when the account chose so; the card menu offers the other one.
-    if (resuming) { if (resumePlays) actions.play(card); else actions.open(card); return; }
-    if (card.kind === "episode" || card.kind === "discovery" || card.kind === "confirm" || card.kind === "favorite-catalogue" || card.kind === "list-title") { actions.open(card); return; }
-    // A favourite bound to a title is that title, whatever kind of copy it is.
-    if (card.kind === "favorite" && card.title) { actions.open(card); return; }
-    // A Tonight card the libraries bound to a title opens that title instead of its folder.
-    if (card.kind === "tonight" && card.title) { actions.open(card); return; }
-    if (card.kind === "completed" || card.kind === "recent") { actions.open(card); return; }
-    if (folder) { actions.reveal(card.path); return; }
-    actions.play(card);
-  };
 
   return <article className="browse-item home-card" data-kind={card.kind}>
     <div className="browse-frame">
-      <button className="browse-open" title={title} onClick={primary}>
+      <button className="browse-open" title={title} onClick={() => openHomeCard(card, actions, resumePlays)}>
         <span className="browse-art">{art && <TileArt shape={shape} poster={poster} wide={wide} eager={eager} fallback={folder ? <FolderOpen/> : <Film/>}/>}
           {percent != null && <i className="resume-bar"><i style={{ width: `${percent}%` }}/></i>}</span>
         <strong>{title}</strong>

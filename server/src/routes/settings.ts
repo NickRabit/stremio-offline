@@ -11,7 +11,7 @@ import { MEDIA_SERVER_CONFIGURATION_MAX_BYTES } from "../media-server-store.js";
 import type { MediaServerAuthority, MediaServerManager } from "../media-server-manager.js";
 import { ResourceError } from "../media-resources.js";
 import { homeCatalogOfferings } from "../home-catalogs.js";
-import { HOME_FILTER_LIMIT, HOME_LAYOUT_FEED_LIMIT, HOME_LAYOUT_ROW_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeRowOrder, parseHomeLayout } from "../home.js";
+import { HOME_FILTER_LIMIT, HOME_LAYOUT_FEED_LIMIT, HOME_LAYOUT_ROW_LIMIT, HOME_SPOTLIGHT_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeRowOrder, parseHomeLayout } from "../home.js";
 import { LANGUAGE_NAMES, isUiLanguage, normalizeLanguage } from "../language.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { currentLevel, log, parseLevel, setLevel } from "../logger.js";
@@ -662,11 +662,20 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
             ...(filters ?? []).map((filter) => homeFilterRowId(filter.id)),
           ]);
           const ids = (values: string[]) => [...new Set(values)].filter((id) => arrangeable.has(id)).slice(0, HOME_LAYOUT_ROW_LIMIT);
+          const storedSpotlight = parseHomeLayout(prefs.homeLayout)?.spotlight ?? [];
+          const rawSpotlight = (req.body.homeLayout as Record<string, unknown> | undefined)?.spotlight;
+          const postedSpotlight = Array.isArray(rawSpotlight) && rawSpotlight.every((id) => typeof id === "string")
+            ? rawSpotlight as string[]
+            : storedSpotlight;
+          const spotlight = [...new Set(postedSpotlight)]
+            .filter((id) => id !== "confirm" && arrangeable.has(id))
+            .slice(0, HOME_SPOTLIGHT_LIMIT);
           prefs.homeLayout = {
             order: ids(parsed.order),
             hidden: ids(parsed.hidden),
             feeds: [...new Set(parsed.feeds.filter((key) => valid.has(key)))].slice(0, HOME_LAYOUT_FEED_LIMIT),
             ...(filters !== undefined ? { filters } : {}),
+            ...(spotlight.length ? { spotlight } : {}),
           };
         }
       }

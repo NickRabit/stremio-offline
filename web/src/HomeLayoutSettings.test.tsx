@@ -198,6 +198,51 @@ describe("HomeLayoutSettings", () => {
     expect(update).toHaveBeenCalledWith({ homeLayout: { order: ["resume", "favorites", "completed", movie], hidden: ["completed", "favorites"], feeds: [] } });
   });
 
+  it("saves a Spotlight row choice with the rest of the Home layout", async () => {
+    const update = vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
+    await render();
+    const option = [...host.querySelectorAll<HTMLLabelElement>(".home-spotlight-settings label")]
+      .find((label) => label.textContent?.includes("Continue watching"))!;
+    await act(async () => { option.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    await flushSave();
+    expect(update).toHaveBeenCalledWith({
+      homeLayout: {
+        order: ["resume", "favorites", "completed", movie],
+        hidden: ["completed"],
+        feeds: [],
+        spotlight: ["resume"],
+      },
+    });
+  });
+
+  it("stops at three spotlight rows and omits confirm and hidden rows", async () => {
+    homeLayout.mockResolvedValueOnce({
+      rows: [
+        { id: "resume", kind: "builtin", label: "home.continue", shown: true, position: 0, added: true },
+        { id: "favorites", kind: "builtin", label: "home.favorites", shown: true, position: 1, added: true },
+        { id: "completed", kind: "builtin", label: "home.readyToPlay", shown: false, position: 2, added: true },
+        { id: movie, kind: "feed", label: "Cinemeta · Popular", shown: true, position: 3, added: true },
+        { id: trending, kind: "feed", label: "Extra · Trending", shown: true, position: 4, added: true },
+        { id: "confirm", kind: "builtin", label: "home.toConfirm", shown: true, position: 5, added: true },
+      ],
+      layout: {
+        order: ["resume", "favorites", "completed", movie, trending, "confirm"],
+        hidden: ["completed"],
+        feeds: [],
+        spotlight: ["resume", "favorites", movie],
+      },
+      filterOptions: { tmdb: true, libraries: [] },
+    });
+    await render();
+    const labels = [...host.querySelectorAll<HTMLLabelElement>(".home-spotlight-settings label")].map((label) => label.textContent);
+    expect(labels).toEqual(["Continue watching", "Favourites", "Cinemeta · Popular (movie)", "Extra · Trending (movie)"]);
+    const inputs = [...host.querySelectorAll<HTMLInputElement>(".home-spotlight-settings input")];
+    expect(inputs.slice(0, 3).every((input) => input.checked && !input.disabled)).toBe(true);
+    expect(inputs[3]?.checked).toBe(false);
+    expect(inputs[3]?.disabled).toBe(true);
+    expect(host.querySelector(".home-spotlight-settings small")?.textContent).toContain("Three rows are chosen");
+  });
+
   it("saves the new order when a row is moved up", async () => {
     const update = vi.spyOn(api, "updateSettings").mockResolvedValue({} as never);
     await render();

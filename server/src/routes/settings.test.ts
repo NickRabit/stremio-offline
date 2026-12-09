@@ -19,7 +19,7 @@ import { publicAddon, setFetchTransport } from "../security.js";
 import { defaultInstanceSettings, defaultPrefs, type State, type Store, type StoredSourceProfile, type UserPrefs } from "../store.js";
 import type { AddonRecord } from "../types.js";
 import { emptyUserData, type Role, type UserData, type UserRecord } from "../users.js";
-import { HOME_FILTER_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type HomeLayout } from "../home.js";
+import { HOME_FILTER_LIMIT, HOME_SPOTLIGHT_LIMIT, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type HomeLayout } from "../home.js";
 import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { STREAM_SORTS } from "../stream-sort.js";
 import { DEFAULT_SUBTITLE_STYLE } from "../subtitle-style.js";
@@ -1917,6 +1917,39 @@ test("PATCH /api/settings stores a Home layout and drops a feed the caller may n
     "a disabled addon's feed and a malformed key are dropped");
 });
 
+test("PATCH /api/settings filters the Home spotlight, keeps it on omission and clears it on reset", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const saved = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: {
+      homeLayout: {
+        order: ["resume"], hidden: [], feeds: [],
+        spotlight: ["resume", "confirm", "unknown", "resume", "favorites", "recent", "tonight"],
+      },
+    },
+  });
+  assert.equal(saved.status, 200);
+  const first = harness.state.userData?.[CAROL]?.prefs.homeLayout as HomeLayout | undefined;
+  assert.deepEqual(first?.spotlight, ["resume", "favorites", "recent"]);
+  assert.equal(first?.spotlight?.length, HOME_SPOTLIGHT_LIMIT);
+
+  const omitted = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { homeLayout: { order: ["resume", "favorites"], hidden: [], feeds: [] } },
+  });
+  assert.equal(omitted.status, 200);
+  assert.deepEqual((harness.state.userData?.[CAROL]?.prefs.homeLayout as HomeLayout | undefined)?.spotlight,
+    ["resume", "favorites", "recent"]);
+
+  const reset = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { homeLayout: null } });
+  assert.equal(reset.status, 200);
+  assert.equal("homeLayout" in (harness.state.userData?.[CAROL]?.prefs ?? {}), false);
+});
+
 test("PATCH /api/settings clears the Home layout with null", async (t) => {
   const harness = await mount();
   t.after(harness.close);
@@ -1936,7 +1969,7 @@ test("PATCH /api/settings with a null Home layout resets the arrangement but kee
     watched: "unseen" as const, sort: "random" as const,
   };
   harness.state.userData![CAROL]!.prefs.homeLayout = {
-    order: ["filter:filter01", "resume"], hidden: ["recent"], feeds: ["x"], filters: [kept],
+    order: ["filter:filter01", "resume"], hidden: ["recent"], feeds: ["x"], filters: [kept], spotlight: ["resume", "recent"],
   };
 
   const response = await api(harness.base, "/api/settings", { method: "PATCH", user: "carol", body: { homeLayout: null } });

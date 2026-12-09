@@ -10,7 +10,7 @@ import { images } from "../images.js";
 import { allowedAddons, homeOrderFor, orderedForUser, storeOrderSource } from "../addons.js";
 import { HomeCatalogCache, homeCatalogOfferings, homeCatalogTargets, type HomeCatalogTarget } from "../home-catalogs.js";
 import {
-  HOME_BECAUSE_DEADLINE_MS, HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
+  HOME_BECAUSE_DEADLINE_MS, HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_SPOTLIGHT_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
   arrangeHomeRows, boundCards, homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, homeListRowId, homeRowOrder, mergeResume, parseHomeLayout,
   parseResumeFilter, resumePage, tmdbIdOfIdentity,
   type HomeCard, type HomeFilterRow, type HomeLayout, type HomeLayoutEntry, type HomeLayoutResponse, type HomeOrderEntry as WebHomeOrderEntry, type HomeResponse, type HomeRow, type HomeRowError, type HomeRowId,
@@ -1320,11 +1320,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     viewer: Viewer;
     arrangement: Arrangement;
     visible: HomeRowId[];
+    layout: HomeLayout | undefined;
   } => {
     const account = currentUser(req);
     const viewer = viewerOf(account);
-    const arrangement = arrangementOf(viewer, account, parseHomeLayout(dataOf(req).prefs.homeLayout));
-    return { account, viewer, arrangement, visible: arrangement.arranged.filter((id) => !arrangement.hidden.has(id)) };
+    const layout = parseHomeLayout(dataOf(req).prefs.homeLayout);
+    const arrangement = arrangementOf(viewer, account, layout);
+    return { account, viewer, arrangement, visible: arrangement.arranged.filter((id) => !arrangement.hidden.has(id)), layout };
   };
 
   const buildRow = async (
@@ -1383,7 +1385,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   app.get("/api/home", asyncRoute(async (req, res) => {
     // Sign-in first, even when every named row is unknown: the answer is the same 401 the
     // personal routes give, never a filtered envelope for a request that names nobody.
-    const { account, viewer, arrangement } = arrangementForRequest(req);
+    const { account, viewer, arrangement, layout } = arrangementForRequest(req);
     res.set("Cache-Control", "private, no-store");
     let visible = arrangement.arranged.filter((id) => !arrangement.hidden.has(id));
     const requested = requestedRows(req.query.rows, arrangement.targets, arrangement.lists, arrangement.filters);
@@ -1402,17 +1404,24 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     }
     // A hidden shelf is not built and not warmed: a row the account hid never reaches its addon.
     catalogs.visited(visible.flatMap((id) => { const target = arrangement.targets.get(id); return target ? [target] : []; }));
+    const visibleSet = new Set(visible);
+    const spotlight = new Set<HomeRowId>(account?.child
+      ? []
+      : [...new Set(layout?.spotlight ?? [])]
+          .filter((id) => id !== "confirm" && visibleSet.has(id as HomeRowId))
+          .slice(0, HOME_SPOTLIGHT_LIMIT) as HomeRowId[]);
     const order: WebHomeOrderEntry[] = visible.map((id) => {
       const target = arrangement.targets.get(id);
       const list = arrangement.lists.get(id);
       const filter = arrangement.filters.get(id);
-      return target
+      const entry: WebHomeOrderEntry = target
         ? { id, title: feedTitle(target) }
         : list
           ? { id, title: list.name }
           : filter
             ? { id, title: filter.name, ...(filter.sort === "random" ? { shuffle: true as const } : {}) }
             : { id };
+      return spotlight.has(id) ? { ...entry, spotlight: true as const } : entry;
     });
     // Only the rows the order carries are built: a row an account never sees in `order` --
     // the administrator's `confirm` for anybody else, or any row it hid -- must not appear in
@@ -1496,6 +1505,11 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
         hidden: [...arrangement.hidden],
         feeds: arrangement.feedKeys,
         filters: [...arrangement.filters.values()],
+        spotlight: account?.child
+          ? []
+          : [...new Set(layout?.spotlight ?? [])]
+              .filter((id) => id !== "confirm" && arrangement.arranged.includes(id as HomeRowId))
+              .slice(0, HOME_SPOTLIGHT_LIMIT),
       },
       filterOptions: {
         tmdb: hasTmdbKey?.() ?? false,

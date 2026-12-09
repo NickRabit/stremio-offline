@@ -1081,6 +1081,35 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior:n
 .home-layout-filter-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:18px}
 .home-layout-filter-add small{color:var(--muted);font-size:10px;line-height:1.5}
 .home-layout-section .setting-actions{margin-top:18px}
+.home-spotlight-settings{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.home-spotlight-settings h4{margin:0;font-size:13px}
+.home-spotlight-settings>p{margin:5px 0 13px;color:var(--muted);font-size:10px;line-height:1.5}
+.home-spotlight-settings ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;margin:0;padding:0;list-style:none}
+.home-spotlight-settings li label{display:flex;align-items:center;gap:9px;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#0d1117;font-size:12px}
+.home-spotlight-settings li label:has(input:disabled){opacity:.55}
+.home-spotlight-settings li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-spotlight-settings>small{display:block;margin-top:10px;color:var(--muted);font-size:10px;line-height:1.5}
+.home-spotlight{position:relative;height:clamp(220px,calc(30vw / var(--ui-scale,1)),420px);margin-bottom:22px;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:#0d1117;box-shadow:0 16px 50px #0003}
+.home-spotlight-slides{position:absolute;inset:0}
+.home-spotlight-slide{position:absolute;inset:0;display:block;width:100%;height:100%;padding:0;overflow:hidden;border:0;border-radius:inherit;background:#0d1117;text-align:left;opacity:0;pointer-events:none;transition:opacity 1.2s ease}
+.home-spotlight-slide.active{opacity:1;pointer-events:auto}
+.home-spotlight-slide::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(to top,#05070bd9 0%,#05070b55 42%,transparent 72%)}
+.home-spotlight-slide img{display:block;width:100%;height:100%;object-fit:cover}
+.home-spotlight-copy{position:absolute;z-index:2;left:clamp(16px,2.4vw,30px);bottom:24px;display:grid;gap:4px;max-width:calc(100% - 360px);text-shadow:0 2px 12px #000}
+.home-spotlight-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:clamp(20px,2.6vw,34px);line-height:1.1}
+.home-spotlight-copy small{color:#d7dde7;font-size:12px}
+.home-spotlight-controls{position:absolute;z-index:3;right:14px;bottom:14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:5px;max-width:calc(100% - 28px);padding:5px 6px;border:1px solid #ffffff24;border-radius:99px;background:#05070bd9;backdrop-filter:blur(8px)}
+.home-spotlight-controls button{width:30px;height:30px;min-width:30px;padding:0;border-color:transparent;border-radius:50%;background:transparent;color:var(--text)}
+.home-spotlight-controls button:hover,.home-spotlight-controls button:focus-visible{background:#ffffff16;color:var(--accent2)}
+.home-spotlight-controls svg{width:16px;height:16px}
+.home-spotlight-dot{position:relative}
+.home-spotlight-dot::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted);transition:background .2s,transform .2s}
+.home-spotlight-dot.active::before{background:var(--accent);transform:scale(1.35)}
+.home-spotlight button:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.home-spotlight-pending{background:linear-gradient(100deg,#111720 30%,#1b222d 48%,#111720 66%);background-size:220% 100%;animation:home-spotlight-pending 1.8s ease-in-out infinite}
+@keyframes home-spotlight-pending{from{background-position:100% 0}to{background-position:-100% 0}}
+@media(max-width:700px){.home-spotlight{height:190px}.home-spotlight-copy{right:12px;bottom:62px;left:14px;max-width:none}.home-spotlight-copy strong{font-size:20px}.home-spotlight-controls{right:8px;bottom:8px;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto}}
+@media(prefers-reduced-motion:reduce){.home-spotlight-slide,.home-spotlight-dot::before{transition:none}.home-spotlight-pending{animation:none}}
 .home-filter-card{width:min(680px,100%)}
 .home-filter-segments{display:flex;flex-wrap:wrap;gap:6px}
 .home-filter-segments button{flex:1 1 130px}

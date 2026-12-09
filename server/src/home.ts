@@ -20,6 +20,7 @@ export const HOME_RESUME_FILE_LIMIT = 2000;
 export const HOME_LAYOUT_ROW_LIMIT = 200;
 export const HOME_LAYOUT_FEED_LIMIT = 50;
 export const HOME_FILTER_LIMIT = 10;
+export const HOME_SPOTLIGHT_LIMIT = 3;
 
 export type BuiltinHomeRowId = "resume" | "completed" | "favorites" | "recent" | "episodes" | "tonight" | "because" | "confirm";
 export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string}` | `list:${string}` | `filter:${string}`;
@@ -27,7 +28,7 @@ export type HomeRowId = BuiltinHomeRowId | `catalog:${string}:${string}:${string
 /** Every shelf the page draws, in the page's order. `confirm` is a count in the heading, not a shelf. */
 export const HOME_ROWS = ["resume", "favorites", "tonight", "because", "episodes", "completed", "recent", "confirm"] as const satisfies readonly BuiltinHomeRowId[];
 
-export interface HomeOrderEntry { id: HomeRowId; title?: string; shuffle?: true }
+export interface HomeOrderEntry { id: HomeRowId; title?: string; shuffle?: true; spotlight?: true }
 
 /** The rows one account's Home shows, in display order: addon carousels sit before `episodes`,
  *  `confirm` only for an administrator. */
@@ -83,7 +84,7 @@ export interface HomeFilterRow {
 
 /** One account's arrangement of its Home: the row order it placed, the rows it hid, the
  *  extra feeds it added for itself and its filtered rows. */
-export interface HomeLayout { order: string[]; hidden: string[]; feeds: string[]; filters?: HomeFilterRow[] }
+export interface HomeLayout { order: string[]; hidden: string[]; feeds: string[]; filters?: HomeFilterRow[]; spotlight?: string[] }
 
 const stringArray = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === "string") ? value as string[] : undefined;
@@ -146,6 +147,7 @@ export function parseHomeLayout(value: unknown): HomeLayout | undefined {
   const order = stringArray(record.order);
   const hidden = stringArray(record.hidden);
   const feeds = stringArray(record.feeds);
+  const spotlight = stringArray(record.spotlight);
   if (!order || !hidden || !feeds) return undefined;
   let filters: HomeFilterRow[] | undefined;
   if (record.filters !== undefined) {
@@ -158,7 +160,13 @@ export function parseHomeLayout(value: unknown): HomeLayout | undefined {
       }
     }
   }
-  return { order, hidden, feeds, ...(filters !== undefined ? { filters } : {}) };
+  return {
+    order,
+    hidden,
+    feeds,
+    ...(filters !== undefined ? { filters } : {}),
+    ...(spotlight !== undefined ? { spotlight: [...new Set(spotlight)].slice(0, HOME_SPOTLIGHT_LIMIT) } : {}),
+  };
 }
 
 /** The account's arrangement over the rows a request offers: the ids it placed come first in
