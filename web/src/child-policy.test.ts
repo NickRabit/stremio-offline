@@ -32,6 +32,8 @@ const alwaysRefused = [
   ["POST", "/api/auth/desktop-recovery-key"],
   ["PUT", "/api/auth/avatar/image"],
   ["PUT", "/api/addons/order"],
+  ["GET", "/api/addons/orders"],
+  ["PUT", "/api/addons/orders/catalogs"],
   ["POST", "/api/auth/pair/inspect"],
   ["POST", "/api/auth/pair/approve"],
   ["POST", "/api/auth/pair/deny"],

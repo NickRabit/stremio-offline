@@ -693,8 +693,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
       </section>
       {!admin && <section className="panel settings-section my-addons-section">
         <SettingsSectionHead icon={<PackagePlus/>} title={t("settings.myAddonsTitle")} text={t("settings.myAddonsText")}/>
-        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={false}
-          onChanged={onAddonsChanged} onNotify={onNotify} onError={onError}/>
+        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={false} child={session.child}
+          onChanged={onAddonsChanged} onOrderChanged={onAddonsChanged} onNotify={onNotify} onError={onError}/>
       </section>}
       {admin && <section className="panel settings-section admin-addon-order-section">
         <SettingsSectionHead icon={<PackagePlus/>} title={t("settings.section.addons")} text={t("settings.adminAddonOrder")}/>
@@ -732,8 +732,8 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         </section>
       </>}
       {section === "addons" && <section className="panel settings-section addons-section">
-        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={admin}
-          onChanged={onAddonsChanged} onNotify={onNotify} onError={onError}
+        <AddonManager embedded addons={addons} libraries={libraries} restricted={restricted} admin={admin} child={session.child}
+          onChanged={onAddonsChanged} onOrderChanged={onAddonsChanged} onNotify={onNotify} onError={onError}
           {...(!restricted ? { refreshSetting: <SettingControl title={t("settings.addonRefresh")} text={t("settings.addonRefreshHint")}>
             <select aria-label={t("settings.addonRefreshLabel")} value={settings.addonRefreshHours ?? 24} onChange={(event) => void onSave({ addonRefreshHours: Number(event.target.value) })}>
               {REFRESH_HOURS.map((hours) => <option key={hours} value={hours}>{refreshIntervalLabel(hours)}</option>)}

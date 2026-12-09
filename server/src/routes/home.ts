@@ -7,7 +7,7 @@ import { messageKeyOf } from "../errors.js";
 import type { FavoriteCatalogItem, FavoriteLibraryItem } from "../favorites.js";
 import type { Follow, NewEpisode } from "../follows.js";
 import { images } from "../images.js";
-import { allowedAddons } from "../addons.js";
+import { allowedAddons, homeOrderFor, orderedForUser, storeOrderSource } from "../addons.js";
 import { HomeCatalogCache, homeCatalogOfferings, homeCatalogTargets, type HomeCatalogTarget } from "../home-catalogs.js";
 import {
   HOME_BECAUSE_DEADLINE_MS, HOME_BUILTIN_LABELS, HOME_BUILTIN_ROWS, HOME_CANDIDATES, HOME_LOOKUP_DEADLINE_MS, HOME_MARKER_LIMIT, HOME_RESUME_FILE_LIMIT, HOME_ROW_LIMIT, HOME_TITLE_PAIR_LOOKUPS,
@@ -222,6 +222,7 @@ const shuffleOf = (raw: unknown): number => {
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
   const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const orderSource = storeOrderSource(store);
   const remoteDisabled = new WeakMap<express.Request, true>();
   const remoteIsDisabled = (req: express.Request): boolean => remoteDisabled.get(req) === true;
 
@@ -1206,7 +1207,8 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
         hidden: new Set(),
       };
     }
-    const usable = allowedAddons(store.addons(), viewer);
+    // The default rows follow the catalogs order once one is set; a personal layout still wins.
+    const usable = orderedForUser(allowedAddons(store.addons(), viewer), homeOrderFor(viewer, orderSource));
     const instance = new Map<HomeRowId, HomeCatalogTarget>();
     for (const target of homeCatalogTargets(usable)) {
       const id = feedRowId(target);

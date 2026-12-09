@@ -1,7 +1,7 @@
 import type express from "express";
 import { addonIdentity } from "../addon-identity.js";
 import { manifestChanged, refreshManifests, type RefreshOutcome } from "../addon-refresh.js";
-import { allowedAddons, loadAddon, orderedForUser, orderFor } from "../addons.js";
+import { allowedAddons, CUSTOM_ORDER_RESOURCES, loadAddon, orderedForUser, orderFor, searchableCatalogs, storeOrderSource, type CustomOrderResource } from "../addons.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { assertStillAdmin } from "../roles.js";
@@ -19,9 +19,10 @@ export interface AddonsDeps extends RouteContext {
 
 export function registerAddonsRoutes(app: express.Application, deps: AddonsDeps): void {
   const { store, currentUser, storeRefreshed, publicAddonView, stopContentAccess } = deps;
+  const orderSource = storeOrderSource(store);
 
   const orderOf = (req: express.Request) =>
-    orderFor(currentUser(req), (id) => store.userData(id).addonOrder);
+    orderFor(currentUser(req), "streams", orderSource);
   /** Keys the caller may see, in one copy each: an invisible key would record what
    *  somebody was once allowed, which is exactly what the overlay must not become. */
   const visibleOrder = (value: unknown, visible: Set<string>): string[] => {
@@ -44,6 +45,23 @@ export function registerAddonsRoutes(app: express.Application, deps: AddonsDeps)
     const usable = user && user.role !== "admin" ? visible.filter((addon) => addon.enabled) : visible;
     res.json(orderedForUser(usable, orderOf(req)).map(publicAddonView));
   });
+  app.get("/api/addons/orders", (req, res) => {
+    const user = currentUser(req)!;
+    const visible = allowedAddons(store.addons(), viewerOf(user));
+    const usable = user.role === "admin" ? visible : visible.filter((addon) => addon.enabled);
+    const instance = store.addonOrders();
+    const personal = user.role === "admin" ? undefined : store.userData(user.id).addonOrders;
+    const resource = (name: CustomOrderResource) => {
+      const order = orderedForUser(usable, orderFor(user, name, orderSource));
+      const keys = name === "catalogs"
+        ? order.filter((addon) => addon.role !== "source" && addon.manifest.catalogs?.length).map((addon) => addon.key)
+        : order.filter((addon) => searchableCatalogs([{ ...addon, enabled: true }], undefined, undefined).length > 0).map((addon) => addon.key);
+      const own = user.role === "admin" ? instance?.[name] : personal?.[name];
+      const source = own?.length ? "own" : instance?.[name]?.length ? "instance" : "streams";
+      return { source, keys };
+    };
+    res.json({ catalogs: resource("catalogs"), search: resource("search") });
+  });
   // A person's own priority. Every account may set it; it never touches the global order,
   // which stays the administrator's `move` below.
   app.put("/api/addons/order", asyncRoute(async (req, res) => {
@@ -54,8 +72,54 @@ export function registerAddonsRoutes(app: express.Application, deps: AddonsDeps)
       // became visible or invisible while this waited decides what the list holds now.
       const order = visibleOrder(req.body.order, new Set(allowedAddons(state.addons, viewer).map((addon) => addon.key)));
       const data = state.userData?.[viewer.id] ?? emptyUserData();
+      if (data.addonOrder?.length === order.length && data.addonOrder.every((key, index) => key === order[index])) return false;
       data.addonOrder = order;
       state.userData = { ...(state.userData ?? {}), [viewer.id]: data };
+    });
+    res.status(204).end();
+  }));
+  app.put("/api/addons/orders/:resource", asyncRoute(async (req, res) => {
+    const resource = req.params.resource;
+    if (!CUSTOM_ORDER_RESOURCES.includes(resource as CustomOrderResource)) {
+      throw new AppError("The request was not understood.", "err.invalidRequest", 400);
+    }
+    const customResource = resource as CustomOrderResource;
+    const requested = req.body?.order;
+    if (requested !== null && !Array.isArray(requested)) {
+      throw new AppError("The order has to be a list of addon keys.", "err.invalidRequest", 400);
+    }
+    const actor = currentUser(req);
+    const viewer = viewerOf(actor);
+    await store.update((state) => {
+      const visible = actor?.role === "admin"
+        ? new Set(state.addons.map((addon) => addon.key))
+        : new Set(allowedAddons(state.addons, viewer).map((addon) => addon.key));
+      const order = requested === null ? [] : visibleOrder(requested, visible);
+      if (actor?.role === "admin") {
+        assertStillAdmin(state.users ?? [], actor);
+        const existing = state.addonOrders?.[customResource];
+        if (!order.length) {
+          if (!state.addonOrders || existing === undefined) return false;
+          delete state.addonOrders[customResource];
+          if (!Object.keys(state.addonOrders).length) delete state.addonOrders;
+          return;
+        }
+        if (existing?.length === order.length && existing.every((key, index) => key === order[index])) return false;
+        state.addonOrders = { ...state.addonOrders, [customResource]: order };
+        return;
+      }
+      const data = state.userData?.[viewer.id];
+      const existing = data?.addonOrders?.[customResource];
+      if (!order.length) {
+        if (!data?.addonOrders || existing === undefined) return false;
+        delete data.addonOrders[customResource];
+        if (!Object.keys(data.addonOrders).length) delete data.addonOrders;
+        return;
+      }
+      if (existing?.length === order.length && existing.every((key, index) => key === order[index])) return false;
+      const next = data ?? emptyUserData();
+      next.addonOrders = { ...next.addonOrders, [customResource]: order };
+      state.userData = { ...(state.userData ?? {}), [viewer.id]: next };
     });
     res.status(204).end();
   }));
