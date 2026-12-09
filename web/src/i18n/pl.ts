@@ -648,6 +648,8 @@ export const pl: Catalog = {
   "gallery.stillCount": { one: "1 zdjęcie", other: "{count} zdjęć", few: "{count} zdjęcia" },
   "gallery.enlarge": "Powiększ",
   "gallery.close": "Zamknij galerię",
+  "carousel.previous": "Przewiń wstecz",
+  "carousel.next": "Przewiń dalej",
   "gallery.previous": "Poprzedni obraz",
   "gallery.next": "Następny obraz",
   "gallery.caption": "{label} · {index} z {total}",

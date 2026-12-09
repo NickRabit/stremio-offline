@@ -703,6 +703,8 @@ export const en = {
   "gallery.stillCount": { one: "1 still", other: "{count} stills" },
   "gallery.enlarge": "Enlarge",
   "gallery.close": "Close gallery",
+  "carousel.previous": "Scroll back",
+  "carousel.next": "Scroll forward",
   "gallery.previous": "Previous image",
   "gallery.next": "Next image",
   "gallery.caption": "{label} · {index} of {total}",

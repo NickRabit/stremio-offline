@@ -648,6 +648,8 @@ export const ru: Catalog = {
   "gallery.stillCount": { one: "{count} кадр", other: "{count} кадров", few: "{count} кадра", many: "{count} кадров" },
   "gallery.enlarge": "Увеличить",
   "gallery.close": "Закрыть галерею",
+  "carousel.previous": "Прокрутить назад",
+  "carousel.next": "Прокрутить вперёд",
   "gallery.previous": "Предыдущее изображение",
   "gallery.next": "Следующее изображение",
   "gallery.caption": "{label} · {index} из {total}",
