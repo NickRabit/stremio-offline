@@ -26,6 +26,7 @@ test("IMDb export detection maps only the supported title types", async () => {
     { titleId: "tt0000005", type: "movie" },
   ]);
   assert.equal(result.skipped, 2);
+  assert.equal(result.items[0]?.poster, "https://images.metahub.space/poster/small/tt0000001/img");
 });
 
 test("Letterboxd list export detection takes the list name and items after the blank line", async () => {

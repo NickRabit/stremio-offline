@@ -59,6 +59,8 @@ const catalogItem = (item: Omit<NewListItem, "origins">): NewListItem => ({
   ...item,
   origins: { catalog: true, remote: [] },
 });
+/** Neither export carries a picture for every row; Cinemeta's own poster address is keyed by the IMDb id. */
+const imdbPoster = (titleId: string): string => `https://images.metahub.space/poster/small/${titleId}/img`;
 const httpsPoster = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
   try {
@@ -95,6 +97,7 @@ function imdbItems(file: DetectedListFile): { items: NewListItem[]; skipped: num
       titleId,
       name: cut(name),
       ...(year === undefined ? {} : { year }),
+      poster: imdbPoster(titleId),
     }));
   }
   return { items, skipped };
@@ -136,14 +139,14 @@ async function matchLetterboxdRow(
   if (tmdbId === undefined || !Number.isSafeInteger(tmdbId) || tmdbId <= 0) return { unmatched };
   const external = await tmdbExternalIdResult("movie", tmdbId, tmdb, fetchImpl, signal);
   if (external.status !== "found" || signal.aborted) return { unmatched };
-  const poster = httpsPoster(picked.poster);
+  const poster = httpsPoster(picked.poster) ?? imdbPoster(external.imdb);
   return {
     item: catalogItem({
       type: "movie",
       titleId: external.imdb,
       name: cut(name),
       ...(year === undefined ? {} : { year }),
-      ...(poster === undefined ? {} : { poster }),
+      poster,
     }),
   };
 }
