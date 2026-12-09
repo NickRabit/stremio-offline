@@ -1,6 +1,6 @@
 import type express from "express";
 import { readFile } from "node:fs/promises";
-import { allowedAddons, catalog, orderedForUser, orderFor, searchAll, searchableCatalogs, streamCandidates, streams, subtitleTarget, subtitles, type MetaProvider } from "../addons.js";
+import { allowedAddons, catalog, orderedForUser, orderFor, searchAll, searchableCatalogs, storeOrderSource, streamCandidates, streams, subtitleTarget, subtitles, type AddonOrderResource, type MetaProvider } from "../addons.js";
 import { CatalogPageCache } from "../catalog-page-cache.js";
 import { OfflineError, type Connectivity } from "../connectivity.js";
 import { DetailGalleryCache } from "../detail-gallery.js";
@@ -83,15 +83,14 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
   const { store, currentUser, cachedMeta, prefsOf, libraryTarget, nestedHidden, ownerOf, trackMedia, libraryKey, localCopies, ownedTitles, localCopyFacts, libraryUnits, ownRecord, metaStore, externalIds, connectivity, subtitleDelay, mediaSources, requireAccess } = deps;
   const imageProxy = deps.imageProxy ?? images;
   const catalogPages = deps.catalogPages ?? new CatalogPageCache();
+  const orderSource = storeOrderSource(store);
 
   /** The addons this caller may use, read once per request. A disabled addon is left out
    *  later by the helpers that honour `enabled`; visibility narrows an enabled addon only. */
   const usable = (req: express.Request) => allowedAddons(store.addons(), viewerOf(currentUser(req)));
-  /** The same addons, in the order the caller put them in. Everything that asks addons for
-   *  something the caller will then choose between has to use this: the priority is the one
-   *  setting an ordinary account owns, so a list that ignores it makes that setting a lie. */
-  const inOrder = (req: express.Request) =>
-    orderedForUser(usable(req), orderFor(currentUser(req), (id) => store.userData(id).addonOrder));
+  /** The same addons, in the effective order for the resource being read. */
+  const inOrder = (req: express.Request, resource: AddonOrderResource) =>
+    orderedForUser(usable(req), orderFor(currentUser(req), resource, orderSource));
   const rulesFor = (req: express.Request, type: string) => ruleSnapshots({
     user: currentUser(req),
     store,
@@ -116,7 +115,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
 
   const detailGallery = new DetailGalleryCache((type, id, config, signal) => tmdbGallery(type, id, config, undefined, signal));
 
-  app.get("/api/catalogs", (req, res) => res.json(inOrder(req).filter((a) => a.enabled && a.role !== "source").flatMap((addon) => (addon.manifest.catalogs ?? []).map((item) => ({ ...item, addonKey: addon.key, addonName: addon.manifest.name })) )));
+  app.get("/api/catalogs", (req, res) => res.json(inOrder(req, "catalogs").filter((a) => a.enabled && a.role !== "source").flatMap((addon) => (addon.manifest.catalogs ?? []).map((item) => ({ ...item, addonKey: addon.key, addonName: addon.manifest.name })) )));
   app.get("/api/catalog", asyncRoute(async (req, res) => {
     const disconnect = routeDisconnectSignal(req, res);
     try {
@@ -158,7 +157,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       res.set("Cache-Control", "no-store");
       const type = req.query.type ? String(req.query.type) : undefined;
       const addonKey = req.query.addon ? String(req.query.addon) : undefined;
-      const addons = inOrder(req);
+      const addons = inOrder(req, "search");
       const scope = {
         addonKey,
         catalogType: addonKey && req.query.catalogType ? String(req.query.catalogType) : undefined,
@@ -180,7 +179,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
       disconnect.dispose();
     }
   }));
-  app.get("/api/searchable", (req, res) => res.json(searchableCatalogs(inOrder(req)).map(({ addon, definition }) => ({ addonKey: addon.key, addonName: addon.manifest.name, globalSearch: addon.globalSearch, type: definition.type, id: definition.id, name: definition.name ?? definition.id }))));
+  app.get("/api/searchable", (req, res) => res.json(searchableCatalogs(inOrder(req, "search")).map(({ addon, definition }) => ({ addonKey: addon.key, addonName: addon.manifest.name, globalSearch: addon.globalSearch, type: definition.type, id: definition.id, name: definition.name ?? definition.id }))));
   app.get("/api/meta/:type/:id", asyncRoute(async (req, res) => {
     const language = normalizeLanguage(String(req.query.language ?? "")) ?? prefsOf(req).uiLanguage;
     const gallery = req.query.gallery === "1";
@@ -494,7 +493,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
   }));
   app.get("/api/stream-sources/:type/:id", asyncRoute(async (req, res) => {
     // The picker lists these in the caller's own order, the same one `GET /api/addons` answers.
-    const candidates = await streamCandidates(inOrder(req), String(req.params.type), String(req.params.id), true);
+    const candidates = await streamCandidates(inOrder(req, "streams"), String(req.params.type), String(req.params.id), true);
     for (const { addon } of candidates) requireAccess(req, { addonKey: addon.key });
     res.json(candidates.map(({ addon }) => ({ key: addon.key, name: addon.manifest.name })));
   }));
@@ -516,7 +515,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
             { signal: disconnect.signal },
           ).catch(() => null)
         : Promise.resolve(null);
-      const items = await streams(inOrder(req), type, id, req.query.addon ? String(req.query.addon) : undefined, true, disconnect.signal);
+      const items = await streams(inOrder(req, "streams"), type, id, req.query.addon ? String(req.query.addon) : undefined, true, disconnect.signal);
       if (disconnect.signal.aborted) return;
       const metaLanguage = titleLanguage((await titleMeta)?.language);
       if (disconnect.signal.aborted) return;
@@ -569,7 +568,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
     const id = String(req.params.id);
     let copies = await localCopies(type, id, viewer);
     if (!copies.length) {
-      const fallbackId = await subtitleTarget(inOrder(req), type, id, true);
+      const fallbackId = await subtitleTarget(inOrder(req, "streams"), type, id, true);
       if (fallbackId && fallbackId !== id) copies = await localCopies(type, fallbackId, viewer);
     }
     const facts = await localCopyFacts(copies);
@@ -611,7 +610,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
     try {
       if (disconnect.signal.aborted) return;
       const owner = ownerOf(req);
-      const items = await subtitles(inOrder(req), String(req.params.type), String(req.params.id), true, disconnect.signal);
+      const items = await subtitles(inOrder(req, "streams"), String(req.params.type), String(req.params.id), true, disconnect.signal);
       if (disconnect.signal.aborted) return;
       // Per addon, the way the stream listing does it: a bare re-check never reaches the
       // addon, so a grant withdrawn while the addon was answering would still be listed --

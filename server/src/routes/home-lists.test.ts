@@ -121,6 +121,8 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
   const store = {
     libraries: () => libraries,
     addons: () => [],
+    addonOrders: () => undefined,
+    userData: () => ({}),
     settings: () => ({}),
   } as unknown as Store;
   const app = express();

@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { addonAllowed, addonMetadataLanguage, allowedAddons, fetchCatalogPage, metadata, orderedForUser, resetImdbTargets, searchAll, searchableCatalogs, streamCandidates, subtitleTarget, subtitles, supportsSkip } from "./addons.js";
+import { addonAllowed, addonMetadataLanguage, allowedAddons, fetchCatalogPage, metadata, orderFor, orderedForUser, resetImdbTargets, searchAll, searchableCatalogs, streamCandidates, subtitleTarget, subtitles, supportsSkip, type AddonOrderSource } from "./addons.js";
 import { flushLog, initLogger } from "./logger.js";
 import type { Viewer } from "./libraries.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -76,6 +76,42 @@ test("ordering is applied after filtering, so an addon the user cannot see never
   const addons = [addon("alpha"), { ...addon("beta"), allowedUsers: [ordinary.id] }, addon("gamma")];
   const visible = allowedAddons(addons, ordinary);
   assert.deepEqual(orderedForUser(visible, ["alpha", "beta"]).map((item) => item.key), ["beta"], "the order names alpha, but the filter already dropped it");
+});
+
+const orderSource = (
+  instance: ReturnType<AddonOrderSource["instance"]>,
+  personal: ReturnType<AddonOrderSource["personal"]> = {},
+): AddonOrderSource => ({ instance: () => instance, personal: () => personal });
+
+test("streams use only the personal streams order", () => {
+  const source = orderSource({ catalogs: ["instance-catalog"], search: ["instance-search"] }, {
+    addonOrder: ["personal-stream"],
+    addonOrders: { catalogs: ["personal-catalog"], search: ["personal-search"] },
+  });
+  assert.deepEqual(orderFor(ordinary, "streams", source), ["personal-stream"]);
+});
+
+test("catalog and search orders layer personal, instance and streams with duplicates dropped", () => {
+  const source = orderSource({ catalogs: ["instance", "stream"] }, {
+    addonOrder: ["stream", "personal"],
+    addonOrders: { catalogs: ["personal", "instance"] },
+  });
+  assert.deepEqual(orderFor(ordinary, "catalogs", source), ["personal", "instance", "stream"]);
+});
+
+test("an administrator uses the instance custom order and ignores personal lists", () => {
+  const source = orderSource({ catalogs: ["instance-catalog"] }, {
+    addonOrder: ["personal-stream"],
+    addonOrders: { catalogs: ["personal-catalog"] },
+  });
+  assert.deepEqual(orderFor(admin, "catalogs", source), ["instance-catalog"]);
+});
+
+test("an order with no stored layers is absent", () => {
+  const source = orderSource(undefined, { addonOrder: [], addonOrders: { search: [] } });
+  assert.equal(orderFor(ordinary, "catalogs", source), undefined);
+  assert.equal(orderFor(ordinary, "search", source), undefined);
+  assert.equal(orderFor(ordinary, "streams", source), undefined);
 });
 
 test("search scope can select an addon or one of its catalogues", () => {

@@ -29,6 +29,7 @@ const REFUSED_FOR_CHILD: readonly Rule[] = [
   rule("", /^\/api\/auth\/desktop-recovery-key$/),
   rule("PUT", /^\/api\/auth\/avatar\/image$/),
   rule("PUT", /^\/api\/addons\/order$/),
+  rule("", /^\/api\/addons\/orders(?:\/|$)/),
   rule("POST", /^\/api\/auth\/pair\/(?:inspect|approve|deny)$/),
 ];
 
