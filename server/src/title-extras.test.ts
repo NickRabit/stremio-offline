@@ -588,6 +588,25 @@ test("a direct IMDb id starts the MDBList lookup before metadata resolves", asyn
   assert.equal((await result).ratings.letterboxd, 3.7);
 });
 
+test("a title the catalogue has no IMDb score for takes MDBList's, and the catalogue's own wins", async (t) => {
+  fresh(t);
+  const fetchImpl: FetchLike = async () => json({ ratings: [{ source: "imdb", value: 7.94 }, { source: "tomatoes", value: 80 }] });
+  const missing = await titleExtras("series", "tt7654321", "en", deps(fetchImpl, {
+    tmdb: undefined,
+    mdblist: { apiKey: "mdblist-key" },
+    meta: async () => ({ id: "tt7654321", type: "series", name: "New show" }),
+  }));
+  assert.equal(missing.ratings.imdb, "7.9");
+
+  fresh(t);
+  const own = await titleExtras("series", "tt7654322", "en", deps(fetchImpl, {
+    tmdb: undefined,
+    mdblist: { apiKey: "mdblist-key" },
+    meta: async () => ({ id: "tt7654322", type: "series", name: "Show", imdbRating: "8.1" }),
+  }));
+  assert.equal(own.ratings.imdb, "8.1");
+});
+
 test("MDBList critic ratings join the title extras", async (t) => {
   fresh(t);
   const calls: string[] = [];

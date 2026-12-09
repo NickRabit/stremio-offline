@@ -24,7 +24,7 @@ const fresh = (t: TestContext) => {
   t.after(resetAll);
 };
 
-test("MDBList parses only the supported critic scores", async (t) => {
+test("MDBList parses only the supported scores", async (t) => {
   fresh(t);
   let requested = "";
   const fetchImpl: FetchLike = async (url) => {
@@ -43,6 +43,7 @@ test("MDBList parses only the supported critic scores", async (t) => {
   };
 
   assert.deepEqual(await mdblistRatings("movie", { provider: "imdb", value: "tt0111161" }, "secret", { fetchImpl }), {
+    imdb: 8.8,
     rottenTomatoes: 91,
     metacritic: 82,
     letterboxd: 4.3,
@@ -59,6 +60,8 @@ test("MDBList ignores malformed supported values", async (t) => {
       { source: "tomatoes", value: 101 },
       { source: "metacritic", value: "82" },
       { source: "letterboxd", value: null },
+      { source: "imdb", value: 11 },
+      { source: "imdb", value: 0 },
     ],
   });
 

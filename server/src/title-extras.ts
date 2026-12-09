@@ -620,7 +620,8 @@ function futureEpisode(meta: MetaItem | null, now: number): TitleExtras["nextEpi
   return earliest?.episode;
 }
 
-function imdbIdOfMeta(meta: MetaItem | null): string | undefined {
+/** The IMDb id an addon's meta carries beside its own id (`mpa:sosac:…`). */
+export function imdbIdOfMeta(meta: MetaItem | null): string | undefined {
   for (const value of [meta?.imdb_id, meta?.imdbId, meta?.imdb]) {
     if (typeof value === "string" && /^tt\d{5,}$/.test(value.trim())) return value.trim();
   }
@@ -693,7 +694,8 @@ export async function titleExtras(
   }));
   throwIfCancelled(deps.signal);
   const nextEpisode = futureEpisode(meta, now);
-  const imdb = imdbRating(meta?.imdbRating);
+  // The catalogue's own score first; a new title it has none for yet takes MDBList's.
+  const imdb = imdbRating(meta?.imdbRating) ?? imdbRating(mdblist.imdb);
   return {
     people,
     related,

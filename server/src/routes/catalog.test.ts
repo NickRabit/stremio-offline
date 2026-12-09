@@ -604,6 +604,39 @@ test("the two link routes cancel an abandoned body and a retry starts a fresh qu
   assert.deepEqual(externalIds.cachedIds("tt1"), {});
 });
 
+test("an addon's own id finds the site links through the IMDb id its meta carries", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "catalog-links-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const asked: string[] = [];
+  const externalIds = new ExternalIdStore(dir, async (url) => {
+    asked.push(decodeURIComponent(String(url)));
+    return new Response(JSON.stringify({ results: { bindings: [{ csfd: { value: "72489" }, tmdbTv: { value: "456" } }] } }));
+  });
+  await externalIds.load();
+  const harness = await mount([], null, {
+    externalIds,
+    cachedMeta: async (_type, id) => id === "mpa:sosac-series:141"
+      ? { id, type: "series", name: "Simpsonovi", imdb_id: "tt0096697" } as MetaItem
+      : null,
+  });
+  t.after(harness.close);
+
+  const answer = await api(harness.base, "/api/links/series/mpa%3Asosac-series%3A141?language=cs");
+  assert.equal(answer.status, 200);
+  assert.deepEqual(await answer.json(), {
+    links: [
+      { site: "csfd", url: "https://www.csfd.cz/film/72489/" },
+      { site: "tmdb", url: "https://www.themoviedb.org/tv/456?language=cs-CZ" },
+      { site: "imdb", url: "https://www.imdb.com/title/tt0096697/" },
+    ],
+  });
+  assert.ok(asked.some((url) => url.includes('"tt0096697"')), "Wikidata is asked about the meta's IMDb id");
+
+  // A meta without an IMDb id leaves the links to what the id itself names.
+  const unknown = await api(harness.base, "/api/links/series/mpa%3Asosac-series%3A999?language=cs");
+  assert.deepEqual(await unknown.json(), { links: [] });
+});
+
 /** What a play that started from the library needs: the title its file is bound to, so the
  *  addons can be asked about it. Anything the caller may not see is answered like an unbound
  *  file, which is what the player reads as "no sources". */

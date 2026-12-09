@@ -6,6 +6,8 @@ import { guardedBody, guardedFetch, OutboundError, retryAfterMs as parseRetryAft
 import { cancelResponseBody, readLimitedBody } from "./response-body.js";
 
 export interface MdblistRatings {
+  /** IMDb's score out of ten, for a title whose catalogue answer carries none. */
+  imdb?: number;
   rottenTomatoes?: number;
   metacritic?: number;
   letterboxd?: number;
@@ -82,7 +84,10 @@ function parseRatings(value: unknown, type: "movie" | "series"): MdblistRatings 
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const row = raw as { source?: unknown; value?: unknown; url?: unknown };
     if (typeof row.source !== "string") continue;
-    if (row.source === "tomatoes" && result.rottenTomatoes === undefined) {
+    if (row.source === "imdb" && result.imdb === undefined) {
+      const score = finiteInRange(row.value, 0, 10);
+      if (score !== undefined && score > 0) result.imdb = Math.round(score * 10) / 10;
+    } else if (row.source === "tomatoes" && result.rottenTomatoes === undefined) {
       const score = finiteInRange(row.value, 0, 100);
       if (score === undefined) continue;
       result.rottenTomatoes = Math.round(score);
