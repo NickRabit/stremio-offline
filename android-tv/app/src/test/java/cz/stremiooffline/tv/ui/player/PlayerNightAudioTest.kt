@@ -131,7 +131,7 @@ class PlayerNightAudioTest {
   }
 
   @Test
-  fun `the custom audio sink is installed only while night audio is enabled`() {
+  fun `the night audio processor joins the sink only while night audio is enabled`() {
     val off = NightAudioProcessor()
     val on = NightAudioProcessor().apply { enabled = true }
 
