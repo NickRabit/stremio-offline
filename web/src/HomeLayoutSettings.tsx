@@ -194,6 +194,21 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
         </li>;
       })}
     </ul>
+    <div className="home-layout-filter-add">
+      <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
+      {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
+    </div>
+    {(offered.length > 0 || addOpen) && <details className="home-layout-add" open={addOpen}
+      onToggle={(event) => setAddOpen(event.currentTarget.open)}>
+      <summary>{t("settings.homeAddCount", { count: offered.length })}</summary>
+      <small>{t("settings.homeAddCatalogHint")}</small>
+      <input type="search" value={addSearch} aria-label={t("settings.homeAddSearch")}
+        placeholder={t("settings.homeAddSearch")} onChange={(event) => setAddSearch(event.target.value)}/>
+      <ul>{matchingOffered.map((row) => <li key={row.id}><span>{labelOf(row)}</span>
+        <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelTextOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
+      </li>)}</ul>
+      {(addNeedle || offered.length === 0) && matchingOffered.length === 0 && <small>{t("settings.homeAddNone")}</small>}
+    </details>}
     <div className="home-spotlight-settings">
       <h4>{t("settings.homeSpotlight")}</h4>
       <p>{t("settings.homeSpotlightHint")}</p>
@@ -211,21 +226,6 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       </ul>
       {spotlightFull && <small>{t("settings.homeSpotlightFull")}</small>}
     </div>
-    <div className="home-layout-filter-add">
-      <button type="button" disabled={disabled || filterLimitReached} onClick={() => setDialog({})}><Plus/> {t("settings.homeFilterAdd")}</button>
-      {filterLimitReached && <small>{t("settings.homeFilterLimit")}</small>}
-    </div>
-    {(offered.length > 0 || addOpen) && <details className="home-layout-add" open={addOpen}
-      onToggle={(event) => setAddOpen(event.currentTarget.open)}>
-      <summary>{t("settings.homeAddCount", { count: offered.length })}</summary>
-      <small>{t("settings.homeAddCatalogHint")}</small>
-      <input type="search" value={addSearch} aria-label={t("settings.homeAddSearch")}
-        placeholder={t("settings.homeAddSearch")} onChange={(event) => setAddSearch(event.target.value)}/>
-      <ul>{matchingOffered.map((row) => <li key={row.id}><span>{labelOf(row)}</span>
-        <button type="button" disabled={disabled} aria-label={t("settings.homeAddRow", { row: labelTextOf(row) })} onClick={() => add(row.id)}><Plus/> {t("settings.homeAdd")}</button>
-      </li>)}</ul>
-      {(addNeedle || offered.length === 0) && matchingOffered.length === 0 && <small>{t("settings.homeAddNone")}</small>}
-    </details>}
     <div className="setting-actions">
       <button type="button" disabled={disabled} onClick={reset}><RotateCcw/> {t("settings.homeReset")}</button>
     </div>
