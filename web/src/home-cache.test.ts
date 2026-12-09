@@ -51,6 +51,11 @@ describe("home cache", () => {
     expect(cached.rows.resume).toMatchObject({ status: "ok", request: 0, settled: true });
   });
 
+  it("keeps the spotlight and shuffle flags of the order, so a cached Home draws its spotlight at once", () => {
+    writeHomeCache("alice", [{ id: "tonight", spotlight: true }, { id: "filter:f1", title: "Random", shuffle: true }], {});
+    expect(readHomeCache("alice")?.order).toEqual([{ id: "tonight", spotlight: true }, { id: "filter:f1", title: "Random", shuffle: true }]);
+  });
+
   it("keeps accounts apart", () => {
     writeHomeCache("alice", order, rows());
     expect(readHomeCache("bob")).toBeNull();

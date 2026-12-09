@@ -59,6 +59,30 @@ episodes, progress drawn on the tile, and removal from the row on the card
 itself. A full-width resume hero was considered and rejected: on a phone on its
 side (802x293) it would take the only visible band.
 
+## Spotlight
+
+An adult account may put a **spotlight** above the rows: a slow slideshow of
+large landscape pictures from up to three of the rows it shows, chosen in
+Settings → Home and stored as `homeLayout.spotlight`. It is off by default, so
+the rejected full-width resume hero above stays rejected for everybody who does
+not ask for it, and it is never drawn for a child account.
+
+- `GET /api/home` flags the chosen rows in `order` with `spotlight: true`, only
+  when they are shown (never `confirm`, at most three). `GET /api/home/layout`
+  returns the choice in `layout.spotlight`. A save that leaves `spotlight` out
+  keeps the stored one; a layout reset drops it.
+- Slides take the cards with a `wide` picture from the flagged rows, one row
+  after another, without repeated titles, twelve at most. A flagged add-on
+  carousel loads at once instead of waiting to come near the screen.
+- The picture changes every 8 s with a cross-fade. It stands still while the
+  pointer or the focus is on it, while the page is hidden, after Pause, and
+  under reduced motion. Previous, Next, Pause and a dot per slide are buttons.
+- A click opens the title exactly as its Home card would (`openHomeCard`).
+- On a screen up to 700 px wide it is 190 px tall, so the first row stays in
+  view; wider screens get `clamp(220px, 30vw, 420px)`.
+- The Android TV Home has no spotlight; the television's idle screen draws
+  library artwork instead.
+
 ## Rows
 
 Built-in rows have a default order, and each account may reorder and hide them and

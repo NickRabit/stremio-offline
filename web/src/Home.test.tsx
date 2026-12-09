@@ -165,6 +165,21 @@ describe("Home", () => {
     expect(row("confirm")).toBeNull();
   });
 
+  it("draws the spotlight only for a flagged order entry and never for a child", async () => {
+    const wide = { ...discoveryCard(), wide: "wide.jpg" };
+    const rows = allEmpty({ [catalogRow]: rowState({ items: [wide] }) });
+    const props = { admin: true, addons: [catalogAddon], order: catalogOrder, rows };
+    await render(props);
+    expect(host.querySelector(".home-spotlight")).toBeNull();
+
+    await render({ ...props, order: catalogOrder.map((entry) => entry.id === catalogRow ? { ...entry, spotlight: true as const } : entry) });
+    expect(host.querySelector(".home-spotlight")).not.toBeNull();
+    expect(host.querySelector(".home-spotlight-slide.active")?.getAttribute("aria-label")).toBe("Film");
+
+    await render({ ...props, order: catalogOrder.map((entry) => entry.id === catalogRow ? { ...entry, spotlight: true as const } : entry) }, true);
+    expect(host.querySelector(".home-spotlight")).toBeNull();
+  });
+
   it("keeps the title and the action as sibling buttons", async () => {
     const { onShowDownloads } = await render({ jobs: [job({ id: "Duna", status: "failed" })] });
     const [title, action] = cardButtons()[0]!;

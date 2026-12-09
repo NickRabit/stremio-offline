@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOME_ROWS, HOME_ROW_LIMIT, boundCards, homeCatalogRowId, homeRowOrder, mergeResume, parseHomeCatalogRowId, parseResumeFilter, resumePage, splitEpisodeTitle, withEpisodeNaming, type HomeCard, type RemoteHomeCard, type ResumeCatalogueItem, type ResumeFileItem, type ResumeFilter } from "./home.js";
+import { HOME_ROWS, HOME_ROW_LIMIT, HOME_SPOTLIGHT_LIMIT, boundCards, homeCatalogRowId, homeRowOrder, mergeResume, parseHomeCatalogRowId, parseHomeLayout, parseResumeFilter, resumePage, splitEpisodeTitle, withEpisodeNaming, type HomeCard, type RemoteHomeCard, type ResumeCatalogueItem, type ResumeFileItem, type ResumeFilter } from "./home.js";
 
 const at = (day: number) => `2024-01-${String(day).padStart(2, "0")}T00:00:00.000Z`;
 
 const forgetKeys = (card: HomeCard): string[] =>
   card.kind === "resume-file" || card.kind === "resume-catalogue" ? card.forgetKeys : [];
+
+test("parseHomeLayout keeps a bounded, de-duplicated spotlight and ignores a non-array", () => {
+  const layout = parseHomeLayout({
+    order: ["resume"], hidden: [], feeds: [],
+    spotlight: ["resume", "recent", "resume", "favorites", "tonight"],
+  });
+  assert.deepEqual(layout?.spotlight, ["resume", "recent", "favorites"]);
+  assert.equal(layout?.spotlight?.length, HOME_SPOTLIGHT_LIMIT);
+  assert.equal(parseHomeLayout({ order: [], hidden: [], feeds: [], spotlight: "resume" })?.spotlight, undefined);
+  assert.deepEqual(parseHomeLayout({ order: [], hidden: [], feeds: [] }), { order: [], hidden: [], feeds: [] });
+});
 
 const file = (over: Partial<ResumeFileItem> & { key: string }): ResumeFileItem => ({
   updatedAt: at(1), title: "File", path: "Shows/01.mkv", progress: { position: 10, duration: 100 }, ...over,

@@ -8,6 +8,7 @@ import type { ShowAllTarget } from "./home-cards";
 import { homeAllRowsEmpty, homeCatalogShelves, homeFeedTitle, homeRowsFor, isHomeCatalogRow, type HomeRows } from "./home-state";
 import { HomeShelf } from "./HomeShelf";
 import type { HomeCardActions } from "./HomeCard";
+import { HomeSpotlight } from "./HomeSpotlight";
 import { t } from "./i18n";
 import { useChildMode } from "./child-mode";
 import { Carousel } from "./carousel";
@@ -116,6 +117,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   const catalogTitles = new Map(homeCatalogShelves(addons).map((shelf) => [shelf.id, homeFeedTitle(shelf.id, shelf.title)]));
   for (const entry of order ?? []) if (entry.title) catalogTitles.set(entry.id, homeFeedTitle(entry.id, entry.title));
   const shuffleRows = new Set((order ?? []).filter((entry) => entry.shuffle).map((entry) => entry.id));
+  const spotlightRows = (order ?? []).filter((entry) => entry.spotlight).map((entry) => entry.id).slice(0, 3);
   const askedRows = order?.length ? order.map((entry) => entry.id) : homeRowsFor(admin);
   const items = child ? [] : homeQueue(jobs);
   const attention = attentionCount(jobs);
@@ -151,6 +153,8 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
   return <>
     {heading}
     {confirmError}
+    {!child && spotlightRows.length > 0 && <HomeSpotlight rows={spotlightRows} states={rows} actions={actions}
+      resumePlays={resumePlays} onVisible={onVisible}/>}
     {askedRows.filter((row) => row !== "confirm").map((row) => <HomeShelf key={row} row={row} title={catalogTitles.get(row)} state={rows[row]} shape={shape} actions={actions} resumePlays={resumePlays && row === "resume"} onRetry={retry} onShowAll={showAll} onShuffle={row === "tonight" || isHomeCatalogRow(row) || shuffleRows.has(row) ? callbacksOf(row).shuffle : undefined} onVisible={onVisible && isHomeCatalogRow(row) ? callbacksOf(row).visible : undefined} onOpenCatalog={onOpenCatalog && isHomeCatalogRow(row) ? callbacksOf(row).open : undefined}/>)}
     {items.length > 0 && <section className="home-row">
       <div className="subhead">

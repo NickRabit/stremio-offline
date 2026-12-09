@@ -145,6 +145,8 @@ export function readHomeCache(account: string): CachedHome | null {
     const order = value.order.map((entry) => ({
       id: (entry as Record<string, unknown>).id as HomeRowId,
       ...(typeof (entry as Record<string, unknown>).title === "string" ? { title: (entry as Record<string, string>).title } : {}),
+      ...((entry as Record<string, unknown>).shuffle === true ? { shuffle: true as const } : {}),
+      ...((entry as Record<string, unknown>).spotlight === true ? { spotlight: true as const } : {}),
     }));
     const rows: HomeRows = {};
     for (const [id, row] of Object.entries(value.rows)) {
