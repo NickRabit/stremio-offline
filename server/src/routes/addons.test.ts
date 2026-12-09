@@ -11,6 +11,7 @@ import { addonIdentity, applyAddonManifestRefreshes } from "../addon-identity.js
 import type { RefreshOutcome } from "../addon-refresh.js";
 import { messageKeyOf } from "../errors.js";
 import { ImageProxy } from "../images.js";
+import { homeCatalogSelectionKey } from "../home.js";
 import { defaultDownloadSettings } from "../naming.js";
 import { roleMiddleware } from "../roles.js";
 import { publicAddon, setDnsLookup, setFetchTransport } from "../security.js";
@@ -307,6 +308,35 @@ test("PATCH /api/addons/:key persists the Home switch, takes only a boolean and 
   const on = await api(harness.base, "/api/addons/alpha", { method: "PATCH", body: { showOnHome: true } });
   assert.equal(on.status, 200);
   assert.equal(harness.stored()[0]!.showOnHome, true);
+});
+
+test("PATCH /api/addons/:key stores an explicit Home row list and null restores all rows", async (t) => {
+  const record = addon("alpha");
+  record.homeCatalogs = [
+    homeCatalogSelectionKey("movie", "top"),
+    homeCatalogSelectionKey("series", "shows"),
+  ];
+  record.manifest.catalogs = [
+    { id: "top", type: "movie" },
+    { id: "shows", type: "series" },
+  ];
+  const harness = await mount([record]);
+  t.after(harness.close);
+
+  const listed = await api(harness.base, "/api/addons/alpha", {
+    method: "PATCH",
+    body: { homeCatalogs: [
+      homeCatalogSelectionKey("movie", "top"),
+      homeCatalogSelectionKey("movie", "missing"),
+      homeCatalogSelectionKey("movie", "top"),
+    ] },
+  });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(harness.stored()[0]!.homeCatalogs, [homeCatalogSelectionKey("movie", "top")]);
+
+  const all = await api(harness.base, "/api/addons/alpha", { method: "PATCH", body: { homeCatalogs: null } });
+  assert.equal(all.status, 200);
+  assert.equal("homeCatalogs" in harness.stored()[0]!, false);
 });
 
 test("PUT /api/addons/order filters the list against the visibility the write lands on", async (t) => {

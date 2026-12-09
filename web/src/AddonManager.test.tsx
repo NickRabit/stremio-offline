@@ -54,16 +54,30 @@ const render = async (addons: Addon[], props: Partial<Parameters<typeof AddonMan
 };
 
 const button = (name: string) => [...host.querySelectorAll("button")].find((element) => element.textContent?.includes(name));
-const section = (name: string) => [...host.querySelectorAll<HTMLDetailsElement>("details.addon-edit-section")]
+const section = (name: string) => [...host.querySelectorAll<HTMLElement>("section.addon-edit-section")]
   .find((element) => element.querySelector("h3")?.textContent === name);
-const openSection = async (name: string) => {
-  const summary = section(name)?.querySelector("summary");
-  expect(summary, `the "${name}" section is on screen`).toBeTruthy();
-  await act(async () => { summary!.click(); });
-};
 const openEditor = async () => {
   await act(async () => { button("Edit addon")!.click(); });
   await act(async () => { await Promise.resolve(); });
+};
+const catalogAddon = (over: Partial<Addon> = {}) => addon({
+  role: "both",
+  manifest: {
+    ...addon().manifest,
+    resources: ["catalog", "stream"],
+    catalogs: [
+      { id: "top", type: "movie", name: "Top" },
+      { id: "shows", type: "series", name: "Shows" },
+      { id: "new", type: "movie", name: "New" },
+    ],
+  },
+  ...over,
+});
+const setValue = async (input: HTMLInputElement, value: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 };
 
 it("the card is a summary: no setting is editable without opening the dialog", async () => {
@@ -137,66 +151,88 @@ it("an ordinary user reorders their own list and is told the order is theirs alo
   expect(JSON.parse(put[1].body as string)).toEqual({ order: ["a2", "a1"] });
 });
 
-it("the dialog fetches the real address, which the list hides", async () => {
-  await render([addon()]);
+it("opens every settings section in one visible column", async () => {
+  await render([catalogAddon()]);
   await openEditor();
-  expect(fetchMock.mock.calls[0][0]).toContain("/api/addons/a1/export");
-  const url = host.querySelector<HTMLInputElement>(".addon-edit-card input[type=text], .addon-edit-card .manifest-field input")!;
-  expect(url.value).toBe("https://addon.test/abc123/manifest.json");
+
+  expect(host.querySelector("details.addon-edit-section")).toBeNull();
+  expect([...host.querySelectorAll("section.addon-edit-section")].map((element) => element.querySelector("h3")?.textContent))
+    .toEqual(["Role", "Home rows", "Behaviour", "Access", "Where to store files", "Manifest address"]);
+  for (const element of [
+    ...host.querySelectorAll(".addon-behaviour-check"),
+    ...host.querySelectorAll(".addon-feed-list"),
+    ...host.querySelectorAll(".download-rule"),
+  ]) {
+    expect(element.closest("details")).toBeNull();
+  }
+  expect(host.querySelectorAll(".addon-edit-card details")).toHaveLength(1);
+  expect(host.querySelector(".addon-edit-card details")!.classList.contains("library-admin-danger")).toBe(true);
 });
 
-it("does not discard changed fields through the backdrop or Escape", async () => {
-  await render([addon({ role: "catalog" })]);
+it("puts the Home switch in the Home section and disables only its rows when off", async () => {
+  await render([catalogAddon()]);
   await openEditor();
-  await openSection("Behaviour");
-  const changed = host.querySelector<HTMLInputElement>(
-    '.addon-edit-card input[aria-label="Include in the shared search"]')!;
-  await act(async () => { changed.click(); });
+  const home = section("Home rows")!;
+  const homeSwitch = home.querySelector<HTMLInputElement>('input[aria-label="Show on Home"]')!;
+  expect(homeSwitch).not.toBeNull();
+  expect(home.querySelector(".addon-edit-head-actions small")?.textContent).toBe("all (3)");
+  expect(section("Behaviour")?.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
 
-  const dialog = host.querySelector<HTMLElement>(".identify-overlay")!;
-  await act(async () => { dialog.click(); });
-  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
-  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
-
-  await act(async () => { host.querySelector<HTMLButtonElement>('.addon-edit-footer button')!.click(); });
-  await openEditor();
-  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => { homeSwitch.click(); });
+  expect(home.querySelector(".addon-edit-head-actions small")?.textContent).toBe("off");
+  expect([...home.querySelectorAll<HTMLInputElement>('.addon-feed-list input[type="checkbox"]')]
+    .every((input) => input.disabled)).toBe(true);
+  expect(home.querySelector(".addon-home-controls")!.classList.contains("disabled")).toBe(true);
+  expect(section("Behaviour")?.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
 });
 
-it("folds every non-identity section and summarises its current settings", async () => {
-  fetchMock.mockImplementation((input: RequestInfo | URL) => Promise.resolve(String(input) === "/api/users"
-    ? json([{ id: "usr_child", username: "kid", role: "user", disabled: false }])
-    : json({ manifestUrl: "https://addon.test/abc123/manifest.json", role: "both" })));
-  await render([addon({
-    role: "both",
-    globalSearch: true,
-    showInContinueWatching: true,
-    showOnHome: true,
-    homeCatalogs: [homeCatalogSelectionKey("movie", "top")],
-    allowedUsers: ["usr_child"],
-    manifest: {
-      ...addon().manifest,
-      resources: ["catalog", "stream"],
-      catalogs: [{ id: "top", type: "movie" }, { id: "new", type: "movie" }],
-    },
-  })]);
-  await openEditor();
-  await vi.waitFor(() => expect(host.textContent).toContain("Accounts with access: 1"));
+it("saves all Home rows as null, none as an empty list, and a removed row as an explicit list", async () => {
+  await render([catalogAddon({ homeCatalogs: [homeCatalogSelectionKey("movie", "top")] })]);
 
-  const identity = host.querySelector(".addon-edit-card .addon-edit-section")!;
-  expect(identity.tagName).toBe("SECTION");
-  const sections = [...host.querySelectorAll<HTMLDetailsElement>("details.addon-edit-section")];
-  expect(sections.map((element) => element.querySelector("h3")?.textContent)).toEqual([
-    "Behaviour", "Default Home rows for accounts with access", "Access", "Where to store files", "Actions",
-  ]);
-  expect(sections.every((element) => !element.open)).toBe(true);
-  expect(section("Behaviour")?.querySelector(".addon-edit-summary")?.textContent)
-    .toBe("Include in the shared search, Show in Continue watching, Show on Home");
-  expect(section("Default Home rows for accounts with access")?.querySelector(".addon-edit-summary")?.textContent)
-    .toBe("1 / 2");
-  expect(section("Access")?.querySelector(".addon-edit-summary")?.textContent).toBe("Accounts with access: 1");
+  await openEditor();
+  await act(async () => { button("Select all")!.click(); });
+  await act(async () => { button("Save changes")!.click(); });
+  await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
+  let patch = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").at(-1)!;
+  expect(JSON.parse(String(patch[1].body))).toEqual({ homeCatalogs: null });
+
+  await openEditor();
+  await act(async () => { button("Select none")!.click(); });
+  expect(section("Home rows")?.querySelector(".addon-edit-head-actions small")?.textContent).toBe("0 of 3");
+  await act(async () => { button("Save changes")!.click(); });
+  await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
+  patch = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").at(-1)!;
+  expect(JSON.parse(String(patch[1].body))).toEqual({ homeCatalogs: [] });
+
+  await render([catalogAddon()]);
+  await openEditor();
+  await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Top (movie)"]')!.click(); });
+  await act(async () => { button("Save changes")!.click(); });
+  await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
+  patch = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").at(-1)!;
+  expect(JSON.parse(String(patch[1].body))).toEqual({
+    homeCatalogs: [
+      homeCatalogSelectionKey("series", "shows"),
+      homeCatalogSelectionKey("movie", "new"),
+    ],
+  });
+});
+
+it("searches Home rows and groups them by the manifest's catalogue types", async () => {
+  await render([catalogAddon()]);
+  await openEditor();
+  const home = section("Home rows")!;
+  expect([...home.querySelectorAll(".addon-feed-group h4")].map((heading) => heading.textContent)).toEqual(["Movies", "Series"]);
+  expect([...home.querySelectorAll(".addon-feed-group:first-child .addon-feed-list .library-check")].map((row) => row.textContent))
+    .toEqual(["Top", "New"]);
+
+  const search = home.querySelector<HTMLInputElement>('input[aria-label="Search catalogs"]')!;
+  await setValue(search, "new");
+  expect([...home.querySelectorAll(".addon-feed-list .library-check")].map((row) => row.textContent)).toEqual(["New"]);
+  expect(home.querySelector(".addon-feed-group h4")?.textContent).toBe("Movies");
+
+  await setValue(search, "missing");
+  expect(home.textContent).toContain("No catalog matches the search.");
 });
 
 it("saves access without dropping ids the account list does not show", async () => {
@@ -215,16 +251,15 @@ it("saves access without dropping ids the account list does not show", async () 
   await render([addon({ role: "catalog", allowedUsers: ["usr_admin", "usr_disabled"] })]);
   await openEditor();
   await vi.waitFor(() => expect(host.querySelector('input[aria-label="Access for kid"]')).not.toBeNull());
-  await openSection("Access");
 
   const visibleLabels = [...host.querySelectorAll<HTMLInputElement>(".addon-access-list input")]
     .map((input) => input.getAttribute("aria-label"));
   expect(visibleLabels).toEqual(["Access for kid", "Access for off"]);
   // The kept administrator id has no switch, so only the ticked "off" counts.
-  const summary = () => section("Access")?.querySelector(".addon-edit-summary")?.textContent;
-  expect(summary()).toBe("Accounts with access: 1");
+  const summary = () => section("Access")?.querySelector(".addon-edit-head-actions small")?.textContent;
+  expect(summary()).toBe("0 of 1 accounts");
   await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Access for kid"]')!.click(); });
-  expect(summary()).toBe("Accounts with access: 2");
+  expect(summary()).toBe("1 of 1 accounts");
   await act(async () => { button("Save changes")!.click(); });
   await act(async () => { await Promise.resolve(); });
 
@@ -232,6 +267,51 @@ it("saves access without dropping ids the account list does not show", async () 
   expect(JSON.parse(String(patch[1].body))).toEqual({
     allowedUsers: ["usr_admin", "usr_disabled", "usr_child"],
   });
+});
+
+it("explains dormant access rows, keeps them editable, and applies Everyone or Nobody to every listed account", async () => {
+  fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/users") {
+      return Promise.resolve(json([
+        { id: "usr_admin", username: "ada", role: "admin", disabled: false },
+        { id: "usr_child", username: "kid", role: "user", child: true, catalogue: false, disabled: false },
+        { id: "usr_live", username: "live", role: "user", disabled: false },
+        { id: "usr_disabled", username: "off", role: "user", disabled: true },
+      ]));
+    }
+    if (init?.method === "PATCH") return Promise.resolve(json(addon()));
+    return Promise.resolve(json({ manifestUrl: "https://addon.test/abc123/manifest.json", role: "catalog" }));
+  });
+  await render([addon({ role: "catalog", manifest: { ...addon().manifest, resources: ["catalog"] } })]);
+  await openEditor();
+  await vi.waitFor(() => expect(host.querySelector('input[aria-label="Access for kid"]')).not.toBeNull());
+
+  const access = section("Access")!;
+  expect(access.textContent).toContain("The catalogue is switched off. Access applies once you switch it on.");
+  expect(access.textContent).toContain("The account is disabled. Access stays saved.");
+  expect(access.textContent).toContain("Child");
+  expect(access.textContent).toContain("User");
+  expect(access.querySelector(".addon-edit-head-actions small")?.textContent).toBe("0 of 1 accounts");
+
+  await act(async () => { button("Everyone")!.click(); });
+  expect([...access.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every((input) => input.checked)).toBe(true);
+  expect(access.querySelector(".addon-edit-head-actions small")?.textContent).toBe("1 of 1 accounts");
+  await act(async () => { button("Nobody")!.click(); });
+  expect([...access.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].some((input) => input.checked)).toBe(false);
+
+  const child = access.querySelector<HTMLInputElement>('input[aria-label="Access for kid"]')!;
+  const disabled = access.querySelector<HTMLInputElement>('input[aria-label="Access for off"]')!;
+  expect(child.disabled).toBe(false);
+  expect(disabled.disabled).toBe(false);
+  await act(async () => { child.click(); });
+  await act(async () => { disabled.click(); });
+  await act(async () => { button("Save changes")!.click(); });
+  await act(async () => { await Promise.resolve(); });
+
+  const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+  const saved = JSON.parse(String(patch[1].body)) as { allowedUsers: string[] };
+  expect([...saved.allowedUsers].sort()).toEqual(["usr_child", "usr_disabled"]);
 });
 
 it("shows access in the add-on row and says administrators only when nobody is ticked", async () => {
@@ -278,10 +358,9 @@ it("one save carries every staged change in a single request", async () => {
 });
 
 it("can keep an addon's titles off Home from the addon dialog", async () => {
-  await render([addon({ role: "catalog", manifest: { ...addon().manifest, resources: ["catalog"] } })]);
+  await render([catalogAddon({ role: "catalog", manifest: { ...catalogAddon().manifest, resources: ["catalog"] } })]);
   await openEditor();
-  const box = [...host.querySelectorAll<HTMLInputElement>(".addon-edit-card input[type=checkbox]")]
-    .find((input) => input.closest("label")?.textContent?.includes("Show on Home"))!;
+  const box = host.querySelector<HTMLInputElement>('.addon-edit-card input[aria-label="Show on Home"]')!;
   expect(box.checked, "addons stay on Home unless explicitly excluded").toBe(true);
   await act(async () => { box.click(); await Promise.resolve(); });
   fetchMock.mockResolvedValue(json(addon()));
@@ -306,12 +385,105 @@ it("a catalogue addon has the switches but no storage rules", async () => {
   expect(host.textContent).not.toContain("Where to store files");
 });
 
+it("hides Home and Behaviour for the source role without losing their draft values", async () => {
+  await render([catalogAddon()]);
+  await openEditor();
+  const globalSearch = host.querySelector<HTMLInputElement>('input[aria-label="Include in the shared search"]')!;
+  const continueWatching = host.querySelector<HTMLInputElement>('input[aria-label="Show in Continue watching"]')!;
+  const showOnHome = host.querySelector<HTMLInputElement>('input[aria-label="Show on Home"]')!;
+  const top = host.querySelector<HTMLInputElement>('input[aria-label="Top (movie)"]')!;
+  await act(async () => { globalSearch.click(); });
+  await act(async () => { continueWatching.click(); });
+  await act(async () => { top.click(); });
+  await act(async () => { showOnHome.click(); });
+
+  const source = [...host.querySelectorAll<HTMLButtonElement>(".addon-edit-card .addon-role-switch button")]
+    .find((item) => item.textContent === "Sources only")!;
+  await act(async () => { source.click(); });
+  expect(section("Home rows")).toBeUndefined();
+  expect(section("Behaviour")).toBeUndefined();
+  expect(host.textContent).toContain("The catalog settings stay saved; this role just does not use them.");
+  expect(host.textContent).toContain("Sources to play only. Its catalogs and search are not used.");
+
+  const both = [...host.querySelectorAll<HTMLButtonElement>(".addon-edit-card .addon-role-switch button")]
+    .find((item) => item.textContent === "Automatic / both")!;
+  await act(async () => { both.click(); });
+  expect(section("Home rows")).toBeDefined();
+  expect(section("Behaviour")).toBeDefined();
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Include in the shared search"]')!.checked).toBe(false);
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Show in Continue watching"]')!.checked).toBe(false);
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Show on Home"]')!.checked).toBe(false);
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Top (movie)"]')!.checked).toBe(false);
+});
+
+it("shows the masked address until Change reveals and saves the full URL", async () => {
+  await render([addon()]);
+  await openEditor();
+  await vi.waitFor(() => {
+    expect((button("Change") as HTMLButtonElement).disabled).toBe(false);
+  });
+  let address = host.querySelector<HTMLInputElement>('input[aria-label="Manifest URL"]')!;
+  expect(address.value).toBe("https://addon.test/…/manifest.json");
+  expect(address.readOnly).toBe(true);
+  expect(host.textContent).toContain("Contains a token; treat it like a password.");
+
+  await act(async () => { button("Change")!.click(); });
+  address = host.querySelector<HTMLInputElement>('input[aria-label="Manifest URL"]')!;
+  expect(address.value).toBe("https://addon.test/abc123/manifest.json");
+  expect(address.readOnly).toBe(false);
+  expect(document.activeElement).toBe(address);
+  expect(host.textContent).toContain("Paste the new address after reconfiguring the addon. Its order, switches and storage rules stay.");
+
+  await setValue(address, "https://addon.test/new-token/manifest.json");
+  await act(async () => { button("Save changes")!.click(); });
+  await act(async () => { await Promise.resolve(); });
+  const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+  expect(JSON.parse(String(patch[1].body))).toEqual({ url: "https://addon.test/new-token/manifest.json" });
+});
+
+it("asks before Escape or Cancel discards changes and closes without asking when clean", async () => {
+  const confirmMock = vi.fn()
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true)
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirmMock);
+  await render([catalogAddon()]);
+  await openEditor();
+  const behaviour = () => host.querySelector<HTMLInputElement>('input[aria-label="Include in the shared search"]')!;
+
+  await act(async () => { behaviour().click(); });
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(confirmMock).toHaveBeenLastCalledWith("Discard unsaved changes?");
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+
+  await openEditor();
+  await act(async () => { behaviour().click(); });
+  await act(async () => { host.querySelectorAll<HTMLButtonElement>(".addon-edit-footer-actions button")[0]!.click(); });
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  await act(async () => { host.querySelectorAll<HTMLButtonElement>(".addon-edit-footer-actions button")[0]!.click(); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(confirmMock).toHaveBeenCalledTimes(4);
+
+  confirmMock.mockClear();
+  await openEditor();
+  await act(async () => { host.querySelectorAll<HTMLButtonElement>(".addon-edit-footer-actions button")[0]!.click(); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(confirmMock).not.toHaveBeenCalled();
+
+  await openEditor();
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(confirmMock).not.toHaveBeenCalled();
+});
+
 it("Cinemeta cannot be switched off, demoted to sources, or removed", async () => {
   await render([addon({ role: "both", essential: true, manifest: { ...addon().manifest, resources: ["catalog", "stream"] } })]);
   expect(host.querySelector<HTMLInputElement>(".addon-card input")!.disabled).toBe(true);
   await openEditor();
-  expect(section("Actions")?.open).toBe(false);
-  await openSection("Actions");
+  expect(host.querySelector("details.addon-edit-section")).toBeNull();
   const roles = [...host.querySelectorAll<HTMLButtonElement>(".addon-edit-card .addon-role-switch button")].map((item) => item.textContent);
   expect(roles).not.toContain("Sources only");
   expect(button("Remove addon")).toBeUndefined();

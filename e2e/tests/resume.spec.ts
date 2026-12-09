@@ -104,8 +104,6 @@ test("an addon kept out of Continue watching hides its titles and keeps their po
   const setContinueWatching = async (on: boolean) => {
     await openSettings(page, "Doplňky");
     await card().getByRole("button", { name: "Upravit doplněk" }).click();
-    await dialog().locator("details.addon-edit-section > summary")
-      .filter({ has: page.getByRole("heading", { name: "Chování", exact: true }) }).click();
     await expect(toggle()).toBeVisible();
     await expect(toggle()).toBeChecked({ checked: !on });
     await toggle().click();

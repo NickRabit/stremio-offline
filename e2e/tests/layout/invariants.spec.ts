@@ -349,10 +349,6 @@ test.describe("layout invariants", () => {
       await page.getByRole("button", { name: dialog.open }).first().click();
       const card = page.locator(dialog.card);
       await expect(card).toBeVisible();
-      if (dialog.open === "Upravit doplněk") {
-        await card.locator("details.addon-edit-section > summary")
-          .filter({ has: page.getByRole("heading", { name: "Akce", exact: true }) }).click();
-      }
 
       const disclosure = card.locator(".library-admin-danger");
       // The summary is styled `display:inline-flex`, which costs it the implicit button
