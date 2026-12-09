@@ -102,6 +102,48 @@ test("two concurrent folder copies into one name publish one and refuse the othe
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+for (const holder of ["folder", "file"] as const) {
+  test(`a folder copy whose name a ${holder} takes mid-copy is refused and leaves it alone`, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "stremio-transfer-"));
+    try {
+      const source = path.join(root, "source");
+      const target = path.join(root, "target");
+      await mkdir(source, { recursive: true });
+      await writeFile(path.join(source, "01.mkv"), "video");
+      // The other transfer lands after this one staged its copy and before it publishes.
+      const beforePublish = async () => {
+        if (holder === "folder") {
+          await mkdir(target);
+          await writeFile(path.join(target, "kept.mkv"), "kept");
+        } else await writeFile(target, "kept");
+      };
+      await assert.rejects(
+        transferLibraryPath(source, target, false, undefined, { beforePublish, beforeSourceRemoval: async () => undefined }),
+        { messageKey: "err.nameTaken" },
+      );
+      if (holder === "folder") assert.deepEqual(readdirSync(target), ["kept.mkv"]);
+      else assert.equal(await readFile(target, "utf8"), "kept");
+      assert.deepEqual(readdirSync(root).sort(), ["source", "target"]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  test(`a folder move onto a name a ${holder} holds is refused and keeps the source`, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "stremio-transfer-"));
+    try {
+      const source = path.join(root, "source");
+      const target = path.join(root, "target");
+      await mkdir(source, { recursive: true });
+      await writeFile(path.join(source, "01.mkv"), "video");
+      if (holder === "folder") await mkdir(target);
+      else await writeFile(target, "kept");
+      await assert.rejects(renameAcross(source, target), { messageKey: "err.nameTaken" });
+      assert.equal(await readFile(path.join(source, "01.mkv"), "utf8"), "video");
+      if (holder === "folder") assert.deepEqual(readdirSync(target), []);
+      else assert.equal(await readFile(target, "utf8"), "kept");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+}
+
 test("two concurrent moves of different files into one name publish one and refuse the other", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "stremio-transfer-"));
   try {
