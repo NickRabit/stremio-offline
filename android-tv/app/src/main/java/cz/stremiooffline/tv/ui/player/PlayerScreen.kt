@@ -1533,8 +1533,15 @@ internal fun playerBufferBytes(memoryClassMb: Int, lowRam: Boolean): Int =
 internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightAudio: NightAudioProcessor? = null): ExoPlayer {
   val activityManager = context.getSystemService(ActivityManager::class.java)
   val targetBufferBytes = playerBufferBytes(activityManager.memoryClass, activityManager.isLowRamDevice)
-  val renderers = TvRenderersFactory(context, enabledNightAudio(nightAudio)) { format ->
-    AppLog.info("Audio bitstream as 5.1", mapOf("codec" to "eac3", "channels" to format.channelCount.toString()))
+  val renderers = TvRenderersFactory(context, enabledNightAudio(nightAudio)) { source, sent ->
+    AppLog.info(
+      "Audio bitstream",
+      mapOf(
+        "codec" to (source.sampleMimeType?.substringAfter('/') ?: "?"),
+        "channels" to source.channelCount.toString(),
+        "sentChannels" to sent.channelCount.toString(),
+      ),
+    )
   }
   return ExoPlayer.Builder(context)
     .setRenderersFactory(renderers)
@@ -1544,12 +1551,12 @@ internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightA
 }
 
 /**
- * The audio tracks, when the source has some and the player plays none: every one was refused by
- * the device, so the picture runs silent with no error. Null while any audio track plays.
+ * The audio tracks, when the source has some and the device can play none of them, so the
+ * picture runs silent with no error. Null while any audio track plays or could play.
  */
 internal fun unplayedAudio(tracks: Tracks): String? {
   val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-  if (audio.isEmpty() || audio.any { it.isSelected }) return null
+  if (audio.isEmpty() || audio.any { it.isSelected || it.isSupported }) return null
   return audio.flatMap { group ->
     (0 until group.length).map { i ->
       val format = group.getTrackFormat(i)

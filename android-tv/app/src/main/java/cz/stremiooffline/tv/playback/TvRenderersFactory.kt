@@ -25,15 +25,23 @@ internal fun asEac3FiveOne(format: Format): Format =
 /**
  * Sends E-AC-3 7.1 to the receiver the way E-AC-3 5.1 goes. A 7.1 stream is a complete 5.1
  * programme plus a dependent substream with the back pair, so a 5.1 receiver decodes it and a 7.1
- * one still reads all of it; only the HDMI layout the stream is announced with changes.
+ * one still gets the whole stream; only the HDMI layout the stream is announced with changes.
  *
- * Without this Media3 refuses the bitstream whenever the HDMI sink reports fewer than eight
- * channels -- a Sonos Arc behind a TV reports 5.1 -- and on a device without an E-AC-3 decoder
- * of its own the track is then left unplayed: the picture runs with no sound and no error.
- * When the device cannot pass E-AC-3 through at all, the format is left to Media3 unchanged.
+ * Media3 opens the output with the stream's own layout instead. On Android 10-12 TVs it accepts
+ * any E-AC-3 up to ten channels, so 7.1 goes out on a 7.1 output; a Shield behind a Samsung TV
+ * and a Sonos Arc then plays it silent, with half-second bursts and no error, while 5.1 plays:
+ * the 7.1 output most likely takes an HDMI mode the TV's ARC cannot forward. Where the device
+ * reports the HDMI channels (Android 9 and older, 13 and newer) a 5.1 soundbar makes Media3
+ * refuse the 7.1 bitstream outright, and a device without an E-AC-3 decoder plays no sound.
+ * The 5.1 layout is the one that demonstrably works on that chain, so it is used whenever the
+ * device passes E-AC-3 through; otherwise the format is left to Media3 unchanged.
  */
 @OptIn(UnstableApi::class)
-class Eac3LayoutAudioSink(sink: AudioSink, private val onFiveOneLayout: (Format) -> Unit = {}) : ForwardingAudioSink(sink) {
+class Eac3LayoutAudioSink(
+  sink: AudioSink,
+  /** Every bitstream the sink is configured for: the source's format and the one sent. */
+  private val onBitstream: (source: Format, sent: Format) -> Unit = { _, _ -> },
+) : ForwardingAudioSink(sink) {
   private fun fiveOneLayout(format: Format): Format? =
     if (isWideEac3(format)) {
       asEac3FiveOne(format).takeIf { super.getFormatSupport(it) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY }
@@ -49,16 +57,20 @@ class Eac3LayoutAudioSink(sink: AudioSink, private val onFiveOneLayout: (Format)
 
   @Suppress("DEPRECATION")
   override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
-    val layout = fiveOneLayout(audioSinkConfig.format) ?: return super.configure(audioSinkConfig)
-    onFiveOneLayout(audioSinkConfig.format)
-    super.configure(
+    val source = audioSinkConfig.format
+    val layout = fiveOneLayout(source)
+    val config = if (layout == null) {
+      audioSinkConfig
+    } else {
       AudioSink.AudioSinkConfig.Builder(layout)
         .setPreferredBufferSizeOverride(audioSinkConfig.preferredBufferSizeOverride)
         .setOutputChannelMapping(audioSinkConfig.outputChannelMapping)
         .setTimeline(audioSinkConfig.timeline)
         .setMediaPeriodId(audioSinkConfig.mediaPeriodId)
-        .build(),
-    )
+        .build()
+    }
+    if (source.sampleMimeType != MimeTypes.AUDIO_RAW) onBitstream(source, config.format)
+    super.configure(config)
   }
 }
 
@@ -71,13 +83,13 @@ class Eac3LayoutAudioSink(sink: AudioSink, private val onFiveOneLayout: (Format)
 class TvRenderersFactory(
   context: Context,
   private val nightAudio: NightAudioProcessor?,
-  private val onFiveOneLayout: (Format) -> Unit = {},
+  private val onBitstream: (source: Format, sent: Format) -> Unit = { _, _ -> },
 ) : DefaultRenderersFactory(context) {
   override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean): AudioSink {
     val builder = DefaultAudioSink.Builder(context)
       .setEnableFloatOutput(enableFloatOutput)
       .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
     nightAudio?.let { builder.setAudioProcessors(arrayOf<AudioProcessor>(it)) }
-    return Eac3LayoutAudioSink(builder.build(), onFiveOneLayout)
+    return Eac3LayoutAudioSink(builder.build(), onBitstream)
   }
 }

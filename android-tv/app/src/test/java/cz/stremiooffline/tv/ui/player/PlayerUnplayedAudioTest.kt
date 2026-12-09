@@ -44,7 +44,7 @@ class PlayerUnplayedAudioTest {
   }
 
   @Test
-  fun `nothing is reported while an audio track plays or the source has none`() {
+  fun `nothing is reported while an audio track plays, could play, or the source has none`() {
     val playing = Tracks(
       listOf(
         video,
@@ -54,6 +54,8 @@ class PlayerUnplayedAudioTest {
     )
 
     assertNull(unplayedAudio(playing))
+    val playable = Tracks(listOf(video, audio(MimeTypes.AUDIO_AC3, 6, "cs", C.FORMAT_HANDLED, false)))
+    assertNull(unplayedAudio(playable))
     assertNull(unplayedAudio(Tracks(listOf(video))))
     assertNull(unplayedAudio(Tracks.EMPTY))
   }

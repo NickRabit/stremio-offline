@@ -282,13 +282,17 @@ bitstream, and the row says so for such a track.
 **E-AC-3 7.1 to a receiver** (Android TV). The TV player passes E-AC-3 7.1
 through with the HDMI layout of E-AC-3 5.1. A 7.1 stream is a full 5.1
 programme plus a dependent substream for the back pair, so a 5.1 soundbar
-decodes it and a 7.1 receiver still reads all of it. Media3 alone refuses the
-bitstream when the HDMI sink reports fewer than eight channels (a Sonos Arc
-behind a TV reports 5.1), and a device without an E-AC-3 decoder of its own has
-nothing to fall back on: the picture ran with no sound and no error. When no
-audio track of a source can be played, the TV now logs `No playable audio
-track` with each track's codec, channels, language and support, locally and to
-the server.
+decodes it and a 7.1 receiver still gets the whole stream. Media3 alone opens a 7.1
+output for it on Android 10-12 TVs, and a Shield behind a Samsung TV and a
+Sonos Arc played that silent, with only half-second bursts of sound and no
+error, while E-AC-3 5.1 played -- most likely the 7.1 output takes an HDMI mode
+the TV's ARC cannot forward. On
+Android 9 and older, and 13 and newer, Media3 reads the HDMI channel count and
+refuses the 7.1 bitstream to a 5.1 soundbar outright. When no audio track of a
+source can be played, the TV logs `No playable audio track` with each track's
+codec, channels, language and support, locally and to the server; every
+bitstream it sends is logged as `Audio bitstream` with the source's channels
+and the ones sent.
 
 ## Audio tracks and subtitles
 
