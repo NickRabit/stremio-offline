@@ -842,10 +842,12 @@ cannot be processed and the option must say so.
 **Shipped in 0.7.213.** An audio processor in front of Media3's speed stage:
 the centre channel +4 dB on 5.1 and 7.1, the mid of a stereo track +3 dB, the
 LFE −6 dB, then a compressor (threshold −28 dBFS, 4:1, 9 dB makeup, 10 ms
-attack, 250 ms release) and a soft limiter. It copies the sound unchanged while
-off, so it sits in every player and switches without a restart. The row names
-passthrough from the codec in use and the TV's declared passthrough formats;
-checking that on the Philips set with a receiver is still to do.
+attack, 250 ms release) and a soft limiter. A follow-up confined the processor
+to players where night audio is on: the otherwise unchanged custom sink
+interrupted Passthrough E-AC-3 through a Shield and Sonos Arc. Switching the
+option reloads the stream at the same position. The row names passthrough from
+the codec in use and the TV's declared passthrough formats; checking that on
+the Philips set with a receiver is still to do.
 
 ### Smarter Home rows
 

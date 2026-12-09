@@ -274,8 +274,11 @@ audio tracks) presses loud scenes towards quiet ones and lifts dialogue: the
 centre channel of a 5.1 or 7.1 track by 4 dB, the part common to both sides of
 a stereo one by 3 dB, with the bass channel 6 dB lower. It runs in the TV's own
 player, so direct play stays direct play and the server does no extra work. It
-is remembered on the device. It cannot change sound passed through to an
-amplifier as a bitstream, and the row says so for such a track.
+is remembered on the device. Switching it reloads the stream at the same
+position, because the custom audio sink is installed only while night audio is
+on; with it off, the player uses Media3's standard sink and HDMI passthrough
+unchanged. It cannot change sound passed through to an amplifier as a
+bitstream, and the row says so for such a track.
 
 ## Audio tracks and subtitles
 
