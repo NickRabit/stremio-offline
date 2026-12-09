@@ -2097,6 +2097,19 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .home-row .resume-strip{scroll-snap-type:x proximity;overscroll-behavior-x:contain;scroll-padding-inline:2px}
 .home-row .resume-strip .browse-item{flex:0 0 var(--home-tile-width,208px);width:var(--home-tile-width,208px);scroll-snap-align:start}
 .home-row .browse-item:hover .browse-art{transform:none}
+.carousel{position:relative;min-width:0}
+.carousel-arrow{display:none}
+.carousel-arrow[hidden]{display:none}
+@media (hover:hover) and (pointer:fine){
+  .carousel-arrow{position:absolute;top:50%;transform:translateY(-50%);z-index:3;display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid var(--line);border-radius:50%;background:#0b0e13d9;color:var(--text);opacity:0;transition:opacity .15s;pointer-events:none}
+  .carousel-arrow.previous{left:4px}
+  .carousel-arrow.next{right:4px}
+  .carousel:hover>.carousel-arrow{opacity:1;pointer-events:auto}
+  .carousel-arrow:hover,.carousel-arrow:focus-visible{border-color:var(--accent)}
+}
+.carousel-dragging{scroll-snap-type:none!important;cursor:grabbing;user-select:none}
+.carousel-dragging *{cursor:grabbing!important}
+.home-row .resume-strip img,.following-new-episodes .resume-strip img,.hq img,.extras-strip img,.search-people-strip img,.catalogue-episodes .season-tiles img{-webkit-user-drag:none}
 .home-row .browse-frame{position:relative}
 .home-row .browse-open{display:block;width:100%;text-align:left;border:0;background:transparent;padding:0;min-width:0;color:inherit;font:inherit}
 .home-row .browse-open strong,.home-row .browse-open small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:22px;line-height:22px}

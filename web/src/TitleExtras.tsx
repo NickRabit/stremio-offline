@@ -5,6 +5,7 @@ import { useChildMode } from "./child-mode";
 import { localeTag, t, useI18n, type Locale } from "./i18n";
 import { hideBroken } from "./settings-ui";
 import { trailerAction } from "./trailers";
+import { Carousel } from "./carousel";
 import type { FilmSeries, FilmSeriesPart, RelatedTitle, TitleExtras, TitlePerson, TitleVideo, Trailer } from "./types";
 
 export interface TitleExtrasTarget {
@@ -157,7 +158,9 @@ const STRIP_ORDER: TitlePerson["role"][] = ["creator", "director", "cast", "writ
 function ExtrasStrip({ children }: { children: ReactNode }) {
   const strip = useRef<HTMLDivElement>(null);
   return <ArtworkProximity scroller={strip}>
-    <div className="extras-strip" ref={strip}>{children}</div>
+    <Carousel strip={strip}>
+      <div className="extras-strip" ref={strip}>{children}</div>
+    </Carousel>
   </ArtworkProximity>;
 }
 

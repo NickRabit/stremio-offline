@@ -10,6 +10,7 @@ import { HomeShelf } from "./HomeShelf";
 import type { HomeCardActions } from "./HomeCard";
 import { t } from "./i18n";
 import { useChildMode } from "./child-mode";
+import { Carousel } from "./carousel";
 import type { Download, LibraryView, TileShape } from "./types";
 import type { HomeCard, HomeOrderEntry, HomeRowId } from "../../server/src/home";
 
@@ -67,6 +68,7 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
 }) {
   const { child } = useChildMode();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const queueStrip = useRef<HTMLDivElement>(null);
   const shuffleCount = useRef<Record<string, number>>({});
   const latest = useRef({
     onShowDownloads, onAction, onRetry, onShowAll, onPlay, onOpenCatalogue, onShuffle,
@@ -155,22 +157,24 @@ export function Home({ jobs, addons, admin, onShowDownloads, onAction, rows, ord
         <div className="home-head"><h3>{t("home.downloads")}</h3><span className="count">{summary}</span></div>
         <button className="resume-show-all" onClick={() => latest.current.onShowDownloads()}>{t("library.showAll")}<ChevronRight/></button>
       </div>
-      {cards.length > 0 && <div className="hq">
-        {cards.map((job) => {
-          const { text, tone } = stateOf(job);
-          const action = queueAction(job);
-          const percent = percentOf(job);
-          return <div className={`hq-card${queueGroup(job) === "attention" ? job.status === "failed" ? " failed" : " attention" : ""}`} key={job.id}>
-            <button className="hq-title" title={job.title} onClick={() => latest.current.onShowDownloads()}>{job.title}</button>
-            <div className={`hq-state ${tone}`}>{text}</div>
-            <div className={`hq-bar ${tone}`}>{percent != null && <i style={{ width: `${percent}%` }}/>}</div>
-            <div className="hq-foot">
-              <span className="hq-meta">{metaOf(job)}</span>
-              <button title={t(`home.action.${action}`, { title: job.title })} aria-label={t(`home.action.${action}`, { title: job.title })} disabled={busy.has(job.id)} onClick={() => run(job, action)}>{ACTION_ICON[action]}{t(ACTION_LABEL[action])}</button>
+      {cards.length > 0 && <Carousel strip={queueStrip} drag={false}>
+        <div className="hq" ref={queueStrip}>
+          {cards.map((job) => {
+            const { text, tone } = stateOf(job);
+            const action = queueAction(job);
+            const percent = percentOf(job);
+            return <div className={`hq-card${queueGroup(job) === "attention" ? job.status === "failed" ? " failed" : " attention" : ""}`} key={job.id}>
+              <button className="hq-title" title={job.title} onClick={() => latest.current.onShowDownloads()}>{job.title}</button>
+              <div className={`hq-state ${tone}`}>{text}</div>
+              <div className={`hq-bar ${tone}`}>{percent != null && <i style={{ width: `${percent}%` }}/>}</div>
+              <div className="hq-foot">
+                <span className="hq-meta">{metaOf(job)}</span>
+                <button title={t(`home.action.${action}`, { title: job.title })} aria-label={t(`home.action.${action}`, { title: job.title })} disabled={busy.has(job.id)} onClick={() => run(job, action)}>{ACTION_ICON[action]}{t(ACTION_LABEL[action])}</button>
+              </div>
             </div>
-          </div>;
-        })}
-      </div>}
+          })}
+        </div>
+      </Carousel>}
     </section>}
   </>;
 }

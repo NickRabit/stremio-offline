@@ -16,6 +16,7 @@ import { suggest, type Suggestion } from "./search-suggestions";
 import { ScopePicker } from "./ScopePicker";
 import { Heading } from "./settings-ui";
 import { PersonFace } from "./TitleExtras";
+import { Carousel } from "./carousel";
 import type {
   PersonHit,
   SearchClusterView,
@@ -413,6 +414,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
   const composing = useRef(false);
   const [people, setPeople] = useState<PersonHit[]>([]);
   const peopleSection = useRef<HTMLElement>(null);
+  const peopleStrip = useRef<HTMLDivElement>(null);
   const hadPeople = useRef(false);
   const librariesOnly = sameSources(search.sources, LIBRARIES_SOURCES);
   const waiting = search.committed
@@ -617,14 +619,16 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
     {nameSearchNotice && <p className="person-name-search" role="note">{t("person.nameSearch")}</p>}
     {people.length > 0 && <section ref={peopleSection} className="search-people">
       <h3>{t("searchAll.people")}</h3>
-      <div className="search-people-strip">
-        {people.map((person) => <button type="button" className="search-person" key={person.id}
-          onClick={() => onOpenPerson({ id: person.id, name: person.name })}>
-          <PersonFace name={person.name} photo={person.photo}/>
-          <strong>{person.name}</strong>
-          <small>{t(person.knownFor === "acting" ? "person.acting" : "person.crew")} · {person.knownTitles.slice(0, 2).join(", ")}</small>
-        </button>)}
-      </div>
+      <Carousel strip={peopleStrip}>
+        <div className="search-people-strip" ref={peopleStrip}>
+          {people.map((person) => <button type="button" className="search-person" key={person.id}
+            onClick={() => onOpenPerson({ id: person.id, name: person.name })}>
+            <PersonFace name={person.name} photo={person.photo}/>
+            <strong>{person.name}</strong>
+            <small>{t(person.knownFor === "acting" ? "person.acting" : "person.crew")} · {person.knownTitles.slice(0, 2).join(", ")}</small>
+          </button>)}
+        </div>
+      </Carousel>
     </section>}
     <SearchResults search={search} shape={shape} onOpenMember={onOpenMember} onOpenCanonical={onOpenCanonical} onRecord={onRecord}/>
   </section>;

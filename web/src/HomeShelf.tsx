@@ -10,6 +10,7 @@ import type { HomeRowState } from "./home-state";
 import type { BuiltinHomeRowId, HomeRowId } from "../../server/src/home";
 import type { TileShape } from "./types";
 import { useOmission } from "./home-omit";
+import { Carousel } from "./carousel";
 
 const TITLE: Record<BuiltinHomeRowId, Key> = {
   resume: "home.continue", episodes: "home.newEpisodes", completed: "home.readyToPlay",
@@ -129,11 +130,13 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
       : <>
           {state.status === "loading" && empty
             ? skeleton
-            : <div ref={strip} className={`resume-strip${state.status === "loading" ? " refreshing" : ""}`} aria-busy={state.status === "loading" || undefined} data-shape={shape}
-                onScroll={move} onPointerDown={move} onFocus={move}>
-                {(near ? state.items : state.items.slice(0, shown)).map((card, index) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}
-                  eager={near && index < EAGER_CARDS} art={near && (moved || index < shown)}/>)}
-              </div>}
+            : <Carousel strip={strip}>
+                <div ref={strip} className={`resume-strip${state.status === "loading" ? " refreshing" : ""}`} aria-busy={state.status === "loading" || undefined} data-shape={shape}
+                  onScroll={move} onPointerDown={move} onFocus={move}>
+                  {(near ? state.items : state.items.slice(0, shown)).map((card, index) => <HomeCard key={card.key} card={card} shape={shape} actions={actions} resumePlays={resumePlays}
+                    eager={near && index < EAGER_CARDS} art={near && (moved || index < shown)}/>)}
+                </div>
+              </Carousel>}
         </>}
   </section>;
 });
