@@ -24,7 +24,27 @@ const calendarDate = (value: string | null | undefined): number | null => {
 
 const withinTolerance = (left: number, right: number) => Math.abs(left - right) <= TOLERANCE_MS;
 
+export interface EpisodeText { title?: string; overview?: string }
+
+type SeasonRow = { episode: number; airDate: string | null; tmdbEpisodeId?: number };
+
 export function matchSeasonRatings(candidates: RatingCandidate[], answer: SeasonRatings): Map<string, EpisodeRating> {
+  const out = new Map<string, EpisodeRating>();
+  for (const [key, row] of matchSeasonRows(candidates, answer, answer.episodes)) out.set(key, { rating: row.rating, votes: row.votes });
+  return out;
+}
+
+/** The episode names and overviews TMDB has in the viewer's language, matched to the addon's
+ *  episodes the same careful way as the ratings; an episode without one keeps the addon's text. */
+export function matchSeasonTexts(candidates: RatingCandidate[], answer: SeasonRatings): Map<string, EpisodeText> {
+  const out = new Map<string, EpisodeText>();
+  for (const [key, row] of matchSeasonRows(candidates, answer, answer.texts ?? [])) {
+    out.set(key, { ...(row.title ? { title: row.title } : {}), ...(row.overview ? { overview: row.overview } : {}) });
+  }
+  return out;
+}
+
+function matchSeasonRows<Row extends SeasonRow>(candidates: RatingCandidate[], answer: SeasonRatings, rows: Row[]): Map<string, Row> {
   const dated = candidates.map((candidate) => ({ candidate, date: calendarDate(candidate.released) }));
   const airDates = new Map<number, number | null>();
   for (const row of answer.seasonAirDates) airDates.set(row.episode, calendarDate(row.airDate));
@@ -40,25 +60,25 @@ export function matchSeasonRatings(candidates: RatingCandidate[], answer: Season
       return tmdbDate != null && withinTolerance(date, tmdbDate);
     });
 
-  const rated = new Map(answer.episodes.map((row) => [row.episode, row]));
+  const rated = new Map(rows.map((row) => [row.episode, row]));
   const matched = candidates.flatMap((candidate, index) => {
     const row = rated.get(candidate.episode);
     return row ? [{ candidate, row, index, date: dated[index]!.date }] : [];
   });
-  const confirmed = new Map<string, EpisodeRating>();
+  const confirmed = new Map<string, Row>();
   let failed = 0;
 
   for (const { candidate, row, index, date } of matched) {
     if (candidate.tmdbEpisodeId !== undefined) {
       if (candidate.tmdbEpisodeId === row.tmdbEpisodeId) {
-        confirmed.set(candidate.key, { rating: row.rating, votes: row.votes });
+        confirmed.set(candidate.key, row);
       } else {
         failed += 1;
       }
       continue;
     }
     if (wholeShaped) {
-      confirmed.set(candidate.key, { rating: row.rating, votes: row.votes });
+      confirmed.set(candidate.key, row);
       continue;
     }
 
@@ -82,7 +102,7 @@ export function matchSeasonRatings(candidates: RatingCandidate[], answer: Season
       failed += 1;
       continue;
     }
-    confirmed.set(candidate.key, { rating: row.rating, votes: row.votes });
+    confirmed.set(candidate.key, row);
   }
 
   return failed * 2 > matched.length ? new Map() : confirmed;

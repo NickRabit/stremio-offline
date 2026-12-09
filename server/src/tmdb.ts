@@ -48,10 +48,12 @@ interface SeasonEpisodeRow {
   tmdbEpisodeId?: number;
   voteAverage?: number;
   voteCount?: number;
+  title?: string;
+  overview?: string;
 }
 interface SeasonCacheEntry { at: number; episodes: Map<number, SeasonEpisodeRow> }
 
-/** `${tmdbId}:${season}` against the episode rows it answered, so a check that runs every
+/** `${tmdbId}:${season}:${language}` against the episode rows it answered, so a check that runs every
  *  few minutes does not ask TMDB again for a season it just read. */
 const seasonCache = new Map<string, SeasonCacheEntry>();
 const seasonLoads = new Map<string, Promise<Map<number, SeasonEpisodeRow> | undefined>>();
@@ -959,8 +961,19 @@ interface TmdbSeasonEpisode {
   air_date?: string | null;
   vote_average?: number;
   vote_count?: number;
+  name?: string;
+  overview?: string;
 }
 interface TmdbSeason { episodes?: TmdbSeasonEpisode[] }
+
+/** TMDB fills an untranslated episode name with a numbered stand-in ("Epizoda 3"); that
+ *  is no better than the addon's own title, so only a real name counts. */
+function episodeTitle(name: string | undefined, episode: number): string | undefined {
+  const value = typeof name === "string" ? name.trim() : "";
+  if (!value) return undefined;
+  const numbered = /^\p{L}+\.?\s*#?\s*(\d+)$/u.exec(value);
+  return numbered && Number(numbered[1]) === episode ? undefined : value;
+}
 
 async function loadTmdbSeason(
   tmdbId: number,
@@ -968,7 +981,7 @@ async function loadTmdbSeason(
   config: TmdbConfig,
   fetchImpl: FetchLike,
 ): Promise<Map<number, SeasonEpisodeRow> | undefined> {
-  const key = `${tmdbId}:${season}`;
+  const key = `${tmdbId}:${season}:${config.language ?? ""}`;
   const cached = seasonCache.get(key);
   if (cached && Date.now() - cached.at < SEASON_CACHE_TTL_MS) return cached.episodes;
   const inFlight = seasonLoads.get(key);
@@ -1014,6 +1027,8 @@ async function loadTmdbSeason(
           ? { voteAverage: row.vote_average }
           : {}),
         ...(typeof row.vote_count === "number" && Number.isInteger(row.vote_count) && row.vote_count >= 0 ? { voteCount: row.vote_count } : {}),
+        ...(episodeTitle(row.name, episode) ? { title: episodeTitle(row.name, episode)! } : {}),
+        ...(typeof row.overview === "string" && row.overview.trim() ? { overview: row.overview.trim() } : {}),
       });
     }
     if (seasonCache.size > SEASON_CACHE_LIMIT) seasonCache.clear();
@@ -1056,6 +1071,8 @@ export interface TmdbSeasonRatings {
   seasonAirDates: Array<{ episode: number; airDate: string }>;
   /** Every episode number TMDB lists in the season, rated or not, dated or not. */
   episodeNumbers: number[];
+  /** The episode names and overviews TMDB has in the asked language; an untranslated one is absent. */
+  texts: Array<{ episode: number; airDate: string | null; tmdbEpisodeId?: number; title?: string; overview?: string }>;
 }
 
 function calendarDate(value: string | null): string | null {
@@ -1076,7 +1093,7 @@ export async function tmdbSeasonRatings(
   fetchImpl: FetchLike = guardedFetch,
   signal?: AbortSignal,
 ): Promise<TmdbSeasonRatings> {
-  const empty: TmdbSeasonRatings = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  const empty: TmdbSeasonRatings = { episodes: [], seasonAirDates: [], episodeNumbers: [], texts: [] };
   if (!Number.isInteger(season) || season < 0 || season > 999) return empty;
   throwIfCancelled(signal);
   const tmdbId = await resolveId("series", seriesId, config, fetchImpl, signal);
@@ -1088,10 +1105,19 @@ export async function tmdbSeasonRatings(
 
   const episodes: TmdbSeasonRatings["episodes"] = [];
   const seasonAirDates: TmdbSeasonRatings["seasonAirDates"] = [];
+  const texts: TmdbSeasonRatings["texts"] = [];
   const ordered = [...rows].sort(([left], [right]) => left - right);
   for (const [episode, row] of ordered) {
     const airDate = calendarDate(row.airDate);
     if (airDate) seasonAirDates.push({ episode, airDate });
+    if (row.title || row.overview) {
+      texts.push({
+        episode, airDate,
+        ...(row.tmdbEpisodeId != null ? { tmdbEpisodeId: row.tmdbEpisodeId } : {}),
+        ...(row.title ? { title: row.title } : {}),
+        ...(row.overview ? { overview: row.overview } : {}),
+      });
+    }
     if (row.tmdbEpisodeId == null || row.voteAverage == null || row.voteCount == null || row.voteCount < EPISODE_RATING_MIN_VOTES) continue;
     episodes.push({
       episode,
@@ -1101,7 +1127,7 @@ export async function tmdbSeasonRatings(
       votes: row.voteCount,
     });
   }
-  return { episodes, seasonAirDates, episodeNumbers: ordered.map(([episode]) => episode) };
+  return { episodes, seasonAirDates, episodeNumbers: ordered.map(([episode]) => episode), texts };
 }
 
 interface TmdbReleaseDates { results?: Array<{ iso_3166_1?: string; release_dates?: Array<{ type?: number; release_date?: string }> }> }

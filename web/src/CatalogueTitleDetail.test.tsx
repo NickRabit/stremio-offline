@@ -1000,6 +1000,24 @@ describe("CatalogueTitleDetail episode ratings", () => {
     expect(calls.ratings.map((url) => url.pathname)).toEqual(["/api/meta/series/tt-rated/seasons/1/ratings"]);
   });
 
+  it("shows the episode's name and overview in the viewer's language, and the addon's where TMDB has none", async () => {
+    const czechVideos: Video[] = videos.map((video) => ({ ...video, overview: `English ${String(video.title)}` }));
+    ratingsReply = () => json({ ...seasonOne, texts: [
+      { episode: 1, airDate: "2026-01-01", tmdbEpisodeId: 101, title: "První", overview: "Česky první" },
+      { episode: 2, airDate: "2026-01-08", tmdbEpisodeId: 102, title: "Druhá" },
+    ] });
+    await render({ target: { ...target, initialMeta: { ...series(czechVideos), id: "tt-rated" } } });
+    await until(() => host.querySelector(".episode-card")?.textContent?.includes("Česky první") === true);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("První");
+    expect(episodeRows().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("První"), expect.stringContaining("Druhá"), expect.stringContaining("Third"),
+    ]);
+    await click(episodeRows()[1]!);
+    // A name without an overview: the overview falls back to the addon's own text.
+    await until(() => host.querySelector(".episode-card")?.textContent?.includes("Druhá") === true);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("English Second");
+  });
+
   it("does not request ratings for a child", async () => {
     await render({ target }, true);
     await flush();

@@ -730,7 +730,7 @@ export async function seasonRatings(
     signal?: AbortSignal;
   },
 ): Promise<TmdbSeasonRatings> {
-  const empty: TmdbSeasonRatings = { episodes: [], seasonAirDates: [], episodeNumbers: [] };
+  const empty: TmdbSeasonRatings = { episodes: [], seasonAirDates: [], episodeNumbers: [], texts: [] };
   if (!deps.tmdb) return empty;
   const direct = /(?:^|:)tt\d+$/.test(id) || /^tmdb:\d+$/.test(id);
   const lookupId = direct ? id : imdbIdOfMeta(await deps.meta()) ?? id;
