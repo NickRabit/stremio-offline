@@ -90,6 +90,35 @@ test("directory aliases reserve one physical download name", async () => {
   }
 });
 
+test("choosing a download name resolves only jobs that share its file name", async () => {
+  const { directory, queue, downloads } = await tempQueue();
+  await queue.stop();
+  // Finished history is never pumped, so every resolution below comes from choosing the name.
+  await writeFile(path.join(directory, "data", "downloads.json"), JSON.stringify(Array.from({ length: 20 }, (_, index) => ({
+    id: `done-${index}`, title: `Film ${index}`, status: "completed", target: `${LIBRARY_ID}/Film ${index}/Film ${index}.mp4`,
+    libraryId: LIBRARY_ID, received: 1, total: 1, speed: 0,
+    createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z",
+    stream: { url: `http://127.0.0.1:1/film-${index}.mp4` },
+  }))));
+  const restored = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), downloads, {
+    libraries: () => [downloadLibrary(downloads)],
+  });
+  try {
+    await restored.load();
+    const resolved: string[] = [];
+    const internals = restored as unknown as { jobPath(job: { target?: string }): Promise<string | undefined> };
+    const jobPath = internals.jobPath.bind(restored);
+    internals.jobPath = (job) => { resolved.push(job.target ?? ""); return jobPath(job); };
+
+    const added = await restored.add("Other", { url: "http://127.0.0.1:1/other.mp4" }, undefined, { subfolder: "", layout: "structured", libraryId: LIBRARY_ID });
+    assert.equal(added.target, `${LIBRARY_ID}/Other/Other.mp4`);
+    assert.deepEqual(resolved.filter((target) => target !== added.target), []);
+  } finally {
+    await restored.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a legacy unqualified job still honors a hidden nested library alias", async () => {
   const { directory, queue, downloads } = await tempQueue();
   await queue.stop();

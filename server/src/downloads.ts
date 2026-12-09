@@ -2268,8 +2268,12 @@ export class DownloadQueue {
       const physical = foldPath(path.normalize(full));
       if ([...this.targetsInFlight.values()].some((reserved) => foldPath(path.normalize(reserved)) === physical)) continue;
       this.targetsInFlight.set(target, full);
+      // Resolving every job walks the disk once per history entry; only a job with the same
+      // file name can be the same file under another spelling, so the rest are never resolved.
+      const name = foldPath(path.basename(full));
       const occupied = await Promise.all(this.jobs.map(async (existing) => {
-        if (!existing.target) return false;
+        const located = existing.target ? this.locate(existing) : undefined;
+        if (!located || foldPath(path.basename(located.relative)) !== name) return false;
         const existingPath = await this.jobPath(existing).catch(() => undefined);
         return existingPath !== undefined && foldPath(path.normalize(existingPath)) === physical;
       }));
