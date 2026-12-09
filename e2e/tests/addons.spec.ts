@@ -72,8 +72,15 @@ test.describe("addons", () => {
     await dialog.getByRole("textbox", { name: "Filmy – podsložka" }).fill("Akce");
     await expect(save).toBeEnabled();
 
+    // Leaving with a change asks first; dismissing keeps the dialog, accepting drops the draft.
+    page.once("dialog", (question) => void question.dismiss());
+    await dialog.getByRole("button", { name: "Zrušit", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    let asked = "";
+    page.once("dialog", (question) => { asked = question.message(); void question.accept(); });
     await dialog.getByRole("button", { name: "Zrušit", exact: true }).click();
     await expect(dialog).toBeHidden();
+    expect(asked).toBe("Zahodit neuložené změny?");
     dialog = await openEditor(page);
     await expect(dialog.getByRole("textbox", { name: "Filmy – podsložka" })).toHaveValue("");
 
