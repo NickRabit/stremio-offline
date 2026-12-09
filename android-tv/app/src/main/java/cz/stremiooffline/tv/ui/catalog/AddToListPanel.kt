@@ -133,7 +133,7 @@ internal fun AddToListPanelHost(
       coroutineScope {
         val listsJob = async { api.lists() }
         val containingJob = async { api.listsContaining(type, titleId) }
-        val own = listsJob.await().lists.filter { it.own }
+        val own = listsJob.await().lists.filter { it.own && it.source == null }
         state.lists = own
         state.checked = containingJob.await().toSet().intersect(own.map { it.id }.toSet())
       }

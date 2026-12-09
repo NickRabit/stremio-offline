@@ -12,6 +12,18 @@ export interface ListOrigins {
   remote: string[];
 }
 
+export interface ListSource {
+  kind: "mdblist";
+  id: number;
+  url: string;
+  mediatype?: "movie" | "show";
+  syncedAt?: string;
+  error?: "unavailable" | "notFound" | "quota" | "noKey";
+  errorAt?: string;
+  skipped?: number;
+  truncated?: boolean;
+}
+
 export interface StoredList {
   id: string;
   ownerId: string;
@@ -21,6 +33,7 @@ export interface StoredList {
   pinned: boolean;
   createdAt: string;
   updatedAt: string;
+  source?: ListSource;
 }
 
 export interface StoredListItem {
@@ -34,6 +47,8 @@ export interface StoredListItem {
   addedAt: string;
 }
 
+export type NewListItem = Omit<StoredListItem, "position" | "addedAt">;
+
 export interface ListSummary {
   id: string;
   name: string;
@@ -46,6 +61,14 @@ export interface ListSummary {
   posters: string[];
   updatedAt: string;
   shares?: Array<{ id: string; name: string }>;
+  source?: {
+    kind: "mdblist";
+    url: string;
+    syncedAt?: string;
+    error?: ListSource["error"];
+    skipped?: number;
+    truncated?: boolean;
+  };
 }
 
 export interface ListItemView {
@@ -67,6 +90,7 @@ interface ListRow {
   pinned: number;
   created_at: string;
   updated_at: string;
+  source: string | null;
 }
 
 interface ItemRow {
@@ -89,7 +113,9 @@ interface ShareRow {
 
 const LIST_INSERT = "INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 const LIST_UPDATE = "UPDATE lists SET name = ?, description = ?, sort = ?, updated_at = ? WHERE id = ?";
+const LIST_SOURCE_UPDATE = "UPDATE lists SET source = ? WHERE id = ?";
 const ITEM_UPSERT = "INSERT INTO list_items (list_id, type, title_id, name, year, poster, origins, position, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+const SYNC_SOURCE_UPDATE = "UPDATE lists SET source = ? WHERE id = ? AND json_extract(source, '$.id') = ?";
 const listNotFound = () => new AppError("This list does not exist.", "err.listNotFound", 404);
 
 const cloneOrigins = (origins: ListOrigins): ListOrigins => ({
@@ -97,7 +123,11 @@ const cloneOrigins = (origins: ListOrigins): ListOrigins => ({
   remote: [...origins.remote],
 });
 
-const cloneList = (list: StoredList): StoredList => ({ ...list });
+const cloneSource = (source: ListSource): ListSource => ({ ...source });
+const cloneList = (list: StoredList): StoredList => ({
+  ...list,
+  ...(list.source === undefined ? {} : { source: cloneSource(list.source) }),
+});
 const cloneItem = (item: StoredListItem): StoredListItem => ({ ...item, origins: cloneOrigins(item.origins) });
 const itemKey = (item: Pick<StoredListItem, "type" | "titleId">) => `${item.type}:${item.titleId}`;
 const sameOrigins = (left: ListOrigins, right: ListOrigins) =>
@@ -116,6 +146,31 @@ const parseOrigins = (value: string): ListOrigins => {
     };
   } catch {
     return { catalog: false, remote: [] };
+  }
+};
+
+const parseSource = (value: string | null): ListSource | undefined => {
+  if (value === null) return undefined;
+  try {
+    const parsed = JSON.parse(value) as Partial<Record<keyof ListSource, unknown>> | null;
+    if (!parsed || parsed.kind !== "mdblist" || !Number.isSafeInteger(parsed.id) || Number(parsed.id) <= 0 || typeof parsed.url !== "string") {
+      return undefined;
+    }
+    return {
+      kind: "mdblist",
+      id: Number(parsed.id),
+      url: parsed.url,
+      ...(parsed.mediatype === "movie" || parsed.mediatype === "show" ? { mediatype: parsed.mediatype } : {}),
+      ...(typeof parsed.syncedAt === "string" ? { syncedAt: parsed.syncedAt } : {}),
+      ...(parsed.error === "unavailable" || parsed.error === "notFound" || parsed.error === "quota" || parsed.error === "noKey"
+        ? { error: parsed.error }
+        : {}),
+      ...(typeof parsed.errorAt === "string" ? { errorAt: parsed.errorAt } : {}),
+      ...(typeof parsed.skipped === "number" && Number.isSafeInteger(parsed.skipped) && parsed.skipped >= 0 ? { skipped: parsed.skipped } : {}),
+      ...(typeof parsed.truncated === "boolean" ? { truncated: parsed.truncated } : {}),
+    };
+  } catch {
+    return undefined;
   }
 };
 
@@ -175,13 +230,14 @@ export class ListStore {
     if (!this.database) return;
 
     const [listRows, itemRows, shareRows] = await Promise.all([
-      this.database.all<ListRow>("SELECT id, owner_user_id, name, description, sort, pinned, created_at, updated_at FROM lists"),
+      this.database.all<ListRow>("SELECT id, owner_user_id, name, description, sort, pinned, created_at, updated_at, source FROM lists"),
       this.database.all<ItemRow>("SELECT list_id, type, title_id, name, year, poster, origins, position, added_at FROM list_items ORDER BY list_id, position"),
       this.database.all<ShareRow>("SELECT list_id, user_id, pinned FROM list_shares"),
     ]);
 
     for (const row of listRows) {
       const sort = LIST_SORTS.includes(row.sort as ListSort) ? row.sort as ListSort : "manual";
+      const source = parseSource(row.source);
       this.listsById.set(row.id, {
         id: row.id,
         ownerId: row.owner_user_id,
@@ -191,6 +247,7 @@ export class ListStore {
         pinned: row.pinned !== 0,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
+        ...(source === undefined ? {} : { source }),
       });
     }
     for (const row of itemRows) {
@@ -256,6 +313,7 @@ export class ListStore {
     input: { name: string; description?: string; sort: ListSort },
     now: string,
     id: string,
+    extra: { source?: ListSource; items?: NewListItem[] } = {},
   ): Promise<StoredList> {
     return this.serialized(async () => {
       this.requireDatabase();
@@ -268,12 +326,35 @@ export class ListStore {
         pinned: false,
         createdAt: now,
         updatedAt: now,
+        ...(extra.source === undefined ? {} : { source: cloneSource(extra.source) }),
       };
-      await this.database!.batch([{
-        sql: LIST_INSERT,
-        params: [list.id, list.ownerId, list.name, list.description ?? null, list.sort, 0, list.createdAt, list.updatedAt],
-      }]);
+      const statements: Statement[] = [];
+      if (extra.source === undefined) {
+        statements.push({
+          sql: LIST_INSERT,
+          params: [list.id, list.ownerId, list.name, list.description ?? null, list.sort, 0, list.createdAt, list.updatedAt],
+        });
+      } else {
+        statements.push({
+          sql: "INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          params: [list.id, list.ownerId, list.name, list.description ?? null, list.sort, 0, list.createdAt, list.updatedAt, JSON.stringify(extra.source)],
+        });
+      }
+      const items = (extra.items ?? []).slice(0, LIST_LIMITS.items).map((item, position): StoredListItem => ({
+        ...item,
+        origins: cloneOrigins(item.origins),
+        position,
+        addedAt: now,
+      }));
+      for (const item of items) {
+        statements.push({
+          sql: ITEM_UPSERT,
+          params: [list.id, item.type, item.titleId, item.name, item.year ?? null, item.poster ?? null, JSON.stringify(item.origins), item.position, item.addedAt],
+        });
+      }
+      await this.database!.batch(statements);
       this.listsById.set(list.id, list);
+      if (items.length) this.itemsByList.set(list.id, items);
       return cloneList(list);
     });
   }
@@ -304,6 +385,7 @@ export class ListStore {
         pinned: current.pinned,
         createdAt: current.createdAt,
         updatedAt: now,
+        ...(current.source === undefined ? {} : { source: cloneSource(current.source) }),
       };
       await this.database!.batch([{
         sql: LIST_UPDATE,
@@ -311,6 +393,120 @@ export class ListStore {
       }]);
       this.listsById.set(next.id, next);
       return cloneList(next);
+    });
+  }
+
+  async setSource(listId: string, source: ListSource | undefined): Promise<StoredList> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const current = this.listOrThrow(listId);
+      await this.database!.batch([{
+        sql: LIST_SOURCE_UPDATE,
+        params: [source === undefined ? null : JSON.stringify(source), listId],
+      }]);
+      const next: StoredList = {
+        ...current,
+        ...(source === undefined ? { source: undefined } : { source: cloneSource(source) }),
+      };
+      this.listsById.set(listId, next);
+      return cloneList(next);
+    });
+  }
+
+  async commitSync(
+    listId: string,
+    expectedSourceId: number,
+    result:
+      | { ok: true; items: NewListItem[]; skipped: number; truncated: boolean }
+      | { ok: false; error: ListSource["error"] },
+    now: string,
+  ): Promise<{ committed: boolean; added: number; removed: number; changed: number }> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const current = this.listsById.get(listId);
+      if (!current?.source || current.source.id !== expectedSourceId) {
+        return { committed: false, added: 0, removed: 0, changed: 0 };
+      }
+
+      if (!result.ok) {
+        const source: ListSource = {
+          ...current.source,
+          error: result.error,
+          errorAt: now,
+        };
+        const [changed] = await this.database!.batch([{
+          sql: SYNC_SOURCE_UPDATE,
+          params: [JSON.stringify(source), listId, expectedSourceId],
+        }]);
+        if (!changed) return { committed: false, added: 0, removed: 0, changed: 0 };
+        this.listsById.set(listId, { ...current, source });
+        return { committed: true, added: 0, removed: 0, changed: 0 };
+      }
+
+      const stored = this.itemsByList.get(listId) ?? [];
+      const existing = new Map(stored.map((item) => [itemKey(item), item]));
+      const wantedKeys = new Set(result.items.map(itemKey));
+      const statements: Statement[] = [];
+      const nextItems: StoredListItem[] = [];
+      let added = 0;
+      let changed = 0;
+      for (const [position, item] of result.items.slice(0, LIST_LIMITS.items).entries()) {
+        const key = itemKey(item);
+        const previous = existing.get(key);
+        if (!previous) {
+          const next: StoredListItem = {
+            ...item,
+            origins: cloneOrigins(item.origins),
+            position,
+            addedAt: now,
+          };
+          statements.push({
+            sql: "INSERT INTO list_items (list_id, type, title_id, name, year, poster, origins, position, added_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM lists WHERE id = ? AND json_extract(source, '$.id') = ?)",
+            params: [listId, next.type, next.titleId, next.name, next.year ?? null, next.poster ?? null, JSON.stringify(next.origins), next.position, next.addedAt, listId, expectedSourceId],
+          });
+          nextItems.push(next);
+          added += 1;
+          continue;
+        }
+        const differs = previous.name !== item.name
+          || previous.year !== item.year
+          || previous.poster !== item.poster
+          || previous.position !== position;
+        const next = differs
+          ? { ...previous, name: item.name, year: item.year, poster: item.poster, position }
+          : previous;
+        if (differs) {
+          statements.push({
+            sql: "UPDATE list_items SET name = ?, year = ?, poster = ?, position = ? WHERE list_id = ? AND type = ? AND title_id = ? AND EXISTS (SELECT 1 FROM lists WHERE id = ? AND json_extract(source, '$.id') = ?)",
+            params: [next.name, next.year ?? null, next.poster ?? null, next.position, listId, next.type, next.titleId, listId, expectedSourceId],
+          });
+          changed += 1;
+        }
+        nextItems.push(next);
+      }
+      let removed = 0;
+      for (const item of stored) {
+        if (wantedKeys.has(itemKey(item))) continue;
+        statements.push({
+          sql: "DELETE FROM list_items WHERE list_id = ? AND type = ? AND title_id = ? AND EXISTS (SELECT 1 FROM lists WHERE id = ? AND json_extract(source, '$.id') = ?)",
+          params: [listId, item.type, item.titleId, listId, expectedSourceId],
+        });
+        removed += 1;
+      }
+      const source: ListSource = {
+        ...current.source,
+        syncedAt: now,
+        error: undefined,
+        errorAt: undefined,
+        skipped: result.skipped,
+        truncated: result.truncated,
+      };
+      statements.push({ sql: SYNC_SOURCE_UPDATE, params: [JSON.stringify(source), listId, expectedSourceId] });
+      const changes = await this.database!.batch(statements);
+      if (changes.at(-1) === 0) return { committed: false, added: 0, removed: 0, changed: 0 };
+      this.itemsByList.set(listId, nextItems);
+      this.listsById.set(listId, { ...current, source });
+      return { committed: true, added, removed, changed };
     });
   }
 
@@ -404,6 +600,39 @@ export class ListStore {
       this.itemsByList.set(listId, [...items, stored]);
       this.listsById.set(listId, { ...list, updatedAt: now });
       return cloneItem(stored);
+    });
+  }
+
+  async addItems(listId: string, items: NewListItem[], now: string): Promise<number> {
+    return this.serialized(async () => {
+      this.requireDatabase();
+      const list = this.listOrThrow(listId);
+      const stored = this.itemsByList.get(listId) ?? [];
+      const keys = new Set(stored.map(itemKey));
+      const wanted: StoredListItem[] = [];
+      let position = stored.reduce((max, item) => Math.max(max, item.position), -1) + 1;
+      for (const item of items) {
+        const key = itemKey(item);
+        if (keys.has(key) || stored.length + wanted.length >= LIST_LIMITS.items) continue;
+        keys.add(key);
+        wanted.push({
+          ...item,
+          origins: cloneOrigins(item.origins),
+          position: position++,
+          addedAt: now,
+        });
+      }
+      if (!wanted.length) return 0;
+      await this.database!.batch([
+        ...wanted.map((item): Statement => ({
+          sql: ITEM_UPSERT,
+          params: [listId, item.type, item.titleId, item.name, item.year ?? null, item.poster ?? null, JSON.stringify(item.origins), item.position, item.addedAt],
+        })),
+        { sql: "UPDATE lists SET updated_at = ? WHERE id = ?", params: [now, listId] },
+      ]);
+      this.itemsByList.set(listId, [...stored, ...wanted]);
+      this.listsById.set(listId, { ...list, updatedAt: now });
+      return wanted.length;
     });
   }
 

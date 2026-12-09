@@ -32,7 +32,7 @@ export const TMDB_GALLERY_LIMIT = 18;
 /** Per kind, so one kind of picture cannot crowd the others out of the gallery. */
 const GALLERY_PER_KIND = { poster: 8, background: 6, logo: 4 } as const;
 
-const IMDB_ID = /^tt\d{5,}$/;
+export const IMDB_ID = /^tt\d{5,}$/;
 
 /** The sizes TMDB serves. `original` is the full file -- for a hero it is three to eight
  *  times the bytes of w1280 and buys nothing at the widths this interface renders. */

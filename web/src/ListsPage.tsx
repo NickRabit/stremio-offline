@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ListVideo, Pencil, Pin, PinOff, Plus, Trash2, Users } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ExternalLink,
+  ListVideo,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Unlink,
+  Users,
+} from "lucide-react";
 import { api, describeError } from "./api";
 import { Empty, ShapeToggle } from "./app-chrome";
-import { ListEditDialog, ListShareDialog } from "./ListDialogs";
+import { ListEditDialog, ListImportDialog, ListShareDialog, MdblistListDialog } from "./ListDialogs";
+import { relativeAge } from "./home-cards";
 import { OverviewCard } from "./OverviewCard";
-import { t, useI18n } from "./i18n";
+import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import type { ListItemView, ListSort, ListSummary, TileShape } from "./types";
 
@@ -26,8 +40,13 @@ const SORTS: Array<{ value: ListSort; label: "lists.sort.manual" | "lists.sort.a
 const itemKey = (item: Pick<ListItemView, "type" | "id">) => `${item.type}:${item.id}`;
 
 export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: ListsPageProps) {
-  useI18n();
-  const [overview, setOverview] = useState<{ lists: ListSummary[]; available: boolean } | null>(null);
+  const { locale } = useI18n();
+  const [overview, setOverview] = useState<{
+    lists: ListSummary[];
+    available: boolean;
+    mdblist: boolean;
+    tmdb: boolean;
+  } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [current, setCurrent] = useState<ListSummary | null>(null);
   const [items, setItems] = useState<ListItemView[]>([]);
@@ -40,6 +59,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   const [editOpen, setEditOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [outsideOpen, setOutsideOpen] = useState(false);
+  const [mdblistOpen, setMdblistOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [outsideNotice, setOutsideNotice] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const epoch = useRef(0);
   const loadMoreBusy = useRef(false);
@@ -51,7 +75,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
 
   useEffect(() => {
     void loadOverview().catch((failure) => {
-      setOverview({ lists: [], available: false });
+      setOverview({ lists: [], available: false, mdblist: false, tmdb: false });
       setError(describeError(failure));
     });
   }, [loadOverview]);
@@ -203,8 +227,65 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     }
   };
 
-  const open = (list: ListSummary) => {
+  const refresh = async () => {
+    if (!current || refreshing) return;
+    setRefreshing(true);
+    setError("");
+    // The linked-status line carries the state from here on.
+    setOutsideNotice("");
+    try {
+      replaceSummary(await api.syncList(current.id));
+      const answer = await api.list(current.id);
+      setCurrent(answer.list);
+      setItems(answer.items);
+      setTotal(answer.total);
+      void loadOverview().catch(() => undefined);
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const unlink = async () => {
+    if (!current || !window.confirm(t("lists.linked.unlinkConfirm"))) return;
+    setError("");
+    setOutsideNotice("");
+    try {
+      replaceSummary(await api.updateList(current.id, { source: null }));
+      void loadOverview().catch(() => undefined);
+    } catch (failure) {
+      setError(describeError(failure));
+    }
+  };
+
+  const created = (
+    list: ListSummary,
+    fetched?: { skipped: number; truncated: boolean },
+    replace = false,
+  ) => {
+    setOverview((shown) => {
+      if (!shown) return shown;
+      const lists = replace
+        ? shown.lists.map((candidate) => candidate.id === list.id ? list : candidate)
+        : [list, ...shown.lists.filter((candidate) => candidate.id !== list.id)];
+      return { ...shown, lists };
+    });
+    setMdblistOpen(false);
+    setImportOpen(false);
+    setOutsideOpen(false);
+    open(list, [
+      fetched?.skipped ? t("lists.mdblist.skipped", { count: fetched.skipped }) : "",
+      // A linked list already says so in its status line.
+      fetched?.truncated && !list.source ? t("lists.linked.truncated") : "",
+    ].filter(Boolean).join(" "));
+  };
+
+  // A note about the list just brought in from outside belongs to that list only: opening any
+  // other list, or going back, clears it.
+  const open = (list: ListSummary, notice = "") => {
     epoch.current += 1;
+    setOutsideNotice(notice);
     setSelectedId(list.id);
   };
 
@@ -217,6 +298,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
             ? <PosterMosaic posters={list.posters.slice(0, 4)} label={t("lists.count", { count: list.count })} fallback={<ListVideo/>}/>
             : <TileArt shape={shape} poster={list.posters[0]} fallback={<ListVideo/>}/>}
           {list.pinned && <i className="fav-mark list-pin-mark" title={t("lists.pinned")} aria-label={t("lists.pinned")}><Pin/></i>}
+          {list.source && <i className="browse-badge">{t("lists.linked")}</i>}
         </span>
         <strong>{list.name}</strong>
         <small>{caption(list)}</small>
@@ -235,6 +317,19 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
       <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("nav.lists")}</h2></div>
       <div className="filterbar section-filter lists-toolbar">
         {overview?.available && <button type="button" className="primary" onClick={() => setCreateOpen(true)}><Plus/> {t("lists.new")}</button>}
+        {overview?.available && <div className="lists-outside">
+          <button type="button" aria-haspopup="menu" aria-expanded={outsideOpen} onClick={() => setOutsideOpen((open) => !open)}>
+            <ChevronDown/> {t("lists.fromOutside")}
+          </button>
+          {outsideOpen && <div className="browse-actions lists-outside-menu" role="menu">
+            {overview.mdblist && <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setMdblistOpen(true); }}>
+              {t("lists.fromMdblist")}
+            </button>}
+            <button type="button" role="menuitem" onClick={() => { setOutsideOpen(false); setImportOpen(true); }}>
+              {t("lists.fromFile")}
+            </button>
+          </div>}
+        </div>}
         <ShapeToggle shape={shape} onToggle={onToggleShape}/>
       </div>
       {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
@@ -255,17 +350,41 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
         setOverview((shown) => shown ? { ...shown, lists: [created, ...shown.lists] } : shown);
         setCreateOpen(false);
       }}/>}
+      {mdblistOpen && overview?.mdblist && <MdblistListDialog
+        onClose={() => setMdblistOpen(false)}
+        onCreated={(list, fetched) => created(list, fetched)}/>}
+      {importOpen && overview && <ListImportDialog lists={overview.lists} tmdb={overview.tmdb} onClose={() => setImportOpen(false)}
+        onCreated={(list) => setOverview((shown) => shown ? {
+          ...shown,
+          lists: shown.lists.some((candidate) => candidate.id === list.id)
+            ? shown.lists.map((candidate) => candidate.id === list.id ? list : candidate)
+            : [list, ...shown.lists],
+        } : shown)}/>}
     </div>;
   }
 
   return <div className="favorites-view lists-view list-detail-view">
-    <button type="button" className="lists-back" onClick={() => { epoch.current += 1; setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
+    <button type="button" className="lists-back" onClick={() => { epoch.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
+    {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
     {error && <div className="remote-error" role="alert"><span>{error}</span></div>}
     {busy && !current ? <div className="loading" role="status">{t("common.loading")}</div>
       : current && <>
         <div className="heading list-detail-heading">
           <small>{caption(current)}</small>
           <h2>{current.name}</h2>
+          {current.source && <div className="list-linked-status">
+            <a className="scope-badge" href={current.source.url} target="_blank" rel="noreferrer">
+              {t("lists.linked")} <ExternalLink/>
+            </a>
+            <span>
+              {current.source.error
+                ? t(`lists.linked.error.${current.source.error}` as Parameters<typeof t>[0])
+                : current.source.syncedAt
+                  ? t("lists.linked.updated", { when: relativeAge(current.source.syncedAt, Date.now(), localeTag(locale)) })
+                  : t("lists.linked.never")}
+            </span>
+            {current.source.truncated && <span>{t("lists.linked.truncated")}</span>}
+          </div>}
           {current.description && <p>{current.description}</p>}
         </div>
         <div className="filterbar section-filter lists-toolbar">
@@ -277,6 +396,10 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
               {current.pinned ? <PinOff/> : <Pin/>} {t(current.pinned ? "lists.unpin" : "lists.pin")}
             </button>
             {current.own && <>
+              {current.source && <>
+                <button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw/> {t("lists.linked.refresh")}</button>
+                <button type="button" onClick={() => void unlink()}><Unlink/> {t("lists.linked.unlink")}</button>
+              </>}
               <button type="button" onClick={() => setEditOpen(true)}><Pencil/> {t("lists.edit")}</button>
               <button type="button" onClick={() => setShareOpen(true)}><Users/> {t("lists.share")}</button>
               <button type="button" className="danger" onClick={() => void deleteList()}><Trash2/> {t("lists.delete")}</button>
@@ -293,7 +416,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
                   <span className="browse-art"><TileArt shape={shape} poster={item.poster} fallback={<ListVideo/>}/></span>
                   <strong>{item.name}</strong>
                   <small>{item.year ?? ""}</small>
-                </button>} menu={current.own ? {
+                </button>} menu={current.own && !current.source ? {
                   label: t("home.menu", { title: item.name }),
                   open: menu,
                   onToggle: () => setMenuFor(menu ? null : itemKey(item)),

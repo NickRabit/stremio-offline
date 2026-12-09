@@ -22,6 +22,7 @@ import type { LibraryMetaStore } from "../library-meta-store.js";
 import { artworkBindingKey, knownTitleEntry, type LibraryMetaRecord } from "../library-match.js";
 import type { LibrarySeenStore } from "../library-seen.js";
 import { itemAvailability, itemVisible, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
+import type { ListSync } from "../list-sync.js";
 import type { MediaServerAuthority } from "../media-server-manager.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
 import { isMediaServerKind, type MediaServerKind, type PublicRemoteLibrary } from "../media-server-types.js";
@@ -94,6 +95,7 @@ export interface HomeBuilder {
 
 export interface HomeDeps extends RouteContext {
   lists: ListStore;
+  listSync?: ListSync;
   listLocalTitles(viewer: Viewer): ReadonlyMap<string, string>;
   remoteLibraries(req: express.Request): Promise<PublicRemoteLibrary[]>;
   matchingItems(
@@ -219,7 +221,7 @@ const shuffleOf = (raw: unknown): number => {
 };
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
-  const { store, currentUser, requireAccess, lists, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
   const remoteDisabled = new WeakMap<express.Request, true>();
   const remoteIsDisabled = (req: express.Request): boolean => remoteDisabled.get(req) === true;
 
@@ -494,6 +496,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     list: StoredList,
     child: boolean,
   ): Promise<HomeRow> => {
+    if (!child) listSync?.scheduleIfDue(list);
     const localTitles = listLocalTitles(viewer);
     const items = sortItems(lists.items(list.id), list.sort);
     if (!child) {

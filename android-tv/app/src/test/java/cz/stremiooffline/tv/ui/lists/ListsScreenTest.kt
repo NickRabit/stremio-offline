@@ -21,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import cz.stremiooffline.tv.data.ListItemView
 import cz.stremiooffline.tv.data.ListOwner
 import cz.stremiooffline.tv.data.ListSummary
+import cz.stremiooffline.tv.data.ListSource
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
@@ -118,6 +119,18 @@ class ListsScreenTest {
     compose.onNodeWithText("Weekend").assertExists()
     compose.onNodeWithText("2 titles", substring = true).assertExists()
     compose.onNodeWithText("From Bob", substring = true).assertExists()
+  }
+
+  @Test
+  fun `a linked list shows the MDBList badge`() {
+    val api = api().apply {
+      listSummaries[0] = listSummaries[0].copy(
+        source = ListSource(kind = "mdblist", url = "https://mdblist.com/lists/ada/weekend"),
+      )
+    }
+    mount(api)
+
+    compose.onNodeWithText("MDBList", substring = true).assertExists()
   }
 
   @Test

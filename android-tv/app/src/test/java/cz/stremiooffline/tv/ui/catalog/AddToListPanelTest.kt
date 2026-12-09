@@ -23,6 +23,7 @@ import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.ListItemView
 import cz.stremiooffline.tv.data.ListOwner
 import cz.stremiooffline.tv.data.ListSummary
+import cz.stremiooffline.tv.data.ListSource
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.ui.FakeTvApi
 import kotlinx.coroutines.CompletableDeferred
@@ -147,6 +148,21 @@ class AddToListPanelTest {
 
     compose.onNodeWithTag(TagAddToListPanel).assertDoesNotExist()
     compose.onNodeWithTag(TagCatalogAddToList).assertIsFocused()
+  }
+
+  @Test
+  fun `a linked own list is not offered for adding titles`() {
+    val linked = list().copy(
+      name = "MDBList weekend",
+      source = ListSource(kind = "mdblist", url = "https://mdblist.com/lists/ada/weekend"),
+    )
+    val fake = api(linked)
+    mount(fake)
+    openPanel()
+    compose.waitUntil(5_000) { fake.listsCalls == 1 }
+
+    compose.onNodeWithTag(addToListOptionTag("own")).assertDoesNotExist()
+    compose.onNodeWithTag(TagAddToListCreateOnWeb).assertExists()
   }
 
   @Test

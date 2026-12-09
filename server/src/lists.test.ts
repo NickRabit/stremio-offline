@@ -8,6 +8,7 @@ import {
   itemVisible,
   ListStore,
   sortItems,
+  type NewListItem,
   type StoredListItem,
 } from "./lists.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
@@ -249,6 +250,191 @@ test("overlapping writes keep every item and give it a distinct position", async
   assert.equal(items.length, 12);
   assert.deepEqual(items.map((item) => item.position), Array.from({ length: 12 }, (_, index) => index));
   assert.equal((await database.get<{ count: number }>("SELECT count(*) AS count FROM list_items WHERE list_id = ?", ["lst_000000000008"]))?.count, 12);
+});
+
+const linked = (id: number) => ({
+  kind: "mdblist" as const,
+  id,
+  url: "https://mdblist.com/lists/ada/weekend",
+  syncedAt: "2026-01-01T00:00:00.000Z",
+});
+
+const newItem = (titleId: string, name = titleId): NewListItem => ({
+  type: "movie",
+  titleId,
+  name,
+  origins: { catalog: true, remote: [] },
+});
+
+const statementTable = (sql: string): string => {
+  const match = /\b(?:INSERT INTO|UPDATE|DELETE FROM)\s+([a-z_]+)/i.exec(sql);
+  return match?.[1] ?? "other";
+};
+
+test("migration 22 adds source and malformed JSON reads as unlinked without a rewrite", async (t) => {
+  const state = await fixture(t);
+  const version = await state.database.get<{ user_version: number }>("PRAGMA user_version");
+  assert.equal(version?.user_version, 22);
+  await state.database.run("INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 0, ?, ?)", [
+    "lst_old", "owner", "Old", "manual", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z",
+  ]);
+  await state.database.run("UPDATE lists SET source = ? WHERE id = ?", ["{", "lst_old"]);
+  const lists = new ListStore();
+  lists.attachDatabase(state.database);
+  await lists.load();
+  assert.equal(lists.get("lst_old")?.source, undefined);
+  const stored = await state.database.get<{ source: string }>("SELECT source FROM lists WHERE id = ?", ["lst_old"]);
+  assert.equal(stored?.source, "{");
+});
+
+test("update carries a linked source into the in-memory list", async (t) => {
+  const { database } = await fixture(t);
+  const lists = new ListStore();
+  lists.attachDatabase(database);
+  await lists.load();
+  await lists.create("owner", { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_link_update", {
+    source: linked(7),
+  });
+  const updated = await lists.update("lst_link_update", { name: "Renamed" }, "2026-01-02T00:00:00.000Z");
+  assert.equal(updated.source?.id, 7);
+  assert.equal(lists.get("lst_link_update")?.source?.id, 7);
+});
+
+test("create writes a list, source and items in one transaction", async (t) => {
+  const state = await fixture(t);
+  let batches = 0;
+  const database = new Proxy(state.database, {
+    get(target, property) {
+      if (property === "batch") return async (statements: Statement[]) => { batches += 1; return target.batch(statements); };
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as AppDatabase;
+  const lists = new ListStore();
+  lists.attachDatabase(database);
+  await lists.load();
+  const created = await lists.create("owner", { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_create_sync", {
+    source: linked(9),
+    items: [newItem("tt1"), newItem("tt2")],
+  });
+  assert.equal(created.source?.id, 9);
+  assert.equal(batches, 1);
+  assert.deepEqual(lists.items(created.id).map((item) => [item.titleId, item.position]), [["tt1", 0], ["tt2", 1]]);
+});
+
+test("commitSync writes one lists row for an unchanged set and only changed item rows otherwise", async (t) => {
+  const state = await fixture(t);
+  const counts = new Map<string, number>();
+  const database = new Proxy(state.database, {
+    get(target, property) {
+      if (property === "batch") {
+        return async (statements: Statement[]) => {
+          for (const statement of statements) {
+            const table = statementTable(statement.sql);
+            counts.set(table, (counts.get(table) ?? 0) + 1);
+          }
+          return target.batch(statements);
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as AppDatabase;
+  const lists = new ListStore();
+  lists.attachDatabase(database);
+  await lists.load();
+  await lists.create("owner", { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_commit", {
+    source: linked(5),
+    items: [
+      { ...newItem("tt1", "One"), poster: "https://old/one.jpg" },
+      newItem("tt2", "Two"),
+    ],
+  });
+  counts.clear();
+  await lists.commitSync("lst_commit", 5, {
+    ok: true,
+    items: [
+      { ...newItem("tt1", "One"), poster: "https://old/one.jpg" },
+      newItem("tt2", "Two"),
+    ],
+    skipped: 0,
+    truncated: false,
+  }, "2026-01-02T00:00:00.000Z");
+  assert.deepEqual(Object.fromEntries(counts), { lists: 1 });
+
+  counts.clear();
+  const before = lists.items("lst_commit")[0]!;
+  await lists.commitSync("lst_commit", 5, {
+    ok: true,
+    items: [
+      { ...newItem("tt1", "One"), poster: "https://new/one.jpg" },
+      newItem("tt3", "Three"),
+    ],
+    skipped: 1,
+    truncated: true,
+  }, "2026-01-03T00:00:00.000Z");
+  assert.deepEqual(Object.fromEntries(counts), { list_items: 3, lists: 1 });
+  assert.equal(lists.items("lst_commit")[0]!.addedAt, before.addedAt);
+  assert.equal(lists.get("lst_commit")?.source?.truncated, true);
+});
+
+test("commitSync failure and stale source targets write nothing to items", async (t) => {
+  const state = await fixture(t);
+  const counts = new Map<string, number>();
+  const database = new Proxy(state.database, {
+    get(target, property) {
+      if (property === "batch") {
+        return async (statements: Statement[]) => {
+          for (const statement of statements) {
+            const table = statementTable(statement.sql);
+            counts.set(table, (counts.get(table) ?? 0) + 1);
+          }
+          return target.batch(statements);
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as AppDatabase;
+  const lists = new ListStore();
+  lists.attachDatabase(database);
+  await lists.load();
+  await lists.create("owner", { name: "Linked", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_fail", {
+    source: linked(3),
+    items: [newItem("tt1")],
+  });
+  counts.clear();
+  await lists.commitSync("lst_fail", 3, { ok: false, error: "quota" }, "2026-01-02T00:00:00.000Z");
+  assert.deepEqual(Object.fromEntries(counts), { lists: 1 });
+  assert.equal(lists.get("lst_fail")?.source?.error, "quota");
+
+  counts.clear();
+  assert.deepEqual(await lists.commitSync("lst_fail", 99, {
+    ok: true, items: [newItem("tt2")], skipped: 0, truncated: false,
+  }, "2026-01-03T00:00:00.000Z"), { committed: false, added: 0, removed: 0, changed: 0 });
+  assert.deepEqual(Object.fromEntries(counts), {});
+  assert.deepEqual(lists.items("lst_fail").map((item) => item.titleId), ["tt1"]);
+  await lists.remove("lst_fail");
+  assert.equal((await lists.commitSync("lst_fail", 3, {
+    ok: true, items: [newItem("tt2")], skipped: 0, truncated: false,
+  }, "2026-01-04T00:00:00.000Z")).committed, false);
+});
+
+test("addItems appends in order, skips present keys and stops at 1000", async (t) => {
+  const { database } = await fixture(t);
+  const lists = new ListStore();
+  lists.attachDatabase(database);
+  await lists.load();
+  await lists.create("owner", { name: "Import", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_add_many");
+  await lists.addItem("lst_add_many", { ...newItem("tt1"), origins: { catalog: true, remote: [] } }, "2026-01-01T00:00:00.000Z");
+  const added = await lists.addItems("lst_add_many", [
+    newItem("tt1"),
+    newItem("tt2"),
+    ...Array.from({ length: 1000 }, (_, index) => newItem(`ttx${index}`)),
+  ], "2026-01-02T00:00:00.000Z");
+  assert.equal(added, 999);
+  assert.equal(lists.items("lst_add_many").length, 1000);
+  assert.deepEqual(lists.items("lst_add_many").slice(0, 2).map((item) => item.titleId), ["tt1", "tt2"]);
 });
 
 test("sortItems implements every list order", () => {

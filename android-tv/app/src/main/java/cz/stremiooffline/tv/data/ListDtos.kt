@@ -9,6 +9,15 @@ data class ListOwner(val id: String = "", val name: String = "")
 data class ListShare(val id: String = "", val name: String = "")
 
 @Serializable
+data class ListSource(
+  val kind: String = "",
+  val url: String = "",
+  val syncedAt: String? = null,
+  val error: String? = null,
+  val truncated: Boolean? = null,
+)
+
+@Serializable
 data class ListSummary(
   val id: String = "",
   val name: String = "",
@@ -21,6 +30,7 @@ data class ListSummary(
   val posters: List<String> = emptyList(),
   val updatedAt: String = "",
   val shares: List<ListShare>? = null,
+  val source: ListSource? = null,
 )
 
 @Serializable
