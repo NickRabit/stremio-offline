@@ -1,7 +1,9 @@
 # Trakt and Simkl
 
 Status: proposed. Written on 2026-12-10 against `main` at 0.7.230. Nothing here
-is built yet. Facts about Trakt and Simkl were read from their public
+is built yet. It builds on [watch history](watch-history-spec.md), which the
+owner chose on 2026-12-10 to build first: imports land in its per-episode
+watched state and sends start from it. Facts about Trakt and Simkl were read from their public
 documentation on 2026-12-10 (see [Sources](#sources)); nothing was measured
 against the live services. Points that still need a measurement are listed in
 [Open questions](#open-questions-to-settle-in-slice-1).
@@ -56,34 +58,24 @@ lists beyond the watchlist (MDBList already links Trakt lists, see
 watchlist from here, rewatch counts, and Simkl's anime-specific numbering
 beyond what TMDB and IMDb ids give.
 
-## What the app stores today, and what that means here
+## Where imported data lands
 
-Read from `server/src/routes/personal.ts` and `server/src/store.ts` at 0.7.230.
-Personal state lives in the `personal_rows` table, per account and domain:
+[Watch history](watch-history-spec.md) gives every account a watched state per
+film and episode (`watched_items`), unbounded, beside the existing pointer of
+where the account is in each show (`watchedSeries`) and the unfinished
+positions (`progress`, newest 60). An import maps onto them:
 
-| Domain | Content | Bound |
-| --- | --- | --- |
-| `progress` | Unfinished positions, keyed `movie:<id>` or `series:<id>:<s>:<e>` (or `file:` for unbound files) | newest 60 |
-| `watchedSeries` | One marker per show: the latest finished episode | newest 60 |
-| `watchedTitles` | Finished films, `movie:<imdb or tmdb:N>` with `finishedAt` | newest 2 000 |
-| `watchlist` | Starred catalogue titles (part of Favourites) | none |
-| `remoteMedia` | Jellyfin, Emby and Plex positions and favourites | per item |
-
-There is **no per-episode watched history**: a series is remembered as the
-last episode finished. A Trakt history import therefore maps onto these
-structures rather than copying Trakt one to one:
-
-- watched films → `watchedTitles` (the 2 000 bound stays; the newest win);
-- watched episodes → one `watchedSeries` marker per show, at the highest
-  episode watched, only when newer than the local marker;
+- watched films and episodes → `watched_items` rows with `origin =
+  import:trakt` (or `import:simkl`), the service's play count and last watched
+  time; a local row is only raised, never lowered, and an explicit local
+  *Mark unwatched* newer than the service's last view wins;
+- the show pointer moves to the latest episode watched on the service only
+  when that episode is later than the local pointer, so following never skips
+  or deletes on the strength of an import it would not have done for a local
+  view;
 - playback positions (`/sync/playback`) → `progress`, only when the title has
-  no newer local row and the position is between the existing 30 s floor and
+  no newer local row and the position lies between the existing 30 s floor and
   the finished threshold.
-
-The 60-row bounds mean a large history imports only its newest part. That is
-the same as what the app would have kept had the viewing happened here, so v1
-does not raise them. A full episode history is a separate decision (see
-[Decisions for the owner](#decisions-for-the-owner)).
 
 ## Which Trakt app the requests use
 
@@ -156,9 +148,9 @@ interface.
 
 ## Sending: an outbox, not a fire-and-forget call
 
-When `POST /api/progress` decides a title is finished (the `finished` branch
-that already writes `watchedTitles` and `watchedSeries`), it also writes one
-outbox row in the same store write, for each connected service of that
+When a title becomes watched, by playing past the finished threshold or by
+*Mark watched* (see [watch history](watch-history-spec.md)), the same store
+write adds one outbox row for each connected service of that
 account: `tracker_outbox (id, user_id, provider, item, watched_at, attempts,
 next_at)`.
 
@@ -250,11 +242,10 @@ clearly labelled as unofficial.
    project app.
 2. **Watchlist and Favourites**: a separate Home row (recommended for v1) or
    merged into Favourites.
-3. **Full episode history**: keep v1 within today's structures (recommended),
-   or add a per-episode watched table so a series shows every episode watched
-   on Trakt, not only the latest. The table would also improve the title
-   detail here, but it is a larger change of its own.
-4. **Simkl in v1** or after Trakt has run in daily use (recommended: after).
+3. **Simkl in v1** or after Trakt has run in daily use (recommended: after).
+
+Decided on 2026-12-10: the per-episode watch history comes first, as its own
+step ([watch history](watch-history-spec.md)).
 
 ## Security review checklist
 
@@ -284,14 +275,17 @@ endpoints and never call the real services in CI.
 2. **Send finished titles** — the outbox written with the finished decision,
    the delivery worker with batching, backoff and the 401/420/429 rules.
 3. **Import and incremental sync** — first full read, `last_activities`,
-   mapping into `watchedTitles`, `watchedSeries` and `progress`, the counts of
-   skipped items, **Sync now**.
+   mapping into `watched_items`, the show pointer and `progress`, the counts
+   of skipped items, **Sync now**.
 4. **Watchlist Home row** — web, desktop and Android TV.
 5. **Android TV connect** — the code and QR screen in the TV's settings.
 6. **Simkl** — the PIN adapter and the same send and read paths.
 
+Before slice 1: slices 1 to 3 of [watch history](watch-history-spec.md).
+
 Later: live scrobbling with start and pause, adding to the watchlist from
-here, ratings, a per-episode history (decision 3), a one-time Stremio import.
+here, ratings, sending *Mark unwatched* as a history removal, a one-time
+Stremio import.
 
 ## Open questions to settle in slice 1
 
