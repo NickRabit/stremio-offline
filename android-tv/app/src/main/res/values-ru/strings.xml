@@ -147,6 +147,7 @@
   <string name="episodes_mark_up_to_watched">Отметить как просмотренное до %1$s</string>
   <string name="episodes_mark_show_watched">Отметить весь сериал как просмотренный</string>
   <string name="episodes_mark_show_unwatched">Отметить весь сериал как непросмотренный</string>
+  <string name="episodes_mark_failed">Не удалось сохранить отметку о просмотре.</string>
   <string name="downloads_waiting_debrid">Жду Реал-Дебрид.</string>
   <string name="err_torrent_not_playable">Торрент нельзя воспроизводить напрямую. Добавьте его в библиотеку.</string>
   <string name="err_download_library_not_allowed">Эта учетная запись не может загружать файлы в библиотеку.</string>

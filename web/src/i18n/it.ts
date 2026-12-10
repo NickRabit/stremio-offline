@@ -800,6 +800,7 @@ export const it: Catalog = {
   "episodes.markUpToWatched": "Segna come visto fino a {episode}",
   "episodes.markShowWatched": "Segna tutta la serie come vista",
   "episodes.markShowUnwatched": "Segna tutta la serie come non vista",
+  "episodes.markFailed": "Non è stato possibile salvare il segno di visione.",
   "episodes.downloadSeason": "Scarica tutta la stagione {season}",
   "episodes.downloadSpecials": "Scarica tutti gli episodi speciali",
   "episodes.downloadShow": "Scarica tutta la serie",

@@ -800,6 +800,7 @@ export const de: Catalog = {
   "episodes.markUpToWatched": "Bis {episode} als gesehen markieren",
   "episodes.markShowWatched": "Ganze Serie als gesehen markieren",
   "episodes.markShowUnwatched": "Ganze Serie als ungesehen markieren",
+  "episodes.markFailed": "Die Gesehen-Markierung konnte nicht gespeichert werden.",
   "episodes.downloadSeason": "Laden Sie die gesamte Staffel {season} herunter",
   "episodes.downloadSpecials": "Alle Sonderfolgen herunterladen",
   "episodes.downloadShow": "Laden Sie die gesamte Serie herunter",

@@ -109,6 +109,8 @@ open class FakeTvApi : TvApi {
   val markWatchedCalls: MutableList<MarkWatchedDto> = mutableListOf()
   var watchedTitleFailure: ApiError? = null
   var markWatchedFailure: ApiError? = null
+  /** When set, a mark waits on it, so a test can close the screen that asked while it is in flight. */
+  var markWatchedGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
   var browseCalls: MutableList<Pair<String?, Int>> = mutableListOf()
   /** Every browse call with the whole query it carried, so a test can name what was asked. */
   val browseRequests: MutableList<BrowseRequest> = mutableListOf()
@@ -549,6 +551,7 @@ open class FakeTvApi : TvApi {
 
   override suspend fun markWatched(request: MarkWatchedDto): WatchedTitleDto {
     markWatchedCalls += request
+    markWatchedGate?.await()
     markWatchedFailure?.let { throw it }
     val key = "${request.type}:${request.id}"
     val current = watchedAnswers[key] ?: WatchedTitleDto()

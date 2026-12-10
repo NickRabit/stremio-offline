@@ -800,6 +800,7 @@ export const ptBR: Catalog = {
   "episodes.markUpToWatched": "Marcar como assistido até {episode}",
   "episodes.markShowWatched": "Marcar a série inteira como assistida",
   "episodes.markShowUnwatched": "Marcar a série inteira como não assistida",
+  "episodes.markFailed": "Não foi possível salvar a marcação de assistido.",
   "episodes.downloadSeason": "Baixe toda a temporada {season}",
   "episodes.downloadSpecials": "Baixar todos os episódios especiais",
   "episodes.downloadShow": "Baixe toda a série",

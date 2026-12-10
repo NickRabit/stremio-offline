@@ -322,7 +322,7 @@ fun CatalogDetailScreen(
 
   val streamType = meta.type ?: args.type
   val isSeries = streamType == "series"
-  val marks = rememberWatchMarks(api, streamType, args.meta.id)
+  val marks = rememberWatchMarks(api, streamType, args.meta.id, restoreToken)
   val follow = rememberCatalogFollow(api, args.meta.id, access.follow && args.backend.catalogue && isSeries)
   val addToList = rememberCatalogAddToList(
     api,
@@ -1508,16 +1508,7 @@ fun CatalogDetailScreen(
           enabled = !ui.forget.busy,
         ) {
           if (marks.filmUnwatchOnly(forgetKeys)) {
-            if (ui.forget.busy) return@catalogAction
-            ui.forget.busy = true
-            scope.launch {
-              try {
-                marks.mark("title", null, null, false)
-                marks.reload()
-              } finally {
-                ui.forget.busy = false
-              }
-            }
+            marks.launchMark("title", null, null, false)
           } else {
             ui.forget.panelOpen = true
           }

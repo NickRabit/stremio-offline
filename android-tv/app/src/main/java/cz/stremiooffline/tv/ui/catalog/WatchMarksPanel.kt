@@ -2,7 +2,6 @@ package cz.stremiooffline.tv.ui.catalog
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -11,7 +10,6 @@ import androidx.compose.ui.res.stringResource
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.ui.detail.WatchMarks
-import kotlinx.coroutines.launch
 
 const val TagWatchMarksPanel = "watch_marks_panel"
 
@@ -24,7 +22,6 @@ internal fun WatchMarksPanel(
   videos: List<VideoDto>,
   onDone: () -> Unit,
 ) {
-  val scope = rememberCoroutineScope()
   val initialFocus = remember { FocusRequester() }
   val season = video.season
   val episode = video.episode
@@ -47,15 +44,8 @@ internal fun WatchMarksPanel(
 
   fun mark(actionScope: String, actionSeason: Int?, actionEpisode: Int?, watched: Boolean) {
     if (marks.busy) return
-    marks.busy = true
-    scope.launch {
-      try {
-        marks.mark(actionScope, actionSeason, actionEpisode, watched)
-      } finally {
-        close()
-        marks.busy = false
-      }
-    }
+    marks.launchMark(actionScope, actionSeason, actionEpisode, watched)
+    close()
   }
 
   SidePanel(

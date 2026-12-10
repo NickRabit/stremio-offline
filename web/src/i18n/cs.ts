@@ -860,6 +860,7 @@ export const cs: Catalog = {
   "episodes.markUpToWatched": "Označit jako zhlédnuté až po {episode}",
   "episodes.markShowWatched": "Označit celý seriál jako zhlédnutý",
   "episodes.markShowUnwatched": "Označit celý seriál jako nezhlédnutý",
+  "episodes.markFailed": "Označení zhlédnutí se nepodařilo uložit.",
   "episodes.downloadSeason": "Stáhnout celou {season}. sérii",
   "episodes.downloadSpecials": "Stáhnout všechny speciály",
   "episodes.downloadShow": "Stáhnout celý seriál",

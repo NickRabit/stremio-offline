@@ -130,6 +130,16 @@ internal fun SeriesRows(
   var episodesFocused by remember { mutableStateOf(false) }
   val focusIndex = episodes.indexOfFirst { focusVideo?.id != null && it.id == focusVideo.id }
   val focusAnchor = focusIndex.takeIf { it >= 0 } ?: episodes.indices.firstOrNull()
+  // A focus return names a card of this row: bring it into the row so its own effect can take
+  // focus, and drop a request whose card is not in the season on screen, so it cannot fire later.
+  LaunchedEffect(returnFocusTo, current) {
+    if (returnFocusTo == null) return@LaunchedEffect
+    val target = episodes.indexOfFirst { it.id == returnFocusTo }
+    when {
+      target < 0 -> onFocusReturned()
+      episodeState.layoutInfo.visibleItemsInfo.none { it.index == target } -> episodeState.scrollToItem(target)
+    }
+  }
   LaunchedEffect(current, focusIndex) {
     // One earlier card stays fully in view, so the row still reads as a sequence.
     if (focusIndex > 1 && !episodesFocused) episodeState.scrollToItem(focusIndex - 1)

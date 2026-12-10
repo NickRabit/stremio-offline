@@ -802,6 +802,7 @@ export const pl: Catalog = {
   "episodes.markUpToWatched": "Oznacz jako obejrzane do {episode}",
   "episodes.markShowWatched": "Oznacz całą serię jako obejrzaną",
   "episodes.markShowUnwatched": "Oznacz całą serię jako nieobejrzaną",
+  "episodes.markFailed": "Nie udało się zapisać oznaczenia obejrzenia.",
   "episodes.downloadSeason": "Pobierz cały sezon {season}",
   "episodes.downloadSpecials": "Pobierz wszystkie odcinki specjalne",
   "episodes.downloadShow": "Pobierz całą serię",

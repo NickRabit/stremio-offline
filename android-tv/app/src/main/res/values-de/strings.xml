@@ -147,6 +147,7 @@
   <string name="episodes_mark_up_to_watched">Bis %1$s als gesehen markieren</string>
   <string name="episodes_mark_show_watched">Ganze Serie als gesehen markieren</string>
   <string name="episodes_mark_show_unwatched">Ganze Serie als ungesehen markieren</string>
+  <string name="episodes_mark_failed">Die Gesehen-Markierung konnte nicht gespeichert werden.</string>
   <string name="downloads_waiting_debrid">Warten auf Real-Debrid.</string>
   <string name="err_torrent_not_playable">Ein Torrent kann nicht direkt abgespielt werden. Fügen Sie es mit „Zur Bibliothek“ hinzu.</string>
   <string name="err_download_library_not_allowed">Dieses Konto darf nicht in die Bibliothek heruntergeladen werden.</string>

@@ -147,6 +147,7 @@
   <string name="episodes_mark_up_to_watched">Označiť ako vzhliadnuté až po %1$s</string>
   <string name="episodes_mark_show_watched">Označiť celý seriál ako vzhliadnutý</string>
   <string name="episodes_mark_show_unwatched">Označiť celý seriál ako nevzhliadnutý</string>
+  <string name="episodes_mark_failed">Označenie pozretia sa nepodarilo uložiť.</string>
   <string name="downloads_waiting_debrid">Čakanie na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrent nie je možné prehrať priamo. Pridajte ho do knižnice.</string>
   <string name="err_download_library_not_allowed">Tento účet sa nemusí stiahnuť do knižnice.</string>

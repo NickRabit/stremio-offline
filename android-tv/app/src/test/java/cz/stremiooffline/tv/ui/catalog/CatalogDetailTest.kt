@@ -979,11 +979,71 @@ class CatalogDetailTest {
   fun `disabled watched state leaves episode cards as they were`() {
     val api = seriesApi()
     api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    // The old rule still holds: the episodes before the one to continue read as finished.
+    api.progressEntries = listOf(
+      ProgressEntryDto(
+        key = "series:tt1:1:2",
+        position = 100.0,
+        duration = 600.0,
+        title = "Show · Two",
+        series = ProgressEntryDto.Series("tt1", "Show", 1, 2),
+      ),
+    )
     mount(api, seriesArgs())
     compose.waitUntil(5_000) { api.watchedTitleCalls.contains("series" to "tt1") }
 
-    assertFalse(completed(v1()))
+    compose.waitUntil(5_000) { completed(v1()) }
     assertFalse(completed(v2()))
+  }
+
+  @Test
+  fun `watched marks are read again when the player returns`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    val token = mutableIntStateOf(0)
+    compose.setContent {
+      CatalogDetailScreen(
+        api = api,
+        args = seriesArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+        restoreToken = token.intValue,
+      )
+    }
+    compose.waitUntil(5_000) { completed(v1()) }
+    assertFalse(completed(v2()))
+
+    // Episode two was played to the end while the player was up.
+    api.watchedAnswers["series:tt1"] = completedAnswer().copy(
+      episodes = completedAnswer().episodes.map { it.copy(watched = true) },
+    )
+    compose.runOnIdle { token.intValue = 1 }
+
+    compose.waitUntil(5_000) { completed(v2()) }
+  }
+
+  @Test
+  fun `a mark still lands when the panel closes before the server answers`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    val gate = CompletableDeferred<Unit>()
+    api.markWatchedGate = gate
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { completed(v1()) }
+
+    compose.onNodeWithTag(episodeCardTag(v2()))
+      .performSemanticsAction(SemanticsActions.OnLongClick)
+    compose.onNodeWithTag(watchMarksOptionTag("episode"))
+      .performSemanticsAction(SemanticsActions.OnClick)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(hasTestTag(TagWatchMarksPanel)).fetchSemanticsNodes().isEmpty()
+    }
+    gate.complete(Unit)
+
+    compose.waitUntil(5_000) { completed(v2()) }
   }
 
   @Test

@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.DetailApi
 import cz.stremiooffline.tv.data.MarkWatchedDto
@@ -69,6 +72,8 @@ internal class WatchMarks(
   var panelFor: VideoDto? by mutableStateOf(null)
   var returnFocusTo: String? by mutableStateOf(null)
   var busy: Boolean by mutableStateOf(false)
+  /** How many marks the server refused or never answered; each one shows a notice. */
+  var failures: Int by mutableStateOf(0)
 
   private var sequence = 0
   private var shown = 0
@@ -126,6 +131,25 @@ internal class WatchMarks(
     }
   }
 
+  /**
+   * Sends a mark on the detail's own scope, so closing the panel that asked for it does not cancel
+   * the request half way; a refused mark counts as a failure and the shown state is read again.
+   */
+  fun launchMark(markScope: String, season: Int?, episode: Int?, watched: Boolean) {
+    if (busy || !active) return
+    busy = true
+    scope.launch {
+      try {
+        if (!mark(markScope, season, episode, watched)) {
+          failures++
+          reload()
+        }
+      } finally {
+        busy = false
+      }
+    }
+  }
+
   private val eligible: Boolean
     get() = (type == "movie" || type == "series") && CatalogueId.matches(id)
 
@@ -137,9 +161,14 @@ internal class WatchMarks(
 }
 
 @Composable
-internal fun rememberWatchMarks(api: DetailApi, type: String, id: String): WatchMarks {
+internal fun rememberWatchMarks(api: DetailApi, type: String, id: String, restoreToken: Int = 0): WatchMarks {
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
   val marks = remember(api, type, id) { WatchMarks(api, type, id, scope) }
-  LaunchedEffect(marks) { marks.reload() }
+  // Read again whenever the player hands the detail back: an episode played to the end is watched.
+  LaunchedEffect(marks, restoreToken) { marks.reload() }
+  LaunchedEffect(marks, marks.failures) {
+    if (marks.failures > 0) Toast.makeText(context, R.string.episodes_mark_failed, Toast.LENGTH_SHORT).show()
+  }
   return marks
 }

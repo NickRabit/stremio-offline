@@ -802,6 +802,7 @@ export const ru: Catalog = {
   "episodes.markUpToWatched": "Отметить как просмотренное до {episode}",
   "episodes.markShowWatched": "Отметить весь сериал как просмотренный",
   "episodes.markShowUnwatched": "Отметить весь сериал как непросмотренный",
+  "episodes.markFailed": "Не удалось сохранить отметку о просмотре.",
   "episodes.downloadSeason": "Скачать весь сезон {season}",
   "episodes.downloadSpecials": "Скачать все специальные эпизоды",
   "episodes.downloadShow": "Скачать всю серию",

@@ -863,6 +863,7 @@ export const en = {
   "episodes.markUpToWatched": "Mark watched up to {episode}",
   "episodes.markShowWatched": "Mark the whole series watched",
   "episodes.markShowUnwatched": "Mark the whole series unwatched",
+  "episodes.markFailed": "The watched mark could not be saved.",
   "episodes.downloadSeason": "Download all of season {season}",
   "episodes.downloadSpecials": "Download all specials",
   "episodes.downloadShow": "Download the whole series",

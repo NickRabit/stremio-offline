@@ -147,6 +147,7 @@
   <string name="episodes_mark_up_to_watched">Oznacz jako obejrzane do %1$s</string>
   <string name="episodes_mark_show_watched">Oznacz całą serię jako obejrzaną</string>
   <string name="episodes_mark_show_unwatched">Oznacz całą serię jako nieobejrzaną</string>
+  <string name="episodes_mark_failed">Nie udało się zapisać oznaczenia obejrzenia.</string>
   <string name="downloads_waiting_debrid">Czekam na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrentu nie można odtwarzać bezpośrednio. Dodaj go za pomocą Do biblioteki.</string>
   <string name="err_download_library_not_allowed">Z tego konta nie można pobrać plików do biblioteki.</string>

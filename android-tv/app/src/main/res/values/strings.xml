@@ -147,6 +147,7 @@
   <string name="episodes_mark_up_to_watched">Mark watched up to %1$s</string>
   <string name="episodes_mark_show_watched">Mark the whole series watched</string>
   <string name="episodes_mark_show_unwatched">Mark the whole series unwatched</string>
+  <string name="episodes_mark_failed">The watched mark could not be saved.</string>
   <string name="downloads_waiting_debrid">Waiting for Real-Debrid.</string>
   <string name="err_torrent_not_playable">A torrent cannot be played directly. Add it with To library.</string>
   <string name="err_download_library_not_allowed">This account may not download to the library.</string>

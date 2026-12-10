@@ -802,6 +802,7 @@ export const sk: Catalog = {
   "episodes.markUpToWatched": "Označiť ako vzhliadnuté až po {episode}",
   "episodes.markShowWatched": "Označiť celý seriál ako vzhliadnutý",
   "episodes.markShowUnwatched": "Označiť celý seriál ako nevzhliadnutý",
+  "episodes.markFailed": "Označenie pozretia sa nepodarilo uložiť.",
   "episodes.downloadSeason": "Stiahnuť celú sezónu {season}",
   "episodes.downloadSpecials": "Stiahnuť všetky špeciálne epizódy",
   "episodes.downloadShow": "Stiahnite si celú sériu",
