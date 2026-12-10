@@ -13,7 +13,7 @@ Rechecked against `origin/main` at `71efaf96` (0.7.230) on 2026-12-10.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
-TV is built and waits only for its acceptance run on a real television. No
+TV is built and works on a real television (owner, 2026-12-10). No
 numbered row is left; the next order is the owner's choice among the
 **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
@@ -51,7 +51,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
-| Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
+| Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). The owner confirmed it works on a real Samsung TV on 2026-12-10. See [Samsung TV addon](#samsung-tv-addon). |
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
@@ -579,9 +579,9 @@ as its own row, with genres, paging and search. Titles open their detail and
 sources through the NAS: local copies first, then Jellyfin and Emby versions,
 then the account's addon sources. Subtitle files beside a library video and
 the external subtitles of a Jellyfin or Emby version reach the TV as WebVTT,
-converted to UTF-8. Continue watching stays the TV client's own. What remains
-is the Samsung acceptance run at the end of this section on a real TV, with
-both clients. The text below is the plan the work followed.
+converted to UTF-8. Continue watching stays the TV client's own. The owner
+confirmed on 2026-12-10 that it works on a real Samsung TV. The text below is
+the plan the work followed.
 
 Proposed for households using Stremio or Nuvio on Samsung Tizen. Install one
 private addon in the TV client's account and select Stremio Offline on a film
@@ -875,7 +875,7 @@ attack, 250 ms release) and a soft limiter. A follow-up confined the processor
 to players where night audio is on. The silence on a Shield, Samsung TV and
 Sonos Arc it was meant to fix came from E-AC-3 7.1, which Media3 sends on a
 7.1 output; 0.7.224 sends it with the 5.1 layout that plays there (see
-playback.md). Still to confirm on that Shield. Switching the
+playback.md); the owner confirmed it plays on the Shield on 2026-12-10. Switching the
 option reloads the stream at the same position. The row names passthrough from
 the codec in use and the TV's declared passthrough formats; checking that on
 the Philips set with a receiver is still to do.
