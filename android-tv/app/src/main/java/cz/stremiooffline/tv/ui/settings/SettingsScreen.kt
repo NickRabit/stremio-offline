@@ -106,6 +106,7 @@ const val TagSettingsRowHideSpoilers = "settings_row_hide_spoilers"
 const val TagSettingsRowResumeOpen = "settings_row_resume_open"
 const val TagSettingsRowHomeLayout = "settings_row_home_layout"
 const val TagSettingsRowPreferConversion = "settings_row_prefer_conversion"
+const val TagSettingsRowIdleScreen = "settings_row_idle_screen"
 const val TagSettingsRowClearHistory = "settings_row_clear_history"
 const val TagSettingsRowDevice = "settings_row_device"
 const val TagSettingsRowVersion = "settings_row_version"
@@ -136,6 +137,7 @@ fun SettingsRoute(
   focusRequester: FocusRequester,
   onSignOut: () -> Unit,
   onLocale: (String) -> Unit,
+  onIdleScreenMinutes: (Int) -> Unit = {},
   /** Reports a finished action to the shell's notice; the cleared history is shown this way. */
   onHint: (String) -> Unit = {},
   canSwitch: Boolean = false,
@@ -162,6 +164,7 @@ fun SettingsRoute(
   // in the account settings the screen patches.
   val preferences = remember(context) { TvPreferences(context) }
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
+  var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
   val appVersion = remember(context) { appVersionOf(context) }
   val device = remember {
     listOfNotNull(Build.MODEL.takeIf { !it.isNullOrBlank() }, "Android ${Build.VERSION.RELEASE}".takeIf { Build.VERSION.RELEASE?.isNotBlank() == true })
@@ -209,6 +212,12 @@ fun SettingsRoute(
     onPreferConversion = {
       preferConversion = !preferConversion
       preferences.preferConversion = preferConversion
+    },
+    idleScreenMinutes = idleScreenMinutes,
+    onIdleScreenMinutes = {
+      idleScreenMinutes = nextIdleScreenMinutes(idleScreenMinutes)
+      preferences.idleScreenMinutes = idleScreenMinutes
+      onIdleScreenMinutes(idleScreenMinutes)
     },
     diagnosticsValue = diagnosticsValue,
     onSendDiagnostics = { viewModel.sendDiagnostics(appVersion, device, AppLog.readCrash(crashFile)) },
@@ -259,6 +268,8 @@ fun SettingsScreen(
   onOpenHomeLayout: () -> Unit = {},
   preferConversion: Boolean,
   onPreferConversion: () -> Unit,
+  idleScreenMinutes: Int = 10,
+  onIdleScreenMinutes: () -> Unit = {},
   diagnosticsValue: String? = null,
   onSendDiagnostics: () -> Unit = {},
   searchState: SearchStateDto? = null,
@@ -485,6 +496,17 @@ fun SettingsScreen(
         onToggle = onPreferConversion,
         modifier = Modifier.testTag(TagSettingsRowPreferConversion),
       )
+      ToggleRow(
+        label = stringResource(R.string.tv_idle_screen),
+        note = stringResource(R.string.tv_idle_screen_note),
+        value = if (idleScreenMinutes == 0) {
+          stringResource(R.string.tv_off)
+        } else {
+          stringResource(R.string.tv_idle_screen_after, idleScreenMinutes.toString())
+        },
+        onToggle = onIdleScreenMinutes,
+        modifier = Modifier.testTag(TagSettingsRowIdleScreen),
+      )
       InfoRow(
         label = stringResource(R.string.tv_device),
         value = listOfNotNull(deviceModel.takeIf { it.isNotBlank() }, stringResource(R.string.android_version, deviceRelease)).joinToString(" · "),
@@ -668,6 +690,11 @@ fun SettingsScreen(
       }
     }
   }
+}
+
+private fun nextIdleScreenMinutes(current: Int): Int {
+  val choices = TvPreferences.IDLE_SCREEN_CHOICES
+  return choices[(choices.indexOf(current) + 1) % choices.size]
 }
 
 @Composable

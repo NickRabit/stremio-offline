@@ -316,6 +316,10 @@ tv.nightAudioNote
 tv.nightAudioPassthrough
 tv.preferConversion
 tv.preferConversionNote
+tv.idleScreen
+tv.idleScreenNote
+tv.idleScreenAfter
+tv.idleScreenHint
 tv.on
 tv.off
 tv.chaptersButton

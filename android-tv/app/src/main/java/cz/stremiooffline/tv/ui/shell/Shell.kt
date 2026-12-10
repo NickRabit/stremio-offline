@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.shell
 
+import android.os.SystemClock
 import cz.stremiooffline.tv.ui.LocalChildAccount
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +79,7 @@ import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
+import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.diagnostics.AppLog
 import cz.stremiooffline.tv.diagnostics.CrashReporter
 import cz.stremiooffline.tv.ui.components.BrandMark
@@ -102,6 +105,7 @@ import cz.stremiooffline.tv.ui.downloads.hasActiveDownloads
 import cz.stremiooffline.tv.ui.favorites.FavoritesRoute
 import cz.stremiooffline.tv.ui.home.HomeAction
 import cz.stremiooffline.tv.ui.home.HomeScreen
+import cz.stremiooffline.tv.ui.idle.IdleHost
 import cz.stremiooffline.tv.ui.library.LibraryRoute
 import cz.stremiooffline.tv.ui.lists.ListsRoute
 import cz.stremiooffline.tv.ui.player.LibraryPlaySources
@@ -237,8 +241,13 @@ fun Shell(
   /** The switcher found nobody to switch to; the session re-reads whether it may still switch. */
   onProfilesGone: () -> Unit = {},
   onAvatarChanged: (AvatarDto?) -> Unit = {},
+  idleNow: () -> Long = SystemClock::uptimeMillis,
 ) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+  val preferencesContext = LocalContext.current
+  val idlePreferences = remember(preferencesContext) { TvPreferences(preferencesContext) }
+  var idleScreenMinutes by remember(idlePreferences) { mutableStateOf(idlePreferences.idleScreenMinutes) }
   val shellState = rememberSaveable(start, saver = ShellStateSaver) { ShellState(start) }
   val childSections = remember(child, childCatalogue) { sectionsFor(child, childCatalogue).map { it.first }.toSet() }
   val current = shellState.selected.takeUnless { child && it !in childSections } ?: Section.Home
@@ -739,6 +748,7 @@ fun Shell(
           onSwitchProfile = ::openSwitcher,
           avatar = avatar,
           onAvatarChanged = onAvatarChanged,
+          onIdleScreenMinutes = { idleScreenMinutes = it },
         )
       }
     }
@@ -917,6 +927,15 @@ fun Shell(
       Hint(noImdbNotice)
     }
   }
+
+  IdleHost(
+    api = api,
+    minutes = idleScreenMinutes,
+    blocked = player != null || lifecycleState != Lifecycle.State.RESUMED,
+    onAction = ::onHomeAction,
+    now = idleNow,
+    isBlocked = { player != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+  )
 }
 
 /** A detail covers the section it was opened from, which stays composed underneath. Without this

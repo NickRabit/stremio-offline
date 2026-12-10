@@ -326,6 +326,10 @@
   <string name="tv_night_audio_passthrough">Der Ton geht unverändert an den Verstärker, daher kann der Nachtmodus ihn nicht ändern.</string>
   <string name="tv_prefer_conversion">Serverkonvertierung bevorzugen</string>
   <string name="tv_prefer_conversion_note">Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.</string>
+  <string name="tv_idle_screen">Ruhebildschirm</string>
+  <string name="tv_idle_screen_note">Bilder aus Ihren Bibliotheken, wenn der Fernseher unbenutzt bleibt. Die Energiespareinstellungen des Fernsehers gelten weiter.</string>
+  <string name="tv_idle_screen_after">Nach %1$s Min.</string>
+  <string name="tv_idle_screen_hint">OK öffnet den Titel · jede andere Taste kehrt zurück</string>
   <string name="tv_on">Ein</string>
   <string name="tv_off">Aus</string>
   <string name="tv_chapters_button">Kapitel</string>

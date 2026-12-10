@@ -326,6 +326,10 @@
   <string name="tv_night_audio_passthrough">The sound goes to the amplifier unchanged, so night audio cannot change it.</string>
   <string name="tv_prefer_conversion">Prefer server conversion</string>
   <string name="tv_prefer_conversion_note">Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.</string>
+  <string name="tv_idle_screen">Idle screen</string>
+  <string name="tv_idle_screen_note">Pictures from your libraries when the TV is left alone. The TV\'s own sleep settings still apply.</string>
+  <string name="tv_idle_screen_after">After %1$s min</string>
+  <string name="tv_idle_screen_hint">OK opens the title · any other button returns</string>
   <string name="tv_on">On</string>
   <string name="tv_off">Off</string>
   <string name="tv_chapters_button">Chapters</string>
