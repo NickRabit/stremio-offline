@@ -73,6 +73,8 @@
   <string name="tv_path_remux">Remux · nulla viene riconvertito</string>
   <string name="tv_path_transcode">Convertito sul server</string>
   <string name="tv_player_error">Impossibile riprodurre questo video.</string>
+  <string name="tv_player_finding_source">Ricerca della sorgente in corso…</string>
+  <string name="tv_player_source_not_found">Impossibile ritrovare la sorgente. Riprova, oppure torna indietro e scegli un\'altra sorgente.</string>
   <string name="player_source_stopped_early">La sorgente ha smesso di inviare il film prima della fine.</string>
   <string name="tv_load_error">Impossibile caricare la libreria.</string>
   <string name="tv_back">Indietro</string>

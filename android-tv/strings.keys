@@ -72,6 +72,8 @@ tv.pathAudio
 tv.pathRemux
 tv.pathTranscode
 tv.playerError
+tv.playerFindingSource
+tv.playerSourceNotFound
 player.sourceStoppedEarly
 tv.loadError
 tv.back

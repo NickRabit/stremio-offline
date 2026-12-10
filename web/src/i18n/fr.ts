@@ -2466,6 +2466,8 @@ export const fr: Catalog = {
   "tv.pathRemux": "Remux · rien n'est réencodé",
   "tv.pathTranscode": "Converti sur le serveur",
   "tv.playerError": "Cette vidéo n'a pas pu être lue.",
+  "tv.playerFindingSource": "Nouvelle recherche de la source…",
+  "tv.playerSourceNotFound": "La source est introuvable. Réessayez, ou revenez en arrière et choisissez une autre source.",
   "tv.loadError": "La bibliothèque n'a pas pu être chargée.",
   "tv.homeLoadError": "La page d'accueil n'a pas pu être chargée.",
   "tv.homeUnavailable": "L'accueil n'est pas disponible pour ce compte sur ce serveur.",

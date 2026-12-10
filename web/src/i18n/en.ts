@@ -2563,6 +2563,8 @@ export const en = {
   "tv.pathRemux": "Remux · nothing re-encoded",
   "tv.pathTranscode": "Converted on the server",
   "tv.playerError": "This video could not be played.",
+  "tv.playerFindingSource": "Looking for the source again…",
+  "tv.playerSourceNotFound": "The source could not be found again. Try again, or go back and choose another source.",
   "tv.loadError": "The library could not be loaded.",
   "tv.homeLoadError": "Home could not be loaded.",
   "tv.homeUnavailable": "Home is not available for this account on this server.",

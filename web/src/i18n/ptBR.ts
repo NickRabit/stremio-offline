@@ -2466,6 +2466,8 @@ export const ptBR: Catalog = {
   "tv.pathRemux": "Remux · nada é recodificado",
   "tv.pathTranscode": "Convertido no servidor",
   "tv.playerError": "Não foi possível reproduzir este vídeo.",
+  "tv.playerFindingSource": "Procurando a fonte novamente…",
+  "tv.playerSourceNotFound": "Não foi possível encontrar a fonte novamente. Tente de novo ou volte e escolha outra fonte.",
   "tv.loadError": "Não foi possível carregar a biblioteca.",
   "tv.homeLoadError": "Não foi possível carregar a página inicial.",
   "tv.homeUnavailable": "A tela inicial não está disponível para esta conta neste servidor.",

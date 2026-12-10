@@ -2468,6 +2468,8 @@ export const pl: Catalog = {
   "tv.pathRemux": "Remux · nic nie jest ponownie kodowane",
   "tv.pathTranscode": "Konwertowane na serwerze",
   "tv.playerError": "Nie udało się odtworzyć tego wideo.",
+  "tv.playerFindingSource": "Ponowne wyszukiwanie źródła…",
+  "tv.playerSourceNotFound": "Nie udało się ponownie znaleźć źródła. Spróbuj ponownie albo wróć i wybierz inne źródło.",
   "tv.loadError": "Nie udało się wczytać biblioteki.",
   "tv.homeLoadError": "Nie udało się wczytać strony głównej.",
   "tv.homeUnavailable": "Strona główna nie jest dostępna dla tego konta na tym serwerze.",

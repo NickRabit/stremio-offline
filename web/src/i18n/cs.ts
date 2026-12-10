@@ -2559,6 +2559,8 @@ export const cs: Catalog = {
   "tv.pathRemux": "Remux · nic se nepřekódovává",
   "tv.pathTranscode": "Převádí se na serveru",
   "tv.playerError": "Video se nepodařilo přehrát.",
+  "tv.playerFindingSource": "Hledám zdroj znovu…",
+  "tv.playerSourceNotFound": "Zdroj se nepodařilo znovu najít. Zkuste to znovu, nebo se vraťte a vyberte jiný zdroj.",
   "tv.loadError": "Knihovnu se nepodařilo načíst.",
   "tv.homeLoadError": "Domovskou stránku se nepodařilo načíst.",
   "tv.homeUnavailable": "Domovská obrazovka není pro tento účet na serveru dostupná.",

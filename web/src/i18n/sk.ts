@@ -2468,6 +2468,8 @@ export const sk: Catalog = {
   "tv.pathRemux": "Remux · nič sa nekóduje",
   "tv.pathTranscode": "Konvertuje sa na serveri",
   "tv.playerError": "Toto video sa nepodarilo prehrať.",
+  "tv.playerFindingSource": "Hľadám zdroj znova…",
+  "tv.playerSourceNotFound": "Zdroj sa nepodarilo znova nájsť. Skúste to znova alebo sa vráťte a vyberte iný zdroj.",
   "tv.loadError": "Knižnicu sa nepodarilo načítať.",
   "tv.homeLoadError": "Domovskú stránku sa nepodarilo načítať.",
   "tv.homeUnavailable": "Domovská obrazovka nie je pre tento účet na serveri dostupná.",

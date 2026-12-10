@@ -338,7 +338,7 @@ class PlayerExpiredSourcesTest {
   }
 
   @Test
-  fun `a playing row the fresh list lost leaves the error, and Try again looks it up again`() {
+  fun `a playing row the fresh list lost is looked for again for a while, then said, and Try again looks it up again`() {
     val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2") }
     mount(api)
     api.expired += "srcB"
@@ -347,7 +347,18 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
     compose.waitForIdle()
     assertEquals(listOf("srcB", "srcB"), api.startedSources)
-    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    // Incident 2026-12-09: the lookup found nothing while the provider was paused and ended
+    // silently, so every Try again did nothing at all.
+    compose.onNodeWithText("Looking for the source again…").assertExists()
+    val firstLookups = api.streamsCompleted.size
+
+    passSeconds(70)
+    assertEquals(firstLookups * RENEW_PLAYING_WAITS_MS.size, api.streamsCompleted.size)
+    compose.onNodeWithText("The source could not be found again. Try again, or go back and choose another source.").assertExists()
+    assertEquals(0, compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().size)
+    val asked = api.streamsCompleted.size
+    passSeconds(60)
+    assertEquals("the looking is bounded", asked, api.streamsCompleted.size)
 
     api.relistBeta("srcB3")
     compose.onNodeWithText("Try again").assertIsFocused()
@@ -355,6 +366,25 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 3 }
 
     assertEquals(listOf("srcB", "srcB", "srcB3"), api.startedSources)
+  }
+
+  @Test
+  fun `a playing row a paused provider lists again a little later is resumed without the viewer`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2") }
+    mount(api)
+    api.expired += "srcB"
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.waitForIdle()
+    api.relistBeta("srcB2")
+    passSeconds(6)
+    compose.waitUntil(5_000) { api.startedSources.size == 3 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcB", "srcB2"), api.startedSources)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    assertEquals(0, compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().size)
   }
 
   private val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
@@ -759,6 +789,12 @@ class PlayerExpiredSourcesTest {
   }
 
   /** Lets the main looper's clock run, where the session's waits are timed, for [seconds]. */
+  /** Runs the screen's own clock, which the waits between lookups of a lost row are on. */
+  private fun passSeconds(seconds: Int) = repeat(seconds * 2) {
+    compose.mainClock.advanceTimeBy(500)
+    idleHalfSecond()
+  }
+
   private fun idleFor(seconds: Int) = repeat(seconds * 2) { idleHalfSecond() }
 
   /** Lets the main looper's clock run until [done], for 40 seconds at most. */
