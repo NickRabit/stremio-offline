@@ -553,9 +553,16 @@ class PlaybackController(
     AppLog.info("Wake restart waits for the network", mapOf("ms" to "$wait"))
     // The same start again, with any subtitles offered meanwhile: a plan rebuilt from the loading
     // state would have lost the subtitle and the quality the viewer had.
+    // The restart a lost media asked for stays its one recovery however many tries it takes.
+    val wasRecovered = recovered
+    val recoveredAt = recoveredFrom
     wakeRetry = scope.launch {
       delay(wait)
-      if (mine == generation && !released && !stopped) begin(plan?.takeIf { it.key == next.key } ?: next)
+      if (mine == generation && !released && !stopped) {
+        begin(plan?.takeIf { it.key == next.key } ?: next)
+        recovered = wasRecovered
+        recoveredFrom = recoveredAt
+      }
     }
     return true
   }

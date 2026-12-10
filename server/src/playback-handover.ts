@@ -35,11 +35,13 @@ export async function saveHandover(dataDir: string, rows: readonly ResourceSnaps
 export async function takeHandover(dataDir: string, now: number): Promise<ResourceSnapshot[]> {
   const file = path.join(dataDir, FILE);
   // A write cut short by the end of the process leaves its temp copy, with the same addresses.
-  await rm(`${file}.tmp`, { force: true });
+  // Both copies go whatever happens to the read: a file that cannot be read must not stay behind.
+  await rm(`${file}.tmp`, { force: true }).catch(() => undefined);
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch {
+    await rm(file, { force: true }).catch(() => undefined);
     return [];
   }
   await rm(file, { force: true });

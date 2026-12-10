@@ -76,7 +76,7 @@ test("a follow service that never settles costs at most its one-second bound", a
   });
   const run = shutdown("SIGTERM");
   await tick();
-  assert.equal(timers.pending.length, 1, "the follow service was given a bound");
+  assert.equal(timers.pending.length, 2, "the follow service and the handover were each given a bound");
   assert.ok(timers.pending[0].ms <= 1_000, "the bound is at most a second");
   timers.fireNext();
   await run;
@@ -178,14 +178,19 @@ test("a handover that fails is logged and the shutdown goes on", async () => {
   assert.deepEqual(order.slice(-2), ["close-storage", "log-flush"]);
 });
 
-test("a handover that hangs costs at most its one-second bound", async () => {
-  const { shutdown, order, timers } = buildShutdown({ handOverPlayback: () => new Promise<void>(() => {}) });
+test("a hung handover and a hung follow service share one second instead of adding up", async () => {
+  // DeepSeek review: run one after the other, the steps before the kill could pass the desktop
+  // shell's five seconds before it kills the process.
+  const { shutdown, order, timers } = buildShutdown({
+    followService: { stop: () => new Promise<void>(() => {}) },
+    handOverPlayback: () => new Promise<void>(() => {}),
+  });
   const run = shutdown("SIGTERM");
   await tick();
+  assert.equal(timers.pending.length, 2, "both bounds run at the same time");
+  assert.ok(timers.pending.every((timer) => timer.ms <= 1_000));
   timers.fireNext();
-  await tick();
   timers.fireNext();
   await run;
-  assert.ok(timers.pending[1].ms <= 1_000);
-  assert.ok(order.includes("log-flush"));
+  assert.ok(order.includes("kill") && order.includes("log-flush"));
 });

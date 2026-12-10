@@ -72,7 +72,7 @@ class PlayerExpiredSourcesTest {
   }
 
   /** Every id in [expired] is refused the way the server refuses an id it dropped. */
-  private class ExpiringApi(val expired: MutableSet<String>, private val status: Int = 410) : RelistingApi() {
+  private open class ExpiringApi(val expired: MutableSet<String>, private val status: Int = 410) : RelistingApi() {
     fun relistBeta(id: String) {
       streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"), StreamSourceDto("beta", "Beta"))
       addonStreams["movie:tt1|beta"] = listOf(
@@ -405,6 +405,37 @@ class PlayerExpiredSourcesTest {
 
     assertEquals("srcB2", api.startedSources.last())
     assertEquals(0, compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().size)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
+  // DeepSeek review: a standby after the row was found, while the account was still being read,
+  // made the wake resend the dead id, and the spent retry left the generic error up.
+  @Test
+  fun `a standby while a found row is still being handed over looks it up again after the wake`() {
+    val api = object : ExpiringApi(expired = mutableSetOf()) {
+      var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+      // Only the read that follows the lookup's list is held: the found row's hand-over.
+      override suspend fun settings(): cz.stremiooffline.tv.data.SettingsResponse {
+        if (streamsCompleted.isNotEmpty()) gate?.await()
+        return super.settings()
+      }
+    }.apply { relist("srcA2") }
+    mount(api)
+    api.expired += "srcB"
+    api.relistBeta("srcB2")
+    api.gate = kotlinx.coroutines.CompletableDeferred()
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.waitForIdle()
+    assertTrue("the row is not started before the account is read", "srcB2" !in api.startedSources)
+
+    standbyAndBack()
+    api.gate!!.complete(Unit)
+    compose.waitUntil(5_000) { "srcB2" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals("srcB2", api.startedSources.last())
     assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 

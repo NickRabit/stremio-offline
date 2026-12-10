@@ -108,3 +108,11 @@ test("a temp copy left by a cut write is removed on the next start", async (t) =
   assert.deepEqual(await takeHandover(dir, 1_000), []);
   await assert.rejects(stat(temp));
 });
+
+test("a snapshot that cannot be read is still deleted", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const dir = await workDir(t);
+  const file = path.join(dir, "playback-handover.json");
+  await writeFile(file, "{}", { mode: 0o000 });
+  assert.deepEqual(await takeHandover(dir, 1_000), []);
+  await assert.rejects(stat(file));
+});

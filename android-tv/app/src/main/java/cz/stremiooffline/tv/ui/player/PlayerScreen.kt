@@ -830,6 +830,7 @@ fun PlayerScreen(
     renewPlayingJob?.cancel()
     renewFailed = false
     renewingPlaying = true
+    val since = clock()
     renewPlayingJob = scope.launch {
       var freshRow: StreamDto? = null
       var sourceId: String? = null
@@ -842,8 +843,11 @@ fun PlayerScreen(
         sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
           if (played == null && stableKey == null) return@run null
           renewSources().join()
+          // A list read before the id died would hand the same dead id back: only rows listed since
+          // the lookup began count.
           val fresh = renewedSources?.streams?.firstOrNull { row ->
-            played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey)
+            (listedAt[row.sourceId] ?: Long.MIN_VALUE) >= since &&
+              (played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey))
           }
           if (fresh != null) playedStream = fresh
           freshRow = fresh
@@ -1031,7 +1035,11 @@ fun PlayerScreen(
         val details = playerErrorDetails(error, controller.position.toLong())
         when {
           isDecoderError(error) -> controller.onDecoderError(details)
-          isMediaLost(error) -> controller.onMediaLost(details)
+          isMediaLost(error) -> {
+            // A viewer who paused, or a screensaver, keeps the picture still through the restart.
+            if (!exoPlayer.playWhenReady) startPaused = true
+            controller.onMediaLost(details)
+          }
           else -> controller.onNetworkError(details)
         }
       }
@@ -1193,7 +1201,7 @@ fun PlayerScreen(
     AppLog.info("Playback parked")
     // The id a lookup was still replacing, or had given up on, is dead: the wake looks the row up
     // again rather than resending it.
-    renewOnWake = renewingPlaying || renewFailed
+    renewOnWake = renewingPlaying || renewFailed || renewPlayingJob?.isActive == true
     stopRenewing()
     // A switch still on its way is given up with the session: nothing starts while the TV sleeps,
     // and the wake resumes what was playing -- or the new source, once it had been accepted.

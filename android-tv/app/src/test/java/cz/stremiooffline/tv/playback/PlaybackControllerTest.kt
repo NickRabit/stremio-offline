@@ -1124,6 +1124,32 @@ class PlaybackControllerTest {
     assertEquals("one start for the lost session, the play's own and one after each wait", 2 + MEDIA_LOST_WAITS_MS.size, api.started.size)
   }
 
+  // Review: a restart that had to wait for the network lost its once-only guard, so a connection
+  // that kept failing restarted the play again and again and never showed the error.
+  @Test
+  fun `lost media right after a recovery that waited for the network is shown, not restarted again`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(60.0)
+
+    api.failStart = true
+    controller.onMediaLost(mapOf("code" to "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT"))
+    runCurrent()
+    api.failStart = false
+    advanceTimeBy(2_001L)
+    runCurrent()
+    assertEquals(3, api.started.size)
+
+    controller.onMediaLost(mapOf("code" to "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT"))
+    runCurrent()
+
+    assertEquals(3, api.started.size)
+    assertEquals(PlaybackError.Network, controller.state.value.error)
+  }
+
   @Test
   fun `after a restart that landed the player's own network errors are shown again`() = runTest {
     val api = FakeApi()
