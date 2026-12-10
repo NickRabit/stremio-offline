@@ -29,3 +29,14 @@ test("watched catalogue films merge legacy, media-server and explicit rows", () 
   });
   assert.deepEqual([...watched].sort(), ["tt3", "tt4"]);
 });
+
+test("a film marked unwatched under one id is not kept by a media-server flag under its alias", () => {
+  const watched = watchedFilmIds({
+    watchedTitles: {},
+    remoteMedia: { copy: { provider: "jellyfin", title: { type: "movie", id: "tmdb:5" }, watched: true } },
+    watched: {
+      [watchedItemKey("movie", "tt5", 0, 0)]: { played: 0, plays: 1, origin: "manual", updatedAt: "2026-01-01T00:00:00.000Z" },
+    },
+  }, (id) => id === "tt5" ? ["tmdb:5"] : []);
+  assert.deepEqual([...watched], []);
+});

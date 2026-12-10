@@ -223,6 +223,16 @@ const shuffleOf = (raw: unknown): number => {
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
   const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  /** The other id a film is known by, for the watched-film set's unwatched rows. */
+  const filmAliases = (id: string): string[] => {
+    const tmdb = /^tmdb:([1-9]\d*)$/.exec(id);
+    if (tmdb) {
+      const imdb = imdbOfTmdb?.("movie", Number(tmdb[1]));
+      return typeof imdb === "string" ? [imdb] : [];
+    }
+    const known = /^tt\d+$/.test(id) ? tmdbOf?.("movie", id) : undefined;
+    return typeof known === "number" ? [`tmdb:${known}`] : [];
+  };
   const orderSource = storeOrderSource(store);
   const remoteDisabled = new WeakMap<express.Request, true>();
   const remoteIsDisabled = (req: express.Request): boolean => remoteDisabled.get(req) === true;
@@ -1012,7 +1022,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const records = metaStore.qualifiedMeta();
     const data = dataOf(req);
     const progress = Object.entries(progressOf(data));
-    const seenFilms = watchedFilmIds(data);
+    const seenFilms = watchedFilmIds(data, filmAliases);
     const markers = markersOf(data);
 
     const started = (key: string, id: string): boolean => progress.some(([progressKey, value]) =>
@@ -1158,7 +1168,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       if (target.kind === "episode" && item.played === 1) startedSeries.add(target.titleId);
     }
     const cards = becauseCards(result, source, {
-      watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data)].map((id) => `movie:${id}`)]),
+      watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data, filmAliases)].map((id) => `movie:${id}`)]),
       series: startedSeries,
       progress: new Set(Object.keys(progressOf(data))),
     }, listLocalTitles(viewer), HOME_ROW_LIMIT).map((card) => ({

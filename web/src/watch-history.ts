@@ -49,6 +49,14 @@ export function useWatchedTitle(type: string, id: string | undefined, enabled: b
   const [loaded, setLoaded] = useState<{ scope: string; answer: WatchedTitleAnswer } | null>(null);
   const [revision, setRevision] = useState(0);
   const current = useRef({ type, id, enabled });
+  // Every load and mark takes a number; an answer older than the newest one already shown is dropped.
+  const sequence = useRef(0);
+  const shown = useRef(0);
+  const accept = useCallback((ticket: number, next: { scope: string; answer: WatchedTitleAnswer }) => {
+    if (ticket < shown.current) return;
+    shown.current = ticket;
+    setLoaded(next);
+  }, []);
   current.current = { type, id, enabled };
   const active = enabled && Boolean(id) && (type === "movie" || type === "series");
   const scope = active ? `${type}:${id}` : "";
@@ -57,26 +65,28 @@ export function useWatchedTitle(type: string, id: string | undefined, enabled: b
   useEffect(() => {
     if (!active || !id) return;
     let live = true;
+    const ticket = ++sequence.current;
     api.watchedTitle(type as "movie" | "series", id)
-      .then((next) => { if (live) setLoaded({ scope, answer: next }); })
+      .then((next) => { if (live) accept(ticket, { scope, answer: next }); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [type, id, active, scope, revision]);
+  }, [type, id, active, scope, revision, accept]);
 
   const mark = useCallback(async (request: Omit<MarkWatchedRequest, "type" | "id">): Promise<boolean> => {
     const scope = current.current;
     if (!scope.enabled || !scope.id || (scope.type !== "movie" && scope.type !== "series")) return false;
+    const ticket = ++sequence.current;
     try {
       const next = await api.markWatched({ ...request, type: scope.type, id: scope.id });
       const latest = current.current;
       if (latest.enabled && latest.id === scope.id && latest.type === scope.type) {
-        setLoaded({ scope: `${scope.type}:${scope.id}`, answer: next });
+        accept(ticket, { scope: `${scope.type}:${scope.id}`, answer: next });
       }
       return true;
     } catch {
       return false;
     }
-  }, []);
+  }, [accept]);
 
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   return { answer, mark, reload };

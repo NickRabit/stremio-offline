@@ -178,6 +178,9 @@ export function markItem(
   const current = read();
   if (watched && current) return false;
   if (!watched && !current && !hasRow) return false;
+  // Already marked unwatched under the canonical id with no alias row left: nothing to write.
+  if (!watched && !current && rows[watchedItemKey(kind, ids[0]!, season, episode)]?.played === 0
+    && !ids.slice(1).some((id) => Object.prototype.hasOwnProperty.call(rows, watchedItemKey(kind, id, season, episode)))) return false;
 
   const key = watchedItemKey(kind, ids[0]!, season, episode);
   const at = now.toISOString();

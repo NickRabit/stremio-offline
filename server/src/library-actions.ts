@@ -4,6 +4,7 @@ import { ART_VARIANTS, artVariantKey } from "./artwork.js";
 import type { ArtworkCache, ArtworkCarry } from "./artwork-cache.js";
 import { statUnlessMissing } from "./folder-access.js";
 import { AppError } from "./errors.js";
+import { parseWatchedItemKey, watchedItemKey, watchedItemsOf, type WatchedItem } from "./watch-history.js";
 import { foldersBetween, holdsLibraryRoot, isPathWithin, isVideo, moveDestination, orphanedCatalogKeys, remapPath, withinLibraryRoot, type FoundFile } from "./library.js";
 import { comparableTitle, dropKeyed, isAutomaticRecord, knownEntryForUnit, knownTitleEntry, unitFor, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
 import type { LibraryMetaStore } from "./library-meta-store.js";
@@ -143,6 +144,29 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         }
       }
       data.progress = moved;
+      // An unbound series is known by its folder (`local:<key>`), so its marks move with it.
+      const local = (id: string) => id.startsWith("local:") ? `local:${remapPath(id.slice(6), key, nextKey)}` : id;
+      if (data.watched) {
+        const rows: Record<string, WatchedItem> = {};
+        for (const [rowKey, value] of Object.entries(watchedItemsOf(data))) {
+          const target = parseWatchedItemKey(rowKey);
+          const nextRowKey = watchedItemKey(target.kind, local(target.titleId), target.season, target.episode);
+          const current = rows[nextRowKey];
+          if (!current || value.updatedAt > current.updatedAt) rows[nextRowKey] = value;
+        }
+        data.watched = rows;
+      }
+      for (const field of ["watchedFloors", "watchedSeries"] as const) {
+        const map = data[field] as Record<string, { updatedAt?: string; at?: string }> | undefined;
+        if (!map) continue;
+        const next: Record<string, { updatedAt?: string; at?: string }> = {};
+        for (const [id, value] of Object.entries(map)) {
+          const nextId = local(id);
+          const current = next[nextId];
+          if (!current || (value.updatedAt ?? value.at ?? "") > (current.updatedAt ?? current.at ?? "")) next[nextId] = value;
+        }
+        (data as unknown as Record<string, unknown>)[field] = next;
+      }
     });
   };
 

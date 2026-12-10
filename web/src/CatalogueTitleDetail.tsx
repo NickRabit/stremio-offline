@@ -618,7 +618,8 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       : shownEpisode && typeof shownEpisode.season === "number" && typeof shownEpisode.episode === "number"
         ? await watched.mark({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
         : false;
-    if (marked && progress && defaultRow && onClearProgress) await onClearProgress(defaultRow);
+    // Seen means there is nothing left to resume; marking it unseen keeps the position.
+    if (marked && nextWatched && progress && defaultRow && onClearProgress) await onClearProgress(defaultRow);
   } : appOnToggleWatched;
 
   return <div className="catalogue-title-detail">

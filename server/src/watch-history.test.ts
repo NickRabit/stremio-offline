@@ -173,6 +173,10 @@ test("markItem writes both directions, cleans aliases and avoids needless writes
     origin: "manual",
     updatedAt: hourLater().toISOString(),
   });
+  // Marking it unwatched again rewrites nothing.
+  const unwatched = structuredClone(data);
+  assert.equal(markItem(data, "episode", ids, 1, 2, false, new Date(hourLater().getTime() + 60_000)), false);
+  assert.deepEqual(data, unwatched);
 
   const untouched = emptyUserData();
   assert.equal(markItem(untouched, "movie", ["tt2"], 0, 0, false, FIRST), false);

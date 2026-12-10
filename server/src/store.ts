@@ -61,6 +61,7 @@ const splitPersonalKey = (stored: string) => JSON.parse(stored) as [string, Pers
 /** One row change, as the state file journals it for a write that changes both files. */
 type PersonalOp = [userId: string, domain: string, key: string, data: string | null];
 const PERSONAL_JOURNAL = "personalPending";
+const WATCH_MIGRATED_META = "watchHistory.migratedAt";
 const LEGACY_PERSONAL_KEYS = ["favorites", "watchlist", "progress", "watchedSeries", "watchedTitles"] as const;
 const WATCH_JOURNAL = "watchedPending";
 const PERSONAL_INSERT = "INSERT INTO personal_rows (user_id, domain, key, data) VALUES (?, ?, ?, ?)";
@@ -884,6 +885,13 @@ export class Store {
   }
   private async migrateWatchHistory(): Promise<void> {
     if (!this.watchHistoryActive || this.state.watchHistoryMigratedAt !== undefined) return;
+    // The database remembers the migration too: a state.json restored from before it (the
+    // import's own backup) must not turn today's pointers into floors a second time.
+    const recorded = await this.database!.get<{ value: string }>("SELECT value FROM meta WHERE key = ?", [WATCH_MIGRATED_META]);
+    if (recorded) {
+      await this.update((state) => { state.watchHistoryMigratedAt = recorded.value; });
+      return;
+    }
     const now = new Date().toISOString();
     await this.update((state) => {
       for (const data of Object.values(state.userData ?? {})) {
@@ -922,6 +930,7 @@ export class Store {
       }
       state.watchHistoryMigratedAt = now;
     });
+    await this.database!.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [WATCH_MIGRATED_META, now]);
   }
   private normalizeSourceProfiles(): boolean {
     const rawProfiles: unknown = this.state.sourceProfiles;
@@ -1114,7 +1123,6 @@ export class Store {
     if (!this.database || !this.personalActive) {
       const importNow = this.importOnFirstWrite && Boolean(this.database) && Boolean(this.state.users?.length)
         && !LEGACY_PERSONAL_KEYS.some((key) => Object.prototype.hasOwnProperty.call(this.state, key));
-      if (importNow) this.state.watchHistoryMigratedAt ??= new Date().toISOString();
       await this.writeJson(JSON.stringify(this.state, null, 2));
       if (!importNow) return;
       this.importOnFirstWrite = false;
@@ -1122,6 +1130,13 @@ export class Store {
         await this.importPersonalRows();
         this.persistedCold = undefined;
         this.coldStripPending = true;
+        // Claimed pre-account data may hold old markers: they become floors once, after this
+        // write has released the queue. A failure leaves the stamp unset for the next start.
+        setImmediate(() => {
+          this.migrateWatchHistory().catch((error: unknown) => log("WARN", "The watch history will be migrated on the next start", {
+            reason: error instanceof Error ? error.message : String(error),
+          }));
+        });
       } catch (error) {
         log("WARN", "The personal rows will be imported on the next start", {
           reason: error instanceof Error ? error.message : String(error),

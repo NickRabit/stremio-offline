@@ -522,6 +522,9 @@ test("a new install imports its rows on the first write that names an account", 
 
   assert.ok(await marker(fixtureState.database), "the first account write imports at once");
   assert.equal(store.watchHistoryActive, true);
+  const migrated = () => fixtureState.database.get("SELECT value FROM meta WHERE key = 'watchHistory.migratedAt'");
+  for (let i = 0; i < 50 && !(await migrated()); i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(await migrated(), "the migration ran once the first write released the queue");
   await store.update((state) => {
     state.userData![ADA]!.watched = { [JSON.stringify(["movie", "tt1", 0, 0])]: { played: 1, plays: 1, origin: "play", updatedAt: CREATED } };
   });
@@ -546,11 +549,48 @@ test("a fresh install's empty pre-accounts keys are claimed and imported by the 
     delete legacy.favorites;
     delete legacy.progress;
     state.users = [user(ADA, "ada")];
-    state.userData = { [ADA]: personal("Ada") };
+    state.userData = { [ADA]: { ...personal("Ada"), watchedSeries: { tt9: { season: 2, episode: 3, updatedAt: CREATED } } } };
   });
 
   assert.ok(await marker(fixtureState.database));
   assert.equal(store.watchHistoryActive, true);
+  // The claimed marker becomes a floor once the write has released the queue.
+  for (let i = 0; i < 50 && !(await marker(fixtureState.database)) || (await fixtureState.database.all("SELECT 1 FROM watched_floors")).length === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
+  const floors = await fixtureState.database.all<{ title_id: string; season: number; episode: number }>("SELECT title_id, season, episode FROM watched_floors");
+  assert.deepEqual(floors.map((row) => ({ ...row })), [{ title_id: "tt9", season: 2, episode: 3 }]);
+});
+
+test("a state.json restored from before the migration does not migrate again", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const first = new Store(fixtureState.dataDir);
+  first.attachDatabase(fixtureState.database);
+  await first.load();
+  const floorsBefore = await fixtureState.database.all("SELECT * FROM watched_floors");
+  assert.ok(floorsBefore.length > 0);
+  // The account moves on after the migration; the floors must keep the old point.
+  await first.update((state) => {
+    for (const data of Object.values(state.userData ?? {})) {
+      data.watchedSeries = Object.fromEntries(Object.entries(data.watchedSeries ?? {})
+        .map(([id, marker]) => {
+          const known = marker as { season: number; episode: number; updatedAt: string };
+          return [id, { ...known, episode: known.episode + 5 }];
+        }));
+      // A show started after the migration has a pointer and, rightly, no floor.
+      data.watchedSeries = { ...data.watchedSeries, tt7777777: { season: 3, episode: 4, updatedAt: CREATED } };
+    }
+  });
+  // The owner restores a state.json written before the migration stamped it.
+  const restored = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  delete restored.watchHistoryMigratedAt;
+  await writeFile(fixtureState.file, JSON.stringify(restored, null, 2));
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(await fixtureState.database.all("SELECT * FROM watched_floors"), floorsBefore);
+  const onDisk = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  assert.equal(typeof onDisk.watchHistoryMigratedAt, "string", "the stamp comes back from the database");
 });
 
 test("a pre-accounts state whose strip write fails keeps its account id and data on the next start", async (t) => {
