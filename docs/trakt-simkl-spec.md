@@ -55,7 +55,7 @@ keeping two histories by hand.
 Live "watching now" scrobbling with start and pause, sending ratings, Trakt
 lists beyond the watchlist (MDBList already links Trakt lists, see
 [collections and lists](collections-lists-spec.md)), adding to the service's
-watchlist from here, rewatch counts, and Simkl's anime-specific numbering
+watchlist from here, sending *Mark unwatched* as a removal, and Simkl's anime-specific numbering
 beyond what TMDB and IMDb ids give.
 
 ## Where imported data lands
@@ -67,15 +67,31 @@ positions (`progress`, newest 60). An import maps onto them:
 
 - watched films and episodes → `watched_items` rows with `origin =
   import:trakt` (or `import:simkl`), the service's play count and last watched
-  time; a local row is only raised, never lowered, and an explicit local
-  *Mark unwatched* newer than the service's last view wins;
-- the show pointer moves to the latest episode watched on the service only
-  when that episode is later than the local pointer, so following never skips
-  or deletes on the strength of an import it would not have done for a local
-  view;
-- playback positions (`/sync/playback`) → `progress`, only when the title has
-  no newer local row and the position lies between the existing 30 s floor and
-  the finished threshold.
+  time. A local row is only raised, never lowered, and an explicit local
+  unwatched row newer than the service's last view wins.
+- **The pointer** moves only for shows that already have a local pointer or a
+  follow, or that were watched on the service in the last 30 days, so Continue
+  watching is not flooded with Up next for shows finished years ago and local
+  pointers are not pushed out of the 60-row bound. It moves only to the end of
+  the run of watched episodes contiguous from the current pointer (the rule of
+  [watch history](watch-history-spec.md#how-marking-by-hand-moves-the-pointer)),
+  and its `updatedAt` is the local time of the import, never the service's
+  time, so following's retention never deletes on the strength of an import
+  sooner than it would for a view here.
+- playback positions (`/sync/playback`) → `progress`. Trakt gives a
+  percentage and `paused_at`, not seconds: the position is the percentage of
+  the runtime from the title's metadata, the item is skipped when no runtime
+  is known, and `updatedAt` is `paused_at`, so an old position does not push
+  newer local rows out of the 60-row bound. Only a title without a newer
+  local row, between the 30 s floor and the finished threshold, is taken.
+- **Clearing and forgetting are respected.** Clearing the watch history sets
+  a per-account *cleared at* time, and removing a card from Continue watching
+  records the forgotten key with its time; an import ignores anything older.
+  Without that, the next import would bring back everything the account just
+  cleared.
+- Imports are written through the store method of
+  [watch history](watch-history-spec.md#writing-in-the-stores-chain), one
+  batch per account and part, and write nothing when nothing changed.
 
 ## Which Trakt app the requests use
 
@@ -137,22 +153,36 @@ interface.
 ### Storage
 
 - A new SQLite table `tracker_links (user_id, provider, data)` holds one row
-  per account and service: the service's user id and name, the encrypted token
-  pair, its expiry, the last activity markers and the last sync time.
-- Tokens are encrypted at rest with the same envelope scheme as media-server
-  secrets (`server/src/media-server-secrets.ts`), bound to the account and
-  provider, and never leave the server: no API answer, log line, diagnostics
-  bundle, settings backup or configuration export contains them.
-- Deleting an account deletes its links. Restoring a settings backup restores
-  no link; the account connects again.
+  per account and service: the service's user id and name, a reference to the
+  encrypted token pair, its expiry and the last activity timestamps. The time
+  of the last sync is kept in memory and written only when a sync changed
+  something (no NAS write every three hours for nothing).
+- The tokens go into the same file-per-secret vault as media-server
+  passwords (`server/src/media-server-secrets.ts`), with a new binding kind
+  (`tracker`, user id, provider) in the additional authenticated data. The
+  vault's key file is today created only on the first remote login; it is
+  also created on the first tracker link.
+- The administrator's Trakt client secret, if one is needed, follows the
+  `tmdbApiKey` rules: never returned by `GET /api/settings`, never in the
+  settings backup or configuration export.
+- No token appears in an API answer, log line or diagnostics bundle.
+  Restoring a settings backup restores no link.
+- **Lifecycle**: deleting an account deletes its link rows, its vault entries
+  and its outbox in the journaled delete write; an account made a child or
+  disabled loses its links and outbox the same way (the worker also skips
+  disabled accounts). Disconnecting revokes the token at the service first,
+  then deletes it here even when the revocation fails.
 
 ## Sending: an outbox, not a fire-and-forget call
 
-When a title becomes watched, by playing past the finished threshold or by
-*Mark watched* (see [watch history](watch-history-spec.md)), the same store
-write adds one outbox row for each connected service of that
+When a title becomes watched, by a counted play (one per playback, see
+[counting a play](watch-history-spec.md#counting-a-play)) or by *Mark watched*,
+the same store batch adds one outbox row for each connected service of that
 account: `tracker_outbox (id, user_id, provider, item, watched_at, attempts,
-next_at)`.
+next_at)`. A rewatch is a new counted play and sends a new view. `watched_at`
+is the time of the play, or now for a mark by hand, and is stored in the row
+so every retry sends the same view. Nothing is queued for a mark made while
+**Remember where you stopped** is off.
 
 A single worker delivers the outbox:
 
@@ -179,14 +209,13 @@ they send through the same outbox without any client change.
   pagination is mandatory on Trakt's watched endpoints since 2026-06-30, with
   at most 250 items per page and a server that may cap lower), playback
   positions and the watchlist, mapped as in
-  [What the app stores today](#what-the-app-stores-today-and-what-that-means-here).
+  [Where imported data lands](#where-imported-data-lands).
 - **Afterwards**: every three hours, and on **Sync now**, the worker reads
-  `GET /sync/last_activities` and re-reads only the parts whose timestamp
-  moved. Trakt's own guidance is to refetch from page 1 when a timestamp
-  changed, so a moved part is re-read whole.
-- Each import is one store write per account and part, through the existing
-  `updateData` path, and writes nothing when nothing changed (the owner's rule
-  of no needless NAS writes).
+  `GET /sync/last_activities`. New views are read incrementally from
+  `GET /sync/history?start_at=<last sync>`; a whole part is re-read from page 1
+  only when its removal or reset time moved, as Trakt advises. Our own sends
+  move `watched_at` every few hours for an active viewer, so re-reading the
+  whole watched list on that signal would be wasteful.
 - GET calls stay well under Trakt's 500 per five minutes per token; the worker
   reads the `X-Ratelimit` header rather than assuming the figure.
 - Imported titles that this app cannot resolve to an IMDb or TMDB id are
@@ -244,6 +273,13 @@ clearly labelled as unofficial.
    merged into Favourites.
 3. **Simkl in v1** or after Trakt has run in daily use (recommended: after).
 
+4. **Imported shows on Continue watching**: a pointer only for shows with a
+   local pointer or follow, or watched on the service in the last 30 days
+   (recommended), or for every imported show.
+5. **Clearing the history while linked**: clears here only and ignores older
+   imports (recommended), also removes the views from the service, or
+   disconnects.
+
 Decided on 2026-12-10: the per-episode watch history comes first, as its own
 step ([watch history](watch-history-spec.md)).
 
@@ -268,18 +304,26 @@ step ([watch history](watch-history-spec.md)).
 Each slice ships on its own; tests use a local fake of the Trakt and Simkl
 endpoints and never call the real services in CI.
 
-1. **Connect and disconnect** — Services settings for the client id, the
-   `tracker_links` store with encryption, device-code connect and disconnect on
-   the web and desktop, refresh with the per-account lock, link state in
-   Settings → Account and in Settings → Users.
-2. **Send finished titles** — the outbox written with the finished decision,
-   the delivery worker with batching, backoff and the 401/420/429 rules.
-3. **Import and incremental sync** — first full read, `last_activities`,
+1. **Connect and send** — Services settings for the client id, the
+   `tracker_links` store and vault binding, device-code connect and
+   disconnect on the web and desktop, refresh with the per-account lock, link
+   state in Settings → Account and in Settings → Users, and the outbox with its
+   delivery worker (batching, backoff, the 401/420/429 rules). One slice, so no
+   release shows a "connected" state that does nothing.
+2. **Import and incremental sync** — first full read, `last_activities`,
    mapping into `watched_items`, the show pointer and `progress`, the counts
    of skipped items, **Sync now**.
-4. **Watchlist Home row** — web, desktop and Android TV.
-5. **Android TV connect** — the code and QR screen in the TV's settings.
-6. **Simkl** — the PIN adapter and the same send and read paths.
+3. **Watchlist Home row** — web, desktop and Android TV. An older TV build
+   that receives a layout with the new row kind skips it without crashing (a
+   test fails first on today's TV parser).
+4. **Android TV connect** — the code and QR screen in the TV's settings.
+5. **Simkl** — the PIN adapter and the same send and read paths.
+
+Acceptance tests that fail first: a counted play queues exactly one send;
+fifty reports past 94 % queue one; a 401 keeps the row and shows **needs
+sign-in**; an import into a cleared history brings nothing back; an import
+that would move a followed show's pointer past a gap moves it to the gap and
+retention deletes nothing; a child account gets 403 on every tracker route.
 
 Before slice 1: slices 1 to 3 of [watch history](watch-history-spec.md).
 
