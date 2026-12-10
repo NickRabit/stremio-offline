@@ -21,14 +21,21 @@ export async function saveHandover(dataDir: string, rows: readonly ResourceSnaps
   const file = path.join(dataDir, FILE);
   const temp = `${file}.tmp`;
   const body: HandoverFile = { version: VERSION, savedAt: now, rows: [...rows] };
-  await writeFile(temp, JSON.stringify(body), { mode: 0o600 });
-  await rename(temp, file);
+  try {
+    await writeFile(temp, JSON.stringify(body), { mode: 0o600 });
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
   return true;
 }
 
 /** Reads and deletes the snapshot. A missing, unreadable, foreign or stale one answers nothing. */
 export async function takeHandover(dataDir: string, now: number): Promise<ResourceSnapshot[]> {
   const file = path.join(dataDir, FILE);
+  // A write cut short by the end of the process leaves its temp copy, with the same addresses.
+  await rm(`${file}.tmp`, { force: true });
   let text: string;
   try {
     text = await readFile(file, "utf8");

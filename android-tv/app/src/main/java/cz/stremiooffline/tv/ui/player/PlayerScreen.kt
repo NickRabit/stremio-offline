@@ -265,7 +265,17 @@ fun PlayerScreen(
   var renewingPlaying by remember { mutableStateOf(false) }
   var renewFailed by remember { mutableStateOf(false) }
   var renewPlayingJob by remember { mutableStateOf<Job?>(null) }
-  LaunchedEffect(state.started) { if (state.started) renewFailed = false }
+  var renewOnWake by remember { mutableStateOf(false) }
+  // Any start of its own -- a choice, a wake, Try again -- is no longer the lookup that failed.
+  LaunchedEffect(state.loading) { if (state.loading && renewPlayingJob?.isActive != true) renewFailed = false }
+
+  /** Gives up a lookup of the playing row: a new choice or a standby supersedes it. */
+  fun stopRenewing() {
+    renewPlayingJob?.cancel()
+    renewPlayingJob = null
+    renewingPlaying = false
+    renewFailed = false
+  }
   // Bumped by every switch, so a choice still reading the account does not start after a later one.
   var switchAttempt by remember { mutableIntStateOf(0) }
   // Bumped when a switch could not start and the running source stayed; the OSD says so.
@@ -692,6 +702,7 @@ fun PlayerScreen(
    *  different remote version of an item no title names is a different file and begins at 0; a
    *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
+    stopRenewing()
     val attempt = ++switchAttempt
     pendingSwitch = -1
     // Whatever is still starting gives way to this choice, its refusal included.
@@ -823,7 +834,7 @@ fun PlayerScreen(
       var freshRow: StreamDto? = null
       var sourceId: String? = null
       // A provider can be paused for a while right after a server restart, so an empty answer is
-      // asked again for about a minute and a half before the viewer is told; never a silent end.
+      // asked again for about a minute before the viewer is told; never a silent end.
       for (wait in RENEW_PLAYING_WAITS_MS) {
         if (wait > 0) delay(wait)
         if (currentTarget !== from || switchTarget != null || parked) break
@@ -1180,6 +1191,10 @@ fun PlayerScreen(
     if (parked) return
     parked = true
     AppLog.info("Playback parked")
+    // The id a lookup was still replacing, or had given up on, is dead: the wake looks the row up
+    // again rather than resending it.
+    renewOnWake = renewingPlaying || renewFailed
+    stopRenewing()
     // A switch still on its way is given up with the session: nothing starts while the TV sleeps,
     // and the wake resumes what was playing -- or the new source, once it had been accepted.
     dropPendingSwitch(restore = true)
@@ -1212,7 +1227,12 @@ fun PlayerScreen(
           resumed = true
           startPaused = true
           nextCard = false
-          controller.retryAfterWake()
+          if (renewOnWake) {
+            renewOnWake = false
+            renewPlaying()
+          } else {
+            controller.retryAfterWake()
+          }
         }
         else -> Unit
       }

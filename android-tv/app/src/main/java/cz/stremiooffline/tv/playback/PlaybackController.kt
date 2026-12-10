@@ -46,6 +46,10 @@ private const val RECOVERED_PROGRESS_S = 30.0
  *  as long as a TV takes to join its Wi-Fi again after standby. */
 internal val WAKE_NETWORK_WAITS_MS = longArrayOf(1_000, 2_000, 3_000, 4_000, 5_000, 5_000)
 
+/** How long a play whose media was lost waits for the server before each new try: a NAS redeploy
+ *  (stop, image start, database load) can keep it away for most of a minute, 60 s in all. */
+internal val MEDIA_LOST_WAITS_MS = longArrayOf(2_000, 3_000, 5_000, 5_000, 10_000, 10_000, 10_000, 15_000)
+
 private data class ReportedPlay(val context: RemoteItemContext, val playId: String)
 
 /** The playback calls of one server, taken straight off [cz.stremiooffline.tv.data.ApiClient]. */
@@ -289,6 +293,8 @@ class PlaybackController(
 
   /** Tries left for a wake's restart that finds no network yet; see [retryAfterWake]. */
   private var wakeWaits = 0
+  /** The waits the current restart walks through: a wake's, or a lost media's longer ones. */
+  private var networkWaits = WAKE_NETWORK_WAITS_MS
   private var wakeRetry: Job? = null
   /** From a wake's restart until its start lands or fails for good, the last try's included. */
   private var wakeStarting = false
@@ -523,7 +529,8 @@ class PlaybackController(
     endWakeWait()
     // Nothing had started yet: the screen's own start effect owns that first start.
     if (plan == null) return
-    wakeWaits = WAKE_NETWORK_WAITS_MS.size
+    networkWaits = WAKE_NETWORK_WAITS_MS
+    wakeWaits = networkWaits.size
     wakeStarting = true
     retry()
   }
@@ -541,7 +548,7 @@ class PlaybackController(
    */
   private fun waitForNetwork(mine: Int, next: StartPlan): Boolean {
     if (wakeWaits <= 0) return false
-    val wait = WAKE_NETWORK_WAITS_MS[WAKE_NETWORK_WAITS_MS.size - wakeWaits]
+    val wait = networkWaits[networkWaits.size - wakeWaits]
     wakeWaits--
     AppLog.info("Wake restart waits for the network", mapOf("ms" to "$wait"))
     // The same start again, with any subtitles offered meanwhile: a plan rebuilt from the loading
@@ -1174,7 +1181,8 @@ class PlaybackController(
     }
     AppLog.warn("Player lost its media, starting it again", details + mapOf("source" to (sourceId ?: "")))
     val from = position
-    wakeWaits = WAKE_NETWORK_WAITS_MS.size
+    networkWaits = MEDIA_LOST_WAITS_MS
+    wakeWaits = networkWaits.size
     wakeStarting = true
     retry()
     recovered = true

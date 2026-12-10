@@ -100,3 +100,11 @@ test("a stale, future, foreign or broken file is deleted and ignored", async (t)
     await assert.rejects(readFile(file));
   }
 });
+
+test("a temp copy left by a cut write is removed on the next start", async (t) => {
+  const dir = await workDir(t);
+  const temp = path.join(dir, "playback-handover.json.tmp");
+  await writeFile(temp, "{\"rows\":[]}");
+  assert.deepEqual(await takeHandover(dir, 1_000), []);
+  await assert.rejects(stat(temp));
+});

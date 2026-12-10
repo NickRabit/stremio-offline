@@ -1087,17 +1087,41 @@ class PlaybackControllerTest {
     controller.onMediaLost(mapOf("code" to "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
     runCurrent()
     controller.onNetworkError(mapOf("code" to "late error of the old session"))
-    advanceTimeBy(1_001L)
+    advanceTimeBy(2_001L)
     runCurrent()
     assertNull(controller.state.value.error)
 
     api.failStart = false
-    advanceTimeBy(2_001L)
+    advanceTimeBy(3_001L)
     runCurrent()
     // The lost session, a refused try while the server was away, and the one that landed.
     assertEquals(4, api.started.size)
     assertNull(controller.state.value.error)
     assertEquals(60.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `a NAS redeploy that keeps the server away for most of a minute is still waited out`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(60.0)
+
+    api.failStart = true
+    controller.onMediaLost(mapOf("code" to "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
+    runCurrent()
+    advanceTimeBy(45_000L)
+    runCurrent()
+    assertNull("Still waiting for the server after 45 s", controller.state.value.error)
+
+    api.failStart = false
+    advanceTimeBy(15_001L)
+    runCurrent()
+    assertNull(controller.state.value.error)
+    assertEquals(60.0, api.started.last().third, 0.001)
+    assertEquals("one start for the lost session, the play's own and one after each wait", 2 + MEDIA_LOST_WAITS_MS.size, api.started.size)
   }
 
   @Test
