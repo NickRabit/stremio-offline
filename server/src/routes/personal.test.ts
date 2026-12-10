@@ -15,6 +15,7 @@ import { ResourceError } from "../media-resources.js";
 import { Store, type State, type UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { MetaItem, AddonRecord } from "../types.js";
+import { watchedItemKey, watchedItemsOf, type EpisodeWatchState } from "../watch-history.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 
 type WatchlistEntry = { type: string; id: string; name: string; poster?: string; addedAt: string };
@@ -59,6 +60,7 @@ interface Harness {
   updates: number;
   /** How many playback reports reached the deferred helper. */
   deferredUpdates: number;
+  watchHistoryEnabled: boolean;
   data(user: string): UserData;
   close(): Promise<void>;
 }
@@ -85,6 +87,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   const forgottenTitles: string[][] = [];
   let updates = 0;
   let deferredUpdates = 0;
+  let watchHistoryEnabled = true;
   const userOf = (req?: express.Request) => {
     const id = req?.header("x-user");
     return id && users.has(id) ? id : undefined;
@@ -198,6 +201,12 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     } as unknown as PersonalDeps["remotePersonal"],
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),
     wirePath: (key) => key,
+    watchHistoryEnabled: () => watchHistoryEnabled,
+    titleIdentity: (_type, id) => {
+      if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
+      if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };
+      return { canonical: id, aliases: [] };
+    },
   };
   const app = express();
   app.use(express.json());
@@ -229,6 +238,8 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     forgottenTitles,
     get updates() { return updates; },
     get deferredUpdates() { return deferredUpdates; },
+    get watchHistoryEnabled() { return watchHistoryEnabled; },
+    set watchHistoryEnabled(value: boolean) { watchHistoryEnabled = value; },
     data: (user) => dataOfUser(user),
     close: async () => {
       server.closeAllConnections();
@@ -296,6 +307,196 @@ test("finishing a catalogue movie writes a durable watched title", async (t) => 
   assert.deepEqual(harness.data(ALICE).progress, {});
   const watched = harness.data(ALICE).watchedTitles["movie:tt9"] as { finishedAt: string };
   assert.equal(typeof watched.finishedAt, "string");
+  const row = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(row?.played, 1);
+  assert.equal(row?.plays, 1);
+  assert.equal(row?.origin, "play");
+  assert.equal(typeof row?.lastPlayed, "string");
+});
+
+test("fifty finished reports of one playback count one play", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const report = { key: "movie:tt9", position: 95, duration: 100, title: "Heat" };
+
+  for (let index = 0; index < 50; index += 1) {
+    assert.equal((await api(harness.base, "/api/progress", { method: "POST", user: ALICE, body: report })).status, 204);
+  }
+
+  const watched = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(watched?.plays, 1);
+});
+
+test("a finished non-final report writes the watched transition immediately", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+
+  assert.equal(response.status, 204);
+  assert.equal(harness.updates, 1);
+  assert.equal(harness.deferredUpdates, 0);
+});
+
+test("finished catalogue identities are stored under their canonical ids", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tmdb:603", position: 95, duration: 100, title: "The Matrix" },
+  });
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      key: "series:tt1:2:3",
+      position: 95,
+      duration: 100,
+      title: "Show · Three",
+      series: { id: "tt1", name: "Show", season: 2, episode: 3 },
+    },
+  });
+
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt0133093", 0, 0)]);
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]);
+});
+
+test("a finished unbound library episode is stored under its local series id", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E03.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: `file:${file}`, path: file, title: "Local", position: 95, duration: 100 },
+  });
+
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", `local:${folder}`, 1, 3)]);
+});
+
+test("shuffle and tracking off record no watched state", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat", shuffle: true },
+  });
+  harness.data(BOB).prefs = { trackProgress: false };
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: BOB,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+  assert.deepEqual(watchedItemsOf(harness.data(BOB)), {});
+});
+
+test("JSON-only watch history records nothing and the read route says it is disabled", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.watchHistoryEnabled = false;
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+  const read = await api(harness.base, "/api/watched/title/movie/tt9", { user: ALICE });
+
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await read.json(), { enabled: false });
+});
+
+test("DELETE /api/progress clears watched rows and floors", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt9", 0, 0)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watchedFloors = {
+    tt1: { season: 2, episode: 4, at: "2026-01-01T00:00:00.000Z" },
+  };
+
+  assert.equal((await api(harness.base, "/api/progress", { method: "DELETE", user: ALICE })).status, 204);
+  assert.deepEqual(harness.data(ALICE).watched, {});
+  assert.deepEqual(harness.data(ALICE).watchedFloors, {});
+});
+
+test("GET /api/watched/title reads films through aliases and series with their marker", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt0133093", 0, 0)]: {
+      played: 1,
+      plays: 2,
+      lastPlayed: "2026-01-01T00:00:00.000Z",
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    [watchedItemKey("episode", "tt1", 1, 2)]: {
+      played: 1,
+      plays: 1,
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watchedFloors = {
+    tt1: { season: 2, episode: 5, at: "2026-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).watchedSeries = {
+    tt1: { name: "Show", season: 2, episode: 6, updatedAt: "2026-01-02T00:00:00.000Z" },
+  };
+
+  const film = await api(harness.base, "/api/watched/title/movie/tmdb:603", { user: ALICE });
+  assert.deepEqual(await film.json(), {
+    enabled: true,
+    type: "movie",
+    id: "tmdb:603",
+    watched: true,
+    plays: 2,
+    lastPlayed: "2026-01-01T00:00:00.000Z",
+    source: "row",
+  });
+
+  const series = await api(harness.base, "/api/watched/title/series/tt1", { user: ALICE });
+  const body = await series.json() as { floor?: unknown; pointer?: unknown; episodes: EpisodeWatchState[] };
+  assert.deepEqual(body.floor, { season: 2, episode: 5 });
+  assert.deepEqual(body.pointer, { season: 2, episode: 6 });
+  assert.deepEqual(body.episodes, [{
+    season: 1,
+    episode: 2,
+    watched: true,
+    plays: 1,
+    source: "row",
+  }]);
+});
+
+test("GET /api/watched/title rejects an unknown type", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/watched/title/person/tt1", { user: ALICE });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
 });
 
 test("finishing a movie known only by its TMDB id writes a durable watched title", async (t) => {

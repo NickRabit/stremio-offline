@@ -126,6 +126,11 @@ export interface UserData {
   progress: Record<string, unknown>;
   watchedSeries: Record<string, unknown>;
   watchedTitles: Record<string, unknown>;
+  /** Watched state per film and episode. Key: watchedItemKey(kind, titleId, season, episode). */
+  watched?: Record<string, unknown>;
+  /** Per series, the episode up to which the account counted as having seen everything
+   *  when the watch history was introduced. Key: series title id. */
+  watchedFloors?: Record<string, unknown>;
   /** One account's own state for verified media-server items, keyed by their remote progress
    *  key. Kept apart from `progress` so filesystem and catalogue parsers never read a remote
    *  id as a path or a series. Absent until the first write, so older state keeps its shape. */

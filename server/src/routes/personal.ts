@@ -33,6 +33,7 @@ import type { MetaItem } from "../types.js";
 import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID } from "../watched-films.js";
+import { filmWatchState, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
@@ -70,6 +71,10 @@ export interface PersonalDeps extends RouteContext {
   remotePersonal: MediaServerPersonal;
   /** The media-server authority for the request, built the way the media-server routes build it. */
   authorityOf(req: express.Request): MediaServerAuthority;
+  /** False in JSON-only storage: nothing is recorded and the read route answers { enabled: false }. */
+  watchHistoryEnabled(): boolean;
+  /** The canonical id (IMDb when known) and its aliases, for a catalogue title. */
+  titleIdentity(type: "movie" | "series", id: string): { canonical: string; aliases: string[] };
 }
 
 /** What `GET /api/progress` hands the interface: one row per show, already wire-keyed and
@@ -282,7 +287,7 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 };
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
-  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf } = deps;
+  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity } = deps;
   const titleArtworks = new WeakMap<express.Request, {
     titles: Set<string>;
     metadata: Map<string, Promise<TitleArtwork>>;
@@ -686,6 +691,37 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     }
     res.json(covered ?? null);
   }));
+  app.get("/api/watched/title/:type/:id", asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!watchHistoryEnabled()) return void res.json({ enabled: false });
+    const type = String(req.params.type);
+    if (type !== "movie" && type !== "series") {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    }
+    const requested = String(req.params.id);
+    let ids: string[];
+    if (type === "series" && requested.startsWith("local:")) {
+      ids = [`local:${libraryKey(requested.slice("local:".length))}`];
+    } else {
+      const identity = titleIdentity(type, requested);
+      ids = [identity.canonical, ...identity.aliases];
+    }
+    const data = dataOf(req);
+    if (type === "movie") {
+      return void res.json({ enabled: true, type, id: requested, ...filmWatchState(data, ids) });
+    }
+    const watched = seriesWatchState(data, ids);
+    const pointerId = ids.find((id) => Object.prototype.hasOwnProperty.call(markersOf(data), id));
+    const marker = pointerId ? markersOf(data)[pointerId] : undefined;
+    res.json({
+      enabled: true,
+      type,
+      id: requested,
+      ...(watched.floor ? { floor: watched.floor } : {}),
+      ...(marker ? { pointer: { season: marker.season, episode: marker.episode } } : {}),
+      episodes: watched.episodes,
+    });
+  }));
   app.post("/api/progress", asyncRoute(async (req, res) => {
     // With tracking switched off the position is written nowhere.
     if (!prefsOf(req).trackProgress) return res.status(204).end();
@@ -704,6 +740,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const records = metaStore.qualifiedMeta();
     const units = await libraryUnits();
     const legacy = key.startsWith("file:") ? [] : legacyKeysFor(progressOf(dataOf(req)), key, records, units);
+    const now = new Date();
     const applyReport = (data: UserData) => {
       const all = { ...progressOf(data) };
       for (const legacyKey of legacy) delete all[legacyKey];
@@ -771,6 +808,30 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           };
         }
       }
+      if (finished && !shuffle && watchHistoryEnabled()) {
+        let target: WatchedTarget | undefined;
+        if (unboundEpisode(resolved)) {
+          target = {
+            kind: "episode",
+            titleId: localSeriesId(resolved.file!, units),
+            season: resolved.listed!.season,
+            episode: resolved.listed!.episode,
+          };
+        } else if (series) {
+          target = {
+            kind: "episode",
+            titleId: titleIdentity("series", series.id).canonical,
+            season: series.season,
+            episode: series.episode,
+          };
+        } else {
+          const movieId = resolved.title
+            ? resolved.title.type === "movie" ? resolved.title.id : undefined
+            : /^movie:(.+)$/.exec(key)?.[1];
+          if (movieId) target = { kind: "movie", titleId: titleIdentity("movie", movieId).canonical, season: 0, episode: 0 };
+        }
+        if (target) recordFinishedPlay(data, target, now);
+      }
       // A film known by IMDb id or, matched straight to TMDB, by `tmdb:N`.
       const movieId = resolved.title
         ? resolved.title.type === "movie" && WATCHED_FILM_ID.test(resolved.title.id) ? resolved.title.id : undefined
@@ -791,7 +852,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     };
     const unchanged = (before: UserData, after: UserData) =>
       progressMapsEqual(progressOf(before), progressOf(after), markersOf(before), markersOf(after))
-      && isDeepStrictEqual(watchedOf(before), watchedOf(after));
+      && isDeepStrictEqual(watchedOf(before), watchedOf(after))
+      && isDeepStrictEqual(watchedItemsOf(before), watchedItemsOf(after));
     // The last report of a playback is judged and written in the store's chain, so a concurrent
     // final whose write failed and rolled back cannot make this one skip its own change.
     if (req.body.final === true) {
@@ -802,11 +864,21 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const preview = structuredClone(current);
     applyReport(preview);
     if (unchanged(current, preview)) return void res.status(204).end();
-    await updateDataLater(req, applyReport);
+    if (!isDeepStrictEqual(watchedItemsOf(current), watchedItemsOf(preview))) {
+      await updateDataUnlessUnchanged(req, applyReport, unchanged);
+    } else {
+      await updateDataLater(req, applyReport);
+    }
     res.status(204).end();
   }));
   app.delete("/api/progress", asyncRoute(async (req, res) => {
-    await updateData(req, (data) => { data.progress = {}; data.watchedSeries = {}; data.watchedTitles = {}; });
+    await updateData(req, (data) => {
+      data.progress = {};
+      data.watchedSeries = {};
+      data.watchedTitles = {};
+      data.watched = {};
+      data.watchedFloors = {};
+    });
     log("INFO", "Watch history cleared");
     res.status(204).end();
   }));

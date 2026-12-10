@@ -1,7 +1,7 @@
 # Watch history: watched state per film and episode
 
-Status: proposed. Written on 2026-12-10 against `main` at 0.7.230 and revised
-the same day after a fresh-context review. Nothing here is built yet. It comes
+Status: slice 1 built. Written on 2026-12-10 against `main` at 0.7.230 and revised
+the same day after a fresh-context review. It comes
 before [Trakt and Simkl](trakt-simkl-spec.md), which reads and writes this
 state. Roadmap row: [Trakt and Simkl](roadmap.md#trakt-and-simkl).
 
@@ -155,15 +155,14 @@ Ids and paths may contain `:`, so the parts are columns, never a joined key.
 
 ### Writing in the store's chain
 
-User-data mutators are synchronous over `UserData`, and SQL is produced by
-diffing the personal maps in `writePersisted` (`server/src/store.ts`). A
-separate table cannot simply join that. The store gets one new method that
-runs a mutator inside the existing write chain and appends extra statements
-(for `watched_items`, `watched_floors` and later `tracker_outbox`) to the same
-`database.batch` as the personal ops; when the batch fails, memory is rolled
-back as for any write. The crash journal keeps those statements under a new
-key that older versions ignore, never inside `personalPending`, whose domains
-an older version validates.
+User-data mutators are synchronous over `UserData`. Watched state lives in the
+optional `watched` and `watchedFloors` maps there, and `writePersisted` diffs
+those maps alongside the personal maps. The watched diff becomes upserts and
+deletes for `watched_items` and `watched_floors`, appended to the same
+`database.batch` as the personal changes. When the batch fails, memory is
+rolled back as for any write. The crash journal keeps those changes under
+`watchedPending`, never inside `personalPending`, whose domains an older
+version validates.
 
 The finished transition is written at once, never through the deferred
 `updateDataLater` path; only positions stay deferred. The `unchanged` check of
@@ -222,9 +221,10 @@ started.
 
 ## API
 
-- `GET /api/watched/title/:type/:id` (and `?path=` for an unbound library
-  file) — the account's answer for one title: a film's state, or for a series
-  the state of every episode the reading rule decides plus the pointer.
+- `GET /api/watched/title/:type/:id` — the account's answer for one title: a
+  film's state, or for a series the state of every episode the reading rule
+  decides plus the floor and pointer. An unbound library series uses
+  `local:<wire path>` as its id.
 - `POST /api/watched` — `{ target, scope, watched }` where `scope` is
   `title`, `episode`, `season` or `upTo`. The server expands a season or
   "up to here" from the cached episode list, so the write is one transaction

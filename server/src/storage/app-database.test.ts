@@ -39,7 +39,7 @@ function fixture(t: TestContext) {
 test("a fresh database has the schema and an owner-only file", async (t) => {
   const { open } = fixture(t);
   const database = await open();
-  assert.equal(database.info.schemaVersion, 22);
+  assert.equal(database.info.schemaVersion, 23);
   assert.equal(database.info.journalMode, "wal");
   assert.deepEqual(
     await database.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'"),

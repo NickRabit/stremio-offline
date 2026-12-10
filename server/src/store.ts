@@ -29,6 +29,13 @@ import type { DownloadWindow } from "./api-types.js";
 import { AppError } from "./errors.js";
 import { desktopRecoveryKeyMatches } from "./desktop-recovery.js";
 import { normalizeTwoFactor } from "./two-factor.js";
+import {
+  parseWatchedItemKey,
+  watchedItemKey,
+  type WatchedFloor,
+  type WatchedItem,
+  type WatchedKind,
+} from "./watch-history.js";
 
 /** `state.json` shape version. 2 is the libraries shape, 3 the accounts one; a state
  *  without a version predates both and is migrated on the way in. */
@@ -42,6 +49,7 @@ export type EnvResetOutcome =
 const PERSONAL_MARKER = "domain.personal";
 const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"] as const;
 const PERSONAL_DOMAINS = [...PERSONAL_MAP_DOMAINS, "favorites"] as const;
+const WATCH_DOMAINS = ["watched", "watchedFloors"] as const;
 type PersonalDomain = typeof PERSONAL_DOMAINS[number];
 type PersonalMapDomain = typeof PERSONAL_MAP_DOMAINS[number];
 
@@ -53,9 +61,33 @@ const splitPersonalKey = (stored: string) => JSON.parse(stored) as [string, Pers
 /** One row change, as the state file journals it for a write that changes both files. */
 type PersonalOp = [userId: string, domain: string, key: string, data: string | null];
 const PERSONAL_JOURNAL = "personalPending";
+const WATCH_JOURNAL = "watchedPending";
 const PERSONAL_INSERT = "INSERT INTO personal_rows (user_id, domain, key, data) VALUES (?, ?, ?, ?)";
 const PERSONAL_UPSERT = "INSERT INTO personal_rows (user_id, domain, key, data) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, domain, key) DO UPDATE SET data = excluded.data";
 const PERSONAL_DELETE = "DELETE FROM personal_rows WHERE user_id = ? AND domain = ? AND key = ?";
+const WATCH_ITEM_UPSERT = "INSERT INTO watched_items (user_id, kind, title_id, season, episode, played, plays, last_played, origin, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, kind, title_id, season, episode) DO UPDATE SET played = excluded.played, plays = excluded.plays, last_played = excluded.last_played, origin = excluded.origin, updated_at = excluded.updated_at";
+const WATCH_ITEM_DELETE = "DELETE FROM watched_items WHERE user_id = ? AND kind = ? AND title_id = ? AND season = ? AND episode = ?";
+const WATCH_FLOOR_UPSERT = "INSERT INTO watched_floors (user_id, title_id, season, episode, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, title_id) DO UPDATE SET season = excluded.season, episode = excluded.episode, at = excluded.at";
+const WATCH_FLOOR_DELETE = "DELETE FROM watched_floors WHERE user_id = ? AND title_id = ?";
+type WatchOp = [key: string, value: string | null];
+
+type WatchKey =
+  | ["item", string, WatchedKind, string, number, number]
+  | ["floor", string, string];
+
+const parseWatchKey = (stored: string): WatchKey => {
+  const value: unknown = JSON.parse(stored);
+  if (!Array.isArray(value)) throw new Error("A watched row key is malformed.");
+  if (value.length === 6 && value[0] === "item" && typeof value[1] === "string"
+    && (value[2] === "movie" || value[2] === "episode") && typeof value[3] === "string"
+    && Number.isInteger(value[4]) && Number.isInteger(value[5])) {
+    return value as WatchKey;
+  }
+  if (value.length === 3 && value[0] === "floor" && typeof value[1] === "string" && typeof value[2] === "string") {
+    return value as WatchKey;
+  }
+  throw new Error("A watched row key is malformed.");
+};
 
 /** The shapes inside `UserData`. It keeps its maps opaque so the user model stays clear of
  *  the progress and library modules; they are pinned here, once, because both `index.ts` and
@@ -253,7 +285,9 @@ export interface State { schemaVersion?: number;
   /** Code sign-ins whose factor was spent but whose success row may not be in SQLite yet. */
   pendingSignIns?: PendingSignIn[];
   /** Policy cleanups a recovery committed in state.json but SQLite may not have applied yet. */
-  pendingPolicyCleanups?: PendingPolicyCleanup[] }
+  pendingPolicyCleanups?: PendingPolicyCleanup[];
+  /** Set after the legacy watched maps have become rows and floors. */
+  watchHistoryMigratedAt?: string }
 const baseInstanceSettings: InstanceSettings = { concurrentDownloads: 1, parallelPerProvider: 1, downloadSegments: 2, libraryAutoScan: true, libraryScanPauseOnDownload: false, secureMode: true, addonRefreshHours: 24, defaultMovieLibrary: "", defaultSeriesLibrary: "", realDebridToken: "", tmdbApiKey: "" };
 const basePrefs: UserPrefs = { uiLanguage: "en", audioLanguage: "en", subtitleLanguage: "en", downloadTitleLanguage: "ui", mergeByName: true, streamSort: "recommended", trackProgress: true, showResumeRow: true, tileSize: "medium", catalogOpen: "panel", resumeOpen: "detail", catalogTileShape: "poster", libraryTileShape: "poster", favoritesTileShape: "poster", resumeTileShape: "poster", followingTileShape: "poster", listsTileShape: "poster", homeTileShape: "wide", searchTileShape: "poster", startView: "home", libraryShelf: "resume", upNextAt: "end", skipSegmentsAuto: false, hideSpoilers: false };
 
@@ -299,6 +333,7 @@ export class Store {
   private loaded = false;
   private database?: AppDatabase;
   private persistedRows = new Map<string, string>();
+  private persistedWatchRows = new Map<string, string>();
   private persistedCold?: string;
   private coldStripPending = false;
   /** Whether the hot personal data is persisted as rows. Only after an import or a marker load;
@@ -386,6 +421,7 @@ export class Store {
       }
       const personalLoad = this.database ? await this.loadPersonalRows() : undefined;
       if (personalLoad === "import") await this.writePersisted(true);
+      await this.migrateWatchHistory();
     } else {
       this.normalizeSourceProfiles();
       // No state.json was read. With no import marker this is a first start: nothing is imported
@@ -535,6 +571,7 @@ export class Store {
   /** True once a state that owned `mediaConnections` or `mediaSecretCleanup` was read or
    *  written. The in-memory default that has neither is not proof that the vault is orphaned. */
   hasMediaServerState(): boolean { return this.mediaState; }
+  get watchHistoryActive(): boolean { return Boolean(this.database) && this.personalActive; }
   pendingSignIns() { return this.state.pendingSignIns ?? []; }
   pendingPolicyCleanups() { return this.state.pendingPolicyCleanups ?? []; }
   grants() { return this.state.grants ?? []; }
@@ -552,14 +589,61 @@ export class Store {
     }
     return rows;
   }
+  private watchRows(): Map<string, string> {
+    const rows = new Map<string, string>();
+    for (const [userId, data] of Object.entries(this.state.userData ?? {})) {
+      for (const [key, value] of Object.entries(data.watched ?? {})) {
+        const target = parseWatchedItemKey(key);
+        const item = value as WatchedItem;
+        rows.set(
+          JSON.stringify(["item", userId, target.kind, target.titleId, target.season, target.episode]),
+          JSON.stringify([item.played, item.plays, item.lastPlayed ?? null, item.origin, item.updatedAt]),
+        );
+      }
+      for (const [titleId, value] of Object.entries(data.watchedFloors ?? {})) {
+        const floor = value as WatchedFloor;
+        rows.set(JSON.stringify(["floor", userId, titleId]), JSON.stringify([floor.season, floor.episode, floor.at]));
+      }
+    }
+    return rows;
+  }
+  private watchStatements(ops: readonly WatchOp[]): Statement[] {
+    return ops.map(([key, value]) => {
+      const parsed = parseWatchKey(key);
+      if (parsed[0] === "item") {
+        const [, userId, kind, titleId, season, episode] = parsed;
+        if (value === null) return { sql: WATCH_ITEM_DELETE, params: [userId, kind, titleId, season, episode] };
+        const item = JSON.parse(value) as unknown;
+        if (!Array.isArray(item) || item.length !== 5 || (item[0] !== 0 && item[0] !== 1)
+          || !Number.isInteger(item[1]) || (item[2] !== null && typeof item[2] !== "string")
+          || typeof item[3] !== "string" || typeof item[4] !== "string") {
+          throw new Error("A watched item row is malformed.");
+        }
+        return {
+          sql: WATCH_ITEM_UPSERT,
+          params: [userId, kind, titleId, season, episode, item[0], item[1], item[2], item[3], item[4]],
+        };
+      }
+      const [, userId, titleId] = parsed;
+      if (value === null) return { sql: WATCH_FLOOR_DELETE, params: [userId, titleId] };
+      const floor = JSON.parse(value) as unknown;
+      if (!Array.isArray(floor) || floor.length !== 3 || !Number.isInteger(floor[0])
+        || !Number.isInteger(floor[1]) || typeof floor[2] !== "string") {
+        throw new Error("A watched floor row is malformed.");
+      }
+      return { sql: WATCH_FLOOR_UPSERT, params: [userId, titleId, floor[0], floor[1], floor[2]] };
+    });
+  }
   private coldJson(): string {
     const userData = Object.fromEntries(Object.entries(this.state.userData ?? {}).map(([userId, data]) => {
       const copy = { ...data };
       for (const domain of PERSONAL_DOMAINS) delete copy[domain];
+      for (const domain of WATCH_DOMAINS) delete copy[domain];
       return [userId, copy];
     }));
     const state = this.state.userData === undefined ? { ...this.state } : { ...this.state, userData };
     delete (state as unknown as Record<string, unknown>)[PERSONAL_JOURNAL];
+    delete (state as unknown as Record<string, unknown>)[WATCH_JOURNAL];
     return JSON.stringify(state, null, 2);
   }
   private async loadPersonalRows(): Promise<"import" | undefined> {
@@ -599,6 +683,25 @@ export class Store {
       delete (this.state as unknown as Record<string, unknown>)[PERSONAL_JOURNAL];
       journalReplayed = true;
     }
+    const watchJournal = (this.state as unknown as Record<string, unknown>)[WATCH_JOURNAL];
+    let watchJournalReplayed = false;
+    if (watchJournal !== undefined) {
+      const valid = Array.isArray(watchJournal) && watchJournal.every((op) => {
+        if (!Array.isArray(op) || op.length !== 2 || typeof op[0] !== "string"
+          || (op[1] !== null && typeof op[1] !== "string")) return false;
+        try {
+          parseWatchKey(op[0]);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (!valid) throw new Error("The pending watched changes in state.json are malformed.");
+      const ops = watchJournal as WatchOp[];
+      if (ops.length) await database.batch(this.watchStatements(ops));
+      delete (this.state as unknown as Record<string, unknown>)[WATCH_JOURNAL];
+      watchJournalReplayed = true;
+    }
     // The key is read as bytes: node:sqlite returns TEXT only up to its first NUL, and a map key
     // may hold one, so two different keys would come back as the same string.
     const raw = await database.all<{ user_id: string; domain: string; key: Uint8Array | string; data: string }>(
@@ -612,6 +715,57 @@ export class Store {
     }));
     const users = this.state.userData ?? {};
     const known = new Set(Object.keys(users));
+    const itemRows = await database.all<{
+      user_id: string;
+      kind: string;
+      title_id: string;
+      season: number;
+      episode: number;
+      played: number;
+      plays: number;
+      last_played: string | null;
+      origin: string;
+      updated_at: string;
+    }>("SELECT user_id, kind, title_id, season, episode, played, plays, last_played, origin, updated_at FROM watched_items ORDER BY user_id, kind, title_id, season, episode");
+    const floorRows = await database.all<{
+      user_id: string;
+      title_id: string;
+      season: number;
+      episode: number;
+      at: string;
+    }>("SELECT user_id, title_id, season, episode, at FROM watched_floors ORDER BY user_id, title_id");
+    const watchedByUser = new Map<string, Record<string, WatchedItem>>();
+    const floorsByUser = new Map<string, Record<string, WatchedFloor>>();
+    this.persistedWatchRows = new Map();
+    for (const row of itemRows) {
+      if (!known.has(row.user_id)) continue;
+      const key = watchedItemKey(row.kind as WatchedKind, row.title_id, row.season, row.episode);
+      const item: WatchedItem = {
+        played: row.played === 1 ? 1 : 0,
+        plays: row.plays,
+        ...(row.last_played === null ? {} : { lastPlayed: row.last_played }),
+        origin: row.origin as WatchedItem["origin"],
+        updatedAt: row.updated_at,
+      };
+      const values = watchedByUser.get(row.user_id) ?? {};
+      values[key] = item;
+      watchedByUser.set(row.user_id, values);
+      this.persistedWatchRows.set(
+        JSON.stringify(["item", row.user_id, row.kind, row.title_id, row.season, row.episode]),
+        JSON.stringify([item.played, item.plays, item.lastPlayed ?? null, item.origin, item.updatedAt]),
+      );
+    }
+    for (const row of floorRows) {
+      if (!known.has(row.user_id)) continue;
+      const floor: WatchedFloor = { season: row.season, episode: row.episode, at: row.at };
+      const values = floorsByUser.get(row.user_id) ?? {};
+      values[row.title_id] = floor;
+      floorsByUser.set(row.user_id, values);
+      this.persistedWatchRows.set(
+        JSON.stringify(["floor", row.user_id, row.title_id]),
+        JSON.stringify([floor.season, floor.episode, floor.at]),
+      );
+    }
     const byUser = new Map<string, Map<PersonalDomain, Map<string, unknown>>>();
     for (const row of stored) {
       if (typeof row.user_id !== "string" || typeof row.domain !== "string"
@@ -641,7 +795,8 @@ export class Store {
     let stripCold = false;
     for (const [userId, data] of Object.entries(users)) {
       const domains = byUser.get(userId);
-      stripCold ||= PERSONAL_DOMAINS.some((domain) => Object.prototype.hasOwnProperty.call(data, domain));
+      stripCold ||= [...PERSONAL_DOMAINS, ...WATCH_DOMAINS]
+        .some((domain) => Object.prototype.hasOwnProperty.call(data, domain));
       const hadRemoteMedia = Object.prototype.hasOwnProperty.call(data, "remoteMedia");
       data.progress = map(domains, "progress");
       data.watchedSeries = map(domains, "watchedSeries");
@@ -662,6 +817,8 @@ export class Store {
       if (remoteMedia) data.remoteMedia = map(domains, "remoteMedia");
       else if (hadRemoteMedia) data.remoteMedia = {};
       else delete data.remoteMedia;
+      data.watched = watchedByUser.get(userId) ?? {};
+      data.watchedFloors = floorsByUser.get(userId) ?? {};
     }
 
     this.persistedRows = new Map();
@@ -678,12 +835,17 @@ export class Store {
     // them means a missing, replaced or older state.json can never destroy the only copy of
     // anybody's data. A deleted account's rows go with the write that deletes it.
     this.persistedCold = this.coldJson();
-    this.coldStripPending = stripCold || journalReplayed;
+    this.coldStripPending = stripCold || journalReplayed || watchJournalReplayed;
     this.personalActive = true;
     return undefined;
   }
   private async importPersonalRows(): Promise<"import"> {
     const database = this.database!;
+    for (const data of Object.values(this.state.userData ?? {})) {
+      data.watched = {};
+      data.watchedFloors = {};
+    }
+    this.persistedWatchRows = new Map();
     const rows = this.personalRows();
     const importedAt = Date.now();
     if (this.persisted) {
@@ -712,6 +874,47 @@ export class Store {
     this.persistedRows = rows;
     this.personalActive = true;
     return "import";
+  }
+  private async migrateWatchHistory(): Promise<void> {
+    if (!this.watchHistoryActive || this.state.watchHistoryMigratedAt !== undefined) return;
+    const now = new Date().toISOString();
+    await this.update((state) => {
+      for (const data of Object.values(state.userData ?? {})) {
+        const watched = { ...(data.watched ?? {}) };
+        for (const [key, value] of Object.entries(data.watchedTitles ?? {})) {
+          const id = /^movie:(.+)$/.exec(key)?.[1];
+          const finishedAt = value && typeof value === "object" && !Array.isArray(value)
+            ? (value as { finishedAt?: unknown }).finishedAt
+            : undefined;
+          if (!id || typeof finishedAt !== "string") continue;
+          const itemKey = watchedItemKey("movie", id, 0, 0);
+          if (Object.prototype.hasOwnProperty.call(watched, itemKey)) continue;
+          watched[itemKey] = {
+            played: 1,
+            plays: 1,
+            lastPlayed: finishedAt,
+            origin: "migration",
+            updatedAt: now,
+          } satisfies WatchedItem;
+        }
+        data.watched = watched;
+
+        const floors = { ...(data.watchedFloors ?? {}) };
+        for (const [id, value] of Object.entries(data.watchedSeries ?? {})) {
+          if (!value || typeof value !== "object" || Array.isArray(value)
+            || Object.prototype.hasOwnProperty.call(floors, id)) continue;
+          const marker = value as { season?: unknown; episode?: unknown; updatedAt?: unknown };
+          if (!Number.isInteger(marker.season) || !Number.isInteger(marker.episode) || typeof marker.updatedAt !== "string") continue;
+          floors[id] = {
+            season: marker.season as number,
+            episode: marker.episode as number,
+            at: marker.updatedAt,
+          } satisfies WatchedFloor;
+        }
+        data.watchedFloors = floors;
+      }
+      state.watchHistoryMigratedAt = now;
+    });
   }
   private normalizeSourceProfiles(): boolean {
     const rawProfiles: unknown = this.state.sourceProfiles;
@@ -914,9 +1117,18 @@ export class Store {
     for (const key of this.persistedRows.keys()) {
       if (!nextRows.has(key)) ops.push([...splitPersonalKey(key), null]);
     }
+    const nextWatchRows = this.watchRows();
+    const watchOps: WatchOp[] = [];
+    for (const [key, data] of nextWatchRows) {
+      if (this.persistedWatchRows.get(key) !== data) watchOps.push([key, data]);
+    }
+    for (const key of this.persistedWatchRows.keys()) {
+      if (!nextWatchRows.has(key)) watchOps.push([key, null]);
+    }
     const statements: Statement[] = ops.map(([userId, domain, key, data]) => data === null
       ? { sql: PERSONAL_DELETE, params: [userId, domain, key] }
       : { sql: PERSONAL_UPSERT, params: [userId, domain, key, data] });
+    statements.push(...this.watchStatements(watchOps));
 
     // state.json first, rows second: state.json names the accounts and is the commit point.
     const cold = this.coldJson();
@@ -929,12 +1141,14 @@ export class Store {
       // done -- a forgotten library cannot keep its favourites, with nothing left to retry.
       const journaled = JSON.parse(cold) as Record<string, unknown>;
       journaled[PERSONAL_JOURNAL] = ops;
+      journaled[WATCH_JOURNAL] = watchOps;
       await this.writeJson(JSON.stringify(journaled, null, 2));
       // What is on disk now is not `cold`: the next write must replace it either way.
       this.persistedCold = undefined;
       try {
         await this.database.batch(statements);
         this.persistedRows = nextRows;
+        this.persistedWatchRows = nextWatchRows;
       } catch (error) {
         // The journaled state.json is the commit: a restart replays it, so the change has
         // happened whatever happens next. Rolling memory back now would answer "failed" for a
@@ -968,6 +1182,7 @@ export class Store {
     if (!statements.length) return;
     await this.database.batch(statements);
     this.persistedRows = nextRows;
+    this.persistedWatchRows = nextWatchRows;
   }
   /** Writes run one after another, or two concurrent saves would fight over the same .tmp file.
    *

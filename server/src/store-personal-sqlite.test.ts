@@ -6,6 +6,7 @@ import test, { type TestContext } from "node:test";
 import { Store, type State } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
 import type { UserData, UserRecord } from "./users.js";
+import { watchedFloorsOf, watchedItemKey, watchedItemsOf, type WatchedFloor, type WatchedItem } from "./watch-history.js";
 
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
@@ -697,4 +698,196 @@ test("a key that starts with U+FEFF stays distinct from the same key without it"
   const watchlist = restarted.userData(ADA).watchlist as Record<string, { name: string }>;
   assert.equal(watchlist["abc"]?.name, "Plain");
   assert.equal(watchlist["\uFEFFabc"]?.name, "Marked");
+});
+
+test("watched maps live in their tables and return after a reload", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+  const itemKey = watchedItemKey("movie", "tt900", 0, 0);
+  const item: WatchedItem = {
+    played: 1,
+    plays: 2,
+    lastPlayed: "2026-02-01T00:00:00.000Z",
+    origin: "play",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  const floor: WatchedFloor = { season: 4, episode: 7, at: "2026-02-02T00:00:00.000Z" };
+
+  await store.update((state) => {
+    const data = state.userData![ADA]!;
+    data.watched = { ...(data.watched ?? {}), [itemKey]: item };
+    data.watchedFloors = { ...(data.watchedFloors ?? {}), "tt901": floor };
+  });
+
+  assert.deepEqual(
+    await fixtureState.database.get(
+      "SELECT played, plays, last_played, origin, updated_at FROM watched_items WHERE user_id = ? AND kind = ? AND title_id = ? AND season = ? AND episode = ?",
+      [ADA, "movie", "tt900", 0, 0],
+    ),
+    { played: 1, plays: 2, last_played: item.lastPlayed, origin: "play", updated_at: item.updatedAt },
+  );
+  assert.deepEqual(
+    await fixtureState.database.get("SELECT season, episode, at FROM watched_floors WHERE user_id = ? AND title_id = ?", [ADA, "tt901"]),
+    { season: 4, episode: 7, at: floor.at },
+  );
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, any>;
+  assert.equal("watchedPending" in saved, false);
+  for (const id of [ADA, BOB]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(saved.userData?.[id], "watched"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(saved.userData?.[id], "watchedFloors"), false);
+  }
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(watchedItemsOf(restarted.userData(ADA))[itemKey], item);
+  assert.deepEqual(watchedFloorsOf(restarted.userData(ADA))["tt901"], floor);
+});
+
+test("an unchanged watched write issues no watched statement", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(observingBatch(fixtureState.database, batches));
+  await store.load();
+  const key = watchedItemKey("episode", "tt902", 1, 2);
+  const item: WatchedItem = {
+    played: 1,
+    plays: 1,
+    lastPlayed: "2026-02-01T00:00:00.000Z",
+    origin: "play",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  await store.update((state) => {
+    state.userData![ADA]!.watched = { ...(state.userData![ADA]!.watched ?? {}), [key]: item };
+  });
+  batches.length = 0;
+
+  await store.update((state) => {
+    state.userData![ADA]!.watched = { ...(state.userData![ADA]!.watched ?? {}), [key]: { ...item } };
+  });
+
+  assert.equal(batches.length, 0);
+});
+
+test("deleting an account deletes its watched rows and floors in the same write", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(observingBatch(fixtureState.database, batches));
+  await store.load();
+  batches.length = 0;
+
+  await store.update((state) => {
+    state.users = state.users?.filter((entry) => entry.id !== ADA);
+    delete state.userData![ADA];
+  });
+
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("DELETE FROM watched_items")).length, 1);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("DELETE FROM watched_floors")).length, 1);
+  assert.equal(await fixtureState.database.get("SELECT user_id FROM watched_items WHERE user_id = ?", [ADA]), undefined);
+  assert.equal(await fixtureState.database.get("SELECT user_id FROM watched_floors WHERE user_id = ?", [ADA]), undefined);
+  assert.ok(await fixtureState.database.get("SELECT user_id FROM watched_items WHERE user_id = ?", [BOB]));
+  assert.ok(await fixtureState.database.get("SELECT user_id FROM watched_floors WHERE user_id = ?", [BOB]));
+});
+
+test("a watched journal in state.json restores rows missing from the tables", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const first = new Store(fixtureState.dataDir);
+  first.attachDatabase(fixtureState.database);
+  await first.load();
+  const key = JSON.stringify(["item", ADA, "movie", "tt903", 0, 0]);
+  const value = JSON.stringify([1, 2, "2026-02-01T00:00:00.000Z", "play", "2026-02-01T00:00:00.000Z"]);
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, any>;
+  saved.watchedPending = [[key, value]];
+  await writeFile(fixtureState.file, JSON.stringify(saved, null, 2));
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+
+  assert.deepEqual(
+    watchedItemsOf(restarted.userData(ADA))[watchedItemKey("movie", "tt903", 0, 0)],
+    {
+      played: 1,
+      plays: 2,
+      lastPlayed: "2026-02-01T00:00:00.000Z",
+      origin: "play",
+      updatedAt: "2026-02-01T00:00:00.000Z",
+    },
+  );
+  await restarted.update((state) => { state.settings.logLevel = "DEBUG"; });
+  const replay = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, unknown>;
+  assert.equal("watchedPending" in replay, false);
+});
+
+test("the watch-history migration writes legacy films and floors exactly once", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+
+  const item = await fixtureState.database.get<{ played: number; plays: number; last_played: string; origin: string }>(
+    "SELECT played, plays, last_played, origin FROM watched_items WHERE user_id = ? AND kind = 'movie' AND title_id = 'Ada'",
+    [ADA],
+  );
+  assert.deepEqual(item, { played: 1, plays: 1, last_played: CREATED, origin: "migration" });
+  assert.deepEqual(
+    await fixtureState.database.get("SELECT season, episode, at FROM watched_floors WHERE user_id = ? AND title_id = ?", [ADA, "series-Ada"]),
+    { season: 1, episode: 2, at: CREATED },
+  );
+  assert.equal(typeof store.userData(ADA).watched, "object");
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  assert.equal(typeof saved.watchHistoryMigratedAt, "string");
+
+  await store.update((state) => {
+    state.userData![ADA]!.watchedSeries["series-Ada"] = {
+      name: "Changed",
+      season: 9,
+      episode: 9,
+      updatedAt: "2026-02-01T00:00:00.000Z",
+    };
+  });
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(watchedFloorsOf(restarted.userData(ADA))["series-Ada"], {
+    season: 1,
+    episode: 2,
+    at: CREATED,
+  });
+});
+
+test("a failed watched-row batch rolls the change back in memory", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const controlled = controllableBatch(fixtureState.database, batches);
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(controlled.database);
+  await store.load();
+  const before = structuredClone(store.userData(ADA).watched);
+  controlled.control.failNext = true;
+
+  await assert.rejects(store.update((state) => {
+    state.userData![ADA]!.watched = {
+      ...(state.userData![ADA]!.watched ?? {}),
+      [watchedItemKey("episode", "tt904", 1, 1)]: {
+        played: 1,
+        plays: 1,
+        origin: "play",
+        updatedAt: "2026-02-01T00:00:00.000Z",
+      },
+    };
+  }), /database write failed/);
+
+  assert.deepEqual(store.userData(ADA).watched, before);
 });
