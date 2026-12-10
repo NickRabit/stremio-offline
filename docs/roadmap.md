@@ -9,12 +9,11 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `4a15b87c` (0.7.208) on 2026-12-07; Plex
-libraries shipped since, in 0.7.212.
+Rechecked against `origin/main` at `71efaf96` (0.7.230) on 2026-12-10.
 The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
 following a series from the television, and collections, lists and smarter Home
 rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
-TV is built and waits only for its acceptance run on a real television. No
+TV is built and works on a real television (owner, 2026-12-10). No
 numbered row is left; the next order is the owner's choice among the
 **Proposed** rows. The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
 Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
@@ -47,18 +46,20 @@ metadata store, or scheduler for each platform.
 | Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. See [Player extras](#player-extras). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. See [NFO files](#nfo-files). |
-| Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList. The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
+| Implemented | More ratings | Rotten Tomatoes, Metacritic and Letterboxd beside IMDb and TMDB, through MDBList (0.7.215). The key lives in Settings → Services, and the ratings show on web, desktop and Android TV detail. |
 | Proposed | Subtitle sync and ASS/SSA | Automatic alignment of addon subtitles to the audio; styled ASS/SSA subtitles with their own fonts, colours and positions. Styling shipped on the web in 0.7.170 and on Android TV in 0.7.213. See [Subtitles](#subtitles). |
 | Implemented | Night audio on the television | Compression, a dialogue lift and a lower bass channel inside the Android TV player, so a quiet evening needs no server transcode (0.7.213). Not on a track passed through to an amplifier; the row says so. See [Night audio on the television](#night-audio-on-the-television). |
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
-| Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). Still open: the acceptance run on a real Samsung TV. See [Samsung TV addon](#samsung-tv-addon). |
+| Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). The owner confirmed it works on a real Samsung TV on 2026-12-10. See [Samsung TV addon](#samsung-tv-addon). |
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
 | Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Episode ratings and season posters | A TMDB rating beside each episode and the season's own poster as the season choice in the full detail on the web, desktop and Android TV, and the rating on the TV player's Up next card (0.7.209). A rating appears only on an episode matched safely, and the spoiler setting hides it on unwatched episodes. [Specification](episode-ratings-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
-| Implemented | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), or link one from MDBList so it stays current. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), or link one from MDBList so it stays current (0.7.217). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | Downloads page redesign | The web queue in sections (needs attention, active, queued, paused, completed, device transfers) with search and filters, a selection mode with bulk pause, resume, retry and remove, and moving waiting jobs to the top or bottom for administrators (0.7.211). See [Downloads](downloads.md). |
+| Implemented | Addon edit dialog in one column | The administrator's addon editor as one open column: role, Home rows with **Select all** that also takes catalogues a later manifest adds, behaviour, access, storage and the masked manifest address; Cancel, X and Escape ask before discarding changes (0.7.222). |
 | Implemented | Sign-in security: overview, bans and alerts | Since 0.7.182: the real client address behind a trusted proxy (`TRUST_PROXY`), the history of attempts (in **Settings → Security and privacy** since 0.7.208, beside address blocking), automatic and manual bans of an address or range, a temporary account lock with unlock in **Settings → Users**, recovery that clears them, and three alerts through notifications. Docker Desktop on macOS and Windows hides the client address behind its gateway, so bans only work on Linux Docker such as the NAS. See [Accounts → Sign-in security](users.md#sign-in-security). |
 | Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
@@ -94,6 +95,33 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Idle screen on the television** (0.7.230): after a chosen time without
+  input outside the player, a slow slideshow of artwork from the account's
+  Tonight and Recently added rows; OK opens the title, any other key returns.
+  [Idle screen](android-tv-spec.md#idle-screen).
+- **Home spotlight** (0.7.229): a slow slideshow of large pictures at the top
+  of Home from up to three rows the account picks, on the web and desktop,
+  never for a child. [Spotlight](home-spec.md#spotlight).
+- **Episode fixes** (0.7.226 to 0.7.228): episode text in the interface
+  language, the chosen source kept when the season changes, and the episode
+  hover in the detail.
+- **Television audio** (0.7.223, 0.7.224): night audio confined to players
+  where it is on, and E-AC-3 7.1 sent with the 5.1 layout that plays on a
+  Shield, a Samsung TV and a Sonos Arc. See [playback.md](playback.md).
+- **Addon edit dialog in one column** (0.7.222) and **addon order per
+  resource** (0.7.218): separate orders for sources, catalogues and search in
+  **Settings → Add-ons**, with administrator defaults and per-account
+  overrides.
+- **MDBList** (0.7.215, 0.7.217): Rotten Tomatoes, Metacritic and Letterboxd
+  ratings in the title detail on every client, and IMDb and Letterboxd list
+  import with MDBList lists linked and kept current.
+- **Player extras on Android TV** (0.7.213): playback speed, the account's
+  subtitle styles and night audio in the TV player.
+- **Plex libraries** (0.7.212): Plex Media Server libraries as a third
+  read-only media server beside Jellyfin and Emby, signed in through a plex.tv
+  code. [Specification](plex-provider-spec.md).
+- **Downloads page redesign** (0.7.211): sections, search, filters, bulk
+  actions and reordering of waiting jobs. [Downloads](downloads.md).
 - **Media keys and lock-screen controls** (0.7.210): the web and desktop
   player publishes its title and poster through the Media Session API, so
   media keys, system media overlays, headphones and the phone's lock screen
@@ -551,9 +579,9 @@ as its own row, with genres, paging and search. Titles open their detail and
 sources through the NAS: local copies first, then Jellyfin and Emby versions,
 then the account's addon sources. Subtitle files beside a library video and
 the external subtitles of a Jellyfin or Emby version reach the TV as WebVTT,
-converted to UTF-8. Continue watching stays the TV client's own. What remains
-is the Samsung acceptance run at the end of this section on a real TV, with
-both clients. The text below is the plan the work followed.
+converted to UTF-8. Continue watching stays the TV client's own. The owner
+confirmed on 2026-12-10 that it works on a real Samsung TV. The text below is
+the plan the work followed.
 
 Proposed for households using Stremio or Nuvio on Samsung Tizen. Install one
 private addon in the TV client's account and select Stremio Offline on a film
@@ -735,7 +763,8 @@ On iPhone and iPad, add the app to the home screen first. Each wake collects
 everything waiting for that browser (at most five batches), and every push
 displays something even when workers answer concurrent wakes (see [delivery](notifications-spec.md#8-delivery)).
 
-Still open: Telegram and desktop system notifications.
+The owner closed this track on 2026-12-03: Telegram and desktop system
+notifications are not planned.
 
 ### Player extras
 
@@ -846,7 +875,7 @@ attack, 250 ms release) and a soft limiter. A follow-up confined the processor
 to players where night audio is on. The silence on a Shield, Samsung TV and
 Sonos Arc it was meant to fix came from E-AC-3 7.1, which Media3 sends on a
 7.1 output; 0.7.224 sends it with the 5.1 layout that plays there (see
-playback.md). Still to confirm on that Shield. Switching the
+playback.md); the owner confirmed it plays on the Shield on 2026-12-10. Switching the
 option reloads the stream at the same position. The row names passthrough from
 the codec in use and the TV's declared passthrough formats; checking that on
 the Philips set with a receiver is still to do.
@@ -872,6 +901,9 @@ the Philips set with a receiver is still to do.
 
 ### Idle screen on the television
 
+**Shipped in 0.7.230;** see [Idle screen](android-tv-spec.md#idle-screen). The
+proposal follows.
+
 NuvioTV's Ambient Mode: after a period without input outside the player, show
 a slow slideshow of backdrops from the libraries the account may see, with the
 title and a press of OK opening its detail. A child account sees only its own
@@ -891,10 +923,11 @@ than inventing another invitation flow.
 Compared again with Stremio (Web 6.1, Smart TV and the free features of
 November 2026), Nuvio (to 1.5.0), Emby 4.10, Jellyfin 12 and Plex, and checked
 against `main`. NuvioTV 1.1's library lists are folded into
-[Collections and lists](#collections-and-lists). None of the items below exists
-in the code today.
+[Collections and lists](#collections-and-lists). None of the items below existed
+in the code then; each says when it shipped.
 
-- **Home spotlight** (Stremio Web 6.1 Board Spotlight): a slow slideshow at
+- **Home spotlight** (Stremio Web 6.1 Board Spotlight) — implemented in
+  0.7.229 on the web and desktop: a slow slideshow at
   the top of Home with titles from up to three catalogues or libraries the
   account picks, OK or a click opening the detail. On a phone it must stay
   short enough to leave the first row in view; a child account sees only its
@@ -925,7 +958,7 @@ Compared again with Nuvio (Mobile 1.0 to 1.1 beta 4, TV 1.1 to 1.2 beta 4),
 Stremio (Tech Update #90, Web 6.1), Emby 4.10.2 and Plex (Media Server 1.43.6
 beta), and checked against `main` at 0.7.183. Already here and not repeated:
 falling back to the next source when one fails, a remembered playback speed.
-None of the items below exists in the code today.
+None of the items below existed in the code then; each says when it shipped.
 
 - **Plex as a third media server** (Nuvio Mobile 1.1 and NuvioTV 1.2): Plex
   Media Server libraries beside [Jellyfin and Emby](#jellyfin-and-emby-libraries),
