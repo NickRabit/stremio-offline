@@ -995,7 +995,11 @@ fun PlayerScreen(
 
       override fun onPlayerError(error: PlaybackException) {
         val details = playerErrorDetails(error, controller.position.toLong())
-        if (isDecoderError(error)) controller.onDecoderError(details) else controller.onNetworkError(details)
+        when {
+          isDecoderError(error) -> controller.onDecoderError(details)
+          isMediaLost(error) -> controller.onMediaLost(details)
+          else -> controller.onNetworkError(details)
+        }
       }
     }
     exoPlayer.addListener(listener)
@@ -1595,6 +1599,13 @@ internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode
   PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
   PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
 )
+
+/** The server forgot the media (a restart answers 404 or 410) or was not there for a moment. */
+internal fun isMediaLost(error: PlaybackException): Boolean =
+  httpResponseCode(error) in setOf(404, 410) || error.errorCode in setOf(
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+  )
 
 internal fun playerErrorDetails(error: PlaybackException, positionSeconds: Long): Map<String, String> {
   val root = rootCause(error)

@@ -1160,6 +1160,27 @@ class PlaybackController(
     _state.update { it.copy(error = PlaybackError.Network, lastErrorDetails = context) }
   }
 
+  /**
+   * The player lost its media while the session played: the server forgot it, as a restart does
+   * (404/410), or could not be reached for a moment while it came back. The same source is started
+   * once more at the place reached, riding out a short outage the way a wake does, before anything
+   * is shown. A source the server no longer knows is refused at that start and looked up again.
+   */
+  fun onMediaLost(details: Map<String, String> = emptyMap()) {
+    if (wakeStarting) return
+    if (stopped || sessionId == null || recovered || plan == null) {
+      onNetworkError(details)
+      return
+    }
+    AppLog.warn("Player lost its media, starting it again", details + mapOf("source" to (sourceId ?: "")))
+    val from = position
+    wakeWaits = WAKE_NETWORK_WAITS_MS.size
+    wakeStarting = true
+    retry()
+    recovered = true
+    recoveredFrom = from
+  }
+
   /** A session the server has forgotten: restart once at the absolute position, else give up. */
   private fun onDeadSession() {
     if (recovered) {

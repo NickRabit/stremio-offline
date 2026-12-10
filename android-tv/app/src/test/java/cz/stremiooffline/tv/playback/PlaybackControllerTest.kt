@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -1027,6 +1028,112 @@ class PlaybackControllerTest {
 
     assertEquals(2, api.tracks.size)
     assertEquals(0, controller.state.value.trackKept)
+  }
+
+  @Test
+  fun `media the server forgot while playing starts the same source again at the place reached`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(175.0)
+
+    controller.onMediaLost(mapOf("http" to "404"))
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals("src", api.started.last().first)
+    assertEquals(175.0, api.started.last().third, 0.001)
+    assertNull("Nothing is shown while the same source starts again", controller.state.value.error)
+  }
+
+  @Test
+  fun `a source the restarted server no longer knows is reported as expired, not as a network error`() = runTest {
+    val api = object : FakeApi() {
+      var refuse = false
+      override suspend fun startPlayback(
+        sourceId: String, capabilities: ClientCapabilitiesDto, time: Double, subtitleIds: List<String>,
+        audioLanguage: String?, subtitleLanguage: String?, subtitleOff: Boolean, quality: Int?,
+      ): PlaybackDescriptorDto {
+        val answer = super.startPlayback(sourceId, capabilities, time, subtitleIds, audioLanguage, subtitleLanguage, subtitleOff, quality)
+        if (refuse) throw ApiError(ApiFailure.NotFound, status = 404)
+        return answer
+      }
+    }
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(175.0)
+
+    api.refuse = true
+    controller.onMediaLost(mapOf("http" to "404"))
+    runCurrent()
+
+    assertEquals(PlaybackError.Expired, controller.state.value.error)
+  }
+
+  @Test
+  fun `a server still away while it restarts is waited for before anything is shown`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(60.0)
+
+    api.failStart = true
+    controller.onMediaLost(mapOf("code" to "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
+    runCurrent()
+    controller.onNetworkError(mapOf("code" to "late error of the old session"))
+    advanceTimeBy(1_001L)
+    runCurrent()
+    assertNull(controller.state.value.error)
+
+    api.failStart = false
+    advanceTimeBy(2_001L)
+    runCurrent()
+    // The lost session, a refused try while the server was away, and the one that landed.
+    assertEquals(4, api.started.size)
+    assertNull(controller.state.value.error)
+    assertEquals(60.0, api.started.last().third, 0.001)
+  }
+
+  @Test
+  fun `after a restart that landed the player's own network errors are shown again`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(60.0)
+    controller.onMediaLost(mapOf("http" to "404"))
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(200.0)
+
+    controller.onNetworkError(mapOf("code" to "ERROR_CODE_IO_UNSPECIFIED"))
+
+    assertEquals(PlaybackError.Network, controller.state.value.error)
+  }
+
+  @Test
+  fun `lost media right after a recovery is shown instead of restarting again and again`() = runTest {
+    val api = FakeApi()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+    controller.start("src", "file:a", "A", "a", resume = false)
+    runCurrent()
+    controller.onPlayerReady()
+    controller.onPlayerPosition(60.0)
+    controller.onMediaLost(mapOf("http" to "404"))
+    runCurrent()
+
+    controller.onMediaLost(mapOf("http" to "404"))
+    runCurrent()
+
+    assertEquals(2, api.started.size)
+    assertEquals(PlaybackError.Network, controller.state.value.error)
   }
 
   @Test
