@@ -45,6 +45,7 @@ import { Store, type State, type UserPrefs, type WatchlistEntry, type StoredProg
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
+import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import type { ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
@@ -2980,6 +2981,12 @@ const followService = new FollowService({
   watched: (ownerUserId, metaId) => {
     const marker = (store.userData(ownerUserId).watchedSeries as Record<string, WatchedMarker> | undefined)?.[metaId];
     return marker ? { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt } : undefined;
+  },
+  explicitlyUnwatched: (ownerUserId, metaId, season, episode) => {
+    const identity = titleIdentity("series", metaId);
+    const rows = watchedItemsOf(store.userData(ownerUserId));
+    return [identity.canonical, ...identity.aliases]
+      .some((id) => rows[watchedItemKey("episode", id, season, episode)]?.played === 0);
   },
   queue: createFollowQueueAdapter(queue),
   // The owner may queue into the pinned library right now: the account, its rights, the

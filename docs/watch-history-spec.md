@@ -225,11 +225,15 @@ started.
   film's state, or for a series the state of every episode the reading rule
   decides plus the floor and pointer. An unbound library series uses
   `local:<wire path>` as its id.
-- `POST /api/watched` — `{ target, scope, watched }` where `scope` is
-  `title`, `episode`, `season` or `upTo`. The server expands a season or
-  "up to here" from the cached episode list, so the write is one transaction
-  whatever the length of the show, and it refuses episodes the list does not
-  contain.
+- `POST /api/watched` — `{ type, id, scope, season?, episode?, watched, episodes? }`
+  where `type` is `movie` or `series`, and `scope` is `title`, `episode`,
+  `season` or `upTo`. A film accepts only `title`. `season` is required for
+  `episode`, `season` and `upTo`; `episode` is also required for `episode` and
+  `upTo`. For a `local:` series, `episodes` supplies the numbered list to
+  expand, as up to 5,000 `{ season, episode }` entries; catalogue series read
+  their list from cached metadata. The write is one transaction, and it
+  refuses a season or range whose expanded list is empty and an episode that
+  the list does not contain.
 - Routes go into `USER_ALLOWED` in `server/src/roles.ts` and into the child
   allow-list.
 

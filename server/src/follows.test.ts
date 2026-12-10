@@ -2113,6 +2113,38 @@ test("retention deletes only the completed, targeted, watched and delayed episod
   assert.equal(store.get(id)!.episodes["1:4"].download!.removedAt, undefined, "an unfinished download is left alone");
 });
 
+test("retention keeps an explicitly unwatched episode while deleting its neighbours", async (t) => {
+  const { store } = await withStore(t);
+  const q = fakeQueue();
+  const removedTargets: string[] = [];
+  const service = buildService(store, q, {
+    owner: () => ({ id: "u1", role: "admin" }),
+    watched: () => retentionMarker(1, 4),
+    explicitlyUnwatched: (_owner, _metaId, season, episode) => season === 1 && episode === 2,
+    removeFile: async (target) => { removedTargets.push(target); return true; },
+  });
+  const id = await seedSeries(store, [
+    episode(1, 1, "v1", RELEASED),
+    episode(1, 2, "v2", RELEASED),
+    episode(1, 3, "v3", RELEASED),
+    episode(1, 4, "v4", RELEASED),
+  ], rule({ retention: { afterWatchedDays: 1 } }));
+  await store.update(id, (current) => {
+    for (const [key, entry] of Object.entries(current.episodes)) {
+      entry.download = doneDownload(`lib_shows/Show/${key}.mkv`);
+    }
+  });
+
+  await runRetentionPass(service, store);
+
+  assert.deepEqual(removedTargets, [
+    "lib_shows/Show/1:1.mkv",
+    "lib_shows/Show/1:3.mkv",
+    "lib_shows/Show/1:4.mkv",
+  ]);
+  assert.equal(store.get(id)!.episodes["1:2"].download!.removedAt, undefined);
+});
+
 test("retention waits for the delay and the marker", async (t) => {
   const { store } = await withStore(t);
   const q = fakeQueue();

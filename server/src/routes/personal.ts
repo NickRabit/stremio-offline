@@ -23,7 +23,7 @@ import { compareEpisodes, localSeriesId, markerCovers } from "../local-series.js
 import { libraryFor, libraryPath, libraryPathVisible, parseLibraryPath, posixBase, showsInContinueWatching, showsInFavorites, showsOnHome, type LibraryRecord, type Viewer } from "../libraries.js";
 import { log } from "../logger.js";
 import { remoteLibraryVisibleTo } from "../media-server-access.js";
-import { markersOwingRow, nextEpisodeOf } from "../next-episode.js";
+import { markersOwingRow, nextEpisodeOf, orderedEpisodeRefs, type EpisodeRef } from "../next-episode.js";
 import { fileProgressKeys, newestProgress, titleProgressKey } from "../progress-identity.js";
 import { groupSeriesProgress, seriesOf, type ProgressSeries } from "../progress-series.js";
 import { groupResumeRows } from "../resume-group.js";
@@ -33,7 +33,9 @@ import type { MetaItem } from "../types.js";
 import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID } from "../watched-films.js";
-import { filmWatchState, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget } from "../watch-history.js";
+import {
+  filmWatchState, isEpisodeWatched, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+} from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
@@ -288,6 +290,30 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
   const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity } = deps;
+  const watchedTitleIds = (type: "movie" | "series", requested: string): string[] => {
+    if (type === "series" && requested.startsWith("local:")) {
+      return [`local:${libraryKey(requested.slice("local:".length))}`];
+    }
+    const identity = titleIdentity(type, requested);
+    return [identity.canonical, ...identity.aliases];
+  };
+  const watchedTitleAnswer = (data: UserData, type: "movie" | "series", requested: string, ids: readonly string[]) => {
+    if (type === "movie") {
+      return { enabled: true, type, id: requested, ...filmWatchState(data, ids) };
+    }
+    const watched = seriesWatchState(data, ids);
+    const markers = markersOf(data);
+    const pointerId = ids.find((id) => Object.prototype.hasOwnProperty.call(markers, id));
+    const marker = pointerId ? markers[pointerId] : undefined;
+    return {
+      enabled: true,
+      type,
+      id: requested,
+      ...(watched.floor ? { floor: watched.floor } : {}),
+      ...(marker ? { pointer: { season: marker.season, episode: marker.episode } } : {}),
+      episodes: watched.episodes,
+    };
+  };
   const titleArtworks = new WeakMap<express.Request, {
     titles: Set<string>;
     metadata: Map<string, Promise<TitleArtwork>>;
@@ -699,28 +725,147 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     }
     const requested = String(req.params.id);
-    let ids: string[];
-    if (type === "series" && requested.startsWith("local:")) {
-      ids = [`local:${libraryKey(requested.slice("local:".length))}`];
+    const ids = watchedTitleIds(type, requested);
+    res.json(watchedTitleAnswer(dataOf(req), type, requested, ids));
+  }));
+  app.post("/api/watched", asyncRoute(async (req, res) => {
+    const invalid = (): never => {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    };
+    if (!watchHistoryEnabled()) invalid();
+    const body: unknown = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) invalid();
+    const value = body as Record<string, unknown>;
+    const { type, id, scope, watched } = value;
+    if ((type !== "movie" && type !== "series") || typeof id !== "string" || id.length === 0
+      || (scope !== "title" && scope !== "episode" && scope !== "season" && scope !== "upTo")
+      || typeof watched !== "boolean" || (type === "movie" && scope !== "title")) invalid();
+    if (scope !== "title" && (typeof value.season !== "number" || !Number.isInteger(value.season) || value.season < 0)) invalid();
+    if ((scope === "episode" || scope === "upTo")
+      && (typeof value.episode !== "number" || !Number.isInteger(value.episode) || value.episode < 0)) invalid();
+
+    const kind = type as "movie" | "series";
+    const titleId = id as string;
+    const targetScope = scope as "title" | "episode" | "season" | "upTo";
+    const markWatched = watched as boolean;
+    const local = kind === "series" && titleId.startsWith("local:");
+    const hasEpisodes = Object.prototype.hasOwnProperty.call(value, "episodes");
+    if (hasEpisodes && !local) invalid();
+    let requestedEpisodes: EpisodeRef[] = [];
+    if (hasEpisodes) {
+      const supplied = value.episodes;
+      if (!Array.isArray(supplied) || supplied.length > 5_000) invalid();
+      requestedEpisodes = (supplied as unknown[]).map((episode: unknown) => {
+        if (!episode || typeof episode !== "object" || Array.isArray(episode)) invalid();
+        const entry = episode as Record<string, unknown>;
+        if (typeof entry.season !== "number" || !Number.isInteger(entry.season) || entry.season < 0
+          || typeof entry.episode !== "number" || !Number.isInteger(entry.episode) || entry.episode < 0) invalid();
+        return { season: entry.season as number, episode: entry.episode as number };
+      });
+    }
+    const ids = watchedTitleIds(kind, titleId);
+    const now = new Date();
+    if (kind === "movie") {
+      await updateData(req, (data) => {
+        markItem(data, "movie", ids, 0, 0, markWatched, now);
+        const titles = { ...watchedOf(data) };
+        if (markWatched) {
+          const canonical = ids[0]!;
+          if (WATCHED_FILM_ID.test(canonical) && !ids.some((itemId) => Object.prototype.hasOwnProperty.call(titles, `movie:${itemId}`))) {
+            titles[`movie:${canonical}`] = { finishedAt: now.toISOString() };
+          }
+        } else {
+          for (const itemId of ids) delete titles[`movie:${itemId}`];
+        }
+        data.watchedTitles = titles;
+      });
+      res.set("Cache-Control", "no-store");
+      return void res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
+    }
+
+    let meta: MetaItem | null = null;
+    let list: EpisodeRef[];
+    if (local) {
+      const seen = new Set<string>();
+      list = requestedEpisodes
+        .sort(compareEpisodes)
+        .filter((episode) => {
+          const key = `${episode.season}:${episode.episode}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
     } else {
-      const identity = titleIdentity(type, requested);
-      ids = [identity.canonical, ...identity.aliases];
+      meta = await cachedMeta("series", titleId, prefsOf(req).uiLanguage, viewerOf(currentUser(req)));
+      list = orderedEpisodeRefs(meta?.videos);
+      if (!meta || list.length === 0) invalid();
     }
-    const data = dataOf(req);
-    if (type === "movie") {
-      return void res.json({ enabled: true, type, id: requested, ...filmWatchState(data, ids) });
-    }
-    const watched = seriesWatchState(data, ids);
-    const pointerId = ids.find((id) => Object.prototype.hasOwnProperty.call(markersOf(data), id));
-    const marker = pointerId ? markersOf(data)[pointerId] : undefined;
-    res.json({
-      enabled: true,
-      type,
-      id: requested,
-      ...(watched.floor ? { floor: watched.floor } : {}),
-      ...(marker ? { pointer: { season: marker.season, episode: marker.episode } } : {}),
-      episodes: watched.episodes,
+    const same = (left: EpisodeRef, right: EpisodeRef) => left.season === right.season && left.episode === right.episode;
+    const season = typeof value.season === "number" ? value.season : 0;
+    const episode = typeof value.episode === "number" ? value.episode : 0;
+    const target = { season, episode };
+    if ((targetScope === "episode" || targetScope === "upTo") && !list.some((entry) => same(entry, target))) invalid();
+    const targets = targetScope === "title"
+      ? list
+      : targetScope === "season"
+        ? list.filter((entry) => entry.season === season)
+        : targetScope === "episode"
+          ? list.filter((entry) => same(entry, target))
+          : list.filter((entry) => season === 0
+            ? entry.season === 0 && compareEpisodes(entry, target) <= 0
+            : entry.season > 0 && compareEpisodes(entry, target) <= 0);
+    if (targets.length === 0) invalid();
+
+    await updateData(req, (data) => {
+      for (const item of targets) markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
+      const markers = { ...markersOf(data) };
+      const pointerId = ids.find((itemId) => Object.prototype.hasOwnProperty.call(markers, itemId));
+      const pointerKey = pointerId ?? (local ? ids[0]! : titleId);
+      const marker = markers[pointerKey];
+
+      if (markWatched && targetScope !== "episode") {
+        const regular = list.filter((entry) => entry.season > 0);
+        const pointerAt = marker && marker.season > 0
+          ? regular.findIndex((entry) => same(entry, marker))
+          : -1;
+        let at = pointerAt >= 0 ? pointerAt + 1 : 0;
+        let last: EpisodeRef | undefined;
+        while (at < regular.length) {
+          const entry = regular[at]!;
+          if (!isEpisodeWatched(data, ids, entry.season, entry.episode)) break;
+          last = entry;
+          at += 1;
+        }
+        if (last) {
+          const poster = marker?.poster ?? meta?.poster;
+          markers[pointerKey] = {
+            name: marker?.name ?? (local ? pointerKey.slice(pointerKey.lastIndexOf("/") + 1) : meta!.name),
+            ...(poster !== undefined ? { poster } : {}),
+            ...(marker?.addonKey !== undefined ? { addonKey: marker.addonKey } : {}),
+            season: last.season,
+            episode: last.episode,
+            updatedAt: now.toISOString(),
+          };
+        }
+        const markerIds = Object.keys(markers).sort((left, right) => markers[right]!.updatedAt.localeCompare(markers[left]!.updatedAt));
+        data.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((itemId) => [itemId, markers[itemId]!]));
+      } else if (!markWatched && marker) {
+        const earliest = list.find((entry) =>
+          targets.some((item) => same(entry, item)) && markerCovers(marker, entry));
+        if (earliest) {
+          const ordered = earliest.season === 0
+            ? list.filter((entry) => entry.season === 0)
+            : list.filter((entry) => entry.season > 0);
+          const at = ordered.findIndex((entry) => same(entry, earliest));
+          const previous = at > 0 ? ordered[at - 1] : undefined;
+          if (previous) markers[pointerKey] = { ...marker, season: previous.season, episode: previous.episode };
+          else delete markers[pointerKey];
+          data.watchedSeries = markers;
+        }
+      }
     });
+    res.set("Cache-Control", "no-store");
+    res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
   }));
   app.post("/api/progress", asyncRoute(async (req, res) => {
     // With tracking switched off the position is written nowhere.

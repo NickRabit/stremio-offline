@@ -19,11 +19,12 @@ import { browseDirectory, holdsLibraryRoot, isPathWithin, isVideo, listFolders, 
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryHealth } from "../library-probe.js";
 import type { TransferProgress } from "../library-transfer.js";
-import { localSeriesId, markerCovers } from "../local-series.js";
+import { localSeriesId } from "../local-series.js";
 import { assertUsableName } from "../naming.js";
 import { fileProgressKeys, newestProgress, titleProgressKey } from "../progress-identity.js";
 import type { StoredProgress, UserPrefs, WatchedMarker } from "../store.js";
 import type { UserData } from "../users.js";
+import { isEpisodeWatched } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { destinationOf, type HeldPath, type PathReservations } from "../path-reservations.js";
 import type { RenameRequest } from "../library-rename-recovery.js";
@@ -206,7 +207,6 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     const progressUnits = await libraryUnits({ stale: true });
     const progressRecords = metaStore.qualifiedMeta();
     const progress = progressOf(data);
-    const markers = markersOf(data);
     const relative = resolved?.relative ?? "";
     const looseEpisodes = seriesTyped || unitFor(libraryPath(library.id, relative), units)?.kind === "series";
     const filmOf = (path: string): { tmdbId: number; seriesId: number } | undefined => {
@@ -307,7 +307,9 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
         [...keys].filter((stored) => progress[stored] !== undefined).map((stored): [string, StoredProgress] => [stored, progress[stored]!]),
         titleKey ?? fileKey,
       )?.[1];
-      const covered = !watched && !titleKey && markerCovers(markers[localSeriesId(key, progressUnits)], item);
+      const covered = !watched && !titleKey
+        && typeof item.season === "number" && typeof item.episode === "number"
+        && isEpisodeWatched(data, [localSeriesId(key, progressUnits)], item.season, item.episode);
       const { item: withMeta, backfill } = await attachBrowseMeta({ ...item, path }, language, { prewarm, units: progressUnits });
       return {
         ...withMeta,

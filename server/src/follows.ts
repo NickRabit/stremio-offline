@@ -1269,6 +1269,8 @@ export interface FollowDeps {
    *  finished, or nothing when they never did. Drives the "ahead" window; `updatedAt` closes
    *  the retention delay. */
   watched?: (ownerUserId: string, metaId: string) => { season: number; episode: number; updatedAt?: string } | undefined;
+  /** True when the owner explicitly marked this episode unwatched (a played-0 row). */
+  explicitlyUnwatched?: (ownerUserId: string, metaId: string, season: number, episode: number) => boolean;
   /** Delete one file by its library key. Answers whether the deletion was queued; a key that
    *  is not a library file is refused without touching anything. */
   removeFile?: (target: string) => Promise<boolean>;
@@ -1926,6 +1928,7 @@ export class FollowService {
         if (!download || download.state !== "completed" || !download.target || download.removedAt) continue;
         const covered = marker.season > episode.season || (marker.season === episode.season && marker.episode >= episode.episode);
         if (!covered) continue;
+        if (this.deps.explicitlyUnwatched?.(follow.ownerUserId, follow.metaId, episode.season, episode.episode)) continue;
         const accepted = await removeFile(download.target);
         if (!accepted) continue;
         log("INFO", "Deleting a watched episode", { follow: follow.id, episode: episode.key, library: parseLibraryPath(download.target)?.libraryId });

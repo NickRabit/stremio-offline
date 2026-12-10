@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { watchedItemKey } from "./watch-history.js";
 import { watchedFilmIds } from "./watched-films.js";
 
-test("watched catalogue films come from known media-server rows only", () => {
+test("watched catalogue films merge legacy, media-server and explicit rows", () => {
   const row = (provider: string, id: string) => ({
     provider,
     title: { type: "movie", id },
     watched: true,
+  });
+  const watchedItem = (played: 0 | 1) => ({
+    played,
+    plays: 1,
+    origin: "manual" as const,
+    updatedAt: "2026-01-01T00:00:00.000Z",
   });
   const watched = watchedFilmIds({
     watchedTitles: { "movie:tt2": {} },
@@ -14,6 +21,11 @@ test("watched catalogue films come from known media-server rows only", () => {
       known: row("jellyfin", "tt3"),
       unknown: row("future", "tt4"),
     },
+    watched: {
+      [watchedItemKey("movie", "tt4", 0, 0)]: watchedItem(1),
+      [watchedItemKey("movie", "tt2", 0, 0)]: watchedItem(0),
+      [watchedItemKey("movie", "tmdb:5", 0, 0)]: watchedItem(0),
+    },
   });
-  assert.deepEqual([...watched].sort(), ["tt2", "tt3"]);
+  assert.deepEqual([...watched].sort(), ["tt3", "tt4"]);
 });

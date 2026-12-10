@@ -1,6 +1,6 @@
 import type { UserData } from "./users.js";
 import { isMediaServerKind } from "./media-server-types.js";
-import { compareEpisodes } from "./local-series.js";
+import { compareEpisodes, markerCovers } from "./local-series.js";
 
 export type WatchedKind = "movie" | "episode";
 export type WatchedOrigin = "play" | "manual" | "migration" | `import:${string}`;
@@ -66,6 +66,21 @@ export function watchedFloorsOf(data: Pick<UserData, "watchedFloors">): Record<s
   return (data.watchedFloors ?? {}) as Record<string, WatchedFloor>;
 }
 
+const explicitItem = (
+  data: UserData,
+  kind: WatchedKind,
+  ids: readonly string[],
+  season: number,
+  episode: number,
+): WatchedItem | undefined => {
+  const watched = watchedItemsOf(data);
+  for (const id of ids) {
+    const item = watched[watchedItemKey(kind, id, season, episode)];
+    if (item && (item.played === 0 || item.played === 1)) return item;
+  }
+  return undefined;
+};
+
 export function recordFinishedPlay(data: UserData, target: WatchedTarget, now: Date): boolean {
   const watched = watchedItemsOf(data);
   const key = watchedItemKey(target.kind, target.titleId, target.season, target.episode);
@@ -125,6 +140,65 @@ export function filmWatchState(data: UserData, ids: readonly string[]): FilmWatc
     return { watched: true, plays: 0, source: "remote" };
   }
   return { watched: false, plays: 0 };
+}
+
+/** The reading rule for one film (filmWatchState(...).watched). */
+export function isFilmWatched(data: UserData, ids: readonly string[]): boolean {
+  return filmWatchState(data, ids).watched;
+}
+
+/** The reading rule for one episode: an explicit row under any id (canonical first) decides;
+ *  else a remoteMedia watched flag; else the series floor covers it (markerCovers semantics:
+ *  season 0 is covered only by a season-0 floor); else unwatched. */
+export function isEpisodeWatched(data: UserData, ids: readonly string[], season: number, episode: number): boolean {
+  const item = explicitItem(data, "episode", ids, season, episode);
+  if (item) return item.played === 1;
+  if (remoteWatched(data, ids, "series", { season, episode })) return true;
+  const floors = watchedFloorsOf(data);
+  const floor = ids.map((id) => floors[id]).find((value) => value !== undefined);
+  return markerCovers(floor, { season, episode });
+}
+
+/** Writes a manual mark for one item. */
+export function markItem(
+  data: UserData,
+  kind: WatchedKind,
+  ids: readonly string[],
+  season: number,
+  episode: number,
+  watched: boolean,
+  now: Date,
+): boolean {
+  const read = (): boolean => kind === "movie"
+    ? isFilmWatched(data, ids)
+    : isEpisodeWatched(data, ids, season, episode);
+  const rows = watchedItemsOf(data);
+  const previous = explicitItem(data, kind, ids, season, episode);
+  const hasRow = ids.some((id) => Object.prototype.hasOwnProperty.call(rows, watchedItemKey(kind, id, season, episode)));
+  const current = read();
+  if (watched && current) return false;
+  if (!watched && !current && !hasRow) return false;
+
+  const key = watchedItemKey(kind, ids[0]!, season, episode);
+  const at = now.toISOString();
+  const next = { ...rows };
+  for (const id of ids.slice(1)) delete next[watchedItemKey(kind, id, season, episode)];
+  next[key] = watched
+    ? {
+      played: 1,
+      plays: Math.max(typeof previous?.plays === "number" ? previous.plays : 0, 1),
+      lastPlayed: at,
+      origin: "manual",
+      updatedAt: at,
+    }
+    : {
+      played: 0,
+      plays: typeof previous?.plays === "number" ? previous.plays : 0,
+      origin: "manual",
+      updatedAt: at,
+    };
+  data.watched = next;
+  return true;
 }
 
 export function seriesWatchState(

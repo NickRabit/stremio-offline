@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { emptyUserData } from "./users.js";
 import {
   filmWatchState,
+  isEpisodeWatched,
+  isFilmWatched,
+  markItem,
   recordFinishedPlay,
   seriesWatchState,
   watchedItemKey,
@@ -135,4 +138,82 @@ test("seriesWatchState merges rows and remote episodes, sorts specials last and 
     ],
   });
   assert.equal(seriesWatchState(data, ["tmdb:1", "tt1"]).floor?.season, 2);
+});
+
+test("markItem writes both directions, cleans aliases and avoids needless writes", () => {
+  const data = emptyUserData();
+  const ids = ["tt1", "tmdb:1"];
+  data.watched = {
+    [watchedItemKey("episode", "tmdb:1", 1, 2)]: {
+      played: 0,
+      plays: 4,
+      origin: "manual",
+      updatedAt: "2025-01-01T00:00:00.000Z",
+    },
+  };
+
+  assert.equal(markItem(data, "episode", ids, 1, 2, true, FIRST), true);
+  assert.deepEqual(watchedItemsOf(data)[watchedItemKey("episode", "tt1", 1, 2)], {
+    played: 1,
+    plays: 4,
+    lastPlayed: FIRST.toISOString(),
+    origin: "manual",
+    updatedAt: FIRST.toISOString(),
+  });
+  assert.equal(watchedItemsOf(data)[watchedItemKey("episode", "tmdb:1", 1, 2)], undefined);
+
+  const watched = structuredClone(data);
+  assert.equal(markItem(data, "episode", ids, 1, 2, true, hourLater()), false);
+  assert.deepEqual(data, watched);
+
+  assert.equal(markItem(data, "episode", ids, 1, 2, false, hourLater()), true);
+  assert.deepEqual(watchedItemsOf(data)[watchedItemKey("episode", "tt1", 1, 2)], {
+    played: 0,
+    plays: 4,
+    origin: "manual",
+    updatedAt: hourLater().toISOString(),
+  });
+
+  const untouched = emptyUserData();
+  assert.equal(markItem(untouched, "movie", ["tt2"], 0, 0, false, FIRST), false);
+  assert.deepEqual(untouched.watched, undefined);
+});
+
+test("the episode reading rule prefers rows and remote flags to either kind of floor", () => {
+  const data = emptyUserData();
+  data.watchedFloors = {
+    tt1: { season: 2, episode: 3, at: "2025-01-01T00:00:00.000Z" },
+    "tmdb:1": { season: 2, episode: 5, at: "2025-01-01T00:00:00.000Z" },
+  };
+  data.watched = {
+    [watchedItemKey("episode", "tt1", 2, 2)]: {
+      played: 0,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2025-01-01T00:00:00.000Z",
+    },
+    [watchedItemKey("episode", "tt1", 1, 1)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2025-01-01T00:00:00.000Z",
+    },
+  };
+  data.remoteMedia = {
+    remote: {
+      provider: "plex",
+      watched: true,
+      title: { type: "series", id: "tt1" },
+      series: { season: 1, episode: 2 },
+    },
+  };
+
+  assert.equal(isEpisodeWatched(data, ["tt1", "tmdb:1"], 2, 2), false, "an explicit row beats the floor");
+  assert.equal(isEpisodeWatched(data, ["tt1", "tmdb:1"], 1, 2), true, "a remote flag beats the floor");
+  assert.equal(isEpisodeWatched(data, ["tt1", "tmdb:1"], 2, 1), true, "a regular floor covers it");
+  assert.equal(isEpisodeWatched(data, ["tt1", "tmdb:1"], 0, 1), false, "a regular floor does not cover a special");
+
+  data.watchedFloors = { tt1: { season: 0, episode: 2, at: "2025-01-01T00:00:00.000Z" } };
+  assert.equal(isEpisodeWatched(data, ["tt1"], 0, 1), true, "a season-0 floor covers a special");
+  assert.equal(isFilmWatched(data, ["tt1"]), false);
 });

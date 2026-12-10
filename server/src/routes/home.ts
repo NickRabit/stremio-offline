@@ -3,6 +3,7 @@ import { remoteArtworkPath } from "../media-server-types.js";
 import type { ArtShape } from "../artwork.js";
 import { BecauseCache, becauseCards, becauseSources } from "../because.js";
 import { watchedFilmIds } from "../watched-films.js";
+import { parseWatchedItemKey, watchedFloorsOf, watchedItemsOf } from "../watch-history.js";
 import { messageKeyOf } from "../errors.js";
 import type { FavoriteCatalogItem, FavoriteLibraryItem } from "../favorites.js";
 import type { Follow, NewEpisode } from "../follows.js";
@@ -1151,9 +1152,14 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     ]).finally(() => { if (timer) clearTimeout(timer); });
     if (result === timeout) return { status: "ok", items: [], hasMore: false, partial: true };
     if (!result) return { status: "ok", items: [], hasMore: false };
+    const startedSeries = new Set([...Object.keys(markersOf(data)), ...Object.keys(watchedFloorsOf(data))]);
+    for (const [key, item] of Object.entries(watchedItemsOf(data))) {
+      const target = parseWatchedItemKey(key);
+      if (target.kind === "episode" && item.played === 1) startedSeries.add(target.titleId);
+    }
     const cards = becauseCards(result, source, {
       watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data)].map((id) => `movie:${id}`)]),
-      series: new Set(Object.keys(markersOf(data))),
+      series: startedSeries,
       progress: new Set(Object.keys(progressOf(data))),
     }, listLocalTitles(viewer), HOME_ROW_LIMIT).map((card) => ({
       ...card,
