@@ -257,6 +257,7 @@ test("shutdown kills a probe that is stuck, and the manager stops", { skip: proc
     maintenance: { stop: async () => {} },
     followService: { stop: async () => {} },
     killRunningMedia,
+    handOverPlayback: async () => {},
     flushes: [],
     lateFlushes: [],
     store: { flush: async () => {} },

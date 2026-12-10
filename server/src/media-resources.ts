@@ -32,6 +32,11 @@ interface Resource {
   id: string; owner: ResourceOwner; scope: ResourceScope; stream: StreamItem;
   expiresAt: number; parent?: string; bytes: number; key: string;
 }
+/** A listed row as a restart carries it over. */
+export interface ResourceSnapshot {
+  id: string; owner: ResourceOwner; scope: ResourceScope; stream: StreamItem;
+  expiresAt: number; key: string; bytes: number;
+}
 export class ResourceError extends Error {
   constructor(readonly status: number, readonly code: string) {
     super(code === "RESOURCE_LIMIT" ? "Too many media resources. Try again later." : "Media resource expired or unavailable. Select the source again.");
@@ -450,6 +455,40 @@ export class MediaResources {
     const stream = structuredClone(this.get(resourceId, owner.sid, "media").stream);
     this.bindings.set(stream, resourceId);
     return { stream, resourceId };
+  }
+
+  /** The listed sources and subtitles of the given sign-ins, for a restart to hand back. Only
+   *  top-level rows of real accounts are taken: a media claim dies with its playback session, a
+   *  media-server reference is sealed with this process's key, and an internal claim is made
+   *  again by its own reader. */
+  snapshot(sids: ReadonlySet<string>): ResourceSnapshot[] {
+    const now = this.now();
+    const rows: ResourceSnapshot[] = [];
+    for (const record of this.entries.values()) {
+      if (record.parent || record.scope === "media" || record.expiresAt <= now) continue;
+      if (!sids.has(record.owner.sid) || record.owner.userId === "internal" || isRemoteMediaStream(record.stream)) continue;
+      rows.push({ id: record.id, owner: { ...record.owner }, scope: record.scope, stream: record.stream,
+        expiresAt: record.expiresAt, key: record.key, bytes: record.bytes });
+    }
+    return rows;
+  }
+
+  /** Puts back what [snapshot] took before a restart, under the same ids. A row whose owner the
+   *  caller no longer accepts, that has expired, or that would not fit is left out. */
+  restore(rows: readonly ResourceSnapshot[], accept: (owner: ResourceOwner) => boolean): number {
+    const now = this.now();
+    let restored = 0;
+    for (const row of rows) {
+      if (row.scope === "media" || row.expiresAt <= now || row.owner.expiresAt <= now) continue;
+      if (this.entries.has(row.id) || this.dedup.has(row.key) || !accept(row.owner)) continue;
+      if (isRemoteMediaStream(row.stream) || !this.fits(row.bytes)) continue;
+      this.entries.set(row.id, { id: row.id, owner: { ...row.owner }, scope: row.scope, stream: row.stream,
+        expiresAt: Math.min(row.expiresAt, row.owner.expiresAt), key: row.key, bytes: row.bytes });
+      this.dedup.set(row.key, row.id);
+      this.bytes += row.bytes;
+      restored++;
+    }
+    return restored;
   }
 
   /** A media-proxy entry for a reader inside the server -- a download, a device transfer --

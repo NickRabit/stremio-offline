@@ -76,6 +76,7 @@ import { createArtworkSweep, type SweepDeps, type SweepLibrary } from "./artwork
 import { createMaintenance } from "./maintenance.js";
 import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
+import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
 import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
@@ -3874,6 +3875,21 @@ process.on("uncaughtException", (error) => {
 // interface. The port that comes back is the one the socket took, not the one requested.
 const listenTarget = resolveListenTarget();
 await notificationSender.recover();
+// A player that was running when the last process stopped asks again with the source id it
+// had; a deploy must not have taken it away. Only live, enabled accounts get theirs back, and a
+// request still needs that session's cookie.
+try {
+  const handedOver = await takeHandover(DATA_DIR, Date.now());
+  if (handedOver.length) {
+    const restored = mediaResources.restore(handedOver, (owner) => {
+      const user = store.users().find((candidate) => candidate.id === owner.userId);
+      return Boolean(user && !user.disabled);
+    });
+    log("INFO", "Sources of running playback kept across the restart", { restored, offered: handedOver.length });
+  }
+} catch (error) {
+  log("WARN", "Sources of running playback could not be read back", { reason: error instanceof Error ? error.message : String(error) });
+}
 try {
   const bound = await startServer({ app, ...listenTarget });
   markServerReady();
@@ -3935,6 +3951,12 @@ const shutdown = createShutdown({
   maintenance,
   followService,
   killRunningMedia,
+  handOverPlayback: async () => {
+    const sids = new Set([...playbackOwners.values()].map((owned) => owned.owner.sid));
+    if (await saveHandover(DATA_DIR, mediaResources.snapshot(sids), Date.now())) {
+      log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
+    }
+  },
   flushes: [() => filmSeriesBackfill.stop(), () => notificationSender.stop(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,

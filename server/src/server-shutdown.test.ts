@@ -29,6 +29,7 @@ const buildShutdown = (overrides: Partial<ShutdownDeps> = {}) => {
     maintenance: { stop: async () => { order.push("maintenance"); } },
     followService: { stop: async () => { order.push("follow"); } },
     killRunningMedia: () => { order.push("kill"); return 0; },
+    handOverPlayback: async () => { order.push("handover"); },
     flushes: [() => { order.push("flush-a"); return Promise.resolve(); }, () => { order.push("flush-b"); return Promise.resolve(); }],
     lateFlushes: [],
     store: { flush: async () => { order.push("store-flush"); } },
@@ -52,6 +53,7 @@ test("the shutdown runs every step in order", async () => {
     maintenance: { stop: async () => { order.push("maintenance"); } },
     followService: { stop: async () => { order.push("follow"); } },
     killRunningMedia: () => { order.push("kill"); return 1; },
+    handOverPlayback: async () => { order.push("handover"); },
     flushes: [() => { order.push("flush-a"); return Promise.resolve(); }],
     lateFlushes: [],
     store: { flush: async () => { order.push("store-flush"); } },
@@ -63,7 +65,7 @@ test("the shutdown runs every step in order", async () => {
   });
   await shutdown("SIGTERM");
   assert.deepEqual(order, [
-    "drain", "maintenance", "follow", "kill",
+    "drain", "maintenance", "follow", "handover", "kill",
     "store-flush", "flush-a", "late-drain", "store-flush", "store-flush", "close-storage", "log-flush",
   ]);
 });
@@ -79,7 +81,7 @@ test("a follow service that never settles costs at most its one-second bound", a
   timers.fireNext();
   await run;
   assert.ok(!order.includes("follow"), "the stuck stop never finished");
-  assert.deepEqual(order, ["drain", "maintenance", "kill", "store-flush", "flush-a", "flush-b", "store-flush", "close-storage", "log-flush"]);
+  assert.deepEqual(order, ["drain", "maintenance", "handover", "kill", "store-flush", "flush-a", "flush-b", "store-flush", "close-storage", "log-flush"]);
 });
 
 test("a flush that rejects neither stops the other flushes nor the log flush", async () => {
@@ -156,4 +158,34 @@ test("installSignalHandlers runs the shutdown on the first signal, ignores the r
   release();
   await tick();
   assert.deepEqual(exits, [0]);
+});
+
+test("running playback is handed over while its sessions still stand, before the media is killed", async () => {
+  const { shutdown, order } = buildShutdown();
+  await shutdown("SIGTERM");
+  assert.ok(order.indexOf("handover") >= 0, "the handover ran");
+  assert.ok(order.indexOf("handover") < order.indexOf("kill"), "the sessions were still there");
+});
+
+test("a handover that fails is logged and the shutdown goes on", async () => {
+  const logged: string[] = [];
+  const { shutdown, order } = buildShutdown({
+    handOverPlayback: async () => { throw new Error("disk full"); },
+    log: (_level, message) => { logged.push(message); },
+  });
+  await shutdown("SIGTERM");
+  assert.ok(logged.includes("Running playback could not be kept for the restart"));
+  assert.deepEqual(order.slice(-2), ["close-storage", "log-flush"]);
+});
+
+test("a handover that hangs costs at most its one-second bound", async () => {
+  const { shutdown, order, timers } = buildShutdown({ handOverPlayback: () => new Promise<void>(() => {}) });
+  const run = shutdown("SIGTERM");
+  await tick();
+  timers.fireNext();
+  await tick();
+  timers.fireNext();
+  await run;
+  assert.ok(timers.pending[1].ms <= 1_000);
+  assert.ok(order.includes("log-flush"));
 });

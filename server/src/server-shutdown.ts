@@ -16,6 +16,9 @@ export interface ShutdownDeps {
   maintenance: Pick<Maintenance, "stop">;
   followService: Pick<FollowService, "stop">;
   killRunningMedia(): number;
+  /** Keeps what the running players listed for the next start; called while their sessions
+   *  still stand. A failure is logged and does not hold back the rest. */
+  handOverPlayback(): Promise<void>;
   /** The stores written back before the process goes, bar `store`, which is flushed again once
    *  the late requests have queued their saves. A rejection is contained so one store cannot
    *  hold back the rest. */
@@ -56,6 +59,13 @@ export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => 
     // would spend a retry, or move a lazy job off its source and drop its `.part`. Left running,
     // it ends with the process and resumes from the `.part` on the next start.
     // A conversion or an assembly nobody is reading any more would run on without its parent.
+    try {
+      await Promise.race([deps.handOverPlayback(), bounded(deps, SHUTDOWN_STEP_MS)]);
+    } catch (error) {
+      deps.log("WARN", "Running playback could not be kept for the restart", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
     const killed = deps.killRunningMedia();
     if (killed) deps.log("INFO", "Stopped FFmpeg processes still running at shutdown", { count: killed });
     await Promise.allSettled([deps.store.flush(), ...deps.flushes.map((flush) => flush())]);
