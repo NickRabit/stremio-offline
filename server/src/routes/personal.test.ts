@@ -1121,6 +1121,101 @@ test("DELETE /api/progress/:key removes one key and leaves the rest", async (t) 
   assert.deepEqual(harness.data(BOB).progress, {});
 });
 
+test("DELETE /api/progress/:key?unwatched=1 marks a film unwatched through every alias", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "movie:tmdb:603": { position: 60, duration: 600, title: "The Matrix", updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt0133093", 0, 0)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watchedTitles = {
+    "movie:tt0133093": { finishedAt: "2024-01-01T00:00:00.000Z" },
+  };
+
+  const response = await api(harness.base, "/api/progress/movie:tmdb:603?unwatched=1", { method: "DELETE", user: ALICE });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt0133093", 0, 0)]?.played, 0);
+  assert.deepEqual(harness.data(ALICE).watchedTitles, {});
+});
+
+test("DELETE /api/progress/:key?unwatched=1 marks the series episode named by the key unwatched", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "series:tt1:2:3": {
+      position: 60,
+      duration: 600,
+      title: "Show · Three",
+      series: { id: "tt1", name: "Show", season: 2, episode: 3 },
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("episode", "tt1", 2, 3)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, "/api/progress/series:tt1:2:3?unwatched=1", { method: "DELETE", user: ALICE });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 0);
+});
+
+test("DELETE /api/progress/:key?unwatched=1 marks an unbound library episode unwatched", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E03.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+  harness.data(ALICE).progress = {
+    [`file:${file}`]: { position: 60, duration: 600, title: "Local", path: file, updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("episode", `local:${folder}`, 1, 3)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, `/api/progress/${encodeURIComponent(`file:${file}`)}?unwatched=1`, {
+    method: "DELETE", user: ALICE,
+  });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", `local:${folder}`, 1, 3)]?.played, 0);
+});
+
+test("DELETE /api/progress/:key without the flag leaves watched state alone", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "movie:tt9": { position: 60, duration: 600, title: "Heat", updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+
+  const response = await api(harness.base, "/api/progress/movie:tt9", { method: "DELETE", user: ALICE });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+});
+
 test("POST /api/progress/forget removes several keys and their markers in one write", async (t) => {
   const harness = await mount();
   t.after(harness.close);

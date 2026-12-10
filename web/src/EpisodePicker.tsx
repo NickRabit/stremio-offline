@@ -1,9 +1,10 @@
-import { Download } from "lucide-react";
-import { useEffect, useRef, type JSX, type ReactNode } from "react";
+import { Check, Download } from "lucide-react";
+import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import type { EpisodeRating } from "./episode-ratings";
 import { t, useI18n } from "./i18n";
 import { hideBroken } from "./settings-ui";
 import { useCarouselDrag } from "./carousel";
+import { DownloadRowMenu } from "./DownloadRowMenu";
 
 export interface PickerEpisode {
   key: string;
@@ -14,6 +15,7 @@ export interface PickerEpisode {
   runtimeMinutes?: number;
   /** How far the viewer got, 0 to 1: drawn as a bar along the row's bottom edge. */
   progress?: number;
+  watched?: boolean;
 }
 
 /** Poster tiles join the season list only where they help: few enough seasons to scan, and most
@@ -35,6 +37,11 @@ interface Props {
   /** Season and whole-series downloads, drawn beside the season choice the way the catalogue
    *  panel draws them. Absent where a detail offers no bulk download (a local library). */
   bulk?: { onSeason: (season: number) => void; onSeries: () => void };
+  watchedMenu?: {
+    onSeason: (season: number, watched: boolean) => void;
+    onUpTo: (key: string) => void;
+    onShow: (watched: boolean) => void;
+  };
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -50,9 +57,11 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
  *  focus back on that row instead of losing it to the page. */
 let pressedKey: string | null = null;
 
-export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk }: Props): JSX.Element {
+export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu }: Props): JSX.Element {
   const { locale } = useI18n();
   const seasonStrip = useRef<HTMLDivElement>(null);
+  const watchedMenuTrigger = useRef<HTMLButtonElement>(null);
+  const [watchedMenuOpen, setWatchedMenuOpen] = useState(false);
   useCarouselDrag(seasonStrip);
   const seasons = [...new Set(episodes.map((episode) => episode.season).filter((value): value is number => typeof value === "number"))]
     .sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
@@ -65,6 +74,10 @@ export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loa
     if (row && !row.contains(document.activeElement)) row.focus({ preventScroll: true });
   }, [selectedKey]);
   const visibleEpisodes = episodes.filter((episode) => seasons.length <= 1 || episode.season === activeSeason);
+  const selectedEpisode = selectedKey === null ? undefined : episodes.find((episode) => episode.key === selectedKey);
+  const upToLabel = selectedEpisode
+    ? `${pad(selectedEpisode.season ?? 0)}×${pad(selectedEpisode.episode ?? 0)}`
+    : "--×--";
   const postered = seasons.filter((value) => Boolean(seasonPosters?.get(value))).length;
   const showSeasonTiles = seasons.length > 1 && seasons.length <= SEASON_TILE_LIMIT && postered * 2 >= seasons.length;
   const ratingFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -94,6 +107,11 @@ export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loa
           {bulk && episodes.length > 0 && <button type="button" className="episode-bulk" title={t("episodes.downloadShow")} onClick={bulk.onSeries}>
             <Download/> {t("episodes.wholeShow")}
           </button>}
+          {watchedMenu && episodes.length > 0 && <button ref={watchedMenuTrigger} type="button" className="episode-watched-menu"
+            aria-haspopup="menu" aria-expanded={watchedMenuOpen} aria-label={t("episodes.watchedMenu")}
+            onClick={() => setWatchedMenuOpen((open) => !open)}>
+            <Check/> {t("detail.action.watched")}
+          </button>}
           <span>{visibleEpisodes.length}</span>
         </div>
         {showSeasonTiles && <div className="season-tiles" ref={seasonStrip} role="tablist" aria-label={t("episodes.season")}>
@@ -119,6 +137,7 @@ export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loa
               onClick={() => { pressedKey = episode.key; onPick(episode.key); }}>
               <b>{episode.season != null ? `${pad(episode.season)}×${pad(episode.episode ?? 0)}` : index + 1}</b>
               <span>{episode.title || t("episodes.one")}</span>
+              {episode.watched && <Check className="episode-watched" aria-label={t("detail.action.watched")}/>}
               {rating && <small className="episode-rating" aria-label={t("episodes.rating", { rating: ratingText })}
                 title={t("episodes.ratingVotes", { votes: voteFormat.format(rating.votes) })}>★ {ratingText}</small>}
               {episode.runtimeMinutes ? <small className="episode-length">{t("episodes.minutes", { minutes: Math.round(episode.runtimeMinutes) })}</small> : null}
@@ -127,6 +146,39 @@ export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loa
             </button>;
           })}</div>}
     </>
+    {watchedMenu && episodes.length > 0 && <DownloadRowMenu
+      open={watchedMenuOpen}
+      label={t("episodes.watchedMenu")}
+      groups={[
+        [
+          {
+            key: "season-watched",
+            label: activeSeason === 0 ? t("episodes.markSpecialsWatched") : t("episodes.markSeasonWatched", { season: activeSeason }),
+            onSelect: () => watchedMenu.onSeason(activeSeason, true),
+          },
+          {
+            key: "season-unwatched",
+            label: activeSeason === 0 ? t("episodes.markSpecialsUnwatched") : t("episodes.markSeasonUnwatched", { season: activeSeason }),
+            onSelect: () => watchedMenu.onSeason(activeSeason, false),
+          },
+        ],
+        [{
+          key: "up-to-watched",
+          label: t("episodes.markUpToWatched", { episode: upToLabel }),
+          disabled: !selectedEpisode,
+          onSelect: () => { if (selectedEpisode) watchedMenu.onUpTo(selectedEpisode.key); },
+        }],
+        [
+          { key: "show-watched", label: t("episodes.markShowWatched"), onSelect: () => watchedMenu.onShow(true) },
+          { key: "show-unwatched", label: t("episodes.markShowUnwatched"), onSelect: () => watchedMenu.onShow(false) },
+        ],
+      ]}
+      trigger={watchedMenuTrigger}
+      onClose={(focusTrigger) => {
+        if (focusTrigger) watchedMenuTrigger.current?.focus();
+        setWatchedMenuOpen(false);
+      }}
+    />}
   </div>;
 }
 

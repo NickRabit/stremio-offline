@@ -1032,9 +1032,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const resolved = await resolveProgressKey(storedProgressKey(String(req.params.key)), req);
     const units = await libraryUnits();
     const keys = standingKeys(resolved, progressOf(dataOf(req)), metaStore.qualifiedMeta(), units);
+    const markUnwatched = req.query.unwatched === "1" && watchHistoryEnabled();
+    const now = new Date();
     await updateData(req, (data) => {
       const all = { ...progressOf(data) };
       const markers = { ...markersOf(data) };
+      const removedTitle = all[resolved.key];
       // Forgetting either key forgets the title: every row standing for it goes, and every
       // key deleted takes the marker of the show it names with it.
       for (const key of keys) {
@@ -1051,6 +1054,33 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         if (marker && markerCovers(marker, { season, episode })) {
           if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
           else delete markers[id];
+        }
+      }
+      if (markUnwatched) {
+        const movieId = resolved.title?.type === "movie"
+          ? resolved.title.id
+          : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
+        if (movieId) {
+          const ids = watchedTitleIds("movie", movieId);
+          markItem(data, "movie", ids, 0, 0, false, now);
+          const titles = { ...watchedOf(data) };
+          for (const id of ids) delete titles[`movie:${id}`];
+          data.watchedTitles = titles;
+        } else {
+          const titledSeries = resolved.title?.type === "series"
+            && typeof resolved.title.season === "number"
+            && typeof resolved.title.episode === "number"
+            ? resolved.title
+            : undefined;
+          const derivedSeries = titledSeries ?? seriesOf(resolved.key, {
+            title: removedTitle?.title ?? "",
+            series: removedTitle?.series,
+          });
+          if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
+            markItem(data, "episode", watchedTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now);
+          } else if (unboundEpisode(resolved)) {
+            markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now);
+          }
         }
       }
       data.progress = all;

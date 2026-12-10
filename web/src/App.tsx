@@ -787,7 +787,7 @@ export function App() {
 
   const forgetWatched = async (itemPath: string): Promise<boolean> => {
     setMenuFor(null);
-    try { await api.forgetProgress(`file:${itemPath}`); await loadBrowse(browsePath); setResume(await api.progressList()); return true; }
+    try { await api.forgetProgress(`file:${itemPath}`, { unwatched: true }); await loadBrowse(browsePath); setResume(await api.progressList()); return true; }
     catch (error) { fail(error); return false; }
   };
   const renameItem = async (itemPath: string, label: string) => {
@@ -2792,7 +2792,7 @@ export function App() {
     : entry.key === `${item.type || "movie"}:${item.id}`);
   const forgetCatalogWatched = async (entry: ProgressEntry) => {
     setMenuFor(null);
-    try { await api.forgetProgress(entry.key); setResume(await api.progressList()); }
+    try { await api.forgetProgress(entry.key, { unwatched: true }); setResume(await api.progressList()); }
     catch (error) { fail(error); }
   };
 
@@ -4249,6 +4249,7 @@ export function App() {
             {...(detailProgress ? { watched: true, watchedLabel: t("mediaServer.markWatched"), onToggleWatched: () => void clearDetailProgress() } : {})}
             onPlay={playCatalogueDetail}
             offline={internet.status === "offline"}
+            watchHistory
             {...(detailResumePosition !== undefined ? { resumePosition: detailResumePosition } : {})}
             onSaveToLibrary={(stream, effective) => void queueCatalogueStream(effective, stream)}
             onSaveElsewhere={(stream, effective) => openCatalogueDownload(effective, stream, detailSourcePicked)}

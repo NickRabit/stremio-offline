@@ -508,6 +508,51 @@ test("a first start without state.json writes no file and no marker, and a later
   assert.ok(Object.keys(restarted.userData(ADA).progress).length > 0);
 });
 
+test("a new install imports its rows on the first write that names an account", async (t) => {
+  const fixtureState = await fixture(t);
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+  assert.equal(store.watchHistoryActive, false);
+
+  await store.update((state) => {
+    state.users = [user(ADA, "ada")];
+    state.userData = { [ADA]: personal("Ada") };
+  });
+
+  assert.ok(await marker(fixtureState.database), "the first account write imports at once");
+  assert.equal(store.watchHistoryActive, true);
+  await store.update((state) => {
+    state.userData![ADA]!.watched = { [JSON.stringify(["movie", "tt1", 0, 0])]: { played: 1, plays: 1, origin: "play", updatedAt: CREATED } };
+  });
+  const onDisk = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  assert.equal(onDisk.userData?.[ADA]?.progress, undefined, "the personal maps left state.json");
+  assert.equal(onDisk.userData?.[ADA]?.watched, undefined);
+  assert.equal(typeof onDisk.watchHistoryMigratedAt, "string");
+  const rows = await fixtureState.database.all<{ title_id: string }>("SELECT title_id FROM watched_items");
+  assert.deepEqual(rows.map((row) => row.title_id), ["tt1"]);
+});
+
+test("a fresh install's empty pre-accounts keys are claimed and imported by the first account", async (t) => {
+  const fixtureState = await fixture(t);
+  await writeFile(fixtureState.file, JSON.stringify({ addons: [], defaultsInstalled: true, favorites: [], progress: {} }, null, 2));
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+  assert.equal(store.watchHistoryActive, false);
+
+  await store.update((state) => {
+    const legacy = state as unknown as Record<string, unknown>;
+    delete legacy.favorites;
+    delete legacy.progress;
+    state.users = [user(ADA, "ada")];
+    state.userData = { [ADA]: personal("Ada") };
+  });
+
+  assert.ok(await marker(fixtureState.database));
+  assert.equal(store.watchHistoryActive, true);
+});
+
 test("a pre-accounts state whose strip write fails keeps its account id and data on the next start", async (t) => {
   const fixtureState = await fixture(t);
   await writeFile(fixtureState.file, JSON.stringify({

@@ -61,6 +61,7 @@ const splitPersonalKey = (stored: string) => JSON.parse(stored) as [string, Pers
 /** One row change, as the state file journals it for a write that changes both files. */
 type PersonalOp = [userId: string, domain: string, key: string, data: string | null];
 const PERSONAL_JOURNAL = "personalPending";
+const LEGACY_PERSONAL_KEYS = ["favorites", "watchlist", "progress", "watchedSeries", "watchedTitles"] as const;
 const WATCH_JOURNAL = "watchedPending";
 const PERSONAL_INSERT = "INSERT INTO personal_rows (user_id, domain, key, data) VALUES (?, ?, ?, ?)";
 const PERSONAL_UPSERT = "INSERT INTO personal_rows (user_id, domain, key, data) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, domain, key) DO UPDATE SET data = excluded.data";
@@ -339,6 +340,10 @@ export class Store {
   /** Whether the hot personal data is persisted as rows. Only after an import or a marker load;
    *  until then (JSON mode, or a first start that found no state.json) state.json holds it. */
   private personalActive = false;
+  /** No import marker yet (a first start, or pre-accounts data waiting to be claimed): the first
+   *  write that names an account and holds no unclaimed data imports the personal rows at once,
+   *  so a new install does not wait for a restart. */
+  private importOnFirstWrite = false;
   /** Whether a real `state.json` has been read or written successfully in this process.
    *  Startup reconciliation that deletes files must not run off a swallowed ENOENT. */
   private persisted = false;
@@ -430,6 +435,7 @@ export class Store {
       // still hold somebody's data: the start stops (see below) and nothing is deleted.
       if (this.database) {
         const marker = await this.database.get<{ value: string }>("SELECT value FROM meta WHERE key = ?", [PERSONAL_MARKER]);
+        if (!marker) this.importOnFirstWrite = true;
         if (marker) {
           // Carrying on would start with no accounts at all, and an install with no accounts
           // offers first-run setup: anybody who reached it would create a new administrator.
@@ -656,7 +662,8 @@ export class Store {
       // failure between them would lose it. It stays in state.json until a start that finds it
       // claimed.
       const legacy = this.state as unknown as MigratableState;
-      if (["favorites", "watchlist", "progress", "watchedSeries", "watchedTitles"].some((key) => Object.prototype.hasOwnProperty.call(legacy, key))) {
+      if (LEGACY_PERSONAL_KEYS.some((key) => Object.prototype.hasOwnProperty.call(legacy, key))) {
+        this.importOnFirstWrite = true;
         return undefined;
       }
       return await this.importPersonalRows();
@@ -1105,7 +1112,21 @@ export class Store {
   }
   private async writePersisted(forceCold = false): Promise<void> {
     if (!this.database || !this.personalActive) {
+      const importNow = this.importOnFirstWrite && Boolean(this.database) && Boolean(this.state.users?.length)
+        && !LEGACY_PERSONAL_KEYS.some((key) => Object.prototype.hasOwnProperty.call(this.state, key));
+      if (importNow) this.state.watchHistoryMigratedAt ??= new Date().toISOString();
       await this.writeJson(JSON.stringify(this.state, null, 2));
+      if (!importNow) return;
+      this.importOnFirstWrite = false;
+      try {
+        await this.importPersonalRows();
+        this.persistedCold = undefined;
+        this.coldStripPending = true;
+      } catch (error) {
+        log("WARN", "The personal rows will be imported on the next start", {
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
       return;
     }
 

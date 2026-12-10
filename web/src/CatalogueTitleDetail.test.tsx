@@ -7,7 +7,7 @@ import { setLocale, t } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
 import { clearTitleEnrichment } from "./title-enrichment";
-import type { Meta, RemoteLibrary, SeasonRatings, SourceRuleVerdict, Stream, Video } from "./types";
+import type { MarkWatchedRequest, Meta, RemoteLibrary, SeasonRatings, SourceRuleVerdict, Stream, Video } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -62,11 +62,14 @@ let remoteReply: Handler;
 let galleryReply: Handler;
 let inspectReply: Handler;
 let ratingsReply: Handler;
+let watchedReply: Handler;
+let watchedPostReply: Handler;
 let inspectCalls: Array<{ url: URL; init?: RequestInit }>;
 const calls = {
   meta: [] as URL[], extras: [] as URL[], providers: [] as URL[], streams: [] as URL[],
-  libraries: [] as URL[], remoteStreams: [] as URL[], gallery: [] as URL[], ratings: [] as URL[],
+  libraries: [] as URL[], remoteStreams: [] as URL[], gallery: [] as URL[], ratings: [] as URL[], watched: [] as URL[],
 };
+let watchedPosts: MarkWatchedRequest[];
 
 let root: Root;
 let host: HTMLDivElement;
@@ -79,10 +82,14 @@ beforeEach(() => {
   clearTitleEnrichment();
   calls.gallery = [];
   calls.ratings = [];
+  calls.watched = [];
+  watchedPosts = [];
   inspectCalls = [];
   galleryReply = () => json({ images: [] });
   inspectReply = () => json({ audioTracks: [], subtitleTracks: [] });
   ratingsReply = () => json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
+  watchedReply = () => json({ enabled: false });
+  watchedPostReply = () => json({ enabled: false });
   calls.meta = []; calls.extras = []; calls.providers = []; calls.streams = []; calls.libraries = []; calls.remoteStreams = []; calls.ratings = [];
   metaReply = () => json(film());
   extrasReply = () => json({ people: [], related: [], source: "addon" });
@@ -94,6 +101,11 @@ beforeEach(() => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname;
     if (path.endsWith("/extras")) { calls.extras.push(url); return Promise.resolve(extrasReply(url)); }
+    if (path === "/api/watched" && init?.method === "POST") {
+      watchedPosts.push(JSON.parse(String(init.body)) as MarkWatchedRequest);
+      return Promise.resolve(watchedPostReply(url));
+    }
+    if (path.startsWith("/api/watched/title/")) { calls.watched.push(url); return Promise.resolve(watchedReply(url)); }
     if (/^\/api\/meta\/series\/[^/]+\/seasons\/\d+\/ratings$/.test(path)) {
       calls.ratings.push(url);
       return Promise.resolve(ratingsReply(url));
@@ -625,6 +637,72 @@ describe("CatalogueTitleDetail series", () => {
     expect(calls.streams[0]!.pathname).toBe("/api/streams/series/tt-series%3A1%3A1");
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }),
       expect.objectContaining({ season: 1, episode: 1, videoId: "tt-series:1:1" }), false);
+  });
+
+  it("marks episode rows from the watched answer", async () => {
+    watchedReply = () => json({
+      enabled: true,
+      type: "series",
+      id: "tt-series",
+      episodes: [
+        { season: 1, episode: 1, watched: false, plays: 0, source: "row" },
+        { season: 1, episode: 2, watched: true, plays: 1, source: "row" },
+      ],
+    });
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) }, watchHistory: true });
+    await until(() => calls.watched.length === 1);
+
+    expect(episodeRows()[0]!.querySelector(".episode-watched")).toBeNull();
+    expect(episodeRows()[1]!.querySelector(".episode-watched")?.getAttribute("aria-label")).toBe(t("detail.action.watched"));
+  });
+
+  it("marks the episode on screen watched from the title action", async () => {
+    watchedReply = () => json({ enabled: true, type: "series", id: "tt-series", episodes: [] });
+    watchedPostReply = () => json({
+      enabled: true,
+      type: "series",
+      id: "tt-series",
+      episodes: [{ season: 1, episode: 1, watched: true, plays: 1, source: "row" }],
+    });
+    const onClearProgress = vi.fn(async () => true);
+    await render({
+      target: { type: "series", id: "tt-series", name: "A show", season: 1, episode: 1, videoId: "tt-series:1:1", initialMeta: series(videos) },
+      initialSources: [addon("a1", "1080p")],
+      progress: { position: 60, duration: 600, sourceKey: "a1" },
+      onClearProgress,
+      watchHistory: true,
+    });
+    await until(() => calls.watched.length === 1);
+
+    await click(host.querySelector('.detail-secondary button[aria-label="Mark watched"]'));
+    expect(watchedPosts).toEqual([{ type: "series", id: "tt-series", scope: "episode", season: 1, episode: 1, watched: true }]);
+    expect(onClearProgress).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('.detail-secondary button[aria-label="Mark unwatched"]')).not.toBeNull();
+  });
+
+  it("does not hide a watched episode's spoilers", async () => {
+    const spoilered = [{ ...videos[0]!, thumbnail: "/still.jpg", overview: "A spoiler." }, videos[1]!];
+    watchedReply = () => json({
+      enabled: true,
+      type: "series",
+      id: "tt-series",
+      episodes: [{ season: 1, episode: 1, watched: true, plays: 1, source: "row" }],
+    });
+    await render({
+      target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(spoilered) },
+      hideSpoilers: true,
+      startedEpisodeIds: new Set(),
+      watchHistory: true,
+    });
+    await until(() => calls.watched.length === 1);
+
+    expect(host.querySelector(".episode-card img")?.getAttribute("src")).toBe("/still.jpg");
+    expect(host.querySelector(".episode-card")!.textContent).toContain("A spoiler.");
+  });
+
+  it("asks for no watched answer when watch history is not enabled", async () => {
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } });
+    expect(calls.watched).toEqual([]);
   });
 
   it("reads the first episode's sources when the viewer asks to see them, and plays nothing", async () => {
