@@ -42,7 +42,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Guided library split | **Settings → Libraries → Split…** turns a mixed library into a film library and a series library: it reuses nested libraries, leaves unidentified and busy titles alone unless chosen, can make the new libraries the download defaults, and moves through the operations queue. [Libraries](libraries.md#guided-split). |
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Sign-in by code on Android TV and the web | The TV, and since 0.7.175 a signed-out browser, shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
-| Proposed | Trakt and Simkl | Send what was watched, read the watchlist and history, so people coming from Stremio or Nuvio bring theirs along. See [Trakt and Simkl](#trakt-and-simkl). |
+| Proposed | Trakt and Simkl | Send what was watched, read the watchlist and history, so people coming from Stremio or Nuvio bring theirs along. Specified on 2026-12-10 ([trakt-simkl-spec.md](trakt-simkl-spec.md)); the [watch history](watch-history-spec.md) per film and episode comes first. See [Trakt and Simkl](#trakt-and-simkl). |
 | Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. See [Player extras](#player-extras). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. See [NFO files](#nfo-files). |
@@ -735,6 +735,15 @@ service's device-code sign-in (no password typed here):
 Simkl has the same shape and suits people who use it for anime. Keep the
 service's tokens server-side, per account, out of logs and the configuration
 export.
+
+Specification: [trakt-simkl-spec.md](trakt-simkl-spec.md), every decision
+settled on 2026-12-10 (each adult account connects its own Trakt; the project
+ships a client id the administrator may override), and the answer on a direct Stremio or Nuvio
+sync (not now: Trakt is the hub both of them already use). The owner decided
+on 2026-12-10 to build the per-episode [watch history](watch-history-spec.md)
+first: watched marks per film and episode, marking by hand, no bound, its
+decisions settled the same day. Slice 1 (storage and recording) is in
+progress.
 
 ### Notifications
 
