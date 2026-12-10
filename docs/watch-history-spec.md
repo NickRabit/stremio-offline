@@ -234,6 +234,11 @@ started.
   their list from cached metadata. The write is one transaction, and it
   refuses a season or range whose expanded list is empty and an episode that
   the list does not contain.
+- *Mark as unwatched* in a title detail forgets the position and marks the
+  title unwatched in one write: `DELETE /api/progress/:key?unwatched=1` on the
+  web, and `POST /api/progress/forget` with `{ keys, unwatched: true }` on
+  Android TV. Without the flag both only forget positions, which is what a
+  Home card's *Remove from Continue watching* sends.
 - Routes go into `USER_ALLOWED` in `server/src/roles.ts` and into the child
   allow-list.
 

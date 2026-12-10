@@ -1175,6 +1175,39 @@ test("DELETE /api/progress/:key?unwatched=1 marks the series episode named by th
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 0);
 });
 
+test("POST /api/progress/forget with unwatched marks each title unwatched; without it keeps the marks", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const seed = () => {
+    harness.data(ALICE).progress = {
+      "series:tt1:2:3": {
+        position: 60,
+        duration: 600,
+        title: "Show · Three",
+        series: { id: "tt1", name: "Show", season: 2, episode: 3 },
+        updatedAt: "2024-01-01T00:00:00.000Z",
+      },
+    };
+    harness.data(ALICE).watched = {
+      [watchedItemKey("episode", "tt1", 2, 3)]: { played: 1, plays: 1, origin: "manual", updatedAt: "2024-01-01T00:00:00.000Z" },
+    };
+  };
+
+  seed();
+  const removal = await api(harness.base, "/api/progress/forget", { method: "POST", user: ALICE, body: { keys: ["series:tt1:2:3"] } });
+  assert.equal(removal.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 1, "a Home card removal keeps the mark");
+
+  seed();
+  const unwatched = await api(harness.base, "/api/progress/forget", {
+    method: "POST", user: ALICE, body: { keys: ["series:tt1:2:3"], unwatched: true },
+  });
+  assert.equal(unwatched.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 0);
+});
+
 test("DELETE /api/progress/:key?unwatched=1 marks an unbound library episode unwatched", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);

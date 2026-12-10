@@ -1027,6 +1027,41 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     log("INFO", "Watch history cleared");
     res.status(204).end();
   }));
+  /** Marks the title a forgotten key names unwatched: the film, the catalogue episode or the
+   *  unbound library episode. Part of the caller's write. */
+  const markResolvedUnwatched = (
+    data: UserData,
+    resolved: Awaited<ReturnType<typeof resolveProgressKey>>,
+    removedTitle: ReturnType<typeof progressOf>[string] | undefined,
+    units: Awaited<ReturnType<typeof libraryUnits>>,
+    now: Date,
+  ) => {
+      const movieId = resolved.title?.type === "movie"
+        ? resolved.title.id
+        : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
+      if (movieId) {
+        const ids = watchedTitleIds("movie", movieId);
+        markItem(data, "movie", ids, 0, 0, false, now);
+        const titles = { ...watchedOf(data) };
+        for (const id of ids) delete titles[`movie:${id}`];
+        data.watchedTitles = titles;
+      } else {
+        const titledSeries = resolved.title?.type === "series"
+          && typeof resolved.title.season === "number"
+          && typeof resolved.title.episode === "number"
+          ? resolved.title
+          : undefined;
+        const derivedSeries = titledSeries ?? seriesOf(resolved.key, {
+          title: removedTitle?.title ?? "",
+          series: removedTitle?.series,
+        });
+        if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
+          markItem(data, "episode", watchedTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now);
+        } else if (unboundEpisode(resolved)) {
+          markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now);
+        }
+      }
+  };
   app.delete("/api/progress/:key", asyncRoute(async (req, res) => {
     if (isRemoteProgressKey(String(req.params.key))) return void res.status(404).end();
     const resolved = await resolveProgressKey(storedProgressKey(String(req.params.key)), req);
@@ -1056,33 +1091,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           else delete markers[id];
         }
       }
-      if (markUnwatched) {
-        const movieId = resolved.title?.type === "movie"
-          ? resolved.title.id
-          : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
-        if (movieId) {
-          const ids = watchedTitleIds("movie", movieId);
-          markItem(data, "movie", ids, 0, 0, false, now);
-          const titles = { ...watchedOf(data) };
-          for (const id of ids) delete titles[`movie:${id}`];
-          data.watchedTitles = titles;
-        } else {
-          const titledSeries = resolved.title?.type === "series"
-            && typeof resolved.title.season === "number"
-            && typeof resolved.title.episode === "number"
-            ? resolved.title
-            : undefined;
-          const derivedSeries = titledSeries ?? seriesOf(resolved.key, {
-            title: removedTitle?.title ?? "",
-            series: removedTitle?.series,
-          });
-          if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
-            markItem(data, "episode", watchedTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now);
-          } else if (unboundEpisode(resolved)) {
-            markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now);
-          }
-        }
-      }
+      if (markUnwatched) markResolvedUnwatched(data, resolved, removedTitle, units, now);
       data.progress = all;
       data.watchedSeries = markers;
     });
@@ -1093,7 +1102,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   /** Forgetting a merged Home card forgets every key it stands for, and the marker of any
    *  show it implies, in one owner-scoped write. */
   app.post("/api/progress/forget", asyncRoute(async (req, res) => {
-    const raw = (req.body ?? {}) as { keys?: unknown };
+    const raw = (req.body ?? {}) as { keys?: unknown; unwatched?: unknown };
     if (!Array.isArray(raw.keys)) throw new AppError("The forget request names no keys.", "err.invalidRequest");
     if (raw.keys.length > HOME_FORGET_LIMIT) throw new AppError("Too many keys to forget at once.", "err.invalidRequest");
     const sent = raw.keys.map((key) => storedProgressKey(String(key))).filter((key) => !isRemoteProgressKey(key));
@@ -1103,7 +1112,13 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const all = progressOf(dataOf(req));
     const resolved = await Promise.all(sent.map((key) => resolveProgressKey(key, req)));
     const keys = [...new Set(resolved.flatMap((entry) => standingKeys(entry, all, records, units)))];
+    // The title detail's Mark as unwatched sends `unwatched`; a Home card's removal does not,
+    // and keeps every mark.
+    const markUnwatched = raw.unwatched === true && watchHistoryEnabled();
+    const now = new Date();
     await updateData(req, (data) => {
+      const before = progressOf(data);
+      if (markUnwatched) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
       const stored = { ...progressOf(data) };
       const markers = { ...markersOf(data) };
       for (const key of keys) {
