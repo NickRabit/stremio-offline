@@ -16,6 +16,9 @@ export interface ShutdownDeps {
   maintenance: Pick<Maintenance, "stop">;
   followService: Pick<FollowService, "stop">;
   killRunningMedia(): number;
+  /** Keeps what the running players listed for the next start; called while their sessions
+   *  still stand. A failure is logged and does not hold back the rest. */
+  handOverPlayback(): Promise<void>;
   /** The stores written back before the process goes, bar `store`, which is flushed again once
    *  the late requests have queued their saves. A rejection is contained so one store cannot
    *  hold back the rest. */
@@ -51,7 +54,15 @@ export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => 
     await deps.maintenance.stop(SHUTDOWN_STEP_MS);
     // A check already asking the addons is given a moment to write what it found; one stuck
     // on a slow provider is not allowed to eat the whole drain.
-    await Promise.race([deps.followService.stop(), bounded(deps, SHUTDOWN_STEP_MS)]);
+    // The running players' sources are kept meanwhile, while their sessions still stand: the
+    // same second covers both, so the whole sequence still fits the desktop shell's five seconds.
+    const follow = Promise.race([deps.followService.stop(), bounded(deps, SHUTDOWN_STEP_MS)]);
+    const handOver = Promise.race([deps.handOverPlayback(), bounded(deps, SHUTDOWN_STEP_MS)]).catch((error) => {
+      deps.log("WARN", "Running playback could not be kept for the restart", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    });
+    await Promise.all([follow, handOver]);
     // The download queue is not stopped: an aborted transfer reads as a dropped connection and
     // would spend a retry, or move a lazy job off its source and drop its `.part`. Left running,
     // it ends with the process and resumes from the `.part` on the next start.

@@ -73,6 +73,8 @@
   <string name="tv_path_remux">Remux · nič sa nekóduje</string>
   <string name="tv_path_transcode">Konvertuje sa na serveri</string>
   <string name="tv_player_error">Toto video sa nepodarilo prehrať.</string>
+  <string name="tv_player_finding_source">Hľadám zdroj znova…</string>
+  <string name="tv_player_source_not_found">Zdroj sa nepodarilo znova nájsť. Skúste to znova alebo sa vráťte a vyberte iný zdroj.</string>
   <string name="player_source_stopped_early">Zdroj prestal posielať film pred jeho koncom.</string>
   <string name="tv_load_error">Knižnicu sa nepodarilo načítať.</string>
   <string name="tv_back">Späť</string>

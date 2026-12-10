@@ -72,7 +72,7 @@ class PlayerExpiredSourcesTest {
   }
 
   /** Every id in [expired] is refused the way the server refuses an id it dropped. */
-  private class ExpiringApi(val expired: MutableSet<String>, private val status: Int = 410) : RelistingApi() {
+  private open class ExpiringApi(val expired: MutableSet<String>, private val status: Int = 410) : RelistingApi() {
     fun relistBeta(id: String) {
       streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"), StreamSourceDto("beta", "Beta"))
       addonStreams["movie:tt1|beta"] = listOf(
@@ -338,7 +338,7 @@ class PlayerExpiredSourcesTest {
   }
 
   @Test
-  fun `a playing row the fresh list lost leaves the error, and Try again looks it up again`() {
+  fun `a playing row the fresh list lost is looked for again for a while, then said, and Try again looks it up again`() {
     val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2") }
     mount(api)
     api.expired += "srcB"
@@ -347,7 +347,18 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
     compose.waitForIdle()
     assertEquals(listOf("srcB", "srcB"), api.startedSources)
-    assertEquals(1, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    // Incident 2026-12-09: the lookup found nothing while the provider was paused and ended
+    // silently, so every Try again did nothing at all.
+    compose.onNodeWithText("Looking for the source again…").assertExists()
+    val firstLookups = api.streamsCompleted.size
+
+    passSeconds(70)
+    assertEquals(firstLookups * RENEW_PLAYING_WAITS_MS.size, api.streamsCompleted.size)
+    compose.onNodeWithText("The source could not be found again. Try again, or go back and choose another source.").assertExists()
+    assertEquals(0, compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().size)
+    val asked = api.streamsCompleted.size
+    passSeconds(60)
+    assertEquals("the looking is bounded", asked, api.streamsCompleted.size)
 
     api.relistBeta("srcB3")
     compose.onNodeWithText("Try again").assertIsFocused()
@@ -355,6 +366,96 @@ class PlayerExpiredSourcesTest {
     compose.waitUntil(5_000) { api.startedSources.size == 3 }
 
     assertEquals(listOf("srcB", "srcB", "srcB3"), api.startedSources)
+  }
+
+  @Test
+  fun `a playing row a paused provider lists again a little later is resumed without the viewer`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2") }
+    mount(api)
+    api.expired += "srcB"
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.waitForIdle()
+    api.relistBeta("srcB2")
+    passSeconds(6)
+    compose.waitUntil(5_000) { api.startedSources.size == 3 }
+    compose.waitForIdle()
+
+    assertEquals(listOf("srcB", "srcB", "srcB2"), api.startedSources)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    assertEquals(0, compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().size)
+  }
+
+  // Review: a standby during the lookup left the allowed retry spent, so the wake showed the
+  // generic error instead of looking the row up again.
+  @Test
+  fun `a standby during the lookup looks the row up again on its own after the wake`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2") }
+    mount(api)
+    api.expired += "srcB"
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.onNodeWithText("Looking for the source again…").assertExists()
+
+    api.relistBeta("srcB2")
+    standbyAndBack()
+    compose.waitUntil(5_000) { "srcB2" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals("srcB2", api.startedSources.last())
+    assertEquals(0, compose.onAllNodesWithText("Looking for the source again…").fetchSemanticsNodes().size)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
+  // DeepSeek review: a standby after the row was found, while the account was still being read,
+  // made the wake resend the dead id, and the spent retry left the generic error up.
+  @Test
+  fun `a standby while a found row is still being handed over looks it up again after the wake`() {
+    val api = object : ExpiringApi(expired = mutableSetOf()) {
+      var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+      // Only the read that follows the lookup's list is held: the found row's hand-over.
+      override suspend fun settings(): cz.stremiooffline.tv.data.SettingsResponse {
+        if (streamsCompleted.isNotEmpty()) gate?.await()
+        return super.settings()
+      }
+    }.apply { relist("srcA2") }
+    mount(api)
+    api.expired += "srcB"
+    api.relistBeta("srcB2")
+    api.gate = kotlinx.coroutines.CompletableDeferred()
+
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    compose.waitForIdle()
+    assertTrue("the row is not started before the account is read", "srcB2" !in api.startedSources)
+
+    standbyAndBack()
+    api.gate!!.complete(Unit)
+    compose.waitUntil(5_000) { "srcB2" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals("srcB2", api.startedSources.last())
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+  }
+
+  @Test
+  fun `a lookup that gave up says so only until the next start, and a wake looks again`() {
+    val api = ExpiringApi(expired = mutableSetOf()).apply { relist("srcA2") }
+    mount(api)
+    api.expired += "srcB"
+    standbyAndBack()
+    compose.waitUntil(5_000) { api.streamsCompleted.isNotEmpty() }
+    passSeconds(70)
+    compose.onNodeWithText("The source could not be found again. Try again, or go back and choose another source.").assertExists()
+
+    api.relistBeta("srcB3")
+    standbyAndBack()
+    compose.waitUntil(5_000) { "srcB3" in api.startedSources }
+    compose.waitForIdle()
+
+    assertEquals(0, compose.onAllNodesWithText("The source could not be found again. Try again, or go back and choose another source.").fetchSemanticsNodes().size)
+    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
   }
 
   private val gamma = StreamDto(sourceId = "srcG", kind = "remote", playable = true, name = "mid", title = "Czech 4 GB", addonKey = "gamma", addonName = "Gamma", stableKey = "keyG")
@@ -731,6 +832,12 @@ class PlayerExpiredSourcesTest {
   /** A library file that plays until a standby; after the wake the network stays down for
    *  [downStarts] starts. */
   private inner class WifiLateApi(var downStarts: Int) : RelistingApi() {
+    // The test's stream cannot play. Refused outright, it fails as an ordinary player error and never
+    // as lost media, whose own restart would race the wake's tries counted here.
+    override val http: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+      okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("Forbidden")
+        .body(okhttp3.ResponseBody.create(null, ByteArray(0))).build()
+    }.build()
     var wakeStarts = 0
     var mints = 0
     val startTimes = mutableListOf<Double>()
@@ -760,6 +867,12 @@ class PlayerExpiredSourcesTest {
 
   /** Lets the main looper's clock run, where the session's waits are timed, for [seconds]. */
   private fun idleFor(seconds: Int) = repeat(seconds * 2) { idleHalfSecond() }
+
+  /** Runs the screen's own clock, which the waits between lookups of a lost row are on. */
+  private fun passSeconds(seconds: Int) = repeat(seconds * 2) {
+    compose.mainClock.advanceTimeBy(500)
+    idleHalfSecond()
+  }
 
   /** Lets the main looper's clock run until [done], for 40 seconds at most. */
   private fun advanceUntil(done: () -> Boolean) {

@@ -2466,6 +2466,8 @@ export const de: Catalog = {
   "tv.pathRemux": "Remux · nichts wird neu kodiert",
   "tv.pathTranscode": "Wird auf dem Server konvertiert",
   "tv.playerError": "Dieses Video konnte nicht abgespielt werden.",
+  "tv.playerFindingSource": "Quelle wird erneut gesucht…",
+  "tv.playerSourceNotFound": "Die Quelle wurde nicht wiedergefunden. Versuche es erneut oder geh zurück und wähle eine andere Quelle.",
   "tv.loadError": "Die Bibliothek konnte nicht geladen werden.",
   "tv.homeLoadError": "Die Startseite konnte nicht geladen werden.",
   "tv.homeUnavailable": "Home ist für dieses Konto auf diesem Server nicht verfügbar.",

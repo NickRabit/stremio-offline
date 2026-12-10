@@ -6,6 +6,8 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import java.io.IOException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -40,5 +42,21 @@ class PlayerErrorDetailsTest {
     )
     assertEquals("InvalidResponseCodeException: Response code: 404", details["cause"])
     assertEquals("42", details["position"])
+  }
+
+  private fun httpError(code: Int) = PlaybackException(
+    "network failed",
+    HttpDataSource.InvalidResponseCodeException(code, "", null as IOException?, emptyMap(), DataSpec(Uri.EMPTY), byteArrayOf()),
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+  )
+
+  @Test
+  fun `a media id the server forgot or a server that is away is lost media, other failures are not`() {
+    assertTrue(isMediaLost(httpError(404)))
+    assertTrue(isMediaLost(httpError(410)))
+    assertTrue(isMediaLost(PlaybackException("refused", IOException(), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)))
+    assertFalse(isMediaLost(httpError(500)))
+    assertFalse(isMediaLost(httpError(403)))
+    assertFalse(isMediaLost(PlaybackException("broken", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)))
   }
 }

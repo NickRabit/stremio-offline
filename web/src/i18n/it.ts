@@ -2466,6 +2466,8 @@ export const it: Catalog = {
   "tv.pathRemux": "Remux · nulla viene riconvertito",
   "tv.pathTranscode": "Convertito sul server",
   "tv.playerError": "Impossibile riprodurre questo video.",
+  "tv.playerFindingSource": "Ricerca della sorgente in corso…",
+  "tv.playerSourceNotFound": "Impossibile ritrovare la sorgente. Riprova, oppure torna indietro e scegli un'altra sorgente.",
   "tv.loadError": "Impossibile caricare la libreria.",
   "tv.homeLoadError": "Impossibile caricare la Home.",
   "tv.homeUnavailable": "Home non è disponibile per questo account su questo server.",

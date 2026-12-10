@@ -261,6 +261,21 @@ fun PlayerScreen(
   // The row a switch asked for, so a refusal for an expired id can find it again in a fresh list.
   var switchStream by remember { mutableStateOf<StreamDto?>(null) }
   var expiredRetried by remember { mutableStateOf(false) }
+  // A lookup of the playing row under its new id: shown while it runs, and said when it found nothing.
+  var renewingPlaying by remember { mutableStateOf(false) }
+  var renewFailed by remember { mutableStateOf(false) }
+  var renewPlayingJob by remember { mutableStateOf<Job?>(null) }
+  var renewOnWake by remember { mutableStateOf(false) }
+  // Any start of its own -- a choice, a wake, Try again -- is no longer the lookup that failed.
+  LaunchedEffect(state.loading) { if (state.loading && renewPlayingJob?.isActive != true) renewFailed = false }
+
+  /** Gives up a lookup of the playing row: a new choice or a standby supersedes it. */
+  fun stopRenewing() {
+    renewPlayingJob?.cancel()
+    renewPlayingJob = null
+    renewingPlaying = false
+    renewFailed = false
+  }
   // Bumped by every switch, so a choice still reading the account does not start after a later one.
   var switchAttempt by remember { mutableIntStateOf(0) }
   // Bumped when a switch could not start and the running source stayed; the OSD says so.
@@ -687,6 +702,7 @@ fun PlayerScreen(
    *  different remote version of an item no title names is a different file and begins at 0; a
    *  same-version restart, and a switch between two versions of one nameable title, keeps [at]. */
   fun startSwitch(target: PlayTarget, at: Double) {
+    stopRenewing()
     val attempt = ++switchAttempt
     pendingSwitch = -1
     // Whatever is still starting gives way to this choice, its refusal included.
@@ -811,20 +827,42 @@ fun PlayerScreen(
     val from = currentTarget
     val played = playedStream
     val stableKey = from.stableKey?.takeIf { it.isNotBlank() }
-    scope.launch {
+    renewPlayingJob?.cancel()
+    renewFailed = false
+    renewingPlaying = true
+    val since = clock()
+    renewPlayingJob = scope.launch {
       var freshRow: StreamDto? = null
-      // A library file is minted from its path; every other row is found in a fresh list.
-      val sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
-        if (played == null && stableKey == null) return@launch
-        renewSources().join()
-        val fresh = renewedSources?.streams?.firstOrNull { row ->
-          played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey)
+      var sourceId: String? = null
+      // A provider can be paused for a while right after a server restart, so an empty answer is
+      // asked again for about a minute before the viewer is told; never a silent end.
+      for (wait in RENEW_PLAYING_WAITS_MS) {
+        if (wait > 0) delay(wait)
+        if (currentTarget !== from || switchTarget != null || parked) break
+        // A library file is minted from its path; every other row is found in a fresh list.
+        sourceId = from.path?.let { path -> runCatching { api.librarySource(path) }.getOrNull()?.sourceId } ?: run {
+          if (played == null && stableKey == null) return@run null
+          renewSources().join()
+          // A list read before the id died would hand the same dead id back: only rows listed since
+          // the lookup began count.
+          val fresh = renewedSources?.streams?.firstOrNull { row ->
+            (listedAt[row.sourceId] ?: Long.MIN_VALUE) >= since &&
+              (played?.let { sameSource(it, row) } ?: (row.stableKey == stableKey))
+          }
+          if (fresh != null) playedStream = fresh
+          freshRow = fresh
+          fresh?.sourceId
         }
-        if (fresh != null) playedStream = fresh
-        freshRow = fresh
-        fresh?.sourceId
+        if (!sourceId.isNullOrBlank()) break
+        if (from.path == null && played == null && stableKey == null) break
       }
-      if (sourceId.isNullOrBlank() || currentTarget !== from || switchTarget != null || parked) return@launch
+      renewingPlaying = false
+      if (currentTarget !== from || switchTarget != null || parked) return@launch
+      if (sourceId.isNullOrBlank()) {
+        AppLog.warn("The playing source could not be found again")
+        renewFailed = true
+        return@launch
+      }
       // A media-server version read again carries the subtitle ids minted with it; the old ones
       // expired with the old id and would refuse the whole start.
       val row = freshRow
@@ -995,7 +1033,15 @@ fun PlayerScreen(
 
       override fun onPlayerError(error: PlaybackException) {
         val details = playerErrorDetails(error, controller.position.toLong())
-        if (isDecoderError(error)) controller.onDecoderError(details) else controller.onNetworkError(details)
+        when {
+          isDecoderError(error) -> controller.onDecoderError(details)
+          isMediaLost(error) -> {
+            // A viewer who paused, or a screensaver, keeps the picture still through the restart.
+            if (!exoPlayer.playWhenReady) startPaused = true
+            controller.onMediaLost(details)
+          }
+          else -> controller.onNetworkError(details)
+        }
       }
     }
     exoPlayer.addListener(listener)
@@ -1153,6 +1199,10 @@ fun PlayerScreen(
     if (parked) return
     parked = true
     AppLog.info("Playback parked")
+    // The id a lookup was still replacing, or had given up on, is dead: the wake looks the row up
+    // again rather than resending it.
+    renewOnWake = renewingPlaying || renewFailed || renewPlayingJob?.isActive == true
+    stopRenewing()
     // A switch still on its way is given up with the session: nothing starts while the TV sleeps,
     // and the wake resumes what was playing -- or the new source, once it had been accepted.
     dropPendingSwitch(restore = true)
@@ -1185,7 +1235,12 @@ fun PlayerScreen(
           resumed = true
           startPaused = true
           nextCard = false
-          controller.retryAfterWake()
+          if (renewOnWake) {
+            renewOnWake = false
+            renewPlaying()
+          } else {
+            controller.retryAfterWake()
+          }
         }
         else -> Unit
       }
@@ -1487,8 +1542,11 @@ fun PlayerScreen(
         val failed = switchTarget
         val previous = previousTarget
         ErrorPanel(
-          message = when (error) {
-            PlaybackError.SourceStopped -> stringResource(R.string.player_source_stopped_early)
+          // The lost session's player can still fail on its old item meanwhile; the lookup decides.
+          message = when {
+            renewingPlaying -> stringResource(R.string.tv_player_finding_source)
+            renewFailed -> stringResource(R.string.tv_player_source_not_found)
+            error == PlaybackError.SourceStopped -> stringResource(R.string.player_source_stopped_early)
             else -> stringResource(R.string.tv_player_error)
           },
           onRetry = {
@@ -1498,7 +1556,7 @@ fun PlayerScreen(
             if (failed != null) {
               // An expired id would only be refused again: the row is looked up under its new one.
               if (state.error == PlaybackError.Expired) renewSwitch() else startSwitch(failed, switchAt)
-            } else if (state.error == PlaybackError.Expired) {
+            } else if (state.error == PlaybackError.Expired || renewingPlaying || renewFailed) {
               renewPlaying()
             } else {
               scope.launch {
@@ -1595,6 +1653,17 @@ internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode
   PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
   PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
 )
+
+/** The waits before each lookup of the playing row under its new id: a provider the server has
+ *  paused (30 s after a burst of refusals) is asked again once it is back, about 65 s in all. */
+internal val RENEW_PLAYING_WAITS_MS = longArrayOf(0, 5_000, 10_000, 20_000, 30_000)
+
+/** The server forgot the media (a restart answers 404 or 410) or was not there for a moment. */
+internal fun isMediaLost(error: PlaybackException): Boolean =
+  httpResponseCode(error) in setOf(404, 410) || error.errorCode in setOf(
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+  )
 
 internal fun playerErrorDetails(error: PlaybackException, positionSeconds: Long): Map<String, String> {
   val root = rootCause(error)

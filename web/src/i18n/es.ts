@@ -2466,6 +2466,8 @@ export const es: Catalog = {
   "tv.pathRemux": "Remux · nada se recodifica",
   "tv.pathTranscode": "Se convierte en el servidor",
   "tv.playerError": "No se pudo reproducir este vídeo.",
+  "tv.playerFindingSource": "Buscando la fuente de nuevo…",
+  "tv.playerSourceNotFound": "No se pudo volver a encontrar la fuente. Inténtalo de nuevo o vuelve atrás y elige otra fuente.",
   "tv.loadError": "No se pudo cargar la biblioteca.",
   "tv.homeLoadError": "No se pudo cargar el inicio.",
   "tv.homeUnavailable": "Inicio no está disponible para esta cuenta en este servidor.",

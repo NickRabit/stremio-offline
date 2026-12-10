@@ -73,6 +73,8 @@
   <string name="tv_path_remux">Remux · nothing re-encoded</string>
   <string name="tv_path_transcode">Converted on the server</string>
   <string name="tv_player_error">This video could not be played.</string>
+  <string name="tv_player_finding_source">Looking for the source again…</string>
+  <string name="tv_player_source_not_found">The source could not be found again. Try again, or go back and choose another source.</string>
   <string name="player_source_stopped_early">The source stopped sending the film before its end.</string>
   <string name="tv_load_error">The library could not be loaded.</string>
   <string name="tv_back">Back</string>
