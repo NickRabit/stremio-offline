@@ -291,16 +291,15 @@ Each is written to fail before the change:
 3. **Android TV** — marks and actions.
 4. **Trakt** — continues with [Trakt and Simkl](trakt-simkl-spec.md).
 
-## Decisions for the owner
+## Decisions
 
-Each has a recommendation; the spec above assumes it.
+Decided by the owner on 2026-12-10:
 
 1. **The pointer and marking by hand**: a single marked episode never moves
-   it; a season or "up to here" moves it to the contiguous end (recommended).
-2. **Shows seen before this release**: keep what the marker implied through
-   the floor (recommended), or start every show without marks.
-3. **The existing *Mark as unwatched***: becomes the new unwatched action
-   (recommended), or both stay under different names.
-4. **Tracking off**: marking by hand still allowed (recommended).
-5. **Media-server marks** count in the shared reading (recommended).
-6. **Rollback** after this release needs a database restore (accept).
+   it; a season or "up to here" moves it to the contiguous end.
+2. **Shows seen before this release** keep what the marker implied, through
+   the floor.
+3. **The existing *Mark as unwatched*** becomes the new unwatched action.
+4. **Tracking off**: marking by hand is still allowed.
+5. **Media-server marks** count in the shared reading.
+6. **Rollback** after this release needs a database restore; accepted.

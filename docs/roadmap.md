@@ -736,12 +736,14 @@ Simkl has the same shape and suits people who use it for anime. Keep the
 service's tokens server-side, per account, out of logs and the configuration
 export.
 
-Specification: [trakt-simkl-spec.md](trakt-simkl-spec.md), with five
-decisions waiting for the owner and the answer on a direct Stremio or Nuvio
+Specification: [trakt-simkl-spec.md](trakt-simkl-spec.md), every decision
+settled on 2026-12-10 (each adult account connects its own Trakt; the project
+ships a client id the administrator may override), and the answer on a direct Stremio or Nuvio
 sync (not now: Trakt is the hub both of them already use). The owner decided
 on 2026-12-10 to build the per-episode [watch history](watch-history-spec.md)
-first: watched marks per film and episode, marking by hand, no bound, with
-six decisions of its own waiting for the owner.
+first: watched marks per film and episode, marking by hand, no bound, its
+decisions settled the same day. Slice 1 (storage and recording) is in
+progress.
 
 ### Notifications
 

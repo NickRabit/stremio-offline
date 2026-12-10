@@ -98,22 +98,25 @@ positions (`progress`, newest 60). An import maps onto them:
 Every Trakt request carries a `client_id` of an app registered at
 app.trakt.tv. Two ways are possible:
 
-1. **The administrator registers their own Trakt app** and pastes its client
-   id (and secret, if the device flow still needs one) into
-   **Settings → Services**, beside the TMDB and MDBList keys. This is the
-   recommendation: it matches how TMDB and MDBList keys already work, keeps
-   each installation within its own rate limits, and avoids sharing one set of
-   credentials between unrelated installations, which Trakt's API use policy
-   restricts. The settings page links to app.trakt.tv with the exact redirect
-   value to enter (`urn:ietf:wg:oauth:2.0:oob`, the device flow needs no
-   redirect) and says that the app owner must link a GitHub account to the
-   Trakt app (required for all apps from 2027-01-01).
-2. **The project registers one app and ships its client id.** Simpler for
-   households, but every installation would share one app's limits and fate,
-   and the project would have to keep it approved. Not recommended now.
+1. **The project registers one app and ships its client id** (decided on
+   2026-12-10). Every adult account can connect with no setup at all: nobody
+   has to visit app.trakt.tv first. The app is owned by the project
+   maintainer, who links a GitHub account to it (required for all apps from
+   2027-01-01).
+2. **The administrator may override it** with the client id of their own app
+   in **Settings → Services**, beside the TMDB and MDBList keys, for example
+   to keep their installation within limits of its own. The settings page
+   links to app.trakt.tv with the redirect value to enter
+   (`urn:ietf:wg:oauth:2.0:oob`; the device flow needs no redirect).
 
-Simkl's PIN flow needs only a `client_id`, no secret; the same choice applies
-and the same recommendation stands.
+Two conditions are checked at the start of slice 1, and if either fails the
+shipped default is dropped and the administrator's own app becomes required:
+the device token exchange must work without the client secret (a secret can
+never sit in open-source code), and Trakt's API use policy must allow one
+client id to be used by unrelated self-hosted installations.
+
+Simkl's PIN flow needs only a `client_id`, no secret; the same arrangement
+applies.
 
 ## Sign-in and tokens
 
@@ -265,20 +268,19 @@ limited, a later, separate step could offer a **one-time import** of a Stremio
 library (Continue watching and watched marks) through the Stremio sign-in,
 clearly labelled as unofficial.
 
-## Decisions for the owner
+## Decisions
 
-1. **Whose Trakt app**: the administrator's own (recommended) or one shared
-   project app.
-2. **Watchlist and Favourites**: a separate Home row (recommended for v1) or
-   merged into Favourites.
-3. **Simkl in v1** or after Trakt has run in daily use (recommended: after).
+Decided by the owner on 2026-12-10:
 
+1. **Whose Trakt app**: one project app shipped with the client id, which the
+   administrator may override with their own (see above). Every adult
+   account, not only administrators, connects its own Trakt account.
+2. **Watchlist and Favourites**: a separate Home row.
+3. **Simkl** after Trakt has run in daily use.
 4. **Imported shows on Continue watching**: a pointer only for shows with a
-   local pointer or follow, or watched on the service in the last 30 days
-   (recommended), or for every imported show.
+   local pointer or follow, or watched on the service in the last 30 days.
 5. **Clearing the history while linked**: clears here only and ignores older
-   imports (recommended), also removes the views from the service, or
-   disconnects.
+   imports; nothing is removed on the service.
 
 Decided on 2026-12-10: the per-episode watch history comes first, as its own
 step ([watch history](watch-history-spec.md)).
@@ -304,7 +306,7 @@ step ([watch history](watch-history-spec.md)).
 Each slice ships on its own; tests use a local fake of the Trakt and Simkl
 endpoints and never call the real services in CI.
 
-1. **Connect and send** — Services settings for the client id, the
+1. **Connect and send** — the shipped client id and its Services override, the
    `tracker_links` store and vault binding, device-code connect and
    disconnect on the web and desktop, refresh with the per-account lock, link
    state in Settings → Account and in Settings → Users, and the outbox with its
