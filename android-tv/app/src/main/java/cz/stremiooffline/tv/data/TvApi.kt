@@ -43,8 +43,7 @@ interface ListsApi {
 interface ResumeApi {
   suspend fun resume(filter: ResumeFilter = ResumeFilter.All, limit: Int = 60, skip: Int = 0): ResumePage
 
-  /** Forgets the stored positions behind every key, the way the web's Home card does. */
-  suspend fun forgetProgress(keys: List<String>)
+  suspend fun forgetProgress(keys: List<String>, unwatched: Boolean = false)
 }
 
 /** What the title detail needs: the stored position and the library star. */
@@ -52,6 +51,10 @@ interface DetailApi {
   suspend fun progress(key: String): ProgressDto?
 
   suspend fun setFavorite(path: String, favorite: Boolean): FavoriteToggleDto
+
+  suspend fun watchedTitle(type: String, id: String): WatchedTitleDto
+
+  suspend fun markWatched(request: MarkWatchedDto): WatchedTitleDto
 }
 
 /** The account's search history, shared by catalogue and global search. */

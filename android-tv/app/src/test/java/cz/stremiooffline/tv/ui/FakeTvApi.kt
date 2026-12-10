@@ -46,6 +46,7 @@ import cz.stremiooffline.tv.data.ListItemView
 import cz.stremiooffline.tv.data.ListResponse
 import cz.stremiooffline.tv.data.ListSummary
 import cz.stremiooffline.tv.data.ListsResponse
+import cz.stremiooffline.tv.data.MarkWatchedDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.NextFileDto
@@ -89,6 +90,8 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.bulkDownloadBody
 import cz.stremiooffline.tv.data.WatchlistEntryDto
 import cz.stremiooffline.tv.data.WatchlistToggleDto
+import cz.stremiooffline.tv.data.WatchedEpisodeDto
+import cz.stremiooffline.tv.data.WatchedTitleDto
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import kotlinx.coroutines.CompletableDeferred
@@ -101,6 +104,11 @@ import okhttp3.OkHttpClient
 open class FakeTvApi : TvApi {
   var pages: MutableMap<String?, BrowseResult> = mutableMapOf()
   var progressValues: MutableMap<String, ProgressDto> = mutableMapOf()
+  var watchedAnswers: MutableMap<String, WatchedTitleDto> = mutableMapOf()
+  val watchedTitleCalls: MutableList<Pair<String, String>> = mutableListOf()
+  val markWatchedCalls: MutableList<MarkWatchedDto> = mutableListOf()
+  var watchedTitleFailure: ApiError? = null
+  var markWatchedFailure: ApiError? = null
   var browseCalls: MutableList<Pair<String?, Int>> = mutableListOf()
   /** Every browse call with the whole query it carried, so a test can name what was asked. */
   val browseRequests: MutableList<BrowseRequest> = mutableListOf()
@@ -133,8 +141,8 @@ open class FakeTvApi : TvApi {
   var resumeRequests: MutableList<ResumeFilter> = mutableListOf()
   var resumeSkips: MutableList<Int> = mutableListOf()
   var failResume = false
-  /** Every `forgetProgress()` call in order, so a test can name the keys it carried. */
-  var forgetCalls: MutableList<List<String>> = mutableListOf()
+  /** Every `forgetProgress()` call in order, so a test can name its keys and flag. */
+  var forgetCalls: MutableList<Pair<List<String>, Boolean>> = mutableListOf()
   var forgetFailure: ApiFailure? = null
   var libraryFavoriteCalls: MutableList<Pair<String, Boolean>> = mutableListOf()
   var favoriteFailure: ApiFailure? = null
@@ -496,8 +504,8 @@ open class FakeTvApi : TvApi {
     return resumePages[skip] ?: resumeValue
   }
 
-  override suspend fun forgetProgress(keys: List<String>) {
-    forgetCalls += keys
+  override suspend fun forgetProgress(keys: List<String>, unwatched: Boolean) {
+    forgetCalls += keys to unwatched
     forgetFailure?.let { throw ApiError(it) }
     keys.forEach { progressValues.remove(it) }
     progressEntries = progressEntries.filterNot { it.key in keys }
@@ -531,6 +539,48 @@ open class FakeTvApi : TvApi {
   override suspend fun progress(key: String): ProgressDto? {
     progressRequests += key
     return progressValues[key]
+  }
+
+  override suspend fun watchedTitle(type: String, id: String): WatchedTitleDto {
+    watchedTitleCalls += type to id
+    watchedTitleFailure?.let { throw it }
+    return watchedAnswers["$type:$id"] ?: WatchedTitleDto()
+  }
+
+  override suspend fun markWatched(request: MarkWatchedDto): WatchedTitleDto {
+    markWatchedCalls += request
+    markWatchedFailure?.let { throw it }
+    val key = "${request.type}:${request.id}"
+    val current = watchedAnswers[key] ?: WatchedTitleDto()
+    val next = when {
+      !current.enabled -> current
+      request.type == "movie" -> current.copy(watched = request.watched)
+      request.scope == "title" -> current.copy(episodes = current.episodes.map { it.copy(watched = request.watched) })
+      request.scope == "episode" -> {
+        current.copy(episodes = current.episodes.upsertWatched(request.season, request.episode, request.watched))
+      }
+      request.scope == "season" -> {
+        current.copy(
+          episodes = current.episodes.map {
+            if (it.season == request.season) it.copy(watched = request.watched, source = "row") else it
+          },
+        )
+      }
+      request.scope == "upTo" -> {
+        val season = request.season
+        val episode = request.episode
+        current.copy(
+          episodes = current.episodes.map {
+            val covered = season != null && episode != null && it.season != 0 &&
+              (it.season < season || (it.season == season && it.episode <= episode))
+            if (covered) it.copy(watched = request.watched, source = "row") else it
+          },
+        )
+      }
+      else -> current
+    }
+    watchedAnswers[key] = next
+    return next
   }
 
   override suspend fun catalogs(): List<CatalogDto> {
@@ -1316,6 +1366,13 @@ data class ProgressSave(
   val final: Boolean,
   val shuffle: Boolean,
 )
+
+private fun List<WatchedEpisodeDto>.upsertWatched(season: Int?, episode: Int?, watched: Boolean): List<WatchedEpisodeDto> {
+  if (season == null || episode == null) return this
+  val row = WatchedEpisodeDto(season = season, episode = episode, watched = watched, source = "row")
+  val index = indexOfFirst { it.season == season && it.episode == episode }
+  return if (index >= 0) toMutableList().apply { set(index, row) } else this + row
+}
 
 data class FollowCreateRequest(
   val type: String,

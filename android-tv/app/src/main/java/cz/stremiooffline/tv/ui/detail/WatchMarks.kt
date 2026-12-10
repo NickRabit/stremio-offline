@@ -1,0 +1,145 @@
+package cz.stremiooffline.tv.ui.detail
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.data.DetailApi
+import cz.stremiooffline.tv.data.MarkWatchedDto
+import cz.stremiooffline.tv.data.VideoDto
+import cz.stremiooffline.tv.data.WatchedPointDto
+import cz.stremiooffline.tv.data.WatchedTitleDto
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+private val CatalogueId = Regex("^(tt\\d+|tmdb:[1-9]\\d*)$")
+
+private fun compareEpisodes(
+  firstSeason: Int,
+  firstEpisode: Int,
+  secondSeason: Int,
+  secondEpisode: Int,
+): Int {
+  if (firstSeason == secondSeason) return firstEpisode.compareTo(secondEpisode)
+  if (firstSeason == 0) return 1
+  if (secondSeason == 0) return -1
+  return firstSeason.compareTo(secondSeason)
+}
+
+private fun markerCovers(marker: WatchedPointDto?, season: Int?, episode: Int?): Boolean {
+  if (marker == null || season == null || episode == null) return false
+  if (season == 0 || marker.season == 0) {
+    return season == 0 &&
+      marker.season == 0 &&
+      compareEpisodes(season, episode, marker.season, marker.episode) <= 0
+  }
+  return compareEpisodes(season, episode, marker.season, marker.episode) <= 0
+}
+
+internal fun episodeWatched(
+  answer: WatchedTitleDto?,
+  season: Int?,
+  episode: Int?,
+): Boolean {
+  if (answer?.enabled != true || answer.type != "series") return false
+  if (season != null && episode != null) {
+    val listed = answer.episodes.firstOrNull { it.season == season && it.episode == episode }
+    if (listed != null) return listed.watched
+  }
+  return markerCovers(answer.floor, season, episode)
+}
+
+internal fun filmWatched(answer: WatchedTitleDto?): Boolean =
+  answer?.enabled == true && answer.type == "movie" && answer.watched == true
+
+@Stable
+internal class WatchMarks(
+  private val api: DetailApi,
+  private val type: String,
+  private val id: String,
+  private val scope: CoroutineScope,
+) {
+  var answer: WatchedTitleDto? by mutableStateOf(null)
+  var panelFor: VideoDto? by mutableStateOf(null)
+  var returnFocusTo: String? by mutableStateOf(null)
+  var busy: Boolean by mutableStateOf(false)
+
+  private var sequence = 0
+  private var shown = 0
+
+  val active: Boolean get() = answer?.enabled == true
+
+  fun episodeWatched(video: VideoDto): Boolean? {
+    val season = video.season
+    val episode = video.episode
+    if (!active || season == null || episode == null) return null
+    return episodeWatched(answer, season, episode)
+  }
+
+  fun filmWatched(): Boolean? = if (active) filmWatched(answer) else null
+
+  fun filmUnwatchOnly(forgetKeys: List<String>): Boolean =
+    active && filmWatched() == true && forgetKeys.isEmpty()
+
+  fun reload() {
+    if (!eligible) {
+      answer = null
+      return
+    }
+    val ticket = ++sequence
+    scope.launch {
+      try {
+        accept(ticket, api.watchedTitle(type, id))
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: ApiError) {
+      }
+    }
+  }
+
+  suspend fun mark(scope: String, season: Int?, episode: Int?, watched: Boolean): Boolean {
+    if (!active) return false
+    val ticket = ++sequence
+    return try {
+      val next = api.markWatched(
+        MarkWatchedDto(
+          type = type,
+          id = id,
+          scope = scope,
+          season = season,
+          episode = episode,
+          watched = watched,
+        ),
+      )
+      accept(ticket, next)
+      true
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: ApiError) {
+      false
+    }
+  }
+
+  private val eligible: Boolean
+    get() = (type == "movie" || type == "series") && CatalogueId.matches(id)
+
+  private fun accept(ticket: Int, next: WatchedTitleDto) {
+    if (ticket < shown) return
+    shown = ticket
+    answer = next
+  }
+}
+
+@Composable
+internal fun rememberWatchMarks(api: DetailApi, type: String, id: String): WatchMarks {
+  val scope = rememberCoroutineScope()
+  val marks = remember(api, type, id) { WatchMarks(api, type, id, scope) }
+  LaunchedEffect(marks) { marks.reload() }
+  return marks
+}

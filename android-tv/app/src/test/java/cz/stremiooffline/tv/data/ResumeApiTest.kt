@@ -48,6 +48,15 @@ class ResumeApiTest {
   }
 
   @Test
+  fun `the title unwatched action adds the unwatched flag`() = runTest {
+    server.enqueue(MockResponse().setResponseCode(204))
+
+    client(start()).forgetProgress(listOf("movie:tt1"), unwatched = true)
+
+    assertEquals("""{"keys":["movie:tt1"],"unwatched":true}""", server.takeRequest().body.readUtf8())
+  }
+
+  @Test
   fun `forgetting nothing asks the server nothing`() = runTest {
     client(start()).forgetProgress(emptyList())
 

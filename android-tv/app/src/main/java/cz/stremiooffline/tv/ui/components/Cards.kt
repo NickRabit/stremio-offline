@@ -308,6 +308,7 @@ internal fun libraryRootArtPhases(composedMosaic: String?, posters: List<String>
 fun libraryRootCountTag(cardTag: String): String = "library_count_$cardTag"
 
 val SpoilerHiddenKey = SemanticsPropertyKey<Boolean>("SpoilerHidden")
+val WideCardCompletedKey = SemanticsPropertyKey<Boolean>("WideCardCompleted")
 
 /** A 190x107 wide card for one file of a title, with its episode label and watch state. */
 @Composable
@@ -317,6 +318,7 @@ fun WideCard(
   progress: Float?,
   completed: Boolean,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   cardTag: String? = null,
   caption: String? = null,
@@ -338,9 +340,11 @@ fun WideCard(
   Column(modifier) {
     Surface(
       onClick = onClick,
+      onLongClick = onLongClick,
       modifier = Modifier
         .size(190.dp, 107.dp)
         .then(if (cardTag != null) Modifier.testTag(cardTag) else Modifier)
+        .then(if (completed) Modifier.semantics { this[WideCardCompletedKey] = true } else Modifier)
         .onFocusChanged { focused = it.isFocused },
       shape = ClickableSurfaceDefaults.shape(shape = shape),
       scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),

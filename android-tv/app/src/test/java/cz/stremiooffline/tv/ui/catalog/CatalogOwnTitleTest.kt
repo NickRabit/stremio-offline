@@ -223,7 +223,7 @@ class CatalogOwnTitleTest {
     compose.onNodeWithTag(TagCatalogPrimary).assertTextContains("Resume")
     compose.onNodeWithTag(TagCatalogWatched).assertTextContains("30 % watched")
     compose.onNodeWithTag(TagCatalogFavourite).assertTextContains("★")
-    assertEquals(listOf("file:$path"), api.forgetCalls.single())
+    assertEquals(listOf("file:$path") to true, api.forgetCalls.single())
   }
 
   @Test
@@ -378,7 +378,7 @@ class CatalogOwnTitleTest {
     compose.onNodeWithTag(TagCatalogForgetRemove).performSemanticsAction(SemanticsActions.OnClick)
 
     compose.waitUntil(5_000) { api.forgetCalls.isNotEmpty() }
-    assertEquals(listOf("file:$second"), api.forgetCalls.single())
+    assertEquals(listOf("file:$second") to true, api.forgetCalls.single())
   }
 
   @Test

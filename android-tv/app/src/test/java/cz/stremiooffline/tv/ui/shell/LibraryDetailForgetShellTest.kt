@@ -136,7 +136,7 @@ class LibraryDetailForgetShellTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
 
-    assertEquals(listOf(listOf("file:$path")), api.forgetCalls)
+    assertEquals(listOf(listOf("file:$path") to true), api.forgetCalls)
     assertFalse(api.progressValues.containsKey("file:$path"))
     compose.onNodeWithText("Play").assertExists()
     compose.onNodeWithTag(TagCatalogWatched).assertDoesNotExist()

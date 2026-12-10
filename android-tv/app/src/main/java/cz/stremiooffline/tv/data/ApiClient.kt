@@ -93,6 +93,7 @@ class ApiClient(
   private val downloadJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
   /** Progress carries the artwork and addon only when the player knew them. */
   private val progressJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
+  private val watchJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
   /** A remote-state PATCH carries only the fields the caller set: a `null` field is dropped and
    *  an explicit `false` still travels. */
   private val patchJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
@@ -601,9 +602,9 @@ class ApiClient(
   }
 
   /** Forgets every stored key behind one card in a single owner-scoped write. */
-  override suspend fun forgetProgress(keys: List<String>) {
+  override suspend fun forgetProgress(keys: List<String>, unwatched: Boolean) {
     if (keys.isEmpty()) return
-    val payload = json.encodeToString(ForgetRequest.serializer(), ForgetRequest(keys))
+    val payload = json.encodeToString(ForgetRequest.serializer(), ForgetRequest(keys, unwatched))
     request(Request.Builder().url(address.resolve("/api/progress/forget")).post(payload.toRequestBody(mediaType)).build())
   }
 
@@ -612,6 +613,24 @@ class ApiClient(
     val payload = json.encodeToString(FavoriteRequest.serializer(), FavoriteRequest(path, favorite))
     return request(Request.Builder().url(address.resolve("/api/library/favorite")).post(payload.toRequestBody(mediaType)).build())
       .decode() ?: FavoriteToggleDto(path, favorite)
+  }
+
+  override suspend fun watchedTitle(type: String, id: String): WatchedTitleDto =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/watched/title/" + encode(type) + "/" + encode(id)))
+        .get()
+        .build(),
+    ).decode() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun markWatched(request: MarkWatchedDto): WatchedTitleDto {
+    val payload = watchJson.encodeToString(MarkWatchedDto.serializer(), request)
+    return request(
+      Request.Builder()
+        .url(address.resolve("/api/watched"))
+        .post(payload.toRequestBody(mediaType))
+        .build(),
+    ).decode() ?: throw ApiError(ApiFailure.Generic)
   }
 
   override suspend fun startPlayback(
@@ -1408,7 +1427,7 @@ private data class FavoriteRequest(val path: String, val favorite: Boolean)
 private data class SearchQueryRequest(val query: String)
 
 @Serializable
-private data class ForgetRequest(val keys: List<String>)
+private data class ForgetRequest(val keys: List<String>, val unwatched: Boolean = false)
 
 @Serializable
 private data class WatchlistRequest(
