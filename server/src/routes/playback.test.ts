@@ -2158,7 +2158,7 @@ test("Safari's main read bounded to the end of the file opens a shared read, and
   assert.equal(again.headers.get("content-length"), String(file.length - at));
   assert.deepEqual(first, file.subarray(start, at));
   assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(at));
-  assert.deepEqual(host.ranges, [`bytes=${start - 1024 * 1024}-${last}`], "one source read, begun a little before the seek");
+  assert.deepEqual(host.ranges, [`bytes=0-${last}`], "one source read, begun a little before the seek");
 });
 
 test("Safari's 64 KiB probes on both sides of a seek are answered from the main read, one after another", async (t) => {
@@ -2179,7 +2179,7 @@ test("Safari's 64 KiB probes on both sides of a seek are answered from the main 
     assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
   }
   assert.deepEqual(Buffer.from(await main.arrayBuffer()), file.subarray(start));
-  assert.deepEqual(host.ranges, [`bytes=${start - 1024 * 1024}-${last}`]);
+  assert.deepEqual(host.ranges, [`bytes=${start - 3 * 1024 * 1024}-${last}`]);
 });
 
 test("Chrome's read is shared from exactly where it asked, with nothing read before it", async (t) => {
@@ -2209,7 +2209,7 @@ test("a short bounded read never opens a shared read of its own", async (t) => {
 });
 
 test("Safari's probes after its main read has raced ahead are still answered from the same source read", async (t) => {
-  const reads = new SharedRemoteReads({ tail: 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
+  const reads = new SharedRemoteReads({ tail: 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 8 * 1024 * 1024 });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
   t.after(harness.close);
   const file = filmBytes(16 * 1024 * 1024);
@@ -2226,7 +2226,7 @@ test("Safari's probes after its main read has raced ahead are still answered fro
     assert.equal(answer.status, 206);
     assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
   }
-  assert.deepEqual(host.ranges, [`bytes=${start - 1024 * 1024}-${last}`]);
+  assert.deepEqual(host.ranges, [`bytes=${start - 3 * 1024 * 1024}-${last}`]);
 });
 
 test("Safari's second pass over the start of a film joins the read its first pass left", async (t) => {
@@ -2248,5 +2248,29 @@ test("Safari's second pass over the start of a film joins the read its first pas
   const { value } = await reader.read();
   assert.deepEqual(Buffer.from(value!), file.subarray(0, value!.length));
   await reader.cancel();
-  assert.deepEqual(host.ranges, [`bytes=0-${last}`, `bytes=${tail - 1024 * 1024}-${last}`]);
+  assert.deepEqual(host.ranges, [`bytes=0-${last}`, `bytes=${tail - 3 * 1024 * 1024}-${last}`]);
+});
+
+test("a main read that starts inside the kept blocks, with the rest of them gone, gets the whole range from the source", async (t) => {
+  // As in the third iPhone run: the first pass had read on far past the kept blocks, and the
+  // second pass's main read began inside them. It was cut where they ended, and Safari stalled.
+  const reads = new SharedRemoteReads({ tail: 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  t.after(harness.close);
+  const file = filmBytes(16 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  await safariReadThenDrop(harness, resourceId, 0, last, 9 * 1024 * 1024);
+
+  const from = 1_809_769;
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${last}` } });
+  assert.equal(again.status, 206);
+  const got = Buffer.from(await again.arrayBuffer());
+  assert.equal(got.length, file.length - from, "the whole range, not cut where the kept blocks end");
+  assert.deepEqual(got, file.subarray(from));
+  // A probe that ends inside the kept blocks is still answered from them.
+  const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: "bytes=1048576-1114111" } });
+  assert.deepEqual(Buffer.from(await probe.arrayBuffer()), file.subarray(1_048_576, 1_114_112));
+  assert.equal(host.ranges.length, 2);
 });

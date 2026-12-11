@@ -55,7 +55,7 @@ export const SHARED_READ_LIMITS: SharedReadLimits = {
   maxReads: 4,
   staleMs: 2_000,
   silentMs: 10_000,
-  pin: 2 * 1024 * 1024,
+  pin: 12 * 1024 * 1024,
 };
 
 export class SharedRead {
@@ -90,13 +90,17 @@ export class SharedRead {
     this.ready.catch(() => undefined);
   }
 
-  /** Whether a request starting at `offset` can be answered from this read. */
-  covers(offset: number): boolean {
+  /** Whether a request for `offset` through `end` (or on) can be answered from this read. */
+  covers(offset: number, end?: number): boolean {
     if (this.closed || this.failed !== undefined) return false;
     if (this.answer && offset > this.answer.end) return false;
     // A source that has stopped sending, though nobody holds it back, is no place to wait.
     if (this.answer && this.filled - this.floor() < this.limits.ahead && Date.now() - this.lastArrival > this.limits.staleMs) return false;
-    return this.holds(offset) && offset <= this.filled + this.limits.joinAhead;
+    if (offset > this.filled + this.limits.joinAhead) return false;
+    if (offset >= this.base) return true;
+    // Inside the kept blocks, but past them the bytes are gone: only a request that ends inside
+    // them, or a read that is still whole from there on, can be answered.
+    return offset >= this.start && offset < this.headEnd && ((end !== undefined && end < this.headEnd) || this.base <= this.headEnd);
   }
 
   /** Whether the byte at `offset` is still here, or is still to come. */
@@ -300,9 +304,9 @@ export class SharedRemoteReads {
   constructor(readonly limits: SharedReadLimits = SHARED_READ_LIMITS) {}
 
   /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
-  join(key: string, offset: number): { read: SharedRead; reader: SharedReader } | undefined {
+  join(key: string, offset: number, end?: number): { read: SharedRead; reader: SharedReader } | undefined {
     for (const read of this.reads.get(key) ?? []) {
-      if (read.covers(offset)) return { read, reader: read.attach(offset) };
+      if (read.covers(offset, end)) return { read, reader: read.attach(offset) };
     }
     return undefined;
   }

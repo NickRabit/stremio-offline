@@ -194,7 +194,7 @@ const PROBE_BYTES = 1024 * 1024;
 /** At a seek Safari probes the 64 KiB blocks on both sides of where its main read starts, one
  *  after another. A shared read for such a player starts this far earlier, so the probes behind
  *  the main read are answered from it too instead of each going to the source. */
-const WEBKIT_LEAD = 1024 * 1024;
+const WEBKIT_LEAD = 3 * 1024 * 1024;
 /** Safari and every iOS browser (all of them run WebKit), and AirPlay's AVPlayer. */
 const webkitPlayer = (req: express.Request): boolean => {
   const agent = String(req.headers["user-agent"] ?? "");
@@ -978,7 +978,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
     if (!cached && sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
       const start = Number(sharedRange[1]);
-      const joined = sharedReads.join(cacheKey, start);
+      const joined = sharedReads.join(cacheKey, start, sharedRange[2] ? Number(sharedRange[2]) : undefined);
       // A request that leaves while it waits for bytes must not keep the read alive.
       if (joined) res.once("close", () => joined.read.detach(joined.reader));
       if (joined && await serveShared(res, joined, start, sharedRange[2] ? Number(sharedRange[2]) : undefined)) {

@@ -126,12 +126,13 @@ test("the blocks around where a read began stay, however far its reader has gone
   assert.deepEqual(await collect(read.read(reader, 1500 * KIB - 1)), file.subarray(start, 1500 * KIB));
   assert.ok(read.base > start, "the tail behind the reader has moved on");
   for (const probe of [start - 64 * KIB, start - 16 * KIB, start + 32 * KIB]) {
-    const joined = reads.join("film", probe);
+    const joined = reads.join("film", probe, probe + 16 * KIB - 1);
     assert.ok(joined, `a probe at ${probe} still joins`);
     assert.deepEqual(await collect(joined.read.read(joined.reader, probe + 16 * KIB - 1)), file.subarray(probe, probe + 16 * KIB));
     joined.read.detach(joined.reader);
   }
-  assert.equal(reads.join("film", start + 128 * KIB), undefined, "past the pinned blocks and behind the tail it does not");
+  assert.equal(reads.join("film", start + 128 * KIB, start + 144 * KIB), undefined, "past the pinned blocks and behind the tail it does not");
+  assert.equal(reads.join("film", start), undefined, "nor does a read that would run past the kept blocks into what is gone");
 });
 
 test("forgetting a film closes its reads and their children's", () => {
