@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { Readable } from "node:stream";
 import { SharedRemoteReads, SharedReadUnusable, type SharedReadLimits } from "./shared-remote-read.js";
 
 const KIB = 1024;
@@ -257,4 +258,34 @@ test("a read opened without a pin keeps nothing from where it began", async () =
   await collect(read.read(reader, 512 * KIB - 1));
   assert.ok(read.held <= 16 * KIB + 64 * KIB + 8 * KIB, `held ${read.held}`);
   assert.equal(reads.join("film", 8 * KIB, 16 * KIB), undefined);
+});
+
+test("a read nobody follows lets go of its source for a new read of the film, and asks again once it is wanted", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB, pin: 64 * KIB }));
+  const file = film(2048 * KIB);
+  const source = Readable.from(body(file, 0).chunks);
+  const reopened: Array<{ at: number; resumed: boolean | undefined }> = [];
+  const first = reads.open("film", 0)!;
+  first.read.feed(source, { size: file.length, end: file.length - 1, contentType: undefined }, async (at, _signal, resumed) => {
+    reopened.push({ at, resumed });
+    return Readable.from(body(file, at).chunks);
+  }, 0);
+  assert.deepEqual(await collect(first.read.read(first.reader, 32 * KIB - 1)), file.subarray(0, 32 * KIB));
+  first.read.detach(first.reader);
+  for (let i = 0; i < 20; i += 1) await settle();
+  reads.open("film", 1536 * KIB);
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(first.read.suspended, true);
+  assert.equal(source.destroyed, true, "its connection is closed");
+  const held = first.read.filled;
+  // A request for what it holds is answered without asking the source.
+  const probe = reads.join("film", 4 * KIB, 8 * KIB - 1)!;
+  assert.deepEqual(await collect(probe.read.read(probe.reader, 8 * KIB - 1)), file.subarray(4 * KIB, 8 * KIB));
+  probe.read.detach(probe.reader);
+  assert.deepEqual(reopened, []);
+  // One that wants the rest of the film asks again from where it stopped.
+  const again = reads.join("film", 16 * KIB)!;
+  assert.deepEqual(await collect(again.read.read(again.reader, 1024 * KIB - 1)), file.subarray(16 * KIB, 1024 * KIB));
+  assert.deepEqual(reopened, [{ at: held, resumed: true }]);
+  assert.equal(first.read.suspended, false);
 });

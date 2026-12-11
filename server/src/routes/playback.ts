@@ -99,6 +99,9 @@ const REFUSING_HOLD_MS = 1_000;
 /** Addon sources whose answer to a bounded read was not a plain file part: a playlist, or a host
  *  that ignores ranges. They keep the ordinary transfer. */
 const unblockable = new Set<string>();
+/** Sources that answered a read begun before the one asked for with less than it needed: they
+ *  cap each answer, so a WebKit read is asked from exactly where it starts. */
+const leadRefused = new Set<string>();
 const sourceLanding = new SourceLanding();
 const PLAYLIST_TYPE = /mpegurl|dash\+xml/i;
 const DOCUMENT_MEDIA_TYPES = new Set([
@@ -912,6 +915,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // The same header wait as the ordinary transfer: a host that never answers is given up on
       // once, and marked quiet, rather than waited out here and then again below.
       const open: OpenRange = async (range, signal) => {
+        log("DEBUG", "Asking the source", { req: req.id, range, block: true });
         const deadline = Date.now() + SOURCE_HEADER_MS;
         const waiting = new AbortController();
         const timer = setTimeout(() => { silent = true; waiting.abort(); }, SOURCE_HEADER_MS);
@@ -1007,7 +1011,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const askedEnd = sharedRange[2] ? Number(sharedRange[2]) : undefined;
       if (askedEnd === undefined || askedEnd - start + 1 > PROBE_BYTES) {
         const webkit = webkitPlayer(req);
-        sharedFrom = webkit ? Math.max(0, start - WEBKIT_LEAD) : start;
+        sharedFrom = webkit && !leadRefused.has(cacheKey) ? Math.max(0, start - WEBKIT_LEAD) : start;
         shared = sharedReads.open(cacheKey, sharedFrom, start, { pin: webkit ? undefined : 0, end: askedEnd });
       }
       if (shared) {
@@ -1131,6 +1135,39 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       await upstream.body?.cancel().catch(() => undefined);
       return;
     }
+    // A read begun before the one asked for (see WEBKIT_LEAD) that the source answered with less
+    // than it needed: some hosts cap every answer. The request is asked for as it was, once.
+    if (shared && sharedFrom < Number(sharedRange?.[1]) && upstream.status === 206) {
+      const asked = Number(sharedRange?.[1]);
+      const answered = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") ?? "");
+      if (!answered || Number(answered[1]) !== sharedFrom || Number(answered[2]) < asked) {
+        await upstream.body?.cancel().catch(() => undefined);
+        shared.read.refuse();
+        shared = undefined;
+        if (leadRefused.size >= 1024) leadRefused.clear();
+        leadRefused.add(cacheKey);
+        log("WARN", "The source did not answer the earlier start, asking for the range itself", { req: req.id, url: raw, range: headers.range, answered: upstream.headers.get("content-range") });
+        if (answered && asked >= Number(answered[3])) {
+          res.setHeader("content-range", `bytes */${answered[3]}`);
+          return void res.status(416).end();
+        }
+        headers.range = String(req.headers.range);
+        const waiting = new AbortController();
+        const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+        try {
+          upstream = await fetchSource({ method: "GET", headers }, AbortSignal.any([transfer.signal, waiting.signal]),
+            () => res.destroyed || res.writableEnded || controller.signal.aborted, SOURCE_HEADER_MS, false);
+        } catch (error) {
+          if (res.destroyed || res.writableEnded) return;
+          log("WARN", "The source did not respond", { req: req.id, url: raw, range: headers.range, reason: error instanceof Error ? error.message : String(error), attempts: 1 });
+          throw error;
+        } finally { clearTimeout(timer); }
+        if (res.destroyed || res.writableEnded) {
+          await upstream.body?.cancel().catch(() => undefined);
+          return;
+        }
+      }
+    }
     if (upstream.status >= 400) log("WARN", "The source refused the request", { req: req.id, url: raw, status: upstream.status, range: req.headers.range });
     if (![200, 206].includes(upstream.status)) {
       await upstream.body?.cancel().catch(() => undefined);
@@ -1209,9 +1246,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
         handedOver = true;
         read.controller.signal.addEventListener("abort", () => transfer.abort(), { once: true });
-        read.feed(body, answer, async (at, signal) => {
-          await sleep(SOURCE_RETRY_MS);
-          log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
+        read.feed(body, answer, async (at, signal, resumed) => {
+          if (resumed) log("DEBUG", "Asking the source again for a shared read that is wanted again", { req: req.id, at, readers: read.readers.size });
+          else {
+            await sleep(SOURCE_RETRY_MS);
+            log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
+          }
           const waiting = new AbortController();
           const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
           let again: Response | undefined;
