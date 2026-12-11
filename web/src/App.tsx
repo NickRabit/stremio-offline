@@ -349,7 +349,10 @@ export function App() {
       window.clearTimeout(holdIdle.current);
       holdIdle.current = window.setTimeout(releaseHold, 160);
     }
-    const changed = !heldOpen.current && now >= previous.until && next !== compact && (!next || canHide);
+    // The pause after a change stops one gesture from flipping the toolbar back and forth, but the
+    // top of the list always opens it: a quick fling back up may send no further event to do so.
+    const atTop = !next && top <= 32;
+    const changed = !heldOpen.current && (now >= previous.until || atTop) && next !== compact && (!next || canHide);
     scrollDirection.current.set(element, { top, travel: changed ? 0 : travel, until: changed ? now + 250 : previous.until });
     if (changed) update(next);
   }
