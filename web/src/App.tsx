@@ -532,6 +532,8 @@ export function App() {
   // Preserve the favorites breadcrumb when entering a folder from favorites.
   const [fromFavorites, setFromFavorites] = useState(false);
   const [resume, setResume] = useState<ProgressEntry[]>([]);
+  // Whether the first progress list has answered, so a series detail knows where the viewer is.
+  const [resumeKnown, setResumeKnown] = useState(false);
   const resumeRead = useRef(false);
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [follows, setFollows] = useState<FollowView[]>([]);
@@ -2083,7 +2085,7 @@ export function App() {
       api.progressList().then((entries) => {
         setResume(entries);
         if (!playerOpen) setLocalProgressRevision((value) => value + 1);
-      }).catch(() => undefined);
+      }).catch(() => undefined).finally(() => setResumeKnown(true));
       if (!playerOpen && view === "library") void refreshBrowse(browse?.items.length ?? 60);
     }, playerOpen || first ? 0 : 900);
     return () => clearTimeout(timer);
@@ -3504,7 +3506,7 @@ export function App() {
   const catalogueContinueEpisode = useMemo(() => {
     const seriesId = catalogueDetail?.type === "series" ? catalogueDetail.id : undefined;
     const series = seriesId ? resume.find((entry) => entry.series?.id === seriesId)?.series : undefined;
-    return series && series.season > 0 && series.episode > 0 ? { season: series.season, episode: series.episode } : undefined;
+    return series && series.season >= 0 && series.episode > 0 ? { season: series.season, episode: series.episode } : undefined;
   }, [catalogueDetail?.type, catalogueDetail?.id, resume]);
   /** The source the shared detail's title was last played from, so its row is preselected. */
   const detailResumeStableKey = useMemo(() => {
@@ -4235,6 +4237,7 @@ export function App() {
             hideSpoilers={settings.hideSpoilers === true}
             startedEpisodeIds={catalogueStartedEpisodeIds}
             {...(catalogueContinueEpisode ? { continueEpisode: catalogueContinueEpisode } : {})}
+            continueKnown={resumeKnown}
             favorite={detailWatchlisted}
             favoriteAriaLabel={detailWatchTitle} favoriteTitle={detailWatchTitle}
             onToggleFavorite={() => void toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}

@@ -126,6 +126,8 @@ export interface CatalogueTitleDetailProps {
   /** Where the viewer is in this series: the episode left half-watched, or the one after the last
    *  finished. A series opened without an episode lands on it. */
   continueEpisode?: { season: number; episode: number };
+  /** False while the progress list that names `continueEpisode` has not answered yet. */
+  continueKnown?: boolean;
 }
 
 /** One row per source id: an addon that repeats a source under two labels is still one thing. */
@@ -144,7 +146,7 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
@@ -165,7 +167,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const [nonce, setNonce] = useState(0);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [local, setLocal] = useState<Stream[]>([]);
-  const [localSettled, setLocalSettled] = useState(false);
   const resumed = useRef(false);
   const [offlineResumeDone, setOfflineResumeDone] = useState(false);
   const heldDefault = useRef<Stream | null>(null);
@@ -205,18 +206,26 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     };
   }, [type, target.videoId, target.season, target.episode, videos]);
   // A series opened without an episode waits for its episode list, so the episode's own id is known
-  // before its sources are asked for.
+  // before its sources are asked for. Where the viewer is gets fixed then: a later progress reload
+  // (marking it watched, finishing it in the player) never moves the episode on screen.
+  const titleKey = `${type}:${id}`;
+  const heldStart = useRef<{ title: string; at?: { season: number; episode: number } } | null>(null);
+  if (heldStart.current?.title !== titleKey && continueKnown && (videos.length > 0 || metaError)) {
+    heldStart.current = { title: titleKey, ...(continueEpisode ? { at: { season: continueEpisode.season, episode: continueEpisode.episode } } : {}) };
+  }
+  const startHeld = heldStart.current?.title === titleKey;
+  const startAt = startHeld ? heldStart.current!.at : undefined;
   const startEpisode = useMemo((): Video | null => {
-    if (type !== "series" || opening || (!videos.length && !metaError)) return null;
-    const continued = continueEpisode
-      ? videos.find((video) => video.season === continueEpisode.season && video.episode === continueEpisode.episode)
-        ?? { season: continueEpisode.season, episode: continueEpisode.episode }
+    if (type !== "series" || opening || !startHeld) return null;
+    const continued = startAt
+      ? videos.find((video) => video.season === startAt.season && video.episode === startAt.episode)
+        ?? { season: startAt.season, episode: startAt.episode }
       : undefined;
     return continued ?? videos.reduce<Video | null>((best, video) => {
       if (typeof video.season !== "number" || video.season < 1) return best;
       return !best || video.season < best.season! || (video.season === best.season && (video.episode ?? 0) < (best.episode ?? 0)) ? video : best;
     }, null);
-  }, [type, opening, videos, metaError, continueEpisode?.season, continueEpisode?.episode]);
+  }, [type, opening, videos, startHeld, startAt?.season, startAt?.episode]);
   const episode = pickedEpisode ?? opening ?? startEpisode;
   // A series without an episode asks for nothing: its id is not a film, and no row exists yet to
   // play.
@@ -318,13 +327,11 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   // they lead its list and its default, so the detail of the same title must hold them too.
   useEffect(() => {
     setLocal([]);
-    setLocalSettled(false);
     if (waitingEpisode) return;
     const controller = new AbortController();
     void api.localStreams(type, streamId, controller.signal)
       .then((found) => setLocal(found.filter(isLocalStream)))
-      .catch(() => undefined)
-      .finally(() => { if (!controller.signal.aborted) setLocalSettled(true); });
+      .catch(() => undefined);
     return () => controller.abort();
   }, [type, streamId, waitingEpisode]);
 

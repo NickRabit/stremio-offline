@@ -634,6 +634,34 @@ describe("CatalogueTitleDetail series", () => {
       expect.objectContaining({ season: 1, episode: 2, videoId: "tt-series:1:2" }), false);
   });
 
+  it("keeps the episode it opened on when the progress list changes underneath", async () => {
+    const target = { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } as const;
+    await render({ target, continueEpisode: { season: 1, episode: 2 } });
+    await until(() => calls.streams.length > 0);
+    // Marking the episode watched or finishing it in the player reloads the list without it.
+    await render({ target });
+    for (let step = 0; step < 3; step += 1) await flush();
+    expect(calls.streams.map((url) => url.pathname)).toEqual(["/api/streams/series/tt-series%3A1%3A2"]);
+    expect(host.querySelector(".episode-card")!.textContent).toContain("The second one");
+  });
+
+  it("waits for the progress list before choosing the episode", async () => {
+    const target = { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) } as const;
+    await render({ target, continueKnown: false });
+    for (let step = 0; step < 3; step += 1) await flush();
+    expect(calls.providers).toHaveLength(0);
+    await render({ target, continueEpisode: { season: 1, episode: 2 }, continueKnown: true });
+    await until(() => calls.streams.length > 0);
+    expect(calls.streams.map((url) => url.pathname)).toEqual(["/api/streams/series/tt-series%3A1%3A2"]);
+  });
+
+  it("opens on a special the viewer is watching", async () => {
+    const withSpecial = [episode("tt-series:0:1", 0, 1, "A special"), ...videos];
+    await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(withSpecial) }, continueEpisode: { season: 0, episode: 1 } });
+    await until(() => calls.streams.length > 0);
+    expect(calls.streams.map((url) => url.pathname)).toEqual(["/api/streams/series/tt-series%3A0%3A1"]);
+  });
+
   it("waits for the episode list before asking for any sources", async () => {
     const meta = deferred<Response>();
     metaReply = () => meta.promise;

@@ -1253,6 +1253,43 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `the next episode after a season finale opens on its own season`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(
+      VideoDto(id = "tt1:1:4", title = "Four", season = 1, episode = 4),
+      VideoDto(id = "tt1:2:1", title = "Premiere", season = 2, episode = 1),
+    )
+    api.progressEntries = listOf(
+      ProgressEntryDto(
+        key = "series:tt1:2:1", position = 0.0, duration = 0.0, title = "Show · Premiere",
+        updatedAt = "2026-01-02T00:00:00Z", pending = true,
+        series = ProgressEntryDto.Series(id = "tt1", name = "Show", season = 2, episode = 1),
+      ),
+    )
+    mount(api, seriesArgs())
+    compose.waitForIdle()
+
+    assertTrue(api.streamsRequests.contains("series:tt1:2:1"))
+    compose.onNodeWithTag(episodeCardTag(VideoDto(id = "tt1:2:1", title = "Premiere", season = 2, episode = 1))).assertExists()
+    compose.onNodeWithTag(episodeCardTag(VideoDto(id = "tt1:1:4", title = "Four", season = 1, episode = 4))).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a briefly played episode opens on that episode, not the next`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(
+      VideoDto(id = "tt1:1:4", title = "Four", season = 1, episode = 4),
+      VideoDto(id = "tt1:1:5", title = "Five", season = 1, episode = 5),
+    )
+    api.progressEntries = listOf(storedSeriesEpisode("2026-01-02T00:00:00Z", position = 20.0))
+    mount(api, seriesArgs())
+    compose.waitForIdle()
+
+    assertTrue(api.streamsRequests.contains("series:tt1:1:4"))
+    assertFalse(api.streamsRequests.contains("series:tt1:1:5"))
+  }
+
+  @Test
   fun `only parseable update times can make a card newer`() {
     assertEquals(null, updatedAtMillis(null))
     assertEquals(null, updatedAtMillis(""))

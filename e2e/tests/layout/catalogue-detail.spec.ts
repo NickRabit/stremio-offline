@@ -306,8 +306,9 @@ test("a series nobody has started opens on its first episode with its source alr
   await expect(main.locator(".episode-card")).toContainText("První díl");
   await expect(main.locator(".catalogue-episodes .episode-list button.selected")).toContainText("První díl");
   await expect(main.locator(".library-title-detail .hero")).not.toContainText(/S\d+ E\d+/);
-  // The episode's sources are read on opening, and the rules pick one before anything is pressed.
-  await expect(main.locator(".detail-tech")).toContainText("E2E 1080p");
+  // The episode's sources are read on opening, and the rules pick one before anything is pressed:
+  // here the downloaded copy of that episode.
+  await expect(main.locator(".detail-tech")).toContainText("Zkušební seriál S01E01.mkv");
   expect(streams.length).toBeGreaterThan(0);
   expect(streams.every((url) => new URL(url).pathname.includes(encodeURIComponent("tt-e2e-series:1:1")))).toBe(true);
 
@@ -317,9 +318,9 @@ test("a series nobody has started opens on its first episode with its source alr
   await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E1 · První díl");
 });
 
-for (const { name, position, shown } of [
-  { name: "a half-watched episode", position: 300, shown: "Druhý díl" },
-  { name: "the episode after a finished one", position: 1790, shown: "Nová série" },
+for (const { name, position, shown, source } of [
+  { name: "a half-watched episode", position: 300, shown: "Druhý díl", source: "Zkušební seriál S01E02.mkv" },
+  { name: "the episode after a finished one", position: 1790, shown: "Nová série", source: "E2E 1080p" },
 ]) {
   test(`a started series opens on ${name} with its source already chosen`, async ({ page, request }) => {
     const watchedKey = "series:tt-e2e-series:1:2";
@@ -332,7 +333,7 @@ for (const { name, position, shown } of [
       const main = page.locator("main.view-title-detail");
       await expect(main.locator(".episode-card")).toContainText(shown);
       await expect(main.locator(".catalogue-episodes .episode-list button.selected")).toContainText(shown);
-      await expect(main.locator(".detail-tech")).toContainText("E2E 1080p");
+      await expect(main.locator(".detail-tech")).toContainText(source);
     } finally {
       await request.delete(`/api/progress/${encodeURIComponent(watchedKey)}`);
     }
