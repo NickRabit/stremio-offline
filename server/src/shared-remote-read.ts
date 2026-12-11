@@ -87,6 +87,8 @@ export class SharedRead {
   /** Counts the times the read let go, so a resume that a newer one overtook drops what it got. */
   private suspensions = 0;
   private resuming = false;
+  /** Stops a request to the source still waiting for its answer when the read lets go. */
+  private asking: AbortController | undefined;
   private chunks: Buffer[] = [];
   /** The first `pin` bytes of the read, from `start` through `headEnd`. */
   private head: Buffer[] = [];
@@ -167,6 +169,7 @@ export class SharedRead {
     if (this.suspended && !this.resuming) return;
     this.suspended = true;
     this.suspensions += 1;
+    this.asking?.abort();
     // Without an error: a body nobody iterates yet would raise it unheard.
     this.source?.destroy?.();
     this.notify();
@@ -298,9 +301,17 @@ export class SharedRead {
           const mark = this.suspensions;
           let next: AsyncIterable<Uint8Array>;
           this.resuming = true;
-          try { next = await reopen(this.filled, this.controller.signal, true); }
-          catch (refused) { if (!this.closed) this.fail(refused); return; }
-          finally { this.resuming = false; }
+          const asking = new AbortController();
+          this.asking = asking;
+          try { next = await reopen(this.filled, AbortSignal.any([this.controller.signal, asking.signal]), true); }
+          catch (refused) {
+            if (this.closed) return;
+            // Let go of again before the source answered: back to waiting, not a failure.
+            if (this.suspensions !== mark) continue;
+            this.fail(refused);
+            return;
+          }
+          finally { this.resuming = false; this.asking = undefined; }
           // Let go of again while it waited for the source, or nobody wants it any more.
           if (this.closed || this.suspensions !== mark || !this.wanted()) {
             (next as { destroy?: (error?: Error) => void }).destroy?.();
@@ -315,8 +326,17 @@ export class SharedRead {
         if (resumed >= resumes) return this.fail(error);
         resumed += 1;
         quiet();
-        try { replace(await reopen(this.filled, this.controller.signal)); }
-        catch (refused) { if (!this.closed) this.fail(refused); return; }
+        const mark = this.suspensions;
+        const asking = new AbortController();
+        this.asking = asking;
+        try { replace(await reopen(this.filled, AbortSignal.any([this.controller.signal, asking.signal]))); }
+        catch (refused) {
+          if (this.closed) return;
+          if (this.suspensions !== mark) continue;
+          this.fail(refused);
+          return;
+        }
+        finally { this.asking = undefined; }
       }
     }
   }

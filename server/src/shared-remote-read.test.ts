@@ -343,3 +343,33 @@ test("a read let go of again while it was asking the source drops the answer", a
   assert.equal(late.destroyed, true, "and that answer was dropped, not read on with nobody to read it");
   assert.equal(a.read.suspended, true);
 });
+
+test("a read let go of while it waits for the source's answer stops that request at once", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB, pin: 64 * KIB }));
+  const file = film(2048 * KIB);
+  const signals: AbortSignal[] = [];
+  const a = reads.open("film", 0)!;
+  a.read.feed(Readable.from(body(file, 0).chunks), { size: file.length, end: file.length - 1, contentType: undefined }, (at, signal) => {
+    signals.push(signal);
+    // A source slow to answer: it answers only if nobody stops it first.
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(Readable.from(body(file, at).chunks)), 5_000);
+      signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
+    });
+  }, 0);
+  await collect(a.read.read(a.reader, 32 * KIB - 1));
+  a.read.detach(a.reader);
+  reads.open("film", 1536 * KIB);
+  for (let i = 0; i < 20; i += 1) await settle();
+  const back = reads.join("film", 16 * KIB)!;
+  const reading = collect(back.read.read(back.reader, 512 * KIB - 1)).catch(() => undefined);
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(signals.length, 1, "the read asked the source again");
+  back.read.detach(back.reader);
+  await reading;
+  reads.open("film", 1024 * KIB);
+  assert.equal(signals[0]!.aborted, true, "a newer seek stops it before the source has answered");
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(a.read.failed, undefined, "and the read is not failed by it");
+  assert.equal(a.read.suspended, true);
+});
