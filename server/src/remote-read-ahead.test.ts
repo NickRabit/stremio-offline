@@ -103,6 +103,24 @@ test("a block asked past the end of the file, and answered as if it went on, is 
   assert.ok(reader.find("film", 60), "the block is still there for the next read");
 });
 
+test("a block of a film whose size is known is asked for no further than its end", async () => {
+  const opens: string[] = [];
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged(opens));
+  await reader.take("film", 60, ranged(opens), 50, 32);
+  assert.deepEqual(opens, ["bytes=0-15", `bytes=50-${SIZE - 1}`]);
+});
+
+test("a host that echoes a request past the end as its end and total is held to the size the film's blocks know", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged([]));
+  const echo = async () => new Response(file.subarray(56), { status: 206, headers: { "content-range": "bytes 56-71/72" } });
+  const block = await reader.fill("film", 56, echo);
+  assert.equal(block.end, SIZE);
+  assert.equal(block.size, SIZE);
+  assert.equal(await reader.settled(block), true);
+});
+
 test("a block whose body stops short of the end of the file is still dropped", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   const answer = async () => new Response(file.subarray(56, 60), { status: 206, headers: { "content-range": `bytes 56-63/${SIZE}` } });

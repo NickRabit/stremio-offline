@@ -62,6 +62,11 @@ export class RemoteReadAhead {
     return (this.blocks.get(key) ?? []).some((block) => block.failed === undefined && block.start <= to && block.end > from && this.now() - block.at <= this.ttlMs);
   }
 
+  /** The size of the file the blocks of `key` say they belong to, when one has been read. */
+  sizeOf(key: string): number | undefined {
+    return (this.blocks.get(key) ?? []).find((block) => block.failed === undefined && block.size > 0)?.size;
+  }
+
   /** The block holding `offset`, or the one still being read that will hold it. */
   find(key: string, offset: number): ReadAheadBlock | undefined {
     const list = this.blocks.get(key);
@@ -92,6 +97,9 @@ export class RemoteReadAhead {
     const held = this.find(key, offset);
     // A block that would not reach `offset` starts at it instead.
     const from = fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset;
+    // Nothing is asked for past the end of a file whose size is known.
+    const size = this.sizeOf(key);
+    if (size !== undefined && from < size) bytes = Math.min(bytes, size - from);
     const block = held ?? await this.fill(key, from, open, bytes, user);
     if (held) {
       if (user !== undefined && !held.done) held.users.add(user);
@@ -152,11 +160,15 @@ export class RemoteReadAhead {
     if (response.status === 416) { cancel(); return fail(new RangeNotSatisfiable(response.headers.get("content-range") ?? undefined)); }
     const range = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "");
     if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) { cancel(); return fail(new UnexpectedAnswer()); }
-    if (Number(range[3]) <= offset) { cancel(); return fail(new RangeNotSatisfiable(`bytes */${range[3]}`)); }
+    // A size the film's other blocks already agree on is trusted over an answer that names a
+    // larger one: a host asked past the end may echo the request as both its end and the total.
+    const known = this.sizeOf(key);
+    const size = known !== undefined && Number(range[3]) > known ? known : Number(range[3]);
+    if (size <= offset) { cancel(); return fail(new RangeNotSatisfiable(`bytes */${size}`)); }
     // A host that answers with the rest of the file is read only as far as the block reaches; one
     // asked past the end of the file may name an end past it too, but sends only what there is.
-    block.end = Math.min(Number(range[2]) + 1, offset + bytes, Number(range[3]));
-    block.size = Number(range[3]);
+    block.end = Math.min(Number(range[2]) + 1, offset + bytes, size);
+    block.size = size;
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
     answered();
