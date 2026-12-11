@@ -2202,10 +2202,88 @@ test("a short bounded read never opens a shared read of its own", async (t) => {
   const file = filmBytes(4 * 1024 * 1024);
   const host = await addonHost(t, file, "video/mp4");
   const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
-  const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: "bytes=1048576-1114111" } });
+  const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": CHROME_MAC, range: "bytes=1048576-1114111" } });
   assert.deepEqual(Buffer.from(await probe.arrayBuffer()), file.subarray(1_048_576, 1_114_112));
   assert.equal(reads.count, 0);
-  assert.deepEqual(host.ranges, ["bytes=1048576-1114111"]);
+  assert.deepEqual(host.ranges, ["bytes=1048576-1114111"], "Chrome's short read is asked for exactly");
+});
+
+test("Safari's probes before its main read share one block, and the main read after them is not cut at its end", async (t) => {
+  // As in the 8 s seek of the fourth iPhone run: the probes came before the main read, almost
+  // 4 MiB below it, one after another, and each went to the source.
+  const reads = roomyReads();
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const first = 10 * MIB;
+  for (const at of [first, first + 131_072, first + 262_144, first + 65_536, first - 458_752, first + 2 * MIB]) {
+    const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${at}-${at + 65_535}` } });
+    assert.equal(answer.status, 206);
+    assert.equal(answer.headers.get("content-range"), `bytes ${at}-${at + 65_535}/${file.length}`);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(at, at + 65_536), `probe at ${at}`);
+  }
+  assert.deepEqual(host.ranges, [`bytes=${first - MIB}-${first + 3 * MIB - 1}`], "one block for every probe");
+  assert.equal(reads.count, 0);
+  // The main read starts inside the block but runs to the end of the file: a read of its own.
+  const main = first + Math.floor(3.75 * MIB);
+  const whole = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${main}-${last}` } });
+  assert.equal(whole.headers.get("content-range"), `bytes ${main}-${last}/${file.length}`);
+  const got = Buffer.from(await whole.arrayBuffer());
+  assert.equal(got.length, file.length - main);
+  assert.deepEqual(got, file.subarray(main));
+});
+
+test("a source that answers past what was asked for hands the browser only its own range", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(8 * 1024 * 1024);
+  const ranges: string[] = [];
+  const server = http.createServer((req, res) => {
+    ranges.push(String(req.headers.range ?? ""));
+    // Always to the end of the file, whatever the bound.
+    const start = Number(/^bytes=(\d+)-/.exec(String(req.headers.range ?? ""))?.[1] ?? 0);
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": file.length - start, "content-range": `bytes ${start}-${file.length - 1}/${file.length}` });
+    res.end(file.subarray(start));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; server.closeAllConnections(); server.close(); });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  const from = 5 * 1024 * 1024;
+  const to = from + 2 * 1024 * 1024 - 1;
+  const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` } });
+  assert.equal(answer.status, 206);
+  assert.equal(answer.headers.get("content-range"), `bytes ${from}-${to}/${file.length}`);
+  assert.equal(answer.headers.get("accept-ranges"), "bytes");
+  assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1));
+  assert.deepEqual(ranges, [`bytes=${from - 3 * 1024 * 1024}-${to}`]);
+});
+
+test("a source that answers Safari's earlier start with another part of the file is not handed on", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(8 * 1024 * 1024);
+  const server = http.createServer((req, res) => {
+    // It ignores where the read starts and answers from the requested byte plus one block.
+    const start = Number(/^bytes=(\d+)-/.exec(String(req.headers.range ?? ""))?.[1] ?? 0) + 512 * 1024;
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": file.length - start, "content-range": `bytes ${start}-${file.length - 1}/${file.length}` });
+    res.end(file.subarray(start));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; server.closeAllConnections(); server.close(); });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  const from = 5 * 1024 * 1024;
+  await assert.rejects(async () => {
+    const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${file.length - 1}` } });
+    await answer.arrayBuffer();
+  }, "the response is dropped rather than carrying bytes from elsewhere");
 });
 
 test("Safari's probes after its main read has raced ahead are still answered from the same source read", async (t) => {

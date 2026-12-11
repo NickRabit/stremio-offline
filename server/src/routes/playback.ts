@@ -195,6 +195,12 @@ const PROBE_BYTES = 1024 * 1024;
  *  after another. A shared read for such a player starts this far earlier, so the probes behind
  *  the main read are answered from it too instead of each going to the source. */
 const WEBKIT_LEAD = 3 * 1024 * 1024;
+/** A WebKit probe that nothing held is answered from a block this long, read from this far
+ *  before it: the next probes come one after another on both sides of the first, and are
+ *  answered from the block instead of each going to the source. A bounded block never cuts a
+ *  main read short; those keep to shared reads. */
+const PROBE_BLOCK = 4 * 1024 * 1024;
+const PROBE_BLOCK_LEAD = 1024 * 1024;
 /** Safari and every iOS browser (all of them run WebKit), and AirPlay's AVPlayer. */
 const webkitPlayer = (req: express.Request): boolean => {
   const agent = String(req.headers["user-agent"] ?? "");
@@ -885,7 +891,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // keeps the ordinary transfer below.
     // A host that has gone quiet is left to the ordinary transfer, which asks it once with the
     // short header wait.
-    const wanted = internal && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
+    // A WebKit player's probe that no shared read or cached answer holds takes the same blocks.
+    const probe = !internal && req.method === "GET" && webkitPlayer(req) ? /^bytes=(\d+)-(\d+)$/.exec(askedRange) : null;
+    const webkitProbe = !!probe && Number(probe[1]) > 0 && Number(probe[2]) >= Number(probe[1])
+      && Number(probe[2]) - Number(probe[1]) + 1 <= PROBE_BYTES
+      && !sharedReads.covers(cacheKey, Number(probe[1]), Number(probe[2])) && !rangeCache.get(cacheKey, askedRange);
+    const wanted = (internal || webkitProbe) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
       && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname)
       ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {
@@ -919,7 +930,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const asked = wanted[2] ? Number(wanted[2]) : undefined;
       let first: ReadAheadBlock | undefined;
       try {
-        first = await remoteReadAhead.take(key, start, open);
+        first = webkitProbe
+          ? await remoteReadAhead.take(key, start, open, Math.max(0, start - PROBE_BLOCK_LEAD), PROBE_BLOCK)
+          : await remoteReadAhead.take(key, start, open);
         // Judged on where the host really answered from: a redirect may lead to a manifest.
         if ((first.contentType && PLAYLIST_TYPE.test(first.contentType)) || /\.(m3u8|mpd)$/i.test(new URL(first.url || raw).pathname)) throw new UnexpectedAnswer();
         if (start === 0 && rangeStartsAtZero(askedRange)
@@ -966,7 +979,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           broke = true;
         }
         if (res.destroyed) return;
-        if (!broke && progress.position > last) return void res.end();
+        if (!broke && progress.position > last) {
+          if (webkitProbe) log("DEBUG", "Answered a probe from read-ahead blocks", { req: req.id, range: askedRange });
+          return void res.end();
+        }
         if (!broke && !await stillReading(res)) return;
         alreadySent = progress.position - start;
       }
@@ -990,8 +1006,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // more, so a main read that joined it would wait for nothing it could use.
       const askedEnd = sharedRange[2] ? Number(sharedRange[2]) : undefined;
       if (askedEnd === undefined || askedEnd - start + 1 > PROBE_BYTES) {
-        sharedFrom = webkitPlayer(req) ? Math.max(0, start - WEBKIT_LEAD) : start;
-        shared = sharedReads.open(cacheKey, sharedFrom, start);
+        const webkit = webkitPlayer(req);
+        sharedFrom = webkit ? Math.max(0, start - WEBKIT_LEAD) : start;
+        shared = sharedReads.open(cacheKey, sharedFrom, start, { pin: webkit ? undefined : 0, end: askedEnd });
       }
       if (shared) {
         const { read, reader } = shared;
@@ -1182,10 +1199,13 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       if (upstream.status === 206 && answered && Number(answered[1]) === sharedFrom && Number(answered[2]) >= from) {
         const { read, reader } = shared;
         const answer = { size: Number(answered[3]), end: Number(answered[2]), contentType: upstream.headers.get("content-type") ?? undefined };
-        // What this request gets is its own range, whatever the read began with.
+        // What this request gets is its own range, whatever the read began with, and never past
+        // what it asked for, however much more the source hands over.
+        const last = Math.min(until ?? answer.size - 1, answer.end, answer.size - 1);
         res.status(206);
-        res.setHeader("content-range", `bytes ${from}-${answer.end}/${answer.size}`);
-        res.setHeader("content-length", String(answer.end - from + 1));
+        res.setHeader("accept-ranges", "bytes");
+        res.setHeader("content-range", `bytes ${from}-${last}/${answer.size}`);
+        res.setHeader("content-length", String(last - from + 1));
         const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
         handedOver = true;
         read.controller.signal.addEventListener("abort", () => transfer.abort(), { once: true });
@@ -1212,10 +1232,18 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           }
           return Readable.fromWeb(again.body as never);
         }, SOURCE_RESUMES);
-        await pipeShared(res, read, reader, answer.end);
+        await pipeShared(res, read, reader, last);
         return;
       }
       shared.read.refuse();
+      // Asked from earlier than this request wanted, the answer is not this request's to hand on.
+      if (sharedFrom < from && upstream.status === 206) {
+        const dropped = body as Partial<Readable>;
+        dropped.once?.("error", () => undefined);
+        dropped.destroy?.();
+        log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, status: upstream.status, range: headers.range, answered: upstream.headers.get("content-range") });
+        return void res.destroy();
+      }
     }
     let delivered = 0;
     // Worth keeping only while it is still short: a longer read is the picture going by.

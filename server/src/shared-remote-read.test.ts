@@ -198,3 +198,63 @@ test("a failed read keeps its slot until its last reader has gone", async () => 
   assert.equal(reads.count, 0);
   assert.ok(reads.open("other", 0));
 });
+
+test("a read that stops before a request does is no place for it, before and after the source answers", async () => {
+  const reads = new SharedRemoteReads(limits());
+  const file = film(512 * KIB);
+  const bounded = reads.open("film", 100 * KIB, 100 * KIB, { end: 150 * KIB - 1 })!;
+  assert.equal(reads.join("film", 110 * KIB), undefined, "to the end of the file it would only wait and then go to the source");
+  assert.equal(reads.join("film", 110 * KIB, 200 * KIB), undefined);
+  const inside = reads.join("film", 110 * KIB, 120 * KIB - 1);
+  assert.ok(inside, "a request inside what it was asked for joins");
+  bounded.read.feed(body(file.subarray(0, 150 * KIB), 100 * KIB).chunks, { size: file.length, end: 150 * KIB - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(inside.read.read(inside.reader, 120 * KIB - 1)), file.subarray(110 * KIB, 120 * KIB));
+  assert.equal(reads.join("film", 140 * KIB), undefined, "nor once it has answered");
+  assert.ok(reads.join("film", 140 * KIB, 149 * KIB));
+});
+
+test("a finished read whose source went quiet long ago still answers what it holds", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const reads = new SharedRemoteReads(limits({ ahead: 1024 * KIB }));
+  const file = film(64 * KIB);
+  const tail = reads.open("film", 32 * KIB, 32 * KIB, { end: file.length - 1 })!;
+  tail.read.feed(body(file, 32 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(tail.read.read(tail.reader, file.length - 1)), file.subarray(32 * KIB));
+  tail.read.detach(tail.reader);
+  t.mock.timers.tick(3_000);
+  const again = reads.join("film", 40 * KIB, file.length - 1);
+  assert.ok(again, "all of it is here; the source has nothing more to send");
+  assert.deepEqual(await collect(again.read.read(again.reader, file.length - 1)), file.subarray(40 * KIB));
+});
+
+test("a reader joining a read its source has paused for wakes the source", async () => {
+  const reads = new SharedRemoteReads(limits({ ahead: 64 * KIB, tail: 16 * KIB, joinAhead: 32 * KIB }));
+  const file = film(1024 * KIB);
+  const source = body(file, 0);
+  const first = reads.open("film", 0)!;
+  first.read.feed(source.chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  for (let i = 0; i < 20; i += 1) await settle();
+  // Nobody reads: it stops once it is `ahead` past the reader, then the reader leaves.
+  first.read.detach(first.reader);
+  for (let i = 0; i < 20; i += 1) await settle();
+  const parked = first.read.filled;
+  assert.ok(parked <= 64 * KIB + 8 * KIB, `parked at ${parked}`);
+  const late = reads.join("film", parked + 8 * KIB);
+  assert.ok(late, "just ahead of what has arrived");
+  const got = await Promise.race([
+    collect(late.read.read(late.reader, parked + 24 * KIB - 1)),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2_000)),
+  ]);
+  assert.ok(got, "the source was told to go on");
+  assert.deepEqual(got, file.subarray(parked + 8 * KIB, parked + 24 * KIB));
+});
+
+test("a read opened without a pin keeps nothing from where it began", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 16 * KIB, ahead: 64 * KIB, pin: 128 * KIB }));
+  const file = film(1024 * KIB);
+  const { read, reader } = reads.open("film", 0, 0, { pin: 0 })!;
+  read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  await collect(read.read(reader, 512 * KIB - 1));
+  assert.ok(read.held <= 16 * KIB + 64 * KIB + 8 * KIB, `held ${read.held}`);
+  assert.equal(reads.join("film", 8 * KIB, 16 * KIB), undefined);
+});

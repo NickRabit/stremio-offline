@@ -42,8 +42,9 @@ export interface SharedReadLimits {
   staleMs: number;
   /** How long the source may send nothing before the transfer is dropped and asked again. */
   silentMs: number;
-  /** Bytes kept from where the read began, however far its readers move on: Safari reads ahead
-   *  at network speed while it still asks for the 64 KiB blocks around where it landed. */
+  /** Bytes kept from where a WebKit player's read began, however far its readers move on:
+   *  Safari reads ahead at network speed while it still asks for the 64 KiB blocks around where
+   *  it landed. Other players' reads keep nothing (see SharedReadOptions). */
   pin: number;
 }
 
@@ -57,6 +58,13 @@ export const SHARED_READ_LIMITS: SharedReadLimits = {
   silentMs: 10_000,
   pin: 12 * 1024 * 1024,
 };
+
+export interface SharedReadOptions {
+  /** Bytes kept from where the read begins; the limits' `pin` unless given. */
+  pin?: number;
+  /** The last byte the source is asked for; the end of the file unless given. */
+  end?: number;
+}
 
 export class SharedRead {
   readonly controller = new AbortController();
@@ -81,7 +89,10 @@ export class SharedRead {
   private idle: ReturnType<typeof setTimeout> | undefined;
   private settle!: { resolve: (answer: SharedReadAnswer) => void; reject: (error: unknown) => void };
 
-  constructor(readonly key: string, readonly start: number, private readonly limits: SharedReadLimits, private readonly released: (read: SharedRead) => void) {
+  constructor(
+    readonly key: string, readonly start: number, private readonly limits: SharedReadLimits, private readonly released: (read: SharedRead) => void,
+    private readonly pin = limits.pin, private readonly plannedEnd?: number,
+  ) {
     this.base = start;
     this.filled = start;
     this.headEnd = start;
@@ -93,9 +104,18 @@ export class SharedRead {
   /** Whether a request for `offset` through `end` (or on) can be answered from this read. */
   covers(offset: number, end?: number): boolean {
     if (this.closed || this.failed !== undefined) return false;
-    if (this.answer && offset > this.answer.end) return false;
+    // A read that stops before the request does cannot answer it: it would wait, and then find it
+    // has to go to the source anyway. Before the source answers, judged on what it was asked for.
+    const wanted = end ?? Number.POSITIVE_INFINITY;
+    if (this.answer) {
+      if (offset > this.answer.end) return false;
+      if (wanted > this.answer.end && this.answer.end < this.answer.size - 1) return false;
+    } else if (this.plannedEnd !== undefined && wanted > this.plannedEnd) return false;
+    // A request whose bytes are all here needs nothing more from the source.
+    const resident = end !== undefined && end < this.filled && this.holds(offset) && (offset >= this.base || end < this.headEnd);
+    const complete = this.answer !== undefined && this.filled > this.answer.end;
     // A source that has stopped sending, though nobody holds it back, is no place to wait.
-    if (this.answer && this.filled - this.floor() < this.limits.ahead && Date.now() - this.lastArrival > this.limits.staleMs) return false;
+    if (!resident && !complete && this.answer && this.filled - this.floor() < this.limits.ahead && Date.now() - this.lastArrival > this.limits.staleMs) return false;
     if (offset > this.filled + this.limits.joinAhead) return false;
     if (offset >= this.base) return true;
     // Inside the kept blocks, but past them the bytes are gone: only a request that ends inside
@@ -112,6 +132,8 @@ export class SharedRead {
     if (this.idle) { clearTimeout(this.idle); this.idle = undefined; }
     const reader = { position };
     this.readers.add(reader);
+    // A source held back for a reader that has gone may move on now that this one sets the floor.
+    this.notify();
     return reader;
   }
 
@@ -220,9 +242,10 @@ export class SharedRead {
           if (this.closed) return;
           const piece = Buffer.from(chunk.buffer, chunk.byteOffset, Math.min(chunk.byteLength, end + 1 - this.filled));
           if (piece.length) {
-            const headRoom = this.start + this.limits.pin - this.headEnd;
+            const headRoom = this.start + this.pin - this.headEnd;
             if (headRoom > 0 && this.headEnd === this.filled) {
-              const kept = piece.subarray(0, headRoom);
+              // A copy: a view would keep the whole of the source's chunk alive after it is trimmed.
+              const kept = Buffer.from(piece.subarray(0, headRoom));
               this.head.push(kept);
               this.headEnd += kept.length;
             }
@@ -303,6 +326,11 @@ export class SharedRemoteReads {
 
   constructor(readonly limits: SharedReadLimits = SHARED_READ_LIMITS) {}
 
+  /** Whether a read of `key` could answer a request for `offset` through `end`. */
+  covers(key: string, offset: number, end?: number): boolean {
+    return (this.reads.get(key) ?? []).some((read) => read.covers(offset, end));
+  }
+
   /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
   join(key: string, offset: number, end?: number): { read: SharedRead; reader: SharedReader } | undefined {
     for (const read of this.reads.get(key) ?? []) {
@@ -314,7 +342,7 @@ export class SharedRemoteReads {
   /** A new read of `key` from `offset`, with the request that opens it attached at `readerAt`
    *  (where it asked to start; the read may begin a little earlier), or nothing when every slot
    *  is taken by a read somebody still follows. */
-  open(key: string, offset: number, readerAt = offset): { read: SharedRead; reader: SharedReader } | undefined {
+  open(key: string, offset: number, readerAt = offset, options: SharedReadOptions = {}): { read: SharedRead; reader: SharedReader } | undefined {
     // A read nobody follows keeps its bytes for a moment -- Safari reads the start of a film
     // twice, and comes back to where it was -- and gives up its slot, the longest idle first,
     // only when a new read needs one. It reads at most `ahead` past where it was left, so it
@@ -324,7 +352,7 @@ export class SharedRemoteReads {
       for (const read of idle) { if (this.count < this.limits.maxReads) break; read.close(); }
     }
     if (this.count >= this.limits.maxReads) return undefined;
-    const read = new SharedRead(key, offset, this.limits, (done) => this.release(done));
+    const read = new SharedRead(key, offset, this.limits, (done) => this.release(done), options.pin ?? this.limits.pin, options.end);
     const list = this.reads.get(key) ?? [];
     list.push(read);
     this.reads.set(key, list);
