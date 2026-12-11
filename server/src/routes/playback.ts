@@ -89,6 +89,8 @@ type BufferedSendFileOptions = NonNullable<Parameters<express.Response["sendFile
 /** How many bounded blocks one media-server read is served from before the rest of it is taken as
  *  one ordinary transfer: a probe's jump fits in them, a conversion reading the film does not. */
 const READ_AHEAD_BLOCKS = 2;
+/** A read the blocks held when it came finds one of them gone. */
+class BlocksGone extends Error {}
 /** WebKit asks for a film's parts from 64 KiB boundaries. */
 const WEBKIT_ALIGN = 64 * 1024;
 const READ_AHEAD_GRACE_MS = 50;
@@ -279,7 +281,7 @@ const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock
  *  byte it reached. */
 async function writeBlocks(
   res: express.Response, readAhead: RemoteReadAhead, key: string, first: ReadAheadBlock,
-  position: number, last: number, open: OpenRange, signal: AbortSignal, progress = { position }, maxBlocks = READ_AHEAD_BLOCKS,
+  position: number, last: number, open: OpenRange, signal: AbortSignal, progress = { position }, maxBlocks = READ_AHEAD_BLOCKS, user?: string,
 ): Promise<number> {
   res.status(206);
   if (first.contentType) res.setHeader("content-type", servedMediaType(first.contentType));
@@ -287,7 +289,7 @@ async function writeBlocks(
   res.setHeader("content-range", `bytes ${position}-${last}/${first.size}`);
   res.setHeader("content-length", String(last - position + 1));
   for (let blocks = 0; position <= last && blocks < maxBlocks; blocks += 1) {
-    const block = blocks === 0 ? first : await readAhead.take(key, position, open);
+    const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, readAhead.blockBytes, user);
     for await (const piece of readAhead.read(block, position, last + 1)) {
       if (res.destroyed) return position;
       position += piece.length;
@@ -828,7 +830,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const cacheKey = `${resource.parent ?? resource.id}:${typeof req.params.signed === "string" ? req.params.signed : ""}`;
     // Kept under the link itself, not the session's resource: the film's header is read by the
     // probe, then by the player, and again by the next session, and each would follow the redirect.
-    const landingKey = typeof req.params.signed === "string" ? undefined : raw;
+    // Under the request headers too: the same address may lead each account somewhere else.
+    const landingKey = typeof req.params.signed === "string" ? undefined : JSON.stringify([raw, stream.behaviorHints?.proxyHeaders?.request ?? {}]);
     // Only an answer that was looked at and found to be a file may start a record: a playlist
     // told apart by its first bytes looks like any other answer to a HEAD or a read further in.
     // An answer that was not looked at may still keep a record it came from alive.
@@ -945,19 +948,26 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       };
       const start = Number(wanted[1]);
       const asked = wanted[2] ? Number(wanted[2]) : undefined;
+      // A read the blocks held when it came takes only them: a block gone since is not read
+      // again here, block by block, but by the ordinary transfer from the first byte missing.
+      const blockOpen: OpenRange = heldRead ? async () => { throw new BlocksGone(); } : open;
+      // Whose the reads are, so that a playback that stops stops the blocks only it wanted.
+      const user = resource.parent ?? resource.id;
       let first: ReadAheadBlock | undefined;
+      // Only a source this request has asked itself says where it leads now.
+      const askedHere = !remoteReadAhead.find(key, start);
       try {
         // A demuxer's block starts at the 64 KiB boundary below what it asked for, which is where
         // a WebKit player asks for the same part of the film.
         first = webkitProbe && !heldRead
-          ? await remoteReadAhead.take(key, start, open, Math.max(0, start - PROBE_BLOCK_LEAD), PROBE_BLOCK)
-          : await remoteReadAhead.take(key, start, open, start - start % WEBKIT_ALIGN);
+          ? await remoteReadAhead.take(key, start, open, Math.max(0, start - PROBE_BLOCK_LEAD), PROBE_BLOCK, user)
+          : await remoteReadAhead.take(key, start, blockOpen, start - start % WEBKIT_ALIGN, remoteReadAhead.blockBytes, user);
         // Judged on where the host really answered from: a redirect may lead to a manifest.
         if ((first.contentType && PLAYLIST_TYPE.test(first.contentType)) || /\.(m3u8|mpd)$/i.test(new URL(first.url || raw).pathname)) throw new UnexpectedAnswer();
         if (start === 0 && rangeStartsAtZero(askedRange)
           && playlistPrefixState(await readAheadPrefix(remoteReadAhead, first)) === "playlist") throw new UnexpectedAnswer();
         landingIsFile = true;
-        rememberLanding(first.url, true);
+        if (askedHere) rememberLanding(first.url, true);
       } catch (error) {
         if (error instanceof RangeNotSatisfiable) {
           if (error.contentRange && /^bytes \*\/\d+$/.test(error.contentRange)) res.setHeader("content-range", error.contentRange);
@@ -970,6 +980,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           forgetLanding();
         }
         if (silent) throw quietNow(error);
+        // A playback that stopped meanwhile stopped the block too: nobody is left to ask for.
+        if (res.destroyed || res.writableEnded) return;
         // Anything else -- a dropped connection, a refused read -- is left to the ordinary
         // transfer and its retries.
         first = undefined;
@@ -985,7 +997,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         res.once("close", () => closed.abort());
         const progress = { position: start };
         let broke = false;
-        try { await writeBlocks(res, remoteReadAhead, key, first, start, last, open, closed.signal, progress, heldRead ? Number.POSITIVE_INFINITY : READ_AHEAD_BLOCKS); }
+        try { await writeBlocks(res, remoteReadAhead, key, first, start, last, blockOpen, closed.signal, progress, heldRead ? Number.POSITIVE_INFINITY : READ_AHEAD_BLOCKS, user); }
         // A block the host cut short is picked up below, from the byte it stopped at, by the
         // ordinary transfer and its resumes.
         catch (error) {

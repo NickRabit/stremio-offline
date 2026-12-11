@@ -140,3 +140,22 @@ test("a reader waiting on a block that is dropped is told, even when its host ig
   const outcome = await Promise.race([reading.then(() => "ended", () => "failed"), new Promise((resolve) => setTimeout(() => resolve("hung"), 200))]);
   assert.equal(outcome, "failed");
 });
+
+test("a playback that stops drops the blocks still being read that only it wanted", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  const stopped: string[] = [];
+  const slow: OpenRange = async (range, signal) => {
+    signal.addEventListener("abort", () => stopped.push(range), { once: true });
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range)!.slice(1).map(Number) as [number, number];
+    // Sends the first two bytes and then nothing.
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(file.subarray(start, start + 2))); } });
+    return new Response(body, { status: 206, headers: { "content-range": `bytes ${start}-${Math.min(end, SIZE - 1)}/${SIZE}` } });
+  };
+  await reader.take("film", 0, slow, 0, 16, "ada");
+  await reader.take("film", 4, slow, 4, 16, "bob");
+  await reader.take("film", 32, slow, 32, 16, "ada");
+  reader.release("ada");
+  assert.deepEqual(stopped, ["bytes=32-47"], "the block Bob also reads goes on");
+  reader.release("bob");
+  assert.deepEqual(stopped, ["bytes=32-47", "bytes=0-15"]);
+});

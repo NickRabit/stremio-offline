@@ -629,7 +629,7 @@ const playback = new PlaybackManager(DATA_DIR, (id) => {
     // leave the connection to the source reading on.
     for (const active of activeMedia) if (active.resourceId === owned.resourceId) active.res.destroy();
   }
-  if (owned) { rangeCache.forget(owned.resourceId); remoteReadAhead.forget(`addon:${owned.resourceId}`); sharedReads.forget(owned.resourceId); }
+  if (owned) { rangeCache.forget(owned.resourceId); remoteReadAhead.release(owned.resourceId); sharedReads.forget(owned.resourceId); }
   playbackOwners.delete(id);
   airplayAccess.remove(id);
   throughput.forget(id);

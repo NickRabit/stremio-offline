@@ -39,6 +39,8 @@ export interface ReadAheadBlock {
   /** Where the host really answered from, after any redirect. */
   url: string;
   reader?: ReadableStreamDefaultReader<Uint8Array>;
+  /** Who wants the block while it is still being read (see `release`). */
+  users: Set<string>;
 }
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
@@ -81,12 +83,29 @@ export class RemoteReadAhead {
 
   /** The block holding `offset` once its answer has arrived, joining a read already under way
    *  or starting one -- from `fillFrom`, `bytes` long, when it has to start one. */
-  async take(key: string, offset: number, open: OpenRange, fillFrom = offset, bytes = this.blockBytes): Promise<ReadAheadBlock> {
+  async take(key: string, offset: number, open: OpenRange, fillFrom = offset, bytes = this.blockBytes, user?: string): Promise<ReadAheadBlock> {
     const held = this.find(key, offset);
     // A block that would not reach `offset` starts at it instead.
-    if (!held) return this.fill(key, fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset, open, bytes);
-    await held.ready;
-    return held;
+    const from = fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset;
+    const block = held ?? await this.fill(key, from, open, bytes, user);
+    if (held) {
+      if (user !== undefined && !held.done) held.users.add(user);
+      await held.ready;
+    }
+    // A host that answers less than it was asked for may stop short of `offset`: the block for
+    // it then starts there.
+    if (offset >= block.end && offset < block.size) return this.fill(key, offset, open, bytes, user);
+    return block;
+  }
+
+  /** `user` no longer wants anything: a block still being read that nobody else wants is
+   *  dropped, and its read stopped. What has arrived in full stays. */
+  release(user: string): void {
+    for (const [key, list] of [...this.blocks]) {
+      for (const block of [...list]) {
+        if (block.users.delete(user) && !block.done && !block.users.size) this.drop(key, block);
+      }
+    }
   }
 
   /** Starts one bounded read at `offset` and resolves once the media server has answered with
@@ -94,7 +113,7 @@ export class RemoteReadAhead {
    *  arriving meanwhile joins it rather than asking again. The body keeps arriving into the
    *  block after that; the read belongs to the block, not to any one listener, so a reader that
    *  leaves does not cut it. */
-  async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes): Promise<ReadAheadBlock> {
+  async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes, user?: string): Promise<ReadAheadBlock> {
     // A read under way is counted at its full size: it cannot be evicted before it ends.
     const reserve = this.pending() + bytes;
     this.evict(reserve);
@@ -108,7 +127,7 @@ export class RemoteReadAhead {
       start: offset, end: offset + bytes, size: 0, contentType: undefined,
       chunks: [], filled: 0, done: false, at: this.now(), wake: new Set(),
       ready: new Promise<void>((resolve, reject) => { answered = resolve; refused = reject; }),
-      stop: controller, held: true, url: "",
+      stop: controller, held: true, url: "", users: new Set(user === undefined ? [] : [user]),
     };
     block.ready.catch(() => undefined);
     const list = this.blocks.get(key) ?? [];
