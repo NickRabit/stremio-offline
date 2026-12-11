@@ -1558,11 +1558,31 @@ describe("Player stall advice", () => {
     expect(hint()).toBeNull();
   });
 
+  it("does not count Safari playing one frame where it landed and waiting again", async () => {
+    sessionShape = { acceleration: true };
+    await render();
+    for (const at of [600, 1420, 1500]) {
+      await seekThenWait(at, true);
+      const video = host.querySelector("video")!;
+      for (let i = 0; i < 3; i += 1) await act(async () => { video.dispatchEvent(new Event("waiting")); });
+      await act(async () => { video.dispatchEvent(new Event("playing")); });
+    }
+    await flush();
+    expect(hint()).toBeNull();
+  });
+
   it("still counts stalls once playback has resumed after a seek", async () => {
     sessionShape = { acceleration: true };
     await render();
-    await seekThenWait(600, true);
-    await stallAt(640);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await seekThenWait(600, true);
+      await act(async () => { vi.advanceTimersByTime(1_500); });
+      const video = host.querySelector("video")!;
+      Object.defineProperty(video, "currentTime", { configurable: true, get: () => 640, set: () => undefined });
+      for (let i = 0; i < 3; i += 1) await act(async () => { video.dispatchEvent(new Event("waiting")); });
+    } finally { vi.useRealTimers(); }
+    await flush();
     expect(hint()).not.toBeNull();
   });
 

@@ -90,6 +90,10 @@ const READ_AHEAD_GRACE_MS = 50;
 /** Tries at a host refusing connections, 250 ms apart and doubling: 3.75 s in all. */
 const REFUSAL_ATTEMPTS = 5;
 const REFUSAL_RETRY_MS = 250;
+/** A host that refused all of them is not asked in bursts again for a while: each read waits a
+ *  moment first and asks once, so a player retrying at once is slowed rather than fed refusals. */
+const REFUSING_MS = 5_000;
+const REFUSING_HOLD_MS = 1_000;
 /** Addon sources whose answer to a bounded read was not a plain file part: a playlist, or a host
  *  that ignores ranges. They keep the ordinary transfer. */
 const unblockable = new Set<string>();
@@ -283,6 +287,7 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
   const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const refusingSources = new Map<string, number>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
    *  owner proof is no longer current is refused before any body is written. */
@@ -945,6 +950,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const open = () => openTransfers.get(sourceKey) ?? 0;
     const openedAt = Date.now();
     log("DEBUG", "Asking the source", { req: req.id, range: headers.range ?? "whole file", open: open() });
+    const refusing = (refusingSources.get(sourceKey) ?? 0) > Date.now() - REFUSING_MS;
+    if (refusing && !await pauseUnlessClosed(res, sleep(REFUSING_HOLD_MS))) return;
     let headerTimedOut = false;
     const quiet = sourceIsQuiet(resource.parent ?? resource.id);
     const headerTimeoutMs = quiet ? SOURCE_QUIET_HEADER_MS : SOURCE_HEADER_MS;
@@ -989,11 +996,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const refused = headerTimedOut || controller.signal.aborted ? undefined : refusalCode(error);
         const wait = refused ? REFUSAL_RETRY_MS * 2 ** (attempt - 1) : SOURCE_RETRY_MS * attempt;
         // A timeout or a viewer who left is not worth repeating; a dropped connection is.
-        if (attempt >= (refused ? REFUSAL_ATTEMPTS : quiet ? 1 : SOURCE_ATTEMPTS) || headerTimedOut || controller.signal.aborted
+        if (attempt >= (refused ? (refusing ? 1 : REFUSAL_ATTEMPTS) : quiet ? 1 : SOURCE_ATTEMPTS) || headerTimedOut || controller.signal.aborted
           || (refused && Date.now() + wait >= headerDeadline)) {
           clearTimeout(headerTimeout);
           // Quiet is for a host that stops answering; one that refuses has already been asked enough.
-          if (!refused) noteSourceQuiet(resource.parent ?? resource.id);
+          if (refused) {
+            refusingSources.set(sourceKey, Date.now());
+            while (refusingSources.size > 200) refusingSources.delete(refusingSources.keys().next().value!);
+          } else noteSourceQuiet(resource.parent ?? resource.id);
           log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
           throw error;
         }
@@ -1009,6 +1019,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (attempt > 1) log("INFO", "The source answered after dropping the request", { req: req.id, range: req.headers.range, attempts: attempt, open: open(), ms: Date.now() - openedAt });
     // It answered, so it is not the host that has stopped talking to us.
     quietSources.delete(resource.parent ?? resource.id);
+    refusingSources.delete(sourceKey);
     if (res.destroyed || res.writableEnded) {
       await upstream.body?.cancel().catch(() => undefined);
       return;

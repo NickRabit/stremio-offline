@@ -1901,3 +1901,22 @@ test("a viewer who leaves during the pause after a dropped connection is not fol
 
   assert.equal(host.connections(), 1);
 });
+
+test("after a host refused every try, the next read waits a moment and asks once instead of another burst", async (t) => {
+  const pauses: number[] = [];
+  const harness = await mount(new RemoteReadAhead(), { sleep: async (ms: number) => { pauses.push(ms); } });
+  t.after(harness.close);
+  const host = await droppingHost(t, filmBytes(1024), Number.POSITIVE_INFINITY);
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const read = () => fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" } });
+
+  assert.equal((await read()).status, 502);
+  assert.equal(host.connections(), 5);
+  pauses.length = 0;
+  const next = await read();
+
+  assert.equal(next.status, 502);
+  assert.equal(await next.text(), "");
+  assert.equal(host.connections(), 6);
+  assert.deepEqual(pauses, [1_000]);
+});

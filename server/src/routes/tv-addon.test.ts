@@ -4370,3 +4370,12 @@ test("a relisted media-server source rechecks access before opening", async (t) 
   assert.equal((await fetch(source.url, { redirect: "manual" })).status, 404);
   assert.equal(listing, 2);
 });
+
+test("an unknown media ticket is a bare 404, with no body a player would read as the film", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const response = await fetch(`${harness.base}/tv-addon/media/${"a".repeat(43)}`, { headers: { range: "bytes=0-" } });
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("content-length"), "0");
+  assert.equal(await response.text(), "");
+});
