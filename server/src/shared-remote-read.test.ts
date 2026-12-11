@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { SharedRemoteReads, SharedReadUnusable, type SharedReadLimits } from "./shared-remote-read.js";
+
+const KIB = 1024;
+const limits = (over: Partial<SharedReadLimits> = {}): SharedReadLimits => ({
+  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, ...over,
+});
+const film = (size: number) => Buffer.from(Array.from({ length: size }, (_, index) => (index * 7 + (index >> 9)) & 0xff));
+
+/** A source body that hands over `file` from `from` in pieces, as fast as it is read, counting
+ *  how far it was read; `breakAt` cuts it there. */
+const body = (file: Buffer, from: number, piece = 8 * KIB, breakAt?: number) => {
+  const state = { read: from };
+  async function* chunks() {
+    for (let at = from; at < file.length; at += piece) {
+      if (breakAt !== undefined && at >= breakAt) throw new Error("connection reset");
+      state.read = Math.min(at + piece, file.length);
+      yield new Uint8Array(file.subarray(at, Math.min(at + piece, file.length)));
+    }
+  }
+  return { chunks: chunks(), state };
+};
+
+const collect = async (iterable: AsyncIterable<Buffer>) => {
+  const parts: Buffer[] = [];
+  for await (const part of iterable) parts.push(part);
+  return Buffer.concat(parts);
+};
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a request just ahead of a read still waiting for the source joins it and gets its bytes", async () => {
+  const reads = new SharedRemoteReads(limits());
+  const file = film(256 * KIB);
+  const opened = reads.open("film", 0)!;
+  const probe = reads.join("film", 20 * KIB);
+  assert.ok(probe, "a start within joinAhead of a read not yet answered joins it");
+  const answered = probe.read.ready;
+  opened.read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: "video/mp4" }, async () => { throw new Error("no reopen"); }, 0);
+  assert.equal((await answered).size, file.length);
+  assert.deepEqual(await collect(probe.read.read(probe.reader, 20 * KIB + 99)), file.subarray(20 * KIB, 20 * KIB + 100));
+  assert.equal(reads.join("film", 200 * KIB), undefined, "a start far past what arrived is not this read's");
+});
+
+test("a read that is never fed sends whoever waits on it back to the source", async () => {
+  const reads = new SharedRemoteReads(limits());
+  const opened = reads.open("film", 0)!;
+  const waiting = reads.join("film", 0)!;
+  opened.read.refuse();
+  await assert.rejects(waiting.read.ready, SharedReadUnusable);
+  assert.equal(reads.count, 0);
+});
+
+test("the source is read only so far ahead of the slowest reader, and only a tail is kept behind it", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB }));
+  const file = film(2048 * KIB);
+  const { read, reader } = reads.open("film", 0)!;
+  const source = body(file, 0);
+  read.feed(source.chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  await settle();
+  assert.ok(source.state.read <= 128 * KIB + 8 * KIB, `read ${source.state.read} bytes ahead of a reader at 0`);
+
+  const taken = read.read(reader, 600 * KIB - 1);
+  assert.deepEqual(await collect(taken), file.subarray(0, 600 * KIB));
+  await settle();
+  assert.ok(read.base >= 600 * KIB - 64 * KIB - 8 * KIB, `kept from ${read.base}, more than the tail behind 600 KiB`);
+  assert.ok(read.held <= 64 * KIB + 128 * KIB + 16 * KIB, `held ${read.held} bytes`);
+  assert.ok(reads.join("film", 560 * KIB), "a request back inside the tail still joins");
+  assert.equal(reads.join("film", 100 * KIB), undefined, "one behind the tail does not");
+});
+
+test("a source transfer that breaks off is picked up from the byte it reached, and readers see one unbroken stream", async () => {
+  const reads = new SharedRemoteReads(limits({ ahead: 4096 * KIB }));
+  const file = film(512 * KIB);
+  const reopened: number[] = [];
+  const { read, reader } = reads.open("film", 1000)!;
+  read.feed(body(file, 1000, 8 * KIB, 200 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async (from) => {
+    reopened.push(from);
+    return body(file, from).chunks;
+  }, 2);
+  assert.deepEqual(await collect(read.read(reader, file.length - 1)), file.subarray(1000));
+  assert.equal(reopened.length, 1);
+  assert.ok(reopened[0]! >= 200 * KIB - 8 * KIB && reopened[0]! <= 200 * KIB + 8 * KIB);
+});
+
+test("a read whose source cannot be picked up again fails its readers and takes no new ones", async () => {
+  const reads = new SharedRemoteReads(limits({ ahead: 4096 * KIB }));
+  const file = film(128 * KIB);
+  const { read, reader } = reads.open("film", 0)!;
+  read.feed(body(file, 0, 8 * KIB, 64 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("refused again"); }, 1);
+  await assert.rejects(collect(read.read(reader, file.length - 1)), /refused again/);
+  assert.equal(reads.join("film", 0), undefined);
+});
+
+test("opening a read elsewhere closes the reads of that film nobody follows, and the slots are capped", async () => {
+  const reads = new SharedRemoteReads(limits({ maxReads: 2 }));
+  const first = reads.open("film", 0)!;
+  first.read.detach(first.reader);
+  const second = reads.open("film", 50 * 1024 * KIB)!;
+  assert.equal(first.read.closed, true, "a seek does not compete with the place it left");
+  assert.equal(first.read.controller.signal.aborted, true);
+  const other = reads.open("other", 0)!;
+  assert.ok(other);
+  assert.equal(reads.open("third", 0), undefined, "every slot is followed by somebody");
+  assert.equal(reads.count, 2);
+  second.read.detach(second.reader);
+  assert.ok(reads.open("third", 0), "a read nobody follows gives up its slot");
+});
+
+test("forgetting a film closes its reads and their children's", () => {
+  const reads = new SharedRemoteReads(limits());
+  const own = reads.open("res1:", 0)!;
+  const child = reads.open("res1:child", 0)!;
+  const other = reads.open("res2:", 0)!;
+  reads.forget("res1");
+  assert.equal(own.read.closed, true);
+  assert.equal(child.read.closed, true);
+  assert.equal(other.read.closed, false);
+});

@@ -1,6 +1,7 @@
 import express from "express";
 import { RangeCache } from "./range-cache.js";
 import { RemoteReadAhead } from "./remote-read-ahead.js";
+import { SharedRemoteReads } from "./shared-remote-read.js";
 import { isInternalMediaPath, mediaResources, ResourceError, safeSourceText, type DeviceDownloadTicket, type ResourceOwner } from "./media-resources.js";
 import { AirPlayAccess } from "./airplay-access.js";
 import path from "node:path";
@@ -627,7 +628,7 @@ const playback = new PlaybackManager(DATA_DIR, (id) => {
     // leave the connection to the source reading on.
     for (const active of activeMedia) if (active.resourceId === owned.resourceId) active.res.destroy();
   }
-  if (owned) { rangeCache.forget(owned.resourceId); remoteReadAhead.forget(`addon:${owned.resourceId}`); }
+  if (owned) { rangeCache.forget(owned.resourceId); remoteReadAhead.forget(`addon:${owned.resourceId}`); sharedReads.forget(owned.resourceId); }
   playbackOwners.delete(id);
   airplayAccess.remove(id);
   throughput.forget(id);
@@ -1416,6 +1417,8 @@ const answerHeaders = (upstream: Response) => Object.fromEntries(
 const rangeCache = new RangeCache();
 /** A media-server original read in bounded blocks, so FFmpeg jumping around its index costs a few requests. */
 const remoteReadAhead = new RemoteReadAhead();
+/** A player's reads of one remote film, served from one read of the source. */
+const sharedReads = new SharedRemoteReads();
 const quietSources = new Map<string, number>();
 const sourceIsQuiet = (key: string) => (quietSources.get(key) ?? 0) > Date.now() - SOURCE_QUIET_MS;
 const noteSourceQuiet = (key: string) => {
@@ -3712,7 +3715,7 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
 registerTvAddonRoutes(app, {
   ...routeContext,
   verifyAccount,
