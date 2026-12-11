@@ -104,6 +104,7 @@ import { initialSidebarCollapsed, toCssPx, useUiScale } from "./ui-scale";
 import { useLibrarySources } from "./library-sources";
 import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
+import { episodeWatched, useWatchedTitle } from "./watch-history";
 import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, MediaServerProvider, NewEpisode, ProfileSelection, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
@@ -2420,6 +2421,13 @@ export function App() {
     ? firstSeriesItem : null;
   const localFolderActive = localFolderView !== null && (browsePath === localFolderView || browsePath.startsWith(`${localFolderView}/`));
   const openLocalSeries = !localDetail && localSeries?.path === browsePath && localFolderView !== localSeries.path ? localSeries : null;
+  const localWatched = useWatchedTitle("series", openLocalSeries ? `local:${openLocalSeries.path}` : undefined, Boolean(openLocalSeries));
+  const localWatchedRevision = useRef(localProgressRevision);
+  useEffect(() => {
+    if (localWatchedRevision.current === localProgressRevision) return;
+    localWatchedRevision.current = localProgressRevision;
+    localWatched.reload();
+  }, [localProgressRevision, localWatched.reload]);
   const canGroupSeries = !libraryList && !localDetail && !openLocalSeries && !openSeries && !browsePath.startsWith(":")
     && (currentLibrary?.type === "movie" || currentLibrary?.type === "mixed");
   const liveLocalSeries = openLocalSeries ? browseItemAt(openLocalSeries.path) : null;
@@ -2428,6 +2436,16 @@ export function App() {
     : "";
   const localSeriesState = useLocalSeries(localSeriesWithin, localProgressRevision + localSeriesRefresh);
   const seriesEpisode = chosenLocalEpisode(localSeriesState.episodes, localSeriesEpisode, localSeriesState.resume);
+  const localWatchedEpisodes = useMemo(() => {
+    const seen = new Set<string>();
+    return localSeriesState.episodes.flatMap((file) => {
+      if (typeof file.season !== "number" || typeof file.episode !== "number") return [];
+      const key = `${file.season}:${file.episode}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ season: file.season, episode: file.episode }];
+    });
+  }, [localSeriesState.episodes]);
   /** A library file carries no watched flag of its own, and the store keeps resume positions only:
    *  a finished film is already dropped by the server. So "seen" for a file is that there is nothing
    *  left to resume, and marking one seen drops the position it kept. */
@@ -2439,6 +2457,30 @@ export function App() {
       return true;
     } catch (error) { fail(error); return false; }
   };
+  const markLocalSeriesWatch = async (request: Parameters<typeof localWatched.mark>[0]): Promise<boolean> => {
+    const marked = await localWatched.mark({ ...request, episodes: localWatchedEpisodes });
+    if (marked) await loadBrowse(browsePath);
+    return marked;
+  };
+  const localEpisodeWatchState = seriesEpisode
+    && localWatched.answer?.enabled
+    && localWatched.answer.type === "series"
+    && typeof seriesEpisode.season === "number"
+    && typeof seriesEpisode.episode === "number"
+    ? {
+      watched: episodeWatched(localWatched.answer, seriesEpisode.season, seriesEpisode.episode),
+      onToggle: async () => {
+        const next = !episodeWatched(localWatched.answer, seriesEpisode.season ?? undefined, seriesEpisode.episode ?? undefined);
+        const marked = await markLocalSeriesWatch({
+          scope: "episode",
+          season: seriesEpisode.season!,
+          episode: seriesEpisode.episode!,
+          watched: next,
+        });
+        if (marked && next && (seriesEpisode.progress?.position ?? 0) > 0) await markLocalWatched(seriesEpisode.path);
+      },
+    }
+    : undefined;
 
   const [previousFile, setPreviousFile] = useState<{ path: string; title: string } | null>(null);
   const [nextFile, setNextFile] = useState<{ path: string; title: string } | null>(null);
@@ -4067,7 +4109,7 @@ export function App() {
 
   const localLibraryDetailProps = (
     item: TreeItem,
-    options: { live?: TreeItem | null; episodes?: ReactNode; episodeTitle?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void } = {},
+    options: { live?: TreeItem | null; episodes?: ReactNode; episodeTitle?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
   ) => {
     const progress = options.live?.kind === "file" ? options.live.progress : item.kind === "file" ? item.progress : undefined;
     const favoritePath = options.favoritePath ?? item.path;
@@ -4076,6 +4118,7 @@ export function App() {
       ...(options.episodes !== undefined ? { episodes: options.episodes } : {}),
       ...(options.episodeTitle ? { episodeTitle: options.episodeTitle } : {}),
       ...(options.seriesKey ? { seriesKey: options.seriesKey } : {}),
+      ...(options.watchState ? { watchState: options.watchState } : {}),
       progressRevision: localProgressRevision,
       favorite: options.favorite ?? options.live?.favorite ?? item.favorite ?? false,
       ...(progress ? { progress } : {}),
@@ -4690,7 +4733,9 @@ export function App() {
           ? <div className="loading" role="status">{t("common.loading")}</div>
           : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span></div>
           : !localSeriesState.episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
-          : seriesEpisode ? <LocalLibraryDetail key={seriesEpisode.path}
+          : seriesEpisode ? <>
+            {localWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
+            <LocalLibraryDetail key={seriesEpisode.path}
             {...localLibraryDetailProps({ kind: "file", ...seriesEpisode, series: { name: openLocalSeries.catalogName || openLocalSeries.name } }, {
               episodes: <EpisodePicker
                 episodes={localSeriesState.episodes.map((file) => ({
@@ -4698,21 +4743,41 @@ export function App() {
                   ...(file.season != null ? { season: file.season } : {}),
                   ...(file.episode != null ? { episode: file.episode } : {}),
                   title: episodeName(file),
+                  watched: episodeWatched(localWatched.answer, file.season ?? undefined, file.episode ?? undefined),
                 }))}
                 selectedKey={seriesEpisode.path}
                 onPick={(path) => setLocalSeriesEpisode({ path })}
                 loading={false}
                 season={localSeriesSeason}
-                onSeason={setLocalSeriesSeason}/>,
+                onSeason={setLocalSeriesSeason}
+                {...(localWatched.answer?.enabled && localWatched.answer.type === "series" ? {
+                  watchedMenu: {
+                    onSeason: (season: number, watched: boolean) => void markLocalSeriesWatch({ scope: "season", season, watched }),
+                    onUpTo: (key: string) => {
+                      const file = localSeriesState.episodes.find((episode) => episode.path === key);
+                      if (typeof file?.season === "number" && typeof file.episode === "number") {
+                        void markLocalSeriesWatch({
+                          scope: "upTo",
+                          season: file.season,
+                          episode: file.episode,
+                          watched: true,
+                        });
+                      }
+                    },
+                    onShow: (watched: boolean) => void markLocalSeriesWatch({ scope: "title", watched }),
+                  },
+                } : {})}/>,
               episodeTitle: episodeName(seriesEpisode),
               seriesKey: openLocalSeries.path,
               favorite: liveLocalSeries?.favorite ?? openLocalSeries.favorite ?? false,
               favoritePath: openLocalSeries.path,
+              watchState: localEpisodeWatchState,
               onOpenFolder: () => {
                 setMenuFor(null);
                 setLocalFolderView(openLocalSeries.path);
               },
-            })}/> : null : <>
+            })}/>
+          </> : null : <>
         {!browsePath && !scanHintDismissed && !libraryScan?.finishedAt && (browse?.total ?? 0) >= 10 && <div className="library-scan-hint" role="status">
           <span>{t("library.scanHint")}</span>
           <button type="button" onClick={dismissScanHint}>{t("library.dismissHint")}</button>

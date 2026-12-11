@@ -3,7 +3,12 @@ package cz.stremiooffline.tv.ui.detail
 import cz.stremiooffline.tv.data.WatchedEpisodeDto
 import cz.stremiooffline.tv.data.WatchedPointDto
 import cz.stremiooffline.tv.data.WatchedTitleDto
+import cz.stremiooffline.tv.ui.FakeTvApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,5 +68,41 @@ class WatchMarksTest {
     assertFalse(filmWatched(WatchedTitleDto(enabled = true, type = "movie", watched = false)))
     assertFalse(filmWatched(WatchedTitleDto(enabled = false, type = "movie", watched = true)))
     assertFalse(filmWatched(WatchedTitleDto(enabled = true, type = "series", watched = true)))
+  }
+
+  @Test
+  fun `a local title is eligible and sends its numbered episodes`() = runTest {
+    val episodes = listOf(WatchedPointDto(season = 1, episode = 1), WatchedPointDto(season = 1, episode = 2))
+    val api = FakeTvApi().apply {
+      watchedAnswers["series:local:Shows/Dark"] = WatchedTitleDto(enabled = true, type = "series")
+    }
+    val marks = WatchMarks(api, "series", "local:Shows/Dark", this, episodes)
+
+    marks.reload()
+    advanceUntilIdle()
+
+    assertTrue(marks.active)
+    assertTrue(marks.mark("season", 1, null, true))
+    assertEquals(episodes, api.markWatchedCalls.single().episodes)
+  }
+
+  @Test
+  fun `a catalogue title never sends local episodes`() = runTest {
+    val api = FakeTvApi().apply {
+      watchedAnswers["series:tt1"] = WatchedTitleDto(enabled = true, type = "series")
+    }
+    val marks = WatchMarks(
+      api,
+      "series",
+      "tt1",
+      this,
+      listOf(WatchedPointDto(season = 1, episode = 1)),
+    )
+
+    marks.reload()
+    advanceUntilIdle()
+
+    assertTrue(marks.mark("episode", 1, 1, true))
+    assertNull(api.markWatchedCalls.single().episodes)
   }
 }

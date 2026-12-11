@@ -1017,7 +1017,7 @@ export type WatchedTitleAnswer =
   | { enabled: false }
   | { enabled: true; type: "movie"; id: string; watched: boolean; plays: number; lastPlayed?: string; source?: "row" | "remote" }
   | { enabled: true; type: "series"; id: string; floor?: { season: number; episode: number }; pointer?: { season: number; episode: number }; episodes: WatchedEpisodeState[] };
-export interface MarkWatchedRequest { type: "movie" | "series"; id: string; scope: "title" | "episode" | "season" | "upTo"; season?: number; episode?: number; watched: boolean }
+export interface MarkWatchedRequest { type: "movie" | "series"; id: string; scope: "title" | "episode" | "season" | "upTo"; season?: number; episode?: number; watched: boolean; episodes?: { season: number; episode: number }[] }
 export interface WatchlistEntry { key: string; type: string; id: string; name: string; poster?: string; addedAt: string }
 
 /** One episode of a followed series as the follow route names it: the slot on either side of now. */

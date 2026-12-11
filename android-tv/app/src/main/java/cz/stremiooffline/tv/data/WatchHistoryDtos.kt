@@ -37,4 +37,5 @@ data class MarkWatchedDto(
   val season: Int? = null,
   val episode: Int? = null,
   val watched: Boolean,
+  val episodes: List<WatchedPointDto>? = null,
 )

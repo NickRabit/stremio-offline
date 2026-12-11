@@ -676,7 +676,7 @@ test("POST /api/watched stops a forward pointer at the first gap", async (t) => 
 });
 
 test("POST /api/watched marks a local series from its supplied episode list", async (t) => {
-  const harness = await mount();
+  const harness = await mount([filmLibrary]);
   t.after(harness.close);
   const id = "local:lib_00000001/Shows/Local";
 
@@ -693,6 +693,129 @@ test("POST /api/watched marks a local series from its supplied episode list", as
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 1)]?.played, 1);
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 2)]?.played, 1);
   assert.equal(Object.keys(watchedItemsOf(harness.data(ALICE))).length, 2);
+});
+
+test("a local series resolves season folders and episode files to the unit a play records", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const season = `${folder}/Season 01`;
+  const file = `${season}/Local.S01E02.mkv`;
+  const episodes = [{ season: 1, episode: 1 }, { season: 1, episode: 2 }];
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+
+  const fromSeason = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: `local:${season}`, scope: "title", watched: true, episodes },
+  });
+  assert.equal(fromSeason.status, 200);
+  assert.equal((await fromSeason.json() as { id?: string }).id, `local:${season}`);
+
+  const fromFile = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: `local:${file}`, scope: "episode", season: 1, episode: 2, watched: true, episodes },
+  });
+  assert.equal(fromFile.status, 200);
+
+  const id = `local:${folder}`;
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 1)]?.played, 1);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 2)]?.played, 1);
+
+  const read = await api(harness.base, `/api/watched/title/series/${encodeURIComponent(id)}`, { user: ALICE });
+  assert.equal(read.status, 200);
+  assert.deepEqual((await read.json() as { episodes: Array<{ season: number; episode: number }> }).episodes
+    .map(({ season, episode }) => ({ season, episode })), [{ season: 1, episode: 1 }, { season: 1, episode: 2 }]);
+});
+
+test("a bound local series writes under the catalogue identity and ignores supplied episodes", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  const folder = "lib_00000001/Shows/Dark";
+  harness.records[folder] = { type: "series", id: "tt1", name: "Show" };
+  harness.units.push({
+    key: folder,
+    kind: "series",
+    relative: "Shows/Dark",
+    sampleFiles: [`${folder}/S01/Dark.S01E01.mkv`],
+  });
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      type: "series",
+      id: `local:${folder}`,
+      scope: "season",
+      season: 1,
+      watched: true,
+      episodes: [{ season: "ignored" }],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  for (const episode of [1, 2, 3]) {
+    assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 1, episode)]?.played, 1);
+  }
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 9, 9)], undefined);
+  const read = await api(harness.base, "/api/watched/title/series/tt1", { user: ALICE });
+  const body = await read.json() as { id: string; episodes: Array<{ season: number; episode: number }> };
+  assert.equal(body.id, "tt1");
+  assert.deepEqual(body.episodes.map(({ season, episode }) => ({ season, episode })), [
+    { season: 1, episode: 1 },
+    { season: 1, episode: 2 },
+    { season: 1, episode: 3 },
+  ]);
+});
+
+test("an unbound local film has no watch history", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const id = "local:lib_00000001/Films/Loose.mkv";
+
+  const read = await api(harness.base, `/api/watched/title/movie/${encodeURIComponent(id)}`, { user: ALICE });
+  assert.deepEqual(await read.json(), { enabled: false });
+
+  const marked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id, scope: "title", watched: true },
+  });
+  assert.equal(marked.status, 400);
+  assert.equal((await marked.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+});
+
+test("a local title in a library the account cannot see is not found and writes nothing", async (t) => {
+  const hidden: LibraryRecord = {
+    id: "lib_00000003",
+    name: "Hidden",
+    type: "mixed",
+    root: "/media/hidden",
+    enabled: true,
+    order: 0,
+    addedAt: "",
+    writeArtwork: false,
+  };
+  const harness = await mount([hidden]);
+  t.after(harness.close);
+  const id = "local:lib_00000003/Shows/Secret";
+
+  const read = await api(harness.base, `/api/watched/title/series/${encodeURIComponent(id)}`, { user: ALICE });
+  assert.equal(read.status, 400);
+  assert.equal((await read.json() as { messageKey?: string }).messageKey, "err.invalidPath");
+
+  const marked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id, scope: "title", watched: true, episodes: [{ season: 1, episode: 1 }] },
+  });
+  assert.equal(marked.status, 400);
+  assert.equal((await marked.json() as { messageKey?: string }).messageKey, "err.invalidPath");
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+  assert.equal(harness.updates, 0);
 });
 
 test("POST /api/watched rejects catalogue episode overrides and invalid requests", async (t) => {

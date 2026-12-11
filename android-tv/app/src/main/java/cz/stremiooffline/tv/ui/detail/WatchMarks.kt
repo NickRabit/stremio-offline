@@ -67,6 +67,7 @@ internal class WatchMarks(
   private val type: String,
   private val id: String,
   private val scope: CoroutineScope,
+  private val localEpisodes: List<WatchedPointDto> = emptyList(),
 ) {
   var answer: WatchedTitleDto? by mutableStateOf(null)
   var panelFor: VideoDto? by mutableStateOf(null)
@@ -120,6 +121,7 @@ internal class WatchMarks(
           season = season,
           episode = episode,
           watched = watched,
+          episodes = localEpisodes.takeIf { id.startsWith("local:") },
         ),
       )
       accept(ticket, next)
@@ -151,7 +153,7 @@ internal class WatchMarks(
   }
 
   private val eligible: Boolean
-    get() = (type == "movie" || type == "series") && CatalogueId.matches(id)
+    get() = (type == "movie" || type == "series") && (CatalogueId.matches(id) || id.startsWith("local:"))
 
   private fun accept(ticket: Int, next: WatchedTitleDto) {
     if (ticket < shown) return
@@ -160,11 +162,24 @@ internal class WatchMarks(
   }
 }
 
+internal fun numberedWatchEpisodes(videos: List<VideoDto>?): List<WatchedPointDto> =
+  videos.orEmpty().mapNotNull { video ->
+    val season = video.season ?: return@mapNotNull null
+    val episode = video.episode ?: return@mapNotNull null
+    WatchedPointDto(season = season, episode = episode)
+  }.distinct()
+
 @Composable
-internal fun rememberWatchMarks(api: DetailApi, type: String, id: String, restoreToken: Int = 0): WatchMarks {
+internal fun rememberWatchMarks(
+  api: DetailApi,
+  type: String,
+  id: String,
+  restoreToken: Int = 0,
+  localEpisodes: List<WatchedPointDto> = emptyList(),
+): WatchMarks {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  val marks = remember(api, type, id) { WatchMarks(api, type, id, scope) }
+  val marks = remember(api, type, id, localEpisodes) { WatchMarks(api, type, id, scope, localEpisodes) }
   // Read again whenever the player hands the detail back: an episode played to the end is watched.
   LaunchedEffect(marks, restoreToken) { marks.reload() }
   LaunchedEffect(marks, marks.failures) {

@@ -94,6 +94,7 @@ import cz.stremiooffline.tv.ui.detail.InspectedTitleTechBlock
 import cz.stremiooffline.tv.ui.detail.CatalogueNextOfferEffect
 import cz.stremiooffline.tv.ui.detail.downIntoExtras
 import cz.stremiooffline.tv.ui.detail.rememberEpisodeRatings
+import cz.stremiooffline.tv.ui.detail.numberedWatchEpisodes
 import cz.stremiooffline.tv.ui.detail.rememberWatchMarks
 import cz.stremiooffline.tv.ui.detail.seasonPosterMap
 import cz.stremiooffline.tv.ui.detail.scrollToTopOnFocus
@@ -322,7 +323,7 @@ fun CatalogDetailScreen(
 
   val streamType = meta.type ?: args.type
   val isSeries = streamType == "series"
-  val marks = rememberWatchMarks(api, streamType, args.meta.id, restoreToken)
+  val marks = rememberWatchMarks(api, streamType, args.meta.id, restoreToken, numberedWatchEpisodes(args.meta.videos))
   val follow = rememberCatalogFollow(api, args.meta.id, access.follow && args.backend.catalogue && isSeries)
   val addToList = rememberCatalogAddToList(
     api,
