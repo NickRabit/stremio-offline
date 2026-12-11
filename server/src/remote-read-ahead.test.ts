@@ -154,8 +154,13 @@ test("a read past the known end that the host answers with a longer whole file i
   await reader.fill("film", 0, ranged([]));
   const grown: OpenRange = async () => new Response(Buffer.alloc(200), { status: 200, headers: { "content-length": "200" } });
   await assert.rejects(reader.take("film", 70, grown), (error: unknown) => error instanceof UnexpectedAnswer);
-  const broken: OpenRange = async () => new Response("busy", { status: 500 });
+  // An error naming a part that ends before the offset (from the DeepSeek review) is still an error.
+  const broken: OpenRange = async () => new Response("busy", { status: 503, headers: { "content-range": `bytes 0-${SIZE - 1}/${SIZE}` } });
   await assert.rejects(reader.take("film", 70, broken), (error: unknown) => error instanceof UnexpectedAnswer);
+  // A part from another offset, or one with no body, is out of range only by its own total.
+  const elsewhere = (total: number): OpenRange => async () => new Response(Buffer.alloc(16), { status: 206, headers: { "content-range": `bytes 0-15/${total}` } });
+  await assert.rejects(reader.take("film", 70, elsewhere(SIZE)), (error: unknown) => error instanceof RangeNotSatisfiable && error.contentRange === `bytes */${SIZE}`);
+  await assert.rejects(reader.take("film", 70, elsewhere(200)), (error: unknown) => error instanceof UnexpectedAnswer);
 });
 
 test("a host that tells a larger total than the blocks knew is taken at its word", async () => {

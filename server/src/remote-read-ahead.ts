@@ -176,7 +176,7 @@ export class RemoteReadAhead {
       // the read is out of range, not that it is broken: the film keeps its blocks, and the player
       // hears 416. A file that reaches past the offset is something else, and stays unexpected.
       const length = Number(response.headers.get("content-length") ?? NaN);
-      const total = response.status === 200 ? length : range ? Number(range[3]) : NaN;
+      const total = response.status === 200 ? length : response.status === 206 && range ? Number(range[3]) : NaN;
       if (known !== undefined && offset >= known && Number.isFinite(total) && total <= offset) {
         return fail(new RangeNotSatisfiable(`bytes */${total}`));
       }
