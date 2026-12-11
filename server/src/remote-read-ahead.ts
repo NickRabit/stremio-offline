@@ -69,10 +69,10 @@ export class RemoteReadAhead {
   }
 
   /** The block holding `offset` once its answer has arrived, joining a read already under way
-   *  or starting one. */
-  async take(key: string, offset: number, open: OpenRange): Promise<ReadAheadBlock> {
+   *  or starting one -- from `fillFrom`, `bytes` long, when it has to start one. */
+  async take(key: string, offset: number, open: OpenRange, fillFrom = offset, bytes = this.blockBytes): Promise<ReadAheadBlock> {
     const held = this.find(key, offset);
-    if (!held) return this.fill(key, offset, open);
+    if (!held) return this.fill(key, fillFrom, open, bytes);
     await held.ready;
     return held;
   }
@@ -82,9 +82,9 @@ export class RemoteReadAhead {
    *  arriving meanwhile joins it rather than asking again. The body keeps arriving into the
    *  block after that; the read belongs to the block, not to any one listener, so a reader that
    *  leaves does not cut it. */
-  async fill(key: string, offset: number, open: OpenRange): Promise<ReadAheadBlock> {
+  async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes): Promise<ReadAheadBlock> {
     // A read under way is counted at its full size: it cannot be evicted before it ends.
-    const reserve = (this.pending() + 1) * this.blockBytes;
+    const reserve = this.pending() + bytes;
     this.evict(reserve);
     if (this.held + reserve > this.total) throw new ReadAheadFull();
     const controller = new AbortController();
@@ -93,7 +93,7 @@ export class RemoteReadAhead {
     let answered!: () => void;
     let refused!: (error: unknown) => void;
     const block: ReadAheadBlock = {
-      start: offset, end: offset + this.blockBytes, size: 0, contentType: undefined,
+      start: offset, end: offset + bytes, size: 0, contentType: undefined,
       chunks: [], filled: 0, done: false, at: this.now(), wake: new Set(),
       ready: new Promise<void>((resolve, reject) => { answered = resolve; refused = reject; }),
       stop: controller, held: true, url: "",
@@ -110,14 +110,14 @@ export class RemoteReadAhead {
       throw error;
     };
     let response: Response;
-    try { response = await open(`bytes=${offset}-${offset + this.blockBytes - 1}`, controller.signal); }
+    try { response = await open(`bytes=${offset}-${offset + bytes - 1}`, controller.signal); }
     catch (error) { return fail(error); }
     const cancel = () => { void response.body?.cancel().catch(() => undefined); };
     if (response.status === 416) { cancel(); return fail(new RangeNotSatisfiable(response.headers.get("content-range") ?? undefined)); }
     const range = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "");
     if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) { cancel(); return fail(new UnexpectedAnswer()); }
     // A host that answers with the rest of the file is read only as far as the block reaches.
-    block.end = Math.min(Number(range[2]) + 1, offset + this.blockBytes);
+    block.end = Math.min(Number(range[2]) + 1, offset + bytes);
     block.size = Number(range[3]);
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
@@ -218,10 +218,11 @@ export class RemoteReadAhead {
     this.notify(block);
   }
 
+  /** The bytes of the blocks still being read. */
   private pending(): number {
-    let count = 0;
-    for (const list of this.blocks.values()) for (const block of list) if (!block.done) count += 1;
-    return count;
+    let bytes = 0;
+    for (const list of this.blocks.values()) for (const block of list) if (!block.done) bytes += block.end - block.start;
+    return bytes;
   }
 
   /** Expired blocks go first, then the least recently read finished ones until the budget

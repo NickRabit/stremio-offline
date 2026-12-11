@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { Readable } from "node:stream";
 import { SharedRemoteReads, SharedReadUnusable, type SharedReadLimits } from "./shared-remote-read.js";
 
 const KIB = 1024;
 const limits = (over: Partial<SharedReadLimits> = {}): SharedReadLimits => ({
-  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, ...over,
+  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 16 * KIB, ...over,
 });
 const film = (size: number) => Buffer.from(Array.from({ length: size }, (_, index) => (index * 7 + (index >> 9)) & 0xff));
 
@@ -69,7 +70,7 @@ test("the source is read only so far ahead of the slowest reader, and only a tai
   assert.deepEqual(await collect(taken), file.subarray(0, 600 * KIB));
   await settle();
   assert.ok(read.base >= 600 * KIB - 64 * KIB - 8 * KIB, `kept from ${read.base}, more than the tail behind 600 KiB`);
-  assert.ok(read.held <= 64 * KIB + 128 * KIB + 16 * KIB, `held ${read.held} bytes`);
+  assert.ok(read.held <= 16 * KIB + 64 * KIB + 128 * KIB + 16 * KIB, `held ${read.held} bytes (pin, tail, ahead, one piece)`);
   assert.ok(reads.join("film", 560 * KIB), "a request back inside the tail still joins");
   assert.equal(reads.join("film", 100 * KIB), undefined, "one behind the tail does not");
 });
@@ -97,19 +98,42 @@ test("a read whose source cannot be picked up again fails its readers and takes 
   assert.equal(reads.join("film", 0), undefined);
 });
 
-test("opening a read elsewhere closes the reads of that film nobody follows, and the slots are capped", async () => {
+test("a read nobody follows keeps its slot until a new read needs one, the longest idle first", async () => {
   const reads = new SharedRemoteReads(limits({ maxReads: 2 }));
   const first = reads.open("film", 0)!;
   first.read.detach(first.reader);
   const second = reads.open("film", 50 * 1024 * KIB)!;
-  assert.equal(first.read.closed, true, "a seek does not compete with the place it left");
-  assert.equal(first.read.controller.signal.aborted, true);
+  assert.equal(first.read.closed, false, "Safari comes back to the start; it is kept while there is room");
+  second.read.detach(second.reader);
+  await new Promise((resolve) => setTimeout(resolve, 5));
   const other = reads.open("other", 0)!;
   assert.ok(other);
-  assert.equal(reads.open("third", 0), undefined, "every slot is followed by somebody");
+  assert.equal(first.read.closed, true, "the longest idle read made room");
+  assert.equal(first.read.controller.signal.aborted, true);
+  assert.equal(second.read.closed, false);
+  assert.ok(reads.open("third", 0), "then the next idle one");
+  assert.equal(second.read.closed, true);
+  assert.equal(reads.open("fourth", 0), undefined, "every slot is followed by somebody");
   assert.equal(reads.count, 2);
-  second.read.detach(second.reader);
-  assert.ok(reads.open("third", 0), "a read nobody follows gives up its slot");
+});
+
+test("the blocks around where a read began stay, however far its reader has gone", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 4096 * KIB, pin: 128 * KIB }));
+  const file = film(2048 * KIB);
+  const start = 256 * KIB;
+  // Safari's read starts a little after where the shared read began.
+  const { read, reader } = reads.open("film", start - 64 * KIB, start)!;
+  read.feed(body(file, start - 64 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(read.read(reader, 1500 * KIB - 1)), file.subarray(start, 1500 * KIB));
+  assert.ok(read.base > start, "the tail behind the reader has moved on");
+  for (const probe of [start - 64 * KIB, start - 16 * KIB, start + 32 * KIB]) {
+    const joined = reads.join("film", probe, probe + 16 * KIB - 1);
+    assert.ok(joined, `a probe at ${probe} still joins`);
+    assert.deepEqual(await collect(joined.read.read(joined.reader, probe + 16 * KIB - 1)), file.subarray(probe, probe + 16 * KIB));
+    joined.read.detach(joined.reader);
+  }
+  assert.equal(reads.join("film", start + 128 * KIB, start + 144 * KIB), undefined, "past the pinned blocks and behind the tail it does not");
+  assert.equal(reads.join("film", start), undefined, "nor does a read that would run past the kept blocks into what is gone");
 });
 
 test("forgetting a film closes its reads and their children's", () => {
@@ -174,4 +198,178 @@ test("a failed read keeps its slot until its last reader has gone", async () => 
   read.detach(reader);
   assert.equal(reads.count, 0);
   assert.ok(reads.open("other", 0));
+});
+
+test("a read that stops before a request does is no place for it, before and after the source answers", async () => {
+  const reads = new SharedRemoteReads(limits());
+  const file = film(512 * KIB);
+  const bounded = reads.open("film", 100 * KIB, 100 * KIB, { end: 150 * KIB - 1 })!;
+  assert.equal(reads.join("film", 110 * KIB), undefined, "to the end of the file it would only wait and then go to the source");
+  assert.equal(reads.join("film", 110 * KIB, 200 * KIB), undefined);
+  const inside = reads.join("film", 110 * KIB, 120 * KIB - 1);
+  assert.ok(inside, "a request inside what it was asked for joins");
+  bounded.read.feed(body(file.subarray(0, 150 * KIB), 100 * KIB).chunks, { size: file.length, end: 150 * KIB - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(inside.read.read(inside.reader, 120 * KIB - 1)), file.subarray(110 * KIB, 120 * KIB));
+  assert.equal(reads.join("film", 140 * KIB), undefined, "nor once it has answered");
+  assert.ok(reads.join("film", 140 * KIB, 149 * KIB));
+});
+
+test("a finished read whose source went quiet long ago still answers what it holds", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const reads = new SharedRemoteReads(limits({ ahead: 1024 * KIB }));
+  const file = film(64 * KIB);
+  const tail = reads.open("film", 32 * KIB, 32 * KIB, { end: file.length - 1 })!;
+  tail.read.feed(body(file, 32 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(tail.read.read(tail.reader, file.length - 1)), file.subarray(32 * KIB));
+  tail.read.detach(tail.reader);
+  t.mock.timers.tick(3_000);
+  const again = reads.join("film", 40 * KIB, file.length - 1);
+  assert.ok(again, "all of it is here; the source has nothing more to send");
+  assert.deepEqual(await collect(again.read.read(again.reader, file.length - 1)), file.subarray(40 * KIB));
+});
+
+test("a reader joining a read its source has paused for wakes the source", async () => {
+  const reads = new SharedRemoteReads(limits({ ahead: 64 * KIB, tail: 16 * KIB, joinAhead: 32 * KIB }));
+  const file = film(1024 * KIB);
+  const source = body(file, 0);
+  const first = reads.open("film", 0)!;
+  first.read.feed(source.chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  for (let i = 0; i < 20; i += 1) await settle();
+  // Nobody reads: it stops once it is `ahead` past the reader, then the reader leaves.
+  first.read.detach(first.reader);
+  for (let i = 0; i < 20; i += 1) await settle();
+  const parked = first.read.filled;
+  assert.ok(parked <= 64 * KIB + 8 * KIB, `parked at ${parked}`);
+  const late = reads.join("film", parked + 8 * KIB);
+  assert.ok(late, "just ahead of what has arrived");
+  const got = await Promise.race([
+    collect(late.read.read(late.reader, parked + 24 * KIB - 1)),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2_000)),
+  ]);
+  assert.ok(got, "the source was told to go on");
+  assert.deepEqual(got, file.subarray(parked + 8 * KIB, parked + 24 * KIB));
+});
+
+test("a read opened without a pin keeps nothing from where it began", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 16 * KIB, ahead: 64 * KIB, pin: 128 * KIB }));
+  const file = film(1024 * KIB);
+  const { read, reader } = reads.open("film", 0, 0, { pin: 0 })!;
+  read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  await collect(read.read(reader, 512 * KIB - 1));
+  assert.ok(read.held <= 16 * KIB + 64 * KIB + 8 * KIB, `held ${read.held}`);
+  assert.equal(reads.join("film", 8 * KIB, 16 * KIB), undefined);
+});
+
+test("a read nobody follows lets go of its source for a new read of the film, and asks again once it is wanted", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB, pin: 64 * KIB }));
+  const file = film(2048 * KIB);
+  const source = Readable.from(body(file, 0).chunks);
+  const reopened: Array<{ at: number; resumed: boolean | undefined }> = [];
+  const first = reads.open("film", 0)!;
+  first.read.feed(source, { size: file.length, end: file.length - 1, contentType: undefined }, async (at, _signal, resumed) => {
+    reopened.push({ at, resumed });
+    return Readable.from(body(file, at).chunks);
+  }, 0);
+  assert.deepEqual(await collect(first.read.read(first.reader, 32 * KIB - 1)), file.subarray(0, 32 * KIB));
+  first.read.detach(first.reader);
+  for (let i = 0; i < 20; i += 1) await settle();
+  reads.open("film", 1536 * KIB);
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(first.read.suspended, true);
+  assert.equal(source.destroyed, true, "its connection is closed");
+  const held = first.read.filled;
+  // A request for what it holds is answered without asking the source.
+  const probe = reads.join("film", 4 * KIB, 8 * KIB - 1)!;
+  assert.deepEqual(await collect(probe.read.read(probe.reader, 8 * KIB - 1)), file.subarray(4 * KIB, 8 * KIB));
+  probe.read.detach(probe.reader);
+  assert.deepEqual(reopened, []);
+  // One that wants the rest of the film asks again from where it stopped.
+  const again = reads.join("film", 16 * KIB)!;
+  assert.deepEqual(await collect(again.read.read(again.reader, 1024 * KIB - 1)), file.subarray(16 * KIB, 1024 * KIB));
+  assert.deepEqual(reopened, [{ at: held, resumed: true }]);
+  assert.equal(first.read.suspended, false);
+});
+
+test("coming back to a read that let go makes the read it left let go in turn", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB, pin: 64 * KIB }));
+  const file = film(2048 * KIB);
+  const reopen = async (at: number) => Readable.from(body(file, at).chunks);
+  const a = reads.open("film", 0)!;
+  a.read.feed(Readable.from(body(file, 0).chunks), { size: file.length, end: file.length - 1, contentType: undefined }, reopen, 0);
+  await collect(a.read.read(a.reader, 32 * KIB - 1));
+  a.read.detach(a.reader);
+  const b = reads.open("film", 1536 * KIB)!;
+  const bSource = Readable.from(body(file, 1536 * KIB).chunks);
+  b.read.feed(bSource, { size: file.length, end: file.length - 1, contentType: undefined }, reopen, 0);
+  await collect(b.read.read(b.reader, 1536 * KIB + 32 * KIB - 1));
+  b.read.detach(b.reader);
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(a.read.suspended, true);
+  const back = reads.join("film", 16 * KIB)!;
+  assert.equal(back.read, a.read);
+  assert.equal(b.read.suspended, true, "the read it left lets go before this one asks the source again");
+  assert.equal(bSource.destroyed, true);
+  assert.deepEqual(await collect(back.read.read(back.reader, 512 * KIB - 1)), file.subarray(16 * KIB, 512 * KIB));
+});
+
+test("a read let go of again while it was asking the source drops the answer", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB, pin: 64 * KIB }));
+  const file = film(2048 * KIB);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let late: Readable | undefined;
+  const a = reads.open("film", 0)!;
+  a.read.feed(Readable.from(body(file, 0).chunks), { size: file.length, end: file.length - 1, contentType: undefined }, async (at, _signal, resumed) => {
+    assert.equal(resumed, true);
+    await gate;
+    late = Readable.from(body(file, at).chunks);
+    return late;
+  }, 0);
+  await collect(a.read.read(a.reader, 32 * KIB - 1));
+  a.read.detach(a.reader);
+  reads.open("film", 1536 * KIB);
+  for (let i = 0; i < 20; i += 1) await settle();
+  // Safari comes back, and leaves again before the source has answered ...
+  const back = reads.join("film", 16 * KIB)!;
+  const reading = collect(back.read.read(back.reader, 512 * KIB - 1)).catch(() => undefined);
+  for (let i = 0; i < 20; i += 1) await settle();
+  back.read.detach(back.reader);
+  await reading;
+  // ... for a new seek, which opens its own read.
+  reads.open("film", 1024 * KIB);
+  release();
+  for (let i = 0; i < 40; i += 1) await settle();
+  assert.ok(late, "the source answered");
+  assert.equal(late.destroyed, true, "and that answer was dropped, not read on with nobody to read it");
+  assert.equal(a.read.suspended, true);
+});
+
+test("a read let go of while it waits for the source's answer stops that request at once", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 128 * KIB, pin: 64 * KIB }));
+  const file = film(2048 * KIB);
+  const signals: AbortSignal[] = [];
+  const a = reads.open("film", 0)!;
+  a.read.feed(Readable.from(body(file, 0).chunks), { size: file.length, end: file.length - 1, contentType: undefined }, (at, signal) => {
+    signals.push(signal);
+    // A source slow to answer: it answers only if nobody stops it first.
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(Readable.from(body(file, at).chunks)), 5_000);
+      signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true });
+    });
+  }, 0);
+  await collect(a.read.read(a.reader, 32 * KIB - 1));
+  a.read.detach(a.reader);
+  reads.open("film", 1536 * KIB);
+  for (let i = 0; i < 20; i += 1) await settle();
+  const back = reads.join("film", 16 * KIB)!;
+  const reading = collect(back.read.read(back.reader, 512 * KIB - 1)).catch(() => undefined);
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(signals.length, 1, "the read asked the source again");
+  back.read.detach(back.reader);
+  await reading;
+  reads.open("film", 1024 * KIB);
+  assert.equal(signals[0]!.aborted, true, "a newer seek stops it before the source has answered");
+  for (let i = 0; i < 20; i += 1) await settle();
+  assert.equal(a.read.failed, undefined, "and the read is not failed by it");
+  assert.equal(a.read.suspended, true);
 });
