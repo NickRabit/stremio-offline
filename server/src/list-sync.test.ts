@@ -79,11 +79,13 @@ test("ListSync runs at most two syncs and queues each list once", async (t) => {
   for (let index = 1; index < 5; index += 1) sync.scheduleIfDue(store.get(`lst_${index}`)!);
   await waitFor(() => active === 2);
   assert.equal(calls, 2);
-  while (releases.length) {
+  // Each fetch is let go as it arrives; the queue may stand empty a moment before the next
+  // queued list reaches its fetch.
+  for (let released = 0; released < 5; released += 1) {
+    await waitFor(() => releases.length > 0);
     releases.shift()!();
-    await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  await waitFor(() => calls === 5);
+  assert.equal(calls, 5);
   assert.equal(maxActive, 2);
 });
 

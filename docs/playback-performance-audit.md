@@ -729,6 +729,34 @@ in 0.4–0.5 s, against 10–30 ms for its other reads.
 **How the probe reads:** head block, second block, tail, then the rest, one after
 another. The probe could ask for the head and tail blocks in parallel from the start.
 
+### 9. Safari direct play of a debrid file stalls where Chrome does not
+
+Seen in December 2026: every "Playback keeps stalling" report came from an iPhone, none
+from Chrome on a Mac, for the same H.264 MP4s from real-debrid. Reproduced in the iOS
+Simulator against a host that answers its first byte 600 ms late.
+
+**Safari reads in pieces.** It sends three reads one after another before the first
+frame, two or three 64 KiB probes beside the main read at each seek, and drops its read
+every 1–2.5 s to ask again from about where it stopped. Chrome keeps one `bytes=0-` read.
+A seek took 1.9 s in Safari and 0.7 s in Chrome. Through the proxy each piece was a new
+request to the debrid host, with its slow first byte.
+
+**An error body became film.** Safari takes the body of a failed range as media: after
+an 86-byte JSON 400 its next read started 86 bytes further on. A short outage of one
+host thus corrupted the stream instead of only delaying it.
+
+**Fixes:**
+- A failed media read is a bare status with `content-length: 0` (`server/src/media-failure.ts`).
+- A host that refuses or drops the connection is asked again with a short backoff (up to
+  five tries, 3.75 s). After it refused every try, reads wait 1 s and ask once for 5 s.
+- A player's own reads of one remote film share one read of the source
+  (`server/src/shared-remote-read.ts`). A reopen or probe that starts inside the last
+  4 MiB behind the slowest reader, or up to 1 MiB past what has arrived, is answered from
+  it. The read stays open 5 s after its last reader leaves; at most four are held.
+  FFmpeg's reads keep their 1 MiB blocks (finding 7 is why the browser does not).
+- The player does not count waiting after a seek as a stall until playback has resumed
+  and run for a second, so seeks alone no longer offer a lower quality.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.

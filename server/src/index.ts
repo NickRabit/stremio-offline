@@ -1,6 +1,7 @@
 import express from "express";
 import { RangeCache } from "./range-cache.js";
 import { RemoteReadAhead } from "./remote-read-ahead.js";
+import { SharedRemoteReads } from "./shared-remote-read.js";
 import { isInternalMediaPath, mediaResources, ResourceError, safeSourceText, type DeviceDownloadTicket, type ResourceOwner } from "./media-resources.js";
 import { AirPlayAccess } from "./airplay-access.js";
 import path from "node:path";
@@ -165,6 +166,7 @@ import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media
 import { isRemoteMediaStream, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSources } from "./media-server-sources.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
+import { answerMediaFailure, failureCode, isMediaBytesPath, mediaFailureStatus } from "./media-failure.js";
 import { isMediaServerError } from "./media-server-types.js";
 import { prepareContainerMediaKey } from "./prepare-media-key.js";
 import { parseSearchState } from "./search-state.js";
@@ -626,7 +628,7 @@ const playback = new PlaybackManager(DATA_DIR, (id) => {
     // leave the connection to the source reading on.
     for (const active of activeMedia) if (active.resourceId === owned.resourceId) active.res.destroy();
   }
-  if (owned) { rangeCache.forget(owned.resourceId); remoteReadAhead.forget(`addon:${owned.resourceId}`); }
+  if (owned) { rangeCache.forget(owned.resourceId); remoteReadAhead.forget(`addon:${owned.resourceId}`); sharedReads.forget(owned.resourceId); }
   playbackOwners.delete(id);
   airplayAccess.remove(id);
   throughput.forget(id);
@@ -1415,6 +1417,8 @@ const answerHeaders = (upstream: Response) => Object.fromEntries(
 const rangeCache = new RangeCache();
 /** A media-server original read in bounded blocks, so FFmpeg jumping around its index costs a few requests. */
 const remoteReadAhead = new RemoteReadAhead();
+/** A player's reads of one remote film, served from one read of the source. */
+const sharedReads = new SharedRemoteReads();
 const quietSources = new Map<string, number>();
 const sourceIsQuiet = (key: string) => (quietSources.get(key) ?? 0) > Date.now() - SOURCE_QUIET_MS;
 const noteSourceQuiet = (key: string) => {
@@ -3711,7 +3715,7 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
 registerTvAddonRoutes(app, {
   ...routeContext,
   verifyAccount,
@@ -3815,7 +3819,9 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   const logPath = addonPath ? "/tv-addon/[redacted]" : req.path;
   // The 400 default is deliberate: the interface treats anything but a 401 the same way,
   // and changing that now would be a behaviour change, not a diagnostic one.
-  const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
+  const mediaRead = isMediaBytesPath(req.path);
+  const status = mediaRead ? mediaFailureStatus(error)
+    : typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
   const message = addonPath ? "Media resource expired or unavailable." : error instanceof Error ? error.message : String(error);
   const { category, retry } = classifyError(error);
   // An unknown exception is not a sentence the interface can render, so it carries a tag the
@@ -3838,9 +3844,10 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
       req: req.id, method: req.method, path: logPath, status,
       user: currentUser(req)?.username, category, reason: message,
       stack: addonPath ? undefined : error instanceof Error ? error.stack : undefined,
-      ...(isMediaServerError(cause) ? { upstream: cause.code } : {}),
+      ...(isMediaServerError(cause) ? { upstream: cause.code } : failureCode(error) ? { cause: failureCode(error) } : {}),
     });
   }
+  if (mediaRead && answerMediaFailure(error, req, res)) return;
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.
