@@ -1042,6 +1042,38 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
   });
 }
 
+test("a player's transfer picked up at once and reset before it answers gets the old wait, not a round of refusal tries first", async (t) => {
+  // From the fresh Claude review: the immediate pick-up is asked once; a reset there goes to the
+  // 400 ms wait and only then to the refusal tries.
+  const pauses: number[] = [];
+  const harness = await mount(new RemoteReadAhead(), { sleep: async (ms: number) => { pauses.push(ms); } });
+  t.after(harness.close);
+  const file = filmBytes(40 * 1024 * 1024);
+  let long = 0;
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range));
+    if (part.end - part.start > 2 * 1024 * 1024) {
+      long += 1;
+      if (long === 1) {
+        res.writeHead(206, part.headers);
+        res.write(file.subarray(part.start, part.start + 300_000));
+        setTimeout(() => res.destroy(), 20);
+        return;
+      }
+      if (long === 2) return void req.socket.destroy();
+    }
+    res.writeHead(206, part.headers);
+    res.end(file.subarray(part.start, part.end + 1));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  const from = 6 * 1024 * 1024;
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": "okhttp/5.1.0", range: `bytes=${from}-` } });
+  assert.equal(response.status, 206);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, after the reset");
+  assert.equal(long, 3, `asked at once, then once more: ${JSON.stringify(host.ranges)}`);
+  assert.deepEqual(pauses.filter((ms) => ms !== 0), [400]);
+});
+
 test("a player's transfer picked up at once from a host that never answers waits one header wait, not two", async (t) => {
   // From the Grok review: the immediate pick-up of a shared read that ran out its header wait was
   // asked again for a second full wait.

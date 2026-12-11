@@ -128,6 +128,26 @@ test("a host that echoes a request past the end as its end and total is held to 
   assert.equal(await reader.settled(block), true);
 });
 
+test("a read past the known end that the host echoes is out of range at the known size", async () => {
+  // From the fresh Claude review: only a request past the known end is not cut to it, so only
+  // there does the echo rule decide.
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged([]));
+  const echo: OpenRange = async (range) => {
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    return new Response(Buffer.alloc(Number(to) + 1 - Number(from)), { status: 206, headers: { "content-range": `bytes ${from}-${to}/${Number(to) + 1}` } });
+  };
+  await assert.rejects(reader.take("film", 70, echo), (error: unknown) => error instanceof RangeNotSatisfiable && error.contentRange === `bytes */${SIZE}`);
+});
+
+test("a read past the known end that the host answers with the whole file is out of range, and the film keeps its blocks", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged([]));
+  const whole: OpenRange = async () => new Response(file, { status: 200 });
+  await assert.rejects(reader.take("film", 70, whole), (error: unknown) => error instanceof RangeNotSatisfiable && error.contentRange === `bytes */${SIZE}`);
+  assert.equal(reader.holds("film", 0, 15), true);
+});
+
 test("a host that tells a larger total than the blocks knew is taken at its word", async () => {
   // From the DeepSeek review: a file that grew behind the same address must not be cut to the old size.
   const reader = new RemoteReadAhead(16, 1024);

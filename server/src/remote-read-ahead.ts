@@ -170,9 +170,14 @@ export class RemoteReadAhead {
     const cancel = () => { void response.body?.cancel().catch(() => undefined); };
     if (response.status === 416) { cancel(); return fail(new RangeNotSatisfiable(response.headers.get("content-range") ?? undefined)); }
     const range = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "");
-    if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) { cancel(); return fail(new UnexpectedAnswer()); }
-    // A size the film's other blocks already agree on is trusted over an answer that names a
-    // larger one: a host asked past the end may echo the request as both its end and the total.
+    if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) {
+      cancel();
+      // Asked at or past the end of a film whose size is known, a host that does not answer with
+      // that part (one that sends the whole file instead) is out of range, not broken: the film
+      // keeps its blocks, and the player hears 416.
+      if (known !== undefined && offset >= known) return fail(new RangeNotSatisfiable(`bytes */${known}`));
+      return fail(new UnexpectedAnswer());
+    }
     // An answer whose total only echoes the range asked for is held to the size the film's other
     // blocks told; any other total is the host's word on the file, and is taken as it is.
     const echo = Number(range[3]) === offset + bytes;
