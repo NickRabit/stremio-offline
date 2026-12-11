@@ -2472,6 +2472,61 @@ test("a media server's read far from the end still takes only two blocks", async
   assert.equal(host.ranges.length, 3, "the rest is one ordinary transfer");
 });
 
+const TV = "okhttp/5.1.0";
+
+/** Reads `bytes` of an open-ended read as the TV's ExoPlayer does, then drops it. */
+const tvReadThenDrop = async (harness: Harness, resourceId: string, from: number, size: number, bytes: number): Promise<Buffer> => {
+  const controller = new AbortController();
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: `bytes=${from}-` }, signal: controller.signal });
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("content-range"), `bytes ${from}-${size - 1}/${size}`);
+  const reader = response.body!.getReader();
+  const parts: Buffer[] = [];
+  let got = 0;
+  while (got < bytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(Buffer.from(value));
+    got += value.length;
+  }
+  controller.abort();
+  await reader.cancel().catch(() => undefined);
+  return Buffer.concat(parts).subarray(0, bytes);
+};
+
+test("the TV player's start, seeks and a seek near the end after the probe get the right bytes, asked where it asks", async (t) => {
+  // The TV plays through ExoPlayer over OkHttp: open-ended reads, none of WebKit's shapes. Nothing
+  // made for WebKit -- reads beside, kept bytes, earlier starts -- may change what it is sent.
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(30 * MIB + 4_321);
+  const host = await addonHost(t, file, "video/mp4");
+  const probeId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const playerId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  // The detail's probe: the head and the index near the end.
+  for (const from of [0, file.length - 3 * MIB]) {
+    const controller = new AbortController();
+    const response = await fetch(`${harness.base}/api/media/${probeId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${from}-` }, signal: controller.signal });
+    const reader = response.body!.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+  }
+  await new Promise((done) => setTimeout(done, 100));
+  const before = host.ranges.length;
+  for (const from of [0, 12 * MIB + 77, 3 * MIB, file.length - 200_000, 20 * MIB]) {
+    const got = await tvReadThenDrop(harness, playerId, from, file.length, Math.min(2 * MIB, file.length - from));
+    assert.deepEqual(got, file.subarray(from, from + got.length), `bytes from ${from}`);
+    assert.ok(got.length > 0);
+  }
+  for (const range of host.ranges.slice(before)) {
+    const [, start, end] = /^bytes=(\d+)-(\d*)$/.exec(range)!;
+    assert.ok(Number(start) < file.length, `no read past the end: ${range}`);
+    if (end) assert.ok(Number(end) < file.length, `no end past the end: ${range}`);
+  }
+});
+
 test("a bounded read the blocks hold only in part is still answered whole", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
   t.after(harness.close);
