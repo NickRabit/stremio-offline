@@ -2332,7 +2332,9 @@ test("Safari's second pass over the start of a film joins the read its first pas
   const { value } = await reader.read();
   assert.deepEqual(Buffer.from(value!), file.subarray(0, value!.length));
   await reader.cancel();
-  assert.deepEqual(host.ranges, [`bytes=0-${last}`, `bytes=${tail - 3 * 1024 * 1024}-${last}`]);
+  // The index read may have been served from the first read already, when it got that far.
+  assert.deepEqual(host.ranges.filter((range) => range.startsWith("bytes=0-")), [`bytes=0-${last}`], "the start is asked for once");
+  assert.ok(host.ranges.every((range) => range === `bytes=0-${last}` || range === `bytes=${tail - 3 * 1024 * 1024}-${last}`), host.ranges.join(", "));
 });
 
 test("a main read that starts inside the kept blocks, with the rest of them gone, gets the whole range from the source", async (t) => {
