@@ -292,7 +292,7 @@ test("a series opens the full detail on the episode the catalogue had and lets a
   await expect(page.locator(".poster-grid .poster-card.selected")).toHaveCount(1);
 });
 
-test("a series nobody has started opens on its first episode, ready to play, and reads sources only on Play", async ({ page }) => {
+test("a series nobody has started opens on its first episode with its source already chosen", async ({ page }) => {
   await openCatalogue(page, /Seriály/);
   await page.getByRole("button", { name: /Zkušební seriál/ }).click();
   await expect(page.locator(".detail-panel").getByRole("heading", { name: "Epizody" })).toBeVisible();
@@ -302,23 +302,43 @@ test("a series nobody has started opens on its first episode, ready to play, and
   const main = page.locator("main.view-title-detail");
   await expect(main).toBeVisible();
 
-  // One shape for every series: the episode card under the hero, the list always open with that
-  // episode marked, and a source row that says the version is chosen at playback.
   await expect(main.locator(".episode-card")).toContainText("01×01");
   await expect(main.locator(".episode-card")).toContainText("První díl");
   await expect(main.locator(".catalogue-episodes .episode-list button.selected")).toContainText("První díl");
-  await expect(main.locator(".detail-tech")).toContainText("vybere se při přehrání");
   await expect(main.locator(".library-title-detail .hero")).not.toContainText(/S\d+ E\d+/);
-  const play = main.locator(".library-detail-actions").getByRole("button", { name: "Přehrát", exact: true });
-  await expect(play).toBeEnabled();
-  expect(streams).toEqual([]);
+  // The episode's sources are read on opening, and the rules pick one before anything is pressed:
+  // here the downloaded copy of that episode.
+  await expect(main.locator(".detail-tech")).toContainText("Zkušební seriál S01E01.mkv");
+  expect(streams.length).toBeGreaterThan(0);
+  expect(streams.every((url) => new URL(url).pathname.includes(encodeURIComponent("tt-e2e-series:1:1")))).toBe(true);
 
-  await play.click();
+  await main.locator(".library-detail-actions").getByRole("button", { name: "Přehrát", exact: true }).click();
   const player = page.locator(".player-overlay");
   await expect(player).toBeVisible();
   await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E1 · První díl");
-  expect(streams.length).toBeGreaterThan(0);
 });
+
+for (const { name, position, shown, source } of [
+  { name: "a half-watched episode", position: 300, shown: "Druhý díl", source: "Zkušební seriál S01E02.mkv" },
+  { name: "the episode after a finished one", position: 1790, shown: "Nová série", source: "E2E 1080p" },
+]) {
+  test(`a started series opens on ${name} with its source already chosen`, async ({ page, request }) => {
+    const watchedKey = "series:tt-e2e-series:1:2";
+    await request.post("/api/progress", { data: { key: watchedKey, position, duration: 1800, title: "Zkušební seriál" } });
+    try {
+      await openCatalogue(page, /Seriály/);
+      await page.getByRole("button", { name: /Zkušební seriál/ }).click();
+      await expect(page.locator(".detail-panel").getByRole("heading", { name: "Epizody" })).toBeVisible();
+      await info(page).click();
+      const main = page.locator("main.view-title-detail");
+      await expect(main.locator(".episode-card")).toContainText(shown);
+      await expect(main.locator(".catalogue-episodes .episode-list button.selected")).toContainText(shown);
+      await expect(main.locator(".detail-tech")).toContainText(source);
+    } finally {
+      await request.delete(`/api/progress/${encodeURIComponent(watchedKey)}`);
+    }
+  });
+}
 
 test("the detail's backdrop keeps its size while the content below it grows", async ({ page }) => {
   await openCatalogue(page, /Seriály/);

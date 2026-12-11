@@ -601,8 +601,6 @@ export const de: Catalog = {
   "detail.willPlay": "Wird abgespielt",
   "detail.willPlayChoose": "Sie wählen nach „Abspielen“ — die Quellenregel hat keine Version zugelassen",
   "detail.tech.added": "Hinzugefügt",
-  "detail.sourceOnPlay": "wird beim Abspielen gewählt",
-  "detail.showSources": "Quellen anzeigen",
   "episodes.minutes": "{minutes} Min.",
   "episodes.remaining": "noch {minutes} Min.",
   "detail.originalLanguage": "Originalsprache {language}",

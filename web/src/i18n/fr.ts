@@ -601,8 +601,6 @@ export const fr: Catalog = {
   "detail.willPlay": "Lecture",
   "detail.willPlayChoose": "vous choisissez en appuyant sur Lire — la règle de sources n’a retenu aucune version",
   "detail.tech.added": "Ajouté",
-  "detail.sourceOnPlay": "choisie à la lecture",
-  "detail.showSources": "Afficher les sources",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "{minutes} min restantes",
   "detail.originalLanguage": "Langue d'origine {language}",
