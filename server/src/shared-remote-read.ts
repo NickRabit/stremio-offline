@@ -260,6 +260,7 @@ export class SharedRead {
 
 export class SharedRemoteReads {
   private readonly reads = new Map<string, SharedRead[]>();
+  private emptied: Array<() => void> = [];
 
   constructor(readonly limits: SharedReadLimits = SHARED_READ_LIMITS) {}
 
@@ -294,6 +295,12 @@ export class SharedRemoteReads {
     }
   }
 
+  /** Resolves once no read is held any more. */
+  whenEmpty(): Promise<void> {
+    if (!this.count) return Promise.resolve();
+    return new Promise((resolve) => { this.emptied.push(resolve); });
+  }
+
   get count(): number {
     let count = 0;
     for (const list of this.reads.values()) count += list.length;
@@ -312,5 +319,6 @@ export class SharedRemoteReads {
     if (index < 0) return;
     list!.splice(index, 1);
     if (!list!.length) this.reads.delete(read.key);
+    if (!this.count) for (const resolve of this.emptied.splice(0)) resolve();
   }
 }

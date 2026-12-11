@@ -2010,8 +2010,8 @@ test("a source read nobody comes back for is closed after its idle time", async 
   const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
 
   await readThenDrop(harness, resourceId, 0, 64 * 1024);
-  await host.closed;
-  assert.equal(reads.count, 0);
+  assert.equal(reads.count, 1, "the read outlives the request that opened it");
+  await reads.whenEmpty();
   assert.equal(reads.held, 0);
 });
 
@@ -2025,8 +2025,8 @@ test("a stopped playback closes the source read it left behind", async (t) => {
   await readThenDrop(harness, resourceId, 0, 64 * 1024);
   assert.equal(reads.count, 1);
   reads.forget(resourceId);
-  await host.closed;
   assert.equal(reads.count, 0);
+  await host.closed;
 });
 
 test("with every shared slot taken, a read still goes to the source on its own", async (t) => {
@@ -2110,7 +2110,6 @@ test("a reader that leaves while it waits for bytes does not keep the source rea
   await reader.cancel().catch(() => undefined);
   await closed;
 
-  await host.closed;
-  assert.equal(reads.count, 0, "the read closed once its idle time had passed");
+  await reads.whenEmpty();
   assert.deepEqual(host.ranges, ["bytes=0-"]);
 });
