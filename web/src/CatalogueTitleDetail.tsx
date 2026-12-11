@@ -623,6 +623,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         {t("detail.offlineResume", { time: clockTime(resumeAt ?? 0) })}
       </button>
     </div>}
+    {watched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
     {metaError && <div className="remote-error" role="alert">
       <span>{metaError}</span>
       <button type="button" onClick={() => setMetaNonce((value) => value + 1)}>{t("home.retry")}</button>

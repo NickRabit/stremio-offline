@@ -45,9 +45,12 @@ export function useWatchedTitle(type: string, id: string | undefined, enabled: b
   answer: WatchedTitleAnswer | null;
   mark: (request: Omit<MarkWatchedRequest, "type" | "id">) => Promise<boolean>;
   reload: () => void;
+  /** The last mark was refused or never answered; cleared by the next mark that lands. */
+  failed: boolean;
 } {
   const [loaded, setLoaded] = useState<{ scope: string; answer: WatchedTitleAnswer } | null>(null);
   const [revision, setRevision] = useState(0);
+  const [failed, setFailed] = useState(false);
   const current = useRef({ type, id, enabled });
   // Every load and mark takes a number; an answer older than the newest one already shown is dropped.
   const sequence = useRef(0);
@@ -82,12 +85,14 @@ export function useWatchedTitle(type: string, id: string | undefined, enabled: b
       if (latest.enabled && latest.id === scope.id && latest.type === scope.type) {
         accept(ticket, { scope: `${scope.type}:${scope.id}`, answer: next });
       }
+      setFailed(false);
       return true;
     } catch {
+      setFailed(true);
       return false;
     }
   }, [accept]);
 
   const reload = useCallback(() => setRevision((value) => value + 1), []);
-  return { answer, mark, reload };
+  return { answer, mark, reload, failed: failed && active };
 }

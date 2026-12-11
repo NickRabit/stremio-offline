@@ -1,4 +1,5 @@
 import type { FetchLike } from "./debrid.js";
+import { parseWatchedItemKey, type WatchedItem, type WatchedTarget } from "./watch-history.js";
 import { seriesOf } from "./progress-series.js";
 import type { WatchedMarker } from "./store.js";
 import {
@@ -62,19 +63,34 @@ export function becauseSources(
   watchedTitles: Record<string, unknown>,
   markers: Record<string, WatchedMarker>,
   now: number,
+  watchedItems: Readonly<Record<string, WatchedItem>> = {},
 ): BecauseSource[] {
   const cutoff = now - SOURCE_WINDOW_MS;
-  const sources: BecauseSource[] = [];
+  // One source per title, at its latest finish; a film marked unwatched by hand is no source at all.
+  const latest = new Map<string, BecauseSource>();
+  const unwatchedFilms = new Set<string>();
+  const add = (type: BecauseSource["type"], id: string, at: number | undefined) => {
+    if (at === undefined || at < cutoff || at > now) return;
+    const key = `${type}:${id}`;
+    const previous = latest.get(key);
+    const iso = new Date(at).toISOString();
+    if (!previous || previous.at < iso) latest.set(key, { type, id, at: iso });
+  };
   for (const [key, value] of Object.entries(watchedTitles)) {
     const id = /^movie:(tt\d+)$/.exec(key)?.[1];
-    const at = timeOf((value as { finishedAt?: unknown } | null)?.finishedAt);
-    if (id && at !== undefined && at >= cutoff && at <= now) sources.push({ type: "movie", id, at: new Date(at).toISOString() });
+    if (id) add("movie", id, timeOf((value as { finishedAt?: unknown } | null)?.finishedAt));
   }
   for (const [id, marker] of Object.entries(markers)) {
-    if (!/^tt\d+$/.test(id)) continue;
-    const at = timeOf(marker.updatedAt);
-    if (at !== undefined && at >= cutoff && at <= now) sources.push({ type: "series", id, at: new Date(at).toISOString() });
+    if (/^tt\d+$/.test(id)) add("series", id, timeOf(marker.updatedAt));
   }
+  for (const [key, item] of Object.entries(watchedItems)) {
+    let target: WatchedTarget;
+    try { target = parseWatchedItemKey(key); } catch { continue; }
+    if (!/^tt\d+$/.test(target.titleId)) continue;
+    if (target.kind === "movie" && item.played === 0) unwatchedFilms.add(target.titleId);
+    if (item.played === 1) add(target.kind === "movie" ? "movie" : "series", target.titleId, timeOf(item.lastPlayed));
+  }
+  const sources = [...latest.values()].filter((source) => source.type !== "movie" || !unwatchedFilms.has(source.id));
   return sources
     .sort((left, right) => right.at.localeCompare(left.at) || left.type.localeCompare(right.type) || left.id.localeCompare(right.id))
     .slice(0, 3);

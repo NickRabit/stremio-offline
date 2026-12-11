@@ -1143,7 +1143,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const data = dataOf(req);
     // An account kept in JSON storage from before watchedTitles existed has no such map.
     const watchedTitles = data.watchedTitles ?? {};
-    const sources = becauseSources(watchedTitles, markersOf(data), now());
+    const sources = becauseSources(watchedTitles, markersOf(data), now(), watchedItemsOf(data));
     if (!sources.length) return { status: "ok", items: [], hasMore: false };
     const counter = becauseRotation.get(viewer.id) ?? 0;
     const source = sources[counter % sources.length]!;

@@ -675,6 +675,26 @@ describe("CatalogueTitleDetail series", () => {
     expect(host.querySelector('.detail-secondary button[aria-label="Mark unwatched"]')).not.toBeNull();
   });
 
+  it("says so when a watched mark is refused, and clears it once a mark lands", async () => {
+    watchedReply = () => json({ enabled: true, type: "movie", id: "tt-film", watched: false, plays: 0 });
+    watchedPostReply = () => json({ error: "nope" }, 500);
+    await render({
+      target: { type: "movie", id: "tt-film", name: "A film" },
+      initialSources: [addon("a1", "1080p")],
+      watchHistory: true,
+    });
+    await until(() => calls.watched.length === 1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await click(host.querySelector('.detail-secondary button[aria-label="Mark watched"]'));
+    await until(() => host.querySelector('[role="alert"]') !== null);
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(t("episodes.markFailed"));
+
+    watchedPostReply = () => json({ enabled: true, type: "movie", id: "tt-film", watched: true, plays: 1 });
+    await click(host.querySelector('.detail-secondary button[aria-label="Mark watched"]'));
+    await until(() => host.querySelector('[role="alert"]') === null);
+  });
+
   it("does not hide a watched episode's spoilers", async () => {
     const spoilered = [{ ...videos[0]!, thumbnail: "/still.jpg", overview: "A spoiler." }, videos[1]!];
     watchedReply = () => json({
