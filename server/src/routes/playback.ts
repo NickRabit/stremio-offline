@@ -227,7 +227,7 @@ const serveShared = async (
   try { answer = await read.ready; }
   catch { read.detach(reader); return false; }
   const last = Math.min(end ?? answer.size - 1, answer.size - 1);
-  if (start > last || last > answer.end || reader.position < read.base || read.closed || read.failed !== undefined) {
+  if (start > last || last > answer.end || !read.holds(reader.position) || read.closed || read.failed !== undefined) {
     read.detach(reader);
     return false;
   }

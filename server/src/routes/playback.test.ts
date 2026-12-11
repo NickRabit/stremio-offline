@@ -1945,7 +1945,7 @@ const readThenDrop = async (harness: Harness, resourceId: string, from: number, 
   return Buffer.concat(parts);
 };
 
-const roomyReads = () => new SharedRemoteReads({ tail: 32 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000 });
+const roomyReads = () => new SharedRemoteReads({ tail: 32 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
 
 test("a player that drops its read and asks again from where it stopped is served from the same source read", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
@@ -2003,7 +2003,7 @@ test("a seek far from the dropped read opens the new range at once and closes th
 });
 
 test("a source read nobody comes back for is closed after its idle time", async (t) => {
-  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4, staleMs: 2_000, silentMs: 10_000 });
+  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
   t.after(harness.close);
   const host = await addonHost(t, filmBytes(16 * 1024 * 1024));
@@ -2030,7 +2030,7 @@ test("a stopped playback closes the source read it left behind", async (t) => {
 });
 
 test("with every shared slot taken, a read still goes to the source on its own", async (t) => {
-  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 1, staleMs: 2_000, silentMs: 10_000 });
+  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 1, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
   t.after(harness.close);
   const one = filmBytes(3 * 1024 * 1024);
@@ -2090,7 +2090,7 @@ test("a probe that reaches the host first does not make the seek's main read wai
 });
 
 test("a reader that leaves while it waits for bytes does not keep the source read open", async (t) => {
-  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4, staleMs: 60_000, silentMs: 60_000 });
+  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4, staleMs: 60_000, silentMs: 60_000, pin: 2 * 1024 * 1024 });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
   t.after(harness.close);
   const file = filmBytes(2 * 1024 * 1024);
@@ -2206,4 +2206,47 @@ test("a short bounded read never opens a shared read of its own", async (t) => {
   assert.deepEqual(Buffer.from(await probe.arrayBuffer()), file.subarray(1_048_576, 1_114_112));
   assert.equal(reads.count, 0);
   assert.deepEqual(host.ranges, ["bytes=1048576-1114111"]);
+});
+
+test("Safari's probes after its main read has raced ahead are still answered from the same source read", async (t) => {
+  const reads = new SharedRemoteReads({ tail: 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  t.after(harness.close);
+  const file = filmBytes(16 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const start = 4 * 1024 * 1024;
+  // As in the iPhone log: the main read pulls megabytes at network speed, far past the tail ...
+  const raced = await safariReadThenDrop(harness, resourceId, start, last, 6 * 1024 * 1024);
+  assert.ok(raced.length >= 6 * 1024 * 1024);
+  // ... and only then come the 64 KiB blocks around where it landed, one after another.
+  for (const probe of [start - 458_752, start - 65_536, start + 65_536, start + 458_752]) {
+    const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${probe}-${probe + 65_535}` } });
+    assert.equal(answer.status, 206);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
+  }
+  assert.deepEqual(host.ranges, [`bytes=${start - 1024 * 1024}-${last}`]);
+});
+
+test("Safari's second pass over the start of a film joins the read its first pass left", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const file = filmBytes(12 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  await safariReadThenDrop(harness, resourceId, 0, last, 512 * 1024);
+  // The index at the far end opens a read of its own ...
+  // The iPhone asked for the last 1.4 MiB, where the index sits.
+  const tail = file.length - 1_482_019;
+  await safariReadThenDrop(harness, resourceId, tail, last, 64 * 1024);
+  // ... and the second pass starts at the beginning again.
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=0-${last}` } });
+  assert.equal(again.status, 206);
+  const reader = again.body!.getReader();
+  const { value } = await reader.read();
+  assert.deepEqual(Buffer.from(value!), file.subarray(0, value!.length));
+  await reader.cancel();
+  assert.deepEqual(host.ranges, [`bytes=0-${last}`, `bytes=${tail - 1024 * 1024}-${last}`]);
 });

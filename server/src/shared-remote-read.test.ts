@@ -4,7 +4,7 @@ import { SharedRemoteReads, SharedReadUnusable, type SharedReadLimits } from "./
 
 const KIB = 1024;
 const limits = (over: Partial<SharedReadLimits> = {}): SharedReadLimits => ({
-  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, ...over,
+  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 16 * KIB, ...over,
 });
 const film = (size: number) => Buffer.from(Array.from({ length: size }, (_, index) => (index * 7 + (index >> 9)) & 0xff));
 
@@ -69,7 +69,7 @@ test("the source is read only so far ahead of the slowest reader, and only a tai
   assert.deepEqual(await collect(taken), file.subarray(0, 600 * KIB));
   await settle();
   assert.ok(read.base >= 600 * KIB - 64 * KIB - 8 * KIB, `kept from ${read.base}, more than the tail behind 600 KiB`);
-  assert.ok(read.held <= 64 * KIB + 128 * KIB + 16 * KIB, `held ${read.held} bytes`);
+  assert.ok(read.held <= 16 * KIB + 64 * KIB + 128 * KIB + 16 * KIB, `held ${read.held} bytes (pin, tail, ahead, one piece)`);
   assert.ok(reads.join("film", 560 * KIB), "a request back inside the tail still joins");
   assert.equal(reads.join("film", 100 * KIB), undefined, "one behind the tail does not");
 });
@@ -97,19 +97,41 @@ test("a read whose source cannot be picked up again fails its readers and takes 
   assert.equal(reads.join("film", 0), undefined);
 });
 
-test("opening a read elsewhere closes the reads of that film nobody follows, and the slots are capped", async () => {
+test("a read nobody follows keeps its slot until a new read needs one, the longest idle first", async () => {
   const reads = new SharedRemoteReads(limits({ maxReads: 2 }));
   const first = reads.open("film", 0)!;
   first.read.detach(first.reader);
   const second = reads.open("film", 50 * 1024 * KIB)!;
-  assert.equal(first.read.closed, true, "a seek does not compete with the place it left");
-  assert.equal(first.read.controller.signal.aborted, true);
+  assert.equal(first.read.closed, false, "Safari comes back to the start; it is kept while there is room");
+  second.read.detach(second.reader);
+  await new Promise((resolve) => setTimeout(resolve, 5));
   const other = reads.open("other", 0)!;
   assert.ok(other);
-  assert.equal(reads.open("third", 0), undefined, "every slot is followed by somebody");
+  assert.equal(first.read.closed, true, "the longest idle read made room");
+  assert.equal(first.read.controller.signal.aborted, true);
+  assert.equal(second.read.closed, false);
+  assert.ok(reads.open("third", 0), "then the next idle one");
+  assert.equal(second.read.closed, true);
+  assert.equal(reads.open("fourth", 0), undefined, "every slot is followed by somebody");
   assert.equal(reads.count, 2);
-  second.read.detach(second.reader);
-  assert.ok(reads.open("third", 0), "a read nobody follows gives up its slot");
+});
+
+test("the blocks around where a read began stay, however far its reader has gone", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 4096 * KIB, pin: 128 * KIB }));
+  const file = film(2048 * KIB);
+  const start = 256 * KIB;
+  // Safari's read starts a little after where the shared read began.
+  const { read, reader } = reads.open("film", start - 64 * KIB, start)!;
+  read.feed(body(file, start - 64 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(read.read(reader, 1500 * KIB - 1)), file.subarray(start, 1500 * KIB));
+  assert.ok(read.base > start, "the tail behind the reader has moved on");
+  for (const probe of [start - 64 * KIB, start - 16 * KIB, start + 32 * KIB]) {
+    const joined = reads.join("film", probe);
+    assert.ok(joined, `a probe at ${probe} still joins`);
+    assert.deepEqual(await collect(joined.read.read(joined.reader, probe + 16 * KIB - 1)), file.subarray(probe, probe + 16 * KIB));
+    joined.read.detach(joined.reader);
+  }
+  assert.equal(reads.join("film", start + 128 * KIB), undefined, "past the pinned blocks and behind the tail it does not");
 });
 
 test("forgetting a film closes its reads and their children's", () => {
