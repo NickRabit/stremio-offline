@@ -2580,7 +2580,8 @@ test("the TV player's start, seeks and a seek near the end after the probe get t
   }
   await new Promise((done) => setTimeout(done, 100));
   const before = host.ranges.length;
-  const froms = [0, 12 * MIB + 77, 3 * MIB, file.length - 200_000, 20 * MIB];
+  // No start lies 3 MiB after another, so an early start folded into a read cannot pass as the TV's own.
+  const froms = [0, 12 * MIB + 77, 3 * MIB + 4_099, file.length - 200_000, 20 * MIB];
   for (const from of froms) {
     const wanted = Math.min(2 * MIB, file.length - from);
     const got = await tvReadThenDrop(harness, playerId, from, file.length, wanted);

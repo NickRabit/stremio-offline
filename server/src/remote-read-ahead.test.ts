@@ -114,19 +114,32 @@ test("a block of a film whose size is known is asked for no further than its end
 test("a host that echoes a request past the end as its end and total is held to the size the film's blocks know", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   await reader.fill("film", 0, ranged([]));
-  const echo = async () => new Response(file.subarray(56), { status: 206, headers: { "content-range": "bytes 56-71/72" } });
+  const opens: string[] = [];
+  // A host that names the range it was asked for as both its end and the total.
+  const echo: OpenRange = async (range) => {
+    opens.push(range);
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    return new Response(file.subarray(Number(from), Number(to) + 1), { status: 206, headers: { "content-range": `bytes ${from}-${to}/${Number(to) + 1}` } });
+  };
   const block = await reader.fill("film", 56, echo);
+  assert.deepEqual(opens, [`bytes=56-${SIZE - 1}`], "asked no further than the known end");
   assert.equal(block.end, SIZE);
   assert.equal(block.size, SIZE);
   assert.equal(await reader.settled(block), true);
 });
 
-test("a read past the end of a film whose size is known is out of range, and the host is not asked", async () => {
-  const opens: string[] = [];
+test("a host that tells a larger total than the blocks knew is taken at its word", async () => {
+  // From the DeepSeek review: a file that grew behind the same address must not be cut to the old size.
   const reader = new RemoteReadAhead(16, 1024);
-  await reader.fill("film", 0, ranged(opens));
-  await assert.rejects(reader.take("film", SIZE + 10, ranged(opens)), (error: unknown) => error instanceof RangeNotSatisfiable && error.contentRange === `bytes */${SIZE}`);
-  assert.deepEqual(opens, ["bytes=0-15"]);
+  await reader.fill("film", 0, ranged([]));
+  const grown = Buffer.alloc(200, 9);
+  const block = await reader.fill("film", 100, async (range) => {
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    return new Response(grown.subarray(Number(from), Number(to) + 1), { status: 206, headers: { "content-range": `bytes ${from}-${to}/200` } });
+  });
+  assert.equal(block.size, 200);
+  assert.equal(block.end, 116);
+  assert.equal(await reader.settled(block), true);
 });
 
 test("the size of an address whose blocks have expired is not held against a new file behind it", async () => {

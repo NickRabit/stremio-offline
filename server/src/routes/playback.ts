@@ -1478,7 +1478,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (breaks > 1) await sleep(SOURCE_RETRY_MS * (breaks - 1));
             log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
           }
-          const ask = async (): Promise<Response> => {
+          const ask = async (attempts = REFUSAL_ATTEMPTS): Promise<Response> => {
             const waiting = new AbortController();
             const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
             try {
@@ -1486,7 +1486,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
               for (let attempt = 1; ; attempt += 1) {
                 try { return await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
                 catch (error) {
-                  if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= REFUSAL_ATTEMPTS) throw error;
+                  if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= attempts) throw error;
                   await sleep(REFUSAL_RETRY_MS * 2 ** (attempt - 1));
                 }
               }
@@ -1496,8 +1496,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           // A pick-up asked at once that the host is not ready for -- busy, still letting the
           // broken connection go -- gets the wait it always had, and one more try.
           if (!resumed && breaks === 1) {
+            // Asked once at once; the refusals the old wait covered get that wait, then their tries.
             let first: Response | undefined;
-            try { first = await ask(); } catch (error) { if (signal.aborted) throw error; }
+            try { first = await ask(1); } catch (error) { if (signal.aborted) throw error; }
             if (first?.status === 206) again = first;
             else {
               try { void first?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }

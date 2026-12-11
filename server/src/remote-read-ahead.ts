@@ -108,9 +108,6 @@ export class RemoteReadAhead {
     const held = this.find(key, offset);
     // A block that would not reach `offset` starts at it instead.
     const from = fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset;
-    // A read past the end of a file whose size is known is out of range: the host is not asked.
-    const size = this.sizeOf(key);
-    if (size !== undefined && offset >= size) throw new RangeNotSatisfiable(`bytes */${size}`);
     const block = held ?? await this.fill(key, from, open, bytes, user);
     if (held) {
       if (user !== undefined && !held.done) held.users.add(user);
@@ -176,13 +173,16 @@ export class RemoteReadAhead {
     if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) { cancel(); return fail(new UnexpectedAnswer()); }
     // A size the film's other blocks already agree on is trusted over an answer that names a
     // larger one: a host asked past the end may echo the request as both its end and the total.
-    const size = known !== undefined && Number(range[3]) > known ? known : Number(range[3]);
+    // An answer whose total only echoes the range asked for is held to the size the film's other
+    // blocks told; any other total is the host's word on the file, and is taken as it is.
+    const echo = Number(range[3]) === offset + bytes;
+    const size = echo && known !== undefined && Number(range[3]) > known ? known : Number(range[3]);
     if (size <= offset) { cancel(); return fail(new RangeNotSatisfiable(`bytes */${size}`)); }
     // A host that answers with the rest of the file is read only as far as the block reaches; one
     // asked past the end of the file may name an end past it too, but sends only what there is.
     block.end = Math.min(Number(range[2]) + 1, offset + bytes, size);
     block.size = size;
-    block.sizeTold = Number(range[3]) !== offset + bytes || Number(range[3]) === known;
+    block.sizeTold = !echo || size === known;
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
     answered();
