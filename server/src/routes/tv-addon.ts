@@ -545,6 +545,11 @@ const notFound = (res: express.Response) => {
   addonHeaders(res);
   res.status(404).json({ error: "Not found." });
 };
+/** A player reads the body of a media answer as the film, so a missing one says so with the status alone. */
+const mediaNotFound = (res: express.Response) => {
+  addonHeaders(res);
+  res.status(404).setHeader("content-length", "0").end();
+};
 
 const configuredBase = (value: string | undefined): string | undefined => {
   const raw = value?.trim();
@@ -2782,14 +2787,14 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     addonHeaders(res);
     const ticketId = String(req.params.ticket);
     const ticket = tickets.get(ticketId);
-    if (!ticket) return notFound(res);
+    if (!ticket) return mediaNotFound(res);
     if (ticket.kind === "media-server") {
-      if (!mediaServerTv) return notFound(res);
+      if (!mediaServerTv) return mediaNotFound(res);
       const user = eligibleInstallationAccount(deps, ticket.owner);
       const snapshot = user ? remoteAccessSnapshot(deps, user, ticket.libraryId) : undefined;
-      if (!user || !snapshot) return notFound(res);
+      if (!user || !snapshot) return mediaNotFound(res);
       const base = addonBaseUrl(req);
-      if (!base) return notFound(res);
+      if (!base) return mediaNotFound(res);
       const owner: ResourceOwner = {
         userId: user.id,
         sid: ticket.owner.sid,
@@ -2810,7 +2815,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       if (opened) {
         try {
           const resource = deps.mediaResources.get(opened.resourceId, ticket.owner.sid, "media");
-          if (!liveFor(resource.stream)()) return notFound(res);
+          if (!liveFor(resource.stream)()) return mediaNotFound(res);
           deps.airplayAccess.keep(opened.playbackId, owner, opened.resourceId, liveFor(resource.stream));
           res.setHeader("cache-control", "private, no-store");
           res.status(302).setHeader("location", deps.airplayAccess.url(
@@ -2830,9 +2835,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         // finds the same version again, asked for as the account stands now.
         source = await relistedSource(ticket, user, owner, snapshot).catch(() => undefined);
       }
-      if (!source) return notFound(res);
+      if (!source) return mediaNotFound(res);
       const live = liveFor(source);
-      if (!live()) return notFound(res);
+      if (!live()) return mediaNotFound(res);
       const { resourceId } = deps.mediaResources.mediaStream(source, owner);
       const playbackId = `addon-${resourceId}`;
       ticket.opened = { resourceId, playbackId };
@@ -2844,9 +2849,9 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
     }
     if (ticket.kind === "remote") {
       const user = remoteAccount(deps, ticket.owner, ticket.addonKey);
-      if (!user) return notFound(res);
+      if (!user) return mediaNotFound(res);
       const base = addonBaseUrl(req);
-      if (!base) return notFound(res);
+      if (!base) return mediaNotFound(res);
       const owner: ResourceOwner = {
         userId: user.id,
         sid: ticket.owner.sid,
@@ -2882,15 +2887,15 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
       res.status(302).setHeader("location", deps.airplayAccess.url(playbackId, `${base}/api/media/${resourceId}`)).end();
       return;
     }
-    if (ticket.kind !== "local") return notFound(res);
+    if (ticket.kind !== "local") return mediaNotFound(res);
     const before = installationAccount(deps, ticket.owner, ticket.libraryId);
-    if (!before) return notFound(res);
+    if (!before) return mediaNotFound(res);
     const viewer: Viewer = { id: before.id, role: before.role };
     const target = await libraryTarget(ticket.key, viewer).catch(() => undefined);
     const info = target ? await stat(target).catch(() => undefined) : undefined;
-    if (!target || !info?.isFile()) return notFound(res);
+    if (!target || !info?.isFile()) return mediaNotFound(res);
     const live = readableCopy(deps, ticket.owner, ticket.key, ticket.libraryId);
-    if (!live || tickets.get(ticketId) !== ticket) return notFound(res);
+    if (!live || tickets.get(ticketId) !== ticket) return mediaNotFound(res);
     trackMedia(ticket.owner, res, undefined, { libraryId: ticket.libraryId });
     deps.countPlayback?.(`addon-${ticketId}`, before, { file: target }, res);
     // The sweeps reach a library or an account; this reaches every other loss, such as a
@@ -2914,7 +2919,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
           res.setHeader("content-range", `bytes */${info.size}`);
           return void res.status(416).end();
         }
-        return notFound(res);
+        return mediaNotFound(res);
       }
       if (!res.destroyed) res.destroy();
     });

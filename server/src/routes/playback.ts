@@ -14,6 +14,7 @@ import { normalizeLanguage } from "../language.js";
 import type { Viewer } from "../libraries.js";
 import { sourcePace } from "../conversion-pace.js";
 import { log } from "../logger.js";
+import { failureCode, refusalCode } from "../media-failure.js";
 import { patchedRange, SeekIndexPatches, type PatchedFile } from "../matroska-seek-index.js";
 import { mediaChildPath, mediaResources, openMediaUrl, ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { isRemoteMediaStream } from "../media-server-reference.js";
@@ -27,6 +28,7 @@ import type { PlaybackManager, PlaybackOptions } from "../playback.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
+import type { SharedRead, SharedReadAnswer, SharedReader, SharedRemoteReads } from "../shared-remote-read.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
@@ -59,6 +61,7 @@ export interface PlaybackDeps extends RouteContext {
   quietSources: Map<string, number>;
   rangeCache: RangeCache;
   remoteReadAhead: RemoteReadAhead;
+  sharedReads: SharedRemoteReads;
   safeInspection(info: Awaited<ReturnType<PlaybackManager["inspect"]>>, stream: StreamItem): {
     duration: number | undefined;
     video: { codec: string | undefined; width: number | undefined; height: number | undefined } | undefined;
@@ -86,6 +89,13 @@ type BufferedSendFileOptions = NonNullable<Parameters<express.Response["sendFile
  *  one ordinary transfer: a probe's jump fits in them, a conversion reading the film does not. */
 const READ_AHEAD_BLOCKS = 2;
 const READ_AHEAD_GRACE_MS = 50;
+/** Tries at a host refusing connections, 250 ms apart and doubling: 3.75 s in all. */
+const REFUSAL_ATTEMPTS = 5;
+const REFUSAL_RETRY_MS = 250;
+/** A host that refused all of them is not asked in bursts again for a while: each read waits a
+ *  moment first and asks once, so a player retrying at once is slowed rather than fed refusals. */
+const REFUSING_MS = 5_000;
+const REFUSING_HOLD_MS = 1_000;
 /** Addon sources whose answer to a bounded read was not a plain file part: a playlist, or a host
  *  that ignores ranges. They keep the ordinary transfer. */
 const unblockable = new Set<string>();
@@ -177,6 +187,59 @@ const waitForDrainOrClose = (res: express.Response): Promise<boolean> => {
   });
 };
 
+/** Writes the reader's bytes through `last` and ends the response; a read that fails or closes
+ *  under it cuts the response instead. */
+const pipeShared = async (res: express.Response, read: SharedRead, reader: SharedReader, last: number): Promise<void> => {
+  try {
+    for await (const piece of read.read(reader, last)) {
+      if (res.destroyed) return;
+      if (!res.write(piece) && !await waitForDrainOrClose(res)) return;
+    }
+    res.end();
+  } catch {
+    if (!res.writableEnded) res.destroy();
+  } finally {
+    read.detach(reader);
+  }
+};
+
+/** Answers a request from a read of the source that is already open, or returns false, with the
+ *  request detached and nothing sent, when that read cannot answer it after all. */
+const serveShared = async (
+  res: express.Response, joined: { read: SharedRead; reader: SharedReader }, start: number, end: number | undefined,
+): Promise<boolean> => {
+  const { read, reader } = joined;
+  let answer: SharedReadAnswer;
+  try { answer = await read.ready; }
+  catch { read.detach(reader); return false; }
+  const last = Math.min(end ?? answer.size - 1, answer.size - 1);
+  if (start > last || last > answer.end || reader.position < read.base || read.closed || read.failed !== undefined) {
+    read.detach(reader);
+    return false;
+  }
+  if (res.destroyed) { read.detach(reader); return true; }
+  res.status(206);
+  if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
+  res.setHeader("accept-ranges", "bytes");
+  res.setHeader("content-range", `bytes ${start}-${last}/${answer.size}`);
+  res.setHeader("content-length", String(last - start + 1));
+  await pipeShared(res, read, reader, last);
+  return true;
+};
+
+/** Resolves true once `pause` is over, or false as soon as the response closes. */
+const pauseUnlessClosed = (res: express.Response, pause: Promise<unknown>): Promise<boolean> => {
+  if (res.destroyed) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onClose = () => resolve(false);
+    res.once("close", onClose);
+    void pause.then(() => {
+      res.off("close", onClose);
+      resolve(!res.destroyed);
+    });
+  });
+};
+
 const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock): Promise<Buffer> => {
   const chunks: Buffer[] = [];
   const end = Math.min(first.end, first.start + UTF8_BOM.length + PLAYLIST_PREFIX.length);
@@ -265,7 +328,8 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const refusingSources = new Map<string, number>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
    *  owner proof is no longer current is refused before any body is written. */
@@ -561,6 +625,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
 
   app.get(["/api/media/:resourceId", "/api/media/:resourceId/u/:signed"], asyncRoute(async (req, res) => {
     res.setHeader("cache-control", "private, no-store");
+    // A reverse proxy in front (DSM's nginx buffers by default) would otherwise pull each read as
+    // fast as the source gives it, to its own disk, for a player that drops it a second later.
+    res.setHeader("x-accel-buffering", "no");
     if ("url" in req.query || "headers" in req.query) throw new ResourceError(400, "UNSAFE_SOURCE_INPUT");
     const internal = internalMediaRequest(req);
     const grant = airplayRequest(req);
@@ -890,7 +957,29 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         alreadySent = progress.position - start;
       }
     }
-    const held = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
+    // A player's own reads of the film share one read of the source (see SharedRemoteReads).
+    const sharedRange = req.method === "GET" && !internal && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
+    let shared: { read: SharedRead; reader: SharedReader } | undefined;
+    const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
+    if (!cached && sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
+      const start = Number(sharedRange[1]);
+      const joined = sharedReads.join(cacheKey, start);
+      // A request that leaves while it waits for bytes must not keep the read alive.
+      if (joined) res.once("close", () => joined.read.detach(joined.reader));
+      if (joined && await serveShared(res, joined, start, sharedRange[2] ? Number(sharedRange[2]) : undefined)) {
+        log("DEBUG", "Served a read from the source read already open", { req: req.id, range: askedRange });
+        return;
+      }
+      if (res.destroyed || res.writableEnded) return;
+      // Only an open-ended read opens one: a bounded probe asks the source for its 64 KiB and no
+      // more, so a main read that joined it would wait for nothing it could use.
+      if (!sharedRange[2]) shared = sharedReads.open(cacheKey, start);
+      if (shared) {
+        const { read, reader } = shared;
+        res.once("close", () => { read.refuse(); read.detach(reader); });
+      }
+    }
+    const held = shared ? undefined : cached;
     if (held) {
       // A reader that opens a film reads its header and stops; what it needs is here, and the
       // source hears nothing. Only a reader that keeps going is handed on to it, from where this
@@ -913,7 +1002,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (alreadySent) headers.range = `bytes=${Number(/bytes=(\d*)-/.exec(askedRange)?.[1] || 0) + alreadySent}-${/bytes=\d*-(\d+)/.exec(askedRange)?.[1] ?? ""}`;
     const controller = new AbortController();
     const headerWait = new AbortController();
-    const requestSignal = AbortSignal.any([controller.signal, headerWait.signal]);
+    // The source transfer stops with this request -- until it is handed to a shared read, which
+    // outlives the request and stops it when the read closes.
+    const transfer = new AbortController();
+    let handedOver = false;
+    controller.signal.addEventListener("abort", () => { if (!handedOver) transfer.abort(); }, { once: true });
+    const requestSignal = AbortSignal.any([transfer.signal, headerWait.signal]);
     // How many reads one film has open at the source at once is what a host that counts
     // connections reacts to, and nothing else in the log says it.
     const sourceKey = resource.parent ?? resource.id;
@@ -925,6 +1019,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const open = () => openTransfers.get(sourceKey) ?? 0;
     const openedAt = Date.now();
     log("DEBUG", "Asking the source", { req: req.id, range: headers.range ?? "whole file", open: open() });
+    const refusing = (refusingSources.get(sourceKey) ?? 0) > Date.now() - REFUSING_MS;
+    if (refusing && !await pauseUnlessClosed(res, sleep(REFUSING_HOLD_MS))) return;
     let headerTimedOut = false;
     const quiet = sourceIsQuiet(resource.parent ?? resource.id);
     const headerTimeoutMs = quiet ? SOURCE_QUIET_HEADER_MS : SOURCE_HEADER_MS;
@@ -961,22 +1057,38 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
           return;
         }
-        const reason = headerTimedOut ? "no response within 30 s" : (error instanceof Error ? error.message : String(error));
+        const reason = headerTimedOut ? `no response within ${headerTimeoutMs / 1000} s` : (error instanceof Error ? error.message : String(error));
+        const cause = failureCode(error);
+        // A host that refuses the connection outright answers in milliseconds, quiet or not, and
+        // often does again a moment later. Failing at once would only send the player straight
+        // back, so it is asked a few more times, further apart, within the header wait.
+        const refused = headerTimedOut || controller.signal.aborted ? undefined : refusalCode(error);
+        const wait = refused ? REFUSAL_RETRY_MS * 2 ** (attempt - 1) : SOURCE_RETRY_MS * attempt;
         // A timeout or a viewer who left is not worth repeating; a dropped connection is.
-        if (attempt >= (quiet ? 1 : SOURCE_ATTEMPTS) || headerTimedOut || controller.signal.aborted) {
+        if (attempt >= (refused ? (refusing ? 1 : REFUSAL_ATTEMPTS) : quiet ? 1 : SOURCE_ATTEMPTS) || headerTimedOut || controller.signal.aborted
+          || (refused && Date.now() + wait >= headerDeadline)) {
           clearTimeout(headerTimeout);
-          noteSourceQuiet(resource.parent ?? resource.id);
-          log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
+          // Quiet is for a host that stops answering; one that refuses has already been asked enough.
+          if (refused) {
+            refusingSources.set(sourceKey, Date.now());
+            while (refusingSources.size > 200) refusingSources.delete(refusingSources.keys().next().value!);
+          } else noteSourceQuiet(resource.parent ?? resource.id);
+          log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
           throw error;
         }
-        log("WARN", "The source dropped the request, asking again", { req: req.id, url: raw, range: req.headers.range, reason, attempt, open: open() });
-        await sleep(SOURCE_RETRY_MS * attempt);
+        log("WARN", "The source dropped the request, asking again", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempt, open: open() });
+        if (!await pauseUnlessClosed(res, sleep(wait))) {
+          clearTimeout(headerTimeout);
+          log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
+          return;
+        }
       }
     }
     clearTimeout(headerTimeout);
     if (attempt > 1) log("INFO", "The source answered after dropping the request", { req: req.id, range: req.headers.range, attempts: attempt, open: open(), ms: Date.now() - openedAt });
     // It answered, so it is not the host that has stopped talking to us.
     quietSources.delete(resource.parent ?? resource.id);
+    refusingSources.delete(sourceKey);
     if (res.destroyed || res.writableEnded) {
       await upstream.body?.cancel().catch(() => undefined);
       return;
@@ -989,7 +1101,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         if (range && /^bytes \*\/\d+$/.test(range)) res.setHeader("content-range", range);
         return void res.status(416).end();
       }
-      return void res.status(502).json({ error: "Media source request failed." });
+      return void res.status(502).setHeader("content-length", "0").end();
     }
     const contentType = upstream.headers.get("content-type") ?? "";
     if (/dash\+xml/i.test(contentType) || new URL(upstream.url).pathname.toLowerCase().endsWith(".mpd")) {
@@ -1044,6 +1156,42 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     }
     body ??= upstream.body ? Readable.fromWeb(upstream.body as never) : null;
     if (!body) return res.end();
+    if (shared) {
+      const answered = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") ?? "");
+      if (upstream.status === 206 && answered && Number(answered[1]) === from) {
+        const { read, reader } = shared;
+        const answer = { size: Number(answered[3]), end: Number(answered[2]), contentType: upstream.headers.get("content-type") ?? undefined };
+        const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
+        handedOver = true;
+        read.controller.signal.addEventListener("abort", () => transfer.abort(), { once: true });
+        read.feed(body, answer, async (at, signal) => {
+          await sleep(SOURCE_RETRY_MS);
+          log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
+          const waiting = new AbortController();
+          const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+          let again: Response | undefined;
+          try {
+            // A host that refuses the reconnect for a moment is asked again, as a first read is.
+            for (let attempt = 1; !again; attempt += 1) {
+              try { again = await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
+              catch (error) {
+                if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= REFUSAL_ATTEMPTS) throw error;
+                await sleep(REFUSAL_RETRY_MS * 2 ** (attempt - 1));
+              }
+            }
+          } finally { clearTimeout(timer); }
+          const resumedAt = /^bytes (\d+)-/.exec(again.headers.get("content-range") ?? "");
+          if (again.status !== 206 || Number(resumedAt?.[1]) !== at || !again.body) {
+            try { void again.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
+            throw new Error("The source handed on the wrong part of the file.");
+          }
+          return Readable.fromWeb(again.body as never);
+        }, SOURCE_RESUMES);
+        await pipeShared(res, read, reader, answer.end);
+        return;
+      }
+      shared.read.refuse();
+    }
     let delivered = 0;
     // Worth keeping only while it is still short: a longer read is the picture going by.
     let keep: Buffer[] | undefined = req.method === "GET" ? [] : undefined;

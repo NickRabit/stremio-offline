@@ -267,11 +267,12 @@ test("a source that has gone quiet is given up on quickly, not after a minute of
     // The host takes the request and never answers, which is what these do once they are upset.
     await control(request, "hang");
     const first = Date.now();
-    expect((await request.get(playback.url, { headers: { range: "bytes=2048-2079" } })).status()).toBe(400);
+    // A failed media read is a bare gateway error: a player would take a body for film bytes.
+    expect((await request.get(playback.url, { headers: { range: "bytes=2048-2079" } })).status()).toBe(502);
     const waited = Date.now() - first;
     // The next viewer's click must not wait for the whole ordeal again.
     const second = Date.now();
-    expect((await request.get(playback.url, { headers: { range: "bytes=2080-2111" } })).status()).toBe(400);
+    expect((await request.get(playback.url, { headers: { range: "bytes=2080-2111" } })).status()).toBe(502);
     const again = Date.now() - second;
     expect(again, `first ${waited} ms, second ${again} ms`).toBeLessThan(Math.max(12_000, waited / 2));
   } finally {
