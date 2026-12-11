@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { SharedRemoteReads, SharedReadUnusable, type SharedReadLimits } from "./shared-remote-read.js";
 
 const KIB = 1024;
 const limits = (over: Partial<SharedReadLimits> = {}): SharedReadLimits => ({
-  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, ...over,
+  tail: 64 * KIB, ahead: 128 * KIB, joinAhead: 32 * KIB, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, ...over,
 });
 const film = (size: number) => Buffer.from(Array.from({ length: size }, (_, index) => (index * 7 + (index >> 9)) & 0xff));
 
@@ -27,6 +27,10 @@ const collect = async (iterable: AsyncIterable<Buffer>) => {
   for await (const part of iterable) parts.push(part);
   return Buffer.concat(parts);
 };
+
+// The read's own timers do not hold the process open; this does, while the file runs.
+const alive = setInterval(() => undefined, 1_000);
+after(() => clearInterval(alive));
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -117,4 +121,57 @@ test("forgetting a film closes its reads and their children's", () => {
   assert.equal(own.read.closed, true);
   assert.equal(child.read.closed, true);
   assert.equal(other.read.closed, false);
+});
+
+test("a source that stops sending mid-body is dropped and picked up again from where it stopped", async () => {
+  const { Readable } = await import("node:stream");
+  const reads = new SharedRemoteReads(limits({ ahead: 4096 * KIB, silentMs: 50 }));
+  const file = film(256 * KIB);
+  let pushed = false;
+  const stalled = new Readable({ read() { if (!pushed) { pushed = true; this.push(file.subarray(0, 100 * KIB)); } } });
+  const reopened: number[] = [];
+  const { read, reader } = reads.open("film", 0)!;
+  read.feed(stalled, { size: file.length, end: file.length - 1, contentType: undefined }, async (from) => {
+    reopened.push(from);
+    return body(file, from).chunks;
+  }, 1);
+  assert.deepEqual(await collect(read.read(reader, file.length - 1)), file);
+  assert.deepEqual(reopened, [100 * KIB]);
+});
+
+test("a request does not join a read whose source has stopped sending, though nobody holds it back", async () => {
+  const reads = new SharedRemoteReads(limits({ staleMs: 20 }));
+  const { read } = reads.open("film", 0)!;
+  const silent = (async function* () { yield new Uint8Array(film(8 * KIB)); await new Promise(() => undefined); })();
+  read.feed(silent, { size: 1024 * KIB, end: 1024 * KIB - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  await settle();
+  assert.ok(reads.join("film", 8 * KIB), "a fresh read is joined");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(reads.join("film", 8 * KIB), undefined);
+});
+
+test("a reader that leaves while it waits is let go at once, and the read idles out after it", async () => {
+  const reads = new SharedRemoteReads(limits({ idleMs: 20 }));
+  const { read, reader } = reads.open("film", 0)!;
+  read.feed((async function* () { await new Promise(() => undefined); })(), { size: 1024, end: 1023, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  const pending = collect(read.read(reader, 1023));
+  await settle();
+  read.detach(reader);
+  assert.equal((await pending).length, 0);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(read.closed, true);
+  assert.equal(reads.count, 0);
+});
+
+test("a failed read keeps its slot until its last reader has gone", async () => {
+  const reads = new SharedRemoteReads(limits({ maxReads: 1 }));
+  const file = film(64 * KIB);
+  const { read, reader } = reads.open("film", 0)!;
+  read.feed(body(file, 0, 8 * KIB, 16 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("refused"); }, 0);
+  await settle();
+  assert.ok(read.failed !== undefined);
+  assert.equal(reads.open("other", 0), undefined, "the failed read still holds its bytes and its slot");
+  read.detach(reader);
+  assert.equal(reads.count, 0);
+  assert.ok(reads.open("other", 0));
 });

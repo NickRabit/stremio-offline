@@ -1945,7 +1945,7 @@ const readThenDrop = async (harness: Harness, resourceId: string, from: number, 
   return Buffer.concat(parts);
 };
 
-const roomyReads = () => new SharedRemoteReads({ tail: 32 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4 });
+const roomyReads = () => new SharedRemoteReads({ tail: 32 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000 });
 
 test("a player that drops its read and asks again from where it stopped is served from the same source read", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
@@ -2003,7 +2003,7 @@ test("a seek far from the dropped read opens the new range at once and closes th
 });
 
 test("a source read nobody comes back for is closed after its idle time", async (t) => {
-  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4 });
+  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4, staleMs: 2_000, silentMs: 10_000 });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
   t.after(harness.close);
   const host = await addonHost(t, filmBytes(16 * 1024 * 1024));
@@ -2030,7 +2030,7 @@ test("a stopped playback closes the source read it left behind", async (t) => {
 });
 
 test("with every shared slot taken, a read still goes to the source on its own", async (t) => {
-  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 1 });
+  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 1, staleMs: 2_000, silentMs: 10_000 });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
   t.after(harness.close);
   const one = filmBytes(3 * 1024 * 1024);
@@ -2047,4 +2047,70 @@ test("with every shared slot taken, a read still goes to the source on its own",
   assert.deepEqual(Buffer.from(await other.arrayBuffer()), two);
   assert.deepEqual(Buffer.from(await playing.arrayBuffer()), one);
   assert.equal(reads.count, 1);
+});
+
+test("a probe that reaches the host first does not make the seek's main read wait behind it", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const file = filmBytes(4 * 1024 * 1024);
+  const ranges: string[] = [];
+  let mainArrived = () => {};
+  const main = new Promise<void>((resolve) => { mainArrived = resolve; });
+  // The probe is answered only once the main read has reached the host: a main read queued
+  // behind the probe never gets there, and the probe answers 503 after a second instead.
+  const server = http.createServer(async (req, res) => {
+    const range = String(req.headers.range ?? "");
+    ranges.push(range);
+    const match = /^bytes=(\d+)-(\d*)$/.exec(range)!;
+    const start = Number(match[1]);
+    const end = match[2] ? Number(match[2]) : file.length - 1;
+    if (match[2]) {
+      const arrived = await Promise.race([main.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), 1_000))]);
+      if (!arrived) return void res.writeHead(503).end();
+    } else mainArrived();
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${file.length}`, "accept-ranges": "bytes" });
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; server.closeAllConnections(); server.close(); });
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  const start = 2 * 1024 * 1024;
+
+  const probe = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=${start}-${start + 65_535}` } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const seek = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=${start}-` } });
+
+  const [probed, sought] = await Promise.all([probe, seek]);
+  assert.equal(probed.status, 206);
+  assert.deepEqual(Buffer.from(await probed.arrayBuffer()), file.subarray(start, start + 65_536));
+  assert.equal(sought.status, 206);
+  assert.deepEqual(Buffer.from(await sought.arrayBuffer()), file.subarray(start));
+});
+
+test("a reader that leaves while it waits for bytes does not keep the source read open", async (t) => {
+  const reads = new SharedRemoteReads({ tail: 4 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 50, maxReads: 4, staleMs: 60_000, silentMs: 60_000 });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  t.after(harness.close);
+  const file = filmBytes(2 * 1024 * 1024);
+  const host = await addonHost(t, file, "video/mp4", 256 * 1024);
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+
+  const first = await readThenDrop(harness, resourceId, 0, 128 * 1024);
+  // Joins the same read past what the host has sent so far, and waits there.
+  const waiting = new AbortController();
+  const joined = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=${first.length}-` }, signal: waiting.signal });
+  assert.equal(joined.status, 206);
+  const reader = joined.body!.getReader();
+  let got = 0;
+  while (got < 256 * 1024 - first.length) { const { value } = await reader.read(); got += value!.length; }
+  const closed = harness.waitForMediaClose(resourceId);
+  waiting.abort();
+  await reader.cancel().catch(() => undefined);
+  await closed;
+
+  await host.closed;
+  assert.equal(reads.count, 0, "the read closed once its idle time had passed");
+  assert.deepEqual(host.ranges, ["bytes=0-"]);
 });

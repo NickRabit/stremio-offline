@@ -37,6 +37,11 @@ export interface SharedReadLimits {
   idleMs: number;
   /** Reads held at once, across every film. */
   maxReads: number;
+  /** How long the source may send nothing, while it is not held back, before a new request
+   *  stops waiting on this read and goes to the source on its own. */
+  staleMs: number;
+  /** How long the source may send nothing before the transfer is dropped and asked again. */
+  silentMs: number;
 }
 
 export const SHARED_READ_LIMITS: SharedReadLimits = {
@@ -45,6 +50,8 @@ export const SHARED_READ_LIMITS: SharedReadLimits = {
   joinAhead: 1024 * 1024,
   idleMs: 5_000,
   maxReads: 4,
+  staleMs: 2_000,
+  silentMs: 10_000,
 };
 
 export class SharedRead {
@@ -60,6 +67,7 @@ export class SharedRead {
   closed = false;
   private chunks: Buffer[] = [];
   private lastPosition: number;
+  private lastArrival = Date.now();
   private waiting = new Set<() => void>();
   private idle: ReturnType<typeof setTimeout> | undefined;
   private settle!: { resolve: (answer: SharedReadAnswer) => void; reject: (error: unknown) => void };
@@ -76,6 +84,8 @@ export class SharedRead {
   covers(offset: number): boolean {
     if (this.closed || this.failed !== undefined) return false;
     if (this.answer && offset > this.answer.end) return false;
+    // A source that has stopped sending, though nobody holds it back, is no place to wait.
+    if (this.answer && this.filled - this.floor() < this.limits.ahead && Date.now() - this.lastArrival > this.limits.staleMs) return false;
     return offset >= this.base && offset <= this.filled + this.limits.joinAhead;
   }
 
@@ -90,7 +100,8 @@ export class SharedRead {
     if (!this.readers.delete(reader)) return;
     if (!this.readers.size) {
       this.lastPosition = reader.position;
-      if (!this.closed) {
+      if (this.failed !== undefined) this.close();
+      else if (!this.closed) {
         this.idle = setTimeout(() => this.close(), this.limits.idleMs);
         this.idle.unref?.();
       }
@@ -128,6 +139,8 @@ export class SharedRead {
   /** The bytes from the reader's position through `last`, as they arrive. */
   async *read(reader: SharedReader, last: number): AsyncGenerator<Buffer> {
     while (reader.position <= last) {
+      // The request went away while it waited; detach() woke it to say so.
+      if (!this.readers.has(reader)) return;
       if (this.closed) throw new Error("The shared source read was closed.");
       if (reader.position < this.base) throw new Error("The shared source read moved past this reader.");
       if (reader.position < this.filled) {
@@ -147,9 +160,34 @@ export class SharedRead {
   private async pour(body: AsyncIterable<Uint8Array>, reopen: ReopenSource, resumes: number): Promise<void> {
     const end = this.answer!.end;
     let source = body;
+    let silent: ReturnType<typeof setTimeout> | undefined;
+    const quiet = () => { if (silent) { clearTimeout(silent); silent = undefined; } };
+    // A transfer that stops sending mid-body would otherwise hold its readers until the
+    // HTTP client's own body timeout, minutes later; dropping it hands it to the resume below.
+    const watch = () => {
+      quiet();
+      const current = source as { destroy?: (error: Error) => void };
+      if (typeof current.destroy !== "function") return;
+      silent = setTimeout(() => current.destroy!(new Error("The source stopped sending.")), this.limits.silentMs);
+      silent.unref?.();
+    };
+    try {
+      await this.pourFrom(() => source, (next) => { source = next; }, watch, quiet, end, reopen, resumes);
+    } finally {
+      quiet();
+    }
+  }
+
+  private async pourFrom(
+    current: () => AsyncIterable<Uint8Array>, replace: (next: AsyncIterable<Uint8Array>) => void,
+    watch: () => void, quiet: () => void, end: number, reopen: ReopenSource, resumes: number,
+  ): Promise<void> {
     for (let resumed = 0; ;) {
       try {
-        for await (const chunk of source) {
+        watch();
+        for await (const chunk of current()) {
+          quiet();
+          this.lastArrival = Date.now();
           if (this.closed) return;
           const piece = Buffer.from(chunk.buffer, chunk.byteOffset, Math.min(chunk.byteLength, end + 1 - this.filled));
           if (piece.length) {
@@ -163,6 +201,8 @@ export class SharedRead {
             await new Promise<void>((resolve) => { this.waiting.add(resolve); });
           }
           if (this.closed) return;
+          this.lastArrival = Date.now();
+          watch();
         }
         if (this.closed) return;
         throw new Error("The source ended the transfer early.");
@@ -170,15 +210,16 @@ export class SharedRead {
         if (this.closed) return;
         if (resumed >= resumes) return this.fail(error);
         resumed += 1;
-        try { source = await reopen(this.filled, this.controller.signal); }
+        quiet();
+        try { replace(await reopen(this.filled, this.controller.signal)); }
         catch (refused) { if (!this.closed) this.fail(refused); return; }
       }
     }
   }
 
   private fail(error: unknown): void {
+    // It keeps its slot until its last reader has gone: the bytes it holds are still memory.
     this.failed = error;
-    this.released(this);
     this.notify();
     if (!this.readers.size) this.close();
   }

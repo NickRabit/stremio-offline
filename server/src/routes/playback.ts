@@ -960,21 +960,26 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // A player's own reads of the film share one read of the source (see SharedRemoteReads).
     const sharedRange = req.method === "GET" && !internal && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     let shared: { read: SharedRead; reader: SharedReader } | undefined;
-    if (sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
+    const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
+    if (!cached && sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
       const start = Number(sharedRange[1]);
       const joined = sharedReads.join(cacheKey, start);
+      // A request that leaves while it waits for bytes must not keep the read alive.
+      if (joined) res.once("close", () => joined.read.detach(joined.reader));
       if (joined && await serveShared(res, joined, start, sharedRange[2] ? Number(sharedRange[2]) : undefined)) {
         log("DEBUG", "Served a read from the source read already open", { req: req.id, range: askedRange });
         return;
       }
       if (res.destroyed || res.writableEnded) return;
-      shared = sharedReads.open(cacheKey, start);
+      // Only an open-ended read opens one: a bounded probe asks the source for its 64 KiB and no
+      // more, so a main read that joined it would wait for nothing it could use.
+      if (!sharedRange[2]) shared = sharedReads.open(cacheKey, start);
       if (shared) {
         const { read, reader } = shared;
         res.once("close", () => { read.refuse(); read.detach(reader); });
       }
     }
-    const held = req.method === "HEAD" || alreadySent || shared ? undefined : rangeCache.get(cacheKey, askedRange);
+    const held = shared ? undefined : cached;
     if (held) {
       // A reader that opens a film reads its header and stops; what it needs is here, and the
       // source hears nothing. Only a reader that keeps going is handed on to it, from where this
@@ -1164,9 +1169,17 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
           const waiting = new AbortController();
           const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
-          let again: Response;
-          try { again = await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
-          finally { clearTimeout(timer); }
+          let again: Response | undefined;
+          try {
+            // A host that refuses the reconnect for a moment is asked again, as a first read is.
+            for (let attempt = 1; !again; attempt += 1) {
+              try { again = await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
+              catch (error) {
+                if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= REFUSAL_ATTEMPTS) throw error;
+                await sleep(REFUSAL_RETRY_MS * 2 ** (attempt - 1));
+              }
+            }
+          } finally { clearTimeout(timer); }
           const resumedAt = /^bytes (\d+)-/.exec(again.headers.get("content-range") ?? "");
           if (again.status !== 206 || Number(resumedAt?.[1]) !== at || !again.body) {
             try { void again.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
