@@ -757,6 +757,41 @@ host thus corrupted the stream instead of only delaying it.
 - The player does not count waiting after a seek as a stall until playback has resumed
   and run for a second, so seeks alone no longer offer a lower quality.
 
+### 10. iPhone direct play after 0.7.234: what WebKit really sends
+
+Measured in December 2026 with timing logs on a copy of the owner's data, the owner's
+iPhone over a VPN, against Chrome on a Mac over the same VPN. Every iOS browser runs
+WebKit, so iOS Chrome reads exactly as Safari does.
+
+**What the first fix missed.** WebKit bounds its main reads (`bytes=S-(size-1)`, or to
+where the index starts), so the shared read of 0.7.234 -- opened only for open-ended
+reads -- never served an iPhone request. At a seek WebKit sends 10–45 sequential 64 KiB
+probes on both sides of the main read, from about 4 MiB before it to 8 MiB after, and
+sometimes before the main read itself. It reads the head and the index at the end twice
+before the first frame.
+
+**Fixes:**
+- A read longer than 1 MiB opens a shared read, for WebKit from 3 MiB before it. A WebKit
+  read keeps its first 12 MiB, so the probes around the seek point are served after the
+  main read has raced on; a request joins those blocks only if it ends inside them.
+- A WebKit probe that nothing holds reads a 4 MiB block from 1 MiB before it, and the
+  next probes come from that block. Main reads never join a block.
+- An idle read keeps its slot until a new read needs one, so the second pass over the
+  head is served from memory. It lets go of its source connection whenever another
+  request of the film goes to the source, and asks again from where it stopped once it
+  is wanted: a host that allows one connection is never asked twice at once.
+- A source that answers the earlier start with less than was asked (one that caps each
+  answer) is asked once more for the request's own range and not led again.
+
+**Result** (iPhone, VPN): first frame 4.1–6.4 s → 3.0–4.7 s; seeks 1.3–3.2 s with
+outliers to 15 s → 1.2–2.5 s, worst 4.2 s; source requests per film 24–172 → 7–25.
+Chrome on the Mac: 1.8 s and 0.5–0.7 s. Most proxied requests now take 3–8 ms; what is
+left is WebKit's serial requests, each one VPN round trip.
+
+**Not yet done:** serve WebKit's first head and tail requests from the bytes the
+server's own probe of the source already read; keep a shared read whose opener left
+before the source answered; prefetch the head and the index when direct play starts.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.
