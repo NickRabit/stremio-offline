@@ -601,8 +601,6 @@ export const it: Catalog = {
   "detail.willPlay": "In riproduzione",
   "detail.willPlayChoose": "scegli premendo Riproduci: la regola delle fonti non ha ammesso alcuna versione",
   "detail.tech.added": "Aggiunto",
-  "detail.sourceOnPlay": "scelta alla riproduzione",
-  "detail.showSources": "Mostra fonti",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "mancano {minutes} min",
   "detail.originalLanguage": "Lingua originale {language}",

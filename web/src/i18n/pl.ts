@@ -603,8 +603,6 @@ export const pl: Catalog = {
   "detail.willPlay": "Do odtworzenia",
   "detail.willPlayChoose": "wybierzesz po naciśnięciu Odtwórz — reguła źródeł nie dopuściła żadnej wersji",
   "detail.tech.added": "Dodano",
-  "detail.sourceOnPlay": "wybierane przy odtwarzaniu",
-  "detail.showSources": "Pokaż źródła",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "zostało {minutes} min",
   "detail.originalLanguage": "Język oryginalny {language}",

@@ -601,8 +601,6 @@ export const es: Catalog = {
   "detail.willPlay": "Se reproducirá",
   "detail.willPlayChoose": "eliges al pulsar Reproducir: la regla de fuentes no admitió ninguna versión",
   "detail.tech.added": "Añadido",
-  "detail.sourceOnPlay": "se elige al reproducir",
-  "detail.showSources": "Mostrar fuentes",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "quedan {minutes} min",
   "detail.originalLanguage": "Idioma original {language}",

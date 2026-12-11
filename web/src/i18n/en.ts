@@ -656,8 +656,6 @@ export const en = {
   "detail.willPlay": "Will play",
   "detail.willPlayChoose": "you choose when you press Play — the source rule allowed no version",
   "detail.tech.added": "Added",
-  "detail.sourceOnPlay": "chosen when you press Play",
-  "detail.showSources": "Show sources",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "{minutes} min left",
   "detail.originalLanguage": "Original language {language}",

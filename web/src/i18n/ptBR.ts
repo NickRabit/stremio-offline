@@ -601,8 +601,6 @@ export const ptBR: Catalog = {
   "detail.willPlay": "Vai reproduzir",
   "detail.willPlayChoose": "você escolhe ao apertar Reproduzir — a regra de fontes não aceitou nenhuma versão",
   "detail.tech.added": "Adicionado",
-  "detail.sourceOnPlay": "escolhida ao reproduzir",
-  "detail.showSources": "Mostrar fontes",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "faltam {minutes} min",
   "detail.originalLanguage": "Idioma original {language}",

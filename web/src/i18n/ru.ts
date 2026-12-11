@@ -603,8 +603,6 @@ export const ru: Catalog = {
   "detail.willPlay": "Будет воспроизведено",
   "detail.willPlayChoose": "выберете после нажатия «Воспроизвести» — правило источников не пропустило ни одной версии",
   "detail.tech.added": "Добавлено",
-  "detail.sourceOnPlay": "выбирается при воспроизведении",
-  "detail.showSources": "Показать источники",
   "episodes.minutes": "{minutes} мин",
   "episodes.remaining": "осталось {minutes} мин",
   "detail.originalLanguage": "Оригинальный язык {language}",

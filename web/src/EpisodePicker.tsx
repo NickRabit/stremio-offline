@@ -27,8 +27,6 @@ interface Props {
   selectedKey: string | null;
   onPick: (key: string) => void;
   loading: boolean;
-  /** Where a season change sends its first episode, when that is not a pick (a preview that reads nothing yet). */
-  onSeasonPick?: (key: string) => void;
   season: number | null;
   onSeason: (season: number) => void;
   headClassName?: string;
@@ -57,7 +55,7 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
  *  focus back on that row instead of losing it to the page. */
 let pressedKey: string | null = null;
 
-export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu }: Props): JSX.Element {
+export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu }: Props): JSX.Element {
   const { locale } = useI18n();
   const seasonStrip = useRef<HTMLDivElement>(null);
   const watchedMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -88,7 +86,7 @@ export function EpisodePicker({ episodes, selectedKey, onPick, onSeasonPick, loa
     onSeason(next);
     const first = episodes.filter((episode) => episode.season === next)
       .sort((a, b) => (a.episode ?? Number.MAX_SAFE_INTEGER) - (b.episode ?? Number.MAX_SAFE_INTEGER))[0];
-    if (first && first.key !== selectedKey) (onSeasonPick ?? onPick)(first.key);
+    if (first && first.key !== selectedKey) onPick(first.key);
   };
 
   return <div className="catalogue-episodes">
