@@ -121,6 +121,31 @@ test("a host that echoes a request past the end as its end and total is held to 
   assert.equal(await reader.settled(block), true);
 });
 
+test("a read past the end of a film whose size is known is out of range, and the host is not asked", async () => {
+  const opens: string[] = [];
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged(opens));
+  await assert.rejects(reader.take("film", SIZE + 10, ranged(opens)), (error: unknown) => error instanceof RangeNotSatisfiable && error.contentRange === `bytes */${SIZE}`);
+  assert.deepEqual(opens, ["bytes=0-15"]);
+});
+
+test("the size of an address whose blocks have expired is not held against a new file behind it", async () => {
+  let now = 0;
+  const reader = new RemoteReadAhead(16, 1024, 1_000, 30_000, () => now);
+  await reader.fill("film", 0, ranged([]));
+  now = 5_000;
+  const bigger = Buffer.alloc(200, 7);
+  const opens: string[] = [];
+  const block = await reader.take("film", 150, async (range) => {
+    opens.push(range);
+    const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range)!;
+    const end = Math.min(Number(to), 199);
+    return new Response(bigger.subarray(Number(from), end + 1), { status: 206, headers: { "content-range": `bytes ${from}-${end}/200` } });
+  });
+  assert.equal(block.size, 200);
+  assert.deepEqual(opens, ["bytes=150-165"]);
+});
+
 test("a block whose body stops short of the end of the file is still dropped", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   const answer = async () => new Response(file.subarray(56, 60), { status: 206, headers: { "content-range": `bytes 56-63/${SIZE}` } });

@@ -64,7 +64,14 @@ export class RemoteReadAhead {
 
   /** The size of the file the blocks of `key` say they belong to, when one has been read. */
   sizeOf(key: string): number | undefined {
-    return (this.blocks.get(key) ?? []).find((block) => block.failed === undefined && block.size > 0)?.size;
+    // The newest block still within its time decides: an address reused for another file after
+    // the old blocks expired must not be held to the old size.
+    let newest: ReadAheadBlock | undefined;
+    for (const block of this.blocks.get(key) ?? []) {
+      if (block.failed !== undefined || block.size <= 0 || this.now() - block.at > this.ttlMs) continue;
+      if (!newest || block.at > newest.at) newest = block;
+    }
+    return newest?.size;
   }
 
   /** The block holding `offset`, or the one still being read that will hold it. */
@@ -99,6 +106,8 @@ export class RemoteReadAhead {
     const from = fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset;
     // Nothing is asked for past the end of a file whose size is known.
     const size = this.sizeOf(key);
+    // A read past the end of a file whose size is known is out of range: the host is not asked.
+    if (size !== undefined && offset >= size) throw new RangeNotSatisfiable(`bytes */${size}`);
     if (size !== undefined && from < size) bytes = Math.min(bytes, size - from);
     const block = held ?? await this.fill(key, from, open, bytes, user);
     if (held) {
