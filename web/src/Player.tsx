@@ -243,6 +243,11 @@ const CONVERSION_SETTLE_S = 4;
 /** How long a stall in that stretch may last before it counts after all: a handover hiccup is
  *  over within about a second, a link that cannot deliver is not. */
 const EARLY_STALL_GRACE_MS = 2_000;
+/** After a seek the element may wait for data at the new spot -- Safari reports the seek done
+ *  before it has any -- so a stall within this long of it, before playback resumed, is the seek
+ *  loading. It counts only when playback has not resumed SEEK_STALL_GRACE_MS later. */
+const SEEK_SETTLE_MS = 10_000;
+const SEEK_STALL_GRACE_MS = 4_000;
 const lowerQuality = (current: number | null) => current === null || current === 1080 ? 720 : current === 720 ? 480 : null;
 
 /** Files routinely tag several tracks with the same language, so a track has to be
@@ -499,6 +504,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const bufferTimerRef = useRef<number | undefined>(undefined);
   /** A stall inside a conversion's first two segments, waiting to see whether playback resumes. */
   const earlyStallRef = useRef<number | undefined>(undefined);
+  /** When the element last began a seek it has not played on from yet. */
+  const seekBeganAtRef = useRef<number | null>(null);
   const [qualityHint, setQualityHint] = useState<number | null>(null);
   const [speedHint, setSpeedHint] = useState(false);
   const [downloadState, setDownloadState] = useState<"idle" | "busy" | "done">("idle");
@@ -989,7 +996,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     if (!open || !stream?.playable || !videoRef.current) return;
     let disposed = false; const video = videoRef.current; const epoch = ++seekEpochRef.current;
     setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(null);
-    timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null;
+    timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
     decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = false; lostWhilePausedRef.current = false; escalateRef.current = false; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(0);
@@ -1384,6 +1391,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     showBufferSoon();
     const video = videoRef.current;
     if (!video || video.seeking || seekingRef.current) return;
+    if (seekBeganAtRef.current !== null && Date.now() - seekBeganAtRef.current < SEEK_SETTLE_MS) {
+      earlyStallRef.current ??= window.setTimeout(() => {
+        earlyStallRef.current = undefined;
+        if (!seekingRef.current) countStall();
+      }, SEEK_STALL_GRACE_MS);
+      return;
+    }
     if (modeRef.current === "direct" ? video.currentTime < 1 : video.currentTime < CONVERSION_SETTLE_S) {
       if (modeRef.current === "direct" || earlyStallRef.current !== undefined) return;
       earlyStallRef.current = window.setTimeout(() => {
@@ -2127,7 +2141,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           // A failed seek or track change leaves the lock off. Playing again means it recovered.
           setPlaybackFailed(false);
           cancelNext();
-        }} onPause={() => setPaused(true)} onSeeking={cancelNext} onSeeked={reportSeek}
+        }} onPause={() => setPaused(true)} onSeeking={() => { seekBeganAtRef.current = Date.now(); cancelEarlyStall(); cancelNext(); }} onSeeked={reportSeek}
         onEnded={() => { void playbackEnded(); }}
         onTimeUpdate={(event) => {
           const absolute = offsetRef.current + event.currentTarget.currentTime;
@@ -2155,7 +2169,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           if (scrub === null && !seekingRef.current) showTime(absolute);
         }}
         onDurationChange={(event) => { const value = event.currentTarget.duration; if (Number.isFinite(value) && modeRef.current === "direct") setDuration(value); }}
-        onWaiting={noteStall} onPlaying={() => { playedRef.current = true; lostRecoveredRef.current = false; clearBuffering(); }}
+        onWaiting={noteStall} onPlaying={() => { playedRef.current = true; seekBeganAtRef.current = null; lostRecoveredRef.current = false; clearBuffering(); }}
         onError={(event) => {
           if (event.target !== event.currentTarget) return;
           if (seekInFlightRef.current || abandonedRef.current) return;

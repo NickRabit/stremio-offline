@@ -1536,6 +1536,49 @@ describe("Player stall advice", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  /** The element's own seek, as Safari runs it: `seeked` arrives before the data at the new spot,
+   *  so `waiting` follows it, and `playing` once the data is there. */
+  const seekThenWait = async (seconds: number, plays: boolean) => {
+    const video = host.querySelector("video")!;
+    let seeking = true;
+    Object.defineProperty(video, "seeking", { configurable: true, get: () => seeking });
+    Object.defineProperty(video, "currentTime", { configurable: true, get: () => seconds, set: () => undefined });
+    await act(async () => { video.dispatchEvent(new Event("seeking")); });
+    seeking = false;
+    await act(async () => { video.dispatchEvent(new Event("seeked")); });
+    await act(async () => { video.dispatchEvent(new Event("waiting")); });
+    if (plays) await act(async () => { video.dispatchEvent(new Event("playing")); });
+  };
+
+  it("does not count a direct stream loading where the viewer jumped as stalling", async () => {
+    sessionShape = { acceleration: true };
+    await render();
+    for (const at of [600, 1420, 1500]) await seekThenWait(at, true);
+    await flush();
+    expect(hint()).toBeNull();
+  });
+
+  it("still counts stalls once playback has resumed after a seek", async () => {
+    sessionShape = { acceleration: true };
+    await render();
+    await seekThenWait(600, true);
+    await stallAt(640);
+    expect(hint()).not.toBeNull();
+  });
+
+  it("counts seeks that never resume, so a link that cannot deliver after a jump is still advised", async () => {
+    sessionShape = { acceleration: true };
+    await render();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      for (const at of [600, 1420, 1500]) {
+        await seekThenWait(at, false);
+        await act(async () => { vi.advanceTimersByTime(4_500); });
+      }
+      expect(hint()).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not count early stalls that resume within the grace", async () => {
     sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", acceleration: true };
     await render();
