@@ -2452,6 +2452,60 @@ test("a player's read over held blocks goes on from the first byte of a block go
   assert.deepEqual(host.ranges.slice(asked), [`bytes=${5 * BLOCK}-${7 * BLOCK - 10}`]);
 });
 
+test("a WebKit player's first reads of the start join the read the server opened for it when the session began", async (t) => {
+  // As at every iPhone start: Safari asked for two bytes and then for the start, one after the
+  // other, and each waited for the source.
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(8 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await trackedHost(t, (req, res) => { setTimeout(() => answerPart(req, res, file, "video/mp4"), 150); });
+  const harness = await mount(new RemoteReadAhead(), {
+    sharedReads: roomyReads(),
+    httpSourceOf: async () => ({ url: `${host.base}/film.mp4` }) as StreamItem,
+    internalMediaRequest: (req) => "token" in req.query,
+  });
+  t.after(harness.close);
+  const port = process.env.PORT;
+  process.env.PORT = new URL(harness.base).port;
+  t.after(() => { if (port === undefined) delete process.env.PORT; else process.env.PORT = port; });
+  const touched: string[] = [];
+  harness.playback.touch = (id: string) => { touched.push(id); };
+  harness.playback.start = async (stream: StreamItem) => ({ id: "pb_direct", mode: "direct", url: registry.path(stream), offset: 0 });
+  const started = await fetch(`${harness.base}/api/playback`, { method: "POST", headers: { "x-user": "ada", "user-agent": SAFARI, "content-type": "application/json" }, body: "{}" });
+  assert.equal(started.status, 201);
+  const { url } = await started.json() as { url: string };
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(touched, [], "the server's own read is not the player asking for the session");
+  for (const [from, to] of [[0, 1], [0, last]]) {
+    const answer = await fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` } });
+    assert.equal(answer.headers.get("content-range"), `bytes ${from}-${to}/${file.length}`);
+    assert.deepEqual(await bodyOf(answer), file.subarray(from, to + 1), `bytes ${from}-${to}`);
+  }
+  assert.deepEqual(host.requests.map((request) => String(request.headers.range)), ["bytes=0-"]);
+});
+
+test("a session Chrome or a conversion plays opens no read of the start for it", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(1024 * 1024);
+  const host = await trackedHost(t, (req, res) => answerPart(req, res, file, "video/mp4"));
+  const harness = await mount(new RemoteReadAhead(), {
+    sharedReads: roomyReads(),
+    httpSourceOf: async () => ({ url: `${host.base}/film.mp4` }) as StreamItem,
+    internalMediaRequest: (req) => "token" in req.query,
+  });
+  t.after(harness.close);
+  const port = process.env.PORT;
+  process.env.PORT = new URL(harness.base).port;
+  t.after(() => { if (port === undefined) delete process.env.PORT; else process.env.PORT = port; });
+  for (const [agent, mode] of [[CHROME_MAC, "direct"], [SAFARI, "remux"]] as const) {
+    harness.playback.start = async (stream: StreamItem) => ({ id: `pb_${mode}`, mode, url: mode === "direct" ? registry.path(stream) : "/api/playback/pb/0/master.m3u8", offset: 0 });
+    const started = await fetch(`${harness.base}/api/playback`, { method: "POST", headers: { "x-user": "ada", "user-agent": agent, "content-type": "application/json" }, body: "{}" });
+    assert.equal(started.status, 201);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(host.requests, []);
+});
+
 test("a source that answers past what was asked for hands the browser only its own range", async (t) => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
   const file = filmBytes(8 * 1024 * 1024);

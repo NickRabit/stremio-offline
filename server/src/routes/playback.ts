@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
+import { internalUrl } from "../internal-url.js";
 import { acceptedEncodings } from "../static-assets.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { INTERNAL_TOKEN } from "../auth.js";
@@ -210,6 +211,24 @@ const WEBKIT_LEAD = 3 * 1024 * 1024;
 const PROBE_BLOCK = 4 * 1024 * 1024;
 const PROBE_BLOCK_LEAD = 1024 * 1024;
 /** Safari and every iOS browser (all of them run WebKit), and AirPlay's AVPlayer. */
+/** Opens the read of the start of a film a WebKit player is about to play, through the media
+ *  route, and leaves it as soon as the source has answered: the read goes on as a shared read
+ *  (see SharedRemoteReads), and the player's own read of the start joins it a moment later
+ *  instead of waiting for the source. Safari asks for two bytes first, and only then for the
+ *  start, so the source's answer is usually there before the player asks. */
+const openStart = async (path: string, agent: string): Promise<void> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await fetch(internalUrl(path), { headers: { range: "bytes=0-", "user-agent": agent, "x-opening-read": "1" }, signal: controller.signal });
+    await response.body?.getReader().read();
+  } catch { /* The player's own read asks the source then. */ }
+  finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+};
+
 const webkitPlayer = (req: express.Request): boolean => {
   const agent = String(req.headers["user-agent"] ?? "");
   return /AppleWebKit|AppleCoreMedia/.test(agent) && !/Chrome\/|Chromium\/|Edg\//.test(agent);
@@ -469,6 +488,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const user = currentUser(req);
     stats.activity.record({ kind: "playback", title: safeSourceText(playbackMeta(prepared.stream).title, prepared.stream) ?? "", userId: user?.id, username: user?.username });
     res.status(201).setHeader("cache-control", "private, no-store").json({ ...playbackResponse(started), subtitleIds });
+    // A WebKit player waits for each of its first reads in turn; the read of the start is opened
+    // for it now (see openStart).
+    if (started.mode === "direct" && !remote && /^https?:/i.test(prepared.stream.url ?? "") && webkitPlayer(req) && !req.body.capabilities?.airplay) {
+      void openStart(started.url, String(req.headers["user-agent"] ?? ""));
+    }
   }));
   app.use("/api/playback/:id", (req, res, next) => {
     const id = String(req.params.id);
@@ -658,6 +682,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     res.setHeader("x-accel-buffering", "no");
     if ("url" in req.query || "headers" in req.query) throw new ResourceError(400, "UNSAFE_SOURCE_INPUT");
     const internal = internalMediaRequest(req);
+    // The server's own read of the start of a film a WebKit player is about to play (see
+    // `openStart`): routed as that player's read, so that its answer is there for the player.
+    const opening = internal && req.headers["x-opening-read"] === "1";
     const grant = airplayRequest(req);
     const resource = mediaResources.get(String(req.params.resourceId), grant?.owner.sid ?? currentSession(req)?.sid, "media", internal);
     // A TV addon's player has no playback session; its grant names the viewing instead.
@@ -807,7 +834,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
     const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
-    if (ownedSession) {
+    if (ownedSession && !opening) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);
       res.once("close", () => clearInterval(heartbeat));
@@ -913,7 +940,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const bounded = !internal && req.method === "GET" ? /^bytes=(\d+)-(\d+)$/.exec(askedRange) : null;
     const heldRead = !!bounded && Number(bounded[2]) >= Number(bounded[1])
       && remoteReadAhead.holds(blockKey, Number(bounded[1]), Number(bounded[2]));
-    const wanted = (internal || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
+    const wanted = ((internal && !opening) || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
       && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname)
       ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {
@@ -1020,7 +1047,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       }
     }
     // A player's own reads of the film share one read of the source (see SharedRemoteReads).
-    const sharedRange = req.method === "GET" && !internal && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
+    const sharedRange = req.method === "GET" && (!internal || opening) && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     let shared: { read: SharedRead; reader: SharedReader } | undefined;
     let sharedFrom = 0;
     const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
