@@ -68,11 +68,23 @@ export class RemoteReadAhead {
     return undefined;
   }
 
+  /** Whether blocks held here, or still being read, reach over every byte from `from` to `to`
+   *  inclusive: a read of those bytes needs nothing more from the host. */
+  holds(key: string, from: number, to: number): boolean {
+    for (let position = from; position <= to;) {
+      const block = this.find(key, position);
+      if (!block) return false;
+      position = block.end;
+    }
+    return true;
+  }
+
   /** The block holding `offset` once its answer has arrived, joining a read already under way
    *  or starting one -- from `fillFrom`, `bytes` long, when it has to start one. */
   async take(key: string, offset: number, open: OpenRange, fillFrom = offset, bytes = this.blockBytes): Promise<ReadAheadBlock> {
     const held = this.find(key, offset);
-    if (!held) return this.fill(key, fillFrom, open, bytes);
+    // A block that would not reach `offset` starts at it instead.
+    if (!held) return this.fill(key, fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset, open, bytes);
     await held.ready;
     return held;
   }

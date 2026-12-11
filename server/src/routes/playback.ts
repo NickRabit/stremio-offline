@@ -1,6 +1,7 @@
 import type express from "express";
 import { once } from "node:events";
 import { open, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -88,6 +89,8 @@ type BufferedSendFileOptions = NonNullable<Parameters<express.Response["sendFile
 /** How many bounded blocks one media-server read is served from before the rest of it is taken as
  *  one ordinary transfer: a probe's jump fits in them, a conversion reading the film does not. */
 const READ_AHEAD_BLOCKS = 2;
+/** WebKit asks for a film's parts from 64 KiB boundaries. */
+const WEBKIT_ALIGN = 64 * 1024;
 const READ_AHEAD_GRACE_MS = 50;
 /** Tries at a host refusing connections, 250 ms apart and doubling: 3.75 s in all. */
 const REFUSAL_ATTEMPTS = 5;
@@ -276,14 +279,14 @@ const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock
  *  byte it reached. */
 async function writeBlocks(
   res: express.Response, readAhead: RemoteReadAhead, key: string, first: ReadAheadBlock,
-  position: number, last: number, open: OpenRange, signal: AbortSignal, progress = { position },
+  position: number, last: number, open: OpenRange, signal: AbortSignal, progress = { position }, maxBlocks = READ_AHEAD_BLOCKS,
 ): Promise<number> {
   res.status(206);
   if (first.contentType) res.setHeader("content-type", servedMediaType(first.contentType));
   res.setHeader("accept-ranges", "bytes");
   res.setHeader("content-range", `bytes ${position}-${last}/${first.size}`);
   res.setHeader("content-length", String(last - position + 1));
-  for (let blocks = 0; position <= last && blocks < READ_AHEAD_BLOCKS; blocks += 1) {
+  for (let blocks = 0; position <= last && blocks < maxBlocks; blocks += 1) {
     const block = blocks === 0 ? first : await readAhead.take(key, position, open);
     for await (const piece of readAhead.read(block, position, last + 1)) {
       if (res.destroyed) return position;
@@ -888,6 +891,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     };
     const askedRange = String(req.headers.range ?? "");
     let alreadySent = 0;
+    // Blocks are kept under the source itself, not under the resource that read them: the
+    // detail's probe of a film and the player's session reach it through different resources,
+    // and the player's first reads are the very bytes the probe has just read.
+    const blockKey = `addon:${createHash("sha256").update(JSON.stringify([raw, stream.behaviorHints?.proxyHeaders?.request ?? {}])).digest("hex")}`;
     // An internal ranged read is served from bounded blocks: a demuxer jumping between a film's
     // header and an index at its end asks the host for each block once, not once per jump. A
     // playlist, or a host that answers a bounded read with anything but that part of the file,
@@ -899,11 +906,15 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const webkitProbe = !!probe && Number(probe[1]) > 0 && Number(probe[2]) >= Number(probe[1])
       && Number(probe[2]) - Number(probe[1]) + 1 <= PROBE_BYTES
       && !sharedReads.covers(cacheKey, Number(probe[1]), Number(probe[2])) && !rangeCache.get(cacheKey, askedRange);
-    const wanted = (internal || webkitProbe) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
+    // A player's bounded read whose every byte the blocks already hold is answered from them.
+    const bounded = !internal && req.method === "GET" ? /^bytes=(\d+)-(\d+)$/.exec(askedRange) : null;
+    const heldRead = !!bounded && Number(bounded[2]) >= Number(bounded[1])
+      && remoteReadAhead.holds(blockKey, Number(bounded[1]), Number(bounded[2]));
+    const wanted = (internal || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
       && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname)
       ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {
-      const key = `addon:${cacheKey}`;
+      const key = blockKey;
       const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
       let silent = false;
       let landingIsFile = false;
@@ -936,9 +947,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const asked = wanted[2] ? Number(wanted[2]) : undefined;
       let first: ReadAheadBlock | undefined;
       try {
-        first = webkitProbe
+        // A demuxer's block starts at the 64 KiB boundary below what it asked for, which is where
+        // a WebKit player asks for the same part of the film.
+        first = webkitProbe && !heldRead
           ? await remoteReadAhead.take(key, start, open, Math.max(0, start - PROBE_BLOCK_LEAD), PROBE_BLOCK)
-          : await remoteReadAhead.take(key, start, open);
+          : await remoteReadAhead.take(key, start, open, start - start % WEBKIT_ALIGN);
         // Judged on where the host really answered from: a redirect may lead to a manifest.
         if ((first.contentType && PLAYLIST_TYPE.test(first.contentType)) || /\.(m3u8|mpd)$/i.test(new URL(first.url || raw).pathname)) throw new UnexpectedAnswer();
         if (start === 0 && rangeStartsAtZero(askedRange)
@@ -972,7 +985,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         res.once("close", () => closed.abort());
         const progress = { position: start };
         let broke = false;
-        try { await writeBlocks(res, remoteReadAhead, key, first, start, last, open, closed.signal, progress); }
+        try { await writeBlocks(res, remoteReadAhead, key, first, start, last, open, closed.signal, progress, heldRead ? Number.POSITIVE_INFINITY : READ_AHEAD_BLOCKS); }
         // A block the host cut short is picked up below, from the byte it stopped at, by the
         // ordinary transfer and its resumes.
         catch (error) {
@@ -986,7 +999,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         if (res.destroyed) return;
         if (!broke && progress.position > last) {
-          if (webkitProbe) log("DEBUG", "Answered a probe from read-ahead blocks", { req: req.id, range: askedRange });
+          if (heldRead) log("DEBUG", "Served a read from blocks already held", { req: req.id, range: askedRange });
+          else if (webkitProbe) log("DEBUG", "Answered a probe from read-ahead blocks", { req: req.id, range: askedRange });
           return void res.end();
         }
         if (!broke && !await stillReading(res)) return;

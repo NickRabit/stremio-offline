@@ -916,7 +916,8 @@ test("an addon read longer than the blocks is handed on to the host from where t
   assert.equal(response.status, 206);
   assert.equal(response.headers.get("content-range"), `bytes 1000-${size - 1}/${size}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(1000));
-  assert.deepEqual(host.ranges, ["bytes=1000-1049575", "bytes=1049576-2098151", "bytes=2098152-"]);
+  // The first block starts at the 64 KiB boundary below the read, where WebKit would ask.
+  assert.deepEqual(host.ranges, ["bytes=0-1048575", "bytes=1048576-2097151", "bytes=2097152-"]);
 });
 
 test("an addon host that has gone quiet is given up on after one header wait, and the next read waits less", async (t) => {
@@ -2238,6 +2239,57 @@ test("Safari's probes before its main read share one block, and the main read af
   const got = Buffer.from(await whole.arrayBuffer());
   assert.equal(got.length, file.length - main);
   assert.deepEqual(got, file.subarray(main));
+});
+
+test("a player's first reads are served from the blocks the probe of the film has just read, though it reaches the film through another resource", async (t) => {
+  // As at every iPhone start: the detail's probe read the head and the index at the end, and
+  // three seconds later the player asked the source for the same bytes again, one after another.
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(12 * MIB);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const probeId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const playerId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  assert.notEqual(probeId, playerId);
+  // The probe reads the head, and the index from where its box begins, which is no 64 KiB boundary.
+  const index = file.length - 700_000;
+  for (const from of [0, index]) {
+    const controller = new AbortController();
+    const response = await fetch(`${harness.base}/api/media/${probeId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${from}-` }, signal: controller.signal });
+    assert.equal(response.status, 206);
+    const got = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual(got.subarray(0, 4096), file.subarray(from, from + 4096));
+  }
+  const asked = host.ranges.length;
+  // What WebKit asks for first: two bytes, the head, and the index from the 64 KiB boundary below it.
+  const aligned = index - index % 65_536;
+  for (const [from, to] of [[0, 1], [0, 1445], [aligned, last], [last - 7792, last], [aligned + 40_297, last - 7793]]) {
+    const answer = await fetch(`${harness.base}/api/media/${playerId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` } });
+    assert.equal(answer.status, 206);
+    assert.equal(answer.headers.get("content-range"), `bytes ${from}-${to}/${file.length}`);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1), `bytes ${from}-${to}`);
+  }
+  assert.deepEqual(host.ranges.slice(asked), [], "the player's first reads asked the source again");
+});
+
+test("a bounded read the blocks hold only in part is still answered whole", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(8 * MIB);
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const controller = new AbortController();
+  const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: "bytes=0-" }, signal: controller.signal });
+  await probe.body!.getReader().read();
+  controller.abort();
+  for (const [from, to] of [[0, 3 * MIB], [MIB - 10, MIB + 10], [5 * MIB, 6 * MIB]]) {
+    const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` } });
+    assert.equal(answer.status, 206);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1), `bytes ${from}-${to}`);
+  }
 });
 
 test("a source that answers past what was asked for hands the browser only its own range", async (t) => {
