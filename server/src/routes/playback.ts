@@ -1498,7 +1498,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           if (!resumed && breaks === 1) {
             // Asked once at once; the refusals the old wait covered get that wait, then their tries.
             let first: Response | undefined;
-            try { first = await ask(1); } catch (error) { if (signal.aborted) throw error; }
+            // A host that took the connection and never answered has had its one header wait.
+            try { first = await ask(1); } catch (error) { if (signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error; }
             if (first?.status === 206) again = first;
             else {
               try { void first?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }

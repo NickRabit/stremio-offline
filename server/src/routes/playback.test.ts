@@ -1042,6 +1042,36 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
   });
 }
 
+test("a player's transfer picked up at once from a host that never answers waits one header wait, not two", async (t) => {
+  // From the Grok review: the immediate pick-up of a shared read that ran out its header wait was
+  // asked again for a second full wait.
+  const harness = await mount(new RemoteReadAhead(), { SOURCE_HEADER_MS: 300 });
+  t.after(harness.close);
+  const file = filmBytes(40 * 1024 * 1024);
+  let long = 0;
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range));
+    if (part.end - part.start > 2 * 1024 * 1024) {
+      long += 1;
+      if (long === 1) {
+        res.writeHead(206, part.headers);
+        res.write(file.subarray(part.start, part.start + 300_000));
+        setTimeout(() => res.destroy(), 20);
+        return;
+      }
+      return; // takes the connection, never answers
+    }
+    res.writeHead(206, part.headers);
+    res.end(file.subarray(part.start, part.end + 1));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  const from = 6 * 1024 * 1024;
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": "okhttp/5.1.0", range: `bytes=${from}-` } });
+  assert.equal(response.status, 206);
+  await assert.rejects(response.arrayBuffer(), "the response is cut");
+  assert.equal(long, 2, `asked once at once, and not again after its wait: ${JSON.stringify(host.ranges)}`);
+});
+
 test("a media-server block that breaks off is picked up where it stopped", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
   t.after(harness.close);
