@@ -788,9 +788,50 @@ outliers to 15 s → 1.2–2.5 s, worst 4.2 s; source requests per film 24–172
 Chrome on the Mac: 1.8 s and 0.5–0.7 s. Most proxied requests now take 3–8 ms; what is
 left is WebKit's serial requests, each one VPN round trip.
 
-**Not yet done:** serve WebKit's first head and tail requests from the bytes the
-server's own probe of the source already read; keep a shared read whose opener left
-before the source answered; prefetch the head and the index when direct play starts.
+**Done since, on `perf/webkit-start`:**
+
+- WebKit's first head and tail requests are served from the blocks the detail page's
+  probe read, though the probe and the player reach the film through different
+  resources.
+- An opening read starts at `bytes=0-` as soon as a WebKit direct session is created,
+  and the player's first reads join it, however early they come.
+- A WebKit read starts exactly where it asked. The 3 MiB before it is read beside it,
+  as its own block, once the read has answered. A seek's second and third reads get the
+  kept bytes at once, and only the rest is asked of the source.
+- A media server's read that starts within 8 MiB of the end of the file (the MP4 index of
+  a film that keeps it there) is kept to the end. A block asked past the end of a film is
+  kept to the end. The source is never asked past a known end; only a total that is not
+  an echo of the range asked for counts as the size.
+- A transfer that breaks off once is picked up at once. A second break, or a host that
+  answers the immediate pick-up with anything but 206, gets the old 400 ms wait.
+- A conversion's first segments are looked for every 25 ms instead of every 100 ms.
+- A session started at a position it was handed (a source switch, a card's resume) no
+  longer waits for the saved position first.
+
+**Result** (iPhone 18 Pro Max, home Wi-Fi, no VPN): first frame 1.3–1.6 s for an MP4
+with its index at the start (before: 1.4–2.0 s); seeks 0.8–1.4 s (before: 0.9–2.1 s,
+one 2.8 s). An MP4 with its index at the end took 3.5 s, about 0.3 s of it the index
+read the tail keep now serves from memory; not yet measured on the device.
+Each change was replayed against the 30 recorded iPhone sessions (every byte checked).
+A test plays the Android TV's read shapes and fails if any WebKit shape reaches the
+source for the TV.
+
+**Checked and dropped:**
+
+- *hls.js waits for the live edge after a restart seek* (ranked fix 5): not reproduced.
+  Real Chrome with hls.js 1.7.4, the player's config and a growing one-segment EVENT
+  playlist (2 s and 6 s segments, 0 and 100 ms host delay) loaded the first fragment
+  ~107 ms after start, with and without `startPosition: 0`.
+- *Resume direct play with a `#t=` media fragment*: no measurable gain in the iOS 26.5
+  simulator against a 150 ms host; the differences were inside the run-to-run noise.
+- *A Play during the detail's probe runs a second ffprobe*: every client path passes a
+  signal, so they already share one probe. The probe restarts when its opener leaves on
+  purpose: it reads through that caller's own resource.
+- *The 3.6 s "Jellyfin" transcode start* was an addon AVI with no usable index: FFmpeg
+  `-ss 736` read ~120 MB from the start of the file.
+
+**Not yet done:** back-seeks into the previous conversion generation (ranked fix 9);
+keeping an idle shared read's connection through a seek (about 0.07 s per resumed read).
 
 ### Not a problem
 
@@ -810,7 +851,7 @@ L = a project.
 | 2 | **Keep post-start and post-seek stalls out of the player's stall count** (option B). | The lower-quality offer is kept for real network trouble, not for a handover race. | S | Web player only. Worth doing even after item 1. |
 | 3 | **Keep #448's block-and-grace reading for FFmpeg only** (#448 follow-up). Give the browser's and a native client's direct-play reads the plain ranged transfer they had before. For FFmpeg, fetch the next 4 MiB or the open-ended rest in one request once a reader continues past a block. | Gives back ~0.4 s on addon MP4 direct play (measured), likely the same on media-server direct play (same read path, not isolated), and ~0.25 s of a slow host's MP4 probe. Keeps #448's AVI gains. | S | Keep the per-read bound that #448 introduced so a host cannot push a whole film. |
 | 4 | **Share one probe between `/api/inspect` and `/api/playback`.** Key the in-flight probe by source identity, not by request signal. Count subscribers so one request's abort never stops another's, and stop ffprobe when the last subscriber leaves. | Half the probe reads and ffprobe CPU on every cold Play. The latency gain is unmeasured: expected small on a fast host, up to a probe's round trips on a slow one. | S | The abort semantics are the whole job and already have tests to extend. Applies to every source type. |
-| 5 | **Fix the hls.js first-fragment wait after a restart seek.** Attach the new generation with an explicit `startPosition: 0`, or load the first fragment without waiting for the live edge. | Removes the rare 7–8 s seeks. | S | Reproduce first. Run the D-pad/UI seek tests that already cover the player. |
+| 5 | ~~**Fix the hls.js first-fragment wait after a restart seek.**~~ Not reproduced with hls.js 1.7.4 (see the WebKit section): the cause of the rare 7–8 s seeks is still open. | Removes the rare 7–8 s seeks. | S | Reproduce first. Run the D-pad/UI seek tests that already cover the player. |
 | 6 | **Copy instead of transcode when the file already fits the chosen quality** (height, bitrate cap, copyable codecs). | Removes a software transcode, 0.4–2.4 cores, for those sessions. 2 % CPU instead. | S | The quality menu must still say what is happening. A source over the bitrate cap must still transcode. |
 | 7 | **Let interactive single-item media-server reads go out without the 125 ms spacing.** A burst of about four for one Detail + Ancestors + PlaybackInfo, with Ancestors and PlaybackInfo in parallel once Detail answers. Keep bulk directory work paced. | *Estimate:* ~0.4–0.5 s off opening a media-server detail, and off a Continue-watching card that plays at once. Six reads now wait 125 ms each. | S–M | Pacing protects small servers. Bound the burst per connection and keep the queue limits. |
 | 8 | **Read the head and tail blocks of a remote original in parallel when a probe starts.** | *Estimate:* 0.1–0.4 s off a remote probe, the measured tail-read latency (most on Emby/Synology). | S–M | Only for remote originals with a known size. Wasted if the probe never reads the tail (rare). |
