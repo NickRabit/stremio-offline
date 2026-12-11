@@ -185,6 +185,12 @@ export class RemoteReadAhead {
     }
   }
 
+  /** Resolves once the block has every byte it was to hold (true) or has failed (false). */
+  async settled(block: ReadAheadBlock): Promise<boolean> {
+    while (!block.done && block.failed === undefined) await new Promise<void>((resolve) => { block.wake.add(resolve); });
+    return block.done;
+  }
+
   /** The block's bytes from `from` up to `until` (exclusive), as they arrive. */
   async *read(block: ReadAheadBlock, from: number, until: number): AsyncGenerator<Buffer> {
     let position = from;

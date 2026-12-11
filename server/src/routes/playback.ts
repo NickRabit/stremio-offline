@@ -111,6 +111,8 @@ const leadRefused = new Set<string>();
 /** Sources that did not answer the bytes before a WebKit read on a connection of their own (see
  *  `readLeadBeside`): the lead stays inside the read for them. */
 const leadAlone = new Set<string>();
+/** How long the read beside a WebKit read may take to answer (see `readLeadBeside`). */
+const LEAD_BESIDE_HEADER_MS = 2_000;
 const sourceLanding = new SourceLanding();
 const PLAYLIST_TYPE = /mpegurl|dash\+xml/i;
 const DOCUMENT_MEDIA_TYPES = new Set([
@@ -891,10 +893,13 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       abortedByClient: () => boolean,
       waitMs: number,
       recordSuccess: boolean,
+      // A read nobody has asked for yet (see readLeadBeside) follows the landing but never
+      // changes it: a host that turns down a second connection says nothing about the address.
+      speculative = false,
     ): Promise<Response> => {
       const landed = landingKey ? sourceLanding.get(landingKey) : undefined;
       if (!landed || landed === raw) {
-        if (landed && landingKey) sourceLanding.forget(landingKey);
+        if (landed && landingKey && !speculative) sourceLanding.forget(landingKey);
         return safeFetch(raw, { ...init, signal });
       }
       log("DEBUG", "Asking where the source last redirected to", { req: req.id, range: (init.headers && new Headers(init.headers).get("range")) ?? "whole file" });
@@ -910,15 +915,16 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const answered = response.headers.get("content-type") ?? "";
         const page = servedMediaType(answered) !== answered || /^application\/json\b/i.test(answered);
         if ([200, 206].includes(response.status) && !page) {
-          rememberLanding(response.url, recordSuccess || knownFile);
+          if (!speculative) rememberLanding(response.url, recordSuccess || knownFile);
           return response;
         }
         if (response.status === 416) return response;
         await response.body?.cancel().catch(() => undefined);
+        if (speculative) return response;
         sourceLanding.forget(landingKey!);
         log("INFO", "The remembered address stopped answering, asking the source again", { req: req.id, status: response.status, ...(page ? { answer: "a page, not a file" } : {}) });
       } catch (error) {
-        if (abortedByClient()) throw error;
+        if (abortedByClient() || speculative) throw error;
         sourceLanding.forget(landingKey!);
         const reason = error instanceof Error && error.name === "AbortError"
           ? "timed out waiting for headers"
@@ -947,21 +953,29 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         // The read's own answer first: its first byte is what the player waits for.
         try { await read.ready; } catch { throw new SharedReadUnusable(); }
         log("DEBUG", "Asking the source", { req: req.id, range, beside: true });
+        // Probes behind the read wait on this block: a host that holds a second connection back
+        // rather than turning it down must not keep them waiting long.
         const waiting = new AbortController();
-        const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+        const timer = setTimeout(() => waiting.abort(), LEAD_BESIDE_HEADER_MS);
         try {
           return await fetchSource({ method: "GET", headers: { ...proxyHeaders, range } }, AbortSignal.any([signal, waiting.signal]),
-            () => signal.aborted, SOURCE_HEADER_MS, false);
+            () => signal.aborted, LEAD_BESIDE_HEADER_MS, false, true);
         }
         // Stopped here, because the playback stopped: nothing the source did.
         catch (error) { if (signal.aborted) throw new SharedReadUnusable(); throw error; }
         finally { clearTimeout(timer); }
       };
-      remoteReadAhead.fill(blockKey, from, open, start - from, sourceKey).catch((error: unknown) => {
-        if (error instanceof ReadAheadFull || error instanceof SharedReadUnusable) return;
+      const alone = (reason: string) => {
         if (leadAlone.size >= 1024) leadAlone.clear();
         leadAlone.add(cacheKey);
-        log("DEBUG", "The source did not answer the bytes before a read beside it", { req: req.id, reason: error instanceof Error ? error.message : String(error) });
+        log("DEBUG", "The source did not answer the bytes before a read beside it", { req: req.id, reason });
+      };
+      remoteReadAhead.fill(blockKey, from, open, start - from, sourceKey).then(async (block) => {
+        // A body that breaks off counts as much as a refusal; a playback that stopped does not.
+        if (!await remoteReadAhead.settled(block) && block.users.has(sourceKey)) alone(String((block.failed as Error | undefined)?.message ?? block.failed));
+      }, (error: unknown) => {
+        if (error instanceof ReadAheadFull || error instanceof SharedReadUnusable) return;
+        alone(error instanceof Error ? error.message : String(error));
       });
     };
     // An internal ranged read is served from bounded blocks: a demuxer jumping between a film's
@@ -1195,6 +1209,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       res.setHeader("accept-ranges", "bytes");
       res.setHeader("content-range", `bytes ${first}-${promisedLast}/${answer.size}`);
       res.setHeader("content-length", String(promisedLast - first + 1));
+      // Not held for the drain: a reader slow to take them is not short of bytes, and what the
+      // read behind them gathers meanwhile is bounded by how far it reads ahead of this reader.
       res.write(pinnedStart.bytes);
       log("DEBUG", "Served the start of a read from the bytes a read kept", { req: req.id, range: askedRange, bytes: pinnedStart.bytes.length });
     }
@@ -1280,7 +1296,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (pinnedStart) {
       const answered = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") ?? "");
       if (!shared || upstream.status !== 206 || !answered || Number(answered[1]) !== pinnedStart.end || Number(answered[2]) < promisedLast
-        || Number(answered[3]) !== pinnedStart.answer.size || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")) {
+        || Number(answered[3]) !== pinnedStart.answer.size || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")
+        || /\.(m3u8|mpd)$/i.test(new URL(upstream.url || raw).pathname)) {
         await upstream.body?.cancel().catch(() => undefined);
         shared?.read.refuse();
         log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, status: upstream.status, range: headers.range, answered: upstream.headers.get("content-range") });
