@@ -349,7 +349,7 @@ export const hlsPlaylistFiles = (playlist: string) => {
 /** How often a conversion's first segments are looked for. Reads of one small playlist, no writes. */
 const HLS_READY_POLL_MS = 25;
 
-export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments = 1): Promise<string | undefined> {
+export async function waitForHlsOutput(directory: string, finished: () => boolean, cancelled: () => boolean, timeoutMs = 40_000, segments = 1, pause: (ms: number) => Promise<unknown> = sleep): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !cancelled()) {
     try {
@@ -361,7 +361,7 @@ export async function waitForHlsOutput(directory: string, finished: () => boolea
     } catch { /* FFmpeg has not published a playlist yet. */ }
     if (finished()) return;
     // Every conversion start and seek waits here: a short poll is seen soon after FFmpeg writes.
-    await sleep(HLS_READY_POLL_MS);
+    await pause(HLS_READY_POLL_MS);
   }
 }
 // AC-3 family does not expose enough codec information to the fragmented MP4 muxer

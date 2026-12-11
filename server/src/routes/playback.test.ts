@@ -2580,15 +2580,24 @@ test("the TV player's start, seeks and a seek near the end after the probe get t
   }
   await new Promise((done) => setTimeout(done, 100));
   const before = host.ranges.length;
-  for (const from of [0, 12 * MIB + 77, 3 * MIB, file.length - 200_000, 20 * MIB]) {
-    const got = await tvReadThenDrop(harness, playerId, from, file.length, Math.min(2 * MIB, file.length - from));
-    assert.deepEqual(got, file.subarray(from, from + got.length), `bytes from ${from}`);
-    assert.ok(got.length > 0);
+  const froms = [0, 12 * MIB + 77, 3 * MIB, file.length - 200_000, 20 * MIB];
+  for (const from of froms) {
+    const wanted = Math.min(2 * MIB, file.length - from);
+    const got = await tvReadThenDrop(harness, playerId, from, file.length, wanted);
+    assert.equal(got.length, wanted, `all ${wanted} bytes from ${from}`);
+    assert.deepEqual(got, file.subarray(from, from + wanted), `bytes from ${from}`);
   }
+  // None of WebKit's shapes reach the source for the TV: no read started 3 MiB early, no read
+  // beside ending where a TV read starts. (A shared read the TV joins may go on from where it
+  // stopped: that is the TV's own read.)
+  const LEAD = 3 * MIB;
   for (const range of host.ranges.slice(before)) {
     const [, start, end] = /^bytes=(\d+)-(\d*)$/.exec(range)!;
-    assert.ok(Number(start) < file.length, `no read past the end: ${range}`);
-    if (end) assert.ok(Number(end) < file.length, `no end past the end: ${range}`);
+    assert.ok(froms.includes(Number(start)) || !froms.some((from) => from > 0 && Number(start) === Math.max(0, from - LEAD)), `no early start: ${range}`);
+    if (end) {
+      assert.ok(!froms.some((from) => Number(end) === from - 1), `no read beside: ${range}`);
+      assert.ok(Number(end) < file.length, `no end past the end: ${range}`);
+    }
   }
 });
 
@@ -3164,6 +3173,10 @@ test("a read that joined another for the rest after the kept bytes gets it all, 
   first.abort();
   assert.equal(joined.status, 206);
   assert.deepEqual(Buffer.from(await joined.arrayBuffer()), file.subarray(seek), "every byte, though the read it joined went away");
+  // It asked for the rest after the kept bytes itself, once the read it had joined was gone.
+  const rest = `bytes=${seek + 2 * MIB}-${last}`;
+  const ranges = host.requests.map((request) => String(request.headers.range));
+  assert.deepEqual(ranges.slice(-2), [rest, rest], JSON.stringify(ranges));
 });
 
 test("a source that does not follow on from the kept bytes exactly cuts the read rather than ending it short", async (t) => {
