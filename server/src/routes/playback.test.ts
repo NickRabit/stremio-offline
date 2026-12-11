@@ -2119,6 +2119,7 @@ test("a reader that leaves while it waits for bytes does not keep the source rea
   assert.deepEqual(host.ranges, ["bytes=0-"]);
 });
 
+const AIRPLAY = "AppleCoreMedia/1.0.0.22A3354 (iPhone; U; CPU OS 18_0 like Mac OS X; en_us)";
 const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1";
 const CHROME_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
@@ -2163,7 +2164,8 @@ test("Safari's main read bounded to the end of the file opens a shared read, and
   assert.equal(again.headers.get("content-length"), String(file.length - at));
   assert.deepEqual(first, file.subarray(start, at));
   assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(at));
-  assert.deepEqual(host.ranges, [`bytes=0-${last}`], "one source read, begun a little before the seek");
+  // The read starts where Safari asked; the bytes before it come beside it, once it has its answer.
+  assert.deepEqual(host.ranges, [`bytes=${start}-${last}`, `bytes=0-${start - 1}`]);
 });
 
 test("Safari's 64 KiB probes on both sides of a seek are answered from the main read, one after another", async (t) => {
@@ -2184,7 +2186,83 @@ test("Safari's 64 KiB probes on both sides of a seek are answered from the main 
     assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
   }
   assert.deepEqual(Buffer.from(await main.arrayBuffer()), file.subarray(start));
-  assert.deepEqual(host.ranges, [`bytes=${start - 3 * 1024 * 1024}-${last}`]);
+  assert.deepEqual(host.ranges, [`bytes=${start}-${last}`, `bytes=${start - 3 * 1024 * 1024}-${start - 1}`]);
+});
+
+/** Answers every read as a connection that is only starting up would: 64 KiB at a time, 20 ms apart. */
+const slowStart = (req: http.IncomingMessage, res: http.ServerResponse, file: Buffer) => {
+  const match = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ""))!;
+  const start = Number(match[1]);
+  const end = Math.min(match[2] ? Number(match[2]) : file.length - 1, file.length - 1);
+  res.writeHead(206, { "content-type": "video/mp4", "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${file.length}`, "accept-ranges": "bytes" });
+  let at = start;
+  const timer = setInterval(() => {
+    if (res.destroyed) return void clearInterval(timer);
+    const next = Math.min(at + 64 * 1024, end + 1);
+    res.write(file.subarray(at, next));
+    at = next;
+    if (at > end) { clearInterval(timer); res.end(); }
+  }, 20);
+  res.once("close", () => clearInterval(timer));
+};
+
+test("Safari's first byte after a seek does not wait for the bytes before it, which still answer its probes", async (t) => {
+  const MIB = 1024 * 1024;
+  const file = filmBytes(16 * MIB);
+  const last = file.length - 1;
+  const host = await trackedHost(t, (req, res) => slowStart(req, res, file));
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const start = 8 * MIB;
+  const asked = Date.now();
+  const main = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${start}-${last}` } });
+  const reader = main.body!.getReader();
+  const { value } = await reader.read();
+  const firstByte = Date.now() - asked;
+  // Through a 3 MiB lead this connection would take about a second.
+  assert.ok(firstByte < 400, `first byte after ${firstByte} ms`);
+  assert.deepEqual(Buffer.from(value!), file.subarray(start, start + value!.length));
+  await reader.cancel();
+  // The probes WebKit sends behind where it landed, as far back as the log shows them.
+  for (const probe of [start - 2_621_440, start - 458_752, start - 65_536]) {
+    const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${probe}-${probe + 65_535}` } });
+    assert.equal(answer.status, 206);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
+  }
+  // The read's own answer first, then the bytes before it, and nothing more from the source.
+  assert.deepEqual(host.requests.map((request) => String(request.headers.range)), [`bytes=${start}-${last}`, `bytes=${start - 3 * MIB}-${start - 1}`]);
+});
+
+test("a source that refuses the bytes before Safari's read on a second connection keeps the lead inside the read", async (t) => {
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  let open = 0;
+  const host = await trackedHost(t, (req, res) => {
+    if (open > 0) return void res.writeHead(429).end();
+    open += 1;
+    res.once("close", () => { open -= 1; });
+    answerPart(req, res, file, "video/mp4");
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const start = 8 * MIB;
+  const main = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${start}-${last}` } });
+  assert.equal(main.status, 206);
+  assert.deepEqual(Buffer.from(await main.arrayBuffer()), file.subarray(start), "the read is whole, whatever happened beside it");
+  for (let waited = 0; host.requests.length < 2 && waited < 2_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The next read asks for its lead within the read, and at once: the refusal beside it did not
+  // mark the source as one that refuses or has gone quiet.
+  // Somewhere the first read does not reach, so the source is asked again.
+  const next = 4 * MIB;
+  const asked = Date.now();
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${next}-${last}` } });
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(next));
+  assert.ok(Date.now() - asked < 800, "not held back as a refusing source");
+  assert.deepEqual(host.requests.map((request) => String(request.headers.range)), [`bytes=${start}-${last}`, `bytes=${start - 3 * MIB}-${start - 1}`, `bytes=${next - 3 * MIB}-${last}`]);
 });
 
 test("Chrome's read is shared from exactly where it asked, with nothing read before it", async (t) => {
@@ -2593,10 +2671,11 @@ test("a source that answers past what was asked for hands the browser only its o
   assert.equal(answer.headers.get("content-range"), `bytes ${from}-${to}/${file.length}`);
   assert.equal(answer.headers.get("accept-ranges"), "bytes");
   assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1));
-  assert.deepEqual(ranges, [`bytes=${from - 3 * 1024 * 1024}-${to}`]);
+  // The bytes before the read come beside it, read from that host only as far as asked.
+  assert.deepEqual(ranges, [`bytes=${from}-${to}`, `bytes=${from - 3 * 1024 * 1024}-${from - 1}`]);
 });
 
-test("a source that answers Safari's earlier start with another part of the file is asked again, and its answer is passed on as it says", async (t) => {
+test("a source that answers AirPlay's earlier start with another part of the file is asked again, and its answer is passed on as it says", async (t) => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
   const file = filmBytes(8 * 1024 * 1024);
   const ranges: string[] = [];
@@ -2614,7 +2693,7 @@ test("a source that answers Safari's earlier start with another part of the file
   t.after(harness.close);
   const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
   const from = 5 * 1024 * 1024;
-  const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${file.length - 1}` } });
+  const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": AIRPLAY, range: `bytes=${from}-${file.length - 1}` } });
   const range = /^bytes (\d+)-(\d+)\//.exec(answer.headers.get("content-range") ?? "")!;
   const got = Buffer.from(await answer.arrayBuffer());
   assert.deepEqual(got, file.subarray(Number(range[1]), Number(range[2]) + 1), "the bytes are the ones the header names");
@@ -2639,7 +2718,7 @@ test("Safari's probes after its main read has raced ahead are still answered fro
     assert.equal(answer.status, 206);
     assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
   }
-  assert.deepEqual(host.ranges, [`bytes=${start - 3 * 1024 * 1024}-${last}`]);
+  assert.deepEqual(host.ranges, [`bytes=${start}-${last}`, `bytes=${start - 3 * 1024 * 1024}-${start - 1}`]);
 });
 
 test("Safari's second pass over the start of a film joins the read its first pass left", async (t) => {
@@ -2663,7 +2742,8 @@ test("Safari's second pass over the start of a film joins the read its first pas
   await reader.cancel();
   // The index read may have been served from the first read already, when it got that far.
   assert.deepEqual(host.ranges.filter((range) => range.startsWith("bytes=0-")), [`bytes=0-${last}`], "the start is asked for once");
-  assert.ok(host.ranges.every((range) => range === `bytes=0-${last}` || range === `bytes=${tail - 3 * 1024 * 1024}-${last}`), host.ranges.join(", "));
+  const index = [`bytes=${tail}-${last}`, `bytes=${tail - 3 * 1024 * 1024}-${tail - 1}`];
+  assert.ok(host.ranges.every((range) => range === `bytes=0-${last}` || index.includes(range)), host.ranges.join(", "));
 });
 
 test("a main read that starts inside the kept blocks, with the rest of them gone, gets the whole range from the source", async (t) => {
@@ -2687,10 +2767,10 @@ test("a main read that starts inside the kept blocks, with the rest of them gone
   // A probe that ends inside the kept blocks is still answered from them.
   const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: "bytes=1048576-1114111" } });
   assert.deepEqual(Buffer.from(await probe.arrayBuffer()), file.subarray(1_048_576, 1_114_112));
-  assert.equal(host.ranges.length, 2);
+  assert.deepEqual(host.ranges.slice(1), [`bytes=${from}-${last}`, `bytes=0-${from - 1}`]);
 });
 
-test("a source that caps every answer is asked again for Safari's own range, and from then on without the earlier start", async (t) => {
+test("a source that caps every answer is asked again for AirPlay's own range, and from then on without the earlier start", async (t) => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
   const MIB = 1024 * 1024;
   const file = filmBytes(16 * MIB);
@@ -2711,14 +2791,14 @@ test("a source that caps every answer is asked again for Safari's own range, and
   t.after(harness.close);
   const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
   const from = 10 * MIB;
-  const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${file.length - 1}` } });
+  const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": AIRPLAY, range: `bytes=${from}-${file.length - 1}` } });
   assert.equal(answer.status, 206);
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(answer.headers.get("content-range") ?? "")!;
   assert.equal(Number(range[1]), from);
   const got = Buffer.from(await answer.arrayBuffer());
   assert.deepEqual(got, file.subarray(from, Number(range[2]) + 1), "the bytes it asked for, from where it asked");
   assert.deepEqual(ranges, [`bytes=${from - 3 * MIB}-${file.length - 1}`, `bytes=${from}-${file.length - 1}`]);
-  const next = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${12 * MIB}-${file.length - 1}` } });
+  const next = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": AIRPLAY, range: `bytes=${12 * MIB}-${file.length - 1}` } });
   await next.arrayBuffer();
   assert.equal(ranges.at(-1), `bytes=${12 * MIB}-${file.length - 1}`, "no earlier start for this source any more");
 });

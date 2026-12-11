@@ -30,7 +30,7 @@ import type { PlaybackManager, PlaybackOptions } from "../playback.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
-import type { SharedRead, SharedReadAnswer, SharedReader, SharedRemoteReads } from "../shared-remote-read.js";
+import { SharedReadUnusable, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
@@ -108,6 +108,9 @@ const unblockable = new Set<string>();
 /** Sources that answered a read begun before the one asked for with less than it needed: they
  *  cap each answer, so a WebKit read is asked from exactly where it starts. */
 const leadRefused = new Set<string>();
+/** Sources that did not answer the bytes before a WebKit read on a connection of their own (see
+ *  `readLeadBeside`): the lead stays inside the read for them. */
+const leadAlone = new Set<string>();
 const sourceLanding = new SourceLanding();
 const PLAYLIST_TYPE = /mpegurl|dash\+xml/i;
 const DOCUMENT_MEDIA_TYPES = new Set([
@@ -932,6 +935,35 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // detail's probe of a film and the player's session reach it through different resources,
     // and the player's first reads are the very bytes the probe has just read.
     const blockKey = `addon:${createHash("sha256").update(JSON.stringify([raw, stream.behaviorHints?.proxyHeaders?.request ?? {}])).digest("hex")}`;
+    /** Reads the WEBKIT_LEAD bytes before `start` into a block beside `read`, once the source has
+     *  answered the read itself: the probes WebKit sends just behind where its read starts are
+     *  then answered from it. A source that refuses this second connection, or answers it with
+     *  anything but those bytes, keeps the lead inside the read from then on. */
+    const readLeadBeside = (read: SharedRead, start: number, sourceKey: string): void => {
+      const from = Math.max(0, start - WEBKIT_LEAD);
+      if (remoteReadAhead.holds(blockKey, from, start - 1)) return;
+      const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
+      const open: OpenRange = async (range, signal) => {
+        // The read's own answer first: its first byte is what the player waits for.
+        try { await read.ready; } catch { throw new SharedReadUnusable(); }
+        log("DEBUG", "Asking the source", { req: req.id, range, beside: true });
+        const waiting = new AbortController();
+        const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+        try {
+          return await fetchSource({ method: "GET", headers: { ...proxyHeaders, range } }, AbortSignal.any([signal, waiting.signal]),
+            () => signal.aborted, SOURCE_HEADER_MS, false);
+        }
+        // Stopped here, because the playback stopped: nothing the source did.
+        catch (error) { if (signal.aborted) throw new SharedReadUnusable(); throw error; }
+        finally { clearTimeout(timer); }
+      };
+      remoteReadAhead.fill(blockKey, from, open, start - from, sourceKey).catch((error: unknown) => {
+        if (error instanceof ReadAheadFull || error instanceof SharedReadUnusable) return;
+        if (leadAlone.size >= 1024) leadAlone.clear();
+        leadAlone.add(cacheKey);
+        log("DEBUG", "The source did not answer the bytes before a read beside it", { req: req.id, reason: error instanceof Error ? error.message : String(error) });
+      });
+    };
     // An internal ranged read is served from bounded blocks: a demuxer jumping between a film's
     // header and an index at its end asks the host for each block once, not once per jump. A
     // playlist, or a host that answers a bounded read with anything but that part of the file,
@@ -1073,8 +1105,20 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const askedEnd = sharedRange[2] ? Number(sharedRange[2]) : undefined;
       if (askedEnd === undefined || askedEnd - start + 1 > PROBE_BYTES) {
         const webkit = webkitPlayer(req);
-        sharedFrom = webkit && !leadRefused.has(cacheKey) ? Math.max(0, start - WEBKIT_LEAD) : start;
+        // The bytes just before the read come from a block of their own, asked for once the read
+        // itself has its answer: the read's first byte then waits on the source's answer alone,
+        // not on a lead carried through a connection that is only starting up. A host that will
+        // not have that second connection, AirPlay, and an unknown landing keep the lead inside
+        // the read (see WEBKIT_LEAD).
+        const sourceKey = resource.parent ?? resource.id;
+        const besideRead = webkit && start > 0 && !leadRefused.has(cacheKey) && !leadAlone.has(cacheKey)
+          && !/AppleCoreMedia/.test(String(req.headers["user-agent"] ?? ""))
+          && !unblockable.has(cacheKey) && !sourceIsQuiet(sourceKey)
+          && !((refusingSources.get(sourceKey) ?? 0) > Date.now() - REFUSING_MS)
+          && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname);
+        sharedFrom = webkit && !leadRefused.has(cacheKey) && !besideRead ? Math.max(0, start - WEBKIT_LEAD) : start;
         shared = sharedReads.open(cacheKey, sharedFrom, start, { pin: webkit ? undefined : 0, end: askedEnd });
+        if (shared && besideRead) readLeadBeside(shared.read, start, sourceKey);
       }
       if (shared) {
         const { read, reader } = shared;
