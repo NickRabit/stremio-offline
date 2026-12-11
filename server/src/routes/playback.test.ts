@@ -2459,10 +2459,12 @@ test("a WebKit player's first reads of the start join the read the server opened
   const file = filmBytes(8 * 1024 * 1024);
   const last = file.length - 1;
   const host = await trackedHost(t, (req, res) => { setTimeout(() => answerPart(req, res, file, "video/mp4"), 150); });
+  let counted = 0;
   const harness = await mount(new RemoteReadAhead(), {
     sharedReads: roomyReads(),
     httpSourceOf: async () => ({ url: `${host.base}/film.mp4` }) as StreamItem,
     internalMediaRequest: (req) => "token" in req.query,
+    countBytes: () => { counted += 1; },
   });
   t.after(harness.close);
   const port = process.env.PORT;
@@ -2482,6 +2484,39 @@ test("a WebKit player's first reads of the start join the read the server opened
     assert.deepEqual(await bodyOf(answer), file.subarray(from, to + 1), `bytes ${from}-${to}`);
   }
   assert.deepEqual(host.requests.map((request) => String(request.headers.range)), ["bytes=0-"]);
+  assert.equal(counted, 2, "only the player's reads are its traffic");
+});
+
+test("an opening read the source refuses does not hold the player's own read back", { timeout: 20_000 }, async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(1024 * 1024);
+  // The opening read alone asks from the start to the end; every one of its attempts is refused,
+  // and so is the player's first attempt, which a source marked as refusing would not repeat.
+  let playerAttempts = 0;
+  const host = await trackedHost(t, (req, res) => {
+    if (req.headers.range === "bytes=0-") return void req.socket.destroy();
+    if ((playerAttempts += 1) === 1) return void req.socket.destroy();
+    answerPart(req, res, file, "video/mp4");
+  });
+  const harness = await mount(new RemoteReadAhead(), {
+    sharedReads: roomyReads(),
+    httpSourceOf: async () => ({ url: `${host.base}/film.mp4` }) as StreamItem,
+    internalMediaRequest: (req) => "token" in req.query,
+  });
+  t.after(harness.close);
+  const port = process.env.PORT;
+  process.env.PORT = new URL(harness.base).port;
+  t.after(() => { if (port === undefined) delete process.env.PORT; else process.env.PORT = port; });
+  harness.playback.touch = () => undefined;
+  harness.playback.start = async (stream: StreamItem) => ({ id: "pb_refused", mode: "direct", url: registry.path(stream), offset: 0 });
+  const started = await fetch(`${harness.base}/api/playback`, { method: "POST", headers: { "x-user": "ada", "user-agent": SAFARI, "content-type": "application/json" }, body: "{}" });
+  const { url } = await started.json() as { url: string };
+  while (host.requests.filter((request) => request.headers.range === "bytes=0-").length < 5) await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const answer = await fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: "bytes=0-1" } });
+  assert.equal(answer.status, 206);
+  assert.deepEqual(await bodyOf(answer), file.subarray(0, 2));
+  assert.equal(playerAttempts, 2);
 });
 
 test("a session Chrome or a conversion plays opens no read of the start for it", async (t) => {

@@ -212,7 +212,7 @@ const PROBE_BLOCK = 4 * 1024 * 1024;
 const PROBE_BLOCK_LEAD = 1024 * 1024;
 /** Safari and every iOS browser (all of them run WebKit), and AirPlay's AVPlayer. */
 /** Opens the read of the start of a film a WebKit player is about to play, through the media
- *  route, and leaves it as soon as the source has answered: the read goes on as a shared read
+ *  route, and leaves it as soon as the answer's headers arrive: the read goes on as a shared read
  *  (see SharedRemoteReads), and the player's own read of the start joins it a moment later
  *  instead of waiting for the source. Safari asks for two bytes first, and only then for the
  *  start, so the source's answer is usually there before the player asks. */
@@ -220,8 +220,8 @@ const openStart = async (path: string, agent: string): Promise<void> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetch(internalUrl(path), { headers: { range: "bytes=0-", "user-agent": agent, "x-opening-read": "1" }, signal: controller.signal });
-    await response.body?.getReader().read();
+    // Its headers come once the read has been handed to the shared read; nothing more is wanted.
+    await fetch(internalUrl(path), { headers: { range: "bytes=0-", "user-agent": agent, "x-opening-read": "1" }, signal: controller.signal });
   } catch { /* The player's own read asks the source then. */ }
   finally {
     clearTimeout(timer);
@@ -853,7 +853,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       });
     }
     const sourceUrl = await validateRemoteUrl(raw);
-    countBytes(res, playbackMeta(stream), ownerNow);
+    // The server's own opening read is no viewer's traffic: the player's reads of it are.
+    if (!opening) countBytes(res, playbackMeta(stream), ownerNow);
+    // What the opening read meets says nothing the player should be held back by: it is only an
+    // attempt, and the player's own read asks again.
+    const noteQuiet = (key: string) => { if (!opening) noteSourceQuiet(key); };
     const cacheKey = `${resource.parent ?? resource.id}:${typeof req.params.signed === "string" ? req.params.signed : ""}`;
     // Kept under the link itself, not the session's resource: the film's header is read by the
     // probe, then by the player, and again by the next session, and each would follow the redirect.
@@ -949,7 +953,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       let silent = false;
       let landingIsFile = false;
       const quietNow = (error: unknown): unknown => {
-        noteSourceQuiet(resource.parent ?? resource.id);
+        noteQuiet(resource.parent ?? resource.id);
         log("WARN", "The source did not respond", { req: req.id, url: raw, range: askedRange, reason: `no response within ${SOURCE_HEADER_MS / 1000} s`, attempts: 1 });
         return error;
       };
@@ -1170,9 +1174,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           clearTimeout(headerTimeout);
           // Quiet is for a host that stops answering; one that refuses has already been asked enough.
           if (refused) {
-            refusingSources.set(sourceKey, Date.now());
+            if (!opening) refusingSources.set(sourceKey, Date.now());
             while (refusingSources.size > 200) refusingSources.delete(refusingSources.keys().next().value!);
-          } else noteSourceQuiet(resource.parent ?? resource.id);
+          } else noteQuiet(resource.parent ?? resource.id);
           log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
           throw error;
         }
@@ -1386,7 +1390,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         break;
       }
       if (resumed >= SOURCE_RESUMES || expected === undefined || !short) {
-        noteSourceQuiet(resource.parent ?? resource.id);
+        noteQuiet(resource.parent ?? resource.id);
         log("WARN", "The transfer from the source broke off", {
           req: req.id, url: raw, range: req.headers.range, delivered, expected, resumed,
           reason: broke instanceof Error ? broke.message : broke === undefined ? "it ended early" : String(broke),
@@ -1410,7 +1414,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const resumed206 = /^bytes (\d+)-(\d+)\//.exec(next?.headers.get("content-range") ?? "");
       if (!next || next.status !== 206 || !next.body || !resumed206 || Number(resumed206[1]) !== from + delivered || Number(resumed206[2]) < from + expected - 1) {
         try { void next?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
-        noteSourceQuiet(resource.parent ?? resource.id);
+        noteQuiet(resource.parent ?? resource.id);
         log("WARN", "The source would not pick the transfer up", { req: req.id, url: raw, at: from + delivered, status: next?.status });
         throw broke ?? new Error("The source ended the transfer early.");
       }
