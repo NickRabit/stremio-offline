@@ -1476,19 +1476,33 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (breaks > 1) await sleep(SOURCE_RETRY_MS * (breaks - 1));
             log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
           }
-          const waiting = new AbortController();
-          const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
-          let again: Response | undefined;
-          try {
-            // A host that refuses the reconnect for a moment is asked again, as a first read is.
-            for (let attempt = 1; !again; attempt += 1) {
-              try { again = await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
-              catch (error) {
-                if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= REFUSAL_ATTEMPTS) throw error;
-                await sleep(REFUSAL_RETRY_MS * 2 ** (attempt - 1));
+          const ask = async (): Promise<Response> => {
+            const waiting = new AbortController();
+            const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+            try {
+              // A host that refuses the reconnect for a moment is asked again, as a first read is.
+              for (let attempt = 1; ; attempt += 1) {
+                try { return await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
+                catch (error) {
+                  if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= REFUSAL_ATTEMPTS) throw error;
+                  await sleep(REFUSAL_RETRY_MS * 2 ** (attempt - 1));
+                }
               }
+            } finally { clearTimeout(timer); }
+          };
+          let again: Response;
+          // A pick-up asked at once that the host is not ready for -- busy, still letting the
+          // broken connection go -- gets the wait it always had, and one more try.
+          if (!resumed && breaks === 1) {
+            let first: Response | undefined;
+            try { first = await ask(); } catch (error) { if (signal.aborted) throw error; }
+            if (first?.status === 206) again = first;
+            else {
+              try { void first?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
+              await sleep(SOURCE_RETRY_MS);
+              again = await ask();
             }
-          } finally { clearTimeout(timer); }
+          } else again = await ask();
           const resumedAt = /^bytes (\d+)-/.exec(again.headers.get("content-range") ?? "");
           if (again.status !== 206 || Number(resumedAt?.[1]) !== at || !again.body) {
             try { void again.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
@@ -1566,13 +1580,21 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const resumeRange = `bytes=${from + delivered}-${until !== undefined ? until : ""}`;
       // The pick-up waits on the viewer alone, as it always has; only the remembered address is
       // given a bounded turn before the source itself is asked.
-      const next = await fetchSource(
+      const askAgain = () => fetchSource(
         { headers: { ...headers, range: resumeRange } },
         controller.signal,
         () => res.destroyed || res.writableEnded || controller.signal.aborted,
         SOURCE_HEADER_MS,
         false,
       ).catch(() => undefined);
+      let next = await askAgain();
+      // A pick-up asked at once that the host is not ready for -- busy, still letting the broken
+      // connection go -- gets the wait it always had, and one more try.
+      if (resumed === 1 && next?.status !== 206 && !controller.signal.aborted && !res.destroyed) {
+        try { void next?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
+        await sleep(SOURCE_RETRY_MS);
+        next = await askAgain();
+      }
       // Only the very next bytes, reaching the end already promised, may be spliced in.
       const resumed206 = /^bytes (\d+)-(\d+)\//.exec(next?.headers.get("content-range") ?? "");
       if (!next || next.status !== 206 || !next.body || !resumed206 || Number(resumed206[1]) !== from + delivered || Number(resumed206[2]) < from + expected - 1) {

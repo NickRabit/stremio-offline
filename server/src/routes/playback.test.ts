@@ -1008,6 +1008,40 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
   });
 }
 
+for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }], ["a media server's", { "x-internal": "1" }]] as const) {
+  test(`${shape} transfer picked up at once from a host not ready for it yet is asked again after the old wait`, async (t) => {
+    // A host still letting the broken connection go may answer the immediate pick-up "busy"; the
+    // 400 ms wait used to cover that, so it still does, once.
+    const pauses: number[] = [];
+    const harness = await mount(new RemoteReadAhead(), { sleep: async (ms: number) => { pauses.push(ms); }, internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+    t.after(harness.close);
+    const file = filmBytes(40 * 1024 * 1024);
+    let long = 0;
+    const host = await scriptedHost(t, (req, res) => {
+      const part = partOf(file, String(req.headers.range));
+      if (part.end - part.start > 2 * 1024 * 1024) {
+        long += 1;
+        if (long === 1) {
+          res.writeHead(206, part.headers);
+          res.write(file.subarray(part.start, part.start + 300_000));
+          setTimeout(() => res.destroy(), 20);
+          return;
+        }
+        if (long === 2) return void res.writeHead(503, { "retry-after": "1" }).end();
+      }
+      res.writeHead(206, part.headers);
+      res.end(file.subarray(part.start, part.end + 1));
+    });
+    const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+    const from = 6 * 1024 * 1024;
+    const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
+    assert.equal(response.status, 206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, after the busy answer");
+    assert.equal(long, 3, `asked at once, then once more: ${JSON.stringify(host.ranges)}`);
+    assert.deepEqual(pauses.filter((ms) => ms !== 0), [400]);
+  });
+}
+
 test("a media-server block that breaks off is picked up where it stopped", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
   t.after(harness.close);
