@@ -223,8 +223,13 @@ started.
 
 - `GET /api/watched/title/:type/:id` — the account's answer for one title: a
   film's state, or for a series the state of every episode the reading rule
-  decides plus the floor and pointer. An unbound library series uses
-  `local:<wire path>` as its id.
+  decides plus the floor and pointer. A library detail names its title as
+  `local:<wire path>` (the series folder, a folder inside it, a file, or a
+  film's file or folder). The server resolves it: a path bound to a catalogue
+  title of the requested type answers as that title; an unbound series
+  answers under the series unit a play records under (`localSeriesId`); an
+  unbound film has no history and answers `{ enabled: false }` (a mark is
+  400). A path the account cannot see is 400.
 - `POST /api/watched` — `{ type, id, scope, season?, episode?, watched, episodes? }`
   where `type` is `movie` or `series`, and `scope` is `title`, `episode`,
   `season` or `upTo`. A film accepts only `title`. `season` is required for
