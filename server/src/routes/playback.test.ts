@@ -3022,6 +3022,30 @@ test("AirPlay's read inside what a read kept is asked of the source as before", 
   assert.equal(String(host.requests.at(-1)!.headers.range), `bytes=${next - 3 * MIB}-${last}`);
 });
 
+test("a read that joined another for the rest after the kept bytes gets it all, though the other leaves before the source answers", async (t) => {
+  // As in a replay of an iPhone session: two reads of the start a few ms apart, the first dropped
+  // before the source had answered the read it opened for the rest; the second was cut.
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  const seek = 8 * MIB;
+  const host = await trackedHost(t, (req, res) => {
+    const delay = host.requests.length > 2 ? 400 : 0;
+    setTimeout(() => { if (!res.destroyed) answerPart(req, res, file, "video/mp4"); }, delay);
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: keptReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  await safariReadThenDrop(harness, resourceId, seek, last, 6 * MIB);
+  const first = new AbortController();
+  const opener = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${seek + 3_384}-${last}` }, signal: first.signal });
+  await opener.body!.getReader().read();
+  const joined = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${seek}-${last}` } });
+  first.abort();
+  assert.equal(joined.status, 206);
+  assert.deepEqual(Buffer.from(await joined.arrayBuffer()), file.subarray(seek), "every byte, though the read it joined went away");
+});
+
 test("a source that does not follow on from the kept bytes exactly cuts the read rather than ending it short", async (t) => {
   const MIB = 1024 * 1024;
   const file = filmBytes(24 * MIB);

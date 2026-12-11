@@ -1128,6 +1128,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const { answer } = kept;
       const first = Number(sharedRange?.[1]);
       const last = Math.min(sharedRange?.[2] ? Number(sharedRange[2]) : answer.size - 1, answer.size - 1);
+      // Sent once: a read that joined another for the rest and had to ask for it itself after all.
+      if (res.headersSent) return last;
       res.status(206);
       if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
       res.setHeader("accept-ranges", "bytes");
@@ -1179,17 +1181,21 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           const last = sendKept(kept);
           let answer: SharedReadAnswer | undefined;
           try { answer = await onward.read.ready; } catch { answer = undefined; }
-          if (!answer || answer.size !== kept.answer.size || answer.end < last || res.destroyed) {
-            onward.read.detach(onward.reader);
-            return void res.destroy();
+          if (answer && answer.size === kept.answer.size && answer.end >= last && !res.destroyed) {
+            log("DEBUG", "Served a read from the bytes a read kept and the read going on after them", { req: req.id, range: askedRange });
+            return void await pipeShared(res, onward.read, onward.reader, last);
           }
-          log("DEBUG", "Served a read from the bytes a read kept and the read going on after them", { req: req.id, range: askedRange });
-          return void await pipeShared(res, onward.read, onward.reader, last);
+          onward.read.detach(onward.reader);
+          if (res.destroyed) return;
+          // The read it joined went before the source answered it -- the request that opened it
+          // left -- so this one asks for the rest itself, below.
         }
         if (kept) {
           sharedFrom = kept.end;
           shared = sharedReads.open(cacheKey, kept.end, kept.end, { end: askedEnd });
           if (shared) pinnedStart = kept;
+          // The kept bytes are out already: without a read for the rest, the response can only be cut.
+          else if (res.headersSent) return void res.destroy();
         }
         if (!shared) {
           sharedFrom = webkit && !leadRefused.has(cacheKey) && !besideRead ? Math.max(0, start - WEBKIT_LEAD) : start;
