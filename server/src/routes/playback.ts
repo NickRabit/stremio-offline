@@ -1089,6 +1089,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const sharedRange = req.method === "GET" && (!internal || opening) && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     let shared: { read: SharedRead; reader: SharedReader } | undefined;
     let sharedFrom = 0;
+    /** Kept bytes this request starts with, before the shared read from where they end. */
+    let pinnedStart: { bytes: Buffer; end: number; answer: SharedReadAnswer } | undefined;
     const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
     if (!cached && sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
       const start = Number(sharedRange[1]);
@@ -1116,9 +1118,20 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           && !unblockable.has(cacheKey) && !sourceIsQuiet(sourceKey)
           && !((refusingSources.get(sourceKey) ?? 0) > Date.now() - REFUSING_MS)
           && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname);
-        sharedFrom = webkit && !leadRefused.has(cacheKey) && !besideRead ? Math.max(0, start - WEBKIT_LEAD) : start;
-        shared = sharedReads.open(cacheKey, sharedFrom, start, { pin: webkit ? undefined : 0, end: askedEnd });
-        if (shared && besideRead) readLeadBeside(shared.read, start, sourceKey);
+        // A WebKit read that starts in the kept start of a read whose bytes after it are gone gets
+        // those at once, and the source is asked only for the rest: WebKit sends two or three
+        // such reads in one seek, each a little further on.
+        const kept = webkit ? sharedReads.pinned(cacheKey, start, askedEnd) : undefined;
+        if (kept) {
+          sharedFrom = kept.end;
+          shared = sharedReads.open(cacheKey, kept.end, kept.end, { end: askedEnd });
+          if (shared) pinnedStart = kept;
+        }
+        if (!shared) {
+          sharedFrom = webkit && !leadRefused.has(cacheKey) && !besideRead ? Math.max(0, start - WEBKIT_LEAD) : start;
+          shared = sharedReads.open(cacheKey, sharedFrom, start, { pin: webkit ? undefined : 0, end: askedEnd });
+          if (shared && besideRead) readLeadBeside(shared.read, start, sourceKey);
+        }
       }
       if (shared) {
         const { read, reader } = shared;
@@ -1146,6 +1159,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (req.headers.range) headers.range = req.headers.range;
     // A shared read for Safari starts a little before what it asked for (see WEBKIT_LEAD).
     if (shared && sharedFrom < Number(sharedRange?.[1])) headers.range = `bytes=${sharedFrom}-${sharedRange?.[2] ?? ""}`;
+    // After kept bytes, the source is asked only for what follows them.
+    if (pinnedStart) headers.range = `bytes=${pinnedStart.end}-${sharedRange?.[2] ?? ""}`;
     // Handed on from where the cached start left off, so the source is asked only for the rest.
     if (alreadySent) headers.range = `bytes=${Number(/bytes=(\d*)-/.exec(askedRange)?.[1] || 0) + alreadySent}-${/bytes=\d*-(\d+)/.exec(askedRange)?.[1] ?? ""}`;
     const controller = new AbortController();
@@ -1167,6 +1182,22 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const open = () => openTransfers.get(sourceKey) ?? 0;
     const openedAt = Date.now();
     log("DEBUG", "Asking the source", { req: req.id, range: headers.range ?? "whole file", open: open() });
+    // The kept bytes go out at once, under the head for the whole range, while the source is
+    // asked for the rest. What it answers must follow on from them exactly; anything else cuts
+    // the response, which must never end short of what its head promised.
+    let promisedLast = 0;
+    if (pinnedStart) {
+      const { answer } = pinnedStart;
+      const first = Number(sharedRange?.[1]);
+      promisedLast = Math.min(sharedRange?.[2] ? Number(sharedRange[2]) : answer.size - 1, answer.size - 1);
+      res.status(206);
+      if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
+      res.setHeader("accept-ranges", "bytes");
+      res.setHeader("content-range", `bytes ${first}-${promisedLast}/${answer.size}`);
+      res.setHeader("content-length", String(promisedLast - first + 1));
+      res.write(pinnedStart.bytes);
+      log("DEBUG", "Served the start of a read from the bytes a read kept", { req: req.id, range: askedRange, bytes: pinnedStart.bytes.length });
+    }
     // A player's dropped reads of this film let go of the source before it is asked again; a
     // read this request opened has already made them.
     if (!internal && !shared) sharedReads.letGo(cacheKey);
@@ -1225,6 +1256,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             while (refusingSources.size > 200) refusingSources.delete(refusingSources.keys().next().value!);
           } else noteQuiet(resource.parent ?? resource.id);
           log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
+          // The kept bytes are out already: the response can only be cut.
+          if (pinnedStart) return void res.destroy();
           throw error;
         }
         log("WARN", "The source dropped the request, asking again", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempt, open: open() });
@@ -1243,6 +1276,16 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (res.destroyed || res.writableEnded) {
       await upstream.body?.cancel().catch(() => undefined);
       return;
+    }
+    if (pinnedStart) {
+      const answered = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") ?? "");
+      if (!shared || upstream.status !== 206 || !answered || Number(answered[1]) !== pinnedStart.end || Number(answered[2]) < promisedLast
+        || Number(answered[3]) !== pinnedStart.answer.size || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")) {
+        await upstream.body?.cancel().catch(() => undefined);
+        shared?.read.refuse();
+        log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, status: upstream.status, range: headers.range, answered: upstream.headers.get("content-range") });
+        return void res.destroy();
+      }
     }
     // A read begun before the one asked for (see WEBKIT_LEAD) that the source answered with less
     // than it needed: some hosts cap every answer. The request is asked for as it was, once.
@@ -1311,7 +1354,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       body = Readable.fromWeb(sniffed.stream as never);
     }
     if (!explicitPlaylist) rememberLanding(upstream.url, body !== null || knownFile);
-    if (!alreadySent) {
+    if (!alreadySent && !pinnedStart) {
       res.status(upstream.status);
       for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
         const value = upstream.headers.get(name);
@@ -1348,10 +1391,13 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         // What this request gets is its own range, whatever the read began with, and never past
         // what it asked for, however much more the source hands over.
         const last = Math.min(until ?? answer.size - 1, answer.end, answer.size - 1);
-        res.status(206);
-        res.setHeader("accept-ranges", "bytes");
-        res.setHeader("content-range", `bytes ${from}-${last}/${answer.size}`);
-        res.setHeader("content-length", String(last - from + 1));
+        // After kept bytes the head has gone out with them.
+        if (!pinnedStart) {
+          res.status(206);
+          res.setHeader("accept-ranges", "bytes");
+          res.setHeader("content-range", `bytes ${from}-${last}/${answer.size}`);
+          res.setHeader("content-length", String(last - from + 1));
+        }
         const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
         handedOver = true;
         read.controller.signal.addEventListener("abort", () => transfer.abort(), { once: true });

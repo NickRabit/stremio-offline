@@ -135,6 +135,18 @@ export class SharedRead {
     return offset >= this.start && offset < this.headEnd && ((end !== undefined && end < this.headEnd) || this.base <= this.headEnd);
   }
 
+  /** The kept bytes from `offset` to where they end, when the bytes after them are gone: what a
+   *  request starting there can be handed at once while the rest is asked for from the source
+   *  (see SharedRemoteReads.pinned). Copied now, so a read that closes meanwhile takes nothing
+   *  with it. */
+  pinnedFrom(offset: number): { bytes: Buffer; end: number; answer: SharedReadAnswer } | undefined {
+    if (!this.answer || this.closed || this.failed !== undefined) return undefined;
+    if (offset < this.start || offset >= this.headEnd || this.base <= this.headEnd) return undefined;
+    const bytes = this.cut(this.head, this.start, offset, this.headEnd);
+    if (bytes.length !== this.headEnd - offset) return undefined;
+    return { bytes, end: this.headEnd, answer: this.answer };
+  }
+
   /** Whether the byte at `offset` is still here, or is still to come. */
   holds(offset: number): boolean {
     return offset >= this.base || (offset >= this.start && offset < this.headEnd);
@@ -401,6 +413,21 @@ export class SharedRemoteReads {
   /** Whether a read of `key` could answer a request for `offset` through `end`. */
   covers(key: string, offset: number, end?: number): boolean {
     return (this.reads.get(key) ?? []).some((read) => read.covers(offset, end));
+  }
+
+  /** The kept bytes a request for `offset` through `end` (or on) can start with, from the newest
+   *  read of `key` whose kept start holds `offset` but whose bytes after it are gone: no read can
+   *  answer the request whole (see `SharedRead.covers`), but these need not wait for the source. */
+  pinned(key: string, offset: number, end?: number): { bytes: Buffer; end: number; answer: SharedReadAnswer } | undefined {
+    for (const read of [...(this.reads.get(key) ?? [])].reverse()) {
+      const kept = read.pinnedFrom(offset);
+      if (!kept) continue;
+      // A request that ends inside the kept bytes is answered by the read itself.
+      if (end !== undefined && end < kept.end) continue;
+      if (kept.end > kept.answer.end || kept.end >= kept.answer.size) continue;
+      return kept;
+    }
+    return undefined;
   }
 
   /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
