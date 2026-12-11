@@ -21,7 +21,7 @@ import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
-import { filmWatched, useWatchedTitle } from "./watch-history";
+import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, Trailer } from "./types";
 
@@ -120,10 +120,15 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const epoch = useRef(0);
   const progressEpoch = useRef(0);
   const isFile = item.kind === "file";
-  // A film's own file or its folder: the server resolves the path to the title it is bound to and
-  // answers "no history" for an unbound film, so only a bound film gets the watched toggle.
+  // A film's own file or its folder, or one numbered episode file opened on its own: the server
+  // resolves the path to the title it is bound to, or an episode to its folder's own series, and
+  // answers "no history" for an unbound film, so only a title with history gets the toggle.
   const standaloneFilm = episodes === undefined && !(isFile && item.season != null);
-  const fileWatched = useWatchedTitle("movie", standaloneFilm ? `local:${item.path}` : undefined, standaloneFilm && !watchState);
+  const looseEpisode = isFile && episodes === undefined && typeof item.season === "number" && typeof item.episode === "number"
+    ? { season: item.season, episode: item.episode }
+    : null;
+  const ownKind = standaloneFilm ? "movie" : looseEpisode ? "series" : null;
+  const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
   const selectedKey = selected ? sourceIdentity(selected) : null;
   const currentSelection = useRef(selectedKey);
   currentSelection.current = selectedKey;
@@ -238,12 +243,20 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;
   const ownerRemote = owner?.kind === "catalogue" ? owner.remote : owner?.kind === "remote" ? owner.item : undefined;
-  const ownWatchState = standaloneFilm && fileWatched.answer?.enabled && fileWatched.answer.type === "movie"
+  const ownWatched = (): boolean => ownKind === "movie"
+    ? filmWatched(fileWatched.answer)
+    : looseEpisode ? episodeWatched(fileWatched.answer, looseEpisode.season, looseEpisode.episode) : false;
+  const ownAnswer = fileWatched.answer;
+  const ownWatchState = ownAnswer?.enabled && ownAnswer.type === ownKind
     ? {
-      watched: filmWatched(fileWatched.answer),
+      watched: ownWatched(),
       onToggle: async () => {
-        const next = !filmWatched(fileWatched.answer);
-        const marked = await fileWatched.mark({ scope: "title", watched: next });
+        const next = !ownWatched();
+        const marked = ownKind === "movie"
+          ? await fileWatched.mark({ scope: "title", watched: next })
+          : looseEpisode
+            ? await fileWatched.mark({ scope: "episode", ...looseEpisode, watched: next, episodes: [looseEpisode] })
+            : false;
         if (marked && next && selectedPath && onToggleWatched
           && ((saved?.position ?? 0) > 0 || (progress?.position ?? 0) > 0)) {
           await onToggleWatched(selectedPath);

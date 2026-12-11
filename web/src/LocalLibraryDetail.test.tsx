@@ -485,6 +485,34 @@ describe("LocalLibraryDetail watch state", () => {
     expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
   });
 
+  it("marks an episode file opened on its own under its folder's series", async () => {
+    const asked: string[] = [];
+    watchedReply = (url) => {
+      asked.push(new URL(String(url), "http://x").pathname);
+      return json({ enabled: true, type: "series", id: "local:Show/Show S01E02.mkv", episodes: [] });
+    };
+    watchedPostReply = () => json({
+      enabled: true, type: "series", id: "local:Show/Show S01E02.mkv",
+      episodes: [{ season: 1, episode: 2, watched: true, plays: 1, source: "row" }],
+    });
+    await render(file({ path: "Show/Show S01E02.mkv", label: "Show S01E02.mkv", season: 1, episode: 2 }));
+
+    expect(asked).toContain(`/api/watched/title/series/${encodeURIComponent("local:Show/Show S01E02.mkv")}`);
+    const toggle = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]");
+    expect(toggle).not.toBeNull();
+    await click(toggle);
+    expect(watchedPosts).toContainEqual({
+      type: "series",
+      id: "local:Show/Show S01E02.mkv",
+      scope: "episode",
+      season: 1,
+      episode: 2,
+      watched: true,
+      episodes: [{ season: 1, episode: 2 }],
+    });
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
+  });
+
   it("draws series checks and sends numbered episodes from the menu and the hero", async () => {
     watchedReply = () => json({
       enabled: true,
