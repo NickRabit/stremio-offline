@@ -908,7 +908,8 @@ test("an addon film probed by jumping between its header and its index asks the 
 test("an addon read longer than the blocks is handed on to the host from where they end", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
   t.after(harness.close);
-  const size = 5 * 1024 * 1024 + 123;
+  // Far enough from the end that the read is not kept to it (see READ_AHEAD_TAIL).
+  const size = 12 * 1024 * 1024 + 123;
   const file = filmBytes(size);
   const host = await addonHost(t, file);
   const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
@@ -1484,7 +1485,8 @@ test("an addon host that falls silent on a later block is marked quiet after one
   const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-255" } });
   await bodyOf(response);
   assert.equal(quiet.size, 1, "the host is known to be quiet");
-  assert.deepEqual(host.ranges, ["bytes=0-63", "bytes=64-127"], "the silent range is not waited out a second time");
+  // Near the end of the file, the second block reaches to it.
+  assert.deepEqual(host.ranges, ["bytes=0-63", "bytes=64-255"], "the silent range is not waited out a second time");
 });
 
 test("an addon address that redirects to a manifest keeps the ordinary transfer", async (t) => {
@@ -2431,6 +2433,45 @@ test("a player's first reads are served from the blocks the probe of the film ha
   assert.deepEqual(host.ranges.slice(asked), [], "the player's first reads asked the source again");
 });
 
+test("an index the probe read near the end of the file, over more than two blocks, is kept to the end for the player", async (t) => {
+  // As in the iPhone log of a film whose index is at its end: the probe read 3.1 MiB of it, two
+  // blocks were kept and the rest was not, and WebKit asked the source for it five times.
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB + 12_345);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const probeId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const playerId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const index = file.length - 3_143_431;
+  const response = await fetch(`${harness.base}/api/media/${probeId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${index}-` } });
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(index));
+  const aligned = index - index % 65_536;
+  // The probe's read takes its first block and then one block to the end, nothing more.
+  assert.deepEqual(host.ranges, [`bytes=${aligned}-${aligned + MIB - 1}`, `bytes=${aligned + MIB}-${last}`]);
+  for (const [from, to] of [[aligned, last], [aligned + 1_376_256, last], [last - 30_031, last], [last - 30_031, last]]) {
+    const answer = await fetch(`${harness.base}/api/media/${playerId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` } });
+    assert.equal(answer.status, 206);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1), `bytes ${from}-${to}`);
+  }
+  assert.equal(host.ranges.length, 2, "the player's reads of the index asked the source nothing");
+});
+
+test("a media server's read far from the end still takes only two blocks", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const host = await addonHost(t, file, "video/mp4");
+  const probeId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const from = 4 * MIB;
+  const response = await fetch(`${harness.base}/api/media/${probeId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${from}-` } });
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from));
+  assert.deepEqual(host.ranges.slice(0, 2), [`bytes=${from}-${from + MIB - 1}`, `bytes=${from + MIB}-${from + 2 * MIB - 1}`]);
+  assert.equal(host.ranges.length, 3, "the rest is one ordinary transfer");
+});
+
 test("a bounded read the blocks hold only in part is still answered whole", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
   t.after(harness.close);
@@ -2899,7 +2940,7 @@ test("WebKit's third read of a seek joins the read that took over from the kept 
   const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
   await safariReadThenDrop(harness, resourceId, seek, last, 10 * MIB);
   const second = seek + 1_234_567;
-  const got = await safariReadThenDrop(harness, resourceId, second, last, 3 * MIB);
+  const got = await safariReadThenDrop(harness, resourceId, second, last, MIB);
   assert.deepEqual(got, file.subarray(second, second + got.length));
   const third = seek + 2 * MIB + 524_288;
   const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${third}-${last}` } });

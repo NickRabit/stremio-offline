@@ -90,6 +90,10 @@ type BufferedSendFileOptions = NonNullable<Parameters<express.Response["sendFile
 /** How many bounded blocks one media-server read is served from before the rest of it is taken as
  *  one ordinary transfer: a probe's jump fits in them, a conversion reading the film does not. */
 const READ_AHEAD_BLOCKS = 2;
+/** A media-server read that starts this close to the end of the file is kept whole, its second
+ *  block reaching to where it ends: that is where an MP4 keeps its index when it is not at the
+ *  start, and WebKit reads it again, to the end, as soon as the film is played. */
+const READ_AHEAD_TAIL = 8 * 1024 * 1024;
 /** A read the blocks held when it came finds one of them gone. */
 class BlocksGone extends Error {}
 /** WebKit asks for a film's parts from 64 KiB boundaries. */
@@ -316,6 +320,8 @@ const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock
 async function writeBlocks(
   res: express.Response, readAhead: RemoteReadAhead, key: string, first: ReadAheadBlock,
   position: number, last: number, open: OpenRange, signal: AbortSignal, progress = { position }, maxBlocks = READ_AHEAD_BLOCKS, user?: string,
+  /** The blocks after the first reach to `last` in one. */
+  restInOne = false,
 ): Promise<number> {
   res.status(206);
   if (first.contentType) res.setHeader("content-type", servedMediaType(first.contentType));
@@ -323,7 +329,7 @@ async function writeBlocks(
   res.setHeader("content-range", `bytes ${position}-${last}/${first.size}`);
   res.setHeader("content-length", String(last - position + 1));
   for (let blocks = 0; position <= last && blocks < maxBlocks; blocks += 1) {
-    const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, readAhead.blockBytes, user);
+    const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, restInOne ? last + 1 - position : readAhead.blockBytes, user);
     for await (const piece of readAhead.read(block, position, last + 1)) {
       if (res.destroyed) return position;
       position += piece.length;
@@ -1085,7 +1091,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         res.once("close", () => closed.abort());
         const progress = { position: start };
         let broke = false;
-        try { await writeBlocks(res, remoteReadAhead, key, first, start, last, blockOpen, closed.signal, progress, heldRead ? Number.POSITIVE_INFINITY : READ_AHEAD_BLOCKS, user); }
+        // A media server's read near the end of the file is kept to its end (see READ_AHEAD_TAIL).
+        const tail = internal && !heldRead && last === first.size - 1 && first.size - start <= READ_AHEAD_TAIL;
+        try { await writeBlocks(res, remoteReadAhead, key, first, start, last, blockOpen, closed.signal, progress, heldRead ? Number.POSITIVE_INFINITY : READ_AHEAD_BLOCKS, user, tail); }
         // A block the host cut short is picked up below, from the byte it stopped at, by the
         // ordinary transfer and its resumes.
         catch (error) {

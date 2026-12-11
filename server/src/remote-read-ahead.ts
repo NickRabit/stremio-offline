@@ -152,8 +152,10 @@ export class RemoteReadAhead {
     if (response.status === 416) { cancel(); return fail(new RangeNotSatisfiable(response.headers.get("content-range") ?? undefined)); }
     const range = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "");
     if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) { cancel(); return fail(new UnexpectedAnswer()); }
-    // A host that answers with the rest of the file is read only as far as the block reaches.
-    block.end = Math.min(Number(range[2]) + 1, offset + bytes);
+    if (Number(range[3]) <= offset) { cancel(); return fail(new RangeNotSatisfiable(`bytes */${range[3]}`)); }
+    // A host that answers with the rest of the file is read only as far as the block reaches; one
+    // asked past the end of the file may name an end past it too, but sends only what there is.
+    block.end = Math.min(Number(range[2]) + 1, offset + bytes, Number(range[3]));
     block.size = Number(range[3]);
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;

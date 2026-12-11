@@ -92,6 +92,25 @@ test("a host that answers a bounded read with the rest of the file fills only th
   assert.equal(reader.size, 16);
 });
 
+test("a block asked past the end of the file, and answered as if it went on, is kept to the end", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  // As the source of an iPhone log did: the end it names runs past the file, the body does not.
+  const answer = async () => new Response(file.subarray(56), { status: 206, headers: { "content-range": `bytes 56-71/${SIZE}` } });
+  const block = await reader.fill("film", 56, answer);
+  assert.equal(block.end, SIZE);
+  assert.deepEqual(await drain(reader, "film", 56, 72), file.subarray(56));
+  assert.equal(await reader.settled(block), true);
+  assert.ok(reader.find("film", 60), "the block is still there for the next read");
+});
+
+test("a block whose body stops short of the end of the file is still dropped", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  const answer = async () => new Response(file.subarray(56, 60), { status: 206, headers: { "content-range": `bytes 56-63/${SIZE}` } });
+  const block = await reader.fill("film", 56, answer);
+  assert.equal(await reader.settled(block), false);
+  assert.equal(reader.find("film", 57), undefined);
+});
+
 test("a forgotten block stops its read and leaves nothing counted", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   let push!: (bytes: Uint8Array) => void;
