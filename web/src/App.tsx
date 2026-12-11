@@ -316,9 +316,14 @@ export function App() {
   }, []);
   // A deliberate pull towards the start restores folded headers; small direction changes do not.
   function compactOnScroll(event: UIEvent<HTMLDivElement>, compact: boolean, update: (value: boolean) => void, revealOnPull = false) {
-    if (playerOpenRef.current || restoringScroll.current) return;
     const element = event.currentTarget;
     const top = Math.max(0, element.scrollTop);
+    // A restore is not a push: its jump is remembered as the starting point, so the viewer's
+    // next small move is not read as a long travel that folds the toolbar.
+    if (playerOpenRef.current || restoringScroll.current) {
+      scrollDirection.current.set(element, { top, travel: 0, until: 0 });
+      return;
+    }
     // A source list that scrolled itself to the chosen row was not pushed by the viewer.
     if (element.dataset.autoScroll) {
       scrollDirection.current.set(element, { top, travel: 0, until: 0 });
@@ -1219,7 +1224,12 @@ export function App() {
       : view === "catalog" ? { compact: catalogCompact, set: setCatalogCompact, element: gridRef.current } : null;
     const element = target?.element;
     if (!target?.compact || !element) return;
-    const unfoldIfFits = () => { if (element.scrollHeight <= element.clientHeight + 1) target.set(false); };
+    // A list taken off the page (the shared detail unmounts the catalogue) measures zero and
+    // would "fit": the toolbar has to stay as it was for the position to come back.
+    const unfoldIfFits = () => {
+      if (!element.isConnected || element.clientHeight === 0) return;
+      if (element.scrollHeight <= element.clientHeight + 1) target.set(false);
+    };
     const observer = new ResizeObserver(unfoldIfFits);
     observer.observe(element);
     const settled = window.setTimeout(unfoldIfFits, 450);
@@ -3734,8 +3744,10 @@ export function App() {
     // The menu asked for another section: that one restores its own position, or starts at the top.
     if (saved.view !== view) return;
     restoringScroll.current = true;
-    const deadline = performance.now() + 1500;
+    const started = performance.now();
+    const deadline = started + 1500;
     let handle = 0;
+    let quiet = 0;
     const apply = () => {
       const pane = saved.pane === "catalog" ? gridRef.current : null;
       const card = saved.anchor && pane?.querySelector<HTMLElement>(`[data-catalog-key="${CSS.escape(saved.anchor.key)}"]`);
@@ -3744,8 +3756,14 @@ export function App() {
         : saved.paneY;
       if (pane) pane.scrollTop = wanted;
       window.scrollTo(0, saved.windowY);
+      // One assignment that sticks is not a settled page: Safari can still move the list as the
+      // remounted layout finishes, so the title is held until it has stayed put for a while.
       const settled = (!saved.pane || (pane !== null && Math.abs(pane.scrollTop - wanted) <= 1)) && Math.abs(window.scrollY - saved.windowY) <= 1;
-      if (!settled && performance.now() < deadline) { handle = requestAnimationFrame(apply); return; }
+      const stillAt = settled && (!card || !saved.anchor || !pane
+        || Math.abs(toCssPx(card.getBoundingClientRect().top - pane.getBoundingClientRect().top) - toCssPx(saved.anchor.offset)) <= 1);
+      quiet = stillAt ? quiet + 1 : 0;
+      const now = performance.now();
+      if (now < deadline && (quiet < 8 || now - started < 400)) { handle = requestAnimationFrame(apply); return; }
       restoringScroll.current = false;
     };
     handle = requestAnimationFrame(apply);

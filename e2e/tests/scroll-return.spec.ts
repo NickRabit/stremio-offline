@@ -139,3 +139,71 @@ test.describe("a source switch", () => {
     await expect.poll(async () => Math.abs((await ratioIn(title)) - before)).toBeLessThan(0.1);
   });
 });
+
+test.describe("on a phone with titles opening the full detail", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test.beforeEach(async ({ request }) => {
+    expect((await request.patch("/api/settings", { data: { catalogOpen: "detail", catalogTileShape: "wide" } })).ok()).toBe(true);
+  });
+  test.afterEach(async ({ request }) => {
+    await request.patch("/api/settings", { data: { catalogOpen: "panel", catalogTileShape: "poster" } });
+  });
+
+  test("Back from the detail gives the catalogue grid back at the title that was opened", async ({ page }) => {
+    await page.route("**/api/catalog?**", async (route) => {
+      const response = await route.fetch();
+      const items = await response.json();
+      const skip = Number(new URL(route.request().url()).searchParams.get("skip") ?? 0);
+      const page = skip >= 200 ? [] : Array.from({ length: 40 }, (_, index) => skip + index);
+      await route.fulfill({ json: page.map((index) => ({ ...items[0], id: `tt-e2e-back-${index}`, name: `Back ${index}` })) });
+    });
+    await page.route("**/api/meta/movie/tt-e2e-back-*", async (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop()!);
+      await route.fulfill({ json: { id, type: "movie", name: `Back ${id.split("-").pop()}`, description: "Scroll return title" } });
+    });
+    await page.goto("/");
+    await expect(catalogTrigger(page)).toBeVisible();
+    await chooseCatalog(page, /Filmy/, "movie");
+
+    const grid = page.locator(".poster-grid");
+    await expect(grid.locator(".poster-card")).toHaveCount(40);
+    // Scrolled in steps, as a thumb does: the toolbar folds and later pages arrive on the way down.
+    const title = grid.getByRole("button", { name: /Back 60\b/ });
+    const settledInView = async () => (await title.count()) > 0 && await title.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const list = element.closest<HTMLElement>(".poster-grid")!.getBoundingClientRect();
+      return box.top > list.top + list.height * 0.3 && box.bottom < list.bottom;
+    });
+    for (let step = 0; step < 400 && !(await settledInView()); step++) {
+      await grid.evaluate((element) => { element.scrollTop += 120; });
+      await page.waitForTimeout(20);
+    }
+    await expect(page.locator(".catalog-view.catalog-compact")).toBeVisible();
+    await page.waitForTimeout(500);
+    const before = await ratioIn(title);
+
+    await title.tap();
+    await expect(page.locator(".catalogue-title-detail")).toContainText("Back 60");
+    // The sources arrive while the detail is up, and Back follows once they are on screen.
+    await expect(page.locator(".catalogue-title-detail").getByRole("button", { name: "Přehrát", exact: true }).first()).toBeEnabled({ timeout: 15000 });
+    // The folded toolbar is part of the layout the position was taken in: if it comes back open,
+    // folding it again moves the grid under the restored offset, and Safari carries the list off.
+    await page.evaluate(() => {
+      const seen = { unfolded: false };
+      (window as unknown as { toolbarSeen: typeof seen }).toolbarSeen = seen;
+      const check = () => {
+        const view = document.querySelector(".catalog-view");
+        if (view && !view.classList.contains("catalog-compact")) seen.unfolded = true;
+      };
+      new MutationObserver(check).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    });
+    await page.locator(".library-back").tap();
+    await expect(page.locator(".catalogue-title-detail")).toHaveCount(0);
+
+    await expect(title).toBeInViewport();
+    await page.waitForTimeout(1600);
+    expect(Math.abs((await ratioIn(title)) - before)).toBeLessThan(0.1);
+    expect(await page.evaluate(() => (window as unknown as { toolbarSeen: { unfolded: boolean } }).toolbarSeen.unfolded)).toBe(false);
+    await expect(page.locator(".catalog-view.catalog-compact")).toBeVisible();
+  });
+});
