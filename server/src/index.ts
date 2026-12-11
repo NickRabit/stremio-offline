@@ -165,6 +165,7 @@ import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media
 import { isRemoteMediaStream, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSources } from "./media-server-sources.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
+import { answerMediaFailure, failureCode, isMediaBytesPath, mediaFailureStatus } from "./media-failure.js";
 import { isMediaServerError } from "./media-server-types.js";
 import { prepareContainerMediaKey } from "./prepare-media-key.js";
 import { parseSearchState } from "./search-state.js";
@@ -3815,7 +3816,9 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   const logPath = addonPath ? "/tv-addon/[redacted]" : req.path;
   // The 400 default is deliberate: the interface treats anything but a 401 the same way,
   // and changing that now would be a behaviour change, not a diagnostic one.
-  const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
+  const mediaRead = isMediaBytesPath(req.path);
+  const status = mediaRead ? mediaFailureStatus(error)
+    : typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
   const message = addonPath ? "Media resource expired or unavailable." : error instanceof Error ? error.message : String(error);
   const { category, retry } = classifyError(error);
   // An unknown exception is not a sentence the interface can render, so it carries a tag the
@@ -3838,9 +3841,10 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
       req: req.id, method: req.method, path: logPath, status,
       user: currentUser(req)?.username, category, reason: message,
       stack: addonPath ? undefined : error instanceof Error ? error.stack : undefined,
-      ...(isMediaServerError(cause) ? { upstream: cause.code } : {}),
+      ...(isMediaServerError(cause) ? { upstream: cause.code } : failureCode(error) ? { cause: failureCode(error) } : {}),
     });
   }
+  if (mediaRead && answerMediaFailure(error, req, res)) return;
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);
   // A breaker refusal is the server's own sentence about its own state, not a source's
   // answer, so the media routes have nothing to hide behind a generic 502 here.

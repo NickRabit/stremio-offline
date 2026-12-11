@@ -14,6 +14,7 @@ import { normalizeLanguage } from "../language.js";
 import type { Viewer } from "../libraries.js";
 import { sourcePace } from "../conversion-pace.js";
 import { log } from "../logger.js";
+import { failureCode, refusalCode } from "../media-failure.js";
 import { patchedRange, SeekIndexPatches, type PatchedFile } from "../matroska-seek-index.js";
 import { mediaChildPath, mediaResources, openMediaUrl, ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { isRemoteMediaStream } from "../media-server-reference.js";
@@ -86,6 +87,9 @@ type BufferedSendFileOptions = NonNullable<Parameters<express.Response["sendFile
  *  one ordinary transfer: a probe's jump fits in them, a conversion reading the film does not. */
 const READ_AHEAD_BLOCKS = 2;
 const READ_AHEAD_GRACE_MS = 50;
+/** Tries at a host refusing connections, 250 ms apart and doubling: 3.75 s in all. */
+const REFUSAL_ATTEMPTS = 5;
+const REFUSAL_RETRY_MS = 250;
 /** Addon sources whose answer to a bounded read was not a plain file part: a playlist, or a host
  *  that ignores ranges. They keep the ordinary transfer. */
 const unblockable = new Set<string>();
@@ -174,6 +178,19 @@ const waitForDrainOrClose = (res: express.Response): Promise<boolean> => {
     res.once("drain", onDrain);
     res.once("close", onClose);
     if (res.destroyed) done(false);
+  });
+};
+
+/** Resolves true once `pause` is over, or false as soon as the response closes. */
+const pauseUnlessClosed = (res: express.Response, pause: Promise<unknown>): Promise<boolean> => {
+  if (res.destroyed) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onClose = () => resolve(false);
+    res.once("close", onClose);
+    void pause.then(() => {
+      res.off("close", onClose);
+      resolve(!res.destroyed);
+    });
   });
 };
 
@@ -561,6 +578,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
 
   app.get(["/api/media/:resourceId", "/api/media/:resourceId/u/:signed"], asyncRoute(async (req, res) => {
     res.setHeader("cache-control", "private, no-store");
+    // A reverse proxy in front (DSM's nginx buffers by default) would otherwise pull each read as
+    // fast as the source gives it, to its own disk, for a player that drops it a second later.
+    res.setHeader("x-accel-buffering", "no");
     if ("url" in req.query || "headers" in req.query) throw new ResourceError(400, "UNSAFE_SOURCE_INPUT");
     const internal = internalMediaRequest(req);
     const grant = airplayRequest(req);
@@ -961,16 +981,28 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
           return;
         }
-        const reason = headerTimedOut ? "no response within 30 s" : (error instanceof Error ? error.message : String(error));
+        const reason = headerTimedOut ? `no response within ${headerTimeoutMs / 1000} s` : (error instanceof Error ? error.message : String(error));
+        const cause = failureCode(error);
+        // A host that refuses the connection outright answers in milliseconds, quiet or not, and
+        // often does again a moment later. Failing at once would only send the player straight
+        // back, so it is asked a few more times, further apart, within the header wait.
+        const refused = headerTimedOut || controller.signal.aborted ? undefined : refusalCode(error);
+        const wait = refused ? REFUSAL_RETRY_MS * 2 ** (attempt - 1) : SOURCE_RETRY_MS * attempt;
         // A timeout or a viewer who left is not worth repeating; a dropped connection is.
-        if (attempt >= (quiet ? 1 : SOURCE_ATTEMPTS) || headerTimedOut || controller.signal.aborted) {
+        if (attempt >= (refused ? REFUSAL_ATTEMPTS : quiet ? 1 : SOURCE_ATTEMPTS) || headerTimedOut || controller.signal.aborted
+          || (refused && Date.now() + wait >= headerDeadline)) {
           clearTimeout(headerTimeout);
-          noteSourceQuiet(resource.parent ?? resource.id);
-          log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
+          // Quiet is for a host that stops answering; one that refuses has already been asked enough.
+          if (!refused) noteSourceQuiet(resource.parent ?? resource.id);
+          log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
           throw error;
         }
-        log("WARN", "The source dropped the request, asking again", { req: req.id, url: raw, range: req.headers.range, reason, attempt, open: open() });
-        await sleep(SOURCE_RETRY_MS * attempt);
+        log("WARN", "The source dropped the request, asking again", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempt, open: open() });
+        if (!await pauseUnlessClosed(res, sleep(wait))) {
+          clearTimeout(headerTimeout);
+          log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
+          return;
+        }
       }
     }
     clearTimeout(headerTimeout);
@@ -989,7 +1021,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         if (range && /^bytes \*\/\d+$/.test(range)) res.setHeader("content-range", range);
         return void res.status(416).end();
       }
-      return void res.status(502).json({ error: "Media source request failed." });
+      return void res.status(502).setHeader("content-length", "0").end();
     }
     const contentType = upstream.headers.get("content-type") ?? "";
     if (/dash\+xml/i.test(contentType) || new URL(upstream.url).pathname.toLowerCase().endsWith(".mpd")) {
