@@ -187,6 +187,20 @@ const waitForDrainOrClose = (res: express.Response): Promise<boolean> => {
   });
 };
 
+/** A bounded read this short is one of Safari's probes: it joins a shared read but never opens
+ *  one. Safari bounds its main reads too -- to the end of the file, or to where the index starts
+ *  -- so a bound alone says nothing. */
+const PROBE_BYTES = 1024 * 1024;
+/** At a seek Safari probes the 64 KiB blocks on both sides of where its main read starts, one
+ *  after another. A shared read for such a player starts this far earlier, so the probes behind
+ *  the main read are answered from it too instead of each going to the source. */
+const WEBKIT_LEAD = 1024 * 1024;
+/** Safari and every iOS browser (all of them run WebKit), and AirPlay's AVPlayer. */
+const webkitPlayer = (req: express.Request): boolean => {
+  const agent = String(req.headers["user-agent"] ?? "");
+  return /AppleWebKit|AppleCoreMedia/.test(agent) && !/Chrome\/|Chromium\/|Edg\//.test(agent);
+};
+
 /** Writes the reader's bytes through `last` and ends the response; a read that fails or closes
  *  under it cuts the response instead. */
 const pipeShared = async (res: express.Response, read: SharedRead, reader: SharedReader, last: number): Promise<void> => {
@@ -960,6 +974,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // A player's own reads of the film share one read of the source (see SharedRemoteReads).
     const sharedRange = req.method === "GET" && !internal && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     let shared: { read: SharedRead; reader: SharedReader } | undefined;
+    let sharedFrom = 0;
     const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
     if (!cached && sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
       const start = Number(sharedRange[1]);
@@ -973,7 +988,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       if (res.destroyed || res.writableEnded) return;
       // Only an open-ended read opens one: a bounded probe asks the source for its 64 KiB and no
       // more, so a main read that joined it would wait for nothing it could use.
-      if (!sharedRange[2]) shared = sharedReads.open(cacheKey, start);
+      const askedEnd = sharedRange[2] ? Number(sharedRange[2]) : undefined;
+      if (askedEnd === undefined || askedEnd - start + 1 > PROBE_BYTES) {
+        sharedFrom = webkitPlayer(req) ? Math.max(0, start - WEBKIT_LEAD) : start;
+        shared = sharedReads.open(cacheKey, sharedFrom, start);
+      }
       if (shared) {
         const { read, reader } = shared;
         res.once("close", () => { read.refuse(); read.detach(reader); });
@@ -998,6 +1017,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     }
     const headers: Record<string, string> = { ...stream.behaviorHints?.proxyHeaders?.request };
     if (req.headers.range) headers.range = req.headers.range;
+    // A shared read for Safari starts a little before what it asked for (see WEBKIT_LEAD).
+    if (shared && sharedFrom < Number(sharedRange?.[1])) headers.range = `bytes=${sharedFrom}-${sharedRange?.[2] ?? ""}`;
     // Handed on from where the cached start left off, so the source is asked only for the rest.
     if (alreadySent) headers.range = `bytes=${Number(/bytes=(\d*)-/.exec(askedRange)?.[1] || 0) + alreadySent}-${/bytes=\d*-(\d+)/.exec(askedRange)?.[1] ?? ""}`;
     const controller = new AbortController();
@@ -1158,9 +1179,13 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (!body) return res.end();
     if (shared) {
       const answered = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") ?? "");
-      if (upstream.status === 206 && answered && Number(answered[1]) === from) {
+      if (upstream.status === 206 && answered && Number(answered[1]) === sharedFrom && Number(answered[2]) >= from) {
         const { read, reader } = shared;
         const answer = { size: Number(answered[3]), end: Number(answered[2]), contentType: upstream.headers.get("content-type") ?? undefined };
+        // What this request gets is its own range, whatever the read began with.
+        res.status(206);
+        res.setHeader("content-range", `bytes ${from}-${answer.end}/${answer.size}`);
+        res.setHeader("content-length", String(answer.end - from + 1));
         const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
         handedOver = true;
         read.controller.signal.addEventListener("abort", () => transfer.abort(), { once: true });

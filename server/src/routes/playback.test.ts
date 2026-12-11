@@ -2113,3 +2113,97 @@ test("a reader that leaves while it waits for bytes does not keep the source rea
   await reads.whenEmpty();
   assert.deepEqual(host.ranges, ["bytes=0-"]);
 });
+
+const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1";
+const CHROME_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+
+/** Reads a range as the iPhone's Safari sent it (bounded to the end of the file), keeps at
+ *  least `bytes` and drops the request, returning every byte that arrived. */
+const safariReadThenDrop = async (harness: Harness, resourceId: string, from: number, to: number, bytes: number): Promise<Buffer> => {
+  const controller = new AbortController();
+  const closed = harness.waitForMediaClose(resourceId);
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` }, signal: controller.signal });
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get("content-range"), `bytes ${from}-${to}/${to + 1}`);
+  const reader = response.body!.getReader();
+  const parts: Buffer[] = [];
+  let got = 0;
+  while (got < bytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(Buffer.from(value));
+    got += value.length;
+  }
+  controller.abort();
+  await reader.cancel().catch(() => undefined);
+  await closed;
+  return Buffer.concat(parts);
+};
+
+test("Safari's main read bounded to the end of the file opens a shared read, and its reopen is served from it", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const file = filmBytes(12 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const start = 3 * 1024 * 1024;
+
+  const first = await safariReadThenDrop(harness, resourceId, start, last, 512 * 1024);
+  const at = start + first.length;
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${at}-${last}` } });
+
+  assert.equal(again.status, 206);
+  assert.equal(again.headers.get("content-range"), `bytes ${at}-${last}/${file.length}`);
+  assert.equal(again.headers.get("content-length"), String(file.length - at));
+  assert.deepEqual(first, file.subarray(start, at));
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(at));
+  assert.deepEqual(host.ranges, [`bytes=${start - 1024 * 1024}-${last}`], "one source read, begun a little before the seek");
+});
+
+test("Safari's 64 KiB probes on both sides of a seek are answered from the main read, one after another", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const file = filmBytes(8 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  // The shape of a seek in the iPhone log: the main read, then 64 KiB blocks around it.
+  const start = 4 * 1024 * 1024;
+  const main = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${start}-${last}` } });
+  assert.equal(main.status, 206);
+  for (const probe of [start - 458_752, start + 458_752, start - 393_216, start - 131_072, start - 327_680, start + 65_536]) {
+    const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${probe}-${probe + 65_535}` } });
+    assert.equal(answer.status, 206);
+    assert.equal(answer.headers.get("content-range"), `bytes ${probe}-${probe + 65_535}/${file.length}`);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(probe, probe + 65_536), `probe at ${probe}`);
+  }
+  assert.deepEqual(Buffer.from(await main.arrayBuffer()), file.subarray(start));
+  assert.deepEqual(host.ranges, [`bytes=${start - 1024 * 1024}-${last}`]);
+});
+
+test("Chrome's read is shared from exactly where it asked, with nothing read before it", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const file = filmBytes(6 * 1024 * 1024);
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const start = 2 * 1024 * 1024;
+  const read = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": CHROME_MAC, range: `bytes=${start}-` } });
+  assert.equal(read.status, 206);
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()), file.subarray(start));
+  assert.deepEqual(host.ranges, [`bytes=${start}-`]);
+});
+
+test("a short bounded read never opens a shared read of its own", async (t) => {
+  const reads = roomyReads();
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  t.after(harness.close);
+  const file = filmBytes(4 * 1024 * 1024);
+  const host = await addonHost(t, file, "video/mp4");
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: "bytes=1048576-1114111" } });
+  assert.deepEqual(Buffer.from(await probe.arrayBuffer()), file.subarray(1_048_576, 1_114_112));
+  assert.equal(reads.count, 0);
+  assert.deepEqual(host.ranges, ["bytes=1048576-1114111"]);
+});

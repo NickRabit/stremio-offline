@@ -272,9 +272,10 @@ export class SharedRemoteReads {
     return undefined;
   }
 
-  /** A new read of `key` from `offset`, with the request that opens it attached, or nothing when
-   *  every slot is taken by a read somebody still follows. */
-  open(key: string, offset: number): { read: SharedRead; reader: SharedReader } | undefined {
+  /** A new read of `key` from `offset`, with the request that opens it attached at `readerAt`
+   *  (where it asked to start; the read may begin a little earlier), or nothing when every slot
+   *  is taken by a read somebody still follows. */
+  open(key: string, offset: number, readerAt = offset): { read: SharedRead; reader: SharedReader } | undefined {
     for (const read of [...this.reads.get(key) ?? []]) if (!read.readers.size) read.close();
     if (this.count >= this.limits.maxReads) {
       for (const list of [...this.reads.values()]) for (const read of [...list]) if (!read.readers.size) read.close();
@@ -284,7 +285,7 @@ export class SharedRemoteReads {
     const list = this.reads.get(key) ?? [];
     list.push(read);
     this.reads.set(key, list);
-    return { read, reader: read.attach(offset) };
+    return { read, reader: read.attach(Math.max(offset, readerAt)) };
   }
 
   /** Closes the reads of one source; `key` also covers the reads named `key:…`. */
