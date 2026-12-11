@@ -46,6 +46,7 @@ import { Store, type State, type UserPrefs, type WatchlistEntry, type StoredProg
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
+import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import type { ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
@@ -2943,7 +2944,18 @@ const setLibraryFavorite = async (relative: string, wanted: boolean, userId: str
   });
 };
 
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf });
+const titleIdentity = (type: "movie" | "series", id: string): { canonical: string; aliases: string[] } => {
+  const tmdb = /^tmdb:([1-9]\d*)$/.exec(id);
+  if (tmdb) {
+    const imdb = tmdbIds.imdbOf(type, Number(tmdb[1]));
+    if (typeof imdb === "string") return { canonical: imdb, aliases: [id] };
+  } else if (/^tt\d+$/.test(id)) {
+    const known = tmdbIds.tmdbOf(type, id);
+    if (typeof known === "number") return { canonical: id, aliases: [`tmdb:${known}`] };
+  }
+  return { canonical: id, aliases: [] };
+};
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -2973,6 +2985,12 @@ const followService = new FollowService({
   watched: (ownerUserId, metaId) => {
     const marker = (store.userData(ownerUserId).watchedSeries as Record<string, WatchedMarker> | undefined)?.[metaId];
     return marker ? { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt } : undefined;
+  },
+  explicitlyUnwatched: (ownerUserId, metaId, season, episode) => {
+    const identity = titleIdentity("series", metaId);
+    const rows = watchedItemsOf(store.userData(ownerUserId));
+    return [identity.canonical, ...identity.aliases]
+      .some((id) => rows[watchedItemKey("episode", id, season, episode)]?.played === 0);
   },
   queue: createFollowQueueAdapter(queue),
   // The owner may queue into the pinned library right now: the account, its rights, the

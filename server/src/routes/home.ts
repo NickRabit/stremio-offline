@@ -3,6 +3,7 @@ import { remoteArtworkPath } from "../media-server-types.js";
 import type { ArtShape } from "../artwork.js";
 import { BecauseCache, becauseCards, becauseSources } from "../because.js";
 import { watchedFilmIds } from "../watched-films.js";
+import { parseWatchedItemKey, watchedFloorsOf, watchedItemsOf } from "../watch-history.js";
 import { messageKeyOf } from "../errors.js";
 import type { FavoriteCatalogItem, FavoriteLibraryItem } from "../favorites.js";
 import type { Follow, NewEpisode } from "../follows.js";
@@ -222,6 +223,16 @@ const shuffleOf = (raw: unknown): number => {
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
   const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  /** The other id a film is known by, for the watched-film set's unwatched rows. */
+  const filmAliases = (id: string): string[] => {
+    const tmdb = /^tmdb:([1-9]\d*)$/.exec(id);
+    if (tmdb) {
+      const imdb = imdbOfTmdb?.("movie", Number(tmdb[1]));
+      return typeof imdb === "string" ? [imdb] : [];
+    }
+    const known = /^tt\d+$/.test(id) ? tmdbOf?.("movie", id) : undefined;
+    return typeof known === "number" ? [`tmdb:${known}`] : [];
+  };
   const orderSource = storeOrderSource(store);
   const remoteDisabled = new WeakMap<express.Request, true>();
   const remoteIsDisabled = (req: express.Request): boolean => remoteDisabled.get(req) === true;
@@ -1011,7 +1022,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const records = metaStore.qualifiedMeta();
     const data = dataOf(req);
     const progress = Object.entries(progressOf(data));
-    const seenFilms = watchedFilmIds(data);
+    const seenFilms = watchedFilmIds(data, filmAliases);
     const markers = markersOf(data);
 
     const started = (key: string, id: string): boolean => progress.some(([progressKey, value]) =>
@@ -1132,7 +1143,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const data = dataOf(req);
     // An account kept in JSON storage from before watchedTitles existed has no such map.
     const watchedTitles = data.watchedTitles ?? {};
-    const sources = becauseSources(watchedTitles, markersOf(data), now());
+    const sources = becauseSources(watchedTitles, markersOf(data), now(), watchedItemsOf(data));
     if (!sources.length) return { status: "ok", items: [], hasMore: false };
     const counter = becauseRotation.get(viewer.id) ?? 0;
     const source = sources[counter % sources.length]!;
@@ -1151,9 +1162,14 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     ]).finally(() => { if (timer) clearTimeout(timer); });
     if (result === timeout) return { status: "ok", items: [], hasMore: false, partial: true };
     if (!result) return { status: "ok", items: [], hasMore: false };
+    const startedSeries = new Set([...Object.keys(markersOf(data)), ...Object.keys(watchedFloorsOf(data))]);
+    for (const [key, item] of Object.entries(watchedItemsOf(data))) {
+      const target = parseWatchedItemKey(key);
+      if (target.kind === "episode" && item.played === 1) startedSeries.add(target.titleId);
+    }
     const cards = becauseCards(result, source, {
-      watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data)].map((id) => `movie:${id}`)]),
-      series: new Set(Object.keys(markersOf(data))),
+      watched: new Set([...Object.keys(watchedTitles), ...[...watchedFilmIds(data, filmAliases)].map((id) => `movie:${id}`)]),
+      series: startedSeries,
       progress: new Set(Object.keys(progressOf(data))),
     }, listLocalTitles(viewer), HOME_ROW_LIMIT).map((card) => ({
       ...card,

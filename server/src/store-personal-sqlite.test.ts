@@ -6,6 +6,7 @@ import test, { type TestContext } from "node:test";
 import { Store, type State } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
 import type { UserData, UserRecord } from "./users.js";
+import { watchedFloorsOf, watchedItemKey, watchedItemsOf, type WatchedFloor, type WatchedItem } from "./watch-history.js";
 
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
@@ -507,6 +508,91 @@ test("a first start without state.json writes no file and no marker, and a later
   assert.ok(Object.keys(restarted.userData(ADA).progress).length > 0);
 });
 
+test("a new install imports its rows on the first write that names an account", async (t) => {
+  const fixtureState = await fixture(t);
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+  assert.equal(store.watchHistoryActive, false);
+
+  await store.update((state) => {
+    state.users = [user(ADA, "ada")];
+    state.userData = { [ADA]: personal("Ada") };
+  });
+
+  assert.ok(await marker(fixtureState.database), "the first account write imports at once");
+  assert.equal(store.watchHistoryActive, true);
+  const migrated = () => fixtureState.database.get("SELECT value FROM meta WHERE key = 'watchHistory.migratedAt'");
+  for (let i = 0; i < 50 && !(await migrated()); i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(await migrated(), "the migration ran once the first write released the queue");
+  await store.update((state) => {
+    state.userData![ADA]!.watched = { [JSON.stringify(["movie", "tt1", 0, 0])]: { played: 1, plays: 1, origin: "play", updatedAt: CREATED } };
+  });
+  const onDisk = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  assert.equal(onDisk.userData?.[ADA]?.progress, undefined, "the personal maps left state.json");
+  assert.equal(onDisk.userData?.[ADA]?.watched, undefined);
+  assert.equal(typeof onDisk.watchHistoryMigratedAt, "string");
+  const rows = await fixtureState.database.all<{ title_id: string }>("SELECT title_id FROM watched_items");
+  assert.deepEqual(rows.map((row) => row.title_id), ["tt1"]);
+});
+
+test("a fresh install's empty pre-accounts keys are claimed and imported by the first account", async (t) => {
+  const fixtureState = await fixture(t);
+  await writeFile(fixtureState.file, JSON.stringify({ addons: [], defaultsInstalled: true, favorites: [], progress: {} }, null, 2));
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+  assert.equal(store.watchHistoryActive, false);
+
+  await store.update((state) => {
+    const legacy = state as unknown as Record<string, unknown>;
+    delete legacy.favorites;
+    delete legacy.progress;
+    state.users = [user(ADA, "ada")];
+    state.userData = { [ADA]: { ...personal("Ada"), watchedSeries: { tt9: { season: 2, episode: 3, updatedAt: CREATED } } } };
+  });
+
+  assert.ok(await marker(fixtureState.database));
+  assert.equal(store.watchHistoryActive, true);
+  // The claimed marker becomes a floor once the write has released the queue.
+  for (let i = 0; i < 50 && !(await marker(fixtureState.database)) || (await fixtureState.database.all("SELECT 1 FROM watched_floors")).length === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
+  const floors = await fixtureState.database.all<{ title_id: string; season: number; episode: number }>("SELECT title_id, season, episode FROM watched_floors");
+  assert.deepEqual(floors.map((row) => ({ ...row })), [{ title_id: "tt9", season: 2, episode: 3 }]);
+});
+
+test("a state.json restored from before the migration does not migrate again", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const first = new Store(fixtureState.dataDir);
+  first.attachDatabase(fixtureState.database);
+  await first.load();
+  const floorsBefore = await fixtureState.database.all("SELECT * FROM watched_floors");
+  assert.ok(floorsBefore.length > 0);
+  // The account moves on after the migration; the floors must keep the old point.
+  await first.update((state) => {
+    for (const data of Object.values(state.userData ?? {})) {
+      data.watchedSeries = Object.fromEntries(Object.entries(data.watchedSeries ?? {})
+        .map(([id, marker]) => {
+          const known = marker as { season: number; episode: number; updatedAt: string };
+          return [id, { ...known, episode: known.episode + 5 }];
+        }));
+      // A show started after the migration has a pointer and, rightly, no floor.
+      data.watchedSeries = { ...data.watchedSeries, tt7777777: { season: 3, episode: 4, updatedAt: CREATED } };
+    }
+  });
+  // The owner restores a state.json written before the migration stamped it.
+  const restored = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  delete restored.watchHistoryMigratedAt;
+  await writeFile(fixtureState.file, JSON.stringify(restored, null, 2));
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(await fixtureState.database.all("SELECT * FROM watched_floors"), floorsBefore);
+  const onDisk = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  assert.equal(typeof onDisk.watchHistoryMigratedAt, "string", "the stamp comes back from the database");
+});
+
 test("a pre-accounts state whose strip write fails keeps its account id and data on the next start", async (t) => {
   const fixtureState = await fixture(t);
   await writeFile(fixtureState.file, JSON.stringify({
@@ -697,4 +783,196 @@ test("a key that starts with U+FEFF stays distinct from the same key without it"
   const watchlist = restarted.userData(ADA).watchlist as Record<string, { name: string }>;
   assert.equal(watchlist["abc"]?.name, "Plain");
   assert.equal(watchlist["\uFEFFabc"]?.name, "Marked");
+});
+
+test("watched maps live in their tables and return after a reload", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+  const itemKey = watchedItemKey("movie", "tt900", 0, 0);
+  const item: WatchedItem = {
+    played: 1,
+    plays: 2,
+    lastPlayed: "2026-02-01T00:00:00.000Z",
+    origin: "play",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  const floor: WatchedFloor = { season: 4, episode: 7, at: "2026-02-02T00:00:00.000Z" };
+
+  await store.update((state) => {
+    const data = state.userData![ADA]!;
+    data.watched = { ...(data.watched ?? {}), [itemKey]: item };
+    data.watchedFloors = { ...(data.watchedFloors ?? {}), "tt901": floor };
+  });
+
+  assert.deepEqual(
+    await fixtureState.database.get(
+      "SELECT played, plays, last_played, origin, updated_at FROM watched_items WHERE user_id = ? AND kind = ? AND title_id = ? AND season = ? AND episode = ?",
+      [ADA, "movie", "tt900", 0, 0],
+    ),
+    { played: 1, plays: 2, last_played: item.lastPlayed, origin: "play", updated_at: item.updatedAt },
+  );
+  assert.deepEqual(
+    await fixtureState.database.get("SELECT season, episode, at FROM watched_floors WHERE user_id = ? AND title_id = ?", [ADA, "tt901"]),
+    { season: 4, episode: 7, at: floor.at },
+  );
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, any>;
+  assert.equal("watchedPending" in saved, false);
+  for (const id of [ADA, BOB]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(saved.userData?.[id], "watched"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(saved.userData?.[id], "watchedFloors"), false);
+  }
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(watchedItemsOf(restarted.userData(ADA))[itemKey], item);
+  assert.deepEqual(watchedFloorsOf(restarted.userData(ADA))["tt901"], floor);
+});
+
+test("an unchanged watched write issues no watched statement", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(observingBatch(fixtureState.database, batches));
+  await store.load();
+  const key = watchedItemKey("episode", "tt902", 1, 2);
+  const item: WatchedItem = {
+    played: 1,
+    plays: 1,
+    lastPlayed: "2026-02-01T00:00:00.000Z",
+    origin: "play",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  await store.update((state) => {
+    state.userData![ADA]!.watched = { ...(state.userData![ADA]!.watched ?? {}), [key]: item };
+  });
+  batches.length = 0;
+
+  await store.update((state) => {
+    state.userData![ADA]!.watched = { ...(state.userData![ADA]!.watched ?? {}), [key]: { ...item } };
+  });
+
+  assert.equal(batches.length, 0);
+});
+
+test("deleting an account deletes its watched rows and floors in the same write", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(observingBatch(fixtureState.database, batches));
+  await store.load();
+  batches.length = 0;
+
+  await store.update((state) => {
+    state.users = state.users?.filter((entry) => entry.id !== ADA);
+    delete state.userData![ADA];
+  });
+
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("DELETE FROM watched_items")).length, 1);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("DELETE FROM watched_floors")).length, 1);
+  assert.equal(await fixtureState.database.get("SELECT user_id FROM watched_items WHERE user_id = ?", [ADA]), undefined);
+  assert.equal(await fixtureState.database.get("SELECT user_id FROM watched_floors WHERE user_id = ?", [ADA]), undefined);
+  assert.ok(await fixtureState.database.get("SELECT user_id FROM watched_items WHERE user_id = ?", [BOB]));
+  assert.ok(await fixtureState.database.get("SELECT user_id FROM watched_floors WHERE user_id = ?", [BOB]));
+});
+
+test("a watched journal in state.json restores rows missing from the tables", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const first = new Store(fixtureState.dataDir);
+  first.attachDatabase(fixtureState.database);
+  await first.load();
+  const key = JSON.stringify(["item", ADA, "movie", "tt903", 0, 0]);
+  const value = JSON.stringify([1, 2, "2026-02-01T00:00:00.000Z", "play", "2026-02-01T00:00:00.000Z"]);
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, any>;
+  saved.watchedPending = [[key, value]];
+  await writeFile(fixtureState.file, JSON.stringify(saved, null, 2));
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+
+  assert.deepEqual(
+    watchedItemsOf(restarted.userData(ADA))[watchedItemKey("movie", "tt903", 0, 0)],
+    {
+      played: 1,
+      plays: 2,
+      lastPlayed: "2026-02-01T00:00:00.000Z",
+      origin: "play",
+      updatedAt: "2026-02-01T00:00:00.000Z",
+    },
+  );
+  await restarted.update((state) => { state.settings.logLevel = "DEBUG"; });
+  const replay = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, unknown>;
+  assert.equal("watchedPending" in replay, false);
+});
+
+test("the watch-history migration writes legacy films and floors exactly once", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(fixtureState.database);
+  await store.load();
+
+  const item = await fixtureState.database.get<{ played: number; plays: number; last_played: string; origin: string }>(
+    "SELECT played, plays, last_played, origin FROM watched_items WHERE user_id = ? AND kind = 'movie' AND title_id = 'Ada'",
+    [ADA],
+  );
+  assert.deepEqual(item, { played: 1, plays: 1, last_played: CREATED, origin: "migration" });
+  assert.deepEqual(
+    await fixtureState.database.get("SELECT season, episode, at FROM watched_floors WHERE user_id = ? AND title_id = ?", [ADA, "series-Ada"]),
+    { season: 1, episode: 2, at: CREATED },
+  );
+  assert.equal(typeof store.userData(ADA).watched, "object");
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as State;
+  assert.equal(typeof saved.watchHistoryMigratedAt, "string");
+
+  await store.update((state) => {
+    state.userData![ADA]!.watchedSeries["series-Ada"] = {
+      name: "Changed",
+      season: 9,
+      episode: 9,
+      updatedAt: "2026-02-01T00:00:00.000Z",
+    };
+  });
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(watchedFloorsOf(restarted.userData(ADA))["series-Ada"], {
+    season: 1,
+    episode: 2,
+    at: CREATED,
+  });
+});
+
+test("a failed watched-row batch rolls the change back in memory", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const controlled = controllableBatch(fixtureState.database, batches);
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(controlled.database);
+  await store.load();
+  const before = structuredClone(store.userData(ADA).watched);
+  controlled.control.failNext = true;
+
+  await assert.rejects(store.update((state) => {
+    state.userData![ADA]!.watched = {
+      ...(state.userData![ADA]!.watched ?? {}),
+      [watchedItemKey("episode", "tt904", 1, 1)]: {
+        played: 1,
+        plays: 1,
+        origin: "play",
+        updatedAt: "2026-02-01T00:00:00.000Z",
+      },
+    };
+  }), /database write failed/);
+
+  assert.deepEqual(store.userData(ADA).watched, before);
 });

@@ -70,8 +70,8 @@ class ResumeNavigationTest {
       return ResumePage(items, items.size, false)
     }
 
-    override suspend fun forgetProgress(keys: List<String>) {
-      forgetCalls += keys
+    override suspend fun forgetProgress(keys: List<String>, unwatched: Boolean) {
+      forgetCalls += keys to unwatched
       merged.removeAll { it.key in keys }
     }
   }

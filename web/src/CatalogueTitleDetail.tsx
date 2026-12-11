@@ -19,6 +19,7 @@ import { titleLanguage } from "./languages";
 import { sourceRowKey } from "./library-detail-sources";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
+import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 
 /** One catalogue title's detail: the same body the libraries draw, hosted for a title that only
  *  the catalogue knows. Its own rows are the streams the catalogue panel loads for that title;
@@ -100,6 +101,8 @@ export interface CatalogueTitleDetailProps {
   watched?: boolean;
   watchedLabel?: string;
   onToggleWatched?: () => void;
+  /** Whether this account may use per-film and per-episode watched state. */
+  watchHistory?: boolean;
   /** `startAt` (seconds) starts the stream there instead of at its own saved position. */
   onPlay: (stream: Stream, target: CatalogueDetailTarget, fromBeginning: boolean, startAt?: number) => void;
   /** The server has confirmed it has no internet: Continue watching then offers the local copy
@@ -146,10 +149,20 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
+  const watched = useWatchedTitle(type, id, watchHistory === true);
+  const reloadWatched = watched.reload;
+  // A play that finished, or a position forgotten elsewhere, changes the marks behind this detail.
+  const progressStamp = `${progress?.position ?? ""}|${[...(startedEpisodeIds ?? [])].sort().join(",")}`;
+  const firstStamp = useRef(progressStamp);
+  useEffect(() => {
+    if (firstStamp.current === progressStamp) return;
+    firstStamp.current = progressStamp;
+    reloadWatched();
+  }, [progressStamp, reloadWatched]);
   const titleExtras = useTitleExtras(type, id);
   const filmSeries = useFilmSeries(type, id);
   const incomingId = catalogueStreamId(target);
@@ -473,6 +486,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     ...(video.season != null ? { season: video.season } : {}),
     ...(video.episode != null ? { episode: video.episode } : {}),
     ...(video.title || video.name ? { title: video.title || video.name } : {}),
+    watched: type === "series" && episodeWatched(watched.answer, video.season, video.episode),
   }));
   const episodeIndex = episode ? videos.indexOf(episode) : -1;
   const selectedEpisode = episodeIndex >= 0 ? catalogueEpisodes[episodeIndex] : episode?.id == null ? undefined
@@ -501,6 +515,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     ...(episode.season != null ? { season: episode.season } : {}),
     ...(episode.episode != null ? { episode: episode.episode } : {}),
     ...(episode.title || episode.name ? { title: episode.title || episode.name } : {}),
+    watched: episodeWatched(watched.answer, episode.season, episode.episode),
   }, ...catalogueEpisodes] : catalogueEpisodes;
   const activeSeason = episodePickerSeason(pickerEpisodes, selectedKey, pickerSeason);
   const seasonRatings = useSeasonRatings(id, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
@@ -527,13 +542,15 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (!hideSpoilers) return matched;
     const visible = new Map(matched);
     for (const { candidate, videoId } of candidates) {
-      if (videoId === null || !startedEpisodeIds?.has(videoId)) visible.delete(candidate.key);
+      if (videoId === null || (!startedEpisodeIds?.has(videoId) && !episodeWatched(watched.answer, activeSeason, candidate.episode))) visible.delete(candidate.key);
     }
     return visible;
-  }, [seasonRatings, ratingCandidates, hideSpoilers, startedEpisodeIds]);
+  }, [seasonRatings, ratingCandidates, hideSpoilers, startedEpisodeIds, activeSeason, watched.answer]);
   const shownEpisode = episode;
   const shownKey = shownEpisode ? selectedKey : null;
-  const spoilerHidden = Boolean(hideSpoilers && shownEpisode && !(shownEpisode.id != null && startedEpisodeIds?.has(String(shownEpisode.id))));
+  const spoilerHidden = Boolean(hideSpoilers && shownEpisode
+    && !(shownEpisode.id != null && startedEpisodeIds?.has(String(shownEpisode.id)))
+    && !episodeWatched(watched.answer, shownEpisode.season, shownEpisode.episode));
   const shownRating = shownKey ? episodeRatings?.get(shownKey) : undefined;
   const shownText = shownKey ? episodeTexts?.get(shownKey) : undefined;
   const shownTitle = shownText?.title ?? (shownEpisode ? shownEpisode.title || shownEpisode.name : undefined);
@@ -565,7 +582,39 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         onSeries: () => onBulkDownload(bulkRequest("series")),
       },
     } : {})}
+    {...(watched.answer?.enabled && watched.answer.type === "series" ? {
+      watchedMenu: {
+        onSeason: (season: number, nextWatched: boolean) => void watched.mark({ scope: "season", season, watched: nextWatched }),
+        onUpTo: (key: string) => {
+          const row = pickerEpisodes.find((candidate) => candidate.key === key);
+          if (typeof row?.season === "number" && typeof row.episode === "number") {
+            void watched.mark({ scope: "upTo", season: row.season, episode: row.episode, watched: true });
+          }
+        },
+        onShow: (nextWatched: boolean) => void watched.mark({ scope: "title", watched: nextWatched }),
+      },
+    } : {})}
   />;
+
+  const overrideWatched = watched.answer?.enabled === true
+    && (type === "movie" || (shownEpisode !== null
+      && typeof shownEpisode.season === "number"
+      && typeof shownEpisode.episode === "number"));
+  const currentWatched = overrideWatched
+    ? type === "movie"
+      ? filmWatched(watched.answer)
+      : episodeWatched(watched.answer, shownEpisode?.season, shownEpisode?.episode)
+    : appWatched;
+  const toggleWatched = overrideWatched ? async () => {
+    const nextWatched = !currentWatched;
+    const marked = type === "movie"
+      ? await watched.mark({ scope: "title", watched: nextWatched })
+      : shownEpisode && typeof shownEpisode.season === "number" && typeof shownEpisode.episode === "number"
+        ? await watched.mark({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
+        : false;
+    // Seen means there is nothing left to resume; marking it unseen keeps the position.
+    if (marked && nextWatched && progress && defaultRow && onClearProgress) await onClearProgress(defaultRow);
+  } : appOnToggleWatched;
 
   return <div className="catalogue-title-detail">
     {offlineResumeRow && <div className="offline-resume" role="status">
@@ -574,6 +623,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         {t("detail.offlineResume", { time: clockTime(resumeAt ?? 0) })}
       </button>
     </div>}
+    {watched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
     {metaError && <div className="remote-error" role="alert">
       <span>{metaError}</span>
       <button type="button" onClick={() => setMetaNonce((value) => value + 1)}>{t("home.retry")}</button>
@@ -623,8 +673,9 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       progressPending={props.progressPending ?? false}
       {...(onSourceChange ? { onSourceChange } : {})}
       {...(onClearProgress ? { onClearProgress } : {})}
-      {...(onToggleWatched ? { watched: watched ?? false, onToggleWatched } : {})}
-      {...(watchedLabel ? { watchedLabel } : {})}
+      {...(toggleWatched ? { watched: currentWatched ?? false, onToggleWatched: () => void toggleWatched() } : {})}
+      {...(overrideWatched ? { watchedLabel: t(currentWatched ? "mediaServer.markUnwatched" : "mediaServer.markWatched") }
+        : appWatchedLabel ? { watchedLabel: appWatchedLabel } : {})}
       {...(sourceError ? { sourceError } : {})}
       onRetry={() => setNonce((value) => value + 1)}
       onPlay={(stream, fromBeginning) => onPlay(stream, effective, fromBeginning ?? false)}

@@ -189,7 +189,8 @@ test("the full detail shows the saved position it holds and can start over", asy
     const list = await (await request.get("/api/progress")).json() as Array<{ key: string }>;
     expect(list.some((entry) => entry.key === key)).toBe(false);
   } finally {
-    await request.delete(`/api/progress/${encodeURIComponent(key)}`);
+    // The mark goes too, so the next layout finds the episode unwatched again.
+    await request.delete(`/api/progress/${encodeURIComponent(key)}?unwatched=1`);
   }
 });
 

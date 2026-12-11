@@ -139,6 +139,15 @@
   <string name="favorite_remove">Odebrat z oblíbených</string>
   <string name="episodes_season_number">%1$s. série</string>
   <string name="episodes_rating">Hodnocení %1$s z 10, TMDB</string>
+  <string name="episodes_watched_menu">Označení zhlédnutí</string>
+  <string name="episodes_mark_season_watched">Označit %1$s. sérii jako zhlédnutou</string>
+  <string name="episodes_mark_season_unwatched">Označit %1$s. sérii jako nezhlédnutou</string>
+  <string name="episodes_mark_specials_watched">Označit speciály jako zhlédnuté</string>
+  <string name="episodes_mark_specials_unwatched">Označit speciály jako nezhlédnuté</string>
+  <string name="episodes_mark_up_to_watched">Označit jako zhlédnuté až po %1$s</string>
+  <string name="episodes_mark_show_watched">Označit celý seriál jako zhlédnutý</string>
+  <string name="episodes_mark_show_unwatched">Označit celý seriál jako nezhlédnutý</string>
+  <string name="episodes_mark_failed">Označení zhlédnutí se nepodařilo uložit.</string>
   <string name="downloads_waiting_debrid">Čeká na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrent nejde přehrát přímo. Přidejte ho tlačítkem Do knihovny.</string>
   <string name="err_download_library_not_allowed">Tento účet nesmí stahovat do knihovny.</string>

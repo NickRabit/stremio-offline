@@ -290,6 +290,12 @@ const mount = async (options: {
       const parsed = parseLibraryPath(key);
       return parsed && libraries.length === 1 ? relativeWithin(libraries[0]!.id, key) : key;
     },
+    watchHistoryEnabled: () => true,
+    titleIdentity: (_type, id) => {
+      if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
+      if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };
+      return { canonical: id, aliases: [] };
+    },
   };
   const app = express();
   app.use(express.json());

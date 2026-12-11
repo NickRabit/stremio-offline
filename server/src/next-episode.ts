@@ -30,6 +30,19 @@ function orderedEpisodes(videos: ShowVideo[] | undefined): NumberedEpisode[] {
   });
 }
 
+/** Every numbered video as { season, episode }, in watching order (specials last), duplicates removed. */
+export function orderedEpisodeRefs(videos: ShowVideo[] | undefined): EpisodeRef[] {
+  const seen = new Set<string>();
+  const out: EpisodeRef[] = [];
+  for (const { season, episode } of orderedEpisodes(videos)) {
+    const key = `${season}:${episode}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ season, episode });
+  }
+  return out;
+}
+
 /** The episode after `after`, in season and episode order. A special (season 0) is
  *  only ever answered when `after` is itself a special. Undefined at the end of the
  *  show, and for videos that carry no numbers. */

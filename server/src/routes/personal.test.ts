@@ -15,6 +15,7 @@ import { ResourceError } from "../media-resources.js";
 import { Store, type State, type UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { MetaItem, AddonRecord } from "../types.js";
+import { watchedItemKey, watchedItemsOf, type EpisodeWatchState } from "../watch-history.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 
 type WatchlistEntry = { type: string; id: string; name: string; poster?: string; addedAt: string };
@@ -59,6 +60,7 @@ interface Harness {
   updates: number;
   /** How many playback reports reached the deferred helper. */
   deferredUpdates: number;
+  watchHistoryEnabled: boolean;
   data(user: string): UserData;
   close(): Promise<void>;
 }
@@ -85,6 +87,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   const forgottenTitles: string[][] = [];
   let updates = 0;
   let deferredUpdates = 0;
+  let watchHistoryEnabled = true;
   const userOf = (req?: express.Request) => {
     const id = req?.header("x-user");
     return id && users.has(id) ? id : undefined;
@@ -198,6 +201,12 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     } as unknown as PersonalDeps["remotePersonal"],
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),
     wirePath: (key) => key,
+    watchHistoryEnabled: () => watchHistoryEnabled,
+    titleIdentity: (_type, id) => {
+      if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
+      if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };
+      return { canonical: id, aliases: [] };
+    },
   };
   const app = express();
   app.use(express.json());
@@ -229,6 +238,8 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     forgottenTitles,
     get updates() { return updates; },
     get deferredUpdates() { return deferredUpdates; },
+    get watchHistoryEnabled() { return watchHistoryEnabled; },
+    set watchHistoryEnabled(value: boolean) { watchHistoryEnabled = value; },
     data: (user) => dataOfUser(user),
     close: async () => {
       server.closeAllConnections();
@@ -246,6 +257,26 @@ const api = (base: string, pathname: string, init: { method?: string; body?: unk
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
+
+const useWatchMeta = (): (() => void) => {
+  const previous = metaAnswer;
+  metaAnswer = {
+    id: "tt1",
+    type: "series",
+    name: "Show",
+    poster: "show.jpg",
+    videos: [
+      { season: 1, episode: 1 },
+      { season: 1, episode: 2 },
+      { season: 1, episode: 3 },
+      { season: 2, episode: 1 },
+      { season: 2, episode: 2 },
+      { season: 2, episode: 3 },
+      { season: 0, episode: 1 },
+    ],
+  } as MetaItem;
+  return () => { metaAnswer = previous; };
+};
 
 test("GET /api/watchlist answers each caller with their own rows", async (t) => {
   const harness = await mount();
@@ -296,6 +327,401 @@ test("finishing a catalogue movie writes a durable watched title", async (t) => 
   assert.deepEqual(harness.data(ALICE).progress, {});
   const watched = harness.data(ALICE).watchedTitles["movie:tt9"] as { finishedAt: string };
   assert.equal(typeof watched.finishedAt, "string");
+  const row = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(row?.played, 1);
+  assert.equal(row?.plays, 1);
+  assert.equal(row?.origin, "play");
+  assert.equal(typeof row?.lastPlayed, "string");
+});
+
+test("fifty finished reports of one playback count one play", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const report = { key: "movie:tt9", position: 95, duration: 100, title: "Heat" };
+
+  for (let index = 0; index < 50; index += 1) {
+    assert.equal((await api(harness.base, "/api/progress", { method: "POST", user: ALICE, body: report })).status, 204);
+  }
+
+  const watched = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(watched?.plays, 1);
+});
+
+test("a finished non-final report writes the watched transition immediately", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+
+  assert.equal(response.status, 204);
+  assert.equal(harness.updates, 1);
+  assert.equal(harness.deferredUpdates, 0);
+});
+
+test("finished catalogue identities are stored under their canonical ids", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tmdb:603", position: 95, duration: 100, title: "The Matrix" },
+  });
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      key: "series:tt1:2:3",
+      position: 95,
+      duration: 100,
+      title: "Show · Three",
+      series: { id: "tt1", name: "Show", season: 2, episode: 3 },
+    },
+  });
+
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt0133093", 0, 0)]);
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]);
+});
+
+test("a finished unbound library episode is stored under its local series id", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E03.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: `file:${file}`, path: file, title: "Local", position: 95, duration: 100 },
+  });
+
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", `local:${folder}`, 1, 3)]);
+});
+
+test("shuffle and tracking off record no watched state", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat", shuffle: true },
+  });
+  harness.data(BOB).prefs = { trackProgress: false };
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: BOB,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+  assert.deepEqual(watchedItemsOf(harness.data(BOB)), {});
+});
+
+test("JSON-only watch history records nothing and the read route says it is disabled", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.watchHistoryEnabled = false;
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+  const read = await api(harness.base, "/api/watched/title/movie/tt9", { user: ALICE });
+
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await read.json(), { enabled: false });
+});
+
+test("DELETE /api/progress clears watched rows and floors", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt9", 0, 0)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watchedFloors = {
+    tt1: { season: 2, episode: 4, at: "2026-01-01T00:00:00.000Z" },
+  };
+
+  assert.equal((await api(harness.base, "/api/progress", { method: "DELETE", user: ALICE })).status, 204);
+  assert.deepEqual(harness.data(ALICE).watched, {});
+  assert.deepEqual(harness.data(ALICE).watchedFloors, {});
+});
+
+test("GET /api/watched/title reads films through aliases and series with their marker", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt0133093", 0, 0)]: {
+      played: 1,
+      plays: 2,
+      lastPlayed: "2026-01-01T00:00:00.000Z",
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    [watchedItemKey("episode", "tt1", 1, 2)]: {
+      played: 1,
+      plays: 1,
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watchedFloors = {
+    tt1: { season: 2, episode: 5, at: "2026-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).watchedSeries = {
+    tt1: { name: "Show", season: 2, episode: 6, updatedAt: "2026-01-02T00:00:00.000Z" },
+  };
+
+  const film = await api(harness.base, "/api/watched/title/movie/tmdb:603", { user: ALICE });
+  assert.deepEqual(await film.json(), {
+    enabled: true,
+    type: "movie",
+    id: "tmdb:603",
+    watched: true,
+    plays: 2,
+    lastPlayed: "2026-01-01T00:00:00.000Z",
+    source: "row",
+  });
+
+  const series = await api(harness.base, "/api/watched/title/series/tt1", { user: ALICE });
+  const body = await series.json() as { floor?: unknown; pointer?: unknown; episodes: EpisodeWatchState[] };
+  assert.deepEqual(body.floor, { season: 2, episode: 5 });
+  assert.deepEqual(body.pointer, { season: 2, episode: 6 });
+  assert.deepEqual(body.episodes, [{
+    season: 1,
+    episode: 2,
+    watched: true,
+    plays: 1,
+    source: "row",
+  }]);
+});
+
+test("GET /api/watched/title rejects an unknown type", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/watched/title/person/tt1", { user: ALICE });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+});
+
+test("POST /api/watched marks a film both ways and answers like GET", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const marked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: true },
+  });
+  assert.equal(marked.status, 200);
+  const row = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(row?.played, 1);
+  assert.equal(row?.origin, "manual");
+  assert.equal(typeof row?.lastPlayed, "string");
+  assert.ok(harness.data(ALICE).watchedTitles["movie:tt9"]);
+  assert.deepEqual(await marked.json(), await (await api(harness.base, "/api/watched/title/movie/tt9", { user: ALICE })).json());
+
+  const unmarked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: false },
+  });
+  assert.equal(unmarked.status, 200);
+  const unwatched = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(unwatched?.played, 0);
+  assert.equal("lastPlayed" in (unwatched ?? {}), false);
+  assert.equal("movie:tt9" in harness.data(ALICE).watchedTitles, false);
+  assert.deepEqual(await unmarked.json(), await (await api(harness.base, "/api/watched/title/movie/tt9", { user: ALICE })).json());
+});
+
+test("POST /api/watched marks one episode without moving the pointer", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "episode", season: 2, episode: 3, watched: true },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 1);
+  assert.deepEqual(harness.data(ALICE).watchedSeries, {});
+  assert.equal((await response.json() as { pointer?: unknown }).pointer, undefined);
+});
+
+test("POST /api/watched marks a season and moves the pointer to its last episode", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "season", season: 1, watched: true },
+  });
+
+  assert.equal(response.status, 200);
+  for (const episode of [1, 2, 3]) {
+    assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 1, episode)]?.played, 1);
+  }
+  assert.deepEqual(harness.data(ALICE).watchedSeries?.tt1, {
+    name: "Show",
+    poster: "show.jpg",
+    season: 1,
+    episode: 3,
+    updatedAt: (harness.data(ALICE).watchedSeries?.tt1 as WatchedMarker).updatedAt,
+  });
+  assert.deepEqual((await response.json() as { pointer?: unknown }).pointer, { season: 1, episode: 3 });
+});
+
+test("POST /api/watched marks up to a regular episode and leaves specials alone", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  harness.data(ALICE).watchedSeries = {
+    tt1: { name: "Existing", poster: "old.jpg", addonKey: "cinemeta", season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "upTo", season: 2, episode: 2, watched: true },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 0, 1)], undefined);
+  assert.deepEqual(harness.data(ALICE).watchedSeries?.tt1, {
+    name: "Existing",
+    poster: "old.jpg",
+    addonKey: "cinemeta",
+    season: 2,
+    episode: 2,
+    updatedAt: (harness.data(ALICE).watchedSeries?.tt1 as WatchedMarker).updatedAt,
+  });
+});
+
+test("POST /api/watched walks the pointer back and then removes it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  harness.data(ALICE).watchedSeries = {
+    tt1: { name: "Show", season: 2, episode: 3, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+
+  assert.equal((await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "episode", season: 2, episode: 1, watched: false },
+  })).status, 200);
+  assert.deepEqual(harness.data(ALICE).watchedSeries?.tt1, {
+    name: "Show",
+    season: 1,
+    episode: 3,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  assert.equal((await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "episode", season: 1, episode: 1, watched: false },
+  })).status, 200);
+  assert.deepEqual(harness.data(ALICE).watchedSeries, {});
+});
+
+test("POST /api/watched stops a forward pointer at the first gap", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  harness.data(ALICE).watched = {
+    [watchedItemKey("episode", "tt1", 1, 1)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    [watchedItemKey("episode", "tt1", 1, 2)]: {
+      played: 0,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "season", season: 2, watched: true },
+  });
+
+  assert.equal(response.status, 200);
+  const marker = harness.data(ALICE).watchedSeries?.tt1 as WatchedMarker | undefined;
+  assert.deepEqual(marker && { season: marker.season, episode: marker.episode }, { season: 1, episode: 1 });
+});
+
+test("POST /api/watched marks a local series from its supplied episode list", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const id = "local:lib_00000001/Shows/Local";
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      type: "series", id, scope: "title", watched: true,
+      episodes: [{ season: 1, episode: 2 }, { season: 1, episode: 1 }, { season: 1, episode: 2 }],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 1)]?.played, 1);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 2)]?.played, 1);
+  assert.equal(Object.keys(watchedItemsOf(harness.data(ALICE))).length, 2);
+});
+
+test("POST /api/watched rejects catalogue episode overrides and invalid requests", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+
+  const invalidBodies: unknown[] = [
+    { type: "movie", id: "tt9", scope: "episode", season: 0, episode: 0, watched: true },
+    { type: "series", id: "tt1", scope: "episode", season: -1, episode: 1, watched: true },
+    { type: "series", id: "tt1", scope: "upTo", season: 1, watched: true },
+    { type: "series", id: "tt1", scope: "title", watched: "yes" },
+    { type: "series", id: "tt1", scope: "title", watched: true, episodes: [] },
+    { type: "series", id: "tt1", scope: "title", watched: true, episodes: Array.from({ length: 5_001 }, () => 0) },
+  ];
+  for (const body of invalidBodies) {
+    const response = await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  }
+
+  harness.watchHistoryEnabled = false;
+  const disabled = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: true },
+  });
+  assert.equal(disabled.status, 400);
+  assert.equal((await disabled.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
 });
 
 test("finishing a movie known only by its TMDB id writes a durable watched title", async (t) => {
@@ -693,6 +1119,134 @@ test("DELETE /api/progress/:key removes one key and leaves the rest", async (t) 
   assert.equal(response.status, 204);
   assert.deepEqual(Object.keys(harness.data(ALICE).progress), ["movie:tt2"]);
   assert.deepEqual(harness.data(BOB).progress, {});
+});
+
+test("DELETE /api/progress/:key?unwatched=1 marks a film unwatched through every alias", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "movie:tmdb:603": { position: 60, duration: 600, title: "The Matrix", updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt0133093", 0, 0)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watchedTitles = {
+    "movie:tt0133093": { finishedAt: "2024-01-01T00:00:00.000Z" },
+  };
+
+  const response = await api(harness.base, "/api/progress/movie:tmdb:603?unwatched=1", { method: "DELETE", user: ALICE });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt0133093", 0, 0)]?.played, 0);
+  assert.deepEqual(harness.data(ALICE).watchedTitles, {});
+});
+
+test("DELETE /api/progress/:key?unwatched=1 marks the series episode named by the key unwatched", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "series:tt1:2:3": {
+      position: 60,
+      duration: 600,
+      title: "Show · Three",
+      series: { id: "tt1", name: "Show", season: 2, episode: 3 },
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("episode", "tt1", 2, 3)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, "/api/progress/series:tt1:2:3?unwatched=1", { method: "DELETE", user: ALICE });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 0);
+});
+
+test("POST /api/progress/forget with unwatched marks each title unwatched; without it keeps the marks", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const seed = () => {
+    harness.data(ALICE).progress = {
+      "series:tt1:2:3": {
+        position: 60,
+        duration: 600,
+        title: "Show · Three",
+        series: { id: "tt1", name: "Show", season: 2, episode: 3 },
+        updatedAt: "2024-01-01T00:00:00.000Z",
+      },
+    };
+    harness.data(ALICE).watched = {
+      [watchedItemKey("episode", "tt1", 2, 3)]: { played: 1, plays: 1, origin: "manual", updatedAt: "2024-01-01T00:00:00.000Z" },
+    };
+  };
+
+  seed();
+  const removal = await api(harness.base, "/api/progress/forget", { method: "POST", user: ALICE, body: { keys: ["series:tt1:2:3"] } });
+  assert.equal(removal.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 1, "a Home card removal keeps the mark");
+
+  seed();
+  const unwatched = await api(harness.base, "/api/progress/forget", {
+    method: "POST", user: ALICE, body: { keys: ["series:tt1:2:3"], unwatched: true },
+  });
+  assert.equal(unwatched.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]?.played, 0);
+});
+
+test("DELETE /api/progress/:key?unwatched=1 marks an unbound library episode unwatched", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = `${folder}/Season 01/Local - S01E03.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [file] });
+  harness.data(ALICE).progress = {
+    [`file:${file}`]: { position: 60, duration: 600, title: "Local", path: file, updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("episode", `local:${folder}`, 1, 3)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, `/api/progress/${encodeURIComponent(`file:${file}`)}?unwatched=1`, {
+    method: "DELETE", user: ALICE,
+  });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", `local:${folder}`, 1, 3)]?.played, 0);
+});
+
+test("DELETE /api/progress/:key without the flag leaves watched state alone", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "movie:tt9": { position: 60, duration: 600, title: "Heat", updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+
+  const response = await api(harness.base, "/api/progress/movie:tt9", { method: "DELETE", user: ALICE });
+
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
 });
 
 test("POST /api/progress/forget removes several keys and their markers in one write", async (t) => {

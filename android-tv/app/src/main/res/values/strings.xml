@@ -139,6 +139,15 @@
   <string name="favorite_remove">Remove from favorites</string>
   <string name="episodes_season_number">Season %1$s</string>
   <string name="episodes_rating">Rating %1$s out of 10, TMDB</string>
+  <string name="episodes_watched_menu">Watched marks</string>
+  <string name="episodes_mark_season_watched">Mark season %1$s watched</string>
+  <string name="episodes_mark_season_unwatched">Mark season %1$s unwatched</string>
+  <string name="episodes_mark_specials_watched">Mark specials watched</string>
+  <string name="episodes_mark_specials_unwatched">Mark specials unwatched</string>
+  <string name="episodes_mark_up_to_watched">Mark watched up to %1$s</string>
+  <string name="episodes_mark_show_watched">Mark the whole series watched</string>
+  <string name="episodes_mark_show_unwatched">Mark the whole series unwatched</string>
+  <string name="episodes_mark_failed">The watched mark could not be saved.</string>
   <string name="downloads_waiting_debrid">Waiting for Real-Debrid.</string>
   <string name="err_torrent_not_playable">A torrent cannot be played directly. Add it with To library.</string>
   <string name="err_download_library_not_allowed">This account may not download to the library.</string>

@@ -2491,6 +2491,7 @@ main.view-title-detail .catalogue-title-detail{display:flex;flex-direction:colum
 .catalogue-episodes .episode-list button{background:#0d111788}
 .catalogue-episodes .episode-list button:hover,.catalogue-episodes .episode-list button:focus-visible,.catalogue-episodes .episode-list button.selected{border-color:var(--accent)}
 .catalogue-episodes .episode-list button:has(.episode-rating){grid-template-columns:46px minmax(0,1fr) auto auto}
+.catalogue-episodes .episode-watched{width:14px;height:14px;color:var(--accent);justify-self:end}
 .catalogue-episodes .episode-rating{color:var(--muted);font-size:11px;white-space:nowrap}
 .catalogue-episodes .season-tiles{display:flex;flex:1 0 100%;width:100%;gap:8px;overflow-x:auto;padding:0 0 8px}
 /* A backdrop can be light anywhere, so each tile and its label sit on the dark chip ground. */
@@ -3808,7 +3809,7 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail .episode-head{flex-wrap:wrap}
   .library-title-detail .episode-head>.episode-tools{width:100%;flex-wrap:wrap;justify-content:flex-start;margin-left:0}
   .library-title-detail .episode-head>.episode-tools>.season-select{flex:1 1 100%;order:-1}
-  .library-title-detail .episode-head>.episode-tools>.episode-bulk{flex:1 1 0;justify-content:center;white-space:nowrap}
+  .library-title-detail .episode-head>.episode-tools>.episode-bulk,.library-title-detail .episode-head>.episode-tools>.episode-watched-menu{flex:1 1 0;justify-content:center;white-space:nowrap}
   .library-title-detail .season-tiles{display:none}
   .catalogue-episodes .episode-list button{grid-template-columns:42px minmax(0,1fr) auto auto}
 }

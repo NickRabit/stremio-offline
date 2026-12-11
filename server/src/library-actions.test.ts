@@ -635,7 +635,12 @@ const withCarry = async (
         },
       },
       watchlist: {},
-    } as UserData;
+      // An unbound series folder's marks, which a move of that folder carries.
+      watched: {
+        [JSON.stringify(["episode", `local:${LIBRARY_ID}/Show`, 1, 1])]: { played: 1, plays: 1, origin: "play", updatedAt: "2026-02-01T00:00:00.000Z" },
+      },
+      watchedFloors: { [`local:${LIBRARY_ID}/Show`]: { season: 1, episode: 1, at: "2026-02-01T00:00:00.000Z" } },
+    } as unknown as UserData;
     await withRoot(files, (root, actions, calls) => run(root, actions, calls, metaStore, seen, data), {
       ...carryOptions,
       metaStore,
@@ -715,6 +720,8 @@ test("carryHandMove carries a folder's binding, directory and episode artwork, a
     assert.equal(metaStore.qualifiedMeta()[to]?.id, "tt-show");
     assert.deepEqual(data.favorites, [`${LIBRARY_ID}/Show 2/S1/e1.mkv`]);
     assert.deepEqual(Object.keys(data.progress as Record<string, unknown>), [`file:${LIBRARY_ID}/Show 2/S1/e1.mkv`]);
+    assert.deepEqual(Object.keys(data.watched as Record<string, unknown>), [JSON.stringify(["episode", `local:${to}`, 1, 1])]);
+    assert.deepEqual(Object.keys(data.watchedFloors as Record<string, unknown>), [`local:${to}`]);
     assert.ok(calls.moved.some((key) => key.includes(`lib_ab12cd34/Show`)), "the folder and its files supplied artwork keys");
     assert.ok(calls.moved.some((key) => key.includes(`${from}/S1/e1.mkv`)), "the episode artwork uses its old source key");
     assert.ok(calls.moved.some((key) => key.includes(`dir:${from}`)), "the folder artwork is carried too");

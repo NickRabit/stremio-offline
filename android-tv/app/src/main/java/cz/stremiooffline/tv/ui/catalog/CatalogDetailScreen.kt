@@ -94,6 +94,7 @@ import cz.stremiooffline.tv.ui.detail.InspectedTitleTechBlock
 import cz.stremiooffline.tv.ui.detail.CatalogueNextOfferEffect
 import cz.stremiooffline.tv.ui.detail.downIntoExtras
 import cz.stremiooffline.tv.ui.detail.rememberEpisodeRatings
+import cz.stremiooffline.tv.ui.detail.rememberWatchMarks
 import cz.stremiooffline.tv.ui.detail.seasonPosterMap
 import cz.stremiooffline.tv.ui.detail.scrollToTopOnFocus
 import cz.stremiooffline.tv.ui.library.RemoteSeriesBulkHost
@@ -321,6 +322,7 @@ fun CatalogDetailScreen(
 
   val streamType = meta.type ?: args.type
   val isSeries = streamType == "series"
+  val marks = rememberWatchMarks(api, streamType, args.meta.id, restoreToken)
   val follow = rememberCatalogFollow(api, args.meta.id, access.follow && args.backend.catalogue && isSeries)
   val addToList = rememberCatalogAddToList(
     api,
@@ -1184,7 +1186,7 @@ fun CatalogDetailScreen(
     scope.launch {
       try {
         val handled = args.backend.forget(api, activeStream)
-        if (!handled && args.backend.catalogue) api.forgetProgress(forgetKeys)
+        if (!handled && args.backend.catalogue) api.forgetProgress(forgetKeys, unwatched = true)
         ui.forget.done = true
         if (!args.backend.catalogue) {
           ui.episodeProgress = args.backend.episodeProgress(api)
@@ -1203,6 +1205,7 @@ fun CatalogDetailScreen(
         } else {
           movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
         }
+        marks.reload()
         runCatching { focus.primary.requestFocus() }
       } catch (cancelled: CancellationException) {
         throw cancelled
@@ -1504,10 +1507,16 @@ fun CatalogDetailScreen(
           stringResource(R.string.follow_follow),
           stringResource(R.string.follow_following),
         ),
-        unwatched = if (forgetKeys.isNotEmpty()) catalogAction(
+        unwatched = if (forgetKeys.isNotEmpty() || marks.filmUnwatchOnly(forgetKeys)) catalogAction(
           TagCatalogForget, stringResource(R.string.media_server_unwatch), EyeOffIcon,
           enabled = !ui.forget.busy,
-        ) { ui.forget.panelOpen = true } else null,
+        ) {
+          if (marks.filmUnwatchOnly(forgetKeys)) {
+            marks.launchMark("title", null, null, false)
+          } else {
+            ui.forget.panelOpen = true
+          }
+        } else null,
         // Anything with a row to play can be marked finished: the server then drops it from
         // Continue watching and, for an episode, moves the show on to the next one.
         watched = if (activeStream != null) catalogAction(
@@ -1557,6 +1566,7 @@ fun CatalogDetailScreen(
                 } else {
                   movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
                 }
+                marks.reload()
               } catch (cancelled: CancellationException) {
                 throw cancelled
               } catch (error: ApiError) {
@@ -1627,8 +1637,19 @@ fun CatalogDetailScreen(
             { video -> ownEpisodeProgress(ui.episodeProgress, video.id) }
           } else null,
           cardCompleted = if (!args.backend.catalogue) {
-            { video -> ownEpisodeCompleted(ui.episodeProgress, video.id) }
-          } else null,
+            { video -> marks.episodeWatched(video) ?: ownEpisodeCompleted(ui.episodeProgress, video.id) }
+          } else if (marks.active) {
+            fun(video: VideoDto): Boolean? = marks.episodeWatched(video)
+          } else {
+            null
+          },
+          onLongPress = if (marks.active) {
+            { video -> marks.panelFor = video }
+          } else {
+            null
+          },
+          returnFocusTo = marks.returnFocusTo,
+          onFocusReturned = { marks.returnFocusTo = null },
           hideSpoilers = rememberHideSpoilers(api, args.meta.id),
           seasonPosters = ui.extras.extras?.seasons.orEmpty().seasonPosterMap(),
           ratings = rememberEpisodeRatings(
@@ -1651,6 +1672,15 @@ fun CatalogDetailScreen(
           },
         )
       }
+    }
+
+    marks.panelFor?.let { video ->
+      WatchMarksPanel(
+        marks = marks,
+        video = video,
+        videos = meta.videos.orEmpty(),
+        onDone = {},
+      )
     }
 
     if (pick.sourcesOpen) {

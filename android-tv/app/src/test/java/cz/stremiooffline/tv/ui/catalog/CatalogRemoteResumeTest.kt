@@ -290,7 +290,7 @@ class CatalogRemoteResumeTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
 
-    assertEquals(listOf(listOf("movie:tt1")), api.forgetCalls)
+    assertEquals(listOf(listOf("movie:tt1") to true), api.forgetCalls)
     // The item's own store still holds a position, so the action stays offered.
     compose.onNodeWithTag(TagCatalogForget).assertExists()
   }

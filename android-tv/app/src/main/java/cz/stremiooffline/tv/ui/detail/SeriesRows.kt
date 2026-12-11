@@ -53,6 +53,7 @@ import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.WideCard
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
+import kotlinx.coroutines.android.awaitFrame
 
 @Composable
 internal fun SeriesRows(
@@ -72,14 +73,17 @@ internal fun SeriesRows(
   onEpisodeFocused: (VideoDto) -> Unit = {},
   onNearEnd: () -> Unit = {},
   onMenu: ((VideoDto) -> Unit)? = null,
+  onLongPress: ((VideoDto) -> Unit)? = null,
   cardTag: (VideoDto) -> String = ::episodeCardTag,
   /** A card's own progress and finished mark, when every episode keeps its own position; left
    *  null, only [resumeEpisode] shows progress and the episodes before it read as finished. */
   cardProgress: ((VideoDto) -> Float?)? = null,
-  cardCompleted: ((VideoDto) -> Boolean)? = null,
+  cardCompleted: ((VideoDto) -> Boolean?)? = null,
   hideSpoilers: Boolean = false,
   seasonPosters: Map<Int, String> = emptyMap(),
   ratings: Map<String, EpisodeRating> = emptyMap(),
+  returnFocusTo: String? = null,
+  onFocusReturned: () -> Unit = {},
 ) {
   val seasons = seasonsOf(videos)
   val current = season ?: seasons.firstOrNull()
@@ -126,6 +130,16 @@ internal fun SeriesRows(
   var episodesFocused by remember { mutableStateOf(false) }
   val focusIndex = episodes.indexOfFirst { focusVideo?.id != null && it.id == focusVideo.id }
   val focusAnchor = focusIndex.takeIf { it >= 0 } ?: episodes.indices.firstOrNull()
+  // A focus return names a card of this row: bring it into the row so its own effect can take
+  // focus, and drop a request whose card is not in the season on screen, so it cannot fire later.
+  LaunchedEffect(returnFocusTo, current) {
+    if (returnFocusTo == null) return@LaunchedEffect
+    val target = episodes.indexOfFirst { it.id == returnFocusTo }
+    when {
+      target < 0 -> onFocusReturned()
+      episodeState.layoutInfo.visibleItemsInfo.none { it.index == target } -> episodeState.scrollToItem(target)
+    }
+  }
   LaunchedEffect(current, focusIndex) {
     // One earlier card stays fully in view, so the row still reads as a sequence.
     if (focusIndex > 1 && !episodesFocused) episodeState.scrollToItem(focusIndex - 1)
@@ -146,6 +160,14 @@ internal fun SeriesRows(
       .downIntoExtras(extras),
   ) {
     itemsIndexed(episodes, key = { _, video -> video.id ?: video.label }) { index, video ->
+      val returnFocus = remember(video.id) { FocusRequester() }
+      LaunchedEffect(returnFocusTo, video.id) {
+        if (returnFocusTo != null && returnFocusTo == video.id) {
+          awaitFrame()
+          runCatching { returnFocus.requestFocus() }
+          onFocusReturned()
+        }
+      }
       val resumeIndex = episodes.indexOfFirst { resumeEpisode != null && it.id != null && it.id == resumeEpisode.id }
       val progress = if (cardProgress != null) {
         cardProgress(video)
@@ -171,8 +193,16 @@ internal fun SeriesRows(
         cardTag = cardTag(video),
         selected = index == focusIndex,
         onClick = { onSelect(video) },
+        onLongClick = onLongPress?.let { action -> { action(video) } },
         modifier = Modifier
           .then(if (index == focusAnchor) Modifier.focusRequester(focusRequester) else Modifier)
+          .then(
+            if (returnFocusTo != null && returnFocusTo == video.id) {
+              Modifier.focusRequester(returnFocus)
+            } else {
+              Modifier
+            },
+          )
           .onFocusChanged {
             if (it.isFocused) {
               onEpisodeFocused(video)
@@ -180,8 +210,9 @@ internal fun SeriesRows(
             }
           }
           .onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Info) && onMenu != null) {
-              onMenu(video)
+            val action = onMenu ?: onLongPress
+            if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Info) && action != null) {
+              action(video)
               true
             } else {
               false

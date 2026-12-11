@@ -138,6 +138,15 @@ favorite.add
 favorite.remove
 episodes.seasonNumber
 episodes.rating
+episodes.watchedMenu
+episodes.markSeasonWatched
+episodes.markSeasonUnwatched
+episodes.markSpecialsWatched
+episodes.markSpecialsUnwatched
+episodes.markUpToWatched
+episodes.markShowWatched
+episodes.markShowUnwatched
+episodes.markFailed
 downloads.waitingDebrid
 err.torrentNotPlayable
 err.downloadLibraryNotAllowed

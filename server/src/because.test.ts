@@ -233,3 +233,29 @@ test("becauseCards drops excluded titles and puts local copies first without reo
   assert.deepEqual(cards.map((item) => item.id), ["tt00006", "tt00008", "tt00007"]);
   assert.deepEqual(cards.map((item) => item.available), [["local"], ["local"], []]);
 });
+
+test("becauseSources counts hand marks and leaves out a film marked unwatched", () => {
+  const now = Date.parse("2026-01-15T12:00:00.000Z");
+  const day = 24 * 60 * 60_000;
+  const at = (days: number) => new Date(now - days * day).toISOString();
+  const item = (played: 0 | 1, days: number) => ({
+    played,
+    plays: played,
+    ...(played ? { lastPlayed: at(days) } : {}),
+    origin: "manual" as const,
+    updatedAt: at(days),
+  });
+  const watched = { "movie:tt00010": { finishedAt: at(1) } };
+  const items = {
+    [JSON.stringify(["movie", "tt00020", 0, 0])]: item(1, 2),
+    [JSON.stringify(["episode", "tt00030", 1, 4])]: item(1, 3),
+    [JSON.stringify(["episode", "tt00030", 1, 2])]: item(1, 5),
+    [JSON.stringify(["movie", "tt00010", 0, 0])]: item(0, 0),
+    [JSON.stringify(["episode", "local-show", 1, 1])]: item(1, 0),
+  };
+
+  assert.deepEqual(becauseSources(watched, {}, now, items), [
+    { type: "movie", id: "tt00020", at: at(2) },
+    { type: "series", id: "tt00030", at: at(3) },
+  ]);
+});

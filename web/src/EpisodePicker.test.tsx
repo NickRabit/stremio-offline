@@ -174,6 +174,60 @@ describe("EpisodePicker", () => {
     expect(rows[1]!.querySelector(".episode-length")).toBeNull();
     expect(rows[1]!.querySelector(".episode-progress")).toBeNull();
   });
+
+  it("marks a watched episode with an accessible check", async () => {
+    const rows = [
+      { key: "/a", season: 1, episode: 1, title: "A", watched: true },
+      { key: "/b", season: 1, episode: 2, title: "B", watched: false },
+    ];
+    await act(async () => { root.render(<EpisodePicker episodes={rows} selectedKey="/a" onPick={() => undefined} loading={false} season={null} onSeason={() => undefined}/>); });
+
+    const check = host.querySelector(".episode-list button .episode-watched");
+    expect(check).not.toBeNull();
+    expect(check!.getAttribute("aria-label")).toBe(t("detail.action.watched"));
+    expect(host.querySelectorAll(".episode-list button")[1]!.querySelector(".episode-watched")).toBeNull();
+  });
+
+  it("offers season, up-to and show watched marks and calls their actions", async () => {
+    const onSeason = vi.fn();
+    const onUpTo = vi.fn();
+    const onShow = vi.fn();
+    await act(async () => {
+      root.render(<EpisodePicker episodes={episodes} selectedKey="/show/s01e01.mkv" onPick={() => undefined} loading={false} season={null}
+        onSeason={() => undefined} watchedMenu={{ onSeason, onUpTo, onShow }}/>);
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>(".episode-watched-menu")!;
+    const choose = async (label: string) => {
+      await click(trigger);
+      const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent === label);
+      expect(item).not.toBeUndefined();
+      await click(item ?? null);
+    };
+
+    await choose(t("episodes.markSeasonWatched", { season: 1 }));
+    expect(onSeason).toHaveBeenLastCalledWith(1, true);
+    await choose(t("episodes.markSeasonUnwatched", { season: 1 }));
+    expect(onSeason).toHaveBeenLastCalledWith(1, false);
+    await choose(t("episodes.markUpToWatched", { episode: "01×01" }));
+    expect(onUpTo).toHaveBeenCalledWith("/show/s01e01.mkv");
+    await choose(t("episodes.markShowWatched"));
+    expect(onShow).toHaveBeenLastCalledWith(true);
+    await choose(t("episodes.markShowUnwatched"));
+    expect(onShow).toHaveBeenLastCalledWith(false);
+  });
+
+  it("disables the up-to mark when no episode is selected", async () => {
+    await act(async () => {
+      root.render(<EpisodePicker episodes={episodes} selectedKey={null} onPick={() => undefined} loading={false} season={null}
+        onSeason={() => undefined} watchedMenu={{ onSeason: vi.fn(), onUpTo: vi.fn(), onShow: vi.fn() }}/>);
+    });
+
+    await click(host.querySelector(".episode-watched-menu"));
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((button) => button.textContent === t("episodes.markUpToWatched", { episode: "--×--" }));
+    expect(item?.disabled).toBe(true);
+  });
 });
 
 describe("EpisodeCard", () => {

@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -51,7 +52,11 @@ import cz.stremiooffline.tv.data.TitlePersonDto
 import cz.stremiooffline.tv.data.TitleRatingsDto
 import cz.stremiooffline.tv.data.TitleVideoDto
 import cz.stremiooffline.tv.data.VideoDto
+import cz.stremiooffline.tv.data.WatchedEpisodeDto
+import cz.stremiooffline.tv.data.WatchedPointDto
+import cz.stremiooffline.tv.data.WatchedTitleDto
 import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.ui.components.WideCardCompletedKey
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.TagTitleExtrasImdb
 import cz.stremiooffline.tv.ui.detail.TagTitleExtrasTmdb
@@ -839,6 +844,24 @@ class CatalogDetailTest {
   private fun v1() = VideoDto(id = "tt1:1:1", title = "One", season = 1, episode = 1)
   private fun v2() = VideoDto(id = "tt1:1:2", title = "Two", season = 1, episode = 2)
 
+  private fun completedAnswer() = WatchedTitleDto(
+    enabled = true,
+    type = "series",
+    id = "tt1",
+    floor = WatchedPointDto(season = 1, episode = 1),
+    episodes = listOf(
+      WatchedEpisodeDto(season = 1, episode = 1, watched = true),
+      WatchedEpisodeDto(season = 1, episode = 2, watched = false),
+    ),
+  )
+
+  private fun completed(video: VideoDto): Boolean =
+    compose.onAllNodes(
+      hasTestTag(episodeCardTag(video)) and
+        SemanticsMatcher.expectValue(WideCardCompletedKey, true),
+      useUnmergedTree = true,
+    ).fetchSemanticsNodes().isNotEmpty()
+
   private fun watched(video: VideoDto) = ProgressEntryDto(
     key = "series:tt1:1:1",
     position = 600.0,
@@ -846,6 +869,182 @@ class CatalogDetailTest {
     title = "Show · ${video.title}",
     series = ProgressEntryDto.Series("tt1", "Show", 1, 1),
   )
+
+  @Test
+  fun `server marks override the floor on episode cards`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { completed(v1()) }
+
+    assertTrue(completed(v1()))
+    assertFalse(completed(v2()))
+  }
+
+  @Test
+  fun `long OK marks one episode, closes the panel and returns focus to its card`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    api.streamsValues["series:tt1:1:2"] = listOf(stream("s2", name = "Two's source"))
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { completed(v1()) }
+
+    compose.onNodeWithTag(episodeCardTag(v2()))
+      .performSemanticsAction(SemanticsActions.OnLongClick)
+    compose.onNodeWithTag(TagWatchMarksPanel).assertExists()
+    compose.onNodeWithTag(watchMarksOptionTag("episode")).assertIsFocused()
+    compose.onNodeWithTag(watchMarksOptionTag("episode"))
+      .performSemanticsAction(SemanticsActions.OnClick)
+
+    compose.waitUntil(5_000) { api.markWatchedCalls.isNotEmpty() }
+    val call = api.markWatchedCalls.single()
+    assertEquals("series", call.type)
+    assertEquals("tt1", call.id)
+    assertEquals("episode", call.scope)
+    assertEquals(1, call.season)
+    assertEquals(2, call.episode)
+    assertTrue(call.watched)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(hasTestTag(TagWatchMarksPanel)).fetchSemanticsNodes().isEmpty()
+    }
+    compose.waitUntil(5_000) { completed(v2()) }
+    compose.waitUntil(5_000) { focused(episodeCardTag(v2())) }
+  }
+
+  @Test
+  fun `season watched sends one season mark`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { completed(v1()) }
+
+    compose.onNodeWithTag(episodeCardTag(v2()))
+      .performSemanticsAction(SemanticsActions.OnLongClick)
+    compose.onNodeWithTag(watchMarksOptionTag("season_watched"))
+      .performSemanticsAction(SemanticsActions.OnClick)
+    compose.waitUntil(5_000) { api.markWatchedCalls.isNotEmpty() }
+
+    val call = api.markWatchedCalls.single()
+    assertEquals("season", call.scope)
+    assertEquals(1, call.season)
+    assertNull(call.episode)
+    assertTrue(call.watched)
+  }
+
+  @Test
+  fun `the menu key opens watched marks for the focused episode`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { completed(v1()) }
+
+    compose.onNodeWithTag(episodeCardTag(v2())).requestFocus()
+    compose.waitForIdle()
+    press(Key.Menu)
+    compose.onNodeWithTag(TagWatchMarksPanel).assertExists()
+  }
+
+  @Test
+  fun `a watched film without a position can be marked unwatched directly`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.watchedAnswers["movie:tt1"] = WatchedTitleDto(
+      enabled = true,
+      type = "movie",
+      id = "tt1",
+      watched = true,
+    )
+    mount(api, movieArgs())
+    compose.waitUntil(5_000) {
+      runCatching { compose.onNodeWithTag(TagCatalogForget).assertExists() }.isSuccess
+    }
+
+    compose.onNodeWithTag(TagCatalogForget).performSemanticsAction(SemanticsActions.OnClick)
+    compose.waitUntil(5_000) { api.markWatchedCalls.isNotEmpty() }
+
+    val call = api.markWatchedCalls.single()
+    assertEquals("movie", call.type)
+    assertEquals("tt1", call.id)
+    assertEquals("title", call.scope)
+    assertFalse(call.watched)
+    compose.onNodeWithTag(TagCatalogForgetPanel).assertDoesNotExist()
+  }
+
+  @Test
+  fun `disabled watched state leaves episode cards as they were`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    // The old rule still holds: the episodes before the one to continue read as finished.
+    api.progressEntries = listOf(
+      ProgressEntryDto(
+        key = "series:tt1:1:2",
+        position = 100.0,
+        duration = 600.0,
+        title = "Show · Two",
+        series = ProgressEntryDto.Series("tt1", "Show", 1, 2),
+      ),
+    )
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { api.watchedTitleCalls.contains("series" to "tt1") }
+
+    compose.waitUntil(5_000) { completed(v1()) }
+    assertFalse(completed(v2()))
+  }
+
+  @Test
+  fun `watched marks are read again when the player returns`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    val token = mutableIntStateOf(0)
+    compose.setContent {
+      CatalogDetailScreen(
+        api = api,
+        args = seriesArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+        restoreToken = token.intValue,
+      )
+    }
+    compose.waitUntil(5_000) { completed(v1()) }
+    assertFalse(completed(v2()))
+
+    // Episode two was played to the end while the player was up.
+    api.watchedAnswers["series:tt1"] = completedAnswer().copy(
+      episodes = completedAnswer().episodes.map { it.copy(watched = true) },
+    )
+    compose.runOnIdle { token.intValue = 1 }
+
+    compose.waitUntil(5_000) { completed(v2()) }
+  }
+
+  @Test
+  fun `a mark still lands when the panel closes before the server answers`() {
+    val api = seriesApi()
+    api.watchedAnswers["series:tt1"] = completedAnswer()
+    api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
+    val gate = CompletableDeferred<Unit>()
+    api.markWatchedGate = gate
+    mount(api, seriesArgs())
+    compose.waitUntil(5_000) { completed(v1()) }
+
+    compose.onNodeWithTag(episodeCardTag(v2()))
+      .performSemanticsAction(SemanticsActions.OnLongClick)
+    compose.onNodeWithTag(watchMarksOptionTag("episode"))
+      .performSemanticsAction(SemanticsActions.OnClick)
+    compose.waitUntil(5_000) {
+      compose.onAllNodes(hasTestTag(TagWatchMarksPanel)).fetchSemanticsNodes().isEmpty()
+    }
+    gate.complete(Unit)
+
+    compose.waitUntil(5_000) { completed(v2()) }
+  }
 
   @Test
   fun `switching episode cannot play the previous episode's source`() {
@@ -1522,9 +1721,11 @@ class CatalogDetailTest {
     mount(api, movieArgs())
     compose.waitForIdle()
     compose.onNodeWithText("Resume").assertIsDisplayed()
+    val watchedReads = api.watchedTitleCalls.size
 
     focusOn(TagCatalogMarkWatched)
     press(Key.DirectionCenter)
+    compose.waitUntil(5_000) { api.watchedTitleCalls.size > watchedReads }
     compose.waitForIdle()
 
     val saved = api.progressSaves.single()
@@ -1648,6 +1849,7 @@ class CatalogDetailTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagCatalogForget).assertExists()
+    val watchedReads = api.watchedTitleCalls.size
     focusFromLeft(TagCatalogForget)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(TagCatalogForgetPanel).assertExists()
@@ -1655,10 +1857,11 @@ class CatalogDetailTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
 
-    assertEquals(listOf(listOf("movie:tt1")), api.forgetCalls)
+    assertEquals(listOf(listOf("movie:tt1") to true), api.forgetCalls)
     compose.onNodeWithText("Play").assertIsDisplayed()
     compose.onNodeWithTag(TagCatalogStartOver).assertDoesNotExist()
     compose.onNodeWithTag(TagCatalogForget).assertDoesNotExist()
+    assertTrue(api.watchedTitleCalls.size > watchedReads)
   }
 
   @Test
@@ -1704,7 +1907,7 @@ class CatalogDetailTest {
     press(Key.DirectionCenter)
     compose.waitForIdle()
 
-    assertEquals(listOf(listOf("series:tt1:1:1")), api.forgetCalls)
+    assertEquals(listOf(listOf("series:tt1:1:1") to true), api.forgetCalls)
     compose.onNodeWithText("Play").assertIsDisplayed()
   }
 

@@ -139,6 +139,15 @@
   <string name="favorite_remove">Удалить из избранного</string>
   <string name="episodes_season_number">Сезон %1$s</string>
   <string name="episodes_rating">Оценка %1$s из 10, TMDB</string>
+  <string name="episodes_watched_menu">Отметки просмотра</string>
+  <string name="episodes_mark_season_watched">Отметить сезон %1$s как просмотренный</string>
+  <string name="episodes_mark_season_unwatched">Отметить сезон %1$s как непросмотренный</string>
+  <string name="episodes_mark_specials_watched">Отметить специальные эпизоды как просмотренные</string>
+  <string name="episodes_mark_specials_unwatched">Отметить специальные эпизоды как непросмотренные</string>
+  <string name="episodes_mark_up_to_watched">Отметить как просмотренное до %1$s</string>
+  <string name="episodes_mark_show_watched">Отметить весь сериал как просмотренный</string>
+  <string name="episodes_mark_show_unwatched">Отметить весь сериал как непросмотренный</string>
+  <string name="episodes_mark_failed">Не удалось сохранить отметку о просмотре.</string>
   <string name="downloads_waiting_debrid">Жду Реал-Дебрид.</string>
   <string name="err_torrent_not_playable">Торрент нельзя воспроизводить напрямую. Добавьте его в библиотеку.</string>
   <string name="err_download_library_not_allowed">Эта учетная запись не может загружать файлы в библиотеку.</string>

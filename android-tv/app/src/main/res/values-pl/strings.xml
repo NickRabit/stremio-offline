@@ -139,6 +139,15 @@
   <string name="favorite_remove">Usuń z ulubionych</string>
   <string name="episodes_season_number">Sezon %1$s</string>
   <string name="episodes_rating">Ocena %1$s na 10, TMDB</string>
+  <string name="episodes_watched_menu">Oznaczenia obejrzenia</string>
+  <string name="episodes_mark_season_watched">Oznacz sezon %1$s jako obejrzany</string>
+  <string name="episodes_mark_season_unwatched">Oznacz sezon %1$s jako nieobejrzany</string>
+  <string name="episodes_mark_specials_watched">Oznacz odcinki specjalne jako obejrzane</string>
+  <string name="episodes_mark_specials_unwatched">Oznacz odcinki specjalne jako nieobejrzane</string>
+  <string name="episodes_mark_up_to_watched">Oznacz jako obejrzane do %1$s</string>
+  <string name="episodes_mark_show_watched">Oznacz całą serię jako obejrzaną</string>
+  <string name="episodes_mark_show_unwatched">Oznacz całą serię jako nieobejrzaną</string>
+  <string name="episodes_mark_failed">Nie udało się zapisać oznaczenia obejrzenia.</string>
   <string name="downloads_waiting_debrid">Czekam na Real-Debrid.</string>
   <string name="err_torrent_not_playable">Torrentu nie można odtwarzać bezpośrednio. Dodaj go za pomocą Do biblioteki.</string>
   <string name="err_download_library_not_allowed">Z tego konta nie można pobrać plików do biblioteki.</string>

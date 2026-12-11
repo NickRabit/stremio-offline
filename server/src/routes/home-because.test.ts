@@ -10,6 +10,7 @@ import { ResourceError } from "../media-resources.js";
 import type { Store, UserPrefs, WatchedMarker } from "../store.js";
 import type { TmdbConfig } from "../tmdb.js";
 import { emptyUserData, newUserPermissions, type UserData, type UserRecord } from "../users.js";
+import { watchedItemKey } from "../watch-history.js";
 import { registerHomeRoutes, type HomeDeps } from "./home.js";
 
 const ADULT = "usr_adult";
@@ -267,4 +268,33 @@ test("a film marked watched only on a Jellyfin or Emby copy is not recommended",
   };
   const body = await (await get(harness, "/api/home?rows=because")).json() as { rows: Record<string, HomeRow> };
   assert.deepEqual(body.rows.because?.items.map((item) => (item as { id: string }).id), ["tt00202"]);
+});
+
+test("a floor or a watched episode keeps a series out of Because you watched", async (t) => {
+  const harness = await mount({
+    watched: ["tt00100"],
+    cache: {
+      get: async () => ({
+        sourceName: "Dune",
+        items: [
+          { type: "series", id: "tt00201", name: "Floor" },
+          { type: "series", id: "tt00202", name: "Episode" },
+        ],
+      }),
+    },
+  });
+  t.after(harness.close);
+  const data = harness.data.get(ADULT)!;
+  data.watchedFloors = { tt00201: { season: 1, episode: 2, at: "2026-01-01T00:00:00.000Z" } };
+  data.watched = {
+    [watchedItemKey("episode", "tt00202", 1, 1)]: {
+      played: 1,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+
+  const body = await (await get(harness, "/api/home?rows=because")).json() as { rows: Record<string, HomeRow> };
+  assert.deepEqual(body.rows.because?.items, []);
 });

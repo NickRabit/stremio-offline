@@ -20,6 +20,7 @@ import androidx.compose.ui.input.key.Key
 import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.ui.catalog.episodeCardTag
 import cz.stremiooffline.tv.ui.catalog.seasonChipTag
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +45,8 @@ class SeriesRowsTest {
     ratings: Map<String, EpisodeRating> = emptyMap(),
     episodeVideos: List<VideoDto> = videos,
     selectedSeason: Int = 1,
+    returnFocusTo: String? = null,
+    onFocusReturned: () -> Unit = {},
   ) {
     compose.setContent {
       Column {
@@ -63,6 +66,8 @@ class SeriesRowsTest {
           hideSpoilers = hideSpoilers,
           seasonPosters = seasonPosters,
           ratings = ratings,
+          returnFocusTo = returnFocusTo,
+          onFocusReturned = onFocusReturned,
         )
       }
     }
@@ -145,5 +150,22 @@ class SeriesRowsTest {
     compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
     compose.waitForIdle()
     compose.onNodeWithTag(seasonChipTag(13)).assertIsFocused()
+  }
+
+  @Test
+  fun `a focus return reaches a card scrolled out of the row`() {
+    var returned = 0
+    mount(null, returnFocusTo = "s1e12", onFocusReturned = { returned++ })
+
+    compose.onNodeWithTag(episodeCardTag(videos.first { it.id == "s1e12" })).assertIsFocused()
+    assertEquals(1, returned)
+  }
+
+  @Test
+  fun `a focus return for a card outside the season is dropped`() {
+    var returned = 0
+    mount(null, returnFocusTo = "s0e1", onFocusReturned = { returned++ })
+
+    assertEquals(1, returned)
   }
 }

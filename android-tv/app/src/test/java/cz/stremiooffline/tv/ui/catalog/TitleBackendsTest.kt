@@ -70,7 +70,7 @@ class TitleBackendsTest {
     assertTrue(api.progressSaves.single().final)
 
     assertTrue(backend.forget(api, local(first)))
-    assertEquals(listOf(listOf("file:$first")), api.forgetCalls)
+    assertEquals(listOf(listOf("file:$first") to true), api.forgetCalls)
 
     val progress = backend.episodeProgress(api)
     assertEquals(0.25f, ownEpisodeProgress(progress, "local:$second")!!, 0.001f)

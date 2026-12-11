@@ -104,7 +104,7 @@ internal class LibraryBackend(
 
   override suspend fun forget(api: TvApi, active: StreamDto?): Boolean {
     val path = active?.takeIf(Streams::isLocalStream)?.localPath?.takeIf { it.isNotBlank() } ?: return false
-    api.forgetProgress(listOf(Progress.libraryKey(path)))
+    api.forgetProgress(listOf(Progress.libraryKey(path)), unwatched = true)
     return true
   }
 

@@ -187,4 +187,11 @@ export const MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE lists ADD COLUMN source TEXT",
     ],
   },
+  {
+    version: 23,
+    statements: [
+      "CREATE TABLE watched_items (user_id TEXT NOT NULL, kind TEXT NOT NULL, title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, played INTEGER NOT NULL, plays INTEGER NOT NULL, last_played TEXT, origin TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, kind, title_id, season, episode)) STRICT, WITHOUT ROWID",
+      "CREATE TABLE watched_floors (user_id TEXT NOT NULL, title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (user_id, title_id)) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

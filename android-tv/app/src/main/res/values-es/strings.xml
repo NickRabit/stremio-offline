@@ -139,6 +139,15 @@
   <string name="favorite_remove">Quitar de favoritos</string>
   <string name="episodes_season_number">Temporada %1$s</string>
   <string name="episodes_rating">Valoración %1$s de 10, TMDB</string>
+  <string name="episodes_watched_menu">Marcas de visto</string>
+  <string name="episodes_mark_season_watched">Marcar la temporada %1$s como vista</string>
+  <string name="episodes_mark_season_unwatched">Marcar la temporada %1$s como no vista</string>
+  <string name="episodes_mark_specials_watched">Marcar los especiales como vistos</string>
+  <string name="episodes_mark_specials_unwatched">Marcar los especiales como no vistos</string>
+  <string name="episodes_mark_up_to_watched">Marcar como visto hasta %1$s</string>
+  <string name="episodes_mark_show_watched">Marcar toda la serie como vista</string>
+  <string name="episodes_mark_show_unwatched">Marcar toda la serie como no vista</string>
+  <string name="episodes_mark_failed">No se pudo guardar la marca de visto.</string>
   <string name="downloads_waiting_debrid">Esperando a Real-Debrid.</string>
   <string name="err_torrent_not_playable">Un torrent no se puede reproducir directamente. Agréguelo con A la biblioteca.</string>
   <string name="err_download_library_not_allowed">Es posible que esta cuenta no se descargue en la biblioteca.</string>

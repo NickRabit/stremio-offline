@@ -16,6 +16,7 @@ import type { LibraryMetaStore } from "../library-meta-store.js";
 import { heldTree, isPathWithin, withinLibraryRoot, type HeldTree, type LibraryEntry } from "../library.js";
 import type { Store, StoredProgress, UserPrefs, WatchedMarker } from "../store.js";
 import { emptyUserData, type UserRecord } from "../users.js";
+import { watchedItemKey } from "../watch-history.js";
 import { PathReservations } from "../path-reservations.js";
 import { LibraryRenameRecovery } from "../library-rename-recovery.js";
 import { ArtworkCache } from "../artwork-cache.js";
@@ -70,6 +71,8 @@ interface LibraryState {
   progress?: Record<string, StoredProgress>;
   /** The local and catalogue markers the browse listing reads too. */
   markers?: Record<string, WatchedMarker>;
+  watched?: Record<string, unknown>;
+  watchedFloors?: Record<string, unknown>;
   units?: import("../library-match.js").TitleUnit[];
   seriesMembers?: Map<number, FilmSeriesMember>;
   tmdbIds?: Map<string, number>;
@@ -184,7 +187,13 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     },
     carveOutsOf,
     nestedHidden,
-    dataOf: () => ({ ...emptyUserData(), favorites: state.favorites ?? [], watchlist: state.watchlist ?? {} }),
+    dataOf: () => ({
+      ...emptyUserData(),
+      favorites: state.favorites ?? [],
+      watchlist: state.watchlist ?? {},
+      ...(state.watched ? { watched: state.watched } : {}),
+      ...(state.watchedFloors ? { watchedFloors: state.watchedFloors } : {}),
+    }),
     deleteLibraryItem: async (relative) => { calls.deleted.push(relative); },
     fileExists: async (file) => exists(file),
     filmSeriesMembers: {
@@ -652,24 +661,37 @@ test("a file row reports a title row that names it, whichever key that row kept"
   assert.deepEqual(body.items.map((item) => [item.kind, item.path, item.progress?.position]), [["file", "Shows/Dark/S01/Dark.S01E01.mkv", 300]]);
 });
 
-test("a local marker marks the unbound episodes it covers", async (t) => {
+test("the episode reading rule marks unbound episodes and lets an explicit row override a floor", async (t) => {
   const root = await makeRoot();
   const first = "lib_00000001/Shows/Local/Season 01/Local - S01E01.mp4";
   const second = "lib_00000001/Shows/Local/Season 01/Local - S01E02.mp4";
+  const third = "lib_00000001/Shows/Local/Season 01/Local - S01E03.mp4";
   await put(root, "Shows/Local/Season 01/Local - S01E01.mp4");
   await put(root, "Shows/Local/Season 01/Local - S01E02.mp4");
+  await put(root, "Shows/Local/Season 01/Local - S01E03.mp4");
   const harness = await mount([library("lib_00000001", root)], [], () => [], {
     units: [{
       key: "lib_00000001/Shows/Local",
       kind: "series",
       relative: "Shows/Local",
-      sampleFiles: [first, second],
+      sampleFiles: [first, second, third],
     }],
+    watched: {
+      [watchedItemKey("episode", "local:lib_00000001/Shows/Local", 1, 1)]: {
+        played: 0,
+        plays: 1,
+        origin: "manual",
+        updatedAt: "2024-01-02T00:00:00.000Z",
+      },
+    },
+    watchedFloors: {
+      "local:lib_00000001/Shows/Local": { season: 1, episode: 2, at: "2024-01-01T00:00:00.000Z" },
+    },
     markers: {
       "local:lib_00000001/Shows/Local": {
         name: "Local",
         season: 1,
-        episode: 1,
+        episode: 3,
         updatedAt: "2024-01-01T00:00:00.000Z",
       },
     },
@@ -680,8 +702,9 @@ test("a local marker marks the unbound episodes it covers", async (t) => {
     items: Array<{ path: string; progress?: { position: number; duration: number } }>;
   };
   assert.deepEqual(body.items.map((item) => [item.path, item.progress]), [
-    ["Shows/Local/Season 01/Local - S01E01.mp4", { position: 1, duration: 1 }],
-    ["Shows/Local/Season 01/Local - S01E02.mp4", undefined],
+    ["Shows/Local/Season 01/Local - S01E01.mp4", undefined],
+    ["Shows/Local/Season 01/Local - S01E02.mp4", { position: 1, duration: 1 }],
+    ["Shows/Local/Season 01/Local - S01E03.mp4", undefined],
   ]);
 });
 
