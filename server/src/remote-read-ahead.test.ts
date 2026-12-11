@@ -146,6 +146,40 @@ test("the size of an address whose blocks have expired is not held against a new
   assert.deepEqual(opens, ["bytes=150-165"]);
 });
 
+test("a host that echoes every range asked for as the total is never held to one of those totals", async () => {
+  // From the Grok review: `bytes 0-15/16` for a longer file says nothing about its size, and a
+  // later read further in must still be asked, not refused as out of range.
+  const opens: string[] = [];
+  const echo: OpenRange = async (range) => {
+    opens.push(range);
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    return new Response(file.subarray(Number(from), Number(to) + 1), { status: 206, headers: { "content-range": `bytes ${from}-${to}/${Number(to) + 1}` } });
+  };
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, echo);
+  const later = await reader.take("film", 40, echo);
+  assert.deepEqual(await drain(reader, "film", 40, 48), file.subarray(40, 48));
+  assert.equal(later.start, 40);
+  assert.deepEqual(opens, ["bytes=0-15", "bytes=40-55"]);
+});
+
+test("a block asked again after a capped answer stopped short of the offset is asked no further than the known end", async () => {
+  const opens: string[] = [];
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged(opens));
+  // The host caps the next answer at 4 bytes: the block for the offset is asked for again from it.
+  let capped = true;
+  const capping: OpenRange = async (range) => {
+    opens.push(range);
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    const end = capped ? Number(from) + 3 : Math.min(Number(to), SIZE - 1);
+    capped = false;
+    return new Response(file.subarray(Number(from), end + 1), { status: 206, headers: { "content-range": `bytes ${from}-${end}/${SIZE}` } });
+  };
+  await reader.take("film", 58, capping, 50, 16);
+  assert.deepEqual(opens, ["bytes=0-15", "bytes=50-63", `bytes=58-${SIZE - 1}`]);
+});
+
 test("a block whose body stops short of the end of the file is still dropped", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   const answer = async () => new Response(file.subarray(56, 60), { status: 206, headers: { "content-range": `bytes 56-63/${SIZE}` } });

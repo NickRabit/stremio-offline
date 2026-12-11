@@ -1186,7 +1186,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             return void await pipeShared(res, onward.read, onward.reader, last);
           }
           onward.read.detach(onward.reader);
-          if (res.destroyed) return;
+          // A read that answered, but not for these bytes, is still someone's playback: a second
+          // connection beside it could cost a one-connection host that one. The response is cut.
+          if (answer || res.destroyed) return void res.destroy();
           // The read it joined went before the source answered it -- the request that opened it
           // left -- so this one asks for the rest itself, below.
         }

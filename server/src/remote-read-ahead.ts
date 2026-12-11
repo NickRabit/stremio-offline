@@ -23,6 +23,9 @@ export interface ReadAheadBlock {
   /** Exclusive end of the bytes this block will hold once its read completes. */
   end: number;
   size: number;
+  /** Whether `size` can be told from an echo of the range asked for: a total that is just the
+   *  end of the request plus one says nothing about the file. Only a told size is relied on. */
+  sizeTold?: boolean;
   contentType: string | undefined;
   chunks: Buffer[];
   filled: number;
@@ -64,14 +67,15 @@ export class RemoteReadAhead {
 
   /** The size of the file the blocks of `key` say they belong to, when one has been read. */
   sizeOf(key: string): number | undefined {
-    // The newest block still within its time decides: an address reused for another file after
-    // the old blocks expired must not be held to the old size.
-    let newest: ReadAheadBlock | undefined;
+    // Only blocks still within their time count -- an address reused for another file after the
+    // old blocks expired is not held to the old size -- and only a total that is not just an echo
+    // of the range asked for. The largest one wins: a short total never shrinks the file.
+    let size: number | undefined;
     for (const block of this.blocks.get(key) ?? []) {
-      if (block.failed !== undefined || block.size <= 0 || this.now() - block.at > this.ttlMs) continue;
-      if (!newest || block.at > newest.at) newest = block;
+      if (block.failed !== undefined || !block.sizeTold || block.size <= 0 || this.now() - block.at > this.ttlMs) continue;
+      size = Math.max(size ?? 0, block.size);
     }
-    return newest?.size;
+    return size;
   }
 
   /** The block holding `offset`, or the one still being read that will hold it. */
@@ -104,11 +108,9 @@ export class RemoteReadAhead {
     const held = this.find(key, offset);
     // A block that would not reach `offset` starts at it instead.
     const from = fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset;
-    // Nothing is asked for past the end of a file whose size is known.
-    const size = this.sizeOf(key);
     // A read past the end of a file whose size is known is out of range: the host is not asked.
+    const size = this.sizeOf(key);
     if (size !== undefined && offset >= size) throw new RangeNotSatisfiable(`bytes */${size}`);
-    if (size !== undefined && from < size) bytes = Math.min(bytes, size - from);
     const block = held ?? await this.fill(key, from, open, bytes, user);
     if (held) {
       if (user !== undefined && !held.done) held.users.add(user);
@@ -136,6 +138,9 @@ export class RemoteReadAhead {
    *  block after that; the read belongs to the block, not to any one listener, so a reader that
    *  leaves does not cut it. */
   async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes, user?: string): Promise<ReadAheadBlock> {
+    // Nothing is asked for past the end of a file whose size is known.
+    const known = this.sizeOf(key);
+    if (known !== undefined && offset < known) bytes = Math.min(bytes, known - offset);
     // A read under way is counted at its full size: it cannot be evicted before it ends.
     const reserve = this.pending() + bytes;
     this.evict(reserve);
@@ -171,13 +176,13 @@ export class RemoteReadAhead {
     if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) { cancel(); return fail(new UnexpectedAnswer()); }
     // A size the film's other blocks already agree on is trusted over an answer that names a
     // larger one: a host asked past the end may echo the request as both its end and the total.
-    const known = this.sizeOf(key);
     const size = known !== undefined && Number(range[3]) > known ? known : Number(range[3]);
     if (size <= offset) { cancel(); return fail(new RangeNotSatisfiable(`bytes */${size}`)); }
     // A host that answers with the rest of the file is read only as far as the block reaches; one
     // asked past the end of the file may name an end past it too, but sends only what there is.
     block.end = Math.min(Number(range[2]) + 1, offset + bytes, size);
     block.size = size;
+    block.sizeTold = Number(range[3]) !== offset + bytes || Number(range[3]) === known;
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
     answered();
