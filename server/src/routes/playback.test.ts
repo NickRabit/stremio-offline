@@ -977,6 +977,37 @@ test("an addon block the host cuts short is picked up where it stopped", async (
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(0, 10_000), "the range comes back whole, not truncated");
 });
 
+for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }], ["a media server's", { "x-internal": "1" }]] as const) {
+  test(`${shape} transfer that breaks off once is picked up at once, and a second break waits`, async (t) => {
+    // One break is a hiccup: waiting 400 ms before asking again was a stall on screen. A host that
+    // keeps breaking still gets its backoff.
+    const pauses: number[] = [];
+    const harness = await mount(new RemoteReadAhead(), { sleep: async (ms: number) => { pauses.push(ms); }, internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+    t.after(harness.close);
+    const file = filmBytes(40 * 1024 * 1024);
+    let broken = 0;
+    const host = await scriptedHost(t, (req, res) => {
+      const part = partOf(file, String(req.headers.range));
+      res.writeHead(206, part.headers);
+      // The long transfer breaks twice, a little way in each time; blocks are left alone.
+      if (part.end - part.start > 2 * 1024 * 1024 && broken < 2) {
+        broken += 1;
+        res.write(file.subarray(part.start, part.start + 300_000));
+        setTimeout(() => res.destroy(), 20);
+        return;
+      }
+      res.end(file.subarray(part.start, part.end + 1));
+    });
+    const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+    const from = 6 * 1024 * 1024;
+    const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
+    assert.equal(response.status, 206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, across both breaks");
+    assert.equal(broken, 2);
+    assert.deepEqual(pauses.filter((ms) => ms !== 0).length, 1, `one pause, before the second pick-up only: ${JSON.stringify(pauses)} ${JSON.stringify(host.ranges)}`);
+  });
+}
+
 test("a media-server block that breaks off is picked up where it stopped", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
   t.after(harness.close);

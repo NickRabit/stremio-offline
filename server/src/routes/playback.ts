@@ -1462,10 +1462,18 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
         handedOver = true;
         read.controller.signal.addEventListener("abort", () => transfer.abort(), { once: true });
+        /** Breaks of this read's transfer close together: the first is asked again at once. */
+        let breaks = 0;
+        let lastBreak = 0;
         read.feed(body, answer, async (at, signal, resumed) => {
           if (resumed) log("DEBUG", "Asking the source again for a shared read that is wanted again", { req: req.id, at, readers: read.readers.size });
           else {
-            await sleep(SOURCE_RETRY_MS);
+            // One break is a hiccup and is picked up at once; a host that keeps breaking waits.
+            // A break long after the last one is a new hiccup, not a host that keeps breaking.
+            if (Date.now() - lastBreak > 30_000) breaks = 0;
+            breaks += 1;
+            lastBreak = Date.now();
+            if (breaks > 1) await sleep(SOURCE_RETRY_MS * (breaks - 1));
             log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
           }
           const waiting = new AbortController();
@@ -1553,7 +1561,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       }
       resumed += 1;
       log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at: from + delivered, delivered, expected, resumed });
-      await sleep(SOURCE_RETRY_MS * resumed);
+      // One break is a hiccup and is picked up at once; a host that keeps breaking waits.
+      if (resumed > 1) await sleep(SOURCE_RETRY_MS * (resumed - 1));
       const resumeRange = `bytes=${from + delivered}-${until !== undefined ? until : ""}`;
       // The pick-up waits on the viewer alone, as it always has; only the remembered address is
       // given a bounded turn before the source itself is asked.
