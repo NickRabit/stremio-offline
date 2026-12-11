@@ -83,7 +83,10 @@ export class SharedRead {
    *  stopped once a request wants more than it holds: a host that counts connections would
    *  otherwise refuse the new one while this sits waiting for a reader that may never come. */
   suspended = false;
-  private source: { destroy?: (error: Error) => void } | undefined;
+  private source: { destroy?: (error?: Error) => void } | undefined;
+  /** Counts the times the read let go, so a resume that a newer one overtook drops what it got. */
+  private suspensions = 0;
+  private resuming = false;
   private chunks: Buffer[] = [];
   /** The first `pin` bytes of the read, from `start` through `headEnd`. */
   private head: Buffer[] = [];
@@ -160,9 +163,12 @@ export class SharedRead {
 
   /** Lets go of the source while nobody follows the read; what it holds stays. */
   suspend(): void {
-    if (this.closed || this.suspended || this.readers.size || !this.answer || this.filled > this.answer.end) return;
+    if (this.closed || this.readers.size || !this.answer || this.filled > this.answer.end) return;
+    if (this.suspended && !this.resuming) return;
     this.suspended = true;
-    this.source?.destroy?.(new Error("The shared read let go of its source."));
+    this.suspensions += 1;
+    // Without an error: a body nobody iterates yet would raise it unheard.
+    this.source?.destroy?.();
     this.notify();
   }
 
@@ -232,7 +238,7 @@ export class SharedRead {
     // HTTP client's own body timeout, minutes later; dropping it hands it to the resume below.
     const watch = () => {
       quiet();
-      const current = source as { destroy?: (error: Error) => void };
+      const current = source as { destroy?: (error?: Error) => void };
       this.source = current;
       if (typeof current.destroy !== "function") return;
       silent = setTimeout(() => current.destroy!(new Error("The source stopped sending.")), this.limits.silentMs);
@@ -289,8 +295,19 @@ export class SharedRead {
           // Asked again only once a request wants more than is here.
           while (!this.closed && !this.wanted()) await new Promise<void>((resolve) => { this.waiting.add(resolve); });
           if (this.closed) return;
-          try { replace(await reopen(this.filled, this.controller.signal, true)); }
+          const mark = this.suspensions;
+          let next: AsyncIterable<Uint8Array>;
+          this.resuming = true;
+          try { next = await reopen(this.filled, this.controller.signal, true); }
           catch (refused) { if (!this.closed) this.fail(refused); return; }
+          finally { this.resuming = false; }
+          // Let go of again while it waited for the source, or nobody wants it any more.
+          if (this.closed || this.suspensions !== mark || !this.wanted()) {
+            (next as { destroy?: (error?: Error) => void }).destroy?.();
+            if (this.closed) return;
+            continue;
+          }
+          replace(next);
           this.suspended = false;
           this.lastArrival = Date.now();
           continue;
@@ -369,9 +386,18 @@ export class SharedRemoteReads {
   /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
   join(key: string, offset: number, end?: number): { read: SharedRead; reader: SharedReader } | undefined {
     for (const read of this.reads.get(key) ?? []) {
-      if (read.covers(offset, end)) return { read, reader: read.attach(offset, end) };
+      if (!read.covers(offset, end)) continue;
+      // The others nobody follows let go first: this one may have to ask the source again.
+      this.letGo(key, read);
+      return { read, reader: read.attach(offset, end) };
     }
     return undefined;
+  }
+
+  /** Every read of `key` nobody follows, but `keep`, lets go of its source: a request is about to
+   *  ask the source for something else (see `SharedRead.suspended`). */
+  letGo(key: string, keep?: SharedRead): void {
+    for (const read of this.reads.get(key) ?? []) if (read !== keep && !read.readers.size) read.suspend();
   }
 
   /** A new read of `key` from `offset`, with the request that opens it attached at `readerAt`
@@ -379,7 +405,7 @@ export class SharedRemoteReads {
    *  is taken by a read somebody still follows. */
   open(key: string, offset: number, readerAt = offset, options: SharedReadOptions = {}): { read: SharedRead; reader: SharedReader } | undefined {
     // A read of the same film nobody follows lets go of its source first (see `suspended`).
-    for (const read of this.reads.get(key) ?? []) if (!read.readers.size) read.suspend();
+    this.letGo(key);
     // A read nobody follows keeps its bytes for a moment -- Safari reads the start of a film
     // twice, and comes back to where it was -- and gives up its slot, the longest idle first,
     // only when a new read needs one. It reads at most `ahead` past where it was left, so it

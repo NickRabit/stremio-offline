@@ -2421,3 +2421,42 @@ test("a seek far from a dropped read gets through to a source that allows one co
   assert.deepEqual(Buffer.from(await seek.arrayBuffer()), file.subarray(far));
   assert.equal(refused, 0, "the dropped read let go of its connection");
 });
+
+test("Safari's probe at a new place gets through to a source that allows one connection", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const MIB = 1024 * 1024;
+  const file = filmBytes(48 * MIB);
+  let open = 0;
+  let refused = 0;
+  const server = http.createServer(async (req, res) => {
+    for (let waited = 0; open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (open > 0) { refused += 1; return void res.writeHead(429).end(); }
+    open += 1;
+    res.once("close", () => { open -= 1; });
+    const match = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ""))!;
+    const start = Number(match[1]);
+    const end = match[2] ? Math.min(Number(match[2]), file.length - 1) : file.length - 1;
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${file.length}` });
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; server.closeAllConnections(); server.close(); });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  // Safari's main read, dropped after a little ...
+  const controller = new AbortController();
+  const main = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=0-${file.length - 1}` }, signal: controller.signal });
+  const reader = main.body!.getReader();
+  for (let got = 0; got < 256 * 1024;) got += (await reader.read()).value!.length;
+  const closed = harness.waitForMediaClose(resourceId);
+  controller.abort();
+  await closed;
+  // ... then the first request at the new place is a probe.
+  const at = 40 * MIB;
+  const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${at}-${at + 65_535}` } });
+  assert.equal(probe.status, 206);
+  assert.deepEqual(Buffer.from(await probe.arrayBuffer()), file.subarray(at, at + 65_536));
+  assert.equal(refused, 0, "the dropped read let go of its connection first");
+});

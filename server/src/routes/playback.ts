@@ -916,6 +916,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // once, and marked quiet, rather than waited out here and then again below.
       const open: OpenRange = async (range, signal) => {
         log("DEBUG", "Asking the source", { req: req.id, range, block: true });
+        // A player's dropped reads of this film let go of the source before it is asked again.
+        if (webkitProbe) sharedReads.letGo(cacheKey);
         const deadline = Date.now() + SOURCE_HEADER_MS;
         const waiting = new AbortController();
         const timer = setTimeout(() => { silent = true; waiting.abort(); }, SOURCE_HEADER_MS);
@@ -1061,6 +1063,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const open = () => openTransfers.get(sourceKey) ?? 0;
     const openedAt = Date.now();
     log("DEBUG", "Asking the source", { req: req.id, range: headers.range ?? "whole file", open: open() });
+    // A player's dropped reads of this film let go of the source before it is asked again; a
+    // read this request opened has already made them.
+    if (!internal && !shared) sharedReads.letGo(cacheKey);
     const refusing = (refusingSources.get(sourceKey) ?? 0) > Date.now() - REFUSING_MS;
     if (refusing && !await pauseUnlessClosed(res, sleep(REFUSING_HOLD_MS))) return;
     let headerTimedOut = false;
