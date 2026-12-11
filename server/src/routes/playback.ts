@@ -218,7 +218,10 @@ const PROBE_BLOCK_LEAD = 1024 * 1024;
  *  start, so the source's answer is usually there before the player asks. */
 const openStart = async (path: string, agent: string): Promise<void> => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  // The player's reads may already wait on it: it waits for the source as long as they would
+  // (the route's own header wait), and this only bounds a route that never answers at all.
+  const timer = setTimeout(() => controller.abort(), 5 * 60_000);
+  timer.unref?.();
   try {
     // Its headers come once the read has been handed to the shared read; nothing more is wanted.
     await fetch(internalUrl(path), { headers: { range: "bytes=0-", "user-agent": agent, "x-opening-read": "1" }, signal: controller.signal });

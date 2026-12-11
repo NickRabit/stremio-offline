@@ -2487,6 +2487,34 @@ test("a WebKit player's first reads of the start join the read the server opened
   assert.equal(counted, 2, "only the player's reads are its traffic");
 });
 
+test("a player's first reads that come before the source has answered the opening read wait for it", async (t) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(2 * 1024 * 1024);
+  const last = file.length - 1;
+  const host = await trackedHost(t, (req, res) => { setTimeout(() => answerPart(req, res, file, "video/mp4"), 600); });
+  const harness = await mount(new RemoteReadAhead(), {
+    sharedReads: roomyReads(),
+    httpSourceOf: async () => ({ url: `${host.base}/film.mp4` }) as StreamItem,
+    internalMediaRequest: (req) => "token" in req.query,
+  });
+  t.after(harness.close);
+  const port = process.env.PORT;
+  process.env.PORT = new URL(harness.base).port;
+  t.after(() => { if (port === undefined) delete process.env.PORT; else process.env.PORT = port; });
+  harness.playback.touch = () => undefined;
+  harness.playback.start = async (stream: StreamItem) => ({ id: "pb_pending", mode: "direct", url: registry.path(stream), offset: 0 });
+  const started = await fetch(`${harness.base}/api/playback`, { method: "POST", headers: { "x-user": "ada", "user-agent": SAFARI, "content-type": "application/json" }, body: "{}" });
+  const { url } = await started.json() as { url: string };
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const [two, start] = await Promise.all([[0, 1], [0, last]].map(async ([from, to]) => {
+    const answer = await fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${from}-${to}` } });
+    return bodyOf(answer);
+  }));
+  assert.deepEqual(two, file.subarray(0, 2));
+  assert.deepEqual(start, file);
+  assert.deepEqual(host.requests.map((request) => String(request.headers.range)), ["bytes=0-"]);
+});
+
 test("an opening read the source refuses does not hold the player's own read back", { timeout: 20_000 }, async (t) => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
   const file = filmBytes(1024 * 1024);
