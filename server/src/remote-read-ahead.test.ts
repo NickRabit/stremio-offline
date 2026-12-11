@@ -143,9 +143,19 @@ test("a read past the known end that the host echoes is out of range at the know
 test("a read past the known end that the host answers with the whole file is out of range, and the film keeps its blocks", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   await reader.fill("film", 0, ranged([]));
-  const whole: OpenRange = async () => new Response(file, { status: 200 });
+  const whole: OpenRange = async () => new Response(file, { status: 200, headers: { "content-length": String(SIZE) } });
   await assert.rejects(reader.take("film", 70, whole), (error: unknown) => error instanceof RangeNotSatisfiable && error.contentRange === `bytes */${SIZE}`);
   assert.equal(reader.holds("film", 0, 15), true);
+});
+
+test("a read past the known end that the host answers with a longer whole file is not taken for out of range", async () => {
+  // From the Grok review: a file that grew and a host that ignores ranges is not the end of the file.
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, ranged([]));
+  const grown: OpenRange = async () => new Response(Buffer.alloc(200), { status: 200, headers: { "content-length": "200" } });
+  await assert.rejects(reader.take("film", 70, grown), (error: unknown) => error instanceof UnexpectedAnswer);
+  const broken: OpenRange = async () => new Response("busy", { status: 500 });
+  await assert.rejects(reader.take("film", 70, broken), (error: unknown) => error instanceof UnexpectedAnswer);
 });
 
 test("a host that tells a larger total than the blocks knew is taken at its word", async () => {

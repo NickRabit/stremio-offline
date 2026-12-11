@@ -172,10 +172,14 @@ export class RemoteReadAhead {
     const range = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "");
     if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) {
       cancel();
-      // Asked at or past the end of a film whose size is known, a host that does not answer with
-      // that part (one that sends the whole file instead) is out of range, not broken: the film
-      // keeps its blocks, and the player hears 416.
-      if (known !== undefined && offset >= known) return fail(new RangeNotSatisfiable(`bytes */${known}`));
+      // A host that sends a whole file, or a part of one, that ends before this offset has said
+      // the read is out of range, not that it is broken: the film keeps its blocks, and the player
+      // hears 416. A file that reaches past the offset is something else, and stays unexpected.
+      const length = Number(response.headers.get("content-length") ?? NaN);
+      const total = response.status === 200 ? length : range ? Number(range[3]) : NaN;
+      if (known !== undefined && offset >= known && Number.isFinite(total) && total <= offset) {
+        return fail(new RangeNotSatisfiable(`bytes */${total}`));
+      }
       return fail(new UnexpectedAnswer());
     }
     // An answer whose total only echoes the range asked for is held to the size the film's other
