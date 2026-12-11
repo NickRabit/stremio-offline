@@ -42,7 +42,8 @@ metadata store, or scheduler for each platform.
 | Implemented | Guided library split | **Settings → Libraries → Split…** turns a mixed library into a film library and a series library: it reuses nested libraries, leaves unidentified and busy titles alone unless chosen, can make the new libraries the download defaults, and moves through the operations queue. [Libraries](libraries.md#guided-split). |
 | Implemented | Library bulk rename | **Select items → Rename by pattern…**: a film pattern and an episode pattern from `{title}`, `{year}`, `{season}`, `{episode}`, a preview with the reason for every row left alone, never an overwrite, and each item through the journaled single rename. Swaps and chains are refused for now. [Libraries](libraries.md#renaming-by-pattern). |
 | Implemented | Sign-in by code on Android TV and the web | The TV, and since 0.7.175 a signed-out browser, shows a short code and a QR link to it; an account already signed in on a phone or computer inspects and confirms it. No password typed with the remote. Server discovery remains deferred. |
-| Proposed | Trakt and Simkl | Send what was watched, read the watchlist and history, so people coming from Stremio or Nuvio bring theirs along. Specified on 2026-12-10 ([trakt-simkl-spec.md](trakt-simkl-spec.md)); the [watch history](watch-history-spec.md) per film and episode comes first. See [Trakt and Simkl](#trakt-and-simkl). |
+| Implemented | Watch history per film and episode | Every account keeps a watched mark, play count and last play for each film and episode, with no limit. Check marks on episode cards and marking a film, an episode, a season, everything up to an episode or the whole series watched or unwatched on the web, desktop and Android TV (0.7.232). The series pointer that drives Continue watching and follow downloads moves only past a closed run of watched episodes. See [watch-history-spec.md](watch-history-spec.md). |
+| Proposed | Trakt and Simkl | Send what was watched, read the watchlist and history, so people coming from Stremio or Nuvio bring theirs along. Specified on 2026-12-10 ([trakt-simkl-spec.md](trakt-simkl-spec.md)); it builds on the [watch history](watch-history-spec.md) per film and episode (0.7.232). See [Trakt and Simkl](#trakt-and-simkl). |
 | Proposed | Dialogue boost and remote bitrate cap | Dialogue boost and loudness levelling as an FFmpeg filter chosen per account, and a bitrate cap only for viewers outside the home network. See [Player extras](#player-extras). |
 | Implemented | Player and interface polish | The finish time in the player on the web, desktop and Android TV; seeking on the TV that grows while a direction is held (taps stay 10 s); an account setting on the TV that blurs the stills of unwatched episodes; and a per-device interface size of 100 to 150 % on the web and desktop. See [Player and interface polish](#player-and-interface-polish). |
 | Proposed | Library metadata in NFO files | Read and write `.nfo` files beside the media, so a library survives a reinstall and agrees with Jellyfin or Emby on the same NAS. See [NFO files](#nfo-files). |
@@ -95,6 +96,10 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Watch history per film and episode** (0.7.232): a watched mark, play
+  count and last play for every film and episode, check marks on episode
+  cards, and marking by episode, season, up to an episode or the whole series
+  on the web, desktop and Android TV. [watch-history-spec.md](watch-history-spec.md).
 - **Idle screen on the television** (0.7.230): after a chosen time without
   input outside the player, a slow slideshow of artwork from the account's
   Tonight and Recently added rows; OK opens the title, any other key returns.
