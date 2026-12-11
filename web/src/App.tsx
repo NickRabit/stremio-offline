@@ -3499,6 +3499,13 @@ export function App() {
     }
     return ids;
   }, [catalogueDetail?.id, resume]);
+  /** The episode the shared detail's series opens on: the newest row is either the episode left
+   *  half-watched or the next one after a finished episode. */
+  const catalogueContinueEpisode = useMemo(() => {
+    const seriesId = catalogueDetail?.type === "series" ? catalogueDetail.id : undefined;
+    const series = seriesId ? resume.find((entry) => entry.series?.id === seriesId)?.series : undefined;
+    return series && series.season > 0 && series.episode > 0 ? { season: series.season, episode: series.episode } : undefined;
+  }, [catalogueDetail?.type, catalogueDetail?.id, resume]);
   /** The source the shared detail's title was last played from, so its row is preselected. */
   const detailResumeStableKey = useMemo(() => {
     if (!detailRead) return undefined;
@@ -4227,6 +4234,7 @@ export function App() {
             trailer={detailTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
             hideSpoilers={settings.hideSpoilers === true}
             startedEpisodeIds={catalogueStartedEpisodeIds}
+            {...(catalogueContinueEpisode ? { continueEpisode: catalogueContinueEpisode } : {})}
             favorite={detailWatchlisted}
             favoriteAriaLabel={detailWatchTitle} favoriteTitle={detailWatchTitle}
             onToggleFavorite={() => void toggleWatchlist({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}) }, detailAddonKey)}

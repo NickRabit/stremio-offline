@@ -1236,6 +1236,23 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `a series opened from the catalogue lands on the next episode the server names after a finished one`() {
+    val api = seriesApi()
+    api.metaValues["series:tt1"] = seriesMeta(
+      VideoDto(id = "tt1:1:3", title = "Three", season = 1, episode = 3),
+      VideoDto(id = "tt1:1:4", title = "Four", season = 1, episode = 4),
+      VideoDto(id = "tt1:1:5", title = "Five", season = 1, episode = 5),
+    )
+    // Episode 3 was finished: the server keeps no row for it and answers episode 4 as pending.
+    api.progressEntries = listOf(storedSeriesEpisode("2026-01-02T00:00:00Z", position = 0.0, duration = 0.0, pending = true))
+    mount(api, seriesArgs())
+    compose.waitForIdle()
+
+    assertTrue(api.streamsRequests.contains("series:tt1:1:4"))
+    assertFalse(api.streamsRequests.contains("series:tt1:1:5"))
+  }
+
+  @Test
   fun `only parseable update times can make a card newer`() {
     assertEquals(null, updatedAtMillis(null))
     assertEquals(null, updatedAtMillis(""))

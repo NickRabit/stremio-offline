@@ -603,8 +603,6 @@ export const sk: Catalog = {
   "detail.willPlay": "Prehrá sa",
   "detail.willPlayChoose": "vyberiete po stlačení Prehrať — pravidlo pre zdroje nepustilo žiadnu verziu",
   "detail.tech.added": "Pridané",
-  "detail.sourceOnPlay": "vyberie sa pri prehrávaní",
-  "detail.showSources": "Zobraziť zdroje",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "zostáva {minutes} min",
   "detail.originalLanguage": "Pôvodný jazyk {language}",

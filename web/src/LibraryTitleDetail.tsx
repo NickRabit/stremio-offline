@@ -133,12 +133,6 @@ export interface LibraryTitleDetailProps {
   episodeCard?: ReactNode;
   /** When the library got this file, drawn as the source box's last row. */
   added?: string;
-  /** The sources are read only when the viewer asks for them: Play stays enabled and reads them
-   *  first, and the source box says the version is chosen then. Saves addon traffic for a title
-   *  opened only to look at. */
-  deferredPlay?: { onPlay: () => void; onShowSources: () => void };
-  /** Raised by the caller to open the chooser; it opens as soon as there are rows to choose from. */
-  pickerRequest?: number;
   /** The saved position of the selected source, keyed by its identity so another version's
    *  position can never be drawn. */
   progress?: { position: number; duration: number; sourceKey: string };
@@ -193,7 +187,7 @@ const techPending = (checking: boolean) => <dd>{checking
   ? <i className="tech-loading" role="status" aria-label={t("sources.probing")}/>
   : <span className="tech-none">—</span>}</dd>;
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, deferredPlay, pickerRequest, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge }: LibraryTitleDetailProps) {
   useI18n();
   const backdrop = useBackdrop(backdrops ?? [], backdropKey ?? identityKey);
   const [chosen, setChosen] = useState<{ identity: string; key: string } | null>(null);
@@ -293,19 +287,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     onOpenSources?.();
     setPickerOpen(true);
   };
-  // Another title drops a pending request, unless the request came with it (the episode the
-  // chooser was asked for is what changed the identity).
-  const pickerWanted = useRef(false);
-  const seenRequest = useRef(pickerRequest);
-  const seenIdentity = useRef(identityKey);
   const lastTech = useRef<{ scope: string; box: ReactElement<HTMLAttributes<HTMLElement>> } | null>(null);
-  if (identityKey !== seenIdentity.current) { seenIdentity.current = identityKey; pickerWanted.current = false; }
-  if (pickerRequest !== seenRequest.current) { seenRequest.current = pickerRequest; pickerWanted.current = true; }
-  useEffect(() => {
-    if (!pickerWanted.current || sources === null || sources.length === 0) return;
-    pickerWanted.current = false;
-    openPicker();
-  }, [sources, pickerRequest]);
   const playOrChoose = (fromBeginning?: boolean) => {
     if (selected && fromBeginning === undefined) onPlay(selected);
     else if (selected) onPlay(selected, fromBeginning);
@@ -419,7 +401,6 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   // now stays in its place, disabled, so the row never reshuffles between titles. Only an action
   // the account or the place cannot offer at all (a child's favourites, a remote folder) is left out.
   const trailerShown = Boolean(trailerAction(trailer, secureMode ?? false));
-  const deferred = sources === null && deferredPlay !== undefined && !sourceError;
 
   // The chips are the hero's own row rather than the first line of the copy: the corner art sits
   // beside that row, and a row it narrows is a row that wraps on a phone. The star lives with the
@@ -545,7 +526,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     {sourceError ? <div className="remote-error" role="alert">
       <span>{sourceError}</span>
       {onRetry && <button type="button" onClick={onRetry}>{t("home.retry")}</button>}
-    </div> : sources === null ? (placeholder === undefined || deferred
+    </div> : sources === null ? (placeholder === undefined
       // The row a picked source will fill, at its own height: nothing below it moves when it lands.
       ? null : placeholder)
       : !pickable.length ? (placeholder === undefined ? <><p className="identify-hint">{t("mediaServer.noSources")}</p><p className="identify-hint">{t("mediaServer.noSourcesHint")}</p></> : placeholder) : null}
@@ -564,12 +545,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     </div>}
     <div className="library-detail-actions">
       <div className="actions library-detail-play">
-        {deferred ? <div className="split-button">
-          <button ref={playRef} type="button" className="primary" onClick={() => deferredPlay!.onPlay()}><CirclePlay/> {t("player.play")}</button>
-          <button ref={arrowRef} type="button" className="split-button-toggle primary" aria-haspopup="dialog"
-            aria-label={t("library.chooseSource")} title={t("library.chooseSource")} onClick={() => deferredPlay!.onShowSources()}><ChevronDown/></button>
-        </div>
-          : multiple ? <div className="split-button">
+        {multiple ? <div className="split-button">
           <button ref={playRef} type="button" className="primary" disabled={!selected && !ruleRefusal} onClick={() => playOrChoose()}><CirclePlay/> {t("player.play")}</button>
           <button ref={arrowRef} type="button" className="split-button-toggle primary" aria-haspopup="dialog" aria-expanded={pickerOpen}
             aria-label={t("library.chooseSource")} title={t("library.chooseSource")} onClick={openPicker}><ChevronDown/></button>
@@ -609,18 +585,9 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
       </div>
     </div>
-    {/* The rows the chosen source will fill, in its own place and shape: nothing moves when it lands. */}
-    {deferred && <dl className="detail-tech">
-      <dt>{t("detail.tech.source")}</dt>
-      <dd>{t("detail.sourceOnPlay")}
-        <button type="button" className="detail-versions" onClick={() => deferredPlay!.onShowSources()}>
-          {t("detail.showSources")} <ChevronDown/>
-        </button>
-      </dd>
-    </dl>}
     {/* The box keeps its place while the version is still being found, an episode's too, so the
         list below never drops when it lands. */}
-    {!sourceError && !deferred && (placeholder == null || Boolean(episodeCard)) && (sources === null || (placeholder === null && !pickable.length) || (!ruleRefusal && !shown && pickable.length > 0)) && (staleTech
+    {!sourceError && (placeholder == null || Boolean(episodeCard)) && (sources === null || (placeholder === null && !pickable.length) || (!ruleRefusal && !shown && pickable.length > 0)) && (staleTech
       // Another episode of the same title keeps the last box standing, dimmed, until its own lands.
       ? cloneElement(staleTech, { className: "detail-tech detail-tech-stale", role: "status", "aria-label": t("common.loading"), "aria-busy": true },
         <div className="detail-tech-stale-rows" inert>{staleTech.props.children}</div>)

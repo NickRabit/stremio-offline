@@ -413,6 +413,8 @@ fun CatalogDetailScreen(
         val watched = Resume.resumeVideo(videos, wanted)
         pick.selectedVideo = watched
           ?: cardEpisode(meta.id, args.episode)
+          // The server's pending row already names the episode after the finished one.
+          ?: (if (stored?.pending == true) Resume.resumeVideo(videos, storedEpisode) else null)
           ?: nextRelevantEpisode(videos, Resume.resumeVideo(videos, storedEpisode))
           ?: firstReleased(videos)
         pick.season = wanted?.season ?: defaultSeason(videos)

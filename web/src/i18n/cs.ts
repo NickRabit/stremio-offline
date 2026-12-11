@@ -653,8 +653,6 @@ export const cs: Catalog = {
   "detail.willPlay": "Přehraje se",
   "detail.willPlayChoose": "vyberete po stisku Přehrát — pravidlo pro zdroje nepustilo žádnou verzi",
   "detail.tech.added": "Přidáno",
-  "detail.sourceOnPlay": "vybere se při přehrání",
-  "detail.showSources": "Zobrazit zdroje",
   "episodes.minutes": "{minutes} min",
   "episodes.remaining": "zbývá {minutes} min",
   "detail.originalLanguage": "Původní jazyk {language}",

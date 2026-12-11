@@ -123,6 +123,9 @@ export interface CatalogueTitleDetailProps {
   playingEpisode?: { season?: number; episode?: number; videoId?: string };
   hideSpoilers?: boolean;
   startedEpisodeIds?: ReadonlySet<string>;
+  /** Where the viewer is in this series: the episode left half-watched, or the one after the last
+   *  finished. A series opened without an episode lands on it. */
+  continueEpisode?: { season: number; episode: number };
 }
 
 /** One row per source id: an addon that repeats a source under two labels is still one thing. */
@@ -141,7 +144,7 @@ const clockTime = (seconds: number): string => {
 };
 
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
-  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds } = props;
+  const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched, watchedLabel, onToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode } = props;
   const { locale } = useI18n();
   const { child } = useChildMode();
   const { type, id, name } = target;
@@ -155,8 +158,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const copyPending = useCopyPending(`${type}:${id}`, !metaError && (snapshot === null || titleExtras.loading));
   const trailerPending = useCopyPending(`${type}:${id}`, titleExtras.loading);
   const [pickedEpisode, setPickedEpisode] = useState<Video | null>(null);
-  // The episode a preview shows after a season change; still nothing is read for it.
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [pickerSeason, setPickerSeason] = useState<number | null>(null);
   const [rows, setRows] = useState<Stream[] | null>(null);
   const [pendingProviders, setPendingProviders] = useState(0);
@@ -165,8 +166,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const [chooserOpen, setChooserOpen] = useState(false);
   const [local, setLocal] = useState<Stream[]>([]);
   const [localSettled, setLocalSettled] = useState(false);
-  // The chooser asked for before the rows were read; the shared detail opens it once they are in.
-  const [pickerRequest, setPickerRequest] = useState(0);
   const resumed = useRef(false);
   const [offlineResumeDone, setOfflineResumeDone] = useState(false);
   const heldDefault = useRef<Stream | null>(null);
@@ -185,8 +184,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
 
   // Another title opens here: nothing of the first one's own choice survives it.
   useEffect(() => {
-    setPickedEpisode(null); setPickerSeason(null); setSourceError(""); setPreviewKey(null);
-    playWhenReady.current = null;
+    setPickedEpisode(null); setPickerSeason(null); setSourceError("");
     resumed.current = false;
     setOfflineResumeDone(false);
     heldDefault.current = null;
@@ -206,9 +204,22 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       ...(target.episode != null ? { episode: target.episode } : {}),
     };
   }, [type, target.videoId, target.season, target.episode, videos]);
-  const episode = pickedEpisode ?? opening;
+  // A series opened without an episode waits for its episode list, so the episode's own id is known
+  // before its sources are asked for.
+  const startEpisode = useMemo((): Video | null => {
+    if (type !== "series" || opening || (!videos.length && !metaError)) return null;
+    const continued = continueEpisode
+      ? videos.find((video) => video.season === continueEpisode.season && video.episode === continueEpisode.episode)
+        ?? { season: continueEpisode.season, episode: continueEpisode.episode }
+      : undefined;
+    return continued ?? videos.reduce<Video | null>((best, video) => {
+      if (typeof video.season !== "number" || video.season < 1) return best;
+      return !best || video.season < best.season! || (video.season === best.season && (video.episode ?? 0) < (best.episode ?? 0)) ? video : best;
+    }, null);
+  }, [type, opening, videos, metaError, continueEpisode?.season, continueEpisode?.episode]);
+  const episode = pickedEpisode ?? opening ?? startEpisode;
   // A series without an episode asks for nothing: its id is not a film, and no row exists yet to
-  // play. The picker below is the one way on.
+  // play.
   const waitingEpisode = type === "series" && episode === null;
   const streamId = type === "series"
     ? catalogueStreamId({
@@ -387,20 +398,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const heldStill = Boolean(held && detailSources?.some((stream) => sourceRowKey(stream) === sourceRowKey(held)));
   if (!heldStill && rows !== null) heldDefault.current = null;
   const defaultRow = heldStill && held ? held : firstPlayable;
-  // Play on a series nobody picked an episode of yet: the episode shown is read now and plays as
-  // soon as its rows are in. Nothing is asked of the addons before that press.
-  // The press is armed for that one episode: picking another, or another title, disarms it.
-  const playWhenReady = useRef<Video | null>(null);
-  useEffect(() => {
-    const armed = playWhenReady.current;
-    if (!armed) return;
-    if (armed !== pickedEpisode) { playWhenReady.current = null; return; }
-    if (rows === null || pendingProviders > 0 || !localSettled) return;
-    playWhenReady.current = null;
-    // Nothing the rule accepts: the chooser opens, as a plain Play does on a refused list.
-    if (defaultRow) onPlay(defaultRow, latest.current.effective, false);
-    else setPickerRequest((count) => count + 1);
-  }, [pickedEpisode, rows, pendingProviders, localSettled, defaultRow]);
 
   // What this detail holds is the caller's business too: its chips, its saved position and the
   // episode after the one it plays all belong to the title read here.
@@ -470,19 +467,10 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     ...(video.episode != null ? { episode: video.episode } : {}),
     ...(video.title || video.name ? { title: video.title || video.name } : {}),
   }));
-  const selectedEpisode = episode?.id == null ? undefined
+  const episodeIndex = episode ? videos.indexOf(episode) : -1;
+  const selectedEpisode = episodeIndex >= 0 ? catalogueEpisodes[episodeIndex] : episode?.id == null ? undefined
     : catalogueEpisodes.find((candidate, index) => String(videos[index]?.id) === String(episode.id));
-  // A series opened without an episode shows its first regular one, without reading its sources.
-  const browsedIndex = waitingEpisode && previewKey !== null ? catalogueEpisodes.findIndex((candidate) => candidate.key === previewKey) : -1;
-  const previewIndex = browsedIndex >= 0 ? browsedIndex : waitingEpisode
-    ? videos.reduce((best, video, index) => {
-      if (typeof video.season !== "number" || video.season < 1) return best;
-      const current = best >= 0 ? videos[best]! : undefined;
-      return !current || video.season! < current.season! || (video.season === current.season && (video.episode ?? 0) < (current.episode ?? 0)) ? index : best;
-    }, -1)
-    : -1;
-  const previewEpisode = previewIndex >= 0 ? videos[previewIndex]! : null;
-  const selectedKey = previewEpisode ? catalogueEpisodes[previewIndex]!.key : selectedEpisode?.key ?? (episode
+  const selectedKey = selectedEpisode?.key ?? (episode
     ? episode.id != null ? String(episode.id) : `catalogue:${episode.season ?? ""}:${episode.episode ?? ""}`
     : null);
   const bulkRequest = (scope: "season" | "series", season?: number): CatalogueBulkRequest => ({
@@ -536,7 +524,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     }
     return visible;
   }, [seasonRatings, ratingCandidates, hideSpoilers, startedEpisodeIds]);
-  const shownEpisode = episode ?? previewEpisode;
+  const shownEpisode = episode;
   const shownKey = shownEpisode ? selectedKey : null;
   const spoilerHidden = Boolean(hideSpoilers && shownEpisode && !(shownEpisode.id != null && startedEpisodeIds?.has(String(shownEpisode.id))));
   const shownRating = shownKey ? episodeRatings?.get(shownKey) : undefined;
@@ -559,7 +547,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       const index = pickerEpisodes.findIndex((candidate) => candidate.key === key);
       if (index >= 0) setPickedEpisode(videos[index] ?? null);
     }}
-    {...(waitingEpisode ? { onSeasonPick: setPreviewKey } : {})}
     loading={snapshot === null && !metaError}
     season={pickerSeason}
     onSeason={setPickerSeason}
@@ -618,11 +605,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(seed ? { initialSource: seed } : {})}
       episodes={episodePicker}
       {...(episodeCard ? { episodeCard } : {})}
-      pickerRequest={pickerRequest}
-      {...(previewEpisode ? { deferredPlay: {
-        onPlay: () => { playWhenReady.current = previewEpisode; setPickedEpisode(previewEpisode); },
-        onShowSources: () => { setPickedEpisode(previewEpisode); setPickerRequest((count) => count + 1); },
-      } } : {})}
       {...(waitingEpisode || pendingProviders > 0 ? { placeholder: null } : {})}
       {...(waitingEpisode ? {} : { sourceGroups: { groups: showTorrents ? extra.groups : extra.groups.map((group) => ({ ...group, streams: group.streams.filter(offered) })), retry: extra.retry, renew: extra.renew, refind: extra.refind }, onOpenSources: () => setChooserOpen(true) })}
       nativeSourceLabel={t("sources.heading")}
