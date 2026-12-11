@@ -111,6 +111,13 @@ const leadRefused = new Set<string>();
 /** Sources that did not answer the bytes before a WebKit read on a connection of their own (see
  *  `readLeadBeside`): the lead stays inside the read for them. */
 const leadAlone = new Set<string>();
+/** Sources that did not follow on from the bytes a read kept (see `pinnedStart`): their reads
+ *  are no longer started from kept bytes, so the head can match what they answer. */
+const keptAlone = new Set<string>();
+const noteKeptAlone = (key: string) => {
+  if (keptAlone.size >= 1024) keptAlone.clear();
+  keptAlone.add(key);
+};
 /** How long the read beside a WebKit read may take to answer (see `readLeadBeside`). */
 const LEAD_BESIDE_HEADER_MS = 2_000;
 const sourceLanding = new SourceLanding();
@@ -947,7 +954,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
      *  anything but those bytes, keeps the lead inside the read from then on. */
     const readLeadBeside = (read: SharedRead, start: number, sourceKey: string): void => {
       const from = Math.max(0, start - WEBKIT_LEAD);
-      if (remoteReadAhead.holds(blockKey, from, start - 1)) return;
+      // A block that already holds, or is reading, any of these bytes is left to answer for them.
+      if (remoteReadAhead.overlaps(blockKey, from, start - 1)) return;
       const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
       const open: OpenRange = async (range, signal) => {
         // The read's own answer first: its first byte is what the player waits for.
@@ -1105,6 +1113,24 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     let sharedFrom = 0;
     /** Kept bytes this request starts with, before the shared read from where they end. */
     let pinnedStart: { bytes: Buffer; end: number; answer: SharedReadAnswer } | undefined;
+    /** Sends the head for the whole range asked for and the kept bytes it starts with; returns the
+     *  last byte promised. What follows them must follow on exactly, or the response is cut:
+     *  it must never end short of what its head promised. */
+    const sendKept = (kept: { bytes: Buffer; answer: SharedReadAnswer }): number => {
+      const { answer } = kept;
+      const first = Number(sharedRange?.[1]);
+      const last = Math.min(sharedRange?.[2] ? Number(sharedRange[2]) : answer.size - 1, answer.size - 1);
+      res.status(206);
+      if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
+      res.setHeader("accept-ranges", "bytes");
+      res.setHeader("content-range", `bytes ${first}-${last}/${answer.size}`);
+      res.setHeader("content-length", String(last - first + 1));
+      // Not held for the drain: a reader slow to take them is not short of bytes, and what the
+      // read behind them gathers meanwhile is bounded by how far it reads ahead of this reader.
+      res.write(kept.bytes);
+      log("DEBUG", "Served the start of a read from the bytes a read kept", { req: req.id, range: askedRange, bytes: kept.bytes.length });
+      return last;
+    };
     const cached = req.method === "HEAD" || alreadySent ? undefined : rangeCache.get(cacheKey, askedRange);
     if (!cached && sharedRange && (!sharedRange[2] || Number(sharedRange[2]) >= Number(sharedRange[1]))) {
       const start = Number(sharedRange[1]);
@@ -1135,7 +1161,23 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         // A WebKit read that starts in the kept start of a read whose bytes after it are gone gets
         // those at once, and the source is asked only for the rest: WebKit sends two or three
         // such reads in one seek, each a little further on.
-        const kept = webkit ? sharedReads.pinned(cacheKey, start, askedEnd) : undefined;
+        const kept = webkit && !keptAlone.has(cacheKey) && !/AppleCoreMedia/.test(String(req.headers["user-agent"] ?? ""))
+          ? sharedReads.pinned(cacheKey, start, askedEnd) : undefined;
+        // A read already going on from where the kept bytes end -- the one an earlier read of
+        // this seek opened -- takes over from them, and the source is asked for nothing.
+        const onward = kept ? sharedReads.join(cacheKey, kept.end, askedEnd) : undefined;
+        if (kept && onward) {
+          res.once("close", () => onward.read.detach(onward.reader));
+          const last = sendKept(kept);
+          let answer: SharedReadAnswer | undefined;
+          try { answer = await onward.read.ready; } catch { answer = undefined; }
+          if (!answer || answer.size !== kept.answer.size || answer.end < last || res.destroyed) {
+            onward.read.detach(onward.reader);
+            return void res.destroy();
+          }
+          log("DEBUG", "Served a read from the bytes a read kept and the read going on after them", { req: req.id, range: askedRange });
+          return void await pipeShared(res, onward.read, onward.reader, last);
+        }
         if (kept) {
           sharedFrom = kept.end;
           shared = sharedReads.open(cacheKey, kept.end, kept.end, { end: askedEnd });
@@ -1199,21 +1241,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // The kept bytes go out at once, under the head for the whole range, while the source is
     // asked for the rest. What it answers must follow on from them exactly; anything else cuts
     // the response, which must never end short of what its head promised.
-    let promisedLast = 0;
-    if (pinnedStart) {
-      const { answer } = pinnedStart;
-      const first = Number(sharedRange?.[1]);
-      promisedLast = Math.min(sharedRange?.[2] ? Number(sharedRange[2]) : answer.size - 1, answer.size - 1);
-      res.status(206);
-      if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
-      res.setHeader("accept-ranges", "bytes");
-      res.setHeader("content-range", `bytes ${first}-${promisedLast}/${answer.size}`);
-      res.setHeader("content-length", String(promisedLast - first + 1));
-      // Not held for the drain: a reader slow to take them is not short of bytes, and what the
-      // read behind them gathers meanwhile is bounded by how far it reads ahead of this reader.
-      res.write(pinnedStart.bytes);
-      log("DEBUG", "Served the start of a read from the bytes a read kept", { req: req.id, range: askedRange, bytes: pinnedStart.bytes.length });
-    }
+    const promisedLast = pinnedStart ? sendKept(pinnedStart) : 0;
     // A player's dropped reads of this film let go of the source before it is asked again; a
     // read this request opened has already made them.
     if (!internal && !shared) sharedReads.letGo(cacheKey);
@@ -1273,7 +1301,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           } else noteQuiet(resource.parent ?? resource.id);
           log("WARN", "The source did not respond", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempts: attempt, quiet, open: open(), ms: Date.now() - openedAt });
           // The kept bytes are out already: the response can only be cut.
-          if (pinnedStart) return void res.destroy();
+          if (pinnedStart) { noteKeptAlone(cacheKey); return void res.destroy(); }
           throw error;
         }
         log("WARN", "The source dropped the request, asking again", { req: req.id, url: raw, range: req.headers.range, reason, ...(cause ? { cause } : {}), attempt, open: open() });
@@ -1297,9 +1325,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const answered = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(upstream.headers.get("content-range") ?? "");
       if (!shared || upstream.status !== 206 || !answered || Number(answered[1]) !== pinnedStart.end || Number(answered[2]) < promisedLast
         || Number(answered[3]) !== pinnedStart.answer.size || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")
-        || /\.(m3u8|mpd)$/i.test(new URL(upstream.url || raw).pathname)) {
+        || /\.(m3u8|mpd)$/i.test(new URL(upstream.url || raw).pathname) || !upstream.body) {
         await upstream.body?.cancel().catch(() => undefined);
         shared?.read.refuse();
+        // A host that caps what it answers, say, would fail the same way each time.
+        noteKeptAlone(cacheKey);
         log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, status: upstream.status, range: headers.range, answered: upstream.headers.get("content-range") });
         return void res.destroy();
       }

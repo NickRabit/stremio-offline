@@ -142,7 +142,8 @@ export class SharedRead {
   pinnedFrom(offset: number): { bytes: Buffer; end: number; answer: SharedReadAnswer } | undefined {
     if (!this.answer || this.closed || this.failed !== undefined) return undefined;
     if (offset < this.start || offset >= this.headEnd || this.base <= this.headEnd) return undefined;
-    const bytes = this.cut(this.head, this.start, offset, this.headEnd);
+    // A copy of its own, whatever the kept chunks are later.
+    const bytes = Buffer.from(this.cut(this.head, this.start, offset, this.headEnd));
     if (bytes.length !== this.headEnd - offset) return undefined;
     return { bytes, end: this.headEnd, answer: this.answer };
   }

@@ -57,6 +57,11 @@ export class RemoteReadAhead {
     private readonly now = () => Date.now(),
   ) {}
 
+  /** Whether a block held here, or still being read, reaches over any byte from `from` to `to`. */
+  overlaps(key: string, from: number, to: number): boolean {
+    return (this.blocks.get(key) ?? []).some((block) => block.failed === undefined && block.start <= to && block.end > from && this.now() - block.at <= this.ttlMs);
+  }
+
   /** The block holding `offset`, or the one still being read that will hold it. */
   find(key: string, offset: number): ReadAheadBlock | undefined {
     const list = this.blocks.get(key);

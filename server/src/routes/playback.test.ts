@@ -2908,6 +2908,79 @@ test("WebKit's third read of a seek joins the read that took over from the kept 
   assert.deepEqual(ranges, [`bytes=${seek}-${last}`, `bytes=${seek + 2 * MIB}-${last}`], "the third read asked the source for nothing");
 });
 
+test("a read that still starts inside the kept bytes joins the read already going on after them", async (t) => {
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  const seek = 8 * MIB;
+  const host = await trackedHost(t, (req, res) => answerPart(req, res, file, "video/mp4"));
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: keptReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  await safariReadThenDrop(harness, resourceId, seek, last, 6 * MIB);
+  // The second read of the seek, inside the kept bytes, opens the read after them and stays.
+  const second = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${seek + 524_288}-${last}` } });
+  const secondReader = second.body!.getReader();
+  const first = await secondReader.read();
+  // The third starts inside the kept bytes too, while the second is still being read.
+  const third = seek + 1_572_864;
+  const answer = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${third}-${last}` } });
+  assert.equal(answer.headers.get("content-range"), `bytes ${third}-${last}/${file.length}`);
+  const rest = async () => {
+    const chunks = [Buffer.from(first.value!)];
+    for (;;) { const { done, value } = await secondReader.read(); if (done) break; chunks.push(Buffer.from(value)); }
+    return Buffer.concat(chunks);
+  };
+  const [secondBytes, thirdBytes] = await Promise.all([rest(), answer.arrayBuffer().then((bytes) => Buffer.from(bytes))]);
+  assert.deepEqual(secondBytes, file.subarray(seek + 524_288));
+  assert.deepEqual(thirdBytes, file.subarray(third));
+  const ranges = host.requests.map((request) => String(request.headers.range)).filter((range) => !range.endsWith(`-${seek - 1}`));
+  assert.deepEqual(ranges, [`bytes=${seek}-${last}`, `bytes=${seek + 2 * MIB}-${last}`], "the third read asked the source for nothing");
+});
+
+test("a source that caps the rest after the kept bytes is read as asked the next time", async (t) => {
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  const seek = 8 * MIB;
+  const host = await trackedHost(t, (req, res) => {
+    if (host.requests.length === 1) return answerPart(req, res, file, "video/mp4");
+    // Every later answer is at most 4 MiB, honestly labelled.
+    const start = Number(/^bytes=(\d+)-/.exec(String(req.headers.range))![1]);
+    const end = Math.min(start + 4 * MIB - 1, last);
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${file.length}` });
+    res.end(file.subarray(start, end + 1));
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: keptReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  await safariReadThenDrop(harness, resourceId, seek, last, 6 * MIB);
+  const next = seek + MIB;
+  const cut = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${next}-${last}` } });
+  await assert.rejects(cut.arrayBuffer(), "promised the whole range, it cannot end at the cap");
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${next}-${last}` } });
+  assert.equal(again.status, 206);
+  const range = /^bytes (\d+)-(\d+)\//.exec(again.headers.get("content-range") ?? "")!;
+  assert.equal(Number(range[1]), next);
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(next, Number(range[2]) + 1), "what the head says, from where it was asked");
+});
+
+test("AirPlay's read inside what a read kept is asked of the source as before", async (t) => {
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  const seek = 8 * MIB;
+  const host = await trackedHost(t, (req, res) => answerPart(req, res, file, "video/mp4"));
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: keptReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  await safariReadThenDrop(harness, resourceId, seek, last, 6 * MIB);
+  const next = seek + MIB;
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": AIRPLAY, range: `bytes=${next}-${last}` } });
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(next));
+  assert.equal(String(host.requests.at(-1)!.headers.range), `bytes=${next - 3 * MIB}-${last}`);
+});
+
 test("a source that does not follow on from the kept bytes exactly cuts the read rather than ending it short", async (t) => {
   const MIB = 1024 * 1024;
   const file = filmBytes(24 * MIB);
