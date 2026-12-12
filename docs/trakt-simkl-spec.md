@@ -211,9 +211,9 @@ interface.
   is missing or unreadable, Connect refuses with a clear error and stores
   nothing.
 - **Outbox rows** live on `UserData` as an optional `trackerOutbox` map,
-  diffed into a `tracker_outbox` table in the same `database.batch` as the
-  watched rows, with a crash journal key of its own (`trackerPending`), as the
-  watched maps do. The row holds only what must survive a restart: provider,
+  diffed into a `tracker_outbox` table as a third kind of watch row: the same
+  `database.batch`, the same cold strip and the same crash journal
+  (`watchedPending`) as the watched maps. The row holds only what must survive a restart: provider,
   kind, ids, season, episode, `watchedAt` (or `released`) and `queuedAt`.
   Attempts and the next try stay in memory, so a retry writes nothing; the
   acknowledged rows of one batch are deleted in one write. The table is a
