@@ -48,6 +48,8 @@ export interface ReadAheadBlock {
   wake: Set<() => void>;
   /** Who only waits to learn how the read ends (see `settled`): no reader, so no reason to keep it. */
   watchers?: Set<() => void>;
+  /** Stopped for a direct read of the same source (see `yieldTo`): nothing the host did. */
+  yielded?: boolean;
   /** Settles once the media server has answered the block's read; rejects when it refused it. */
   ready: Promise<void>;
   /** Stops the block's read; a block that is dropped is never read further. */
@@ -458,6 +460,7 @@ export class RemoteReadAhead {
   yieldTo(key: string): void {
     for (const block of [...(this.blocks.get(key) ?? [])]) {
       if (block.done || block.failed !== undefined || !block.held || (block.readers ?? 0) > 0 || (block.claims ?? 0) > 0 || block.wake.size > 0) continue;
+      block.yielded = true;
       this.drop(key, block);
     }
   }

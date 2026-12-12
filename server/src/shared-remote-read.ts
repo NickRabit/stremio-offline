@@ -21,6 +21,9 @@ export interface SharedReadAnswer {
   /** False when `size` may only echo the end of a bounded range asked for: the read then ends at
    *  `end`, but nothing says the file does, so it answers nothing past it. */
   sizeTold?: boolean;
+  /** The total the source answered with when it only echoed the range asked for and `size` is the
+   *  size known before: a pick-up of the same bounded range echoes it again. */
+  echoedTotal?: number;
   /** The last byte the source will hand over on this read. */
   end: number;
   contentType: string | undefined;

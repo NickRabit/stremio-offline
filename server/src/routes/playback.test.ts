@@ -2577,6 +2577,39 @@ test("a source that breaks off the bytes before Safari's read keeps the lead ins
   assert.equal(String(host.requests.at(-1)!.headers.range), `bytes=${next - 3 * MIB}-${last}`);
 });
 
+test("a lead beside Safari's read given up for the TV's read of the same film is not taken for a source that refuses it", async (t) => {
+  // From the DeepSeek review of the fourth round: the lead stopped for a direct read turned leads off for the film.
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const last = file.length - 1;
+  const start = 8 * MIB;
+  const host = await trackedHost(t, (req, res) => {
+    if (String(req.headers.range) !== `bytes=${start - 3 * MIB}-${start - 1}`) return answerPart(req, res, file, "video/mp4");
+    // The lead comes slowly: its first megabyte, then nothing until it is stopped.
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": 3 * MIB, "content-range": `bytes ${start - 3 * MIB}-${start - 1}/${file.length}` });
+    res.write(file.subarray(start - 3 * MIB, start - 2 * MIB));
+  });
+  // Reads nobody follows close soon, so the next seek finds none of the TV's.
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: new SharedRemoteReads({ tail: 32 * MIB, ahead: 4 * MIB, joinAhead: MIB, idleMs: 200, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * MIB }) });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const main = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${start}-${last}` } });
+  assert.deepEqual(Buffer.from(await main.arrayBuffer()), file.subarray(start));
+  for (let waited = 0; !host.requests.some((request) => String(request.headers.range).endsWith(`-${start - 1}`)) && waited < 2_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // The TV starts the same film, and stops.
+  const leaving = new AbortController();
+  const tv = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV }, signal: leaving.signal });
+  await tv.body!.getReader().read();
+  leaving.abort();
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  const next = 16 * MIB;
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: `bytes=${next}-${last}` } });
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(next));
+  const asked = host.requests.map((request) => String(request.headers.range));
+  assert.ok(asked.includes(`bytes=${next}-${last}`), `the next seek's read starts where it asked, with its lead beside it; asked ${asked.join(", ")}`);
+});
+
 test("a probe behind Safari's read does not wait long on a source that holds the second connection back", async (t) => {
   const MIB = 1024 * 1024;
   const file = filmBytes(24 * MIB);
@@ -4005,6 +4038,34 @@ for (const order of ["after", "while"] as const) {
     if (order === "while") assert.deepEqual(await bodyOf(await bounded), file.subarray(0, 2 * MIB));
   });
 }
+
+test("a host that echoes the end of a bounded read as the file's size is answered with the size already known", async (t) => {
+  // From the DeepSeek review of the fourth round: the echo still went out in the head.
+  const MIB = 1024 * 1024;
+  const file = filmBytes(8 * MIB);
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range ?? "bytes=0-"));
+    const total = /^bytes=\d+-\d+$/.test(String(req.headers.range)) ? part.end + 1 : file.length;
+    res.writeHead(206, { ...part.headers, "content-type": "video/mp4", "content-range": `bytes ${part.start}-${part.end}/${total}` });
+    res.end(file.subarray(part.start, part.end + 1));
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const ask = (range?: string) => fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, ...(range ? { range } : {}) } });
+  // The TV's start tells the film's size.
+  assert.deepEqual(await bodyOf(await ask()), file);
+  for (const [from, to] of [[0, 1], [0, 2 * MIB - 1], [5 * MIB, 5 * MIB + 65_535]]) {
+    const bounded = await ask(`bytes=${from}-${to}`);
+    assert.equal(bounded.headers.get("content-range"), `bytes ${from}-${to}/${file.length}`);
+    assert.deepEqual(await bodyOf(bounded), file.subarray(from, to + 1));
+  }
+  const rest = await ask(`bytes=${MIB}-`);
+  assert.equal(rest.headers.get("content-range"), `bytes ${MIB}-${file.length - 1}/${file.length}`);
+  const { complete, bytes } = await outcomeOf(rest);
+  assert.equal(complete, true);
+  assert.ok(bytes.equals(file.subarray(MIB)));
+});
 
 test("a conversion's read right after a dropped direct read gets through to a source that allows one connection", async (t) => {
   const MIB = 1024 * 1024;

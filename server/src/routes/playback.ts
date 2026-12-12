@@ -1065,8 +1065,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       };
       // A lead whose body stalls fails as soon as a lead whose headers never come does.
       remoteReadAhead.fill(blockKey, from, open, start - from, sourceKey, { idleMs: LEAD_BESIDE_HEADER_MS }).then(async (block) => {
-        // A body that breaks off counts as much as a refusal; a playback that stopped does not.
-        if (!await remoteReadAhead.settled(block) && block.users.has(sourceKey)) alone(String((block.failed as Error | undefined)?.message ?? block.failed));
+        // A body that breaks off counts as much as a refusal; a playback that stopped, or a lead
+        // given up for a direct read of the same film, does not.
+        if (!await remoteReadAhead.settled(block) && block.users.has(sourceKey) && !block.yielded) alone(String((block.failed as Error | undefined)?.message ?? block.failed));
       }, (error: unknown) => {
         if (error instanceof ReadAheadFull || error instanceof SharedReadUnusable) return;
         alone(error instanceof Error ? error.message : String(error));
@@ -1498,7 +1499,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (pinnedStart) {
       const answered = parseContentRange(upstream.headers.get("content-range"));
       if (!shared || upstream.status !== 206 || !answered || answered.start !== pinnedStart.end || answered.end < promisedLast
-        || answered.total !== pinnedStart.answer.size || !continues(pinnedStart.answer.identity ?? {}, identityOf(upstream)) || !compatible(versionOf(pinnedStart.answer), identityOf(upstream))
+        || (answered.total !== pinnedStart.answer.size && answered.total !== pinnedStart.answer.echoedTotal) || !continues(pinnedStart.answer.identity ?? {}, identityOf(upstream)) || !compatible(versionOf(pinnedStart.answer), identityOf(upstream))
         || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")
         || /\.(m3u8|mpd)$/i.test(new URL(upstream.url || raw).pathname) || !upstream.body) {
         await upstream.body?.cancel().catch(() => undefined);
@@ -1649,12 +1650,18 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // what this request continues is checked below.
     if (!remoteReadAhead.observe(blockKey, published)) log("INFO", "The source now serves another version of the file", { req: req.id, url: raw });
     sharedReads.retire(cacheKey, published);
+    // A total that only echoes the bounded range asked for is not passed on as the file's size
+    // when the size is already known (see `echoed`).
+    const knownSize = remoteReadAhead.sizeOf(blockKey);
+    const shownTotal = echoed && namedRange && knownSize !== undefined && knownSize > namedRange.total ? knownSize : undefined;
+    const shownRange = shownTotal !== undefined ? `bytes ${namedRange!.start}-${namedRange!.end}/${shownTotal}` : undefined;
     if (!alreadySent && !pinnedStart) {
       res.status(upstream.status);
       for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
         const value = upstream.headers.get(name);
         if (value) res.setHeader(name, name === "content-type" ? servedMediaType(value) : value);
       }
+      if (shownRange) res.setHeader("content-range", shownRange);
     }
     // These hosts hand over a few seconds and then cut the stream. FFmpeg answers that by
     // reconnecting on its own -- another connection into a host that is counting them, and one
@@ -1700,8 +1707,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const { read, reader } = shared;
         // A total that may only echo the end asked for is the file's size only when the size
         // already known agrees: otherwise the read ends there, but the film need not.
-        const sizeTold = !echoed || remoteReadAhead.sizeOf(blockKey) === answered.total;
-        const answer: SharedReadAnswer = { size: answered.total, sizeTold, end: answered.end, contentType: upstream.headers.get("content-type") ?? undefined, identity: original, generation };
+        const sizeTold = !echoed || knownSize === answered.total || shownTotal !== undefined;
+        const answer: SharedReadAnswer = { size: shownTotal ?? answered.total, echoedTotal: shownTotal !== undefined ? answered.total : undefined, sizeTold, end: answered.end, contentType: upstream.headers.get("content-type") ?? undefined, identity: original, generation };
         // A request that asked for the rest of the file is asked for again the same way: a host
         // may serve open-ended ranges and turn bounded ones down (the TV coming back to a read).
         const openEnded = !sharedRange?.[2];
@@ -1740,7 +1747,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
            *  the rest is picked up again where it stops (the read itself ends at `answer.end`). */
           const picksUp = (next: Response | undefined): boolean => {
             const part = parseContentRange(next?.headers.get("content-range"));
-            return next?.status === 206 && !!next.body && part?.start === at && part.total === answer.size
+            return next?.status === 206 && !!next.body && part?.start === at && (part.total === answer.size || part.total === answer.echoedTotal)
               && continues(answer.identity ?? {}, identityOf(next)) && compatible(versionOf(answer), identityOf(next));
           };
           const ask = async (attempts = REFUSAL_ATTEMPTS, speculative = false, waitMs = SOURCE_HEADER_MS): Promise<Response> => {
@@ -1843,7 +1850,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       if (res.destroyed || res.writableEnded || controller.signal.aborted) {
         // What it read before it left is what the next one will ask for first.
         if (keep && !alreadySent && delivered && expected !== undefined) {
-          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: answerHeaders(upstream), bytes: Buffer.concat(keep), complete: false, identity: original, generation });
+          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: { ...answerHeaders(upstream), ...shownRange ? { "content-range": shownRange } : {} }, bytes: Buffer.concat(keep), complete: false, identity: original, generation });
         }
         log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
         return;
@@ -1851,7 +1858,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const short = expected !== undefined && delivered < expected;
       if (!broke && !short) {
         if (keep && !alreadySent && expected !== undefined && delivered === expected) {
-          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: answerHeaders(upstream), bytes: Buffer.concat(keep), complete: true, identity: original, generation });
+          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: { ...answerHeaders(upstream), ...shownRange ? { "content-range": shownRange } : {} }, bytes: Buffer.concat(keep), complete: true, identity: original, generation });
         }
         break;
       }

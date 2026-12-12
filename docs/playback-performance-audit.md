@@ -936,6 +936,20 @@ Left on purpose:
 - A distant WebKit seek that does not stop a lead: it needs a one-connection host and a main
   read near the end that finished first, and costs time, not bytes.
 
+A DeepSeek review of those fixes found two more, each now fixed with a test that fails without
+the fix:
+- *A lead given up for a direct read.* A lead that a direct read of the same film stopped was
+  counted as a source that refuses a second connection. That turned leads off for the film.
+  A lead stopped that way no longer counts.
+- *The echoed total in the head.* When the size is already known, a bounded answer whose total
+  only echoes the range now goes out with the known size: in the head, in its shared read and in
+  the cached start. A pick-up of that range may echo it again.
+
+Left on purpose: an answer without a validator that came before the first validator was
+recorded is not dropped when one is. Only two versions of the same size, served with no
+validator on their parts, would get through that way. Nothing tells those apart, whichever
+order they come in.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.
