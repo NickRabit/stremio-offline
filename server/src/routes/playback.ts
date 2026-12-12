@@ -30,7 +30,7 @@ import type { PlaybackManager, PlaybackOptions } from "../playback.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
-import { SharedReadUnusable, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
+import { SharedReadUnusable, asAnswered, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
 import { compatible, continues, identityOf, inherited, merged, parseContentRange, validated, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
@@ -1066,7 +1066,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         log("DEBUG", "The source did not answer the bytes before a read beside it", { req: req.id, reason });
       };
       // A lead whose body stalls fails as soon as a lead whose headers never come does.
-      remoteReadAhead.fill(blockKey, from, open, start - from, sourceKey, { idleMs: LEAD_BESIDE_HEADER_MS }).then(async (block) => {
+      remoteReadAhead.fill(blockKey, from, open, start - from, sourceKey, { idleMs: LEAD_BESIDE_HEADER_MS, speculative: true }).then(async (block) => {
         // A body that breaks off counts as much as a refusal; a playback that stopped, or a lead
         // given up for a direct read of the same film, does not.
         if (!await remoteReadAhead.settled(block) && block.users.has(sourceKey) && !block.yielded) alone(String((block.failed as Error | undefined)?.message ?? block.failed));
@@ -1369,12 +1369,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (pinnedStart) headers.range = `bytes=${pinnedStart.end}-${sharedRange?.[2] ?? ""}`;
     // Handed on from where the cached start left off, so the source is asked only for the rest.
     if (alreadySent) {
-      // A read of the last bytes (`bytes=-N`) names no start: where they start, the head sent says.
-      const lastBytes = /^bytes=-/.test(askedRange);
+      // A read of the last bytes (`bytes=-N`), or a Range this does not read, names no start:
+      // where its bytes start, the head sent says.
+      const named = /^\s*bytes\s*=\s*(\d+)-(\d*)\s*$/i.exec(askedRange);
+      const lastBytes = askedRange !== "" && !named;
       const heldRange = lastBytes ? parseContentRange(String(res.getHeader("content-range") ?? "")) : undefined;
       headers.range = heldRange ? `bytes=${heldRange.start + alreadySent}-${heldRange.end}`
         : lastBytes ? `bytes=${alreadySent}-`
-        : `bytes=${Number(/bytes=(\d*)-/.exec(askedRange)?.[1] || 0) + alreadySent}-${/bytes=\d*-(\d+)/.exec(askedRange)?.[1] ?? ""}`;
+        : `bytes=${Number(named?.[1] || 0) + alreadySent}-${named?.[2] ?? ""}`;
     }
     const controller = new AbortController();
     const headerWait = new AbortController();
@@ -1502,7 +1504,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (pinnedStart) {
       const answered = parseContentRange(upstream.headers.get("content-range"));
       if (!shared || upstream.status !== 206 || !answered || answered.start !== pinnedStart.end || answered.end < promisedLast
-        || (answered.total !== pinnedStart.answer.size && answered.total !== pinnedStart.answer.echoedTotal) || !continues(pinnedStart.answer.identity ?? {}, identityOf(upstream)) || !compatible(versionOf(pinnedStart.answer), identityOf(upstream))
+        || (answered.total !== pinnedStart.answer.size && answered.total !== pinnedStart.answer.echoedTotal) || !continues(pinnedStart.answer.identity ?? {}, asAnswered(pinnedStart.answer, identityOf(upstream))) || !compatible(versionOf(pinnedStart.answer), asAnswered(pinnedStart.answer, identityOf(upstream)))
         || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")
         || /\.(m3u8|mpd)$/i.test(new URL(upstream.url || raw).pathname) || !upstream.body) {
         await upstream.body?.cancel().catch(() => undefined);
@@ -1664,6 +1666,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const knownSize = remoteReadAhead.sizeOf(blockKey);
     const shownTotal = echoed && namedRange && knownSize !== undefined && knownSize > namedRange.total ? knownSize : undefined;
     const shownRange = shownTotal !== undefined ? `bytes ${namedRange!.start}-${namedRange!.end}/${shownTotal}` : undefined;
+    const echoTotal = shownTotal !== undefined ? namedRange!.total : undefined;
+    /** What an answer says of the file, with a total that echoes this response's range read as the
+     *  size known: the version checks then see the file, not the echo. */
+    const unechoed = (response: Response): SourceIdentity => {
+      const identity = identityOf(response);
+      return echoTotal !== undefined && identity.size === echoTotal ? { ...identity, size: shownTotal } : identity;
+    };
+    if (echoTotal !== undefined) answerIdentity = unechoed(upstream);
     if (!alreadySent && !pinnedStart) {
       res.status(upstream.status);
       for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
@@ -1676,10 +1686,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // reconnecting on its own -- another connection into a host that is counting them, and one
     // it usually refuses. The transfer is picked up here instead, from the byte it stopped at,
     // so what FFmpeg reads is one unbroken response.
-    const asked = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? "");
-    // A read of the last bytes (`bytes=-N`) names no start: the head sent says where they start
-    // and end (a whole-file 200, from the start of the file).
-    const lastBytes = asked?.[1] === "";
+    const asked = /^\s*bytes\s*=\s*(\d*)-(\d*)\s*$/i.exec(String(req.headers.range ?? ""));
+    // A read of the last bytes (`bytes=-N`), or a Range this does not read, names no start: the
+    // head sent says where its bytes start and end (a whole-file 200, from the start of the file).
+    const lastBytes = req.headers.range !== undefined && (asked === null || asked[1] === "");
     const sentRange = lastBytes ? parseContentRange(String(res.getHeader("content-range") ?? "")) : undefined;
     const from = (lastBytes ? sentRange?.start ?? 0 : Number(asked?.[1] || 0)) + alreadySent;
     const until = lastBytes ? sentRange?.end : asked?.[2] ? Number(asked[2]) : undefined;
@@ -1700,7 +1710,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const promised = head ?? (res.statusCode === 200 && Number.isSafeInteger(length) && length > 0 ? { start: 0, end: length - 1, total: length } : undefined);
       const before = merged(sentIdentity, promised ? { size: promised.total } : {});
       if (upstream.status !== 206 || !promised || !answeredRange || answeredRange.start !== from || answeredRange.end < promised.end
-        || answeredRange.total !== promised.total || !continues(before, answerIdentity)
+        || (answeredRange.total === echoTotal ? shownTotal : answeredRange.total) !== promised.total || !continues(before, answerIdentity)
         || !compatible(merged(before, sentGeneration), answerIdentity) || !upstream.body) {
         try { void upstream.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
         log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, status: upstream.status, range: headers.range, answered: upstream.headers.get("content-range") });
@@ -1760,8 +1770,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
            *  the rest is picked up again where it stops (the read itself ends at `answer.end`). */
           const picksUp = (next: Response | undefined): boolean => {
             const part = parseContentRange(next?.headers.get("content-range"));
+            const told = next ? asAnswered(answer, identityOf(next)) : {};
             return next?.status === 206 && !!next.body && part?.start === at && (part.total === answer.size || part.total === answer.echoedTotal)
-              && continues(answer.identity ?? {}, identityOf(next)) && compatible(versionOf(answer), identityOf(next));
+              && continues(answer.identity ?? {}, told) && compatible(versionOf(answer), told);
           };
           const ask = async (attempts = REFUSAL_ATTEMPTS, speculative = false, waitMs = SOURCE_HEADER_MS): Promise<Response> => {
             const waiting = new AbortController();
@@ -1919,7 +1930,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const picksUp = (answer: Response | undefined): boolean => {
         const part = parseContentRange(answer?.headers.get("content-range"));
         return answer?.status === 206 && !!answer.body && part?.start === from + delivered && part.end >= from + expected! - 1
-          && (original.size === undefined || part.total === original.size) && continues(original, identityOf(answer)) && compatible(merged(original, generation), identityOf(answer));
+          && (original.size === undefined || unechoed(answer!).size === original.size) && continues(original, unechoed(answer!)) && compatible(merged(original, generation), unechoed(answer!));
       };
       // The attempt at once leaves the remembered address alone (see the shared pick-up).
       let next = await askAgain(resumed === 1);
@@ -1940,7 +1951,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         throw broke ?? new Error("The source ended the transfer early.");
       }
       // As in the shared pick-up, what it said of the version holds for the next one too.
-      original = merged(original, identityOf(next!));
+      original = merged(original, unechoed(next!));
       body = Readable.fromWeb(next!.body as never);
     }
     res.end();

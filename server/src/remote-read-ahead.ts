@@ -29,6 +29,9 @@ export interface FillOptions {
   signal?: AbortSignal;
   /** How long the body may send nothing before the block fails (reads nobody has asked for yet). */
   idleMs?: number;
+  /** A read nobody waits on yet (the WebKit lead): its own request does not claim it, so a direct
+   *  read of the same source takes the connection back even before the host answers (see yieldTo). */
+  speculative?: boolean;
 }
 
 export interface ReadAheadBlock {
@@ -249,7 +252,7 @@ export class RemoteReadAhead {
    *  block after that; the read belongs to the block, not to any one listener, so a reader that
    *  leaves does not cut it. */
   async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes, user?: string, options: FillOptions = {}): Promise<ReadAheadBlock> {
-    const { signal, idleMs } = options;
+    const { signal, idleMs, speculative } = options;
     // A requester that has already left starts nothing.
     if (signal?.aborted) throw signal.reason ?? new Error("The request went away.");
     // Nothing is asked for past the end of a file whose size is known.
@@ -271,7 +274,7 @@ export class RemoteReadAhead {
       ready: new Promise<void>((resolve, reject) => { answered = resolve; refused = reject; }),
       stop: controller, held: true, url: "", users: new Set(user === undefined ? [] : [user]),
       // Its own request claims it until the answer has come: the read of it follows at once.
-      claims: 1, owner: user, born: this.now(),
+      claims: speculative ? 0 : 1, owner: user, born: this.now(),
     };
     block.ready.catch(() => undefined);
     const list = this.blocks.get(key) ?? [];
@@ -279,7 +282,7 @@ export class RemoteReadAhead {
     this.blocks.set(key, list);
     // The claim of the request that started the read ends once, at its answer, its failure or the
     // moment that request leaves -- whichever comes first.
-    let claimed = true;
+    let claimed = !speculative;
     const unclaim = () => {
       if (!claimed) return;
       claimed = false;

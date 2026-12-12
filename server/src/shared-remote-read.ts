@@ -34,6 +34,11 @@ export interface SharedReadAnswer {
   generation?: SourceIdentity;
 }
 
+/** What an answer for this read says of the file, with a total that echoes the read's range read
+ *  as the size known (see `echoedTotal`). */
+export const asAnswered = (answer: SharedReadAnswer, identity: SourceIdentity): SourceIdentity =>
+  answer.echoedTotal !== undefined && identity.size === answer.echoedTotal ? { ...identity, size: answer.size } : identity;
+
 /** Every validator the read is held to: its own, and those of the version it was read under. */
 export const versionOf = (answer: SharedReadAnswer): SourceIdentity => merged(answer.identity, answer.generation);
 

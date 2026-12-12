@@ -970,6 +970,18 @@ hosts, and confirmed the fix for the lead given up for a direct read. Left on pu
   speed, and only on a host that echoes.
 - A `bytes a-b/*` suffix answer that breaks off. It is cut rather than picked up.
 
+The last GPT Astra 6.3 round, on all of the above, confirmed the late-answer and echo fixes and
+found no freeze and no loss of Safari speed. It found three more, each now fixed with a test that
+fails without the fix:
+- *An echoed total in the version checks.* Once the size is known, a total that echoes the range
+  now counts as that size everywhere this response's version is checked: when the known ETag is
+  inherited, on a pick-up and when a start is kept. A pick-up naming another version under the echo
+  is cut, and one of the same version that reports the real total goes through.
+- *A lead still waiting for its headers.* The lead no longer claims its own block. A direct read
+  to a host that allows one connection takes it back before the host has answered, too.
+- *A mixed-case Range unit.* `Bytes=-N` is read like `bytes=-N`. A Range the proxy cannot read
+  places its bytes by the head that went out, as a suffix does.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.

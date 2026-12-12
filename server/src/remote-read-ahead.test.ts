@@ -573,3 +573,23 @@ for (const recorded of [{}, { size: 100 }]) {
     assert.equal(reader.superseded("film", reader.mark(), { size: 100, etag: "\"a\"" }), false, "asked after it: a version change, not a late answer");
   });
 }
+
+for (const kind of ["a read nobody asked for yet", "a read its own request waits on"] as const) {
+  test(`a yield to a direct read ${kind === "a read nobody asked for yet" ? "stops" : "keeps"} ${kind} while the host has not answered`, async () => {
+    // From the final GPT Astra 6.3 review: the WebKit lead still waiting for its headers held the
+    // only connection of a host that allows one against the TV's read.
+    const reader = new RemoteReadAhead(16, 1024);
+    let stopped = false;
+    const silent: OpenRange = (_range, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => { stopped = true; reject(new Error("stopped")); }, { once: true });
+    });
+    const filling = reader.fill("film", 0, silent, 16, undefined, kind === "a read nobody asked for yet" ? { speculative: true } : {});
+    filling.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    reader.yieldTo("film");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(stopped, kind === "a read nobody asked for yet");
+    if (stopped) await assert.rejects(filling);
+    else reader.forget("film");
+  });
+}
