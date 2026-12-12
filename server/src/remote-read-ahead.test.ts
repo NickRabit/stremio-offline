@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { RangeNotSatisfiable, ReadAheadFull, RemoteReadAhead, Superseded, UnexpectedAnswer, type OpenRange } from "./remote-read-ahead.js";
 
@@ -528,4 +529,20 @@ test("a block whose size could not be told is let go of when its requester turns
   reader.abandon("film", block);
   assert.equal(stopped, true, "its read of the source stopped");
   assert.equal(reader.find("film", 0, "ada"), undefined);
+});
+
+test("a requester that reads on after its block's answer leaves nothing listening on its signal", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  const left = new AbortController();
+  await reader.take("film", 0, version(file, "\"a\""), 0, 16, "ada", left.signal);
+  await reader.take("film", 16, version(file, "\"a\""), 16, 16, "ada", left.signal);
+  assert.equal(getEventListeners(left.signal, "abort").length, 0);
+});
+
+test("blocks one playback may not be served from do not count as covering its bytes", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.take("film", 0, version(file, undefined), 0, 16, "ada");
+  assert.equal(reader.overlaps("film", 4, 8, "ada"), true);
+  assert.equal(reader.overlaps("film", 4, 8, "bob"), false);
+  assert.equal(reader.overlaps("film", 4, 8), true, "asked for nobody in particular");
 });

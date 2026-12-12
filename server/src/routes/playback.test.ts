@@ -4224,7 +4224,8 @@ test("a block without a validator between blocks of two versions does not bridge
   // The block without a validator cannot show it is version A: even the demuxer's own read is cut there.
   const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=0-${2 * MIB - 1}` } });
   const first = await outcomeOf(probe);
-  assert.deepEqual(first.bytes, versionA.subarray(0, first.bytes.length), "only version A's bytes went out to the demuxer");
+  assert.equal(first.complete, false, "the demuxer's read was cut");
+  assert.deepEqual(first.bytes, versionA.subarray(0, MIB), "it got version A's first block and nothing after it");
   const read = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${MIB}-` } });
   const { complete, bytes } = await outcomeOf(read);
   assert.equal(complete, false, "the response was cut");
@@ -4286,31 +4287,61 @@ for (const where of ["start", "seek"] as const) {
   });
 }
 
-test("an answer the source gives late, of the version a fresher answer replaced, is not served", async (t) => {
-  const a = filmBytes(1024 * 1024);
-  const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
-  const host = await scriptedHost(t, async (req, res, index) => {
-    if (index === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return void answerVersion(req, res, a, "\"a\"");
+for (const before of ["a version was recorded", "no version was recorded yet"] as const) {
+  test(`an answer that names another version than one recorded while it waited is asked again, when ${before}`, async (t) => {
+    const a = filmBytes(1024 * 1024);
+    const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+    const known = before === "a version was recorded";
+    const host = await scriptedHost(t, async (req, res, index) => {
+      // The slow one is the second request when a version was recorded first, else the first.
+      if (index === (known ? 1 : 0)) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return void answerVersion(req, res, a, "\"a\"");
+      }
+      answerVersion(req, res, known && index === 0 ? a : b, known && index === 0 ? "\"a\"" : "\"b\"");
+    });
+    const readAhead = new RemoteReadAhead();
+    const harness = await mount(readAhead, { sharedReads: roomyReads() });
+    t.after(harness.close);
+    const url = `${host.base}/film.mp4`;
+    const resourceId = registry.mediaStream({ url } as StreamItem, ADA).resourceId;
+    if (known) {
+      const first = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=0-99" } });
+      assert.deepEqual(await bodyOf(first), a.subarray(0, 100));
     }
-    answerVersion(req, res, b, "\"b\"");
+    const slow = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const fresh = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+    assert.deepEqual(await bodyOf(fresh), b);
+    const late = await slow;
+    assert.equal(late.status, 200, `answered ${late.status}`);
+    const { complete, bytes } = await outcomeOf(late);
+    assert.equal(complete, true);
+    assert.deepEqual(bytes, b, "the version the source serves now, asked again");
+    const key = `addon:${createHash("sha256").update(JSON.stringify([url, {}])).digest("hex")}`;
+    assert.equal(readAhead.identityOf(key)?.etag, "\"b\"", "the late answer did not bring its version back");
   });
-  const readAhead = new RemoteReadAhead();
-  const harness = await mount(readAhead, { sharedReads: roomyReads() });
+}
+
+test("the TV's start from a host that sends no length is not kept as a cached start", async (t) => {
+  const file = filmBytes(2 * 1024 * 1024);
+  const host = await scriptedHost(t, (_req, res) => {
+    res.writeHead(200, { "content-type": "video/mp4", etag: "\"a\"" });
+    res.write(file.subarray(0, 64 * 1024));
+  });
+  const rangeCache = new RangeCache();
+  const harness = await mount(new RemoteReadAhead(), { answerHeaders: realAnswerHeaders, rangeCache });
   t.after(harness.close);
-  const url = `${host.base}/film.mp4`;
-  const resourceId = registry.mediaStream({ url } as StreamItem, ADA).resourceId;
-  const slow = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const fresh = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
-  assert.deepEqual(await bodyOf(fresh), b);
-  const late = await slow;
-  const { bytes } = await outcomeOf(late);
-  assert.notEqual(late.status, 200, "the late answer was served");
-  assert.equal(bytes.length, 0);
-  const key = `addon:${createHash("sha256").update(JSON.stringify([url, {}])).digest("hex")}`;
-  assert.equal(readAhead.identityOf(key)?.etag, "\"b\"", "the late answer did not bring its version back");
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const controller = new AbortController();
+  const first = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV }, signal: controller.signal });
+  assert.equal(first.status, 200);
+  const reader = first.body!.getReader();
+  for (let got = 0; got < 64 * 1024;) got += (await reader.read()).value!.length;
+  controller.abort();
+  await reader.cancel().catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(rangeCache.size, 0, "a start whose length nobody knows was kept");
 });
 
 test("an answer whose length contradicts the range it names is neither served nor kept", async (t) => {

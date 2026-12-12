@@ -896,6 +896,16 @@ no route test of their own: the address check is instant against a test host (th
 that a requester already gone starts no read covers the second line of defence), and the
 listener holding bytes is a memory retention a test cannot see without a forced collection.
 
+A third round, by a fresh Claude agent in a clean context (GPT Astra was out of credits), found
+no blocker. Fixed from it: an answer naming another version than one recorded while it waited
+is asked once more when nothing has been sent yet, instead of failing with 502 -- it may only
+have lost a race to the first answer, as when the TV starts while the server's inspection reads
+the film; `fill` no longer leaves an abort listener holding its block for the life of a long
+read; a kept start that goes unused is let go of at once; the late check ignores an echoed total;
+and a block one playback may not be served from no longer stops the WebKit lead being read beside
+its read. Each has a test that fails without it, except the unused kept start, which needs every
+shared read slot taken by readers at once.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.

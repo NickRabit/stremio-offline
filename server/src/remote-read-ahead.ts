@@ -89,9 +89,11 @@ export class RemoteReadAhead {
     private readonly now = () => Date.now(),
   ) {}
 
-  /** Whether a block held here, or still being read, reaches over any byte from `from` to `to`. */
-  overlaps(key: string, from: number, to: number): boolean {
-    return (this.blocks.get(key) ?? []).some((block) => block.failed === undefined && block.start <= to && block.end > from && this.now() - block.born <= this.ttlMs);
+  /** Whether a block held here, or still being read, reaches over any byte from `from` to `to` --
+   *  one `user` may be served from (see `find`). */
+  overlaps(key: string, from: number, to: number, user?: string): boolean {
+    return (this.blocks.get(key) ?? []).some((block) => block.failed === undefined && block.start <= to && block.end > from
+      && this.now() - block.born <= this.ttlMs && (user === undefined || this.servesTo(block, user)));
   }
 
   /** The size of the file the blocks of `key` say they belong to, when one has been read. */
@@ -293,9 +295,13 @@ export class RemoteReadAhead {
     if (!signal) return asked;
     if (signal.aborted) { unclaim(); asked.catch(() => undefined); return block; }
     signal.addEventListener("abort", unclaim, { once: true });
-    // A requester that leaves before the answer is handed the block as it stands, and goes.
-    return Promise.race([asked, new Promise<ReadAheadBlock>((resolve) => signal.addEventListener("abort", () => resolve(block), { once: true }))])
-      .finally(() => { asked.catch(() => undefined); });
+    // A requester that leaves before the answer is handed the block as it stands, and goes. The
+    // listener goes with the answer: a requester that reads on for an hour must not keep the block.
+    let gone = () => {};
+    const left = new Promise<ReadAheadBlock>((resolve) => { gone = () => resolve(block); });
+    signal.addEventListener("abort", gone, { once: true });
+    return Promise.race([asked, left])
+      .finally(() => { signal.removeEventListener("abort", gone); asked.catch(() => undefined); });
   }
 
   private answered(

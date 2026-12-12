@@ -31,7 +31,7 @@ import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
 import { SharedReadUnusable, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
-import { compatible, continues, identityOf, merged, parseContentRange, type SourceIdentity } from "../source-identity.js";
+import { compatible, continues, identityOf, merged, parseContentRange, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
@@ -1038,8 +1038,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
      *  anything but those bytes, keeps the lead inside the read from then on. */
     const readLeadBeside = (read: SharedRead, start: number, sourceKey: string): void => {
       const from = Math.max(0, start - WEBKIT_LEAD);
-      // A block that already holds, or is reading, any of these bytes is left to answer for them.
-      if (remoteReadAhead.overlaps(blockKey, from, start - 1)) return;
+      // A block that already holds, or is reading, any of these bytes for this playback is left to
+      // answer for them.
+      if (remoteReadAhead.overlaps(blockKey, from, start - 1, sourceKey)) return;
       const proxyHeaders = stream.behaviorHints?.proxyHeaders?.request ?? {};
       const open: OpenRange = async (range, signal) => {
         // The read's own answer first: its first byte is what the player waits for.
@@ -1320,6 +1321,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           if (shared) pinnedStart = kept;
           // The kept bytes are out already: without a read for the rest, the response can only be cut.
           else if (res.headersSent) return void res.destroy();
+          // Not used after all: they stop counting against the budget at once, not when it closes.
+          else {
+            kept.release();
+            kept.parts = [];
+            res.off("close", kept.release);
+          }
         }
         if (!shared) {
           sharedFrom = webkit && !leadRefused.has(cacheKey) && !besideRead ? Math.max(0, start - WEBKIT_LEAD) : start;
@@ -1406,7 +1413,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     let upstream: Response;
     let attempt = 1;
     /** Where the record of the source's versions stood when it was asked (see `superseded` below). */
-    const askedAt = remoteReadAhead.mark();
+    let askedAt = remoteReadAhead.mark();
     for (; ; attempt += 1) {
       try {
         upstream = await fetchSource(
@@ -1571,16 +1578,51 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       }
       body = Readable.fromWeb(sniffed.stream as never);
     }
-    // The source has just said which version of the film it serves. An answer that names the
-    // version another answer replaced after this one was asked for is late (a slow opening read,
-    // say), not news: nothing is served from it. Nor from an answer whose own lengths disagree.
-    const answerIdentity = identityOf(upstream);
-    const answeredLength = upstream.headers.get("content-length");
-    const namedRange = upstream.status === 206 ? parseContentRange(upstream.headers.get("content-range")) : undefined;
-    const late = remoteReadAhead.superseded(blockKey, askedAt, answerIdentity);
-    if (late || (namedRange && answeredLength !== null && Number(answeredLength) !== namedRange.end - namedRange.start + 1)) {
+    // The source has just said which version of the film it serves. An answer that names another
+    // version than the one recorded since it was asked for may be late (a slow opening read, say)
+    // or only have lost a race to the first answer: nothing is served from it, and a request that
+    // has sent nothing yet asks once more. Nor is anything served from an answer whose own lengths
+    // disagree. A total that only echoes a bounded range asked for says nothing of the file's size.
+    let answerIdentity: SourceIdentity;
+    let namedRange: ContentRange | undefined;
+    let published: SourceIdentity;
+    for (let again = false; ; again = true) {
+      answerIdentity = identityOf(upstream);
+      const answeredLength = upstream.headers.get("content-length");
+      namedRange = upstream.status === 206 ? parseContentRange(upstream.headers.get("content-range")) : undefined;
+      const askedEnd = /bytes=\d*-(\d+)/.exec(headers.range ?? "")?.[1];
+      const echoed = namedRange !== undefined && askedEnd !== undefined && namedRange.end === Number(askedEnd) && namedRange.total === namedRange.end + 1;
+      published = { ...answerIdentity };
+      if (echoed) delete published.size;
+      const late = remoteReadAhead.superseded(blockKey, askedAt, published);
+      const contradicts = !!namedRange && answeredLength !== null && Number(answeredLength) !== namedRange.end - namedRange.start + 1;
+      if (!late && !contradicts) break;
       if (body) (body as Readable).destroy(); else void upstream.body?.cancel().catch(() => undefined);
+      body = null;
       shared?.read.refuse();
+      if (late && !again && !pinnedStart && !alreadySent && !res.headersSent) {
+        // Asked once more as the request itself asked, on its own: whatever waited on the read it
+        // opened has been sent to the source already.
+        shared = undefined;
+        if (req.headers.range) headers.range = String(req.headers.range); else delete headers.range;
+        log("DEBUG", "The source answered with a version another answer replaced; asking again", { req: req.id, range: headers.range ?? "whole file" });
+        askedAt = remoteReadAhead.mark();
+        const waiting = new AbortController();
+        const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+        try {
+          upstream = await fetchSource({ method: req.method === "HEAD" ? "HEAD" : "GET", headers }, AbortSignal.any([transfer.signal, waiting.signal]),
+            () => res.destroyed || res.writableEnded || controller.signal.aborted, SOURCE_HEADER_MS, false);
+        } catch (error) {
+          if (res.destroyed || res.writableEnded) return;
+          throw error;
+        } finally { clearTimeout(timer); }
+        if (res.destroyed || res.writableEnded) { await upstream.body?.cancel().catch(() => undefined); return; }
+        if (![200, 206].includes(upstream.status) || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")) {
+          await upstream.body?.cancel().catch(() => undefined);
+          return void res.status(502).setHeader("content-length", "0").end();
+        }
+        continue;
+      }
       log("INFO", late ? "The source answered late with a version already replaced" : "The source's answer contradicts its own length", { req: req.id, url: raw, range: headers.range ?? "whole file" });
       if (pinnedStart || alreadySent || res.headersSent) return void res.destroy();
       return void res.status(502).setHeader("content-length", "0").end();
@@ -1588,11 +1630,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (!explicitPlaylist) rememberLanding(upstream.url, body !== null || knownFile);
     // Blocks of any other version go, and so do the reads of this resource still holding one;
     // what this request continues is checked below.
-    // A total that only echoes a bounded range asked for says nothing of the file's size.
-    const askedEnd = /bytes=\d*-(\d+)/.exec(headers.range ?? "")?.[1];
-    const echoed = namedRange !== undefined && askedEnd !== undefined && namedRange.end === Number(askedEnd) && namedRange.total === namedRange.end + 1;
-    const published: SourceIdentity = { ...answerIdentity };
-    if (echoed) delete published.size;
     if (!remoteReadAhead.observe(blockKey, published)) log("INFO", "The source now serves another version of the file", { req: req.id, url: raw });
     sharedReads.retire(cacheKey, published);
     if (!alreadySent && !pinnedStart) {
