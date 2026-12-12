@@ -4,6 +4,8 @@
  *  Reads are therefore taken from the media server in bounded blocks and kept for a while, so the
  *  jumps are answered from memory and the server is asked only for the blocks themselves. */
 
+import { compatible, identityOf, merged, validated, type SourceIdentity } from "./source-identity.js";
+
 export type OpenRange = (range: string, signal: AbortSignal) => Promise<Response>;
 
 /** The media server refused the range itself; the route answers 416 with this content range. */
@@ -17,6 +19,17 @@ export class UnexpectedAnswer extends Error {}
 
 /** The blocks already being read take the whole budget; the caller reads this one directly. */
 export class ReadAheadFull extends Error {}
+
+/** The block's answer came after a fresher answer showed another version of the file; its bytes
+ *  are not served. The route falls back to an ordinary transfer. */
+export class Superseded extends Error {}
+
+export interface FillOptions {
+  /** The requester's own abort: it stops waiting at once, and no longer claims the block. */
+  signal?: AbortSignal;
+  /** How long the body may send nothing before the block fails (reads nobody has asked for yet). */
+  idleMs?: number;
+}
 
 export interface ReadAheadBlock {
   readonly start: number;
@@ -48,12 +61,21 @@ export interface ReadAheadBlock {
   readers?: number;
   /** Requests waiting on the block's answer or its end right now (see `yieldTo`). */
   claims?: number;
+  /** Which version of the file the answer belongs to (see source-identity). */
+  identity?: SourceIdentity;
+  /** Whose request read it: a block whose version nothing vouches for serves only them. */
+  owner?: string;
+  /** When the source answered it (or was asked): blocks expire this long after, however often read. */
+  born: number;
 }
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
 
 export class RemoteReadAhead {
   private readonly blocks = new Map<string, ReadAheadBlock[]>();
+  /** The version each source served last, and when it was established (see `observe`). */
+  private readonly identities = new Map<string, { identity: SourceIdentity; seq: number; at: number }>();
+  private seq = 0;
   private held = 0;
 
   constructor(
@@ -66,7 +88,7 @@ export class RemoteReadAhead {
 
   /** Whether a block held here, or still being read, reaches over any byte from `from` to `to`. */
   overlaps(key: string, from: number, to: number): boolean {
-    return (this.blocks.get(key) ?? []).some((block) => block.failed === undefined && block.start <= to && block.end > from && this.now() - block.at <= this.ttlMs);
+    return (this.blocks.get(key) ?? []).some((block) => block.failed === undefined && block.start <= to && block.end > from && this.now() - block.born <= this.ttlMs);
   }
 
   /** The size of the file the blocks of `key` say they belong to, when one has been read. */
@@ -76,19 +98,22 @@ export class RemoteReadAhead {
     // of the range asked for. The largest one wins: a short total never shrinks the file.
     let size: number | undefined;
     for (const block of this.blocks.get(key) ?? []) {
-      if (block.failed !== undefined || !block.sizeTold || block.size <= 0 || this.now() - block.at > this.ttlMs) continue;
+      if (block.failed !== undefined || !block.sizeTold || block.size <= 0 || this.now() - block.born > this.ttlMs) continue;
       size = Math.max(size ?? 0, block.size);
     }
     return size;
   }
 
-  /** The block holding `offset`, or the one still being read that will hold it. */
-  find(key: string, offset: number): ReadAheadBlock | undefined {
+  /** The block holding `offset`, or the one still being read that will hold it. With `user`, only
+   *  a block that user may be served: one whose version a validator vouches for, or its own. */
+  find(key: string, offset: number, user?: string): ReadAheadBlock | undefined {
     const list = this.blocks.get(key);
     if (!list) return undefined;
     for (const block of [...list]) {
       if (block.failed !== undefined || offset < block.start || offset >= block.end) continue;
-      if (this.now() - block.at > this.ttlMs) { this.drop(key, block); continue; }
+      // Expiry counts from the answer: reading a block again never makes old bytes last longer.
+      if (this.now() - block.born > this.ttlMs) { this.drop(key, block); continue; }
+      if (user !== undefined && !this.servesTo(block, user)) continue;
       block.at = this.now();
       return block;
     }
@@ -97,13 +122,44 @@ export class RemoteReadAhead {
 
   /** Whether blocks held here, or still being read, reach over every byte from `from` to `to`
    *  inclusive: a read of those bytes needs nothing more from the host. */
-  holds(key: string, from: number, to: number): boolean {
+  holds(key: string, from: number, to: number, user?: string): boolean {
     for (let position = from; position <= to;) {
-      const block = this.find(key, position);
+      const block = this.find(key, position, user);
       if (!block) return false;
       position = block.end;
     }
     return true;
+  }
+
+  /** The version the source of `key` served last, while it is fresh. */
+  identityOf(key: string): SourceIdentity | undefined {
+    const known = this.identities.get(key);
+    if (!known) return undefined;
+    if (this.now() - known.at > this.ttlMs) { this.identities.delete(key); return undefined; }
+    return known.identity;
+  }
+
+  /** A fresh answer of the source of `key` says which version it serves now. Blocks of any other
+   *  version are dropped: their bytes must not reach a player that reads the new one. Returns false
+   *  when the answer showed another version than the one known. */
+  observe(key: string, identity: SourceIdentity): boolean {
+    const known = this.identities.get(key);
+    const fresh = known && this.now() - known.at <= this.ttlMs ? known : undefined;
+    if (fresh && compatible(fresh.identity, identity)) {
+      fresh.identity = merged(fresh.identity, identity);
+      fresh.at = this.now();
+      return true;
+    }
+    this.seq += 1;
+    this.identities.set(key, { identity, seq: this.seq, at: this.now() });
+    if (this.identities.size > 4096) this.identities.delete(this.identities.keys().next().value!);
+    // A read still waiting for its answer is judged when it comes (see Superseded).
+    for (const block of [...(this.blocks.get(key) ?? [])]) if (block.identity && !compatible(block.identity, identity)) this.drop(key, block);
+    return !fresh;
+  }
+
+  private servesTo(block: ReadAheadBlock, user: string): boolean {
+    return block.owner === undefined || block.owner === user || validated(block.identity);
   }
 
   /** The block holding `offset` once its answer has arrived, joining a read already under way
@@ -111,20 +167,37 @@ export class RemoteReadAhead {
    *  `signal` aborted while it waited gets the block it joined and starts no other: that block may
    *  end before `offset`, so such a caller must check `block.end` (writeBlocks just returns). */
   async take(key: string, offset: number, open: OpenRange, fillFrom = offset, bytes = this.blockBytes, user?: string, signal?: AbortSignal): Promise<ReadAheadBlock> {
-    const held = this.find(key, offset);
+    const held = this.find(key, offset, user);
     // A block that would not reach `offset` starts at it instead.
     const from = fillFrom <= offset && offset < fillFrom + bytes ? fillFrom : offset;
-    const block = held ?? await this.fill(key, from, open, bytes, user);
+    const block = held ?? await this.fill(key, from, open, bytes, user, { signal });
     if (held) {
       if (user !== undefined && !held.done) held.users.add(user);
-      held.claims = (held.claims ?? 0) + 1;
-      try { await held.ready; } finally { held.claims -= 1; }
-      if (signal?.aborted) return held;
+      await this.claim(held, signal);
     }
+    if (signal?.aborted) return block;
     // A host that answers less than it was asked for may stop short of `offset`: the block for
     // it then starts there.
-    if (offset >= block.end && offset < block.size) return this.fill(key, offset, open, bytes, user);
+    if (offset >= block.end && offset < block.size) return this.fill(key, offset, open, bytes, user, { signal });
     return block;
+  }
+
+  /** Waits for the block's answer while claiming it; a requester that leaves stops waiting and
+   *  claiming at once, though the read itself goes on for whoever else wants it. */
+  private async claim(block: ReadAheadBlock, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
+    block.claims = (block.claims ?? 0) + 1;
+    let onAbort: (() => void) | undefined;
+    try {
+      await Promise.race([
+        block.ready.catch(() => undefined),
+        new Promise<void>((resolve) => { onAbort = resolve; signal?.addEventListener("abort", onAbort, { once: true }); }),
+      ]);
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      block.claims -= 1;
+    }
+    if (!signal?.aborted) await block.ready;
   }
 
   /** `user` no longer wants anything: a block still being read that nobody else wants is
@@ -142,10 +215,12 @@ export class RemoteReadAhead {
    *  arriving meanwhile joins it rather than asking again. The body keeps arriving into the
    *  block after that; the read belongs to the block, not to any one listener, so a reader that
    *  leaves does not cut it. */
-  async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes, user?: string): Promise<ReadAheadBlock> {
+  async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes, user?: string, options: FillOptions = {}): Promise<ReadAheadBlock> {
+    const { signal, idleMs } = options;
     // Nothing is asked for past the end of a file whose size is known.
-    const known = this.sizeOf(key);
-    if (known !== undefined && offset < known) bytes = Math.min(bytes, known - offset);
+    const knownBefore = this.sizeOf(key);
+    if (knownBefore !== undefined && offset < knownBefore) bytes = Math.min(bytes, knownBefore - offset);
+    const startedAt = this.seq;
     // A read under way is counted at its full size: it cannot be evicted before it ends.
     const reserve = this.pending() + bytes;
     this.evict(reserve);
@@ -161,65 +236,125 @@ export class RemoteReadAhead {
       ready: new Promise<void>((resolve, reject) => { answered = resolve; refused = reject; }),
       stop: controller, held: true, url: "", users: new Set(user === undefined ? [] : [user]),
       // Its own request claims it until the answer has come: the read of it follows at once.
-      claims: 1,
+      claims: 1, owner: user, born: this.now(),
     };
     block.ready.catch(() => undefined);
     const list = this.blocks.get(key) ?? [];
     list.push(block);
     this.blocks.set(key, list);
-    const fail = (error: unknown): never => {
+    // The claim of the request that started the read ends once, at its answer, its failure or the
+    // moment that request leaves -- whichever comes first.
+    let claimed = true;
+    const unclaim = () => {
+      if (!claimed) return;
+      claimed = false;
       block.claims! -= 1;
+      signal?.removeEventListener("abort", unclaim);
+    };
+    const fail = (error: unknown): never => {
+      unclaim();
       clearTimeout(timer);
       block.failed = error;
       this.drop(key, block);
       refused(error);
       throw error;
     };
-    let response: Response;
-    try { response = await open(`bytes=${offset}-${offset + bytes - 1}`, controller.signal); }
-    catch (error) { return fail(error); }
+    const asked = (async (): Promise<ReadAheadBlock> => {
+      let response: Response;
+      try { response = await open(`bytes=${offset}-${offset + bytes - 1}`, controller.signal); }
+      catch (error) { return fail(error); }
+      return this.answered(key, block, response, offset, bytes, startedAt, knownBefore, fail, unclaim, controller.signal, timer, answered, idleMs);
+    })();
+    if (!signal) return asked;
+    if (signal.aborted) { unclaim(); asked.catch(() => undefined); return block; }
+    signal.addEventListener("abort", unclaim, { once: true });
+    // A requester that leaves before the answer is handed the block as it stands, and goes.
+    return Promise.race([asked, new Promise<ReadAheadBlock>((resolve) => signal.addEventListener("abort", () => resolve(block), { once: true }))])
+      .finally(() => { asked.catch(() => undefined); });
+  }
+
+  private answered(
+    key: string, block: ReadAheadBlock, response: Response, offset: number, bytes: number, startedAt: number, knownBefore: number | undefined,
+    fail: (error: unknown) => never, unclaim: () => void, signal: AbortSignal, timer: ReturnType<typeof setTimeout>, answered: () => void, idleMs?: number,
+  ): ReadAheadBlock {
     const cancel = () => { void response.body?.cancel().catch(() => undefined); };
     if (response.status === 416) { cancel(); return fail(new RangeNotSatisfiable(response.headers.get("content-range") ?? undefined)); }
     const range = CONTENT_RANGE.exec(response.headers.get("content-range") ?? "");
-    if (response.status !== 206 || !range || Number(range[1]) !== offset || !response.body) {
+    const total = range ? Number(range[3]) : NaN;
+    const valid = !!range && [range[1], range[2], range[3]].every((n) => Number.isSafeInteger(Number(n))) && Number(range[1]) <= Number(range[2]);
+    if (response.status !== 206 || !range || !valid || Number(range[1]) !== offset || !response.body) {
       cancel();
       // A host that sends a whole file, or a part of one, that ends before this offset has said
       // the read is out of range, not that it is broken: the film keeps its blocks, and the player
       // hears 416. A file that reaches past the offset is something else, and stays unexpected.
       const length = Number(response.headers.get("content-length") ?? NaN);
-      const total = response.status === 200 ? length : response.status === 206 && range ? Number(range[3]) : NaN;
-      if (known !== undefined && offset >= known && Number.isFinite(total) && total <= offset) {
-        return fail(new RangeNotSatisfiable(`bytes */${total}`));
+      const told = response.status === 200 ? length : response.status === 206 && range ? total : NaN;
+      if (knownBefore !== undefined && offset >= knownBefore && Number.isFinite(told) && told <= offset) {
+        return fail(new RangeNotSatisfiable(`bytes */${told}`));
       }
       return fail(new UnexpectedAnswer());
     }
-    // An answer whose total only echoes the range asked for is held to the size the film's other
-    // blocks told; any other total is the host's word on the file, and is taken as it is.
-    const echo = Number(range[3]) === offset + bytes;
-    const size = echo && known !== undefined && Number(range[3]) > known ? known : Number(range[3]);
+    const validators = identityOf(response, 1);
+    delete validators.size;
+    // A total that is just the end of the request plus one says nothing about the file.
+    const echo = total === offset + bytes;
+    const told: SourceIdentity = echo ? validators : { ...validators, size: total };
+    // A fresher answer has shown another version since this read was asked for: this one is late.
+    const fresh = this.identities.get(key);
+    const current = fresh && this.now() - fresh.at <= this.ttlMs ? fresh : undefined;
+    if (current && current.seq > startedAt && !compatible(current.identity, told)) {
+      cancel();
+      return fail(new Superseded());
+    }
+    // The size the film's other blocks told counts only while nothing says this answer is of
+    // another version.
+    const known = !current || compatible(current.identity, told) ? this.sizeOf(key) ?? knownBefore : undefined;
+    // An echo is held to the size the film's other blocks told, whichever way they differ.
+    const size = echo && known !== undefined ? known : total;
     if (size <= offset) { cancel(); return fail(new RangeNotSatisfiable(`bytes */${size}`)); }
     // A host that answers with the rest of the file is read only as far as the block reaches; one
     // asked past the end of the file may name an end past it too, but sends only what there is.
     block.end = Math.min(Number(range[2]) + 1, offset + bytes, size);
     block.size = size;
     block.sizeTold = !echo || size === known;
+    // A block that says nothing against the version the source serves is taken as that version,
+    // and leaves with it: a block with no validator between two versions must not bridge them.
+    const generation = current && compatible(current.identity, told) ? current.identity : {};
+    const inherited: SourceIdentity = {};
+    if (generation.etag !== undefined) inherited.etag = generation.etag;
+    if (generation.lastModified !== undefined) inherited.lastModified = generation.lastModified;
+    block.identity = merged(block.sizeTold ? { ...validators, size } : validators, inherited);
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
-    block.claims! -= 1;
+    block.born = this.now();
+    // The newest answer says which version the source serves: blocks of any other go.
+    this.observe(key, block.identity);
+    unclaim();
     answered();
-    void this.pour(key, block, response.body, controller.signal).finally(() => clearTimeout(timer));
+    void this.pour(key, block, response.body, signal, idleMs).finally(() => clearTimeout(timer));
     return block;
   }
 
-  private async pour(key: string, block: ReadAheadBlock, body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<void> {
+  private async pour(key: string, block: ReadAheadBlock, body: ReadableStream<Uint8Array>, signal: AbortSignal, idleMs?: number): Promise<void> {
     const reader = body.getReader();
     block.reader = reader;
     const want = block.end - block.start;
+    // A read nobody has asked for yet may not stall: whoever waits on it would wait for the fill's
+    // whole timeout. Only bytes that arrive count as life.
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const quiet = () => {
+      if (idleMs === undefined) return;
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => { void reader.cancel(new Error("The source stopped sending.")).catch(() => undefined); }, idleMs);
+      idle.unref?.();
+    };
     try {
+      quiet();
       while (block.filled < want) {
         signal.throwIfAborted();
         const { done, value } = await reader.read();
         if (done) break;
+        if (value.length) quiet();
         const piece = Buffer.from(value.subarray(0, want - block.filled));
         if (!block.held) throw new Error("The block was dropped.");
         block.chunks.push(piece);
@@ -233,6 +368,7 @@ export class RemoteReadAhead {
       block.failed = error;
       this.drop(key, block);
     } finally {
+      if (idle) clearTimeout(idle);
       void reader.cancel().catch(() => undefined);
       this.notify(block);
       this.evict();

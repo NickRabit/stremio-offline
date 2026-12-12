@@ -2,7 +2,10 @@
  *  the index at the end. With a conversion and a subtitle reader, and both of them starting over
  *  at every seek, that is the same few megabytes fetched again and again -- and these hosts count
  *  connections, not bytes. What has been read once is kept, so only the picture itself is fetched. */
-export interface CachedRange { status: number; headers: Record<string, string>; bytes: Buffer; complete: boolean }
+import type { SourceIdentity } from "./source-identity.js";
+
+/** `identity` says which version of the file the bytes belong to; it is never sent to the client. */
+export interface CachedRange { status: number; headers: Record<string, string>; bytes: Buffer; complete: boolean; identity?: SourceIdentity }
 
 export class RangeCache {
   private entries = new Map<string, { value: CachedRange; at: number }>();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RangeNotSatisfiable, ReadAheadFull, RemoteReadAhead, UnexpectedAnswer, type OpenRange } from "./remote-read-ahead.js";
+import { RangeNotSatisfiable, ReadAheadFull, RemoteReadAhead, Superseded, UnexpectedAnswer, type OpenRange } from "./remote-read-ahead.js";
 
 const SIZE = 64;
 const file = Buffer.from(Array.from({ length: SIZE }, (_, index) => index));
@@ -365,7 +365,7 @@ test("a playback that stops drops the blocks still being read that only it wante
     const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range)!.slice(1).map(Number) as [number, number];
     // Sends the first two bytes and then nothing.
     const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(file.subarray(start, start + 2))); } });
-    return new Response(body, { status: 206, headers: { "content-range": `bytes ${start}-${Math.min(end, SIZE - 1)}/${SIZE}` } });
+    return new Response(body, { status: 206, headers: { "content-range": `bytes ${start}-${Math.min(end, SIZE - 1)}/${SIZE}`, etag: "\"film\"" } });
   };
   await reader.take("film", 0, slow, 0, 16, "ada");
   await reader.take("film", 4, slow, 4, 16, "bob");
@@ -374,4 +374,115 @@ test("a playback that stops drops the blocks still being read that only it wante
   assert.deepEqual(stopped, ["bytes=32-47"], "the block Bob also reads goes on");
   reader.release("bob");
   assert.deepEqual(stopped, ["bytes=32-47", "bytes=0-15"]);
+});
+
+/** A host serving `body` under `etag`, every answer held back until `gate` (when given) settles. */
+const version = (body: Buffer, etag: string | undefined, gate?: Promise<void>): OpenRange => async (range) => {
+  await gate;
+  const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range)!;
+  const start = Number(from);
+  const end = Math.min(to ? Number(to) : body.length - 1, body.length - 1);
+  const headers: Record<string, string> = { "content-range": `bytes ${start}-${end}/${body.length}` };
+  if (etag) headers.etag = etag;
+  return new Response(new Uint8Array(body.subarray(start, end + 1)), { status: 206, headers });
+};
+
+test("a fresh answer of another version drops the blocks of the old one", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, version(file, "\"a\""));
+  assert.ok(reader.find("film", 4));
+  assert.equal(reader.observe("film", { size: SIZE, etag: "\"a\"" }), true, "the same version");
+  assert.ok(reader.find("film", 4));
+  assert.equal(reader.observe("film", { size: SIZE, etag: "\"b\"" }), false, "another version");
+  assert.equal(reader.find("film", 4), undefined);
+});
+
+test("a block whose answer comes after a fresher answer showed another version is not used", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const late = reader.fill("film", 16, version(file, "\"a\"", gate));
+  // Meanwhile the source answered someone else with version B.
+  reader.observe("film", { size: SIZE, etag: "\"b\"" });
+  release();
+  await assert.rejects(late, Superseded);
+  assert.equal(reader.find("film", 20), undefined);
+});
+
+test("blocks of a source that sends no validator serve only the user that read them", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.take("film", 0, version(file, undefined), 0, 16, "ada");
+  assert.ok(reader.find("film", 4, "ada"));
+  assert.equal(reader.find("film", 4, "bob"), undefined);
+  await reader.take("film", 32, version(file, "\"a\""), 32, 16, "ada");
+  assert.ok(reader.find("film", 36, "bob"), "a validated block serves anyone");
+});
+
+test("blocks expire counted from their answer, however often they are read", async () => {
+  let now = 0;
+  const reader = new RemoteReadAhead(16, 1024, 1_000, 30_000, () => now);
+  await reader.fill("film", 0, version(file, "\"a\""));
+  for (let step = 0; step < 4; step += 1) { now += 400; reader.find("film", 4); }
+  assert.equal(reader.find("film", 4), undefined);
+});
+
+test("an echoed total is held to the size the film's blocks told, smaller or larger", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.fill("film", 0, version(file, "\"a\""));
+  const echo: OpenRange = async (range) => {
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range)!.slice(1).map(Number) as [number, number];
+    return new Response(file.subarray(start, end + 1), { status: 206, headers: { "content-range": `bytes ${start}-${end}/${end + 1}`, etag: "\"a\"" } });
+  };
+  const block = await reader.fill("film", 16, echo);
+  assert.equal(block.size, SIZE);
+  assert.equal(block.sizeTold, true);
+});
+
+test("a requester that leaves before the answer stops claiming its block, so a direct read can have the connection", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  let aborted = false;
+  const silent: OpenRange = (_range, signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); }, { once: true });
+  });
+  const left = new AbortController();
+  const taken = reader.take("film", 0, silent, 0, 16, "probe", left.signal);
+  left.abort();
+  const block = await taken;
+  assert.equal(block.size, 0, "handed the block as it stands");
+  reader.yieldTo("film");
+  assert.equal(aborted, true, "nobody claims it any more, so it was stopped");
+});
+
+test("a requester that joined a block and leaves before its answer stops claiming it at once", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  let aborted = false;
+  const silent: OpenRange = (_range, signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); }, { once: true });
+  });
+  const first = new AbortController();
+  const second = new AbortController();
+  const one = reader.take("film", 0, silent, 0, 16, "probe", first.signal);
+  // The same playback's second request: a block nothing vouches for yet serves only its own.
+  const two = reader.take("film", 4, silent, 0, 16, "probe", second.signal);
+  second.abort();
+  await two;
+  reader.yieldTo("film");
+  assert.equal(aborted, false, "the first requester still waits for it");
+  first.abort();
+  await one;
+  reader.yieldTo("film");
+  assert.equal(aborted, true);
+});
+
+test("a read nobody has asked for yet that stalls fails after its idle time", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  const stalls: OpenRange = async (range) => {
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range)!.slice(1).map(Number) as [number, number];
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(file.subarray(start, start + 1))); } });
+    return new Response(body, { status: 206, headers: { "content-range": `bytes ${start}-${end}/${SIZE}` } });
+  };
+  const block = await reader.fill("film", 0, stalls, 16, undefined, { idleMs: 50 });
+  const asked = Date.now();
+  assert.equal(await reader.settled(block), false);
+  assert.ok(Date.now() - asked < 1_000);
 });
