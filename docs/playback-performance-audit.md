@@ -798,12 +798,16 @@ left is WebKit's serial requests, each one VPN round trip.
 - A WebKit read starts exactly where it asked. The 3 MiB before it is read beside it,
   as its own block, once the read has answered. A seek's second and third reads get the
   kept bytes at once, and only the rest is asked of the source.
-- A media server's read that starts within 8 MiB of the end of the file (the MP4 index of
-  a film that keeps it there) is kept to the end. A block asked past the end of a film is
-  kept to the end. The source is never asked past a known end; only a total that is not
-  an echo of the range asked for counts as the size.
-- A transfer that breaks off once is picked up at once. A second break, or a host that
-  answers the immediate pick-up with anything but 206, gets the old 400 ms wait.
+- The server's own probe read (ffprobe through an addon source) that starts within 8 MiB
+  of the end of the file, the MP4 index of a film that keeps it there, is read to the end
+  in one block. A block still coming in that nobody reads lets go of the source before the
+  TV's or a browser's read asks it. A block is never asked past a known end; a read at or
+  past it is out of range only when the host's own answer shows the end, and only a total
+  that is not an echo of the range asked for counts as the size.
+- A transfer that breaks off once is picked up at once, without forgetting the address the
+  source redirected to. A host that answers that attempt with anything but the next bytes
+  gets the old 400 ms wait and one more try; one that takes it and never answers ends the
+  read after one header wait. A second break waits as long as before (800 ms, then more).
 - A conversion's first segments are looked for every 25 ms instead of every 100 ms.
 - A session started at a position it was handed (a source switch, a card's resume) no
   longer waits for the saved position first.

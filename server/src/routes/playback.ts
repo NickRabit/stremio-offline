@@ -1115,6 +1115,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         alreadySent = progress.position - start;
       }
     }
+    // A block of the film still coming in that nobody reads (the rest of a file a probe read in
+    // one, up to 8 MiB) lets go of the source before the TV's or a browser's read asks it: a host
+    // that allows one connection would turn the player away. WebKit's reads use blocks of their own.
+    if (!internal && !alreadySent && !webkitPlayer(req)) remoteReadAhead.yieldTo(blockKey);
     // A player's own reads of the film share one read of the source (see SharedRemoteReads).
     const sharedRange = req.method === "GET" && (!internal || opening) && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     let shared: { read: SharedRead; reader: SharedReader } | undefined;
@@ -1475,18 +1479,21 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (Date.now() - lastBreak > 30_000) breaks = 0;
             breaks += 1;
             lastBreak = Date.now();
-            if (breaks > 1) await sleep(SOURCE_RETRY_MS * (breaks - 1));
+            if (breaks > 1) await sleep(SOURCE_RETRY_MS * breaks);
             log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
           }
-          const ask = async (attempts = REFUSAL_ATTEMPTS): Promise<Response> => {
+          /** The header wait of a pick-up ran out: the host took the connection and never answered. */
+          const waitOver = new Error("The source took the pick-up and never answered.");
+          const ask = async (attempts = REFUSAL_ATTEMPTS, speculative = false): Promise<Response> => {
             const waiting = new AbortController();
             const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
             try {
               // A host that refuses the reconnect for a moment is asked again, as a first read is.
               for (let attempt = 1; ; attempt += 1) {
-                try { return await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false); }
+                try { return await fetchSource({ method: "GET", headers: { ...proxyHeaders, range: `bytes=${at}-${answer.end}` } }, AbortSignal.any([signal, waiting.signal]), () => signal.aborted, SOURCE_HEADER_MS, false, speculative); }
                 catch (error) {
-                  if (signal.aborted || waiting.signal.aborted || !refusalCode(error) || attempt >= attempts) throw error;
+                  if (waiting.signal.aborted && !signal.aborted) throw waitOver;
+                  if (signal.aborted || !refusalCode(error) || attempt >= attempts) throw error;
                   await sleep(REFUSAL_RETRY_MS * 2 ** (attempt - 1));
                 }
               }
@@ -1498,9 +1505,15 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           if (!resumed && breaks === 1) {
             // Asked once at once; the refusals the old wait covered get that wait, then their tries.
             let first: Response | undefined;
-            // A host that took the connection and never answered has had its one header wait.
-            try { first = await ask(1); } catch (error) { if (signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error; }
-            if (first?.status === 206) again = first;
+            // A host that took the connection and never answered has had its one header wait. The
+            // attempt at once leaves the remembered address alone: a host still busy with the old
+            // connection says nothing about it, and the source itself is not asked twice at once.
+            try { first = await ask(1, true); } catch (error) {
+              if (error === waitOver || signal.aborted) throw error;
+            }
+            // A part from anywhere but here is the host still busy with the old one, as a 503 is.
+            const firstAt = /^bytes (\d+)-/.exec(first?.headers.get("content-range") ?? "");
+            if (first?.status === 206 && Number(firstAt?.[1]) === at) again = first;
             else {
               try { void first?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
               await sleep(SOURCE_RETRY_MS);
@@ -1580,21 +1593,25 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       resumed += 1;
       log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at: from + delivered, delivered, expected, resumed });
       // One break is a hiccup and is picked up at once; a host that keeps breaking waits.
-      if (resumed > 1) await sleep(SOURCE_RETRY_MS * (resumed - 1));
+      if (resumed > 1) await sleep(SOURCE_RETRY_MS * resumed);
       const resumeRange = `bytes=${from + delivered}-${until !== undefined ? until : ""}`;
       // The pick-up waits on the viewer alone, as it always has; only the remembered address is
       // given a bounded turn before the source itself is asked.
-      const askAgain = () => fetchSource(
+      const askAgain = (speculative = false) => fetchSource(
         { headers: { ...headers, range: resumeRange } },
         controller.signal,
         () => res.destroyed || res.writableEnded || controller.signal.aborted,
         SOURCE_HEADER_MS,
         false,
+        speculative,
       ).catch(() => undefined);
-      let next = await askAgain();
+      // The attempt at once leaves the remembered address alone (see the shared pick-up).
+      let next = await askAgain(resumed === 1);
       // A pick-up asked at once that the host is not ready for -- busy, still letting the broken
       // connection go -- gets the wait it always had, and one more try.
-      if (resumed === 1 && next?.status !== 206 && !controller.signal.aborted && !res.destroyed) {
+      // A part from anywhere but the next byte is the host still busy with the old one, as a 503 is.
+      const nextAt = /^bytes (\d+)-/.exec(next?.headers.get("content-range") ?? "");
+      if (resumed === 1 && (next?.status !== 206 || Number(nextAt?.[1]) !== from + delivered) && !controller.signal.aborted && !res.destroyed) {
         try { void next?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
         await sleep(SOURCE_RETRY_MS);
         next = await askAgain();

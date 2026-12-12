@@ -44,6 +44,8 @@ export interface ReadAheadBlock {
   reader?: ReadableStreamDefaultReader<Uint8Array>;
   /** Who wants the block while it is still being read (see `release`). */
   users: Set<string>;
+  /** Requests reading the block's bytes right now (see `abandon`). */
+  readers?: number;
 }
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
@@ -237,18 +239,32 @@ export class RemoteReadAhead {
   async *read(block: ReadAheadBlock, from: number, until: number): AsyncGenerator<Buffer> {
     let position = from;
     const stop = Math.min(until, block.end);
-    while (position < stop) {
-      const available = block.start + block.filled;
-      if (position < available) {
-        const piece = this.slice(block, position - block.start, Math.min(stop, available) - block.start);
-        position += piece.length;
-        yield piece;
-        continue;
+    block.readers = (block.readers ?? 0) + 1;
+    try {
+      while (position < stop) {
+        const available = block.start + block.filled;
+        if (position < available) {
+          const piece = this.slice(block, position - block.start, Math.min(stop, available) - block.start);
+          position += piece.length;
+          yield piece;
+          continue;
+        }
+        if (block.failed !== undefined) throw block.failed;
+        if (block.done) return;
+        if (!block.held) throw new Error("The block was dropped before it was read.");
+        await new Promise<void>((resolve) => { block.wake.add(resolve); });
       }
-      if (block.failed !== undefined) throw block.failed;
-      if (block.done) return;
-      if (!block.held) throw new Error("The block was dropped before it was read.");
-      await new Promise<void>((resolve) => { block.wake.add(resolve); });
+    } finally {
+      block.readers -= 1;
+    }
+  }
+
+  /** Stops the blocks of `key` still being read that nobody reads or waits for: a host that
+   *  allows one connection gets it back for a request that goes to it directly. */
+  yieldTo(key: string): void {
+    for (const block of [...(this.blocks.get(key) ?? [])]) {
+      if (block.done || block.failed !== undefined || !block.held || (block.readers ?? 0) > 0 || block.wake.size > 0) continue;
+      this.drop(key, block);
     }
   }
 
