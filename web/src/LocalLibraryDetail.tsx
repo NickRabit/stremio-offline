@@ -21,6 +21,7 @@ import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
+import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, Trailer } from "./types";
 
@@ -54,7 +55,8 @@ interface Props {
   onResetProgress: (path: string) => Promise<boolean>;
   /** Marks the row on screen as seen, or takes that back. Only the caller knows where a file's own
    *  position is written, so it is handed the path the viewer has chosen. */
-  onToggleWatched?: (path: string) => void;
+  onToggleWatched?: (path: string, options?: { seen?: boolean }) => void | Promise<void>;
+  watchState?: { watched: boolean; onToggle: () => Promise<void> };
   /** Plays one of this library's own files. The identity the detail already resolved travels with
    *  it, so the player can offer the title's other sources without resolving it a second time. */
   onPlay: (stream: Stream, fromBeginning: boolean | undefined, catalogue: CatalogueRef | null) => void;
@@ -97,7 +99,7 @@ interface Props {
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, episodes, episodeTitle, seriesKey }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -118,6 +120,15 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const epoch = useRef(0);
   const progressEpoch = useRef(0);
   const isFile = item.kind === "file";
+  // A film's own file or its folder, or one numbered episode file opened on its own: the server
+  // resolves the path to the title it is bound to, or an episode to its folder's own series, and
+  // answers "no history" for an unbound film, so only a title with history gets the toggle.
+  const standaloneFilm = episodes === undefined && !(isFile && item.season != null);
+  const looseEpisode = isFile && episodes === undefined && typeof item.season === "number" && typeof item.episode === "number"
+    ? { season: item.season, episode: item.episode }
+    : null;
+  const ownKind = standaloneFilm ? "movie" : looseEpisode ? "series" : null;
+  const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
   const selectedKey = selected ? sourceIdentity(selected) : null;
   const currentSelection = useRef(selectedKey);
   currentSelection.current = selectedKey;
@@ -232,6 +243,43 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;
   const ownerRemote = owner?.kind === "catalogue" ? owner.remote : owner?.kind === "remote" ? owner.item : undefined;
+  const ownWatched = (): boolean => ownKind === "movie"
+    ? filmWatched(fileWatched.answer)
+    : looseEpisode ? episodeWatched(fileWatched.answer, looseEpisode.season, looseEpisode.episode) : false;
+  const ownAnswer = fileWatched.answer;
+  const ownWatchState = ownAnswer?.enabled && ownAnswer.type === ownKind
+    ? {
+      watched: ownWatched(),
+      onToggle: async () => {
+        const next = !ownWatched();
+        const marked = ownKind === "movie"
+          ? await fileWatched.mark({ scope: "title", watched: next })
+          : looseEpisode
+            ? await fileWatched.mark({ scope: "episode", ...looseEpisode, watched: next, episodes: [looseEpisode] })
+            : false;
+        // Seen means nothing left to resume: the position goes, the show's pointer stays where the
+        // mark put it, and the caller reloads its listing either way.
+        if (marked && next && selectedPath && onToggleWatched) {
+          const key = currentSelection.current;
+          await onToggleWatched(selectedPath, { seen: true });
+          if (key && currentSelection.current === key) {
+            progressEpoch.current += 1;
+            setSaved({ sourceKey: key, position: 0, duration: 0 });
+          }
+        }
+      },
+    }
+    : undefined;
+  const effectiveWatchState = watchState ?? ownWatchState;
+  // Until the history has answered, the position-only action must not stand in for it.
+  const ownPending = ownKind !== null && !watchState && fileWatched.answer === null;
+  const reloadOwnWatched = fileWatched.reload;
+  const watchedRevision = useRef(progressRevision);
+  useEffect(() => {
+    if (watchedRevision.current === progressRevision) return;
+    watchedRevision.current = progressRevision;
+    reloadOwnWatched();
+  }, [progressRevision, reloadOwnWatched]);
 
   // The selected version's saved position: the clicked file's value stands in at once, then the
   // authoritative read replaces it. The viewer's own file reads its own key; every other version
@@ -374,7 +422,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     origin: { kind: "local" },
   } : null;
 
-  return <><div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
+  return <>{fileWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
+  <div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
     identityKey={item.path}
     {...(episode && episodes ? { backdropKey: `local-series:${seriesKey ?? item.series?.name ?? title}` } : {})}
     inspect={(stream, signal) => api.inspect(stream, signal)}
@@ -438,13 +487,19 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
       // proved the account may copy is offered at all: a click always reaches a real decision.
       saveSupported: (stream: Stream) => canQueue(stream, realDebridConfigured),
     } : {})}
-    // The position belongs to the row on screen, never to the item as a whole: a detail that stands
-    // for a title still knows which of its copies the viewer picked. Only a file of this machine has
-    // a store this caller can write, and only a row with something to resume has anything to mark:
-    // the store keeps resume positions, so a file with none is already as seen as it gets.
-    {...(selectedPath && onToggleWatched && saved && saved.position > 0
-      ? { watched: false, watchedLabel: t("mediaServer.markWatched"), onToggleWatched: () => onToggleWatched(selectedPath) }
-      : {})}
+    // The position belongs to the row on screen, never to the item as a whole. A title watch state
+    // replaces the legacy action; without one, a row is markable only while it has a position.
+    {...(effectiveWatchState
+      ? {
+        watched: effectiveWatchState.watched,
+        watchedLabel: t(effectiveWatchState.watched ? "mediaServer.markUnwatched" : "mediaServer.markWatched"),
+        onToggleWatched: () => void effectiveWatchState.onToggle(),
+      }
+      : ownPending
+        ? { watched: false, watchedLabel: t("mediaServer.markWatched"), watchedDisabled: true, onToggleWatched: () => undefined }
+      : selectedPath && onToggleWatched && saved && saved.position > 0
+        ? { watched: false, watchedLabel: t("mediaServer.markWatched"), onToggleWatched: () => onToggleWatched(selectedPath) }
+        : {})}
     // The device action is the caller's: it fetches its own file from its path and hands every other
     // row to the server, which downloads it on the viewer's behalf. It is the row on screen that
     // decides, so a detail standing for a title offers it for the copy the viewer has chosen exactly

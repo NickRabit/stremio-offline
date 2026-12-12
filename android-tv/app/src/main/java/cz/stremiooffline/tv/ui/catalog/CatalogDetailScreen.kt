@@ -322,7 +322,7 @@ fun CatalogDetailScreen(
 
   val streamType = meta.type ?: args.type
   val isSeries = streamType == "series"
-  val marks = rememberWatchMarks(api, streamType, args.meta.id, restoreToken)
+  val marks = rememberWatchMarks(api, streamType, args.meta.id, restoreToken, args.meta.videos)
   val follow = rememberCatalogFollow(api, args.meta.id, access.follow && args.backend.catalogue && isSeries)
   val addToList = rememberCatalogAddToList(
     api,
@@ -1512,6 +1512,8 @@ fun CatalogDetailScreen(
           enabled = !ui.forget.busy,
         ) {
           if (marks.filmUnwatchOnly(forgetKeys)) {
+            // This button goes once the film reads as unwatched: hand focus to Play first.
+            runCatching { focus.primary.requestFocus() }
             marks.launchMark("title", null, null, false)
           } else {
             ui.forget.panelOpen = true

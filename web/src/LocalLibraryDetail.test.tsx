@@ -3,10 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LocalLibraryDetail, type LocalDetailItem } from "./LocalLibraryDetail";
 import { ChildModeProvider } from "./child-mode";
-import { setLocale } from "./i18n";
+import { EpisodePicker } from "./EpisodePicker";
+import { setLocale, t } from "./i18n";
 import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
-import type { IdentityPreview, Stream } from "./types";
+import { episodeWatched, useWatchedTitle } from "./watch-history";
+import type { IdentityPreview, MarkWatchedRequest, Stream } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -39,7 +41,10 @@ let addonStreams: Handler;
 let remoteLibraries: Handler;
 let remoteMatches: Handler;
 let remoteState: Handler;
+let watchedReply: Handler;
+let watchedPostReply: Handler;
 const calls = { source: [] as URL[], identity: [] as URL[], localStreams: [] as URL[], meta: [] as URL[], extras: [] as URL[], links: [] as URL[], trailer: [] as URL[], gallery: [] as URL[], catalogueGallery: [] as URL[], progress: [] as URL[], providers: [] as URL[], addon: [] as URL[], libraries: [] as URL[], remote: [] as URL[], remoteState: [] as URL[], remoteWrites: [] as Record<string, unknown>[], inspect: [] as string[] };
+let watchedPosts: MarkWatchedRequest[];
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -61,6 +66,7 @@ beforeEach(() => {
   calls.source = []; calls.identity = []; calls.localStreams = []; calls.meta = []; calls.extras = []; calls.links = []; calls.trailer = []; calls.gallery = []; calls.catalogueGallery = []; calls.progress = [];
   calls.inspect = [];
   calls.providers = []; calls.addon = []; calls.libraries = []; calls.remote = []; calls.remoteState = []; calls.remoteWrites = [];
+  watchedPosts = [];
   source = () => json({ sourceId: "exact", kind: "library", playable: true, behaviorHints: { filename: "Heat.mkv" } });
   identityHandler = () => json(identity());
   copies = () => json([]);
@@ -76,9 +82,16 @@ beforeEach(() => {
   remoteLibraries = () => json({ libraries: [] });
   remoteMatches = () => json({ streams: [] });
   remoteState = () => json({ key: "k", position: 0, duration: 0, favorite: false, watched: false });
+  watchedReply = () => json({ enabled: false });
+  watchedPostReply = () => json({ enabled: false });
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname;
+    if (path === "/api/watched" && init?.method === "POST") {
+      watchedPosts.push(JSON.parse(String(init.body)) as MarkWatchedRequest);
+      return Promise.resolve(watchedPostReply(url, init));
+    }
+    if (path.startsWith("/api/watched/title/")) return Promise.resolve(watchedReply(url, init));
     if (path.startsWith("/api/progress/")) { calls.progress.push(url); return Promise.resolve(progressOf(url, init)); }
     if (path === "/api/library/source") { calls.source.push(url); return Promise.resolve(source(url, init)); }
     if (path === "/api/library/identity") { calls.identity.push(url); return Promise.resolve(identityHandler(url, init)); }
@@ -125,6 +138,54 @@ const render = async (item: LocalDetailItem, over: Partial<Parameters<typeof Loc
 const click = async (element: Element | null) => { await act(async () => { (element as HTMLElement).click(); }); await flush(); };
 const rows = () => [...document.querySelectorAll<HTMLButtonElement>(".library-source-card .remote-streams button")];
 const openPicker = async () => click(host.querySelector(".split-button-toggle"));
+
+function LocalSeriesWatchedHarness() {
+  const watched = useWatchedTitle("series", "local:Films/Show", true);
+  const episodes = [
+    { key: "Films/Show/S01E01.mkv", season: 1, episode: 1, title: "First" },
+    { key: "Films/Show/S01E02.mkv", season: 1, episode: 2, title: "Second" },
+  ];
+  const points = episodes.map(({ season, episode }) => ({ season, episode }));
+  const mark = (request: Omit<MarkWatchedRequest, "type" | "id">) =>
+    watched.mark({ ...request, episodes: points });
+  const selected = episodes[0]!;
+  const item = {
+    kind: "file" as const,
+    path: selected.key,
+    label: "S01E01.mkv",
+    season: selected.season,
+    episode: selected.episode,
+    size: 1,
+    modified: "2026-01-01",
+    match: "matched" as const,
+  };
+  return <LocalLibraryDetail item={item} favorite={false} onPlay={vi.fn()} onToggleFavorite={vi.fn()}
+    onResetProgress={vi.fn()} uiLanguage="en" secureMode onTrailer={vi.fn()}
+    watchState={{
+      watched: episodeWatched(watched.answer, selected.season, selected.episode),
+      onToggle: async () => {
+        await mark({
+          scope: "episode",
+          season: selected.season,
+          episode: selected.episode,
+          watched: !episodeWatched(watched.answer, selected.season, selected.episode),
+        });
+      },
+    }}
+    episodes={<EpisodePicker episodes={episodes.map((episode) => ({
+      ...episode,
+      watched: episodeWatched(watched.answer, episode.season, episode.episode),
+    }))} selectedKey={selected.key} onPick={() => undefined} loading={false} season={1}
+    onSeason={() => undefined} watchedMenu={{
+      onSeason: (season, watched) => void mark({ scope: "season", season, watched }),
+      onUpTo: (key) => {
+        const episode = episodes.find((entry) => entry.key === key);
+        if (episode) void mark({ scope: "upTo", season: episode.season, episode: episode.episode, watched: true });
+      },
+      onShow: (watched) => void mark({ scope: "title", watched }),
+    }}/>}
+  />;
+}
 
 describe("LocalLibraryDetail discovery", () => {
   it("draws a bound library title from its own records for a child", async () => {
@@ -371,6 +432,174 @@ describe("LocalLibraryDetail gallery", () => {
     const [images] = onGallery.mock.calls[0]!;
     expect(images.map((image: { url: string }) => image.url)).toContain("/wide.jpg");
     expect(images.map((image: { url: string }) => image.url)).toContain("/catalogue-backdrop.jpg");
+  });
+});
+
+describe("LocalLibraryDetail watch state", () => {
+  it("shows a supplied watched toggle without a saved position", async () => {
+    const onToggle = vi.fn().mockResolvedValue(undefined);
+    await render(file(), {
+      onToggleWatched: vi.fn(),
+      watchState: { watched: true, onToggle },
+    });
+
+    const toggle = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark unwatched\"]");
+    expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-pressed")).toBe("true");
+    await click(toggle);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the position-only action when no watch state is supplied", async () => {
+    identityHandler = () => json(identity({ file: false, kind: "movie", bound: { type: "movie", id: "tt1", name: "Heat" } }));
+    copies = () => json([copy("Heat/Heat.mkv", "Heat.mkv", 2_000_000_000)]);
+    progressOf = (url) => json(savedEntry(progressKey(url), 120, 3600));
+    const onToggleWatched = vi.fn();
+    await render(folder(), {
+      onToggleWatched,
+      watchState: undefined,
+    });
+    await flush();
+
+    const toggle = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]");
+    expect(toggle).not.toBeNull();
+    expect(toggle!.disabled).toBe(false);
+    await click(toggle);
+    expect(onToggleWatched).toHaveBeenCalledWith("Heat/Heat.mkv");
+  });
+
+  it("lets LocalLibraryDetail mark a standalone bound film watched itself", async () => {
+    watchedReply = () => json({ enabled: true, type: "movie", id: "local:Films/Heat.mkv", watched: false, plays: 0 });
+    watchedPostReply = () => json({ enabled: true, type: "movie", id: "local:Films/Heat.mkv", watched: true, plays: 1 });
+    await render(file());
+
+    const toggle = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]");
+    expect(toggle).not.toBeNull();
+    await click(toggle);
+    expect(watchedPosts).toContainEqual({
+      type: "movie",
+      id: "local:Films/Heat.mkv",
+      scope: "title",
+      watched: true,
+    });
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
+  });
+
+  it("marks an episode file opened on its own under its folder's series", async () => {
+    const asked: string[] = [];
+    watchedReply = (url) => {
+      asked.push(new URL(String(url), "http://x").pathname);
+      return json({ enabled: true, type: "series", id: "local:Show/Show S01E02.mkv", episodes: [] });
+    };
+    watchedPostReply = () => json({
+      enabled: true, type: "series", id: "local:Show/Show S01E02.mkv",
+      episodes: [{ season: 1, episode: 2, watched: true, plays: 1, source: "row" }],
+    });
+    await render(file({ path: "Show/Show S01E02.mkv", label: "Show S01E02.mkv", season: 1, episode: 2 }));
+
+    expect(asked).toContain(`/api/watched/title/series/${encodeURIComponent("local:Show/Show S01E02.mkv")}`);
+    const toggle = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]");
+    expect(toggle).not.toBeNull();
+    await click(toggle);
+    expect(watchedPosts).toContainEqual({
+      type: "series",
+      id: "local:Show/Show S01E02.mkv",
+      scope: "episode",
+      season: 1,
+      episode: 2,
+      watched: true,
+      episodes: [{ season: 1, episode: 2 }],
+    });
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
+  });
+
+  it("keeps the watched toggle disabled until the history answers, never the position-only action", async () => {
+    let answer!: (response: Response) => void;
+    watchedReply = () => new Promise<Response>((done) => { answer = done; });
+    const onToggleWatched = vi.fn();
+    progressOf = () => json({ key: "file:Films/Heat.mkv", position: 40, duration: 100, updatedAt: "2026-01-01" });
+    await render(file(), { onToggleWatched, progress: { position: 40, duration: 100 } });
+
+    const pending = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]");
+    expect(pending?.disabled).toBe(true);
+    await click(pending);
+    expect(onToggleWatched).not.toHaveBeenCalled();
+
+    await act(async () => { answer(json({ enabled: true, type: "movie", id: "local:Films/Heat.mkv", watched: false, plays: 0 })); });
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]")?.disabled).toBe(false);
+  });
+
+  it("reads the watched state again when a play hands the detail back", async () => {
+    let reads = 0;
+    watchedReply = () => { reads += 1; return json({ enabled: true, type: "movie", id: "local:Films/Heat.mkv", watched: reads > 1, plays: reads > 1 ? 1 : 0 }); };
+    const { props } = await render(file(), { progressRevision: 0 });
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark watched\"]")).not.toBeNull();
+
+    await act(async () => { root.render(<ChildModeProvider child={false} catalogue={false}><LocalLibraryDetail {...props} progressRevision={1}/></ChildModeProvider>); });
+    await flush();
+    expect(reads).toBe(2);
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
+  });
+
+  it("shows a refused mark's notice only on the title it was for", async () => {
+    let refuse!: () => void;
+    watchedReply = (url) => json({ enabled: true, type: "movie", id: decodeURIComponent(url.pathname.split("/").pop()!), watched: false, plays: 0 });
+    watchedPostReply = () => new Promise<Response>((done) => { refuse = () => done(json({ error: "no", messageKey: "err.invalidRequest" }, 400)); });
+    const { props } = await render(file());
+    await click(host.querySelector(".library-detail-actions button[aria-label=\"Mark watched\"]"));
+
+    const other = file({ path: "Films/Ronin.mkv", label: "Ronin.mkv" });
+    await act(async () => { root.render(<ChildModeProvider child={false} catalogue={false}><LocalLibraryDetail {...props} item={other}/></ChildModeProvider>); });
+    await flush();
+    await act(async () => { refuse(); });
+    await flush();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("draws series checks and sends numbered episodes from the menu and the hero", async () => {
+    watchedReply = () => json({
+      enabled: true,
+      type: "series",
+      id: "local:Films/Show",
+      episodes: [
+        { season: 1, episode: 1, watched: true, plays: 1, source: "row" },
+        { season: 1, episode: 2, watched: false, plays: 0, source: "row" },
+      ],
+    });
+    watchedPostReply = watchedReply;
+    await act(async () => {
+      root.render(<ChildModeProvider child={false} catalogue={false}><LocalSeriesWatchedHarness/></ChildModeProvider>);
+    });
+    await flush();
+
+    const episodeRows = [...host.querySelectorAll<HTMLButtonElement>(".episode-list button")];
+    expect(episodeRows[0]!.querySelector(".episode-watched")).not.toBeNull();
+    expect(episodeRows[1]!.querySelector(".episode-watched")).toBeNull();
+
+    await click(host.querySelector(".episode-watched-menu"));
+    const season = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((button) => button.textContent === t("episodes.markSeasonWatched", { season: 1 }));
+    await click(season ?? null);
+    expect(watchedPosts.at(-1)).toEqual({
+      type: "series",
+      id: "local:Films/Show",
+      scope: "season",
+      season: 1,
+      watched: true,
+      episodes: [{ season: 1, episode: 1 }, { season: 1, episode: 2 }],
+    });
+
+    await click(host.querySelector('.library-detail-actions button[aria-label="Mark unwatched"]'));
+    expect(watchedPosts.at(-1)).toEqual({
+      type: "series",
+      id: "local:Films/Show",
+      scope: "episode",
+      season: 1,
+      episode: 1,
+      watched: false,
+      episodes: [{ season: 1, episode: 1 }, { season: 1, episode: 2 }],
+    });
   });
 });
 

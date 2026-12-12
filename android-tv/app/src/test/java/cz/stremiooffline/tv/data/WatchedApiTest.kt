@@ -58,6 +58,27 @@ class WatchedApiTest {
     )
   }
 
+  @Test
+  fun `marking a local series sends its numbered episodes`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"enabled":true,"type":"series","id":"local:Show","episodes":[]}"""))
+
+    client(start()).markWatched(
+      MarkWatchedDto(
+        type = "series",
+        id = "local:Show",
+        scope = "season",
+        season = 1,
+        watched = true,
+        episodes = listOf(MarkEpisodeDto(season = 0, episode = 1), MarkEpisodeDto(season = 1, episode = 2)),
+      ),
+    )
+
+    assertEquals(
+      """{"type":"series","id":"local:Show","scope":"season","season":1,"watched":true,"episodes":[{"season":0,"episode":1},{"season":1,"episode":2}]}""",
+      server.takeRequest().body.readUtf8(),
+    )
+  }
+
   private fun start(): ServerAddress {
     server.start()
     return ServerAddress.parse(server.url("/").toString())!!

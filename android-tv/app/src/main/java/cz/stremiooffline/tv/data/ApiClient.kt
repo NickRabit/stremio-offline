@@ -93,7 +93,7 @@ class ApiClient(
   private val downloadJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
   /** Progress carries the artwork and addon only when the player knew them. */
   private val progressJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
-  private val watchJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
+  private val watchJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
   /** A remote-state PATCH carries only the fields the caller set: a `null` field is dropped and
    *  an explicit `false` still travels. */
   private val patchJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }

@@ -50,7 +50,8 @@ export function useWatchedTitle(type: string, id: string | undefined, enabled: b
 } {
   const [loaded, setLoaded] = useState<{ scope: string; answer: WatchedTitleAnswer } | null>(null);
   const [revision, setRevision] = useState(0);
-  const [failed, setFailed] = useState(false);
+  // The title a refused mark was for, so the notice never shows on another title.
+  const [failedScope, setFailedScope] = useState<string | null>(null);
   const current = useRef({ type, id, enabled });
   // Every load and mark takes a number; an answer older than the newest one already shown is dropped.
   const sequence = useRef(0);
@@ -85,14 +86,14 @@ export function useWatchedTitle(type: string, id: string | undefined, enabled: b
       if (latest.enabled && latest.id === scope.id && latest.type === scope.type) {
         accept(ticket, { scope: `${scope.type}:${scope.id}`, answer: next });
       }
-      setFailed(false);
+      setFailedScope((previous) => previous === `${scope.type}:${scope.id}` ? null : previous);
       return true;
     } catch {
-      setFailed(true);
+      setFailedScope(`${scope.type}:${scope.id}`);
       return false;
     }
   }, [accept]);
 
   const reload = useCallback(() => setRevision((value) => value + 1), []);
-  return { answer, mark, reload, failed: failed && active };
+  return { answer, mark, reload, failed: active && failedScope === scope };
 }

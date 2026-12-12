@@ -13,6 +13,7 @@ import android.widget.Toast
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.DetailApi
+import cz.stremiooffline.tv.data.MarkEpisodeDto
 import cz.stremiooffline.tv.data.MarkWatchedDto
 import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.data.WatchedPointDto
@@ -67,6 +68,7 @@ internal class WatchMarks(
   private val type: String,
   private val id: String,
   private val scope: CoroutineScope,
+  private val localEpisodes: List<MarkEpisodeDto> = emptyList(),
 ) {
   var answer: WatchedTitleDto? by mutableStateOf(null)
   var panelFor: VideoDto? by mutableStateOf(null)
@@ -120,6 +122,8 @@ internal class WatchMarks(
           season = season,
           episode = episode,
           watched = watched,
+          // Only an unbound library series names its own episodes; a bound one is read from the catalogue.
+          episodes = localEpisodes.takeIf { type == "series" && id.startsWith("local:") && it.isNotEmpty() },
         ),
       )
       accept(ticket, next)
@@ -151,7 +155,7 @@ internal class WatchMarks(
   }
 
   private val eligible: Boolean
-    get() = (type == "movie" || type == "series") && CatalogueId.matches(id)
+    get() = (type == "movie" || type == "series") && (CatalogueId.matches(id) || id.startsWith("local:"))
 
   private fun accept(ticket: Int, next: WatchedTitleDto) {
     if (ticket < shown) return
@@ -160,11 +164,28 @@ internal class WatchMarks(
   }
 }
 
+internal fun numberedWatchEpisodes(videos: List<VideoDto>?): List<MarkEpisodeDto> =
+  videos.orEmpty().mapNotNull { video ->
+    val season = video.season ?: return@mapNotNull null
+    val episode = video.episode ?: return@mapNotNull null
+    MarkEpisodeDto(season = season, episode = episode)
+  }.distinct()
+
 @Composable
-internal fun rememberWatchMarks(api: DetailApi, type: String, id: String, restoreToken: Int = 0): WatchMarks {
+internal fun rememberWatchMarks(
+  api: DetailApi,
+  type: String,
+  id: String,
+  restoreToken: Int = 0,
+  videos: List<VideoDto>? = null,
+): WatchMarks {
+  // Built once per title and list, and only for a library series that sends it.
+  val localEpisodes = remember(type, id, videos) {
+    if (type == "series" && id.startsWith("local:")) numberedWatchEpisodes(videos) else emptyList()
+  }
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  val marks = remember(api, type, id) { WatchMarks(api, type, id, scope) }
+  val marks = remember(api, type, id, localEpisodes) { WatchMarks(api, type, id, scope, localEpisodes) }
   // Read again whenever the player hands the detail back: an episode played to the end is watched.
   LaunchedEffect(marks, restoreToken) { marks.reload() }
   LaunchedEffect(marks, marks.failures) {
