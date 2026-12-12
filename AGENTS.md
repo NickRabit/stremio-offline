@@ -116,6 +116,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Environment variables | [docs/configuration.md](docs/configuration.md) |
 | Accounts, roles and per-user access | [docs/users.md](docs/users.md) |
 | Dialogs, form controls, safe areas, folding toolbars | [docs/ui-conventions.md](docs/ui-conventions.md) |
+| Cryptography and post-quantum readiness | [docs/post-quantum.md](docs/post-quantum.md) |
 | Licences of what is distributed (FFmpeg, bundled packages) | [docs/licensing.md](docs/licensing.md) |
 | Android TV client: machine setup, build, emulator | [docs/android-tv-development.md](docs/android-tv-development.md) |
 | Contributor workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |

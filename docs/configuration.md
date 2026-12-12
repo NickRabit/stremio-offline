@@ -29,7 +29,8 @@ same list with short comments.
 **Direct:** nothing to set. Forwarding headers are ignored.
 
 **Reverse proxy:** set `TRUST_PROXY` to the proxy's address. The proxy must append to
-`X-Forwarded-For`, and only the proxy may reach the app's port.
+`X-Forwarded-For`, and only the proxy may reach the app's port. The proxy also decides
+the HTTPS key exchange; see [Post-quantum readiness](post-quantum.md).
 
 **cloudflared:** set `TRUST_PROXY` to the cloudflared container or host address and
 `TRUST_PROXY_HEADER=cf-connecting-ip`; do not publish the app port. Cloudflare overwrites

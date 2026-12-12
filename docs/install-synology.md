@@ -159,7 +159,8 @@ On the home network the steps above are enough.
 **Do not publish the app directly to the internet.** Login exists, but over
 plain HTTP the session cookie travels in the clear. Use DSM's reverse proxy with
 an HTTPS certificate; once the server sees `X-Forwarded-Proto: https`, it marks
-the cookie `Secure` itself.
+the cookie `Secure` itself. [Post-quantum readiness](post-quantum.md#checking)
+shows how to check that the proxy uses a post-quantum key exchange.
 
 ## Keeping the NAS responsive
 

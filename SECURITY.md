@@ -67,7 +67,8 @@ check the latest successful run.
   hashes.
 - Session cookies become `Secure` when the server sees HTTPS
   (`X-Forwarded-Proto: https`). Do not publish the app on the open internet
-  over plain HTTP.
+  over plain HTTP. [Post-quantum readiness](docs/post-quantum.md) covers the
+  proxy's key exchange and which parts of the app are already quantum-safe.
 - Logs keep stream URLs down to scheme and host. Tokens and passwords are not
   written.
 
