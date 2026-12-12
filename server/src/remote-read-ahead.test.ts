@@ -486,3 +486,46 @@ test("a read nobody has asked for yet that stalls fails after its idle time", as
   assert.equal(await reader.settled(block), false);
   assert.ok(Date.now() - asked < 1_000);
 });
+
+test("a block without a validator read while the source served a version vouches for nothing to another playback", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  await reader.take("film", 0, version(file, "\"a\""), 0, 16, "ada");
+  await reader.take("film", 32, version(file, undefined), 32, 16, "ada");
+  assert.ok(reader.find("film", 36, "ada"), "it serves the playback that read it");
+  assert.equal(reader.find("film", 36, "bob"), undefined, "the version it was read under does not vouch for its bytes");
+  // It still leaves with that version.
+  reader.observe("film", { size: SIZE, etag: "\"b\"" });
+  assert.equal(reader.find("film", 36, "ada"), undefined);
+});
+
+test("a requester that has already left starts no read of the source", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  const opens: string[] = [];
+  const gone = new AbortController();
+  gone.abort();
+  await assert.rejects(reader.take("film", 0, ranged(opens), 0, 16, "ada", gone.signal));
+  assert.deepEqual(opens, []);
+  assert.equal(reader.find("film", 4, "ada"), undefined);
+});
+
+test("the size an answer outside the blocks told counts as the film's size", () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  reader.observe("film", { size: SIZE, etag: "\"a\"" });
+  assert.equal(reader.sizeOf("film"), SIZE);
+});
+
+test("a block whose size could not be told is let go of when its requester turns to the source another way", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  let stopped = false;
+  const echoStalls: OpenRange = async (range, signal) => {
+    signal.addEventListener("abort", () => { stopped = true; }, { once: true });
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range)!.slice(1).map(Number) as [number, number];
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(file.subarray(start, start + 1))); } });
+    return new Response(body, { status: 206, headers: { "content-range": `bytes ${start}-${end}/${end + 1}` } });
+  };
+  const block = await reader.take("film", 0, echoStalls, 0, 16, "ada");
+  assert.equal(block.sizeTold, false);
+  reader.abandon("film", block);
+  assert.equal(stopped, true, "its read of the source stopped");
+  assert.equal(reader.find("film", 0, "ada"), undefined);
+});

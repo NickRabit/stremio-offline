@@ -356,9 +356,12 @@ async function writeBlocks(
   /** The blocks after the first reach to `last` in one. */
   restInOne = false,
 ): Promise<number> {
-  // Every block must be of the version the head promised; what they say adds up, so a block with
-  // no validator between two with different ones cannot bridge them.
-  let promised: SourceIdentity = { ...first.identity, size: first.size };
+  // Every block must be of the version the head promised: one that carries no validator the head's
+  // version had cannot show it is that version, and is not stitched on (the size is checked apart,
+  // a block that only echoed its range not having told one).
+  // The version a block without validators was read under counts here too: it can only make the
+  // check stricter, never vouch for a block (see ReadAheadBlock.generation).
+  let promised: SourceIdentity = { ...first.generation, ...first.identity, size: first.size };
   progress.identity = promised;
   res.status(206);
   if (first.contentType) res.setHeader("content-type", servedMediaType(first.contentType));
@@ -369,8 +372,8 @@ async function writeBlocks(
     const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, restInOne ? last + 1 - position : readAhead.blockBytes, user, signal);
     if (signal.aborted || res.destroyed) return position;
     if (block !== first) {
-      if (block.size !== first.size || !compatible(promised, block.identity)) throw new Error("A block belongs to another version of the file.");
-      promised = merged(promised, block.identity);
+      if (block.size !== first.size || !continues({ ...promised, size: undefined }, block.identity ?? {})) throw new Error("A block belongs to another version of the file.");
+      promised = merged(promised, merged(block.identity, block.generation));
       progress.identity = promised;
     }
     const before = position;
@@ -756,6 +759,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   }));
 
   app.get(["/api/media/:resourceId", "/api/media/:resourceId/u/:signed"], asyncRoute(async (req, res) => {
+    /** The request's client has gone: whatever it waits for stops at once. Installed first, so that
+     *  a client gone while the address is still being checked is seen too. */
+    const left = new AbortController();
+    res.once("close", () => left.abort());
     res.setHeader("cache-control", "private, no-store");
     // A reverse proxy in front (DSM's nginx buffers by default) would otherwise pull each read as
     // fast as the source gives it, to its own disk, for a player that drops it a second later.
@@ -823,7 +830,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           ordinary = true;
         }
         // A size that only echoes the block asked for is never advertised as the file's.
-        if (first && !first.sizeTold) ordinary = true;
+        if (first && !first.sizeTold) {
+          // Its block would only compete with the ordinary transfer for a host's one connection.
+          remoteReadAhead.abandon(key, first);
+          ordinary = true;
+        }
         if (!ordinary && first) {
           if (res.destroyed || res.writableEnded || controller.signal.aborted) return;
           const last = Math.min(asked ?? first.size - 1, first.size - 1);
@@ -936,6 +947,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       });
     }
     const sourceUrl = await validateRemoteUrl(raw);
+    // A client gone while the address was checked starts nothing at the source.
+    if (left.signal.aborted || res.destroyed) return;
     // The server's own opening read is no viewer's traffic: the player's reads of it are.
     if (!opening) countBytes(res, playbackMeta(stream), ownerNow);
     // What the opening read meets says nothing the player should be held back by: it is only an
@@ -1015,9 +1028,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     let alreadySent = 0;
     /** The version the bytes already sent belong to: whatever follows them must continue it. */
     let sentIdentity: SourceIdentity | undefined;
-    /** The request's client has gone: whatever it waits for stops at once. */
-    const left = new AbortController();
-    res.once("close", () => left.abort());
     // Blocks are kept under the source itself, not under the resource that read them: the
     // detail's probe of a film and the player's session reach it through different resources,
     // and the player's first reads are the very bytes the probe has just read.
@@ -1139,7 +1149,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         if (left.signal.aborted || res.destroyed) return;
         // A size that only echoes the block asked for is never advertised as the file's: the
         // ordinary transfer asks for the rest and is told the real one.
-        if (!first.sizeTold) throw new Superseded();
+        if (!first.sizeTold) {
+          // Its block would only compete with the ordinary transfer for a host's one connection.
+          remoteReadAhead.abandon(key, first);
+          throw new Superseded();
+        }
         // Judged on where the host really answered from: a redirect may lead to a manifest.
         if ((first.contentType && PLAYLIST_TYPE.test(first.contentType)) || /\.(m3u8|mpd)$/i.test(new URL(first.url || raw).pathname)) throw new UnexpectedAnswer();
         if (start === 0 && rangeStartsAtZero(askedRange)
@@ -1235,7 +1249,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (!res.write(part) && !await waitForDrainOrClose(res)) return false;
           }
           return true;
-        } finally { kept.release(); }
+        } finally {
+          // Written or given up: the bytes go now, not when the response closes.
+          kept.release();
+          kept.parts = [];
+          res.off("close", kept.release);
+        }
       })();
       log("DEBUG", "Served the start of a read from the bytes a read kept", { req: req.id, range: askedRange, bytes: kept.length });
       return last;
@@ -1386,6 +1405,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // the viewer's seek with it, so a dropped request is asked again before it is given up on.
     let upstream: Response;
     let attempt = 1;
+    /** Where the record of the source's versions stood when it was asked (see `superseded` below). */
+    const askedAt = remoteReadAhead.mark();
     for (; ; attempt += 1) {
       try {
         upstream = await fetchSource(
@@ -1550,12 +1571,30 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       }
       body = Readable.fromWeb(sniffed.stream as never);
     }
-    if (!explicitPlaylist) rememberLanding(upstream.url, body !== null || knownFile);
-    // The source has just said which version of the film it serves: blocks of any other go, and so
-    // do the reads of this resource still holding one; what this request continues is checked below.
+    // The source has just said which version of the film it serves. An answer that names the
+    // version another answer replaced after this one was asked for is late (a slow opening read,
+    // say), not news: nothing is served from it. Nor from an answer whose own lengths disagree.
     const answerIdentity = identityOf(upstream);
-    if (!remoteReadAhead.observe(blockKey, answerIdentity)) log("INFO", "The source now serves another version of the file", { req: req.id, url: raw });
-    sharedReads.retire(cacheKey, answerIdentity);
+    const answeredLength = upstream.headers.get("content-length");
+    const namedRange = upstream.status === 206 ? parseContentRange(upstream.headers.get("content-range")) : undefined;
+    const late = remoteReadAhead.superseded(blockKey, askedAt, answerIdentity);
+    if (late || (namedRange && answeredLength !== null && Number(answeredLength) !== namedRange.end - namedRange.start + 1)) {
+      if (body) (body as Readable).destroy(); else void upstream.body?.cancel().catch(() => undefined);
+      shared?.read.refuse();
+      log("INFO", late ? "The source answered late with a version already replaced" : "The source's answer contradicts its own length", { req: req.id, url: raw, range: headers.range ?? "whole file" });
+      if (pinnedStart || alreadySent || res.headersSent) return void res.destroy();
+      return void res.status(502).setHeader("content-length", "0").end();
+    }
+    if (!explicitPlaylist) rememberLanding(upstream.url, body !== null || knownFile);
+    // Blocks of any other version go, and so do the reads of this resource still holding one;
+    // what this request continues is checked below.
+    // A total that only echoes a bounded range asked for says nothing of the file's size.
+    const askedEnd = /bytes=\d*-(\d+)/.exec(headers.range ?? "")?.[1];
+    const echoed = namedRange !== undefined && askedEnd !== undefined && namedRange.end === Number(askedEnd) && namedRange.total === namedRange.end + 1;
+    const published: SourceIdentity = { ...answerIdentity };
+    if (echoed) delete published.size;
+    if (!remoteReadAhead.observe(blockKey, published)) log("INFO", "The source now serves another version of the file", { req: req.id, url: raw });
+    sharedReads.retire(cacheKey, published);
     if (!alreadySent && !pinnedStart) {
       res.status(upstream.status);
       for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
@@ -1598,7 +1637,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const answered = answeredRange;
       if (upstream.status === 206 && answered && answered.start === sharedFrom && answered.end >= from) {
         const { read, reader } = shared;
-        const answer: SharedReadAnswer = { size: answered.total, end: answered.end, contentType: upstream.headers.get("content-type") ?? undefined, identity: answerIdentity };
+        const answer: SharedReadAnswer = { size: answered.total, end: answered.end, contentType: upstream.headers.get("content-type") ?? undefined, identity: original };
         // A request that asked for the rest of the file is asked for again the same way: a host
         // may serve open-ended ranges and turn bounded ones down (the TV coming back to a read).
         const openEnded = !sharedRange?.[2];
@@ -1690,6 +1729,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, at, shared: true, status: again.status, answered: again.headers.get("content-range") });
             throw new Error("The source handed on the wrong part of the file.");
           }
+          // What the pick-up said of the version holds from now on: a later one must agree with it
+          // too, so that no two pick-ups each continuing the first can still differ from each other.
+          answer.identity = merged(answer.identity, identityOf(again));
           return Readable.fromWeb(again.body as never);
         }, SOURCE_RESUMES);
         // The kept bytes this response starts with go out first.
@@ -1736,8 +1778,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       } catch (error) { broke = error; }
       if (res.destroyed || res.writableEnded || controller.signal.aborted) {
         // What it read before it left is what the next one will ask for first.
-        if (keep && !alreadySent && delivered) {
-          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: answerHeaders(upstream), bytes: Buffer.concat(keep), complete: false, identity: answerIdentity });
+        if (keep && !alreadySent && delivered && expected !== undefined) {
+          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: answerHeaders(upstream), bytes: Buffer.concat(keep), complete: false, identity: original });
         }
         log("DEBUG", "The client closed the transfer", { req: req.id, url: raw, range: req.headers.range });
         return;
@@ -1745,7 +1787,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const short = expected !== undefined && delivered < expected;
       if (!broke && !short) {
         if (keep && !alreadySent && expected !== undefined && delivered === expected) {
-          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: answerHeaders(upstream), bytes: Buffer.concat(keep), complete: true, identity: answerIdentity });
+          rangeCache.put(cacheKey, askedRange, { status: upstream.status, headers: answerHeaders(upstream), bytes: Buffer.concat(keep), complete: true, identity: original });
         }
         break;
       }
@@ -1813,6 +1855,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         log("WARN", "The source would not pick the transfer up", { req: req.id, url: raw, at: from + delivered, status: next?.status });
         throw broke ?? new Error("The source ended the transfer early.");
       }
+      // As in the shared pick-up, what it said of the version holds for the next one too.
+      original = merged(original, identityOf(next!));
       body = Readable.fromWeb(next!.body as never);
     }
     res.end();

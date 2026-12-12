@@ -473,7 +473,9 @@ export class SharedRemoteReads {
       if (this.keptOut + kept.length > (this.limits.keptOut ?? Number.POSITIVE_INFINITY)) return undefined;
       this.keptOut += kept.length;
       let released = false;
-      return { ...kept, release: () => { if (!released) { released = true; this.keptOut -= kept.length; } } };
+      // The release holds only the count: a listener keeping it must not keep the bytes too.
+      const { length } = kept;
+      return { ...kept, release: () => { if (!released) { released = true; this.keptOut -= length; } } };
     }
     return undefined;
   }

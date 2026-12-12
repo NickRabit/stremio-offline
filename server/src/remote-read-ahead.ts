@@ -61,8 +61,11 @@ export interface ReadAheadBlock {
   readers?: number;
   /** Requests waiting on the block's answer or its end right now (see `yieldTo`). */
   claims?: number;
-  /** Which version of the file the answer belongs to (see source-identity). */
+  /** What the answer itself said about the file's version (see source-identity). */
   identity?: SourceIdentity;
+  /** The validators of the version the block was read under, when its own answer carried none:
+   *  it leaves with that version, but nothing it said vouches for its bytes. */
+  generation?: SourceIdentity;
   /** Whose request read it: a block whose version nothing vouches for serves only them. */
   owner?: string;
   /** When the source answered it (or was asked): blocks expire this long after, however often read. */
@@ -95,8 +98,9 @@ export class RemoteReadAhead {
   sizeOf(key: string): number | undefined {
     // Only blocks still within their time count -- an address reused for another file after the
     // old blocks expired is not held to the old size -- and only a total that is not just an echo
-    // of the range asked for. The largest one wins: a short total never shrinks the file.
-    let size: number | undefined;
+    // of the range asked for. The largest one wins: a short total never shrinks the file. The size
+    // a shared read or an ordinary transfer was told counts too (see observe).
+    let size: number | undefined = this.identityOf(key)?.size;
     for (const block of this.blocks.get(key) ?? []) {
       if (block.failed !== undefined || !block.sizeTold || block.size <= 0 || this.now() - block.born > this.ttlMs) continue;
       size = Math.max(size ?? 0, block.size);
@@ -154,8 +158,27 @@ export class RemoteReadAhead {
     this.identities.set(key, { identity, seq: this.seq, at: this.now() });
     if (this.identities.size > 4096) this.identities.delete(this.identities.keys().next().value!);
     // A read still waiting for its answer is judged when it comes (see Superseded).
-    for (const block of [...(this.blocks.get(key) ?? [])]) if (block.identity && !compatible(block.identity, identity)) this.drop(key, block);
+    for (const block of [...(this.blocks.get(key) ?? [])]) {
+      if (block.identity && !compatible(merged(block.identity, block.generation), identity)) this.drop(key, block);
+    }
     return !fresh;
+  }
+
+  /** Where the record of versions stands: an answer to a request asked after this mark that shows
+   *  a version another answer replaced since (see `superseded`) is late, and is not served. */
+  mark(): number { return this.seq; }
+
+  /** Whether an answer asked for at `mark` shows a version that a fresher answer has replaced. */
+  superseded(key: string, mark: number, identity: SourceIdentity): boolean {
+    const known = this.identities.get(key);
+    return !!known && known.seq > mark && this.now() - known.at <= this.ttlMs && !compatible(known.identity, identity);
+  }
+
+  /** Drops `block` if it is still being read and nobody else reads, waits for or claims it: the
+   *  request that started it has turned to the source another way. */
+  abandon(key: string, block: ReadAheadBlock): void {
+    if (block.done || block.failed !== undefined || !block.held || (block.readers ?? 0) > 0 || (block.claims ?? 0) > 0 || block.wake.size > 0) return;
+    this.drop(key, block);
   }
 
   private servesTo(block: ReadAheadBlock, user: string): boolean {
@@ -217,6 +240,8 @@ export class RemoteReadAhead {
    *  leaves does not cut it. */
   async fill(key: string, offset: number, open: OpenRange, bytes = this.blockBytes, user?: string, options: FillOptions = {}): Promise<ReadAheadBlock> {
     const { signal, idleMs } = options;
+    // A requester that has already left starts nothing.
+    if (signal?.aborted) throw signal.reason ?? new Error("The request went away.");
     // Nothing is asked for past the end of a file whose size is known.
     const knownBefore = this.sizeOf(key);
     if (knownBefore !== undefined && offset < knownBefore) bytes = Math.min(bytes, knownBefore - offset);
@@ -302,7 +327,7 @@ export class RemoteReadAhead {
     // A fresher answer has shown another version since this read was asked for: this one is late.
     const fresh = this.identities.get(key);
     const current = fresh && this.now() - fresh.at <= this.ttlMs ? fresh : undefined;
-    if (current && current.seq > startedAt && !compatible(current.identity, told)) {
+    if (this.superseded(key, startedAt, told)) {
       cancel();
       return fail(new Superseded());
     }
@@ -317,13 +342,14 @@ export class RemoteReadAhead {
     block.end = Math.min(Number(range[2]) + 1, offset + bytes, size);
     block.size = size;
     block.sizeTold = !echo || size === known;
-    // A block that says nothing against the version the source serves is taken as that version,
-    // and leaves with it: a block with no validator between two versions must not bridge them.
+    block.identity = block.sizeTold ? { ...validators, size } : validators;
+    // A block that says nothing against the version the source serves is taken as that version for
+    // leaving with it, never for vouching: a block with no validator between two versions must not
+    // bridge them, nor be served to another playback as if it had one.
     const generation = current && compatible(current.identity, told) ? current.identity : {};
-    const inherited: SourceIdentity = {};
-    if (generation.etag !== undefined) inherited.etag = generation.etag;
-    if (generation.lastModified !== undefined) inherited.lastModified = generation.lastModified;
-    block.identity = merged(block.sizeTold ? { ...validators, size } : validators, inherited);
+    block.generation = {};
+    if (validators.etag === undefined && generation.etag !== undefined) block.generation.etag = generation.etag;
+    if (validators.lastModified === undefined && generation.lastModified !== undefined) block.generation.lastModified = generation.lastModified;
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
     block.born = this.now();

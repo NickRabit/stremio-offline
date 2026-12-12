@@ -842,6 +842,60 @@ source for the TV.
 **Not yet done:** back-seeks into the previous conversion generation (ranked fix 9);
 keeping an idle shared read's connection through a seek (about 0.07 s per resumed read).
 
+**Review fixes (GPT Astra 6.3, before the branch was merged).** A clean-context review found
+ways the proxy could splice two versions of a file, end a response early while it looked
+complete, or keep the only connection a TV needed. Each was reproduced by a test that fails
+without its fix:
+
+- *One version per response.* A source may serve another version at the same address (a
+  debrid link re-resolved after it expired). Every continuation -- a transfer picked up after
+  a break, kept bytes and the read after them, a cached start, blocks handed on to the
+  ordinary transfer -- must start at the next byte, name the original total and carry every
+  validator (ETag, Last-Modified) the first answer carried, unchanged; otherwise the response
+  is cut, never ended. What an accepted pick-up adds (an ETag the first answer lacked) binds
+  the next one too, so two pick-ups cannot each continue the first and still differ. A CDN node
+  that serves the same bytes under another ETag costs one rebuffer, never a splice.
+- *One version per player.* Blocks, shared reads and cached answers record the version they
+  belong to (`source-identity.ts`). A fresh answer of another version drops the blocks and
+  retires the reads of the old one. An answer that arrives after a fresher one showed another
+  version -- a block, or an ordinary transfer such as a slow opening read -- is not used and
+  does not bring its version back. A block with no validator of its own leaves with the
+  version it was read under and cannot bridge two in one response, but that version never
+  vouches for its bytes: blocks without a validator serve only the playback that read them,
+  so the probe → player reuse needs an ETag or Last-Modified (the server logs it when a source
+  changes version). Blocks now expire ten minutes after their answer, however often they are
+  read. A client gone while its address is still being checked starts nothing at the source.
+- *Sizes.* A total that only echoes the range asked for never becomes the file's size: it is
+  held to the size the film's blocks or another answer told, and a first block with nothing
+  else to go on is dropped and left to the ordinary transfer, so on a host that allows one
+  connection it does not compete with it. A 206 without a Content-Length is held to its
+  Content-Range; one whose Content-Length contradicts its Content-Range is neither served nor
+  cached, and a 200 without a length is not cached as a partial start.
+- *The TV.* A probe that hangs up before the source answers stops claiming its block at once,
+  so the block yields to the TV's first read on a host that allows one connection. A TV read
+  asked open-ended (`bytes=N-`) is asked again open-ended when it is picked up or resumed, so
+  a host that turns bounded ranges down keeps serving it. A TV that drops its first read and
+  starts again gets the cached start and the rest (the continuation of a whole-file 200 is
+  checked against its Content-Length).
+- *Direct play → conversion.* Before the escalate and track routes start FFmpeg, the shared
+  reads the player dropped let go of the source (what they hold stays); a conversion read
+  turned away (429/503 or a refused connection) while such a read held the source asks again.
+- *Deadlines.* The opening read's first bytes, and the bytes read beside a WebKit read, fail
+  after the shared reads' silence time; the players waiting on them go to the source.
+- *Pick-up.* The immediate pick-up uses the same test as the final acceptance, so a host that
+  answers the right byte but stops short gets the old 400 ms wait and one more try.
+- *Memory and loops.* Kept starts go out as views of the read's chunks, with backpressure,
+  counted against a 24 MiB budget and let go of as soon as they are written; shared reads hand
+  out pieces of at most 1 MiB. A block loop that makes no progress ends instead of spinning.
+
+A second clean-context round of the same review (GPT Astra 6.3, on the fixes) found the
+repeated pick-up, the inherited validators vouching for blocks, the late opening read, the
+client gone during the address check, the untold block competing with its own fallback, the
+kept bytes held by a close listener and the contradictory lengths; all are fixed above. Two have
+no route test of their own: the address check is instant against a test host (the unit test
+that a requester already gone starts no read covers the second line of defence), and the
+listener holding bytes is a memory retention a test cannot see without a forced collection.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.

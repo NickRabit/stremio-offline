@@ -4221,8 +4221,10 @@ test("a block without a validator between blocks of two versions does not bridge
   });
   const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
   // The demuxer reads the first two blocks, then a player's read over all three asks for the third.
+  // The block without a validator cannot show it is version A: even the demuxer's own read is cut there.
   const probe = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=0-${2 * MIB - 1}` } });
-  assert.deepEqual(await bodyOf(probe), versionA.subarray(0, 2 * MIB));
+  const first = await outcomeOf(probe);
+  assert.deepEqual(first.bytes, versionA.subarray(0, first.bytes.length), "only version A's bytes went out to the demuxer");
   const read = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${MIB}-` } });
   const { complete, bytes } = await outcomeOf(read);
   assert.equal(complete, false, "the response was cut");
@@ -4246,4 +4248,105 @@ test("a source's 206 without a length that ends short is picked up, not taken as
   assert.equal(complete, true, `cut after ${bytes.length} bytes`);
   assert.deepEqual(bytes, file.subarray(10, 200_001));
   assert.ok(host.ranges.length >= 2, `the short answer was picked up; asked ${host.ranges.join(", ")}`);
+});
+
+for (const where of ["start", "seek"] as const) {
+  test(`the TV's ${where} picked up twice keeps to the version the first pick-up showed`, async (t) => {
+    const MIB = 1024 * 1024;
+    const a = filmBytes(MIB);
+    const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+    const c = Buffer.from(a.map((byte) => byte ^ 0x33));
+    // The first answer carries no validator, the first pick-up version B's, the second version C's.
+    const host = await scriptedHost(t, (req, res, index) => {
+      const file = [a, b, c][Math.min(index, 2)]!;
+      const headers: http.OutgoingHttpHeaders = { "content-type": "video/mp4" };
+      if (index === 1) headers.etag = "\"b\"";
+      if (index >= 2) headers.etag = "\"c\"";
+      if (!req.headers.range) {
+        res.writeHead(200, { ...headers, "content-length": file.length });
+        res.write(file.subarray(0, 3000));
+        return void setTimeout(() => res.destroy(), 50);
+      }
+      const part = partOf(file, String(req.headers.range));
+      res.writeHead(206, { ...part.headers, ...headers });
+      if (index >= 2) return void res.end(file.subarray(part.start, part.end + 1));
+      res.write(file.subarray(part.start, part.start + 3000));
+      setTimeout(() => res.destroy(), 50);
+    });
+    const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+    t.after(harness.close);
+    const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+    const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, ...(where === "seek" ? { range: "bytes=10-" } : {}) } });
+    const { complete, bytes } = await outcomeOf(response);
+    assert.equal(complete, false, "the response was cut");
+    assert.ok(host.ranges.length >= 3, `picked up twice; asked ${host.ranges.join(", ")}`);
+    const from = where === "seek" ? 10 : 0;
+    assert.ok(bytes.length <= 6000, `${bytes.length} bytes went out: version C's were spliced on`);
+    assert.deepEqual(bytes.subarray(3000), b.subarray(from + 3000, from + bytes.length), "after the first pick-up only version B's bytes");
+  });
+}
+
+test("an answer the source gives late, of the version a fresher answer replaced, is not served", async (t) => {
+  const a = filmBytes(1024 * 1024);
+  const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+  const host = await scriptedHost(t, async (req, res, index) => {
+    if (index === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return void answerVersion(req, res, a, "\"a\"");
+    }
+    answerVersion(req, res, b, "\"b\"");
+  });
+  const readAhead = new RemoteReadAhead();
+  const harness = await mount(readAhead, { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const url = `${host.base}/film.mp4`;
+  const resourceId = registry.mediaStream({ url } as StreamItem, ADA).resourceId;
+  const slow = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const fresh = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  assert.deepEqual(await bodyOf(fresh), b);
+  const late = await slow;
+  const { bytes } = await outcomeOf(late);
+  assert.notEqual(late.status, 200, "the late answer was served");
+  assert.equal(bytes.length, 0);
+  const key = `addon:${createHash("sha256").update(JSON.stringify([url, {}])).digest("hex")}`;
+  assert.equal(readAhead.identityOf(key)?.etag, "\"b\"", "the late answer did not bring its version back");
+});
+
+test("an answer whose length contradicts the range it names is neither served nor kept", async (t) => {
+  const file = filmBytes(1024 * 1024);
+  const host = await scriptedHost(t, (_req, res) => {
+    res.writeHead(206, { "content-type": "video/mp4", "content-range": `bytes 0-999/${file.length}`, "content-length": 500, etag: "\"a\"" });
+    res.end(file.subarray(0, 500));
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  for (let ask = 0; ask < 2; ask += 1) {
+    const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=0-999" } });
+    await bodyOf(response);
+    assert.equal(response.status, 502, `ask ${ask + 1} was answered ${response.status}`);
+  }
+  assert.equal(host.ranges.length, 2, "the second ask was not answered from a cache");
+});
+
+test("a demuxer's read whose block cannot tell the size gets through to a source that allows one connection", { timeout: 20_000 }, async (t) => {
+  const MIB = 1024 * 1024;
+  const file = filmBytes(8 * MIB);
+  // A bounded range is answered with its own end as the total and trickles; the rest of the file honestly.
+  const host = await oneConnectionHost(t, (req, res) => {
+    const range = String(req.headers.range ?? "bytes=0-");
+    const part = partOf(file, range);
+    if (/^bytes=\d+-\d+$/.test(range)) {
+      res.writeHead(206, { ...part.headers, "content-type": "video/mp4", "content-range": `bytes ${part.start}-${part.end}/${part.end + 1}` });
+      return void res.write(file.subarray(part.start, part.start + 1024));
+    }
+    answerVersion(req, res, file, "\"a\"");
+  });
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  const read = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: "bytes=0-" } });
+  assert.equal(read.status, 206, `answered ${read.status}`);
+  assert.deepEqual(await bodyOf(read), file);
 });
