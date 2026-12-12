@@ -163,6 +163,40 @@ test("a read past the known end that the host answers with a longer whole file i
   await assert.rejects(reader.take("film", 70, elsewhere(200)), (error: unknown) => error instanceof UnexpectedAnswer);
 });
 
+test("a yield to a direct read drops only blocks nobody reads, waits on, or is still asking for", async () => {
+  // From the DeepSeek review: a request waiting for a block's answer, or for its end, is not
+  // in the block's wake list all the time, and must still keep the block.
+  const reader = new RemoteReadAhead(16, 1024);
+  let answer!: () => void;
+  const slow: OpenRange = (range) => new Promise((resolve) => { answer = () => resolve(ranged([])(range, new AbortController().signal) as never); });
+  const asking = reader.fill("film", 0, slow);
+  reader.yieldTo("film");
+  assert.equal(reader.holds("film", 0, 15), true, "the request that asked for it still waits for the answer");
+  const joined = reader.take("film", 4, slow);
+  answer();
+  const block = await asking;
+  await joined;
+  const waiting = reader.settled(block);
+  reader.yieldTo("film");
+  assert.equal(block.held, true, "a request waiting for its end keeps it");
+  assert.equal(await waiting, true);
+});
+
+test("a yield to a direct read drops a block still coming in that nobody wants", async () => {
+  const reader = new RemoteReadAhead(16, 1024);
+  let push!: ReadableStreamDefaultController<Uint8Array>;
+  const trickle: OpenRange = async (range) => {
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { push = controller; } });
+    return new Response(body, { status: 206, headers: { "content-range": `bytes ${from}-${to}/${SIZE}` } });
+  };
+  const block = await reader.fill("film", 0, trickle);
+  push.enqueue(new Uint8Array(4));
+  reader.yieldTo("film");
+  assert.equal(block.held, false);
+  assert.equal(reader.holds("film", 0, 15), false);
+});
+
 test("a host that tells a larger total than the blocks knew is taken at its word", async () => {
   // From the DeepSeek review: a file that grew behind the same address must not be cut to the old size.
   const reader = new RemoteReadAhead(16, 1024);

@@ -1597,21 +1597,29 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const resumeRange = `bytes=${from + delivered}-${until !== undefined ? until : ""}`;
       // The pick-up waits on the viewer alone, as it always has; only the remembered address is
       // given a bounded turn before the source itself is asked.
-      const askAgain = (speculative = false) => fetchSource(
-        { headers: { ...headers, range: resumeRange } },
-        controller.signal,
-        () => res.destroyed || res.writableEnded || controller.signal.aborted,
-        SOURCE_HEADER_MS,
-        false,
-        speculative,
-      ).catch(() => undefined);
+      // A host that takes the pick-up and never answers has one header wait, as the first read had.
+      let waitOver = false;
+      const askAgain = async (speculative = false) => {
+        const waiting = new AbortController();
+        const timer = setTimeout(() => { waitOver = true; waiting.abort(); }, SOURCE_HEADER_MS);
+        try {
+          return await fetchSource(
+            { headers: { ...headers, range: resumeRange } },
+            AbortSignal.any([controller.signal, waiting.signal]),
+            () => res.destroyed || res.writableEnded || controller.signal.aborted,
+            SOURCE_HEADER_MS,
+            false,
+            speculative,
+          );
+        } catch { return undefined; } finally { clearTimeout(timer); }
+      };
       // The attempt at once leaves the remembered address alone (see the shared pick-up).
       let next = await askAgain(resumed === 1);
       // A pick-up asked at once that the host is not ready for -- busy, still letting the broken
       // connection go -- gets the wait it always had, and one more try.
       // A part from anywhere but the next byte is the host still busy with the old one, as a 503 is.
       const nextAt = /^bytes (\d+)-/.exec(next?.headers.get("content-range") ?? "");
-      if (resumed === 1 && (next?.status !== 206 || Number(nextAt?.[1]) !== from + delivered) && !controller.signal.aborted && !res.destroyed) {
+      if (resumed === 1 && !waitOver && (next?.status !== 206 || Number(nextAt?.[1]) !== from + delivered) && !controller.signal.aborted && !res.destroyed) {
         try { void next?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
         await sleep(SOURCE_RETRY_MS);
         next = await askAgain();

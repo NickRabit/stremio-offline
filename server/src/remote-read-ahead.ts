@@ -44,8 +44,10 @@ export interface ReadAheadBlock {
   reader?: ReadableStreamDefaultReader<Uint8Array>;
   /** Who wants the block while it is still being read (see `release`). */
   users: Set<string>;
-  /** Requests reading the block's bytes right now (see `abandon`). */
+  /** Requests reading the block's bytes right now (see `yieldTo`). */
   readers?: number;
+  /** Requests waiting on the block's answer or its end right now (see `yieldTo`). */
+  claims?: number;
 }
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
@@ -113,7 +115,8 @@ export class RemoteReadAhead {
     const block = held ?? await this.fill(key, from, open, bytes, user);
     if (held) {
       if (user !== undefined && !held.done) held.users.add(user);
-      await held.ready;
+      held.claims = (held.claims ?? 0) + 1;
+      try { await held.ready; } finally { held.claims -= 1; }
     }
     // A host that answers less than it was asked for may stop short of `offset`: the block for
     // it then starts there.
@@ -154,12 +157,15 @@ export class RemoteReadAhead {
       chunks: [], filled: 0, done: false, at: this.now(), wake: new Set(),
       ready: new Promise<void>((resolve, reject) => { answered = resolve; refused = reject; }),
       stop: controller, held: true, url: "", users: new Set(user === undefined ? [] : [user]),
+      // Its own request claims it until the answer has come: the read of it follows at once.
+      claims: 1,
     };
     block.ready.catch(() => undefined);
     const list = this.blocks.get(key) ?? [];
     list.push(block);
     this.blocks.set(key, list);
     const fail = (error: unknown): never => {
+      block.claims! -= 1;
       clearTimeout(timer);
       block.failed = error;
       this.drop(key, block);
@@ -196,6 +202,7 @@ export class RemoteReadAhead {
     block.sizeTold = !echo || size === known;
     block.contentType = response.headers.get("content-type") ?? undefined;
     block.url = response.url;
+    block.claims! -= 1;
     answered();
     void this.pour(key, block, response.body, controller.signal).finally(() => clearTimeout(timer));
     return block;
@@ -231,7 +238,10 @@ export class RemoteReadAhead {
 
   /** Resolves once the block has every byte it was to hold (true) or has failed (false). */
   async settled(block: ReadAheadBlock): Promise<boolean> {
-    while (!block.done && block.failed === undefined) await new Promise<void>((resolve) => { block.wake.add(resolve); });
+    block.claims = (block.claims ?? 0) + 1;
+    try {
+      while (!block.done && block.failed === undefined) await new Promise<void>((resolve) => { block.wake.add(resolve); });
+    } finally { block.claims -= 1; }
     return block.done;
   }
 
@@ -263,7 +273,7 @@ export class RemoteReadAhead {
    *  allows one connection gets it back for a request that goes to it directly. */
   yieldTo(key: string): void {
     for (const block of [...(this.blocks.get(key) ?? [])]) {
-      if (block.done || block.failed !== undefined || !block.held || (block.readers ?? 0) > 0 || block.wake.size > 0) continue;
+      if (block.done || block.failed !== undefined || !block.held || (block.readers ?? 0) > 0 || (block.claims ?? 0) > 0 || block.wake.size > 0) continue;
       this.drop(key, block);
     }
   }
