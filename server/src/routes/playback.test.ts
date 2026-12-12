@@ -2528,11 +2528,19 @@ test("a source that refuses the bytes before Safari's read on a second connectio
   const file = filmBytes(24 * MIB);
   const last = file.length - 1;
   let open = 0;
-  const host = await trackedHost(t, (req, res) => {
-    if (open > 0) return void res.writeHead(429).end();
+  // The first read's last byte waits for the lead, so the lead always finds the connection taken,
+  // however fast the machine sends the rest.
+  let leadAsked!: () => void;
+  const lead = new Promise<void>((resolve) => { leadAsked = resolve; });
+  const host = await trackedHost(t, (req, res, index) => {
+    if (open > 0) { leadAsked(); return void res.writeHead(429).end(); }
     open += 1;
     res.once("close", () => { open -= 1; });
-    answerPart(req, res, file, "video/mp4");
+    if (index > 0) return void answerPart(req, res, file, "video/mp4");
+    const part = partOf(file, String(req.headers.range));
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": part.end - part.start + 1, "content-range": `bytes ${part.start}-${part.end}/${file.length}` });
+    res.write(file.subarray(part.start, part.end));
+    void Promise.race([lead, new Promise((resolve) => setTimeout(resolve, 2_000))]).then(() => res.end(file.subarray(part.end, part.end + 1)));
   });
   const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
   t.after(harness.close);
@@ -3183,7 +3191,9 @@ test("a source that answers past what was asked for hands the browser only its o
   assert.equal(answer.headers.get("content-range"), `bytes ${from}-${to}/${file.length}`);
   assert.equal(answer.headers.get("accept-ranges"), "bytes");
   assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1));
-  // The bytes before the read come beside it, read from that host only as far as asked.
+  // The bytes before the read come beside it, read from that host only as far as asked. The read
+  // may have ended before that request reaches the host.
+  for (let waited = 0; ranges.length < 2 && waited < 2_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(ranges, [`bytes=${from}-${to}`, `bytes=${from - 3 * 1024 * 1024}-${from - 1}`]);
 });
 
