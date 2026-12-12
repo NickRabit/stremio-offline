@@ -950,6 +950,17 @@ recorded is not dropped when one is. Only two versions of the same size, served 
 validator on their parts, would get through that way. Nothing tells those apart, whichever
 order they come in.
 
+A Grok review of the same fixes found three more, each now fixed with a test that fails without
+the fix:
+- *Handing on a cached start.* A cached start is now handed on only to an answer that does not
+  name another version than the one it was read under.
+- *Reads kept from before the first validator.* When a source is first seen with a validator,
+  the shared reads and cached answers kept from before it, with none of their own, take that
+  version as their generation. They then leave with it.
+- *A read of the last bytes whose head gives no start.* When the answer's Content-Range has no
+  total (`bytes a-b/*`), nothing places its bytes in the file. The answer is neither picked up nor
+  kept, and a break cuts the response.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.

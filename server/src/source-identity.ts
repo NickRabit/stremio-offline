@@ -71,6 +71,14 @@ export const inherited = (identity: SourceIdentity, known: SourceIdentity | unde
   return generation;
 };
 
+/** The generation to give an answer kept from before `known` was recorded: none when the answer
+ *  carries a validator, or was already given one, or contradicts `known`. */
+export const lateGeneration = (identity: SourceIdentity | undefined, generation: SourceIdentity | undefined, known: SourceIdentity): SourceIdentity | undefined => {
+  if (validated(identity) || validated(generation) || !compatible(identity, known)) return undefined;
+  const late = inherited(identity ?? {}, known);
+  return validated(late) ? late : undefined;
+};
+
 /** Whether an identity says enough to trust that another request for the same address got the
  *  same bytes: without a validator, only the size would vouch for it. */
 export const validated = (identity: SourceIdentity | undefined): boolean => !!identity && (identity.etag !== undefined || identity.lastModified !== undefined);

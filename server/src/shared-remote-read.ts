@@ -7,7 +7,7 @@
  *  few seconds. A request anywhere else gets a read of its own, and the reads nobody follows any
  *  more are closed first, so a seek never competes with the place it left. */
 
-import { compatible, merged, type SourceIdentity } from "./source-identity.js";
+import { compatible, lateGeneration, merged, type SourceIdentity } from "./source-identity.js";
 
 /** The read could not be shared: the source answered with something other than the part of the
  *  file that was asked for, or the request that opened it went away first. */
@@ -455,6 +455,14 @@ export class SharedRemoteReads {
   /** Whether a read of `key` could answer a request for `offset` through `end`. */
   covers(key: string, offset: number, end?: number, current?: SourceIdentity): boolean {
     return (this.reads.get(key) ?? []).some((read) => read.covers(offset, end, current));
+  }
+
+  /** The source of `key` was first seen with a validator: reads from before it, with none of
+   *  their own, leave with that version (see source-identity `inherited`). */
+  stamp(key: string, known: SourceIdentity): void {
+    for (const read of this.reads.get(key) ?? []) {
+      if (read.answer) read.answer.generation = lateGeneration(read.answer.identity, read.answer.generation, known) ?? read.answer.generation;
+    }
   }
 
   /** A fresh answer for `key` showed `identity`: reads of another version take no new request,

@@ -31,7 +31,7 @@ import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
 import { SharedReadUnusable, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
-import { compatible, continues, identityOf, inherited, merged, parseContentRange, type ContentRange, type SourceIdentity } from "../source-identity.js";
+import { compatible, continues, identityOf, inherited, merged, parseContentRange, validated, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
@@ -1028,6 +1028,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     let alreadySent = 0;
     /** The version the bytes already sent belong to: whatever follows them must continue it. */
     let sentIdentity: SourceIdentity | undefined;
+    /** The validators of the version a cached start was read under, when it carried none. */
+    let sentGeneration: SourceIdentity | undefined;
     // Blocks are kept under the source itself, not under the resource that read them: the
     // detail's probe of a film and the player's session reach it through different resources,
     // and the player's first reads are the very bytes the probe has just read.
@@ -1352,6 +1354,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       if (!res.write(held.bytes) && !await waitForDrainOrClose(res)) return;
       alreadySent = held.bytes.length;
       sentIdentity = held.identity;
+      sentGeneration = held.generation;
       log("DEBUG", "Served a read the source had already answered", { req: req.id, range: askedRange || "whole file", bytes: alreadySent, whole: held.complete });
       if (held.complete) return void res.end();
       // The moment's grace is what tells a header probe from a reader that wants the film.
@@ -1650,6 +1653,12 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // what this request continues is checked below.
     if (!remoteReadAhead.observe(blockKey, published)) log("INFO", "The source now serves another version of the file", { req: req.id, url: raw });
     sharedReads.retire(cacheKey, published);
+    // What was kept from before the source's first validator was known leaves with its version.
+    const recorded = currentIdentity();
+    if (validated(recorded)) {
+      sharedReads.stamp(cacheKey, recorded!);
+      rangeCache.stamp(cacheKey, recorded!);
+    }
     // A total that only echoes the bounded range asked for is not passed on as the file's size
     // when the size is already known (see `echoed`).
     const knownSize = remoteReadAhead.sizeOf(blockKey);
@@ -1674,6 +1683,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const sentRange = lastBytes ? parseContentRange(String(res.getHeader("content-range") ?? "")) : undefined;
     const from = (lastBytes ? sentRange?.start ?? 0 : Number(asked?.[1] || 0)) + alreadySent;
     const until = lastBytes ? sentRange?.end : asked?.[2] ? Number(asked[2]) : undefined;
+    /** A part of the last bytes whose head does not say where it starts: it can be neither picked
+     *  up nor kept, since nothing places its bytes in the file. */
+    const unplaced = lastBytes && res.statusCode === 206 && !sentRange;
     const answeredRange = upstream.status === 206 ? parseContentRange(upstream.headers.get("content-range")) : undefined;
     // A 206 without a length is held to the range it names: ending before it is a break, not the end.
     let expected = Number(upstream.headers.get("content-length") ?? "") || (answeredRange ? answeredRange.end - answeredRange.start + 1 : undefined);
@@ -1688,7 +1700,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const promised = head ?? (res.statusCode === 200 && Number.isSafeInteger(length) && length > 0 ? { start: 0, end: length - 1, total: length } : undefined);
       const before = merged(sentIdentity, promised ? { size: promised.total } : {});
       if (upstream.status !== 206 || !promised || !answeredRange || answeredRange.start !== from || answeredRange.end < promised.end
-        || answeredRange.total !== promised.total || !continues(before, answerIdentity) || !upstream.body) {
+        || answeredRange.total !== promised.total || !continues(before, answerIdentity)
+        || !compatible(merged(before, sentGeneration), answerIdentity) || !upstream.body) {
         try { void upstream.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
         log("WARN", "The source handed on the wrong part of the file", { req: req.id, url: raw, status: upstream.status, range: headers.range, answered: upstream.headers.get("content-range") });
         return void res.destroy();
@@ -1822,7 +1835,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     }
     let delivered = 0;
     // Worth keeping only while it is still short: a longer read is the picture going by.
-    let keep: Buffer[] | undefined = req.method === "GET" ? [] : undefined;
+    let keep: Buffer[] | undefined = req.method === "GET" && !unplaced ? [] : undefined;
     let kept = 0;
     for (let resumed = 0; ; ) {
       let broke: unknown;
@@ -1862,7 +1875,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         break;
       }
-      if (resumed >= SOURCE_RESUMES || expected === undefined || !short) {
+      if (resumed >= SOURCE_RESUMES || expected === undefined || !short || unplaced) {
         noteQuiet(resource.parent ?? resource.id);
         log("WARN", "The transfer from the source broke off", {
           req: req.id, url: raw, range: req.headers.range, delivered, expected, resumed,
