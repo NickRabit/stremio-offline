@@ -904,7 +904,12 @@ the film; `fill` no longer leaves an abort listener holding its block for the li
 read; a kept start that goes unused is let go of at once; the late check ignores an echoed total;
 and a block one playback may not be served from no longer stops the WebKit lead being read beside
 its read. Each has a test that fails without it, except the unused kept start, which needs every
-shared read slot taken by readers at once.
+shared read slot taken by readers at once. A last check of that fix (again a fresh Claude agent)
+found no blocker; the request asked once more now passes on a 416 (the new version may be
+shorter, with a test) and refuses a playlist by its path too (a guard no debrid host has
+needed, without a test of its own). Left as they are, since they only cost speed in
+the rare case of a version change: the retried read is an ordinary transfer rather than a
+shared one, and it has no busy-host retry of its own.
 
 ### Not a problem
 

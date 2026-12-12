@@ -1617,7 +1617,16 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           throw error;
         } finally { clearTimeout(timer); }
         if (res.destroyed || res.writableEnded) { await upstream.body?.cancel().catch(() => undefined); return; }
-        if (![200, 206].includes(upstream.status) || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")) {
+        // The version changed, so the file may now end before the range asked for.
+        if (upstream.status === 416) {
+          await upstream.body?.cancel().catch(() => undefined);
+          const range = upstream.headers.get("content-range");
+          if (range && /^bytes \*\/\d+$/.test(range)) res.setHeader("content-range", range);
+          return void res.status(416).end();
+        }
+        // Nor is it classified as a film again: anything but one is not served.
+        if (![200, 206].includes(upstream.status) || PLAYLIST_TYPE.test(upstream.headers.get("content-type") ?? "")
+          || /\.(m3u8|mpd)$/i.test(new URL(upstream.url || raw).pathname)) {
           await upstream.body?.cancel().catch(() => undefined);
           return void res.status(502).setHeader("content-length", "0").end();
         }

@@ -4323,6 +4323,58 @@ for (const before of ["a version was recorded", "no version was recorded yet"] a
   });
 }
 
+test("the TV's seek whose answer names a version replaced while it waited is asked again for its own range", async (t) => {
+  const a = filmBytes(1024 * 1024);
+  const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+  const host = await scriptedHost(t, async (req, res, index) => {
+    if (index === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return void answerVersion(req, res, a, "\"a\"");
+    }
+    answerVersion(req, res, index === 0 ? a : b, index === 0 ? "\"a\"" : "\"b\"");
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const first = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=0-99" } });
+  assert.deepEqual(await bodyOf(first), a.subarray(0, 100));
+  const slow = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=1000-" } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const fresh = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  assert.deepEqual(await bodyOf(fresh), b);
+  const late = await slow;
+  assert.equal(late.status, 206, `answered ${late.status}`);
+  assert.equal(late.headers.get("content-range"), `bytes 1000-${b.length - 1}/${b.length}`);
+  assert.deepEqual(await bodyOf(late), b.subarray(1000));
+  assert.equal(host.ranges[3], "bytes=1000-", `asked ${host.ranges.join(", ")}`);
+});
+
+test("the TV's seek past the end of the version a late answer was replaced by gets the source's 416", async (t) => {
+  const a = filmBytes(1024 * 1024);
+  const b = Buffer.from(filmBytes(512 * 1024).map((byte) => byte ^ 0x5a));
+  const host = await scriptedHost(t, async (req, res, index) => {
+    if (index === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return void answerVersion(req, res, a, "\"a\"");
+    }
+    if (index >= 3) return void res.writeHead(416, { "content-range": `bytes */${b.length}` }).end();
+    answerVersion(req, res, index === 0 ? a : b, index === 0 ? "\"a\"" : "\"b\"");
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const first = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=0-99" } });
+  await bodyOf(first);
+  const slow = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=700000-" } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const fresh = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  assert.deepEqual(await bodyOf(fresh), b);
+  const late = await slow;
+  await bodyOf(late);
+  assert.equal(late.status, 416);
+  assert.equal(late.headers.get("content-range"), `bytes */${b.length}`);
+});
+
 test("the TV's start from a host that sends no length is not kept as a cached start", async (t) => {
   const file = filmBytes(2 * 1024 * 1024);
   const host = await scriptedHost(t, (_req, res) => {
