@@ -1,8 +1,11 @@
 # Trakt and Simkl
 
 Status: next (owner, 2026-12-12); its prerequisite, watch history, shipped in
-0.7.235. Written on 2026-12-10 against `main` at 0.7.230. Nothing here
-is built yet. It builds on [watch history](watch-history-spec.md), which the
+0.7.235. Written on 2026-12-10 against `main` at 0.7.230 and revised on
+2026-12-12 against 0.7.238 after a code analysis of slice 1 and two
+independent reviews of it (DeepSeek, Grok): the vault, the outbox storage,
+the identity rules, the account lifecycle and Trakt's API changes of
+October 2026. Nothing here is built yet. It builds on [watch history](watch-history-spec.md), which the
 owner chose on 2026-12-10 to build first: imports land in its per-episode
 watched state and sends start from it. Facts about Trakt and Simkl were read from their public
 documentation on 2026-12-10 (see [Sources](#sources)); nothing was measured
@@ -36,7 +39,14 @@ keeping two histories by hand.
 - **What is sent.** A film or episode watched to the end (the existing
   finished threshold, 94 %) is added to the service's history. Nothing is sent
   while **Remember where you stopped** is off, for a shuffled title, or for a
-  file without a known IMDb or TMDB identity.
+  file without a known IMDb or TMDB identity. A film or episode the account
+  marks watched by hand is sent with the date it was released, not today, so
+  marking an old series does not fill the service's history with views
+  dated today (owner, 2026-12-12).
+- **Not from media servers in v1.** Plays and marks of Jellyfin, Emby and
+  Plex items are not sent: those servers have their own Trakt plugins, and
+  sending from both would record every view twice (owner, 2026-12-12). The
+  Connected services card says so.
 - **What is read.** Once at connection and then periodically: watched films,
   watched episodes, unfinished playback positions and the watchlist.
 - **Never destructive.** Reading from the service only adds to what is here.
@@ -97,24 +107,38 @@ positions (`progress`, newest 60). An import maps onto them:
 ## Which Trakt app the requests use
 
 Every Trakt request carries a `client_id` of an app registered at
-app.trakt.tv. Two ways are possible:
+app.trakt.tv. Two ways are possible, and both are used (decided 2026-12-10,
+confirmed 2026-12-12):
 
-1. **The project registers one app and ships its client id** (decided on
-   2026-12-10). Every adult account can connect with no setup at all: nobody
-   has to visit app.trakt.tv first. The app is owned by the project
-   maintainer, who links a GitHub account to it (required for all apps from
-   2027-01-01).
+1. **The project registers one app and ships its client id.** Every adult
+   account can connect with no setup at all: nobody has to visit
+   app.trakt.tv first. The owner creates the app (creating one has required
+   Trakt VIP since about 2026-07-30, by third-party reports) and links a
+   GitHub account to it before 2027-01-01: from that day Trakt unapproves
+   every app without one and signs its users out. Until the owner supplies
+   the client id, the build ships none and Connect asks the administrator
+   for one.
 2. **The administrator may override it** with the client id of their own app
    in **Settings → Services**, beside the TMDB and MDBList keys, for example
    to keep their installation within limits of its own. The settings page
    links to app.trakt.tv with the redirect value to enter
    (`urn:ietf:wg:oauth:2.0:oob`; the device flow needs no redirect).
 
-Two conditions are checked at the start of slice 1, and if either fails the
-shipped default is dropped and the administrator's own app becomes required:
-the device token exchange must work without the client secret (a secret can
-never sit in open-source code), and Trakt's API use policy must allow one
-client id to be used by unrelated self-hosted installations.
+**No client secret.** Trakt made `client_secret` optional and deprecated on
+every `/oauth` body, device token and refresh included, on 2026-10-02, and
+apps created since then are issued none. Nothing stores, configures or sends
+a secret. The client id is public: it may be returned to administrators and
+travel in the settings backup.
+
+**Community app limit.** A free Trakt account may connect only a limited
+number of community apps; at the limit, Trakt refuses ours until the person
+disconnects another one. Only Trakt's paid Developer Premium plan
+($149/month) lifts that for an app; the owner accepted the limit on
+2026-12-12. Connect shows Trakt's refusal in plain words.
+
+**Shared client id.** Trakt has published no policy for one client id used
+by unrelated self-hosted installations; a Premium usage policy is announced.
+The administrator override is the fallback if Trakt objects.
 
 Simkl's PIN flow needs only a `client_id`, no secret; the same arrangement
 applies.
@@ -123,8 +147,12 @@ applies.
 
 ### Trakt
 
-All OAuth routes are on `https://auth.trakt.tv` (Trakt requires it for every
-app from 2027-02-01; build directly against it):
+All OAuth routes are on `https://auth.trakt.tv` (Trakt enforces it from
+2027-02-01; build directly against it). Every call to Trakt carries
+`trakt-api-version: 2`, `trakt-api-key: <client id>` and an honest
+`User-Agent` (`stremio-offline/<version>`); the server never poses as a
+browser. A 403 with an HTML body (Cloudflare) is a transient "Trakt refused
+the request", not a reason to ask for a new sign-in.
 
 1. `POST /oauth/device/code` with the client id → `device_code`,
    `user_code`, `verification_url`, `expires_in`, `interval`.
@@ -137,14 +165,20 @@ app from 2027-02-01; build directly against it):
 
 Consequences for the implementation:
 
-- Refreshes for one account run strictly one at a time (a per-account lock),
-  and the new pair is written to storage **before** it is used. A crash
+- One **lifecycle gate** per account serialises refresh, send, disconnect,
+  connect completion and account cleanup. Refreshes therefore run strictly
+  one at a time, and the new pair is written to storage **before** it is
+  used. A crash
   between receiving and writing loses the link; that is accepted and shown as
   "sign in again", never retried with the dead refresh token.
 - Refresh ahead of expiry (for example when less than a day is left), on the
   periodic sync, so an idle account does not drift into an expired token.
 - `invalid_grant` or a revoked app marks the link **needs sign-in**, stops
   sends (they stay queued) and raises one notification to the account.
+- Under the gate, after every await, the server sends or stores only if the
+  account still exists, is an enabled adult and still holds that link. A
+  disconnect or cleanup aborts and awaits an in-flight request first; a 401
+  that arrives after the link was removed changes nothing.
 
 ### Simkl
 
@@ -161,41 +195,79 @@ interface.
   encrypted token pair, its expiry and the last activity timestamps. The time
   of the last sync is kept in memory and written only when a sync changed
   something (no NAS write every three hours for nothing).
-- The tokens go into the same file-per-secret vault as media-server
-  passwords (`server/src/media-server-secrets.ts`), with a new binding kind
-  (`tracker`, user id, provider) in the additional authenticated data. The
-  vault's key file is today created only on the first remote login; it is
-  also created on the first tracker link.
-- The administrator's Trakt client secret, if one is needed, follows the
-  `tmdbApiKey` rules: never returned by `GET /api/settings`, never in the
-  settings backup or configuration export.
+- The tokens go into a vault of their own, `DATA_DIR/tracker-secrets`,
+  with the same envelope format and the same key file as the media-server
+  vault (`server/src/media-server-secrets.ts`), and an additional
+  authenticated data of their own purpose (`tracker`, user id, provider,
+  service user id). Not the media-server directory: its startup
+  reconciliation (`MediaServerManager.reconcileVault`) deletes every entry
+  no media connection binds, so a token there would be gone after the next
+  start. The tracker store reconciles its own directory against
+  `tracker_links` and never the other one.
+- The key file is created at startup on a genuine first run
+  (`prepareContainerMediaKey`), so a link needs no key step of its own. The
+  check that declines to create a key over existing ciphertext
+  (`hasCredentialEvidence`) must count entries in either vault. When the key
+  is missing or unreadable, Connect refuses with a clear error and stores
+  nothing.
+- **Outbox rows** live on `UserData` as an optional `trackerOutbox` map,
+  diffed into a `tracker_outbox` table as a third kind of watch row: the same
+  `database.batch`, the same cold strip and the same crash journal
+  (`watchedPending`) as the watched maps. The row holds only what must survive a restart: provider,
+  kind, ids, season, episode, `watchedAt` (or `released`) and `queuedAt`.
+  Attempts and the next try stay in memory, so a retry writes nothing; the
+  acknowledged rows of one batch are deleted in one write. The table is a
+  new migration, and like `watched_items` it makes an older build refuse the
+  database; rollback needs the pre-upgrade copy.
+- With the store in JSON-only mode (no SQLite), watch history is off, and so
+  are trackers: link state says so, Connect is hidden and refused, no worker
+  runs.
 - No token appears in an API answer, log line or diagnostics bundle.
   Restoring a settings backup restores no link.
-- **Lifecycle**: deleting an account deletes its link rows, its vault entries
-  and its outbox in the journaled delete write; an account made a child or
-  disabled loses its links and outbox the same way (the worker also skips
-  disabled accounts). Disconnecting revokes the token at the service first,
+- **Lifecycle**: deleting an account, making it a child or disabling it
+  removes its link rows, vault entries and outbox. The outbox goes with the
+  account's user data in the journaled write; links and vault entries are
+  removed in the hooks that run after it (`deleteUserAccess`,
+  `permissionsChanged` in `index.ts`), awaited under the lifecycle gate and
+  retried on failure, never fired and forgotten. Disable needs its own call:
+  today `permissionsChanged` cleans up only on a change to a child. Disconnecting revokes the token at the service first,
   then deletes it here even when the revocation fails.
 
 ## Sending: an outbox, not a fire-and-forget call
 
 When a title becomes watched, by a counted play (one per playback, see
 [counting a play](watch-history-spec.md#counting-a-play)) or by *Mark watched*,
-the same store batch adds one outbox row for each connected service of that
-account: `tracker_outbox (id, user_id, provider, item, watched_at, attempts,
-next_at)`. A rewatch is a new counted play and sends a new view. `watched_at`
-is the time of the play, or now for a mark by hand, and is stored in the row
-so every retry sends the same view. Nothing is queued for a mark made while
-**Remember where you stopped** is off.
+the same store mutator adds one outbox row for each connected service of that
+account (see [Storage](#storage)): inside the same `updateData` call that
+changed the watched row, never in a second write, and only when
+`recordFinishedPlay` or `markItem` reported a change to *watched*. A rewatch
+is a new counted play and sends a new view. `watched_at` is the time of the
+play, or `released` for a mark by hand (Trakt then uses the release date),
+and is stored in the row so every retry sends the same view.
+
+- **Remember where you stopped.** `POST /api/progress` already records
+  nothing while it is off. `POST /api/watched` still writes a hand mark then,
+  so the outbox step checks the preference itself and queues nothing.
+- **Media servers.** A counted play whose report carries a media-server
+  writer (`remote` in the body of `POST /api/progress`, a catalogue title
+  played from a Jellyfin, Emby or Plex version) is not queued, and the
+  media-server item state (`MediaServerPersonal`) is not hooked at all.
+- **Restricted mode** refuses Connect and Disconnect like the Plex code
+  (they are not in `ALLOWED_MUTATIONS`); counted plays still queue, because
+  `POST /api/progress` is allowed there.
 
 A single worker delivers the outbox:
 
 - Trakt allows one POST per second per token; the worker sends in batches to
   `POST /sync/history` (several items per call), at most one call per second
   per account, and honours `Retry-After` on 429.
-- An item is identified by every id we know (`imdb`, `tmdb`, and for an
-  episode the show's ids plus season and episode). A title without either id
-  is not queued at all.
+- An item is identified by the ids the mutator actually stored, accepted only
+  when they are `tt…` (IMDb) or `tmdb:N`: for an episode the show's ids plus
+  season and episode. `titleIdentity()` canonicalises aliases and is not a
+  filter: addon ids such as `kitsu:…` and local series ids (`local:…`) pass
+  through it and are not queued, only counted as "not sendable". The season
+  and episode are the stored ones, which for a library file come from its
+  file name first.
 - Network errors and 5xx retry with backoff for up to seven days, then the row
   is dropped and counted in the account's "could not send" figure.
 - A 4xx other than 401, 420 and 429 drops the row at once (the service will
@@ -203,6 +275,12 @@ A single worker delivers the outbox:
   420 (an account limit on the service) keeps the row and says so.
 - Items written by an import are marked as imported and never queued, so a
   read never echoes back as a send.
+- **At least once.** A stop after Trakt accepted a batch but before its rows
+  were deleted here sends them again after the restart, which Trakt records
+  as a second view. Accepted: the window is one request, and checking
+  Trakt's history on every start would cost more than it saves.
+- The worker starts after the tracker store has loaded; shutdown aborts it
+  and awaits its request and delete before the database closes.
 
 The Android TV app and the desktop apps report progress to the same route, so
 they send through the same outbox without any client change.
@@ -220,7 +298,8 @@ they send through the same outbox without any client change.
   only when its removal or reset time moved, as Trakt advises. Our own sends
   move `watched_at` every few hours for an active viewer, so re-reading the
   whole watched list on that signal would be wasteful.
-- GET calls stay well under Trakt's 500 per five minutes per token; the worker
+- GET calls stay well under Trakt's limit per token (500 per five minutes
+  in its documentation, 1,000 in a maintainer's later answer); the worker
   reads the `X-Ratelimit` header rather than assuming the figure.
 - Imported titles that this app cannot resolve to an IMDb or TMDB id are
   skipped and counted, not stored half-identified.
@@ -239,10 +318,15 @@ contract.
 
 - Child accounts: no connect option, no outbox, no import; the routes refuse
   them through the child allow-list.
-- Ordinary accounts may connect their own link. The new routes must be added
-  to `USER_ALLOWED` in `server/src/roles.ts`.
+- Ordinary accounts may connect their own link. Every account route
+  (`GET /api/trackers`, `POST`, `GET` and `DELETE /api/trackers/trakt/connect`,
+  `DELETE /api/trackers/trakt`) must be added to `USER_ALLOWED` in
+  `server/src/roles.ts`, none to `CHILD_ALLOWED`, and the administrator's
+  `DELETE /api/users/:id/trackers/:provider` to `ADMIN_ONLY` in
+  `roles.test.ts`. Every account route reads the session's own account.
 - An administrator sees in **Settings → Users** whether an account has a
-  link, never its tokens, and can disconnect it.
+  link (a flag, the service user name and the state, never a token or a
+  vault reference) and can disconnect it.
 
 ## Stremio and Nuvio accounts directly
 
@@ -286,6 +370,19 @@ Decided by the owner on 2026-12-10:
 Decided on 2026-12-10: the per-episode watch history comes first, as its own
 step ([watch history](watch-history-spec.md)).
 
+Decided by the owner on 2026-12-12, after the slice-1 analysis:
+
+6. **The project app** stays: the owner creates it, with Trakt VIP, and links
+   GitHub before 2027-01-01. The community app limit of free Trakt accounts
+   is accepted; no Developer Premium.
+7. **No client secret** anywhere: Trakt deprecated it.
+8. **Media servers**: v1 sends neither plays nor hand marks of Jellyfin,
+   Emby or Plex items.
+9. **Marks by hand** are sent with the release date (`watched_at:
+   released`), counted plays with their real time.
+10. **Trakt honestly**: a registered app and an honest `User-Agent`; never a
+    disguise to get past Trakt's bot protection.
+
 ## Security review checklist
 
 - Tokens encrypted at rest, bound to account and provider, never in an API
@@ -293,7 +390,10 @@ step ([watch history](watch-history-spec.md)).
 - The client never talks to Trakt or Simkl; every call goes through the server.
 - Single-use refresh tokens: one refresh at a time per account, persisted
   before use.
-- A disconnected or deleted account leaves no token and no queued send.
+- A disconnected, deleted, disabled or child account leaves no token and no
+  queued send, and no request leaves after the cleanup has started.
+- Tracker tokens never sit in the media-server vault directory, and each
+  vault's reconciliation touches only its own directory.
 - Imports cannot reveal a title the account may not see: they only write the
   account's own personal rows, and Home resolves tiles through the account's
   own grants as for any catalogue row.
@@ -312,7 +412,20 @@ endpoints and never call the real services in CI.
    disconnect on the web and desktop, refresh with the per-account lock, link
    state in Settings → Account and in Settings → Users, and the outbox with its
    delivery worker (batching, backoff, the 401/420/429 rules). One slice, so no
-   release shows a "connected" state that does nothing.
+   release shows a "connected" state that does nothing. Built in three
+   steps on one pull request, released together:
+   - **1a, server core**: the tracker vault and key evidence, the
+     `tracker_links` store, the `trackerOutbox` map, table, journal and
+     migration, the queue step in `POST /api/progress` and
+     `POST /api/watched`, the Trakt client and the delivery worker against
+     a fake Trakt; no route yet.
+   - **1b, routes and lifecycle**: device-code connect, link state,
+     disconnect, the administrator's view and disconnect, the client id in
+     Settings → Services and the backup, roles, restricted mode, the
+     lifecycle gate and the delete, child and disable cleanup, startup and
+     shutdown.
+   - **1c, web and desktop**: the Connected services card, the Services
+     field, the Users indicator, all ten catalogues.
 2. **Import and incremental sync** — first full read, `last_activities`,
    mapping into `watched_items`, the show pointer and `progress`, the counts
    of skipped items, **Sync now**.
@@ -336,9 +449,11 @@ Stremio import.
 
 ## Open questions to settle in slice 1
 
-- Whether Trakt's device token exchange still requires the client secret, now
-  that the secret is deprecated for user sign-in. If not, the Services page
-  asks only for the client id.
+- Answered on 2026-12-12: the device token exchange needs no client secret
+  (trakt-api PR #974). Still to confirm against the live API: whether the
+  device token request takes a `code_verifier`, as the PR's commit text
+  says and a third-party report denies.
+- Whether `watched_at: released` is accepted for episodes as well as films.
 - The default `interval` and `expires_in` Trakt returns, and the lifetime of a
   refresh token.
 - The size of the free account's community-app limit, and whether hitting it
@@ -367,3 +482,15 @@ Read on 2026-12-10:
   [stremio-core](https://github.com/Stremio/stremio-core) (`types/api/request.rs`,
   `types/library/library_item.rs`).
 - Nuvio: [NuvioMedia on GitHub](https://github.com/NuvioMedia).
+
+Read on 2026-12-12:
+
+- Trakt: [PR #974](https://github.com/trakt/trakt-api/pull/974) (client
+  secret deprecated, 2026-10-02),
+  [discussion #1031](https://github.com/trakt/trakt-api/discussions/1031)
+  (Developer Premium, community app limit),
+  [discussion #898](https://github.com/trakt/trakt-api/discussions/898)
+  (deleted apps, user reports).
+- Third-party reports: [SuggestArr #508](https://github.com/giuseppe99barchetta/SuggestArr/issues/508)
+  (no secret issued since 2026-10-01),
+  [VIP-only app creation](https://koimsurai.com/en/blog/trakt-api-cutoff-migrate-to-simkl).
