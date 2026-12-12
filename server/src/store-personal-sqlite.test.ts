@@ -7,6 +7,7 @@ import { Store, type State } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
 import type { UserData, UserRecord } from "./users.js";
 import { watchedFloorsOf, watchedItemKey, watchedItemsOf, type WatchedFloor, type WatchedItem } from "./watch-history.js";
+import type { OutboxEntry } from "./trackers/types.js";
 
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
@@ -856,6 +857,90 @@ test("an unchanged watched write issues no watched statement", async (t) => {
     state.userData![ADA]!.watched = { ...(state.userData![ADA]!.watched ?? {}), [key]: { ...item } };
   });
 
+  assert.equal(batches.length, 0);
+});
+
+test("tracker outbox rows share the watched batch, survive a restart and stay out of state.json", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const batches: Statement[][] = [];
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(observingBatch(fixtureState.database, batches));
+  await store.load();
+  batches.length = 0;
+  const watchedKey = watchedItemKey("movie", "tt910", 0, 0);
+  const watched: WatchedItem = {
+    played: 1,
+    plays: 1,
+    lastPlayed: "2026-02-01T00:00:00.000Z",
+    origin: "play",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  const entry: OutboxEntry = {
+    provider: "trakt",
+    kind: "movie",
+    ids: { imdb: "tt910" },
+    season: 0,
+    episode: 0,
+    watchedAt: "2026-02-01T00:00:00.000Z",
+    queuedAt: "2026-02-01T00:00:00.000Z",
+  };
+
+  await store.update((state) => {
+    const data = state.userData![ADA]!;
+    data.watched = { ...(data.watched ?? {}), [watchedKey]: watched };
+    data.trackerOutbox = { ...(data.trackerOutbox ?? {}), outbox1: entry };
+  });
+
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("INSERT INTO watched_items")).length, 1);
+  assert.equal(batches[0]!.filter((statement) => statement.sql.startsWith("INSERT INTO tracker_outbox")).length, 1);
+  assert.deepEqual(
+    await fixtureState.database.get("SELECT data FROM tracker_outbox WHERE user_id = ? AND id = ?", [ADA, "outbox1"]),
+    { data: JSON.stringify(entry) },
+  );
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, unknown>;
+  assert.equal("watchedPending" in saved, false);
+  assert.equal(Object.prototype.hasOwnProperty.call((saved.userData as Record<string, any>)[ADA], "trackerOutbox"), false);
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(restarted.userData(ADA).trackerOutbox, { outbox1: entry });
+});
+
+test("the watch journal restores an outbox row and an unchanged outbox write issues no statement", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const first = new Store(fixtureState.dataDir);
+  first.attachDatabase(fixtureState.database);
+  await first.load();
+  const entry: OutboxEntry = {
+    provider: "trakt",
+    kind: "episode",
+    ids: { imdb: "tt911" },
+    season: 2,
+    episode: 3,
+    watchedAt: "released",
+    queuedAt: "2026-02-02T00:00:00.000Z",
+  };
+  const saved = JSON.parse(await readFile(fixtureState.file, "utf8")) as Record<string, unknown>;
+  saved.watchedPending = [[JSON.stringify(["outbox", ADA, "outbox2"]), JSON.stringify(entry)]];
+  await writeFile(fixtureState.file, JSON.stringify(saved, null, 2));
+
+  const restarted = new Store(fixtureState.dataDir);
+  restarted.attachDatabase(await fixtureState.reopen());
+  await restarted.load();
+  assert.deepEqual(restarted.userData(ADA).trackerOutbox, { outbox2: entry });
+
+  const batches: Statement[][] = [];
+  const unchanged = new Store(fixtureState.dataDir);
+  unchanged.attachDatabase(observingBatch(await fixtureState.reopen(), batches));
+  await unchanged.load();
+  batches.length = 0;
+  await unchanged.update((state) => {
+    state.userData![ADA]!.trackerOutbox = { outbox2: { ...entry } };
+  });
   assert.equal(batches.length, 0);
 });
 

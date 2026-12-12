@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { MediaServerSecrets, type MediaServerSecretBinding } from "./media-server-secrets.js";
+import { TrackerSecrets } from "./tracker-secrets.js";
 import { MEDIA_SECRET_REF } from "./media-server-types.js";
 
 const CONNECTION = "mconn_11111111111111111111111111111111";
@@ -46,6 +47,35 @@ test("keyConfigured only reports whether a path was supplied, never the path", a
   await withFixture(async ({ directory, keyFile }) => {
     assert.equal(new MediaServerSecrets(directory, keyFile).keyConfigured(), true);
     assert.equal(new MediaServerSecrets(directory, undefined).keyConfigured(), false);
+  });
+});
+
+test("an envelope written before the generic vault refactor still decrypts", async () => {
+  await withFixture(async ({ directory, keyFile }) => {
+    await mkdir(directory, { mode: 0o700 });
+    const ref = "msecret_139fa5be3c18a209e875a70bab874778";
+    await writeFile(path.join(directory, ref), "{\"v\":1,\"iv\":\"VpQQfYwh9VMnvCID\",\"tag\":\"H2AdpgeFYbPqI8CS9En+dw==\",\"ct\":\"4Rm3uwx8OP5k8lS02lHhqPNz\"}", { mode: 0o600 });
+    await writeFile(keyFile, Buffer.from("nmtSxh1/A99qazXxJusCXpGsbXPEBuWbz1X3o7a/6aE=", "base64"), { mode: 0o600 });
+    assert.equal(await new MediaServerSecrets(directory, keyFile).get(binding(), ref), "pre-refactor-token");
+  });
+});
+
+test("tracker and media-server purposes cannot open each other's envelopes", async () => {
+  await withFixture(async ({ directory, keyFile }) => {
+    const media = new MediaServerSecrets(directory, keyFile);
+    const mediaRef = await media.put(binding(), "media-token");
+    const trackerOverMedia = new TrackerSecrets(directory, keyFile);
+    await assert.rejects(trackerOverMedia.get({ userId: "user-1", provider: "trakt", serviceUserId: "server-1" }, mediaRef), { code: "secret-unavailable" });
+
+    const tracker = new TrackerSecrets(path.join(path.dirname(directory), "tracker-vault"), keyFile);
+    const trackerRef = await tracker.put(
+      { userId: "user-1", provider: "trakt", serviceUserId: "server-1" },
+      JSON.stringify({ accessToken: "access", refreshToken: "refresh", expiresAt: "2026-01-01T00:00:00.000Z" }),
+    );
+    await assert.rejects(
+      new MediaServerSecrets(path.join(path.dirname(directory), "tracker-vault"), keyFile).get(binding(), trackerRef),
+      { code: "secret-unavailable" },
+    );
   });
 });
 

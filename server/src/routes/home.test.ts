@@ -291,6 +291,7 @@ const mount = async (options: {
       return parsed && libraries.length === 1 ? relativeWithin(libraries[0]!.id, key) : key;
     },
     watchHistoryEnabled: () => true,
+    linkedTrackers: () => [],
     titleIdentity: (_type, id) => {
       if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
       if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };

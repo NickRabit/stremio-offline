@@ -16,6 +16,7 @@ import { Store, type State, type UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { MetaItem, AddonRecord } from "../types.js";
 import { watchedItemKey, watchedItemsOf, type EpisodeWatchState } from "../watch-history.js";
+import type { OutboxEntry, TrackerProvider } from "../trackers/types.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 
 type WatchlistEntry = { type: string; id: string; name: string; poster?: string; addedAt: string };
@@ -61,6 +62,7 @@ interface Harness {
   /** How many playback reports reached the deferred helper. */
   deferredUpdates: number;
   watchHistoryEnabled: boolean;
+  linkedProviders: TrackerProvider[];
   data(user: string): UserData;
   close(): Promise<void>;
 }
@@ -88,6 +90,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   let updates = 0;
   let deferredUpdates = 0;
   let watchHistoryEnabled = true;
+  const linkedProviders: TrackerProvider[] = [];
   const userOf = (req?: express.Request) => {
     const id = req?.header("x-user");
     return id && users.has(id) ? id : undefined;
@@ -202,6 +205,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),
     wirePath: (key) => key,
     watchHistoryEnabled: () => watchHistoryEnabled,
+    linkedTrackers: (userId) => userId === ALICE ? linkedProviders : [],
     titleIdentity: (_type, id) => {
       if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
       if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };
@@ -240,6 +244,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     get deferredUpdates() { return deferredUpdates; },
     get watchHistoryEnabled() { return watchHistoryEnabled; },
     set watchHistoryEnabled(value: boolean) { watchHistoryEnabled = value; },
+    linkedProviders,
     data: (user) => dataOfUser(user),
     close: async () => {
       server.closeAllConnections();
@@ -337,6 +342,7 @@ test("finishing a catalogue movie writes a durable watched title", async (t) => 
 test("fifty finished reports of one playback count one play", async (t) => {
   const harness = await mount();
   t.after(harness.close);
+  harness.linkedProviders.push("trakt");
   const report = { key: "movie:tt9", position: 95, duration: 100, title: "Heat" };
 
   for (let index = 0; index < 50; index += 1) {
@@ -345,6 +351,51 @@ test("fifty finished reports of one playback count one play", async (t) => {
 
   const watched = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
   assert.equal(watched?.plays, 1);
+  assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 1);
+});
+
+test("a linked finished play queues its play time while an unlinked play queues nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const before = Date.now();
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  });
+  const entry = Object.values(harness.data(ALICE).trackerOutbox ?? {})[0] as OutboxEntry;
+  assert.equal(entry.provider, "trakt");
+  assert.deepEqual(entry.ids, { imdb: "tt9" });
+  assert.equal(entry.kind, "movie");
+  assert.notEqual(entry.watchedAt, "released");
+  assert.ok(Date.parse(entry.watchedAt) >= before);
+
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: BOB,
+    body: { key: "movie:tt10", position: 95, duration: 100, title: "Collateral" },
+  });
+  assert.deepEqual(harness.data(BOB).trackerOutbox ?? {}, {});
+});
+
+test("a media-server writer still records the watched row but does not queue it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  await api(harness.base, "/api/progress", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      key: "movie:tt9",
+      position: 95,
+      duration: 100,
+      title: "Heat",
+      remote: { libraryId: "rlib_a", itemId: "1", mediaSourceId: "ms1" },
+    },
+  });
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]);
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
 });
 
 test("a finished non-final report writes the watched transition immediately", async (t) => {
@@ -365,6 +416,7 @@ test("a finished non-final report writes the watched transition immediately", as
 test("finished catalogue identities are stored under their canonical ids", async (t) => {
   const harness = await mount();
   t.after(harness.close);
+  harness.linkedProviders.push("trakt");
 
   await api(harness.base, "/api/progress", {
     method: "POST",
@@ -385,6 +437,8 @@ test("finished catalogue identities are stored under their canonical ids", async
 
   assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt0133093", 0, 0)]);
   assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 2, 3)]);
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.deepEqual(queued.find((entry) => entry.kind === "movie")?.ids, { imdb: "tt0133093", tmdb: 603 });
 });
 
 test("a finished unbound library episode is stored under its local series id", async (t) => {
@@ -693,6 +747,76 @@ test("POST /api/watched marks a local series from its supplied episode list", as
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 1)]?.played, 1);
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 2)]?.played, 1);
   assert.equal(Object.keys(watchedItemsOf(harness.data(ALICE))).length, 2);
+});
+
+test("marking a linked season queues one released row per changed episode and a repeat queues none", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  harness.linkedProviders.push("trakt");
+  const body = { type: "series", id: "tt1", scope: "season", season: 1, watched: true };
+
+  const first = await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body });
+  assert.equal(first.status, 200);
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(queued.length, 3);
+  assert.deepEqual(queued.map((entry) => [entry.season, entry.episode]).sort(), [[1, 1], [1, 2], [1, 3]]);
+  assert.ok(queued.every((entry) => entry.watchedAt === "released"));
+
+  await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body });
+  assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 3);
+});
+
+test("marking with tracking off writes the mark but queues nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  harness.data(ALICE).prefs = { trackProgress: false };
+  await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: true },
+  });
+  assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]);
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+});
+
+test("unwatched, kitsu, local-series and unlinked marks queue nothing", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+
+  await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: false },
+  });
+  await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "kitsu:42", scope: "title", watched: true },
+  });
+  const local = "local:lib_00000001/Shows/Local";
+  await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      type: "series",
+      id: local,
+      scope: "season",
+      season: 1,
+      watched: true,
+      episodes: [{ season: 1, episode: 1 }],
+    },
+  });
+  harness.linkedProviders.length = 0;
+  await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: BOB,
+    body: { type: "movie", id: "tt10", scope: "title", watched: true },
+  });
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+  assert.deepEqual(harness.data(BOB).trackerOutbox ?? {}, {});
 });
 
 test("a local series resolves season folders and episode files to the unit a play records", async (t) => {

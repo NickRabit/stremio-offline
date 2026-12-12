@@ -37,6 +37,8 @@ import {
   filmWatchState, isEpisodeWatched, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
+import { outboxOf, queueTrackerSend } from "../trackers/outbox.js";
+import type { TrackerProvider } from "../trackers/types.js";
 
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
 
@@ -77,6 +79,8 @@ export interface PersonalDeps extends RouteContext {
   watchHistoryEnabled(): boolean;
   /** The canonical id (IMDb when known) and its aliases, for a catalogue title. */
   titleIdentity(type: "movie" | "series", id: string): { canonical: string; aliases: string[] };
+  /** Providers whose links may wait for a queued row, regardless of their current state. */
+  linkedTrackers(userId: string): readonly TrackerProvider[];
 }
 
 /** What `GET /api/progress` hands the interface: one row per show, already wire-keyed and
@@ -289,7 +293,7 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 };
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
-  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity } = deps;
+  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers } = deps;
   /** The ids a catalogue title's watched rows live under: the canonical id first, then its aliases. */
   const catalogueTitleIds = (type: "movie" | "series", requested: string): string[] => {
     const identity = titleIdentity(type, requested);
@@ -797,9 +801,21 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       });
     }
     const now = new Date();
+    const userId = viewerOf(currentUser(req)).id;
+    const providers = linkedTrackers(userId);
+    const queueMark = prefsOf(req).trackProgress !== false;
     if (kind === "movie") {
       await updateData(req, (data) => {
-        markItem(data, "movie", ids, 0, 0, markWatched, now);
+        const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
+        if (changed && markWatched && queueMark) {
+          queueTrackerSend(data, providers, {
+            kind: "movie",
+            titleId: ids[0]!,
+            aliases: ids.slice(1),
+            season: 0,
+            episode: 0,
+          }, "released", now);
+        }
         const titles = { ...watchedOf(data) };
         if (markWatched) {
           const canonical = ids[0]!;
@@ -849,7 +865,18 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (targets.length === 0) invalid();
 
     await updateData(req, (data) => {
-      for (const item of targets) markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
+      for (const item of targets) {
+        const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
+        if (changed && markWatched && queueMark) {
+          queueTrackerSend(data, providers, {
+            kind: "episode",
+            titleId: ids[0]!,
+            aliases: ids.slice(1),
+            season: item.season,
+            episode: item.episode,
+          }, "released", now);
+        }
+      }
       const markers = { ...markersOf(data) };
       const pointerId = ids.find((itemId) => Object.prototype.hasOwnProperty.call(markers, itemId));
       const pointerKey = pointerId ?? pointer;
@@ -930,6 +957,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const units = await libraryUnits();
     const legacy = key.startsWith("file:") ? [] : legacyKeysFor(progressOf(dataOf(req)), key, records, units);
     const now = new Date();
+    const userId = viewerOf(currentUser(req)).id;
     const applyReport = (data: UserData) => {
       const all = { ...progressOf(data) };
       for (const legacyKey of legacy) delete all[legacyKey];
@@ -999,6 +1027,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       }
       if (finished && !shuffle && watchHistoryEnabled()) {
         let target: WatchedTarget | undefined;
+        let trackerAliases: readonly string[] = [];
         if (unboundEpisode(resolved)) {
           target = {
             kind: "episode",
@@ -1007,19 +1036,27 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
             episode: resolved.listed!.episode,
           };
         } else if (series) {
+          const identity = titleIdentity("series", series.id);
           target = {
             kind: "episode",
-            titleId: titleIdentity("series", series.id).canonical,
+            titleId: identity.canonical,
             season: series.season,
             episode: series.episode,
           };
+          trackerAliases = identity.aliases;
         } else {
           const movieId = resolved.title
             ? resolved.title.type === "movie" ? resolved.title.id : undefined
             : /^movie:(.+)$/.exec(key)?.[1];
-          if (movieId) target = { kind: "movie", titleId: titleIdentity("movie", movieId).canonical, season: 0, episode: 0 };
+          if (movieId) {
+            const identity = titleIdentity("movie", movieId);
+            target = { kind: "movie", titleId: identity.canonical, season: 0, episode: 0 };
+            trackerAliases = identity.aliases;
+          }
         }
-        if (target) recordFinishedPlay(data, target, now);
+        if (target && recordFinishedPlay(data, target, now) && writer === undefined) {
+          queueTrackerSend(data, linkedTrackers(userId), { ...target, aliases: trackerAliases }, now.toISOString(), now);
+        }
       }
       // A film known by IMDb id or, matched straight to TMDB, by `tmdb:N`.
       const movieId = resolved.title
@@ -1042,7 +1079,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const unchanged = (before: UserData, after: UserData) =>
       progressMapsEqual(progressOf(before), progressOf(after), markersOf(before), markersOf(after))
       && isDeepStrictEqual(watchedOf(before), watchedOf(after))
-      && isDeepStrictEqual(watchedItemsOf(before), watchedItemsOf(after));
+      && isDeepStrictEqual(watchedItemsOf(before), watchedItemsOf(after))
+      && isDeepStrictEqual(outboxOf(before), outboxOf(after));
     // The last report of a playback is judged and written in the store's chain, so a concurrent
     // final whose write failed and rolled back cannot make this one skip its own change.
     if (req.body.final === true) {

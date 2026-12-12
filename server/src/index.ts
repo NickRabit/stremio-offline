@@ -167,9 +167,11 @@ import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media
 import { isRemoteMediaStream, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSources } from "./media-server-sources.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
+import { TrackerSecrets } from "./tracker-secrets.js";
+import { TrackerLinkStore } from "./trackers/link-store.js";
 import { answerMediaFailure, failureCode, isMediaBytesPath, mediaFailureStatus } from "./media-failure.js";
 import { isMediaServerError } from "./media-server-types.js";
-import { prepareContainerMediaKey } from "./prepare-media-key.js";
+import { prepareContainerMediaKey, TRACKER_SECRETS_DIRECTORY } from "./prepare-media-key.js";
 import { parseSearchState } from "./search-state.js";
 import { LocalSearchIndex } from "./search-local-index.js";
 import { discoverSources, type DiscoverDeps } from "./search-sources.js";
@@ -230,6 +232,8 @@ const mediaServerKeyFile = await prepareContainerMediaKey(DATA_DIR, process.env,
 reportProgress();
 process.env.MEDIA_SERVER_KEY_FILE = mediaServerKeyFile;
 const mediaServerVault = new MediaServerSecrets(path.join(DATA_DIR, "media-server-secrets"), mediaServerKeyFile);
+const trackerSecrets = new TrackerSecrets(path.join(DATA_DIR, TRACKER_SECRETS_DIRECTORY), mediaServerKeyFile);
+const trackerLinks = new TrackerLinkStore(trackerSecrets);
 /** The disk and memory cache in front of remote posters and backdrops, and the memory copy of
  *  the library thumbnails: both are faster copies of bytes that already sit on disk. */
 const remoteImages = new RemoteImageCache(path.join(DATA_DIR, "remote-images"));
@@ -263,6 +267,7 @@ try {
   reportProgress();
   if (database) {
     store.attachDatabase(database);
+    trackerLinks.attachDatabase(database);
     tmdbIds.attachDatabase(database);
     filmSeriesMembers.attachDatabase(database);
     titleFacts.attachDatabase(database);
@@ -292,6 +297,7 @@ const notifications = new NotificationStore({
   timeZone: serverTimeZone,
 });
 await store.load();
+await trackerLinks.load();
 await listStore.load();
 const listsRemoved = async (ids: string[]): Promise<void> => {
   const removed = new Set(ids);
@@ -2955,7 +2961,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => trackerLinks.providers(userId) });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -3969,6 +3975,7 @@ const flushDatabaseStores = async () => {
     seen.flush(),
     fingerprints.flush(),
     externalIds.flush(),
+    trackerLinks.flush(),
   ]);
 };
 const shutdown = createShutdown({
