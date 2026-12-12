@@ -911,6 +911,31 @@ needed, without a test of its own). Left as they are, since they only cost speed
 the rare case of a version change: the retried read is an ordinary transfer rather than a
 shared one, and it has no busy-host retry of its own.
 
+A fourth round of GPT Astra 6.3, in a clean context on the rebased branch, found these five
+problems. Each fix has a test that fails without it:
+- *Late answer after a first validator.* The version record now counts it as a change when it
+  learns something new, such as the first ETag after only the size, and not only when the version
+  changes. An answer asked before that and naming another version is then late and asked again,
+  instead of bringing the old version back.
+- *Shared reads and cached answers without a validator.* They now record the validators of the
+  version they were read under (`generation`, as blocks do). They leave with that version, and
+  a pick-up that names another version is cut. The generation only catches a contradiction: it
+  never requires a continuation to carry a validator its own answer lacked. A host that sends an
+  ETag on whole-file answers and none on parts keeps picking up the TV's seeks.
+- *An echoed total on a shared read.* A bounded read whose total is only the end asked for plus
+  one counts as the file's size only when the size already known agrees. Otherwise the read
+  answers nothing past its end, and the request goes to the source. A WebKit main read up to the
+  end looks the same, but the session's inspection has told the size by then.
+- *A read of the last bytes (`bytes=-N`).* A broken transfer is picked up, and a cached start is
+  handed on, from where the head says those bytes start, not from the start of the file.
+- *The WebKit lead's wait for its own end* no longer counts as a reader. A direct read to a host
+  that allows one connection takes that connection back from a lead nobody reads.
+
+Left on purpose:
+- An ordinary bounded read that passes on the host's echoed total, as main always has.
+- A distant WebKit seek that does not stop a lead: it needs a one-connection host and a main
+  read near the end that finished first, and costs time, not bytes.
+
 ### Not a problem
 
 - **Direct play on any source:** 0.1–0.3 s warm on 0.5.93, seeks 35–250 ms.

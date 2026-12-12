@@ -178,25 +178,40 @@ test("a yield to a direct read keeps a block whose own request still waits for t
   assert.equal(await reader.settled(block), true);
 });
 
-test("a yield to a direct read keeps a block still coming in that a request waits to see end", async () => {
-  // Kept by its wake entry and its claim alike; fails when neither keeps it.
-  const reader = new RemoteReadAhead(16, 1024);
-  let push!: ReadableStreamDefaultController<Uint8Array>;
-  const trickle: OpenRange = async (range) => {
-    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
-    const body = new ReadableStream<Uint8Array>({ start(controller) { push = controller; } });
-    return new Response(body, { status: 206, headers: { "content-range": `bytes ${from}-${to}/${SIZE}` } });
-  };
-  const block = await reader.fill("film", 0, trickle);
-  push.enqueue(new Uint8Array(4));
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const waiting = reader.settled(block);
-  reader.yieldTo("film");
-  assert.equal(block.held, true, "a request waiting for its end keeps it");
-  push.enqueue(new Uint8Array(12));
-  push.close();
-  assert.equal(await waiting, true);
-});
+for (const who of ["a reader waiting for its next bytes", "only someone waiting to learn how it ends"] as const) {
+  test(`a yield to a direct read ${who === "only someone waiting to learn how it ends" ? "stops" : "keeps"} a block still coming in that ${who} wants`, async () => {
+    // From the third GPT Astra 6.3 review: the WebKit lead waits to learn how its block ends, and
+    // that wait alone held the only connection of a host that allows one against the TV's read.
+    const reader = new RemoteReadAhead(16, 1024);
+    let push!: ReadableStreamDefaultController<Uint8Array>;
+    const trickle: OpenRange = async (range) => {
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+      const body = new ReadableStream<Uint8Array>({ start(controller) { push = controller; } });
+      return new Response(body, { status: 206, headers: { "content-range": `bytes ${from}-${to}/${SIZE}` } });
+    };
+    const block = await reader.fill("film", 0, trickle);
+    push.enqueue(new Uint8Array(4));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const ending = reader.settled(block);
+    const reading = who === "a reader waiting for its next bytes" ? (async () => {
+      let got = 0;
+      for await (const piece of reader.read(block, 0, 16)) got += piece.length;
+      return got;
+    })() : undefined;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    reader.yieldTo("film");
+    if (reading) {
+      assert.equal(block.held, true, "a reader keeps it");
+      push.enqueue(new Uint8Array(12));
+      push.close();
+      assert.equal(await reading, 16);
+      assert.equal(await ending, true);
+    } else {
+      assert.equal(block.held, false, "waiting to learn how it ends does not keep it");
+      assert.equal(await ending, false);
+    }
+  });
+}
 
 test("a request that left while it waited for a block's answer starts no read of its own", async () => {
   // From the DeepSeek review: a host that answered less than asked made take() start a block at
@@ -546,3 +561,15 @@ test("blocks one playback may not be served from do not count as covering its by
   assert.equal(reader.overlaps("film", 4, 8, "bob"), false);
   assert.equal(reader.overlaps("film", 4, 8), true, "asked for nobody in particular");
 });
+
+for (const recorded of [{}, { size: 100 }]) {
+  test(`an answer asked before the first validator was recorded, ${Object.keys(recorded).length ? "with only the size known" : "with nothing known"}, is late when it names another version`, () => {
+    const reader = new RemoteReadAhead();
+    reader.observe("film", recorded);
+    const asked = reader.mark();
+    reader.observe("film", { size: 100, etag: "\"b\"" });
+    assert.equal(reader.superseded("film", asked, { size: 100, etag: "\"a\"" }), true);
+    assert.equal(reader.superseded("film", asked, { size: 100, etag: "\"b\"" }), false, "the version recorded is not late");
+    assert.equal(reader.superseded("film", reader.mark(), { size: 100, etag: "\"a\"" }), false, "asked after it: a version change, not a late answer");
+  });
+}

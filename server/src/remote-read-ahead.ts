@@ -46,6 +46,8 @@ export interface ReadAheadBlock {
   failed?: unknown;
   at: number;
   wake: Set<() => void>;
+  /** Who only waits to learn how the read ends (see `settled`): no reader, so no reason to keep it. */
+  watchers?: Set<() => void>;
   /** Settles once the media server has answered the block's read; rejects when it refused it. */
   ready: Promise<void>;
   /** Stops the block's read; a block that is dropped is never read further. */
@@ -152,8 +154,12 @@ export class RemoteReadAhead {
     const known = this.identities.get(key);
     const fresh = known && this.now() - known.at <= this.ttlMs ? known : undefined;
     if (fresh && compatible(fresh.identity, identity)) {
+      // What the record learns -- the first ETag after only the size, say -- is a change too: an
+      // answer asked before it that contradicts it is late (see superseded).
+      const learns = (Object.keys(identity) as (keyof SourceIdentity)[]).some((name) => identity[name] !== undefined && fresh.identity[name] === undefined);
       fresh.identity = merged(fresh.identity, identity);
       fresh.at = this.now();
+      if (learns) fresh.seq = this.seq += 1;
       return true;
     }
     this.seq += 1;
@@ -407,12 +413,12 @@ export class RemoteReadAhead {
     }
   }
 
-  /** Resolves once the block has every byte it was to hold (true) or has failed (false). */
+  /** Resolves once the block has every byte it was to hold (true) or has failed (false). Waiting
+   *  here does not keep the block: one nobody reads is still given up for a direct read (see yieldTo). */
   async settled(block: ReadAheadBlock): Promise<boolean> {
-    block.claims = (block.claims ?? 0) + 1;
-    try {
-      while (!block.done && block.failed === undefined) await new Promise<void>((resolve) => { block.wake.add(resolve); });
-    } finally { block.claims -= 1; }
+    while (!block.done && block.failed === undefined) {
+      await new Promise<void>((resolve) => { (block.watchers ??= new Set()).add(resolve); });
+    }
     return block.done;
   }
 
@@ -479,8 +485,9 @@ export class RemoteReadAhead {
   }
 
   private notify(block: ReadAheadBlock): void {
-    const waiting = [...block.wake];
+    const waiting = [...block.wake, ...block.watchers ?? []];
     block.wake.clear();
+    block.watchers?.clear();
     for (const resolve of waiting) resolve();
   }
 

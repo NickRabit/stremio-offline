@@ -59,6 +59,18 @@ export const continues = (original: SourceIdentity, next: SourceIdentity): boole
   return true;
 };
 
+/** The validators `known` -- the version the source serves now -- adds to an answer that carries
+ *  none of its own, when nothing in the answer contradicts it. They only make checks of that answer
+ *  stricter: it leaves with that version, and what continues it must be of it too. They never
+ *  vouch for its bytes to anyone else (see `validated`). */
+export const inherited = (identity: SourceIdentity, known: SourceIdentity | undefined): SourceIdentity => {
+  const generation: SourceIdentity = {};
+  if (!known || !compatible(known, identity)) return generation;
+  if (identity.etag === undefined && known.etag !== undefined) generation.etag = known.etag;
+  if (identity.lastModified === undefined && known.lastModified !== undefined) generation.lastModified = known.lastModified;
+  return generation;
+};
+
 /** Whether an identity says enough to trust that another request for the same address got the
  *  same bytes: without a validator, only the size would vouch for it. */
 export const validated = (identity: SourceIdentity | undefined): boolean => !!identity && (identity.etag !== undefined || identity.lastModified !== undefined);

@@ -7,7 +7,7 @@
  *  few seconds. A request anywhere else gets a read of its own, and the reads nobody follows any
  *  more are closed first, so a seek never competes with the place it left. */
 
-import { compatible, type SourceIdentity } from "./source-identity.js";
+import { compatible, merged, type SourceIdentity } from "./source-identity.js";
 
 /** The read could not be shared: the source answered with something other than the part of the
  *  file that was asked for, or the request that opened it went away first. */
@@ -18,12 +18,21 @@ export class SharedReadUnusable extends Error {
 export interface SharedReadAnswer {
   /** The whole file's length. */
   size: number;
+  /** False when `size` may only echo the end of a bounded range asked for: the read then ends at
+   *  `end`, but nothing says the file does, so it answers nothing past it. */
+  sizeTold?: boolean;
   /** The last byte the source will hand over on this read. */
   end: number;
   contentType: string | undefined;
   /** Which version of the file the source answered with (see source-identity). */
   identity?: SourceIdentity;
+  /** The validators of the version it was read under, when its answer carried none: it leaves with
+   *  that version, and what continues it must be of it (see source-identity `inherited`). */
+  generation?: SourceIdentity;
 }
+
+/** Every validator the read is held to: its own, and those of the version it was read under. */
+export const versionOf = (answer: SharedReadAnswer): SourceIdentity => merged(answer.identity, answer.generation);
 
 /** Kept bytes handed to one request (see SharedRemoteReads.pinned): views of the read's own
  *  chunks, counted against the budget for kept starts until `release` -- the read may close
@@ -135,13 +144,13 @@ export class SharedRead {
   /** Whether a request for `offset` through `end` (or on) can be answered from this read. */
   covers(offset: number, end?: number, current?: SourceIdentity): boolean {
     if (this.closed || this.failed !== undefined || this.retired) return false;
-    if (this.answer && !compatible(this.answer.identity, current)) return false;
+    if (this.answer && !compatible(versionOf(this.answer), current)) return false;
     // A read that stops before the request does cannot answer it: it would wait, and then find it
     // has to go to the source anyway. Before the source answers, judged on what it was asked for.
     const wanted = end ?? Number.POSITIVE_INFINITY;
     if (this.answer) {
       if (offset > this.answer.end) return false;
-      if (wanted > this.answer.end && this.answer.end < this.answer.size - 1) return false;
+      if (wanted > this.answer.end && (this.answer.end < this.answer.size - 1 || this.answer.sizeTold === false)) return false;
     } else if (this.plannedEnd !== undefined && wanted > this.plannedEnd) return false;
     // A request whose bytes are all here needs nothing more from the source.
     const resident = end !== undefined && end < this.filled && this.holds(offset) && (offset >= this.base || end < this.headEnd);
@@ -450,7 +459,7 @@ export class SharedRemoteReads {
   retire(key: string, identity: SourceIdentity): number {
     let retired = 0;
     for (const read of [...(this.reads.get(key) ?? [])]) {
-      if (read.retired || !read.answer || compatible(read.answer.identity, identity)) continue;
+      if (read.retired || !read.answer || compatible(versionOf(read.answer), identity)) continue;
       read.retired = true;
       retired += 1;
       if (!read.readers.size) read.close();
@@ -465,10 +474,12 @@ export class SharedRemoteReads {
     for (const read of [...(this.reads.get(key) ?? [])].reverse()) {
       const kept = read.pinnedFrom(offset);
       if (!kept) continue;
-      if (!compatible(kept.answer.identity, current)) continue;
+      if (!compatible(versionOf(kept.answer), current)) continue;
       // A request that ends inside the kept bytes is answered by the read itself.
       if (end !== undefined && end < kept.end) continue;
       if (kept.end > kept.answer.end || kept.end >= kept.answer.size) continue;
+      // Nor past where a read ends whose total may only echo it (see SharedReadAnswer.sizeTold).
+      if (kept.answer.sizeTold === false && (end === undefined || end > kept.answer.end)) continue;
       // Slow requests holding kept starts of reads that have closed could hold many of them.
       if (this.keptOut + kept.length > (this.limits.keptOut ?? Number.POSITIVE_INFINITY)) return undefined;
       this.keptOut += kept.length;

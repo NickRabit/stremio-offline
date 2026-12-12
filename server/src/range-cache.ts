@@ -5,7 +5,11 @@
 import type { SourceIdentity } from "./source-identity.js";
 
 /** `identity` says which version of the file the bytes belong to; it is never sent to the client. */
-export interface CachedRange { status: number; headers: Record<string, string>; bytes: Buffer; complete: boolean; identity?: SourceIdentity }
+export interface CachedRange {
+  status: number; headers: Record<string, string>; bytes: Buffer; complete: boolean; identity?: SourceIdentity;
+  /** The validators of the version the answer came under, when it carried none (see source-identity `inherited`). */
+  generation?: SourceIdentity;
+}
 
 export class RangeCache {
   private entries = new Map<string, { value: CachedRange; at: number }>();

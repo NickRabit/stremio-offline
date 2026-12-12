@@ -3974,6 +3974,38 @@ test("a host that echoes the end of the first block as the file's size is never 
   assert.deepEqual(await bodyOf(read), file);
 });
 
+for (const order of ["after", "while"] as const) {
+  test(`a read of the rest of the file ${order === "while" ? "while" : "after"} a bounded read the host echoed the end of as the file's size ${order === "while" ? "runs" : "ran"} is never ended there`, async (t) => {
+    // From the third GPT Astra 6.3 review: the shared read took the echo for the end of the film.
+    const MIB = 1024 * 1024;
+    const file = filmBytes(8 * MIB);
+    const host = await scriptedHost(t, async (req, res) => {
+      const part = partOf(file, String(req.headers.range ?? "bytes=0-"));
+      const total = /^bytes=\d+-\d+$/.test(String(req.headers.range)) ? part.end + 1 : file.length;
+      res.writeHead(206, { ...part.headers, "content-type": "video/mp4", "content-range": `bytes ${part.start}-${part.end}/${total}` });
+      // The bounded read comes slowly, so the second request finds it still running.
+      if (order === "while" && total !== file.length) {
+        res.write(file.subarray(part.start, part.start + MIB));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return void res.end(file.subarray(part.start + MIB, part.end + 1));
+      }
+      res.end(file.subarray(part.start, part.end + 1));
+    });
+    const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+    t.after(harness.close);
+    const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+    const bounded = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=0-${2 * MIB - 1}` } });
+    if (order === "after") assert.deepEqual(await bodyOf(await bounded), file.subarray(0, 2 * MIB));
+    else await new Promise((resolve) => setTimeout(resolve, 100));
+    const rest = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: `bytes=${MIB}-` } });
+    assert.equal(rest.headers.get("content-range"), `bytes ${MIB}-${file.length - 1}/${file.length}`, `asked ${host.ranges.join(", ")}`);
+    const { complete, bytes } = await outcomeOf(rest);
+    assert.equal(complete, true);
+    assert.ok(bytes.equals(file.subarray(MIB)), `${bytes.length} bytes of the rest`);
+    if (order === "while") assert.deepEqual(await bodyOf(await bounded), file.subarray(0, 2 * MIB));
+  });
+}
+
 test("a conversion's read right after a dropped direct read gets through to a source that allows one connection", async (t) => {
   const MIB = 1024 * 1024;
   const file = filmBytes(20 * MIB);
@@ -4322,6 +4354,152 @@ for (const before of ["a version was recorded", "no version was recorded yet"] a
     assert.equal(readAhead.identityOf(key)?.etag, "\"b\"", "the late answer did not bring its version back");
   });
 }
+
+test("an answer that names another version than the first validator recorded while it waited is asked again, when only the size was known", async (t) => {
+  // The same size in both versions: only the ETag the fresh answer adds to the record tells them apart.
+  const a = filmBytes(1024 * 1024);
+  const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+  const host = await scriptedHost(t, async (req, res, index) => {
+    if (index === 0) return void answerVersion(req, res, a, "");
+    if (index === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return void answerVersion(req, res, a, "\"a\"");
+    }
+    answerVersion(req, res, b, "\"b\"");
+  });
+  const readAhead = new RemoteReadAhead();
+  const harness = await mount(readAhead, { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const url = `${host.base}/film.mp4`;
+  const resourceId = registry.mediaStream({ url } as StreamItem, ADA).resourceId;
+  const first = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=0-99" } });
+  assert.deepEqual(await bodyOf(first), a.subarray(0, 100));
+  const key = `addon:${createHash("sha256").update(JSON.stringify([url, {}])).digest("hex")}`;
+  assert.deepEqual(readAhead.identityOf(key), { size: a.length }, "only the size was recorded");
+  const slow = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const fresh = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  assert.deepEqual(await bodyOf(fresh), b);
+  const late = await slow;
+  assert.equal(late.status, 200, `answered ${late.status}`);
+  const { complete, bytes } = await outcomeOf(late);
+  assert.equal(complete, true);
+  assert.ok(bytes.equals(b), "the version the source serves now, asked again");
+  assert.equal(readAhead.identityOf(key)?.etag, "\"b\"", "the late answer did not bring its version back");
+});
+
+test("a read of the last bytes that breaks off is picked up from where those bytes start, and kept as they are", async (t) => {
+  const file = filmBytes(256 * 1024);
+  const host = await scriptedHost(t, (req, res, index) => {
+    if (index === 0) {
+      // The last 64 KiB, and the transfer breaks off after a few of them.
+      const start = file.length - 65536;
+      res.writeHead(206, { "content-type": "video/mp4", "content-range": `bytes ${start}-${file.length - 1}/${file.length}`, "content-length": 65536, etag: "\"a\"" });
+      res.write(file.subarray(start, start + 3000));
+      return void setTimeout(() => res.destroy(), 30);
+    }
+    answerVersion(req, res, file, "\"a\"");
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads(), answerHeaders: realAnswerHeaders });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=-65536" } });
+  assert.equal(response.status, 206);
+  const { complete, bytes } = await outcomeOf(response);
+  assert.equal(complete, true);
+  assert.ok(bytes.equals(file.subarray(file.length - 65536)), "the last bytes of the file, not some from its start");
+  assert.equal(host.ranges[1], `bytes=${file.length - 65536 + 3000}-${file.length - 1}`, `asked ${host.ranges.join(", ")}`);
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=-65536" } });
+  assert.deepEqual(await bodyOf(again), file.subarray(file.length - 65536), "asked again, the same last bytes");
+});
+
+test("a read of the last bytes that a player left early is handed on, the next time, from where those bytes start", async (t) => {
+  const file = filmBytes(256 * 1024);
+  const start = file.length - 65536;
+  const host = await scriptedHost(t, (req, res, index) => {
+    if (index === 0) {
+      // The first few of the last 64 KiB, and then nothing until the player leaves.
+      res.writeHead(206, { "content-type": "video/mp4", "content-range": `bytes ${start}-${file.length - 1}/${file.length}`, "content-length": 65536, etag: "\"a\"" });
+      return void res.write(file.subarray(start, start + 3000));
+    }
+    answerVersion(req, res, file, "\"a\"");
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads(), answerHeaders: realAnswerHeaders });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const leaving = new AbortController();
+  const first = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=-65536" }, signal: leaving.signal });
+  const reader = first.body!.getReader();
+  for (let got = 0; got < 3000;) got += (await reader.read()).value?.length ?? 3000;
+  leaving.abort();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=-65536" } });
+  assert.equal(again.headers.get("content-range"), `bytes ${start}-${file.length - 1}/${file.length}`, `${again.status} ${JSON.stringify([...again.headers])} asked ${host.ranges.join(", ")}`);
+  const { complete, bytes } = await outcomeOf(again);
+  assert.equal(complete, true, `asked ${host.ranges.join(", ")}`);
+  assert.ok(bytes.equals(file.subarray(start)), "the last bytes of the file");
+  assert.equal(host.ranges[1], `bytes=${start + 3000}-${file.length - 1}`, `asked ${host.ranges.join(", ")}`);
+});
+
+test("the TV's seek read that came without a validator is not served again once the source serves another version of the same size", async (t) => {
+  // From the third GPT Astra 6.3 review: a host whose whole-file answers carry an ETag and whose
+  // parts carry none; the shared read of the seek outlived the version it was read under.
+  const MIB = 1024 * 1024;
+  const a = filmBytes(8 * MIB);
+  const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+  let current = { file: a, etag: "\"a\"" };
+  const host = await scriptedHost(t, (req, res) => {
+    if (!req.headers.range) {
+      res.writeHead(200, { "content-type": "video/mp4", "content-length": current.file.length, etag: current.etag });
+      return void res.end(current.file);
+    }
+    const part = partOf(current.file, String(req.headers.range));
+    res.writeHead(206, { ...part.headers, "content-type": "video/mp4" });
+    res.end(current.file.subarray(part.start, part.end + 1));
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const tv = (range?: string) => fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, ...(range ? { range } : {}) } });
+  assert.ok((await bodyOf(await tv()))!.equals(a));
+  const seek = `bytes=${7 * MIB}-`;
+  assert.ok((await bodyOf(await tv(seek)))!.equals(a.subarray(7 * MIB)));
+  current = { file: b, etag: "\"b\"" };
+  assert.ok((await bodyOf(await tv()))!.equals(b));
+  const before = host.ranges.length;
+  const again = await tv(seek);
+  const { complete, bytes } = await outcomeOf(again);
+  assert.equal(complete, true);
+  assert.ok(bytes.equals(b.subarray(7 * MIB)), "the version the source serves now");
+  assert.ok(host.ranges.length > before, "asked the source, not the read of the old version");
+});
+
+test("the TV's seek read without a validator that breaks off is not picked up from another version of the same size", async (t) => {
+  const MIB = 1024 * 1024;
+  const a = filmBytes(MIB);
+  const b = Buffer.from(a.map((byte) => byte ^ 0x5a));
+  const host = await scriptedHost(t, (req, res, index) => {
+    // The TV's start establishes version A.
+    if (index === 0) return void answerVersion(req, res, a, "\"a\"");
+    const part = partOf(a, String(req.headers.range));
+    if (index === 1) {
+      // The seek: version A's bytes with no validator, and then the transfer breaks off.
+      res.writeHead(206, { ...part.headers, "content-type": "video/mp4" });
+      res.write(a.subarray(part.start, part.start + 3000));
+      return void setTimeout(() => res.destroy(), 30);
+    }
+    answerVersion(req, res, b, "\"b\"");
+  });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const start = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV } });
+  assert.ok((await bodyOf(start))!.equals(a));
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": TV, range: "bytes=1000-" } });
+  const { complete, bytes } = await outcomeOf(response);
+  assert.equal(complete, false, `the response was cut; asked ${host.ranges.join(", ")}`);
+  assert.ok(bytes.equals(a.subarray(1000, 1000 + bytes.length)), `${bytes.length} bytes: only version A's, never B's spliced on`);
+});
 
 test("the TV's seek whose answer names a version replaced while it waited is asked again for its own range", async (t) => {
   const a = filmBytes(1024 * 1024);
