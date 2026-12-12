@@ -2506,8 +2506,10 @@ test("a list title only a media server holds leaves with one of its libraries, a
 
 test("a Home row rechecks the installation after the builder returns", async (t) => {
   const release = deferred();
+  const entered = deferred();
   const harness = await mount({
     homeRow: async () => {
+      entered.resolve();
       await release.promise;
       return { status: "ok", items: [], hasMore: false };
     },
@@ -2515,7 +2517,7 @@ test("a Home row rechecks the installation after the builder returns", async (t)
   t.after(harness.close);
   const manifestUrl = await issue(harness, ADULT);
   const pending = fetch(`${harness.base}/tv-addon/${bearerOf(manifestUrl)}/catalog/movie/${homeCatalogId("favorites")}.json`);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await entered.promise;
   await issue(harness, ADULT);
   release.resolve();
   const response = await pending;
@@ -2525,8 +2527,10 @@ test("a Home row rechecks the installation after the builder returns", async (t)
 test("a Home row built before an addon grant or the account's rights moved answers nothing", async (t) => {
   for (const change of ["grant", "rights"] as const) {
     const release = deferred();
+    const entered = deferred();
     const harness = await mount({
       homeRow: async () => {
+        entered.resolve();
         await release.promise;
         return { status: "ok", hasMore: false, items: [
           { kind: "discovery", key: "movie:sosac:1", type: "movie", id: "sosac:1", name: "Sosáč", title: "Sosáč" },
@@ -2538,7 +2542,7 @@ test("a Home row built before an addon grant or the account's rights moved answe
     harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
     const manifestUrl = await issue(harness, ADULT);
     const pending = catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await entered.promise;
     if (change === "grant") harness.addons.find((entry) => entry.key === "sosac")!.allowedUsers = [];
     else {
       const adult = harness.users.find((entry) => entry.id === ADULT)!;
@@ -2552,10 +2556,12 @@ test("a Home row built before an addon grant or the account's rights moved answe
 test("a Home row drops what became hidden or left Home while it was built", async (t) => {
   for (const change of ["folder", "row"] as const) {
     const release = deferred();
+    const entered = deferred();
     let onHome = true;
     const harness = await mount({
       homeOrder: () => onHome ? [{ id: "favorites", kind: "builtin" }] : [],
       homeRow: async () => {
+        entered.resolve();
         await release.promise;
         return { status: "ok", hasMore: false, items: [
           { kind: "favorite", key: "heat", path: `${LIBRARY}/Heat/Heat.mkv`, itemKind: "file", label: "Heat", title: { type: "movie", id: "tt1" } },
@@ -2566,7 +2572,7 @@ test("a Home row drops what became hidden or left Home while it was built", asyn
     t.after(harness.close);
     const manifestUrl = await issue(harness, ADULT);
     const pending = catalogOf(harness, manifestUrl, "movie", homeCatalogId("favorites"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await entered.promise;
     // A folder hidden inside a library that stays visible moves no grant and no library list.
     if (change === "folder") harness.hidden.add(`${LIBRARY}/Heat/Heat.mkv`);
     else onHome = false;
@@ -2893,8 +2899,10 @@ test("a picture signed for an addon row ends when the account loses that addon",
 
 test("addon metadata is voided when the account's providers change while it is read", async (t) => {
   const pending = deferred();
+  const entered = deferred();
   const harness = await mount({
     titleMeta: async () => {
+      entered.resolve();
       await pending.promise;
       return { id: "sosac:1", type: "movie", name: "Film", description: "from both providers" };
     },
@@ -2906,7 +2914,7 @@ test("addon metadata is voided when the account's providers change while it is r
   harness.addons.push(second);
   const manifestUrl = await issue(harness, ADULT);
   const answer = metaOf(harness, manifestUrl, "movie", "sosac:1");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await entered.promise;
   second.allowedUsers = [];
   pending.resolve();
   assert.equal((await answer).meta, null, "the same prefix still served by another addon does not save the answer");
@@ -2976,8 +2984,10 @@ test("a meta resource without its own prefixes inherits the manifest's", async (
 
 test("a stream provider switched to another role while it was asked is not listed", async (t) => {
   const pending = deferred();
+  const entered = deferred();
   const harness = await mount({
     remoteStreams: async () => {
+      entered.resolve();
       await pending.promise;
       return [{ url: "https://source.example/video.mp4", addonKey: "sosac", addonName: "Sosáč", title: "Film" }];
     },
@@ -2987,7 +2997,7 @@ test("a stream provider switched to another role while it was asked is not liste
   harness.addons.push(sosac);
   const manifestUrl = await issue(harness, ADULT);
   const answer = streamsOf(harness, manifestUrl, "movie", "tt1");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await entered.promise;
   sosac.role = "catalog";
   pending.resolve();
   assert.deepEqual((await answer).streams.filter((stream) => stream.name === "Sosáč"), []);
@@ -3042,7 +3052,8 @@ test("catalogue search folds case and diacritics, requires every word and keeps 
 test("a role lost while the listing is read hides a nested title from that very answer", async (t) => {
   let release!: () => void;
   let gate: Promise<void> | undefined;
-  const harness = await mount({ titlesGate: () => gate ?? Promise.resolve() });
+  const entered = deferred();
+  const harness = await mount({ titlesGate: () => { if (gate) entered.resolve(); return gate ?? Promise.resolve(); } });
   t.after(harness.close);
   harness.adminOnly.add(`${LIBRARY}/Tom & Jerry`);
   const account = harness.users.find((entry) => entry.id === ADULT)!;
@@ -3051,7 +3062,7 @@ test("a role lost while the listing is read hides a nested title from that very 
   const catalogId = `lib.${LIBRARY}.movie`;
   gate = new Promise<void>((resolve) => { release = resolve; });
   const pending = catalogOf(harness, manifestUrl, "movie", catalogId, "search=tom");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await entered.promise;
   account.role = "user";
   release();
   assert.deepEqual((await pending).metas, [], "the account as it is after the walk decides");
@@ -3142,7 +3153,8 @@ test("soff series metadata lists sorted distinct episodes and hides unknown or i
 test("a season folder lost while the episodes are read leaves the series meta", async (t) => {
   let release!: () => void;
   let gate: Promise<void> | undefined;
-  const harness = await mount({ filesGate: () => gate ?? Promise.resolve() });
+  const entered = deferred();
+  const harness = await mount({ filesGate: () => { if (gate) entered.resolve(); return gate ?? Promise.resolve(); } });
   t.after(harness.close);
   harness.adminOnly.add(`${LIBRARY}/Show.S01E02.mkv`);
   const account = harness.users.find((entry) => entry.id === ADULT)!;
@@ -3154,7 +3166,7 @@ test("a season folder lost while the episodes are read leaves the series meta", 
 
   gate = new Promise<void>((resolve) => { release = resolve; });
   const pending = metaOf(harness, manifestUrl, "series", showSoff);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await entered.promise;
   account.role = "user";
   release();
   assert.deepEqual((await pending).meta?.videos?.map((video) => [video.season, video.episode]), [[1, 1]]);
