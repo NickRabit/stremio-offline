@@ -2,7 +2,14 @@
  *  the index at the end. With a conversion and a subtitle reader, and both of them starting over
  *  at every seek, that is the same few megabytes fetched again and again -- and these hosts count
  *  connections, not bytes. What has been read once is kept, so only the picture itself is fetched. */
-export interface CachedRange { status: number; headers: Record<string, string>; bytes: Buffer; complete: boolean }
+import { lateGeneration, type SourceIdentity } from "./source-identity.js";
+
+/** `identity` says which version of the file the bytes belong to; it is never sent to the client. */
+export interface CachedRange {
+  status: number; headers: Record<string, string>; bytes: Buffer; complete: boolean; identity?: SourceIdentity;
+  /** The validators of the version the answer came under, when it carried none (see source-identity `inherited`). */
+  generation?: SourceIdentity;
+}
 
 export class RangeCache {
   private entries = new Map<string, { value: CachedRange; at: number }>();
@@ -40,6 +47,15 @@ export class RangeCache {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;
       this.drop(oldest.value);
+    }
+  }
+
+  /** The source of `resource` was first seen with a validator: answers kept from before it, with
+   *  none of their own, leave with that version (see source-identity `inherited`). */
+  stamp(resource: string, known: SourceIdentity) {
+    for (const [key, held] of this.entries) {
+      if (!key.startsWith(`${resource}:`)) continue;
+      held.value.generation = lateGeneration(held.value.identity, held.value.generation, known) ?? held.value.generation;
     }
   }
 

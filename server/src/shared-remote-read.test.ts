@@ -373,3 +373,45 @@ test("a read let go of while it waits for the source's answer stops that request
   assert.equal(a.read.failed, undefined, "and the read is not failed by it");
   assert.equal(a.read.suspended, true);
 });
+
+test("kept starts handed to slow requests count against their budget until those requests let them go", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 4096 * KIB, pin: 128 * KIB, keptOut: 200 * KIB }));
+  const file = film(2048 * KIB);
+  const { read, reader } = reads.open("film", 0, 0)!;
+  read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(read.read(reader, 1500 * KIB - 1)), file.subarray(0, 1500 * KIB));
+  const first = reads.pinned("film", 16 * KIB);
+  assert.ok(first, "the kept start is handed out");
+  assert.deepEqual(Buffer.concat(first.parts), file.subarray(16 * KIB, 128 * KIB));
+  assert.equal(reads.pinned("film", 8 * KIB), undefined, "a second one would go over the budget");
+  first.release();
+  first.release();
+  assert.equal(reads.keptOutBytes, 0, "let go once, counted once");
+  assert.ok(reads.pinned("film", 8 * KIB), "once let go of, there is room again");
+});
+
+test("a read of another version takes no new request once a fresh answer shows it", async () => {
+  const reads = new SharedRemoteReads(limits());
+  const file = film(256 * KIB);
+  const { read, reader } = reads.open("film", 0, 0)!;
+  read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: undefined, identity: { size: file.length, etag: "\"a\"" } }, async () => { throw new Error("no reopen"); }, 0);
+  await read.ready;
+  assert.ok(reads.covers("film", 0, 1023, { etag: "\"a\"" }));
+  assert.equal(reads.covers("film", 0, 1023, { etag: "\"b\"" }), false, "not for a player of another version");
+  assert.equal(reads.retire("film", { size: file.length, etag: "\"b\"" }), 1);
+  assert.equal(reads.join("film", 0, 1023), undefined);
+  read.detach(reader);
+});
+
+test("a reader inside a long kept start gets it in bounded pieces", async () => {
+  const reads = new SharedRemoteReads(limits({ tail: 64 * KIB, ahead: 8192 * KIB, pin: 4096 * KIB }));
+  const file = film(8192 * KIB);
+  const { read, reader } = reads.open("film", 0, 0)!;
+  read.feed(body(file, 0, 64 * KIB).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  assert.deepEqual(await collect(read.read(reader, file.length - 1)), file);
+  const joined = reads.join("film", 0, 4096 * KIB - 1)!;
+  let largest = 0;
+  for await (const piece of joined.read.read(joined.reader, 4096 * KIB - 1)) largest = Math.max(largest, piece.length);
+  assert.ok(largest <= 1024 * KIB, `largest piece ${largest}`);
+  joined.read.detach(joined.reader);
+});

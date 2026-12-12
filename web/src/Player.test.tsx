@@ -1153,6 +1153,23 @@ describe("Player track preferences across a switch", () => {
 });
 
 describe("Player progress reporting", () => {
+  it("starts a session at a position it was handed without waiting for the saved one", async () => {
+    // A source switch or a card's resume hands the player the position; the saved row would be
+    // ignored anyway, so a slow progress read (or a media server's own) must not hold the start back.
+    const base = globalThis.fetch;
+    const posts: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path.startsWith("/api/progress/")) return new Promise<Response>(() => undefined);
+      if (path === "/api/playback" && init?.method === "POST") posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return base(input, init);
+    }));
+    await render({ stream: addonRow(), progressKey: "movie:tt5000", startAtSeconds: 120 });
+    await flush();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.time).toBe(120);
+  });
+
   it("does not send unchanged periodic progress, while close and pagehide still send", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {

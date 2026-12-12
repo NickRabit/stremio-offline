@@ -1010,7 +1010,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     (async () => {
       // A key the row was handed is the title's own, and wins over the version's own store; without
       // one the version's remote state is the store, read with the guard it has always had.
-      const saved = fromBeginning ? null : await versionSavedRow(progressKey, remoteItem);
+      // A position handed over -- a source switch, a card's resume -- wins over the store, so the
+      // store is not read: a slow read, or a media server's own, would only hold the start back.
+      const saved = fromBeginning || startAtSeconds !== undefined ? null : await versionSavedRow(progressKey, remoteItem);
       // The player may have been closed or handed another film while the state was in flight;
       // starting a session here would leave an orphan nobody watches.
       if (disposed) return null;

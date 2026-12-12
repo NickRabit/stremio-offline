@@ -7,6 +7,8 @@
  *  few seconds. A request anywhere else gets a read of its own, and the reads nobody follows any
  *  more are closed first, so a seek never competes with the place it left. */
 
+import { compatible, lateGeneration, merged, type SourceIdentity } from "./source-identity.js";
+
 /** The read could not be shared: the source answered with something other than the part of the
  *  file that was asked for, or the request that opened it went away first. */
 export class SharedReadUnusable extends Error {
@@ -16,10 +18,38 @@ export class SharedReadUnusable extends Error {
 export interface SharedReadAnswer {
   /** The whole file's length. */
   size: number;
+  /** False when `size` may only echo the end of a bounded range asked for: the read then ends at
+   *  `end`, but nothing says the file does, so it answers nothing past it. */
+  sizeTold?: boolean;
+  /** The total the source answered with when it only echoed the range asked for and `size` is the
+   *  size known before: a pick-up of the same bounded range echoes it again. */
+  echoedTotal?: number;
   /** The last byte the source will hand over on this read. */
   end: number;
   contentType: string | undefined;
+  /** Which version of the file the source answered with (see source-identity). */
+  identity?: SourceIdentity;
+  /** The validators of the version it was read under, when its answer carried none: it leaves with
+   *  that version, and what continues it must be of it (see source-identity `inherited`). */
+  generation?: SourceIdentity;
 }
+
+/** What an answer for this read says of the file, with a total that echoes the read's range read
+ *  as the size known (see `echoedTotal`). */
+export const asAnswered = (answer: SharedReadAnswer, identity: SourceIdentity): SourceIdentity =>
+  answer.echoedTotal !== undefined && identity.size === answer.echoedTotal ? { ...identity, size: answer.size } : identity;
+
+/** Every validator the read is held to: its own, and those of the version it was read under. */
+export const versionOf = (answer: SharedReadAnswer): SourceIdentity => merged(answer.identity, answer.generation);
+
+/** Kept bytes handed to one request (see SharedRemoteReads.pinned): views of the read's own
+ *  chunks, counted against the budget for kept starts until `release` -- the read may close
+ *  meanwhile, and the views keep its bytes alive. */
+export interface KeptStart { parts: Buffer[]; length: number; end: number; answer: SharedReadAnswer; release: () => void }
+
+/** The largest piece handed to a request at once: a reader inside a long kept start would
+ *  otherwise get it as one copy. */
+const MAX_PIECE = 1024 * 1024;
 
 /** Asks the source again from `from` after the transfer broke off, or -- `resumed` -- once a
  *  read that let go of its source while nobody followed it is wanted again. */
@@ -48,6 +78,8 @@ export interface SharedReadLimits {
    *  Safari reads ahead at network speed while it still asks for the 64 KiB blocks around where
    *  it landed. Other players' reads keep nothing (see SharedReadOptions). */
   pin: number;
+  /** Kept bytes out to requests at once (see KeptStart); past it, a request asks the source. */
+  keptOut?: number;
 }
 
 export const SHARED_READ_LIMITS: SharedReadLimits = {
@@ -59,6 +91,7 @@ export const SHARED_READ_LIMITS: SharedReadLimits = {
   staleMs: 2_000,
   silentMs: 10_000,
   pin: 12 * 1024 * 1024,
+  keptOut: 24 * 1024 * 1024,
 };
 
 export interface SharedReadOptions {
@@ -79,6 +112,9 @@ export class SharedRead {
   filled: number;
   failed: unknown;
   closed = false;
+  /** A fresher answer showed another version of the file: the read serves the requests it has, and
+   *  no new one. */
+  retired = false;
   /** The read let go of its source for a new read of the same film, and asks again from where it
    *  stopped once a request wants more than it holds: a host that counts connections would
    *  otherwise refuse the new one while this sits waiting for a reader that may never come. */
@@ -114,14 +150,15 @@ export class SharedRead {
   }
 
   /** Whether a request for `offset` through `end` (or on) can be answered from this read. */
-  covers(offset: number, end?: number): boolean {
-    if (this.closed || this.failed !== undefined) return false;
+  covers(offset: number, end?: number, current?: SourceIdentity): boolean {
+    if (this.closed || this.failed !== undefined || this.retired) return false;
+    if (this.answer && !compatible(versionOf(this.answer), current)) return false;
     // A read that stops before the request does cannot answer it: it would wait, and then find it
     // has to go to the source anyway. Before the source answers, judged on what it was asked for.
     const wanted = end ?? Number.POSITIVE_INFINITY;
     if (this.answer) {
       if (offset > this.answer.end) return false;
-      if (wanted > this.answer.end && this.answer.end < this.answer.size - 1) return false;
+      if (wanted > this.answer.end && (this.answer.end < this.answer.size - 1 || this.answer.sizeTold === false)) return false;
     } else if (this.plannedEnd !== undefined && wanted > this.plannedEnd) return false;
     // A request whose bytes are all here needs nothing more from the source.
     const resident = end !== undefined && end < this.filled && this.holds(offset) && (offset >= this.base || end < this.headEnd);
@@ -133,6 +170,20 @@ export class SharedRead {
     // Inside the kept blocks, but past them the bytes are gone: only a request that ends inside
     // them, or a read that is still whole from there on, can be answered.
     return offset >= this.start && offset < this.headEnd && ((end !== undefined && end < this.headEnd) || this.base <= this.headEnd);
+  }
+
+  /** The kept bytes from `offset` to where they end, when the bytes after them are gone: what a
+   *  request starting there can be handed at once while the rest is asked for from the source
+   *  (see SharedRemoteReads.pinned). Copied now, so a read that closes meanwhile takes nothing
+   *  with it. */
+  pinnedFrom(offset: number): { parts: Buffer[]; length: number; end: number; answer: SharedReadAnswer } | undefined {
+    if (!this.answer || this.closed || this.failed !== undefined || this.retired) return undefined;
+    if (offset < this.start || offset >= this.headEnd || this.base <= this.headEnd) return undefined;
+    // Views, not a copy: the kept chunks are never changed, only let go of.
+    const parts = this.parts(this.head, this.start, offset, this.headEnd);
+    const length = parts.reduce((sum, part) => sum + part.length, 0);
+    if (length !== this.headEnd - offset) return undefined;
+    return { parts, length, end: this.headEnd, answer: this.answer };
   }
 
   /** Whether the byte at `offset` is still here, or is still to come. */
@@ -164,15 +215,16 @@ export class SharedRead {
   }
 
   /** Lets go of the source while nobody follows the read; what it holds stays. */
-  suspend(): void {
-    if (this.closed || this.readers.size || !this.answer || this.filled > this.answer.end) return;
-    if (this.suspended && !this.resuming) return;
+  suspend(): boolean {
+    if (this.closed || this.readers.size || !this.answer || this.filled > this.answer.end) return false;
+    if (this.suspended && !this.resuming) return false;
     this.suspended = true;
     this.suspensions += 1;
     this.asking?.abort();
     // Without an error: a body nobody iterates yet would raise it unheard.
     this.source?.destroy?.();
     this.notify();
+    return true;
   }
 
   /** Hands the source's answer over; the read keeps pouring it in until it is closed. */
@@ -212,14 +264,14 @@ export class SharedRead {
       if (this.closed) throw new Error("The shared source read was closed.");
       if (reader.position < this.base) {
         if (reader.position < this.start || reader.position >= this.headEnd) throw new Error("The shared source read moved past this reader.");
-        const piece = this.cut(this.head, this.start, reader.position, Math.min(this.headEnd, last + 1));
+        const piece = this.cut(this.head, this.start, reader.position, Math.min(this.headEnd, last + 1, reader.position + MAX_PIECE));
         reader.position += piece.length;
         this.notify();
         yield piece;
         continue;
       }
       if (reader.position < this.filled) {
-        const piece = this.slice(reader.position, Math.min(this.filled, last + 1));
+        const piece = this.slice(reader.position, Math.min(this.filled, last + 1, reader.position + MAX_PIECE));
         reader.position += piece.length;
         this.notify();
         yield piece;
@@ -374,6 +426,11 @@ export class SharedRead {
   }
 
   private cut(chunks: Buffer[], first: number, from: number, until: number): Buffer {
+    const parts = this.parts(chunks, first, from, until);
+    return parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+  }
+
+  private parts(chunks: Buffer[], first: number, from: number, until: number): Buffer[] {
     const parts: Buffer[] = [];
     let offset = first;
     for (const chunk of chunks) {
@@ -382,7 +439,7 @@ export class SharedRead {
       offset = chunkEnd;
       if (offset >= until) break;
     }
-    return parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+    return parts;
   }
 
   private notify(): void {
@@ -395,18 +452,68 @@ export class SharedRead {
 export class SharedRemoteReads {
   private readonly reads = new Map<string, SharedRead[]>();
   private emptied: Array<() => void> = [];
+  /** Kept bytes out to requests right now (see KeptStart). */
+  private keptOut = 0;
 
   constructor(readonly limits: SharedReadLimits = SHARED_READ_LIMITS) {}
 
   /** Whether a read of `key` could answer a request for `offset` through `end`. */
-  covers(key: string, offset: number, end?: number): boolean {
-    return (this.reads.get(key) ?? []).some((read) => read.covers(offset, end));
+  covers(key: string, offset: number, end?: number, current?: SourceIdentity): boolean {
+    return (this.reads.get(key) ?? []).some((read) => read.covers(offset, end, current));
   }
 
-  /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
-  join(key: string, offset: number, end?: number): { read: SharedRead; reader: SharedReader } | undefined {
+  /** The source of `key` was first seen with a validator: reads from before it, with none of
+   *  their own, leave with that version (see source-identity `inherited`). */
+  stamp(key: string, known: SourceIdentity): void {
     for (const read of this.reads.get(key) ?? []) {
-      if (!read.covers(offset, end)) continue;
+      if (read.answer) read.answer.generation = lateGeneration(read.answer.identity, read.answer.generation, known) ?? read.answer.generation;
+    }
+  }
+
+  /** A fresh answer for `key` showed `identity`: reads of another version take no new request,
+   *  and those nobody follows close. Returns how many it retired. */
+  retire(key: string, identity: SourceIdentity): number {
+    let retired = 0;
+    for (const read of [...(this.reads.get(key) ?? [])]) {
+      if (read.retired || !read.answer || compatible(versionOf(read.answer), identity)) continue;
+      read.retired = true;
+      retired += 1;
+      if (!read.readers.size) read.close();
+    }
+    return retired;
+  }
+
+  /** The kept bytes a request for `offset` through `end` (or on) can start with, from the newest
+   *  read of `key` whose kept start holds `offset` but whose bytes after it are gone: no read can
+   *  answer the request whole (see `SharedRead.covers`), but these need not wait for the source. */
+  pinned(key: string, offset: number, end?: number, current?: SourceIdentity): KeptStart | undefined {
+    for (const read of [...(this.reads.get(key) ?? [])].reverse()) {
+      const kept = read.pinnedFrom(offset);
+      if (!kept) continue;
+      if (!compatible(versionOf(kept.answer), current)) continue;
+      // A request that ends inside the kept bytes is answered by the read itself.
+      if (end !== undefined && end < kept.end) continue;
+      if (kept.end > kept.answer.end || kept.end >= kept.answer.size) continue;
+      // Nor past where a read ends whose total may only echo it (see SharedReadAnswer.sizeTold).
+      if (kept.answer.sizeTold === false && (end === undefined || end > kept.answer.end)) continue;
+      // Slow requests holding kept starts of reads that have closed could hold many of them.
+      if (this.keptOut + kept.length > (this.limits.keptOut ?? Number.POSITIVE_INFINITY)) return undefined;
+      this.keptOut += kept.length;
+      let released = false;
+      // The release holds only the count: a listener keeping it must not keep the bytes too.
+      const { length } = kept;
+      return { ...kept, release: () => { if (!released) { released = true; this.keptOut -= length; } } };
+    }
+    return undefined;
+  }
+
+  /** Kept bytes out to requests right now. */
+  get keptOutBytes(): number { return this.keptOut; }
+
+  /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
+  join(key: string, offset: number, end?: number, current?: SourceIdentity): { read: SharedRead; reader: SharedReader } | undefined {
+    for (const read of this.reads.get(key) ?? []) {
+      if (!read.covers(offset, end, current)) continue;
       // The others nobody follows let go first: this one may have to ask the source again.
       this.letGo(key, read);
       return { read, reader: read.attach(offset, end) };
@@ -416,8 +523,20 @@ export class SharedRemoteReads {
 
   /** Every read of `key` nobody follows, but `keep`, lets go of its source: a request is about to
    *  ask the source for something else (see `SharedRead.suspended`). */
-  letGo(key: string, keep?: SharedRead): void {
-    for (const read of this.reads.get(key) ?? []) if (read !== keep && !read.readers.size) read.suspend();
+  letGo(key: string, keep?: SharedRead): number {
+    let letGone = 0;
+    for (const read of this.reads.get(key) ?? []) {
+      if (read === keep || read.readers.size) continue;
+      if (read.suspend()) letGone += 1;
+    }
+    return letGone;
+  }
+
+  /** `letGo` for every read of one source; `key` also covers the reads named `key:…`. */
+  letGoAll(key: string): number {
+    let letGone = 0;
+    for (const held of [...this.reads.keys()]) if (held === key || held.startsWith(`${key}:`)) letGone += this.letGo(held);
+    return letGone;
   }
 
   /** A new read of `key` from `offset`, with the request that opens it attached at `readerAt`

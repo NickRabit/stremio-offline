@@ -31,3 +31,21 @@ test("missing HLS files use the real timeout instead of exhausting a tight retry
     assert.equal(await waitForHlsOutput(directory, () => false, () => true), undefined);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("the first segments are looked for every 25 ms, not every 100 ms", async () => {
+  // Every conversion start and seek waits here; a 100 ms poll added up to 100 ms to each.
+  const directory = await mkdtemp(path.join(os.tmpdir(), "hls-prompt-"));
+  try {
+    const pauses: number[] = [];
+    const pause = async (ms: number) => {
+      pauses.push(ms);
+      if (pauses.length === 3) {
+        await writeFile(path.join(directory, "init.mp4"), "init");
+        await writeFile(path.join(directory, "seg-0.m4s"), "segment");
+        await writeFile(path.join(directory, "index-0.m3u8"), playlist);
+      }
+    };
+    assert.equal(await waitForHlsOutput(directory, () => false, () => false, 2000, 1, pause), playlist);
+    assert.deepEqual(pauses, [25, 25, 25]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

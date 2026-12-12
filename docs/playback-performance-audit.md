@@ -788,9 +788,199 @@ outliers to 15 s → 1.2–2.5 s, worst 4.2 s; source requests per film 24–172
 Chrome on the Mac: 1.8 s and 0.5–0.7 s. Most proxied requests now take 3–8 ms; what is
 left is WebKit's serial requests, each one VPN round trip.
 
-**Not yet done:** serve WebKit's first head and tail requests from the bytes the
-server's own probe of the source already read; keep a shared read whose opener left
-before the source answered; prefetch the head and the index when direct play starts.
+**Done since, on `perf/webkit-start`:**
+
+- WebKit's first head and tail requests are served from the blocks the detail page's
+  probe read, though the probe and the player reach the film through different
+  resources.
+- An opening read starts at `bytes=0-` as soon as a WebKit direct session is created,
+  and the player's first reads join it, however early they come.
+- A WebKit read starts exactly where it asked. The 3 MiB before it is read beside it,
+  as its own block, once the read has answered. A seek's second and third reads get the
+  kept bytes at once, and only the rest is asked of the source.
+- The server's own probe read (ffprobe through an addon source) that starts within 8 MiB
+  of the end of the file, the MP4 index of a film that keeps it there, is read to the end
+  in one block. A block still coming in that nobody reads lets go of the source before the
+  TV's or a browser's read asks it. A block is never asked past a known end; a read at or
+  past it is out of range only when the host's own answer shows the end, and only a total
+  that is not an echo of the range asked for counts as the size.
+- A transfer that breaks off once is picked up at once, without forgetting the address the
+  source redirected to. A host that answers that attempt with anything but the next bytes
+  gets the old 400 ms wait and one more try; one that takes it and never answers ends the
+  read after one header wait; a remembered redirect address that stays silent for its half
+  of that wait is let go of and the source itself is asked at once for the other half. A second break waits as long as before: 400 ms for a player's
+  shared read, 800 ms and more with each break for the ordinary transfer.
+- A read-ahead block still coming in that nobody reads, waits on or still asks for lets go of
+  the source when a TV or Chrome read asks it, so a host that allows one connection is free
+  for the player; a reader whose client hung up stops counting at once.
+- A conversion's first segments are looked for every 25 ms instead of every 100 ms.
+- A session started at a position it was handed (a source switch, a card's resume) no
+  longer waits for the saved position first.
+
+**Result** (iPhone 18 Pro Max, home Wi-Fi, no VPN): first frame 1.3–1.6 s for an MP4
+with its index at the start (before: 1.4–2.0 s); seeks 0.8–1.4 s (before: 0.9–2.1 s,
+one 2.8 s). An MP4 with its index at the end took 3.5 s, about 0.3 s of it the index
+read the tail keep now serves from memory; not yet measured on the device.
+Each change was replayed against the 30 recorded iPhone sessions (every byte checked).
+A test plays the Android TV's read shapes and fails if any WebKit shape reaches the
+source for the TV.
+
+**Checked and dropped:**
+
+- *hls.js waits for the live edge after a restart seek* (ranked fix 5): not reproduced.
+  Real Chrome with hls.js 1.7.4, the player's config and a growing one-segment EVENT
+  playlist (2 s and 6 s segments, 0 and 100 ms host delay) loaded the first fragment
+  ~107 ms after start, with and without `startPosition: 0`.
+- *Resume direct play with a `#t=` media fragment*: no measurable gain in the iOS 26.5
+  simulator against a 150 ms host; the differences were inside the run-to-run noise.
+- *A Play during the detail's probe runs a second ffprobe*: every client path passes a
+  signal, so they already share one probe. The probe restarts when its opener leaves on
+  purpose: it reads through that caller's own resource.
+- *The 3.6 s "Jellyfin" transcode start* was an addon AVI with no usable index: FFmpeg
+  `-ss 736` read ~120 MB from the start of the file.
+
+**Not yet done:** back-seeks into the previous conversion generation (ranked fix 9);
+keeping an idle shared read's connection through a seek (about 0.07 s per resumed read).
+
+**Review fixes (GPT Astra 6.3, before the branch was merged).** A clean-context review found
+ways the proxy could splice two versions of a file, end a response early while it looked
+complete, or keep the only connection a TV needed. Each was reproduced by a test that fails
+without its fix:
+
+- *One version per response.* A source may serve another version at the same address (a
+  debrid link re-resolved after it expired). Every continuation -- a transfer picked up after
+  a break, kept bytes and the read after them, a cached start, blocks handed on to the
+  ordinary transfer -- must start at the next byte, name the original total and carry every
+  validator (ETag, Last-Modified) the first answer carried, unchanged; otherwise the response
+  is cut, never ended. What an accepted pick-up adds (an ETag the first answer lacked) binds
+  the next one too, so two pick-ups cannot each continue the first and still differ. A CDN node
+  that serves the same bytes under another ETag costs one rebuffer, never a splice.
+- *One version per player.* Blocks, shared reads and cached answers record the version they
+  belong to (`source-identity.ts`). A fresh answer of another version drops the blocks and
+  retires the reads of the old one. An answer that arrives after a fresher one showed another
+  version -- a block, or an ordinary transfer such as a slow opening read -- is not used and
+  does not bring its version back. A block with no validator of its own leaves with the
+  version it was read under and cannot bridge two in one response, but that version never
+  vouches for its bytes: blocks without a validator serve only the playback that read them,
+  so the probe → player reuse needs an ETag or Last-Modified (the server logs it when a source
+  changes version). Blocks now expire ten minutes after their answer, however often they are
+  read. A client gone while its address is still being checked starts nothing at the source.
+- *Sizes.* A total that only echoes the range asked for never becomes the file's size: it is
+  held to the size the film's blocks or another answer told, and a first block with nothing
+  else to go on is dropped and left to the ordinary transfer, so on a host that allows one
+  connection it does not compete with it. A 206 without a Content-Length is held to its
+  Content-Range; one whose Content-Length contradicts its Content-Range is neither served nor
+  cached, and a 200 without a length is not cached as a partial start.
+- *The TV.* A probe that hangs up before the source answers stops claiming its block at once,
+  so the block yields to the TV's first read on a host that allows one connection. A TV read
+  asked open-ended (`bytes=N-`) is asked again open-ended when it is picked up or resumed, so
+  a host that turns bounded ranges down keeps serving it. A TV that drops its first read and
+  starts again gets the cached start and the rest (the continuation of a whole-file 200 is
+  checked against its Content-Length).
+- *Direct play → conversion.* Before the escalate and track routes start FFmpeg, the shared
+  reads the player dropped let go of the source (what they hold stays); a conversion read
+  turned away (429/503 or a refused connection) while such a read held the source asks again.
+- *Deadlines.* The opening read's first bytes, and the bytes read beside a WebKit read, fail
+  after the shared reads' silence time; the players waiting on them go to the source.
+- *Pick-up.* The immediate pick-up uses the same test as the final acceptance, so a host that
+  answers the right byte but stops short gets the old 400 ms wait and one more try.
+- *Memory and loops.* Kept starts go out as views of the read's chunks, with backpressure,
+  counted against a 24 MiB budget and let go of as soon as they are written; shared reads hand
+  out pieces of at most 1 MiB. A block loop that makes no progress ends instead of spinning.
+
+A second clean-context round of the same review (GPT Astra 6.3, on the fixes) found the
+repeated pick-up, the inherited validators vouching for blocks, the late opening read, the
+client gone during the address check, the untold block competing with its own fallback, the
+kept bytes held by a close listener and the contradictory lengths; all are fixed above. Two have
+no route test of their own: the address check is instant against a test host (the unit test
+that a requester already gone starts no read covers the second line of defence), and the
+listener holding bytes is a memory retention a test cannot see without a forced collection.
+
+A third round, by a fresh Claude agent in a clean context (GPT Astra was out of credits), found
+no blocker. Fixed from it: an answer naming another version than one recorded while it waited
+is asked once more when nothing has been sent yet, instead of failing with 502 -- it may only
+have lost a race to the first answer, as when the TV starts while the server's inspection reads
+the film; `fill` no longer leaves an abort listener holding its block for the life of a long
+read; a kept start that goes unused is let go of at once; the late check ignores an echoed total;
+and a block one playback may not be served from no longer stops the WebKit lead being read beside
+its read. Each has a test that fails without it, except the unused kept start, which needs every
+shared read slot taken by readers at once. A last check of that fix (again a fresh Claude agent)
+found no blocker; the request asked once more now passes on a 416 (the new version may be
+shorter, with a test) and refuses a playlist by its path too (a guard no debrid host has
+needed, without a test of its own). Left as they are, since they only cost speed in
+the rare case of a version change: the retried read is an ordinary transfer rather than a
+shared one, and it has no busy-host retry of its own.
+
+A fourth round of GPT Astra 6.3, in a clean context on the rebased branch, found these five
+problems. Each fix has a test that fails without it:
+- *Late answer after a first validator.* The version record now counts it as a change when it
+  learns something new, such as the first ETag after only the size, and not only when the version
+  changes. An answer asked before that and naming another version is then late and asked again,
+  instead of bringing the old version back.
+- *Shared reads and cached answers without a validator.* They now record the validators of the
+  version they were read under (`generation`, as blocks do). They leave with that version, and
+  a pick-up that names another version is cut. The generation only catches a contradiction: it
+  never requires a continuation to carry a validator its own answer lacked. A host that sends an
+  ETag on whole-file answers and none on parts keeps picking up the TV's seeks.
+- *An echoed total on a shared read.* A bounded read whose total is only the end asked for plus
+  one counts as the file's size only when the size already known agrees. Otherwise the read
+  answers nothing past its end, and the request goes to the source. A WebKit main read up to the
+  end looks the same, but the session's inspection has told the size by then.
+- *A read of the last bytes (`bytes=-N`).* A broken transfer is picked up, and a cached start is
+  handed on, from where the head says those bytes start, not from the start of the file.
+- *The WebKit lead's wait for its own end* no longer counts as a reader. A direct read to a host
+  that allows one connection takes that connection back from a lead nobody reads.
+
+Left on purpose:
+- An ordinary bounded read that passes on the host's echoed total, as main always has.
+- A distant WebKit seek that does not stop a lead: it needs a one-connection host and a main
+  read near the end that finished first, and costs time, not bytes.
+
+A DeepSeek review of those fixes found two more, each now fixed with a test that fails without
+the fix:
+- *A lead given up for a direct read.* A lead that a direct read of the same film stopped was
+  counted as a source that refuses a second connection. That turned leads off for the film.
+  A lead stopped that way no longer counts.
+- *The echoed total in the head.* When the size is already known, a bounded answer whose total
+  only echoes the range now goes out with the known size: in the head, in its shared read and in
+  the cached start. A pick-up of that range may echo it again.
+
+Left on purpose: an answer without a validator that came before the first validator was
+recorded is not dropped when one is. Only two versions of the same size, served with no
+validator on their parts, would get through that way. Nothing tells those apart, whichever
+order they come in. Labelling reads kept from before the first validator with it (see below)
+does not change this: an unlabelled read was compatible with any later version of the same size
+already.
+
+A Grok review of the same fixes found three more, each now fixed with a test that fails without
+the fix:
+- *Handing on a cached start.* A cached start is now handed on only to an answer that does not
+  name another version than the one it was read under.
+- *Reads kept from before the first validator.* When a source is first seen with a validator,
+  the shared reads and cached answers kept from before it, with none of their own, take that
+  version as their generation. They then leave with it.
+- *A read of the last bytes whose head gives no total.* When the answer's Content-Range has no
+  total (`bytes a-b/*`), the proxy has nothing to check a pick-up against. The answer is neither
+  picked up nor kept, and a break cuts the response.
+
+A DeepSeek check of those two commits found no regression for the TV, Safari or one-connection
+hosts, and confirmed the fix for the lead given up for a direct read. Left on purpose from it:
+- Labelling those reads, an echoed total passed on when no size is known, as main does, and the
+  shared read of an echoed answer that keeps the echoed size in its identity. That costs only
+  speed, and only on a host that echoes.
+- A `bytes a-b/*` suffix answer that breaks off. It is cut rather than picked up.
+
+The last GPT Astra 6.3 round, on all of the above, confirmed the late-answer and echo fixes and
+found no freeze and no loss of Safari speed. It found three more, each now fixed with a test that
+fails without the fix:
+- *An echoed total in the version checks.* Once the size is known, a total that echoes the range
+  now counts as that size everywhere this response's version is checked: when the known ETag is
+  inherited, on a pick-up and when a start is kept. A pick-up naming another version under the echo
+  is cut, and one of the same version that reports the real total goes through.
+- *A lead still waiting for its headers.* The lead no longer claims its own block. A direct read
+  to a host that allows one connection takes it back before the host has answered, too.
+- *A mixed-case Range unit.* `Bytes=-N` is read like `bytes=-N`. A Range the proxy cannot read
+  places its bytes by the head that went out, as a suffix does.
 
 ### Not a problem
 
@@ -810,7 +1000,7 @@ L = a project.
 | 2 | **Keep post-start and post-seek stalls out of the player's stall count** (option B). | The lower-quality offer is kept for real network trouble, not for a handover race. | S | Web player only. Worth doing even after item 1. |
 | 3 | **Keep #448's block-and-grace reading for FFmpeg only** (#448 follow-up). Give the browser's and a native client's direct-play reads the plain ranged transfer they had before. For FFmpeg, fetch the next 4 MiB or the open-ended rest in one request once a reader continues past a block. | Gives back ~0.4 s on addon MP4 direct play (measured), likely the same on media-server direct play (same read path, not isolated), and ~0.25 s of a slow host's MP4 probe. Keeps #448's AVI gains. | S | Keep the per-read bound that #448 introduced so a host cannot push a whole film. |
 | 4 | **Share one probe between `/api/inspect` and `/api/playback`.** Key the in-flight probe by source identity, not by request signal. Count subscribers so one request's abort never stops another's, and stop ffprobe when the last subscriber leaves. | Half the probe reads and ffprobe CPU on every cold Play. The latency gain is unmeasured: expected small on a fast host, up to a probe's round trips on a slow one. | S | The abort semantics are the whole job and already have tests to extend. Applies to every source type. |
-| 5 | **Fix the hls.js first-fragment wait after a restart seek.** Attach the new generation with an explicit `startPosition: 0`, or load the first fragment without waiting for the live edge. | Removes the rare 7–8 s seeks. | S | Reproduce first. Run the D-pad/UI seek tests that already cover the player. |
+| 5 | ~~**Fix the hls.js first-fragment wait after a restart seek.**~~ Not reproduced with hls.js 1.7.4 (see the WebKit section): the cause of the rare 7–8 s seeks is still open. | Removes the rare 7–8 s seeks. | S | Reproduce first. Run the D-pad/UI seek tests that already cover the player. |
 | 6 | **Copy instead of transcode when the file already fits the chosen quality** (height, bitrate cap, copyable codecs). | Removes a software transcode, 0.4–2.4 cores, for those sessions. 2 % CPU instead. | S | The quality menu must still say what is happening. A source over the bitrate cap must still transcode. |
 | 7 | **Let interactive single-item media-server reads go out without the 125 ms spacing.** A burst of about four for one Detail + Ancestors + PlaybackInfo, with Ancestors and PlaybackInfo in parallel once Detail answers. Keep bulk directory work paced. | *Estimate:* ~0.4–0.5 s off opening a media-server detail, and off a Continue-watching card that plays at once. Six reads now wait 125 ms each. | S–M | Pacing protects small servers. Bound the burst per connection and keep the queue limits. |
 | 8 | **Read the head and tail blocks of a remote original in parallel when a probe starts.** | *Estimate:* 0.1–0.4 s off a remote probe, the measured tail-read latency (most on Emby/Synology). | S–M | Only for remote originals with a known size. Wasted if the probe never reads the tail (rare). |
