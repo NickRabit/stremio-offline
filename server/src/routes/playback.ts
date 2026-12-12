@@ -1683,8 +1683,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const sentRange = lastBytes ? parseContentRange(String(res.getHeader("content-range") ?? "")) : undefined;
     const from = (lastBytes ? sentRange?.start ?? 0 : Number(asked?.[1] || 0)) + alreadySent;
     const until = lastBytes ? sentRange?.end : asked?.[2] ? Number(asked[2]) : undefined;
-    /** A part of the last bytes whose head does not say where it starts: it can be neither picked
-     *  up nor kept, since nothing places its bytes in the file. */
+    /** A part of the last bytes whose head the proxy cannot read (a `bytes a-b/*` with no total):
+     *  it is neither picked up nor kept, since nothing it can check places its bytes in the file. */
     const unplaced = lastBytes && res.statusCode === 206 && !sentRange;
     const answeredRange = upstream.status === 206 ? parseContentRange(upstream.headers.get("content-range")) : undefined;
     // A 206 without a length is held to the range it names: ending before it is a break, not the end.

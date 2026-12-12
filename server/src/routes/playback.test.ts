@@ -4592,7 +4592,7 @@ test("a cached start without a validator is not handed on to another version of 
   assert.ok(bytes.equals(a.subarray(start, start + bytes.length)), `${bytes.length} bytes: only version A's`);
 });
 
-test("a read of the last bytes whose answer does not say where they start is not picked up from the start of the file", async (t) => {
+test("a read of the last bytes whose head gives no total is cut when it breaks off, never picked up from the start of the file", async (t) => {
   const file = filmBytes(256 * 1024);
   const start = file.length - 65536;
   const host = await scriptedHost(t, (req, res, index) => {

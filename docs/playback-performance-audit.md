@@ -948,7 +948,9 @@ the fix:
 Left on purpose: an answer without a validator that came before the first validator was
 recorded is not dropped when one is. Only two versions of the same size, served with no
 validator on their parts, would get through that way. Nothing tells those apart, whichever
-order they come in.
+order they come in. Labelling reads kept from before the first validator with it (see below)
+does not change this: an unlabelled read was compatible with any later version of the same size
+already.
 
 A Grok review of the same fixes found three more, each now fixed with a test that fails without
 the fix:
@@ -957,9 +959,16 @@ the fix:
 - *Reads kept from before the first validator.* When a source is first seen with a validator,
   the shared reads and cached answers kept from before it, with none of their own, take that
   version as their generation. They then leave with it.
-- *A read of the last bytes whose head gives no start.* When the answer's Content-Range has no
-  total (`bytes a-b/*`), nothing places its bytes in the file. The answer is neither picked up nor
-  kept, and a break cuts the response.
+- *A read of the last bytes whose head gives no total.* When the answer's Content-Range has no
+  total (`bytes a-b/*`), the proxy has nothing to check a pick-up against. The answer is neither
+  picked up nor kept, and a break cuts the response.
+
+A DeepSeek check of those two commits found no regression for the TV, Safari or one-connection
+hosts, and confirmed the fix for the lead given up for a direct read. Left on purpose from it:
+- Labelling those reads, an echoed total passed on when no size is known, as main does, and the
+  shared read of an echoed answer that keeps the echoed size in its identity. That costs only
+  speed, and only on a host that echoes.
+- A `bytes a-b/*` suffix answer that breaks off. It is cut rather than picked up.
 
 ### Not a problem
 
