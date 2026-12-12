@@ -12,25 +12,33 @@ part worth fixing first.
 
 | Where | What | Post-quantum status |
 | --- | --- | --- |
-| Media server tokens at rest (`media-server-secrets.ts`) | AES-256-GCM, versioned envelope (`v`) bound into the additional data | Safe. The version field lets the cipher change later without losing data. |
-| Sealed playlist addresses (`media-resources.ts`) | AES-256-GCM with a key generated at every start | Safe, and nothing persists across restarts. |
-| Passwords | scrypt | Safe |
-| Signed tokens and links | HMAC-SHA256 | Safe |
-| Two-factor codes | TOTP (HMAC) | Safe |
-| Outgoing HTTPS from the server (addons, metadata, media servers) | Node's TLS defaults | Hybrid **X25519MLKEM768** whenever the other side supports it; see below |
+| Media server tokens at rest (`media-server-secrets.ts`) | AES-256-GCM, versioned envelope (`v`) bound into the additional data | No known quantum break. The version field lets the cipher change later without losing data. |
+| Addon installation tokens (`addon-installation.ts`) | AES-256-GCM, key derived from the account secret by HMAC-SHA256, versioned (`v1.`) | No known quantum break |
+| Sealed playlist child addresses (`media-resources.ts`) | AES-256-GCM with a key generated at every start | No known quantum break; addresses sealed before a restart stop opening after it |
+| Passwords and PINs | salted scrypt | No known quantum break. Resistance to guessing still rests on the secret's length, the hashing cost and the sign-in rate limits, as it does today. |
+| Two-factor codes (`totp.ts`) | TOTP over HMAC-SHA1, 160-bit secret, six digits | No known quantum break; guessing is held off by the rate limits |
+| Recovery codes, desktop recovery keys, pairing tokens | random values stored as SHA-256 digests | No known quantum break |
+| Signed tokens and links | HMAC-SHA256 | No known quantum break |
+| Outgoing HTTPS from the server (addons, metadata, media servers) | Node's TLS defaults | Offers hybrid **X25519MLKEM768** on every new connection; see below |
 | HTTPS between browsers or apps and the server | Whatever the reverse proxy in front of the app negotiates | **Depends on the proxy**; see below |
 | Android TV client | Android's system TLS | Classical only on Android 9–11; nothing to change in the app |
-| Web push, APK and release signatures | ECDH P-256, RSA/EC | Classical; waits on browsers, Android and Google, not on this project |
+| Web push sender identity (`notifications/web-push.ts`) | VAPID, ES256 (ECDSA P-256) | Classical signature; the push services define it. Notifications carry no body, so there is no encrypted payload to record. |
+| Android TV APK signature | RSA or EC, Android's APK signing | Classical; waits on Android. The desktop installers are not code-signed. |
+
+A quantum computer breaks a signature only once it exists; it cannot forge one
+retroactively. Only recorded key exchanges are at risk today, which is why the
+rest of this page is about TLS.
 
 ## Outgoing connections
 
 The Docker image runs Node 26 with OpenSSL 3.5, whose default key exchange
-groups put the hybrid X25519MLKEM768 first. The server does not override them, so every
-outgoing HTTPS request offers it, and a peer that supports it (Cloudflare,
-Google and a growing number of others) uses it. The server test
-`tls-key-exchange.test.ts` fails if a Node update or a code change stops
-offering the group. Do not set `ecdhCurve` or a narrower group list on outgoing
-requests.
+groups put the hybrid X25519MLKEM768 first. The server does not override them,
+so every new outgoing TLS connection offers it. Which group is used is still up
+to both ends: a peer that supports it (Cloudflare, Google and a growing number
+of others) normally picks it, and a reused connection keeps the group of its
+original handshake. The server test `tls-key-exchange.test.ts` fails if a Node
+update stops negotiating the group by default, or if server code sets
+`ecdhCurve` or another group list on its own connections. Keep it that way.
 
 The desktop app runs the server inside Electron's Node, which links Chromium's
 BoringSSL rather than OpenSSL; its defaults have not been checked here.
@@ -41,8 +49,12 @@ The app speaks plain HTTP and leaves HTTPS to the reverse proxy in front of it,
 so the proxy decides the key exchange with browsers. Current Chrome, Edge,
 Firefox and Safari all offer X25519MLKEM768.
 
+These are the defaults; an explicit group or curve list in the proxy's own
+configuration overrides them, so check the deployed address as below either way.
+
 - **Caddy** 2.10 and newer: on by default.
-- **Traefik** and other proxies built with Go 1.24 or newer: on by default.
+- **Traefik** and other proxies built with Go 1.24 or newer: on by default,
+  unless their configuration sets curve preferences.
 - **nginx** with OpenSSL 3.5 or newer: on by default while `ssl_ecdh_curve` is
   left at `auto`. If the configuration sets an explicit list, put the hybrid
   group first: `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`. With an
@@ -51,8 +63,14 @@ Firefox and Safari all offer X25519MLKEM768.
   release. Check it as below; if it does not negotiate the hybrid group, put
   Caddy in front of the app instead.
 - **Cloudflare tunnel**: Cloudflare's edge offers the hybrid group to browsers.
-  The tunnel between `cloudflared` and Cloudflare is a separate connection;
-  `cloudflared --post-quantum` requires a post-quantum key exchange there.
+  The tunnel between `cloudflared` and Cloudflare is a separate connection; to
+  require a post-quantum key exchange there, run it over QUIC:
+  `cloudflared tunnel --protocol quic --post-quantum run <tunnel>`. It then
+  refuses to fall back to a classical exchange, so it fails where QUIC (UDP) is
+  blocked.
+
+Browsers offer the group in current Chrome, Edge, Firefox and Safari, subject to
+the platform and any enterprise policy that turns it off.
 
 ## Checking
 
@@ -61,11 +79,21 @@ In Chrome or Edge, open the app over HTTPS, then the developer tools, the
 names the key exchange. `X25519MLKEM768` means the connection is hybrid
 post-quantum.
 
-From a terminal with OpenSSL 3.5 or newer:
+From a terminal with OpenSSL 3.5 or newer, first see what a normal handshake
+picks:
 
 ```bash
-openssl s_client -connect media.example.net:443 -groups X25519MLKEM768 </dev/null 2>/dev/null | grep "Negotiated TLS1.3 group"
+openssl s_client -connect media.example.net:443 -tls1_3 </dev/null | grep "Negotiated TLS1.3 group"
 ```
 
-`Negotiated TLS1.3 group: X25519MLKEM768` means the proxy supports it; a
-handshake failure means it does not.
+`Negotiated TLS1.3 group: X25519MLKEM768` means clients that offer the hybrid
+group get it. If it names a classical group, force the hybrid one to tell
+"not preferred" from "not supported":
+
+```bash
+openssl s_client -connect media.example.net:443 -tls1_3 -groups X25519MLKEM768 </dev/null
+```
+
+A completed handshake means the proxy supports the group but prefers another;
+a handshake failure while the first command succeeded means it does not support
+it. Errors about DNS, connection or certificates are a different problem.
