@@ -412,8 +412,13 @@ test("rotating in a title detail preserves the catalogue row and the next page c
   await back.click();
   await page.locator(".mobile-detail-head").getByRole("button", { name: "Výsledky" }).click();
   await expect(card).toBeInViewport();
-  await grid.evaluate((node) => { node.scrollTop = node.scrollHeight; });
-  await expect.poll(() => pageAttempts).toBe(1);
+  // Back holds the card in place for up to 1.5 s, until the viewer's own wheel, touch or key, so
+  // a scroll set from script can be undone and its event ignored. Keep scrolling, as a viewer
+  // would, until the end of the list asks for the next page.
+  await expect.poll(async () => {
+    await grid.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    return pageAttempts;
+  }).toBe(1);
   const more = grid.getByRole("button", { name: "Zkusit znovu" });
   await expect(more).toBeVisible();
   await more.click();
