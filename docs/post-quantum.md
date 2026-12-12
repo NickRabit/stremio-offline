@@ -86,14 +86,14 @@ picks:
 openssl s_client -connect media.example.net:443 -tls1_3 </dev/null | grep "Negotiated TLS1.3 group"
 ```
 
-`Negotiated TLS1.3 group: X25519MLKEM768` means clients that offer the hybrid
-group get it. If it names a classical group, force the hybrid one to tell
-"not preferred" from "not supported":
+It shows the group this OpenSSL client ended up with, which depends on both
+sides' preferences. `X25519MLKEM768` there already confirms support. If it names
+a classical group, force the hybrid one:
 
 ```bash
 openssl s_client -connect media.example.net:443 -tls1_3 -groups X25519MLKEM768 </dev/null
 ```
 
-A completed handshake means the proxy supports the group but prefers another;
-a handshake failure while the first command succeeded means it does not support
-it. Errors about DNS, connection or certificates are a different problem.
+A completed handshake confirms the proxy supports the hybrid group; a browser
+that prefers it will normally get it. A handshake failure while the first
+command succeeded means the proxy does not support it. Errors about DNS, connection or certificates are a different problem.

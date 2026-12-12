@@ -15,9 +15,11 @@ interface Outcome { group?: string; serverError?: string; clientError?: string }
  *  certificate. The server accepts only the groups it is given; the client uses the caller's
  *  groups, by default Node's own, which every outgoing request of the server inherits. */
 async function handshake(serverGroups: string, clientGroups?: string): Promise<Outcome> {
+  // honorCipherOrder off: the server follows the client's group preference, so the test sees
+  // which group the client prefers, not only which ones it supports.
   const outcome: Outcome = {};
   const server = tls.createServer(
-    { minVersion: "TLSv1.3", ecdhCurve: serverGroups, ciphers: "TLS_AES_128_GCM_SHA256", pskCallback: () => psk },
+    { minVersion: "TLSv1.3", ecdhCurve: serverGroups, honorCipherOrder: false, ciphers: "TLS_AES_128_GCM_SHA256", pskCallback: () => psk },
     (socket) => socket.end(),
   );
   server.on("tlsClientError", (error: NodeJS.ErrnoException) => { outcome.serverError = error.code; });
@@ -55,6 +57,11 @@ async function handshake(serverGroups: string, clientGroups?: string): Promise<O
 
 test("outgoing TLS negotiates the hybrid post-quantum key exchange by default", async () => {
   const outcome = await handshake(PQ_GROUP);
+  assert.deepEqual(outcome, { group: PQ_GROUP });
+});
+
+test("the client prefers the hybrid group over a classical one the server lists first", async () => {
+  const outcome = await handshake(`X25519:${PQ_GROUP}`);
   assert.deepEqual(outcome, { group: PQ_GROUP });
 });
 
