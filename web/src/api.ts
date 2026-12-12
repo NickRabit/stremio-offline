@@ -593,8 +593,9 @@ export const api = {
     request<WatchedTitleAnswer>(`/api/watched/title/${type}/${encodeURIComponent(id)}`),
   markWatched: (body: MarkWatchedRequest) =>
     request<WatchedTitleAnswer>("/api/watched", { method: "POST", body: JSON.stringify(body) }),
-  forgetProgress: (key: string, options?: { unwatched?: boolean }) =>
-    request<void>(`/api/progress/${encodeURIComponent(key)}${options?.unwatched ? "?unwatched=1" : ""}`, { method: "DELETE" }),
+  /** `seen` drops only the position, for a title just marked seen: the show's pointer stays. */
+  forgetProgress: (key: string, options?: { unwatched?: boolean; seen?: boolean }) =>
+    request<void>(`/api/progress/${encodeURIComponent(key)}${options?.unwatched ? "?unwatched=1" : options?.seen ? "?seen=1" : ""}`, { method: "DELETE" }),
   /** Forgets every key a merged Home card stands for in one owner-scoped write. */
   forgetManyProgress: (keys: string[]) => request<void>("/api/progress/forget", { method: "POST", body: JSON.stringify({ keys }) }),
   /** Home's rows. Naming rows re-requests only those; a shuffle seed reorders a supported row.

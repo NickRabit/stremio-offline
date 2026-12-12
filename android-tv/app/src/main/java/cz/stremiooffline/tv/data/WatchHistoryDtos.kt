@@ -37,5 +37,12 @@ data class MarkWatchedDto(
   val season: Int? = null,
   val episode: Int? = null,
   val watched: Boolean,
-  val episodes: List<WatchedPointDto>? = null,
+  val episodes: List<MarkEpisodeDto>? = null,
+)
+
+/** One numbered episode a library series' mark expands over; no defaults, so season 0 travels too. */
+@Serializable
+data class MarkEpisodeDto(
+  val season: Int,
+  val episode: Int,
 )

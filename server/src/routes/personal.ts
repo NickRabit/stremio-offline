@@ -290,11 +290,22 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
   const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity } = deps;
+  /** The ids a catalogue title's watched rows live under: the canonical id first, then its aliases. */
+  const catalogueTitleIds = (type: "movie" | "series", requested: string): string[] => {
+    const identity = titleIdentity(type, requested);
+    return [identity.canonical, ...identity.aliases];
+  };
+  /** The rows a requested title's marks read and write, and the id a new series pointer is kept
+   *  under. A library detail names its title by path (`local:<wire path>`): a path bound to a
+   *  catalogue title of the requested type stands for that title, and its pointer stays under the
+   *  binding's own id, which is where a play of the file keeps it; an unbound series stands for the
+   *  series unit a play records under. An unbound film, or a path bound to a title of the other
+   *  type, has no history here. */
   const watchedTitleIds = async (
     type: "movie" | "series",
     requested: string,
     req: express.Request,
-  ): Promise<string[] | undefined> => {
+  ): Promise<{ ids: string[]; pointer: string } | undefined> => {
     if (requested.startsWith("local:")) {
       const key = libraryKey(requested.slice("local:".length));
       if (!pathVisible(key, viewerOf(currentUser(req)), store.libraries())) {
@@ -302,17 +313,17 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       }
       const units = await libraryUnits();
       const unit = unitFor(key, units);
-      const known = knownEntryForUnit(unit, metaStore.qualifiedMeta(), key)?.record;
-      if (known?.type === type && known.id) {
-        const identity = titleIdentity(type, known.id);
-        return [identity.canonical, ...identity.aliases];
+      // The same fallback a play takes: a file no unit covers still answers by its own binding.
+      const known = knownEntryForUnit(unit ?? key, metaStore.qualifiedMeta(), key)?.record;
+      if (known?.id) {
+        if (known.type !== type) return undefined;
+        return { ids: catalogueTitleIds(type, known.id), pointer: known.id };
       }
       if (type === "movie") return undefined;
-      if (isVideo(posixBase(key))) return [localSeriesId(key, units)];
-      return [`local:${unit?.kind === "series" ? unit.key : key}`];
+      const local = isVideo(posixBase(key)) ? localSeriesId(key, units) : `local:${unit?.kind === "series" ? unit.key : key}`;
+      return { ids: [local], pointer: local };
     }
-    const identity = titleIdentity(type, requested);
-    return [identity.canonical, ...identity.aliases];
+    return { ids: catalogueTitleIds(type, requested), pointer: requested };
   };
   const watchedTitleAnswer = (data: UserData, type: "movie" | "series", requested: string, ids: readonly string[]) => {
     if (type === "movie") {
@@ -742,9 +753,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     }
     const requested = String(req.params.id);
-    const ids = await watchedTitleIds(type, requested, req);
-    if (!ids) return void res.json({ enabled: false });
-    res.json(watchedTitleAnswer(dataOf(req), type, requested, ids));
+    const resolved = await watchedTitleIds(type, requested, req);
+    if (!resolved) return void res.json({ enabled: false });
+    res.json(watchedTitleAnswer(dataOf(req), type, requested, resolved.ids));
   }));
   app.post("/api/watched", asyncRoute(async (req, res) => {
     const invalid = (): never => {
@@ -769,8 +780,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const requestedLocal = kind === "series" && titleId.startsWith("local:");
     const hasEpisodes = Object.prototype.hasOwnProperty.call(value, "episodes");
     if (hasEpisodes && !requestedLocal) invalid();
-    const ids = await watchedTitleIds(kind, titleId, req);
-    if (!ids) return invalid();
+    const resolvedTitle = await watchedTitleIds(kind, titleId, req);
+    if (!resolvedTitle) return invalid();
+    const { ids, pointer } = resolvedTitle;
     const local = kind === "series" && ids[0]!.startsWith("local:");
     let requestedEpisodes: EpisodeRef[] = [];
     if (hasEpisodes && local) {
@@ -840,7 +852,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       for (const item of targets) markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
       const markers = { ...markersOf(data) };
       const pointerId = ids.find((itemId) => Object.prototype.hasOwnProperty.call(markers, itemId));
-      const pointerKey = pointerId ?? (titleId.startsWith("local:") ? ids[0]! : titleId);
+      const pointerKey = pointerId ?? pointer;
       const marker = markers[pointerKey];
 
       if (markWatched && targetScope !== "episode") {
@@ -855,6 +867,18 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           if (!isEpisodeWatched(data, ids, entry.season, entry.episode)) break;
           last = entry;
           at += 1;
+        }
+        // A library list names only the files the detail holds, so it must reach back to where the
+        // show stands -- the pointer's own episode, or the very first one -- before it may move the
+        // pointer; and the pointer never passes an episode marked unwatched before it.
+        if (last && local && (marker && marker.season > 0
+          ? pointerAt < 0
+          : !(regular[0]?.season === 1 && regular[0]?.episode === 1))) last = undefined;
+        if (last && local) {
+          const stop = last;
+          const blocked = seriesWatchState(data, ids).episodes.some((row) => !row.watched && row.season > 0
+            && compareEpisodes(row, stop) <= 0 && !(marker && marker.season > 0 && compareEpisodes(row, marker) <= 0));
+          if (blocked) last = undefined;
         }
         if (last) {
           const poster = marker?.poster ?? meta?.poster;
@@ -1047,65 +1071,40 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     log("INFO", "Watch history cleared");
     res.status(204).end();
   }));
-  type UnwatchedMark =
-    | { kind: "movie"; ids: string[] }
-    | { kind: "episode"; ids: string[]; season: number; episode: number };
-
-  /** Reads the watched ids before the caller enters the store's synchronous write chain. */
-  const resolveUnwatchedMark = async (
-    req: express.Request,
+  /** Marks the title a forgotten key names unwatched: the film, the catalogue episode or the
+   *  unbound library episode. Part of the caller's write. */
+  const markResolvedUnwatched = (
+    data: UserData,
     resolved: Awaited<ReturnType<typeof resolveProgressKey>>,
     removedTitle: ReturnType<typeof progressOf>[string] | undefined,
     units: Awaited<ReturnType<typeof libraryUnits>>,
-  ): Promise<UnwatchedMark | undefined> => {
-    const movieId = resolved.title?.type === "movie"
-      ? resolved.title.id
-      : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
-    if (movieId) {
-      const ids = await watchedTitleIds("movie", movieId, req);
-      return ids ? { kind: "movie", ids } : undefined;
-    }
-    const titledSeries = resolved.title?.type === "series"
-      && typeof resolved.title.season === "number"
-      && typeof resolved.title.episode === "number"
-      ? resolved.title
-      : undefined;
-    const derivedSeries = titledSeries ?? seriesOf(resolved.key, {
-      title: removedTitle?.title ?? "",
-      series: removedTitle?.series,
-    });
-    if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
-      const ids = await watchedTitleIds("series", derivedSeries.id, req);
-      return ids ? {
-        kind: "episode",
-        ids,
-        season: derivedSeries.season,
-        episode: derivedSeries.episode,
-      } : undefined;
-    }
-    if (unboundEpisode(resolved)) {
-      return {
-        kind: "episode",
-        ids: [localSeriesId(resolved.file!, units)],
-        season: resolved.listed.season,
-        episode: resolved.listed.episode,
-      };
-    }
-    return undefined;
-  };
-
-  /** Marks the title a forgotten key names unwatched: the film, the catalogue episode or the
-   *  unbound library episode. Part of the caller's write. */
-  const markResolvedUnwatched = (data: UserData, mark: UnwatchedMark | undefined, now: Date) => {
-    if (!mark) return;
-    if (mark.kind === "movie") {
-      markItem(data, "movie", mark.ids, 0, 0, false, now);
-      const titles = { ...watchedOf(data) };
-      for (const id of mark.ids) delete titles[`movie:${id}`];
-      data.watchedTitles = titles;
-    } else {
-      markItem(data, "episode", mark.ids, mark.season, mark.episode, false, now);
-    }
+    now: Date,
+  ) => {
+      const movieId = resolved.title?.type === "movie"
+        ? resolved.title.id
+        : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
+      if (movieId) {
+        const ids = catalogueTitleIds("movie", movieId);
+        markItem(data, "movie", ids, 0, 0, false, now);
+        const titles = { ...watchedOf(data) };
+        for (const id of ids) delete titles[`movie:${id}`];
+        data.watchedTitles = titles;
+      } else {
+        const titledSeries = resolved.title?.type === "series"
+          && typeof resolved.title.season === "number"
+          && typeof resolved.title.episode === "number"
+          ? resolved.title
+          : undefined;
+        const derivedSeries = titledSeries ?? seriesOf(resolved.key, {
+          title: removedTitle?.title ?? "",
+          series: removedTitle?.series,
+        });
+        if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
+          markItem(data, "episode", catalogueTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now);
+        } else if (unboundEpisode(resolved)) {
+          markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now);
+        }
+      }
   };
   app.delete("/api/progress/:key", asyncRoute(async (req, res) => {
     if (isRemoteProgressKey(String(req.params.key))) return void res.status(404).end();
@@ -1113,10 +1112,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const units = await libraryUnits();
     const keys = standingKeys(resolved, progressOf(dataOf(req)), metaStore.qualifiedMeta(), units);
     const markUnwatched = req.query.unwatched === "1" && watchHistoryEnabled();
+    // A position dropped because the viewer has just marked the title seen leaves the show's
+    // pointer where the mark put it; without the flag a forget takes the pointer along.
+    const keepSeries = req.query.seen === "1" && !markUnwatched;
     const now = new Date();
-    const unwatched = markUnwatched
-      ? await resolveUnwatchedMark(req, resolved, progressOf(dataOf(req))[resolved.key], units)
-      : undefined;
     await updateData(req, (data) => {
       const all = { ...progressOf(data) };
       const markers = { ...markersOf(data) };
@@ -1127,9 +1126,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         const removed = all[key];
         delete all[key];
         const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
-        if (series) delete markers[series.id];
+        if (series && !keepSeries) delete markers[series.id];
       }
-      if (unboundEpisode(resolved)) {
+      if (unboundEpisode(resolved) && !keepSeries) {
         const id = localSeriesId(resolved.file!, units);
         const marker = markers[id];
         const season = resolved.listed!.season!;
@@ -1139,7 +1138,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           else delete markers[id];
         }
       }
-      if (markUnwatched) markResolvedUnwatched(data, unwatched, now);
+      if (markUnwatched) markResolvedUnwatched(data, resolved, removedTitle, units, now);
       data.progress = all;
       data.watchedSeries = markers;
     });
@@ -1164,12 +1163,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     // and keeps every mark.
     const markUnwatched = raw.unwatched === true && watchHistoryEnabled();
     const now = new Date();
-    const before = progressOf(dataOf(req));
-    const unwatched = markUnwatched
-      ? await Promise.all(resolved.map((entry) => resolveUnwatchedMark(req, entry, before[entry.key], units)))
-      : [];
     await updateData(req, (data) => {
-      if (markUnwatched) for (const mark of unwatched) markResolvedUnwatched(data, mark, now);
+      const before = progressOf(data);
+      if (markUnwatched) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
       const stored = { ...progressOf(data) };
       const markers = { ...markersOf(data) };
       for (const key of keys) {

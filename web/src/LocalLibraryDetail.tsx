@@ -55,7 +55,7 @@ interface Props {
   onResetProgress: (path: string) => Promise<boolean>;
   /** Marks the row on screen as seen, or takes that back. Only the caller knows where a file's own
    *  position is written, so it is handed the path the viewer has chosen. */
-  onToggleWatched?: (path: string) => void;
+  onToggleWatched?: (path: string, options?: { seen?: boolean }) => void | Promise<void>;
   watchState?: { watched: boolean; onToggle: () => Promise<void> };
   /** Plays one of this library's own files. The identity the detail already resolved travels with
    *  it, so the player can offer the title's other sources without resolving it a second time. */
@@ -257,14 +257,29 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
           : looseEpisode
             ? await fileWatched.mark({ scope: "episode", ...looseEpisode, watched: next, episodes: [looseEpisode] })
             : false;
-        if (marked && next && selectedPath && onToggleWatched
-          && ((saved?.position ?? 0) > 0 || (progress?.position ?? 0) > 0)) {
-          await onToggleWatched(selectedPath);
+        // Seen means nothing left to resume: the position goes, the show's pointer stays where the
+        // mark put it, and the caller reloads its listing either way.
+        if (marked && next && selectedPath && onToggleWatched) {
+          const key = currentSelection.current;
+          await onToggleWatched(selectedPath, { seen: true });
+          if (key && currentSelection.current === key) {
+            progressEpoch.current += 1;
+            setSaved({ sourceKey: key, position: 0, duration: 0 });
+          }
         }
       },
     }
     : undefined;
   const effectiveWatchState = watchState ?? ownWatchState;
+  // Until the history has answered, the position-only action must not stand in for it.
+  const ownPending = ownKind !== null && !watchState && fileWatched.answer === null;
+  const reloadOwnWatched = fileWatched.reload;
+  const watchedRevision = useRef(progressRevision);
+  useEffect(() => {
+    if (watchedRevision.current === progressRevision) return;
+    watchedRevision.current = progressRevision;
+    reloadOwnWatched();
+  }, [progressRevision, reloadOwnWatched]);
 
   // The selected version's saved position: the clicked file's value stands in at once, then the
   // authoritative read replaces it. The viewer's own file reads its own key; every other version
@@ -480,6 +495,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
         watchedLabel: t(effectiveWatchState.watched ? "mediaServer.markUnwatched" : "mediaServer.markWatched"),
         onToggleWatched: () => void effectiveWatchState.onToggle(),
       }
+      : ownPending
+        ? { watched: false, watchedLabel: t("mediaServer.markWatched"), watchedDisabled: true, onToggleWatched: () => undefined }
       : selectedPath && onToggleWatched && saved && saved.position > 0
         ? { watched: false, watchedLabel: t("mediaServer.markWatched"), onToggleWatched: () => onToggleWatched(selectedPath) }
         : {})}

@@ -770,6 +770,90 @@ test("a bound local series writes under the catalogue identity and ignores suppl
   ]);
 });
 
+test("a bound local series keeps a new pointer under the binding's own id", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  const folder = "lib_00000001/Shows/Matrix";
+  harness.records[folder] = { type: "series", id: "tmdb:603", name: "Show" };
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Matrix", sampleFiles: [`${folder}/S01E01.mkv`] });
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: `local:${folder}`, scope: "season", season: 1, watched: true },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt0133093", 1, 1)]?.played, 1);
+  // A play of the file keeps the pointer under the binding's id, so the mark must too.
+  assert.deepEqual(Object.keys(harness.data(ALICE).watchedSeries ?? {}), ["tmdb:603"]);
+});
+
+test("a numbered file bound to a film has no series history of its own", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Mixed";
+  const file = `${folder}/Mixed S01E02.mkv`;
+  harness.records[folder] = { type: "series", id: "tt1", name: "Show" };
+  harness.records[file] = { type: "movie", id: "tt2", name: "Film" };
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Mixed", sampleFiles: [file] });
+
+  const read = await api(harness.base, `/api/watched/title/series/${encodeURIComponent(`local:${file}`)}`, { user: ALICE });
+  assert.deepEqual(await read.json(), { enabled: false });
+  const marked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: `local:${file}`, scope: "episode", season: 1, episode: 2, watched: true, episodes: [{ season: 1, episode: 2 }] },
+  });
+  assert.equal(marked.status, 400);
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+});
+
+test("a file bound on its own with no covering unit marks its title as a play does", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  const file = "lib_00000001/Loose/Show S01E02.mkv";
+  harness.records[file] = { type: "series", id: "tt1", name: "Show", season: 1, episode: 2 };
+
+  const marked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: `local:${file}`, scope: "episode", season: 1, episode: 2, watched: true },
+  });
+
+  assert.equal(marked.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", "tt1", 1, 2)]?.played, 1);
+  assert.equal(Object.keys(watchedItemsOf(harness.data(ALICE))).some((key) => key.includes("local:")), false);
+});
+
+test("a library season list never moves the pointer past an episode marked unwatched before it", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Gaps";
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Gaps", sampleFiles: [`${folder}/Gaps S01E03.mkv`] });
+  const id = `local:${folder}`;
+  const all = [{ season: 1, episode: 1 }, { season: 1, episode: 2 }, { season: 1, episode: 3 }];
+  const unmarked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id, scope: "episode", season: 1, episode: 1, watched: false, episodes: all },
+  });
+  assert.equal(unmarked.status, 200);
+
+  // A detail that holds only the third file sends only it.
+  const marked = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id, scope: "season", season: 1, watched: true, episodes: [{ season: 1, episode: 3 }] },
+  });
+
+  assert.equal(marked.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("episode", id, 1, 3)]?.played, 1);
+  assert.equal(harness.data(ALICE).watchedSeries?.[id], undefined);
+});
+
 test("an unbound local film has no watch history", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);
@@ -1666,6 +1750,28 @@ test("an unbound series remembers its last finished episode", async (t) => {
   const rows = await list.json() as Array<{ pending?: true }>;
   assert.equal(rows.some((row) => row.pending === true), false, "a local marker never becomes a pending episode row");
   assert.deepEqual(metaLookups, [], "a local marker never asks the catalogue for a next episode");
+});
+
+test("forgetting a position because the episode was marked seen keeps the show's pointer", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const folder = "lib_00000001/Shows/Local";
+  const file = (episode: number) => `${folder}/Season 01/Local - S01E0${episode}.mp4`;
+  harness.units.push({ key: folder, kind: "series", relative: "Shows/Local", sampleFiles: [1, 2, 3].map(file) });
+  const markerId = `local:${folder}`;
+  const marker = { name: "Local", season: 1, episode: 3, updatedAt: "2024-01-01T00:00:00.000Z" };
+  harness.data(ALICE).watchedSeries = { [markerId]: marker };
+  harness.data(ALICE).progress = {
+    [`file:${file(2)}`]: { position: 40, duration: 100, title: "Local", updatedAt: "2024-01-02T00:00:00.000Z" },
+  };
+
+  const removed = await api(harness.base, `/api/progress/${encodeURIComponent(`file:${file(2)}`)}?seen=1`, {
+    method: "DELETE", user: ALICE,
+  });
+
+  assert.equal(removed.status, 204);
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.deepEqual(harness.data(ALICE).watchedSeries?.[markerId], marker);
 });
 
 test("forgetting an unbound episode walks its local marker back or removes it", async (t) => {

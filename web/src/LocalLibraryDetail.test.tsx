@@ -513,6 +513,50 @@ describe("LocalLibraryDetail watch state", () => {
     expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
   });
 
+  it("keeps the watched toggle disabled until the history answers, never the position-only action", async () => {
+    let answer!: (response: Response) => void;
+    watchedReply = () => new Promise<Response>((done) => { answer = done; });
+    const onToggleWatched = vi.fn();
+    progressOf = () => json({ key: "file:Films/Heat.mkv", position: 40, duration: 100, updatedAt: "2026-01-01" });
+    await render(file(), { onToggleWatched, progress: { position: 40, duration: 100 } });
+
+    const pending = host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]");
+    expect(pending?.disabled).toBe(true);
+    await click(pending);
+    expect(onToggleWatched).not.toHaveBeenCalled();
+
+    await act(async () => { answer(json({ enabled: true, type: "movie", id: "local:Films/Heat.mkv", watched: false, plays: 0 })); });
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>(".library-detail-actions button[aria-label=\"Mark watched\"]")?.disabled).toBe(false);
+  });
+
+  it("reads the watched state again when a play hands the detail back", async () => {
+    let reads = 0;
+    watchedReply = () => { reads += 1; return json({ enabled: true, type: "movie", id: "local:Films/Heat.mkv", watched: reads > 1, plays: reads > 1 ? 1 : 0 }); };
+    const { props } = await render(file(), { progressRevision: 0 });
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark watched\"]")).not.toBeNull();
+
+    await act(async () => { root.render(<ChildModeProvider child={false} catalogue={false}><LocalLibraryDetail {...props} progressRevision={1}/></ChildModeProvider>); });
+    await flush();
+    expect(reads).toBe(2);
+    expect(host.querySelector(".library-detail-actions button[aria-label=\"Mark unwatched\"]")).not.toBeNull();
+  });
+
+  it("shows a refused mark's notice only on the title it was for", async () => {
+    let refuse!: () => void;
+    watchedReply = (url) => json({ enabled: true, type: "movie", id: decodeURIComponent(url.pathname.split("/").pop()!), watched: false, plays: 0 });
+    watchedPostReply = () => new Promise<Response>((done) => { refuse = () => done(json({ error: "no", messageKey: "err.invalidRequest" }, 400)); });
+    const { props } = await render(file());
+    await click(host.querySelector(".library-detail-actions button[aria-label=\"Mark watched\"]"));
+
+    const other = file({ path: "Films/Ronin.mkv", label: "Ronin.mkv" });
+    await act(async () => { root.render(<ChildModeProvider child={false} catalogue={false}><LocalLibraryDetail {...props} item={other}/></ChildModeProvider>); });
+    await flush();
+    await act(async () => { refuse(); });
+    await flush();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
   it("draws series checks and sends numbered episodes from the menu and the hero", async () => {
     watchedReply = () => json({
       enabled: true,

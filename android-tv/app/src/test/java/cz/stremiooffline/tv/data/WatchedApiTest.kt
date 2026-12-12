@@ -69,12 +69,12 @@ class WatchedApiTest {
         scope = "season",
         season = 1,
         watched = true,
-        episodes = listOf(WatchedPointDto(season = 1, episode = 1), WatchedPointDto(season = 1, episode = 2)),
+        episodes = listOf(MarkEpisodeDto(season = 0, episode = 1), MarkEpisodeDto(season = 1, episode = 2)),
       ),
     )
 
     assertEquals(
-      """{"type":"series","id":"local:Show","scope":"season","season":1,"watched":true,"episodes":[{"season":1,"episode":1},{"season":1,"episode":2}]}""",
+      """{"type":"series","id":"local:Show","scope":"season","season":1,"watched":true,"episodes":[{"season":0,"episode":1},{"season":1,"episode":2}]}""",
       server.takeRequest().body.readUtf8(),
     )
   }

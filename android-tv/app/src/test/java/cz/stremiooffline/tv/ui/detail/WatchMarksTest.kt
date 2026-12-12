@@ -1,6 +1,8 @@
 package cz.stremiooffline.tv.ui.detail
 
 import cz.stremiooffline.tv.data.WatchedEpisodeDto
+import cz.stremiooffline.tv.data.MarkEpisodeDto
+import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.data.WatchedPointDto
 import cz.stremiooffline.tv.data.WatchedTitleDto
 import cz.stremiooffline.tv.ui.FakeTvApi
@@ -72,7 +74,7 @@ class WatchMarksTest {
 
   @Test
   fun `a local title is eligible and sends its numbered episodes`() = runTest {
-    val episodes = listOf(WatchedPointDto(season = 1, episode = 1), WatchedPointDto(season = 1, episode = 2))
+    val episodes = listOf(MarkEpisodeDto(season = 1, episode = 1), MarkEpisodeDto(season = 1, episode = 2))
     val api = FakeTvApi().apply {
       watchedAnswers["series:local:Shows/Dark"] = WatchedTitleDto(enabled = true, type = "series")
     }
@@ -96,7 +98,7 @@ class WatchMarksTest {
       "series",
       "tt1",
       this,
-      listOf(WatchedPointDto(season = 1, episode = 1)),
+      listOf(MarkEpisodeDto(season = 1, episode = 1)),
     )
 
     marks.reload()
@@ -104,5 +106,33 @@ class WatchMarksTest {
 
     assertTrue(marks.mark("episode", 1, 1, true))
     assertNull(api.markWatchedCalls.single().episodes)
+  }
+
+  @Test
+  fun `a bound library film never sends an episode list`() = runTest {
+    val api = FakeTvApi().apply {
+      watchedAnswers["movie:local:Films/Heat.mkv"] = WatchedTitleDto(enabled = true, type = "movie")
+    }
+    val marks = WatchMarks(api, "movie", "local:Films/Heat.mkv", this, emptyList())
+
+    marks.reload()
+    advanceUntilIdle()
+
+    assertTrue(marks.mark("title", null, null, true))
+    assertNull(api.markWatchedCalls.single().episodes)
+  }
+
+  @Test
+  fun `numbered episodes keep specials and drop unnumbered files`() {
+    val videos = listOf(
+      VideoDto(id = "a", season = 0, episode = 1),
+      VideoDto(id = "b", season = 1, episode = 1),
+      VideoDto(id = "c", season = null, episode = null),
+      VideoDto(id = "d", season = 1, episode = 1),
+    )
+    assertEquals(
+      listOf(MarkEpisodeDto(season = 0, episode = 1), MarkEpisodeDto(season = 1, episode = 1)),
+      numberedWatchEpisodes(videos),
+    )
   }
 }

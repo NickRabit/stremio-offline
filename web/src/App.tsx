@@ -2449,9 +2449,9 @@ export function App() {
   /** A library file carries no watched flag of its own, and the store keeps resume positions only:
    *  a finished film is already dropped by the server. So "seen" for a file is that there is nothing
    *  left to resume, and marking one seen drops the position it kept. */
-  const markLocalWatched = async (itemPath: string): Promise<boolean> => {
+  const markLocalWatched = async (itemPath: string, options: { seen?: boolean } = {}): Promise<boolean> => {
     try {
-      await api.forgetProgress(`file:${itemPath}`);
+      await api.forgetProgress(`file:${itemPath}`, options.seen ? { seen: true } : undefined);
       await loadBrowse(browsePath);
       setResume(await api.progressList());
       return true;
@@ -2459,7 +2459,8 @@ export function App() {
   };
   const markLocalSeriesWatch = async (request: Parameters<typeof localWatched.mark>[0]): Promise<boolean> => {
     const marked = await localWatched.mark({ ...request, episodes: localWatchedEpisodes });
-    if (marked) await loadBrowse(browsePath);
+    // Guarded by location: a mark that lands after the viewer moved on never reloads the new folder.
+    if (marked) await refreshBrowse(browse?.items.length ?? 60);
     return marked;
   };
   const localEpisodeWatchState = seriesEpisode
@@ -2477,7 +2478,7 @@ export function App() {
           episode: seriesEpisode.episode!,
           watched: next,
         });
-        if (marked && next && (seriesEpisode.progress?.position ?? 0) > 0) await markLocalWatched(seriesEpisode.path);
+        if (marked && next && (seriesEpisode.progress?.position ?? 0) > 0) await markLocalWatched(seriesEpisode.path, { seen: true });
       },
     }
     : undefined;
@@ -4124,7 +4125,7 @@ export function App() {
       ...(progress ? { progress } : {}),
       onToggleFavorite: (favorite: boolean) => void toggleFavorite(favoritePath, favorite),
       onResetProgress: (path: string) => forgetWatched(path),
-      onToggleWatched: (path: string) => void markLocalWatched(path),
+      onToggleWatched: async (path: string, options?: { seen?: boolean }) => { await markLocalWatched(path, options); },
       onOpenFolder: options.onOpenFolder ?? (() => {
         if (item.kind === "folder") goLocalFolder(item.path);
         else revealInLibrary(item.path);
