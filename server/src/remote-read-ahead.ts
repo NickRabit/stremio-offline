@@ -245,8 +245,9 @@ export class RemoteReadAhead {
     return block.done;
   }
 
-  /** The block's bytes from `from` up to `until` (exclusive), as they arrive. */
-  async *read(block: ReadAheadBlock, from: number, until: number): AsyncGenerator<Buffer> {
+  /** The block's bytes from `from` up to `until` (exclusive), as they arrive. A reader whose
+   *  `signal` aborts stops waiting at once, so it no longer counts as one (see yieldTo). */
+  async *read(block: ReadAheadBlock, from: number, until: number, signal?: AbortSignal): AsyncGenerator<Buffer> {
     let position = from;
     const stop = Math.min(until, block.end);
     block.readers = (block.readers ?? 0) + 1;
@@ -262,7 +263,13 @@ export class RemoteReadAhead {
         if (block.failed !== undefined) throw block.failed;
         if (block.done) return;
         if (!block.held) throw new Error("The block was dropped before it was read.");
-        await new Promise<void>((resolve) => { block.wake.add(resolve); });
+        if (signal?.aborted) return;
+        await new Promise<void>((resolve) => {
+          const wake = () => { block.wake.delete(wake); signal?.removeEventListener("abort", wake); resolve(); };
+          block.wake.add(wake);
+          signal?.addEventListener("abort", wake, { once: true });
+        });
+        if (signal?.aborted) return;
       }
     } finally {
       block.readers -= 1;

@@ -330,7 +330,7 @@ async function writeBlocks(
   res.setHeader("content-length", String(last - position + 1));
   for (let blocks = 0; position <= last && blocks < maxBlocks; blocks += 1) {
     const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, restInOne ? last + 1 - position : readAhead.blockBytes, user);
-    for await (const piece of readAhead.read(block, position, last + 1)) {
+    for await (const piece of readAhead.read(block, position, last + 1, signal)) {
       if (res.destroyed) return position;
       position += piece.length;
       progress.position = position;
@@ -1118,7 +1118,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // A block of the film still coming in that nobody reads (the rest of a file a probe read in
     // one, up to 8 MiB) lets go of the source before the TV's or a browser's read asks it: a host
     // that allows one connection would turn the player away. WebKit's reads use blocks of their own.
-    if (!internal && !alreadySent && !webkitPlayer(req)) remoteReadAhead.yieldTo(blockKey);
+    if (req.method === "GET" && !internal && !alreadySent && !webkitPlayer(req)) remoteReadAhead.yieldTo(blockKey);
     // A player's own reads of the film share one read of the source (see SharedRemoteReads).
     const sharedRange = req.method === "GET" && (!internal || opening) && !alreadySent ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     let shared: { read: SharedRead; reader: SharedReader } | undefined;
@@ -1479,7 +1479,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (Date.now() - lastBreak > 30_000) breaks = 0;
             breaks += 1;
             lastBreak = Date.now();
-            if (breaks > 1) await sleep(SOURCE_RETRY_MS * breaks);
+            // The wait is main's flat one for a shared read (the ordinary transfer's grows with each break).
+            if (breaks > 1) await sleep(SOURCE_RETRY_MS);
             log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at, shared: true, readers: read.readers.size });
           }
           /** The header wait of a pick-up ran out: the host took the connection and never answered. */

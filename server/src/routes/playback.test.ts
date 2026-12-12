@@ -1006,7 +1006,10 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
     assert.equal(broken, 2);
     // The second break waits as long as it did before the first was picked up at once (from the
     // fresh Claude review: a one-connection host needs that time to let the old connection go).
-    assert.deepEqual(pauses.filter((ms) => ms !== 0), [800], `one pause, before the second pick-up only: ${JSON.stringify(pauses)} ${JSON.stringify(host.ranges)}`);
+    // As on main: a shared read (the player's ranged read) waits a flat 400 ms, the ordinary
+    // transfer 400 ms more with each break (from the fresh Claude review of the TV fixes).
+    const wait = shape === "a player's" ? 400 : 800;
+    assert.deepEqual(pauses.filter((ms) => ms !== 0), [wait], `one pause, before the second pick-up only: ${JSON.stringify(pauses)} ${JSON.stringify(host.ranges)}`);
   });
 }
 
@@ -3519,6 +3522,50 @@ test("the TV's first read gets through to a source that allows one connection wh
   assert.ok([200, 206].includes(start.status), `the TV's first read was answered ${start.status}`);
   assert.deepEqual(Buffer.from(await start.arrayBuffer()), file);
   assert.equal(refused, 0, "the probe's tail let go of the connection");
+});
+
+test("the TV's first read gets through while a probe's tail it hung up on is stalled at its host", async (t) => {
+  // From the fresh Claude review of the TV fixes: a reader whose client had hung up still counted
+  // as one while it waited for the next chunk, so a stalled tail kept the only connection.
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const MIB = 1024 * 1024;
+  const file = filmBytes(20 * MIB);
+  let open = 0;
+  let refused = 0;
+  const server = http.createServer(async (req, res) => {
+    for (let waited = 0; open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (open > 0) { refused += 1; return void res.writeHead(429).end(); }
+    open += 1;
+    res.once("close", () => { open -= 1; });
+    const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? "bytes=0-"))!;
+    const start = Number(from);
+    const end = to ? Math.min(Number(to), file.length - 1) : file.length - 1;
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${file.length}` });
+    // The rest of the file a probe asks for in one sends 2 MiB and then stalls.
+    if (to && end - start + 1 > 2 * MIB) return void res.write(file.subarray(start, start + 2 * MIB));
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; server.closeAllConnections(); server.close(); });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads(), internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  const probe = new AbortController();
+  const index = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: `bytes=${file.length - 6 * MIB}-` }, signal: probe.signal });
+  assert.equal(index.status, 206);
+  const reader = index.body!.getReader();
+  // ffprobe reads everything that came, so the server waits for the host, not for ffprobe.
+  for (;;) {
+    const next = await Promise.race([reader.read(), new Promise<undefined>((resolve) => setTimeout(resolve, 300))]);
+    if (next === undefined) break;
+  }
+  probe.abort();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const start = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": "okhttp/5.1.0" } });
+  assert.ok([200, 206].includes(start.status), `the TV's first read was answered ${start.status}`);
+  assert.deepEqual(Buffer.from(await start.arrayBuffer()), file);
+  assert.equal(refused, 0, "the stalled tail let go of the connection");
 });
 
 test("Safari's probe at a new place gets through to a source that allows one connection", async (t) => {

@@ -807,7 +807,12 @@ left is WebKit's serial requests, each one VPN round trip.
 - A transfer that breaks off once is picked up at once, without forgetting the address the
   source redirected to. A host that answers that attempt with anything but the next bytes
   gets the old 400 ms wait and one more try; one that takes it and never answers ends the
-  read after one header wait. A second break waits as long as before (800 ms, then more).
+  read after one header wait (a remembered redirect address gets half of it first, then the
+  source itself one more). A second break waits as long as before: 400 ms for a player's
+  shared read, 800 ms and more with each break for the ordinary transfer.
+- A read-ahead block still coming in that nobody reads, waits on or still asks for lets go of
+  the source when a TV or Chrome read asks it, so a host that allows one connection is free
+  for the player; a reader whose client hung up stops counting at once.
 - A conversion's first segments are looked for every 25 ms instead of every 100 ms.
 - A session started at a position it was handed (a source switch, a card's resume) no
   longer waits for the saved position first.
