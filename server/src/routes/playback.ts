@@ -96,6 +96,9 @@ const READ_AHEAD_BLOCKS = 2;
 const READ_AHEAD_TAIL = 8 * 1024 * 1024;
 /** A read the blocks held when it came finds one of them gone. */
 class BlocksGone extends Error {}
+/** A read nobody asked for yet, or a pick-up asked at once, found the remembered address silent
+ *  for its half of the header wait. */
+class LandingSilent extends Error {}
 /** WebKit asks for a film's parts from 64 KiB boundaries. */
 const WEBKIT_ALIGN = 64 * 1024;
 const READ_AHEAD_GRACE_MS = 50;
@@ -937,7 +940,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         sourceLanding.forget(landingKey!);
         log("INFO", "The remembered address stopped answering, asking the source again", { req: req.id, status: response.status, ...(page ? { answer: "a page, not a file" } : {}) });
       } catch (error) {
-        if (abortedByClient() || speculative) throw error;
+        if (abortedByClient()) throw error;
+        if (speculative) throw phase.signal.aborted && !signal.aborted ? new LandingSilent("The remembered address never answered.") : error;
         sourceLanding.forget(landingKey!);
         const reason = error instanceof Error && error.name === "AbortError"
           ? "timed out waiting for headers"
@@ -1511,6 +1515,13 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             // connection says nothing about it, and the source itself is not asked twice at once.
             try { first = await ask(1, true); } catch (error) {
               if (error === waitOver || signal.aborted) throw error;
+              // A remembered address that never answered is let go of, and the read ends after
+              // that half wait: the player's next read asks the source itself (from the Grok
+              // review: asking again here was another half wait, then a full one, about 45 s).
+              if (error instanceof LandingSilent) {
+                if (landingKey) sourceLanding.forget(landingKey);
+                throw waitOver;
+              }
             }
             // A part from anywhere but here is the host still busy with the old one, as a 503 is.
             const firstAt = /^bytes (\d+)-/.exec(first?.headers.get("content-range") ?? "");
@@ -1612,7 +1623,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             false,
             speculative,
           );
-        } catch { return undefined; } finally { clearTimeout(timer); }
+        } catch (error) {
+          // As in the shared pick-up: a silent remembered address is let go of, and ends the read.
+          if (error instanceof LandingSilent) {
+            if (landingKey) sourceLanding.forget(landingKey);
+            waitOver = true;
+          }
+          return undefined;
+        } finally { clearTimeout(timer); }
       };
       // The attempt at once leaves the remembered address alone (see the shared pick-up).
       let next = await askAgain(resumed === 1);

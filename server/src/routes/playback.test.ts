@@ -1160,6 +1160,50 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
   });
 }
 
+for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }], ["a media server's", { "x-internal": "1" }]] as const) {
+  test(`${shape} transfer picked up at once from a silent remembered address ends after that half wait and lets the address go`, async (t) => {
+    // From the Grok review: the remembered address's half wait ran out, the pick-up slept and asked
+    // it again for another half wait, then the source for a whole one: about 45 s on a hung CDN.
+    const harness = await mount(new RemoteReadAhead(), { SOURCE_HEADER_MS: 400, internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+    t.after(harness.close);
+    const file = filmBytes(40 * 1024 * 1024);
+    let long = 0;
+    let resolved = 0;
+    const host = await scriptedHost(t, (req, res) => {
+      if (req.url === "/go") { resolved += 1; return void res.writeHead(302, { location: "/film.avi" }).end(); }
+      const part = partOf(file, String(req.headers.range));
+      if (part.end - part.start > 2 * 1024 * 1024) {
+        long += 1;
+        if (long === 1) {
+          res.writeHead(206, part.headers);
+          res.write(file.subarray(part.start, part.start + 300_000));
+          setTimeout(() => res.destroy(), 20);
+          return;
+        }
+        if (long === 2) return; // takes the pick-up, never answers
+      }
+      res.writeHead(206, part.headers);
+      res.end(file.subarray(part.start, part.end + 1));
+    });
+    const resourceId = registry.mediaStream({ url: `${host.base}/go` } as StreamItem, ADA).resourceId;
+    const head = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: "bytes=0-65535" } });
+    assert.deepEqual(Buffer.from(await head.arrayBuffer()), file.subarray(0, 65536));
+    const from = 6 * 1024 * 1024;
+    const started = Date.now();
+    const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
+    assert.equal(response.status, 206);
+    await assert.rejects(response.arrayBuffer(), "the response is cut, not ended short");
+    assert.ok(Date.now() - started < 1_500, `ended after ${Date.now() - started} ms`);
+    assert.equal(long, 2, `not asked again after the silent pick-up: ${JSON.stringify(host.ranges)}`);
+    // The next read asks the source itself, not the address that went silent.
+    const before = resolved;
+    const later = 30 * 1024 * 1024; // beyond any block already held
+    const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${later}-${later + 65535}` } });
+    assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(later, later + 65536));
+    assert.equal(resolved - before, 1, "the silent address was let go of");
+  });
+}
+
 test("the TV's first read, picked up at once from a host that never answers, ends after one header wait", async (t) => {
   // From the DeepSeek review: the TV's read from the start (no Range) is a plain transfer, and its
   // pick-up had no header wait of its own: a host that took it and never answered held it for minutes.
