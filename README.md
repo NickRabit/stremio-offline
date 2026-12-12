@@ -292,6 +292,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Library identification](docs/library-metadata.md) | How folders become titles, the scan, suggestions and Identify |
 | [Languages](docs/languages.md) | Ten web and desktop languages, first-run detection, audio and subtitle preferences |
 | [Accounts](docs/users.md) | Roles, per-user libraries and addons, passwords, recovery |
+| [Post-quantum readiness](docs/post-quantum.md) | Which cryptography is quantum-safe, enabling and checking the hybrid key exchange on your reverse proxy |
 | [Hardware acceleration](docs/hardware-acceleration.md) | QuickSync and VAAPI, NVENC, VideoToolbox, Media Foundation, and how to tell it is really running |
 | [Diagnostics and troubleshooting](docs/troubleshooting.md) | The log, the addon guard, symptom-to-page index |
 | [Installing the macOS app](docs/install-mac.md) | Download, the first launch of an unsigned app, updating and removing it |
@@ -355,6 +356,17 @@ marks the cookie `Secure` itself. Use a trusted network for plain HTTP: it also 
   [Accounts → Sign-in security](docs/users.md#sign-in-security).
 - Stream addresses are logged as scheme and host only. Tokens and passwords are
   never logged.
+
+**Ready for quantum computers.** A future quantum computer could decrypt HTTPS
+traffic that someone records today ("record now, decrypt later"). The server's
+own outgoing HTTPS connections, to addons, metadata services and Jellyfin, Emby
+or Plex, already offer the hybrid post-quantum key exchange X25519MLKEM768, and
+a test keeps it that way. Stored secrets use AES-256-GCM, passwords scrypt and
+signed links HMAC-SHA256, none of which a quantum computer is known to break.
+The one part that depends on your setup is the HTTPS reverse proxy in front of
+the app: [Post-quantum readiness](docs/post-quantum.md) shows which proxies
+enable the hybrid key exchange by default (Caddy, Traefik, recent nginx), how to
+check yours in a minute, and what is still classical and why.
 
 **Two-factor sign-in.** Any adult account can add codes from an authenticator
 app in **Settings → Account**, and administrators can be required to; see
