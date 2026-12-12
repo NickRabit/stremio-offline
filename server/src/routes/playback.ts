@@ -339,6 +339,9 @@ async function writeBlocks(
       progress.position = position;
       if (!res.write(piece)) await once(res, "drain", { signal });
     }
+    // A read that stopped because the client left ends here: taking the block again would loop
+    // on it in microtasks and freeze the server (from the fresh Claude review).
+    if (signal.aborted || res.destroyed) return position;
   }
   return position;
 }
@@ -1489,9 +1492,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           }
           /** The header wait of a pick-up ran out: the host took the connection and never answered. */
           const waitOver = new Error("The source took the pick-up and never answered.");
-          const ask = async (attempts = REFUSAL_ATTEMPTS, speculative = false): Promise<Response> => {
+          const ask = async (attempts = REFUSAL_ATTEMPTS, speculative = false, waitMs = SOURCE_HEADER_MS): Promise<Response> => {
             const waiting = new AbortController();
-            const timer = setTimeout(() => waiting.abort(), SOURCE_HEADER_MS);
+            const timer = setTimeout(() => waiting.abort(), waitMs);
             try {
               // A host that refuses the reconnect for a moment is asked again, as a first read is.
               for (let attempt = 1; ; attempt += 1) {
@@ -1510,22 +1513,24 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           if (!resumed && breaks === 1) {
             // Asked once at once; the refusals the old wait covered get that wait, then their tries.
             let first: Response | undefined;
+            let landingSilent = false;
             // A host that took the connection and never answered has had its one header wait. The
             // attempt at once leaves the remembered address alone: a host still busy with the old
             // connection says nothing about it, and the source itself is not asked twice at once.
             try { first = await ask(1, true); } catch (error) {
               if (error === waitOver || signal.aborted) throw error;
-              // A remembered address that never answered is let go of, and the read ends after
-              // that half wait: the player's next read asks the source itself (from the Grok
-              // review: asking again here was another half wait, then a full one, about 45 s).
+              // A remembered address that never answered is let go of, and the source itself is
+              // asked at once for the rest of the header wait: one header wait in all, as on main
+              // (from the Grok review: asking the address again first cost about 45 s).
               if (error instanceof LandingSilent) {
                 if (landingKey) sourceLanding.forget(landingKey);
-                throw waitOver;
+                landingSilent = true;
               }
             }
             // A part from anywhere but here is the host still busy with the old one, as a 503 is.
             const firstAt = /^bytes (\d+)-/.exec(first?.headers.get("content-range") ?? "");
-            if (first?.status === 206 && Number(firstAt?.[1]) === at) again = first;
+            if (landingSilent) again = await ask(REFUSAL_ATTEMPTS, false, Math.ceil(SOURCE_HEADER_MS / 2));
+            else if (first?.status === 206 && Number(firstAt?.[1]) === at) again = first;
             else {
               try { void first?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
               await sleep(SOURCE_RETRY_MS);
@@ -1611,9 +1616,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // given a bounded turn before the source itself is asked.
       // A host that takes the pick-up and never answers has one header wait, as the first read had.
       let waitOver = false;
-      const askAgain = async (speculative = false) => {
+      let landingSilent = false;
+      const askAgain = async (speculative = false, waitMs = SOURCE_HEADER_MS) => {
         const waiting = new AbortController();
-        const timer = setTimeout(() => { waitOver = true; waiting.abort(); }, SOURCE_HEADER_MS);
+        const timer = setTimeout(() => { waitOver = true; waiting.abort(); }, waitMs);
         try {
           return await fetchSource(
             { headers: { ...headers, range: resumeRange } },
@@ -1624,21 +1630,23 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             speculative,
           );
         } catch (error) {
-          // As in the shared pick-up: a silent remembered address is let go of, and ends the read.
+          // As in the shared pick-up: a silent remembered address is let go of.
           if (error instanceof LandingSilent) {
             if (landingKey) sourceLanding.forget(landingKey);
-            waitOver = true;
+            landingSilent = true;
           }
           return undefined;
         } finally { clearTimeout(timer); }
       };
       // The attempt at once leaves the remembered address alone (see the shared pick-up).
       let next = await askAgain(resumed === 1);
+      // The source itself is then asked at once for the rest of the header wait.
+      if (landingSilent && !controller.signal.aborted && !res.destroyed) next = await askAgain(false, Math.ceil(SOURCE_HEADER_MS / 2));
       // A pick-up asked at once that the host is not ready for -- busy, still letting the broken
       // connection go -- gets the wait it always had, and one more try.
       // A part from anywhere but the next byte is the host still busy with the old one, as a 503 is.
       const nextAt = /^bytes (\d+)-/.exec(next?.headers.get("content-range") ?? "");
-      if (resumed === 1 && !waitOver && (next?.status !== 206 || Number(nextAt?.[1]) !== from + delivered) && !controller.signal.aborted && !res.destroyed) {
+      if (resumed === 1 && !waitOver && !landingSilent && (next?.status !== 206 || Number(nextAt?.[1]) !== from + delivered) && !controller.signal.aborted && !res.destroyed) {
         try { void next?.body?.cancel().catch(() => undefined); } catch { /* already disturbed */ }
         await sleep(SOURCE_RETRY_MS);
         next = await askAgain();

@@ -178,6 +178,7 @@ test("a yield to a direct read keeps a block whose own request still waits for t
 });
 
 test("a yield to a direct read keeps a block still coming in that a request waits to see end", async () => {
+  // Kept by its wake entry and its claim alike; fails when neither keeps it.
   const reader = new RemoteReadAhead(16, 1024);
   let push!: ReadableStreamDefaultController<Uint8Array>;
   const trickle: OpenRange = async (range) => {

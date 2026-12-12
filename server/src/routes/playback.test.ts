@@ -1161,10 +1161,12 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
 }
 
 for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }], ["a media server's", { "x-internal": "1" }]] as const) {
-  test(`${shape} transfer picked up at once from a silent remembered address ends after that half wait and lets the address go`, async (t) => {
+  test(`${shape} transfer picked up at once from a silent remembered address lets the address go and asks the source at once`, async (t) => {
     // From the Grok review: the remembered address's half wait ran out, the pick-up slept and asked
     // it again for another half wait, then the source for a whole one: about 45 s on a hung CDN.
-    const harness = await mount(new RemoteReadAhead(), { SOURCE_HEADER_MS: 400, internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+    // From the Claude review of that fix: ending the read there gave up main's recovery.
+    const pauses: number[] = [];
+    const harness = await mount(new RemoteReadAhead(), { SOURCE_HEADER_MS: 400, sleep: async (ms: number) => { pauses.push(ms); }, internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
     t.after(harness.close);
     const file = filmBytes(40 * 1024 * 1024);
     let long = 0;
@@ -1189,18 +1191,13 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
     const head = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: "bytes=0-65535" } });
     assert.deepEqual(Buffer.from(await head.arrayBuffer()), file.subarray(0, 65536));
     const from = 6 * 1024 * 1024;
-    const started = Date.now();
+    const before = resolved;
     const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
     assert.equal(response.status, 206);
-    await assert.rejects(response.arrayBuffer(), "the response is cut, not ended short");
-    assert.ok(Date.now() - started < 1_500, `ended after ${Date.now() - started} ms`);
-    assert.equal(long, 2, `not asked again after the silent pick-up: ${JSON.stringify(host.ranges)}`);
-    // The next read asks the source itself, not the address that went silent.
-    const before = resolved;
-    const later = 30 * 1024 * 1024; // beyond any block already held
-    const again = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${later}-${later + 65535}` } });
-    assert.deepEqual(Buffer.from(await again.arrayBuffer()), file.subarray(later, later + 65536));
-    assert.equal(resolved - before, 1, "the silent address was let go of");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, the source picked it up");
+    assert.equal(long, 3, `the silent address once, then the source once: ${JSON.stringify(host.ranges)}`);
+    assert.equal(resolved - before, 1, "the silent address was let go of and the source itself asked");
+    assert.deepEqual(pauses.filter((ms) => ms !== 0), [], "asked at once, no wait for a busy host");
   });
 }
 
@@ -3610,6 +3607,44 @@ test("the TV's first read gets through while a probe's tail it hung up on is sta
   assert.ok([200, 206].includes(start.status), `the TV's first read was answered ${start.status}`);
   assert.deepEqual(Buffer.from(await start.arrayBuffer()), file);
   assert.equal(refused, 0, "the stalled tail let go of the connection");
+});
+
+test("Safari leaving a read the blocks hold while one is still coming in does not spin the server", async (t) => {
+  // From the fresh Claude review: a reader that stops waiting when its client hung up returned as
+  // if the block were done, and the loop over blocks took the same block again, forever, in
+  // microtasks: the whole server froze. Here a take() count stands in for the frozen loop.
+  let takes = 0;
+  class Counting extends RemoteReadAhead {
+    override async take(...args: Parameters<RemoteReadAhead["take"]>) {
+      takes += 1;
+      if (takes > 200) throw new Error("take() looped");
+      return super.take(...args);
+    }
+  }
+  const harness = await mount(new Counting(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const file = filmBytes(8 * 1024 * 1024);
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range ?? "bytes=0-"));
+    res.writeHead(206, part.headers);
+    // The first block sends a little and stalls.
+    if (part.start === 0) return void res.write(file.subarray(0, 100));
+    res.end(file.subarray(part.start, part.end + 1));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mp4` } as StreamItem, ADA).resourceId;
+  const probe = new AbortController();
+  const index = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: "bytes=0-65535" }, signal: probe.signal }).catch(() => undefined);
+  t.after(() => probe.abort());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const safari = new AbortController();
+  const read = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": SAFARI, range: "bytes=200-300" }, signal: safari.signal }).catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const before = takes;
+  safari.abort();
+  await read;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(takes - before < 5, `take() was called ${takes - before} times after Safari left`);
+  void index;
 });
 
 test("Safari's probe at a new place gets through to a source that allows one connection", async (t) => {
