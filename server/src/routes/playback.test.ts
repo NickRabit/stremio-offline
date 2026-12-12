@@ -1192,9 +1192,11 @@ for (const [shape, headers] of [["a player's", { "user-agent": "okhttp/5.1.0" }]
     assert.deepEqual(Buffer.from(await head.arrayBuffer()), file.subarray(0, 65536));
     const from = 6 * 1024 * 1024;
     const before = resolved;
+    const started = Date.now();
     const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-` } });
     assert.equal(response.status, 206);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from), "every byte, the source picked it up");
+    assert.ok(Date.now() - started < 2 * 400, `within one header wait and a little: ${Date.now() - started} ms`);
     assert.equal(long, 3, `the silent address once, then the source once: ${JSON.stringify(host.ranges)}`);
     assert.equal(resolved - before, 1, "the silent address was let go of and the source itself asked");
     assert.deepEqual(pauses.filter((ms) => ms !== 0), [], "asked at once, no wait for a busy host");

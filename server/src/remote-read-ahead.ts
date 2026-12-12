@@ -108,7 +108,8 @@ export class RemoteReadAhead {
 
   /** The block holding `offset` once its answer has arrived, joining a read already under way
    *  or starting one -- from `fillFrom`, `bytes` long, when it has to start one. A caller whose
-   *  `signal` aborted while it waited gets the block it joined and starts no other. */
+   *  `signal` aborted while it waited gets the block it joined and starts no other: that block may
+   *  end before `offset`, so such a caller must check `block.end` (writeBlocks just returns). */
   async take(key: string, offset: number, open: OpenRange, fillFrom = offset, bytes = this.blockBytes, user?: string, signal?: AbortSignal): Promise<ReadAheadBlock> {
     const held = this.find(key, offset);
     // A block that would not reach `offset` starts at it instead.
