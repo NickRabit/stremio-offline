@@ -1,6 +1,7 @@
 # Trakt and Simkl
 
-Status: proposed. Written on 2026-12-10 against `main` at 0.7.230. Nothing here
+Status: next (owner, 2026-12-12); its prerequisite, watch history, shipped in
+0.7.235. Written on 2026-12-10 against `main` at 0.7.230. Nothing here
 is built yet. It builds on [watch history](watch-history-spec.md), which the
 owner chose on 2026-12-10 to build first: imports land in its per-episode
 watched state and sends start from it. Facts about Trakt and Simkl were read from their public

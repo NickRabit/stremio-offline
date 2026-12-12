@@ -1,6 +1,6 @@
 # Watch history: watched state per film and episode
 
-Status: slice 1 built. Written on 2026-12-10 against `main` at 0.7.230 and revised
+Status: built (slices 1 to 3, 0.7.235; the library's own details in 0.7.237). Written on 2026-12-10 against `main` at 0.7.230 and revised
 the same day after a fresh-context review. It comes
 before [Trakt and Simkl](trakt-simkl-spec.md), which reads and writes this
 state. Roadmap row: [Trakt and Simkl](roadmap.md#trakt-and-simkl).
