@@ -976,6 +976,33 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `marking a film unwatched from its button hands focus back to Play`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.watchedAnswers["movie:tt1"] = WatchedTitleDto(
+      enabled = true,
+      type = "movie",
+      id = "tt1",
+      watched = true,
+    )
+    mount(api, movieArgs())
+    compose.waitUntil(5_000) {
+      runCatching { compose.onNodeWithTag(TagCatalogForget).assertExists() }.isSuccess
+    }
+
+    compose.onNodeWithTag(TagCatalogForget).requestFocus()
+    compose.waitForIdle()
+    press(Key.DirectionCenter)
+    // The button goes once the film reads as unwatched; the remote must not be left on nothing.
+    compose.waitUntil(5_000) {
+      runCatching { compose.onNodeWithTag(TagCatalogForget).assertDoesNotExist() }.isSuccess
+    }
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogPrimary).assertIsFocused()
+  }
+
+  @Test
   fun `disabled watched state leaves episode cards as they were`() {
     val api = seriesApi()
     api.metaValues["series:tt1"] = seriesMeta(v1(), v2())

@@ -1512,6 +1512,8 @@ fun CatalogDetailScreen(
           enabled = !ui.forget.busy,
         ) {
           if (marks.filmUnwatchOnly(forgetKeys)) {
+            // This button goes once the film reads as unwatched: hand focus to Play first.
+            runCatching { focus.primary.requestFocus() }
             marks.launchMark("title", null, null, false)
           } else {
             ui.forget.panelOpen = true
