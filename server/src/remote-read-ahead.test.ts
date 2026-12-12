@@ -197,6 +197,29 @@ test("a yield to a direct read keeps a block still coming in that a request wait
   assert.equal(await waiting, true);
 });
 
+test("a request that left while it waited for a block's answer starts no read of its own", async () => {
+  // From the DeepSeek review: a host that answered less than asked made take() start a block at
+  // the offset for a request whose client had already gone.
+  const reader = new RemoteReadAhead(16, 1024);
+  let opens = 0;
+  let answer!: () => void;
+  const capped: OpenRange = (range) => {
+    opens += 1;
+    const [, from] = /^bytes=(\d+)-/.exec(range)!;
+    // Answers 8 bytes where 16 were asked for.
+    const body = new Uint8Array(8);
+    return new Promise((resolve) => { answer = () => resolve(new Response(body, { status: 206, headers: { "content-range": `bytes ${from}-${Number(from) + 7}/${SIZE}` } })); });
+  };
+  const asking = reader.fill("film", 0, capped);
+  const left = new AbortController();
+  const joined = reader.take("film", 12, capped, 12, 16, undefined, left.signal);
+  left.abort();
+  answer();
+  await asking;
+  await joined;
+  assert.equal(opens, 1, "no read was started at 12 for a request that had left");
+});
+
 test("a yield to a direct read drops a block still coming in that nobody wants", async () => {
   const reader = new RemoteReadAhead(16, 1024);
   let push!: ReadableStreamDefaultController<Uint8Array>;

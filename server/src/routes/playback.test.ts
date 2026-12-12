@@ -3647,6 +3647,45 @@ test("Safari leaving a read the blocks hold while one is still coming in does no
   void index;
 });
 
+test("the TV's first read gets through while a probe that hung up waited for a playlist's first bytes", async (t) => {
+  // From the DeepSeek review: the wait for the first bytes (to tell a playlist from a film) kept a
+  // reader counted after ffprobe hung up, so a stalled block kept the only connection.
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(4 * 1024 * 1024);
+  let open = 0;
+  let refused = 0;
+  let stalled = false;
+  const server = http.createServer(async (req, res) => {
+    for (let waited = 0; open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (open > 0) { refused += 1; return void res.writeHead(429).end(); }
+    open += 1;
+    res.once("close", () => { open -= 1; });
+    const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? "bytes=0-"))!;
+    const start = Number(from);
+    const end = to ? Math.min(Number(to), file.length - 1) : file.length - 1;
+    res.writeHead(206, { "content-type": "video/mp4", "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${file.length}` });
+    // The probe's first block sends 5 bytes and stalls.
+    if (!stalled && to) { stalled = true; return void res.write(file.subarray(start, start + 5)); }
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; server.closeAllConnections(); server.close(); });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads(), internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  const probe = new AbortController();
+  const asked = fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "x-internal": "1", range: "bytes=0-" }, signal: probe.signal }).catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  probe.abort();
+  await asked;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const start = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", "user-agent": "okhttp/5.1.0" } });
+  assert.ok([200, 206].includes(start.status), `the TV's first read was answered ${start.status}`);
+  assert.deepEqual(Buffer.from(await start.arrayBuffer()), file);
+  assert.equal(refused, 0, "the stalled block let go of the connection");
+});
+
 test("Safari's probe at a new place gets through to a source that allows one connection", async (t) => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
   const MIB = 1024 * 1024;

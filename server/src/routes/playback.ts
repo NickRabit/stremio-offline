@@ -309,10 +309,18 @@ const pauseUnlessClosed = (res: express.Response, pause: Promise<unknown>): Prom
   });
 };
 
-const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock): Promise<Buffer> => {
+/** The first bytes of `first`, to tell a playlist from a film; a client that leaves (`res`
+ *  closes) stops the wait at once, so it no longer counts as reading the block. */
+const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock, res: express.Response): Promise<Buffer> => {
   const chunks: Buffer[] = [];
   const end = Math.min(first.end, first.start + UTF8_BOM.length + PLAYLIST_PREFIX.length);
-  for await (const piece of readAhead.read(first, first.start, end)) chunks.push(piece);
+  const left = new AbortController();
+  const onClose = () => left.abort();
+  res.once("close", onClose);
+  if (res.destroyed) left.abort();
+  try {
+    for await (const piece of readAhead.read(first, first.start, end, left.signal)) chunks.push(piece);
+  } finally { res.off("close", onClose); }
   return Buffer.concat(chunks);
 };
 
@@ -332,7 +340,7 @@ async function writeBlocks(
   res.setHeader("content-range", `bytes ${position}-${last}/${first.size}`);
   res.setHeader("content-length", String(last - position + 1));
   for (let blocks = 0; position <= last && blocks < maxBlocks; blocks += 1) {
-    const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, restInOne ? last + 1 - position : readAhead.blockBytes, user);
+    const block = blocks === 0 ? first : await readAhead.take(key, position, open, position, restInOne ? last + 1 - position : readAhead.blockBytes, user, signal);
     for await (const piece of readAhead.read(block, position, last + 1, signal)) {
       if (res.destroyed) return position;
       position += piece.length;
@@ -1066,7 +1074,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         // Judged on where the host really answered from: a redirect may lead to a manifest.
         if ((first.contentType && PLAYLIST_TYPE.test(first.contentType)) || /\.(m3u8|mpd)$/i.test(new URL(first.url || raw).pathname)) throw new UnexpectedAnswer();
         if (start === 0 && rangeStartsAtZero(askedRange)
-          && playlistPrefixState(await readAheadPrefix(remoteReadAhead, first)) === "playlist") throw new UnexpectedAnswer();
+          && playlistPrefixState(await readAheadPrefix(remoteReadAhead, first, res)) === "playlist") throw new UnexpectedAnswer();
+        if (res.destroyed) return;
         landingIsFile = true;
         if (askedHere) rememberLanding(first.url, true);
       } catch (error) {
