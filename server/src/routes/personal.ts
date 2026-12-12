@@ -81,6 +81,7 @@ export interface PersonalDeps extends RouteContext {
   titleIdentity(type: "movie" | "series", id: string): { canonical: string; aliases: string[] };
   /** Providers whose links may wait for a queued row, regardless of their current state. */
   linkedTrackers(userId: string): readonly TrackerProvider[];
+  trackerQueued(userId: string): void;
 }
 
 /** What `GET /api/progress` hands the interface: one row per show, already wire-keyed and
@@ -293,7 +294,7 @@ const metadataArtwork = (meta: MetaItem | null): TitleArtwork => {
 };
 
 export function registerPersonalRoutes(app: express.Application, deps: PersonalDeps): PersonalApi {
-  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers } = deps;
+  const { store, currentUser, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls, thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal, authorityOf, watchHistoryEnabled, titleIdentity, linkedTrackers, trackerQueued } = deps;
   /** The ids a catalogue title's watched rows live under: the canonical id first, then its aliases. */
   const catalogueTitleIds = (type: "movie" | "series", requested: string): string[] => {
     const identity = titleIdentity(type, requested);
@@ -805,10 +806,11 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const providers = linkedTrackers(userId);
     const queueMark = prefsOf(req).trackProgress !== false;
     if (kind === "movie") {
+      let queued = 0;
       await updateData(req, (data) => {
         const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
         if (changed && markWatched && queueMark) {
-          queueTrackerSend(data, providers, {
+          queued += queueTrackerSend(data, providers, {
             kind: "movie",
             titleId: ids[0]!,
             aliases: ids.slice(1),
@@ -827,6 +829,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         }
         data.watchedTitles = titles;
       });
+      if (queued) trackerQueued(userId);
       res.set("Cache-Control", "no-store");
       return void res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
     }
@@ -864,11 +867,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
             : entry.season > 0 && compareEpisodes(entry, target) <= 0);
     if (targets.length === 0) invalid();
 
+    let queued = 0;
     await updateData(req, (data) => {
       for (const item of targets) {
         const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
         if (changed && markWatched && queueMark) {
-          queueTrackerSend(data, providers, {
+          queued += queueTrackerSend(data, providers, {
             kind: "episode",
             titleId: ids[0]!,
             aliases: ids.slice(1),
@@ -935,6 +939,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         }
       }
     });
+    if (queued) trackerQueued(userId);
     res.set("Cache-Control", "no-store");
     res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
   }));
@@ -958,7 +963,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const legacy = key.startsWith("file:") ? [] : legacyKeysFor(progressOf(dataOf(req)), key, records, units);
     const now = new Date();
     const userId = viewerOf(currentUser(req)).id;
-    const applyReport = (data: UserData) => {
+    const applyReport = (data: UserData): number => {
+      let queued = 0;
       const all = { ...progressOf(data) };
       for (const legacyKey of legacy) delete all[legacyKey];
       if (resolved.file && resolved.title) delete all[`file:${resolved.file}`];
@@ -1055,7 +1061,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           }
         }
         if (target && recordFinishedPlay(data, target, now) && writer === undefined) {
-          queueTrackerSend(data, linkedTrackers(userId), { ...target, aliases: trackerAliases }, now.toISOString(), now);
+          queued += queueTrackerSend(data, linkedTrackers(userId), { ...target, aliases: trackerAliases }, now.toISOString(), now);
         }
       }
       // A film known by IMDb id or, matched straight to TMDB, by `tmdb:N`.
@@ -1075,6 +1081,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       data.progress = Object.fromEntries(keys.slice(0, 60).map((item) => [item, all[item]!]));
       const markerIds = Object.keys(markers).sort((a, b) => markers[b]!.updatedAt.localeCompare(markers[a]!.updatedAt));
       data.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((id) => [id, markers[id]!]));
+      return queued;
     };
     const unchanged = (before: UserData, after: UserData) =>
       progressMapsEqual(progressOf(before), progressOf(after), markersOf(before), markersOf(after))
@@ -1084,7 +1091,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     // The last report of a playback is judged and written in the store's chain, so a concurrent
     // final whose write failed and rolled back cannot make this one skip its own change.
     if (req.body.final === true) {
-      await updateDataUnlessUnchanged(req, applyReport, unchanged);
+      let queued = 0;
+      await updateDataUnlessUnchanged(req, (data) => { queued += applyReport(data); }, unchanged);
+      if (queued) trackerQueued(userId);
       return void res.status(204).end();
     }
     const current = dataOf(req);
@@ -1092,9 +1101,13 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     applyReport(preview);
     if (unchanged(current, preview)) return void res.status(204).end();
     if (!isDeepStrictEqual(watchedItemsOf(current), watchedItemsOf(preview))) {
-      await updateDataUnlessUnchanged(req, applyReport, unchanged);
+      let queued = 0;
+      await updateDataUnlessUnchanged(req, (data) => { queued += applyReport(data); }, unchanged);
+      if (queued) trackerQueued(userId);
     } else {
-      await updateDataLater(req, applyReport);
+      let queued = 0;
+      await updateDataLater(req, (data) => { queued += applyReport(data); });
+      if (queued) trackerQueued(userId);
     }
     res.status(204).end();
   }));

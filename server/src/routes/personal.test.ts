@@ -63,6 +63,7 @@ interface Harness {
   deferredUpdates: number;
   watchHistoryEnabled: boolean;
   linkedProviders: TrackerProvider[];
+  trackerKicks: string[];
   data(user: string): UserData;
   close(): Promise<void>;
 }
@@ -91,6 +92,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   let deferredUpdates = 0;
   let watchHistoryEnabled = true;
   const linkedProviders: TrackerProvider[] = [];
+  const trackerKicks: string[] = [];
   const userOf = (req?: express.Request) => {
     const id = req?.header("x-user");
     return id && users.has(id) ? id : undefined;
@@ -206,6 +208,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     wirePath: (key) => key,
     watchHistoryEnabled: () => watchHistoryEnabled,
     linkedTrackers: (userId) => userId === ALICE ? linkedProviders : [],
+    trackerQueued: (userId) => { trackerKicks.push(userId); },
     titleIdentity: (_type, id) => {
       if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
       if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };
@@ -245,6 +248,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     get watchHistoryEnabled() { return watchHistoryEnabled; },
     set watchHistoryEnabled(value: boolean) { watchHistoryEnabled = value; },
     linkedProviders,
+    trackerKicks,
     data: (user) => dataOfUser(user),
     close: async () => {
       server.closeAllConnections();
@@ -352,6 +356,7 @@ test("fifty finished reports of one playback count one play", async (t) => {
   const watched = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
   assert.equal(watched?.plays, 1);
   assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 1);
+  assert.deepEqual(harness.trackerKicks, [ALICE]);
 });
 
 test("a linked finished play queues its play time while an unlinked play queues nothing", async (t) => {
@@ -370,6 +375,7 @@ test("a linked finished play queues its play time while an unlinked play queues 
   assert.equal(entry.kind, "movie");
   assert.notEqual(entry.watchedAt, "released");
   assert.ok(Date.parse(entry.watchedAt) >= before);
+  assert.deepEqual(harness.trackerKicks, [ALICE]);
 
   await api(harness.base, "/api/progress", {
     method: "POST",
@@ -762,9 +768,11 @@ test("marking a linked season queues one released row per changed episode and a 
   assert.equal(queued.length, 3);
   assert.deepEqual(queued.map((entry) => [entry.season, entry.episode]).sort(), [[1, 1], [1, 2], [1, 3]]);
   assert.ok(queued.every((entry) => entry.watchedAt === "released"));
+  assert.deepEqual(harness.trackerKicks, [ALICE]);
 
   await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body });
   assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 3);
+  assert.deepEqual(harness.trackerKicks, [ALICE]);
 });
 
 test("marking with tracking off writes the mark but queues nothing", async (t) => {

@@ -128,6 +128,12 @@ export const USER_ALLOWED: Rule[] = [
   { method: "PATCH", pattern: /^\/notifications\/destinations\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/notifications\/destinations\/[^/]+$/ },
   { method: "POST", pattern: /^\/notifications\/destinations\/[^/]+\/test$/ },
+  // The account's own tracker links and device-code sign-in.
+  { method: "GET", pattern: /^\/trackers$/ },
+  { method: "POST", pattern: /^\/trackers\/trakt\/connect$/ },
+  { method: "GET", pattern: /^\/trackers\/trakt\/connect$/ },
+  { method: "DELETE", pattern: /^\/trackers\/trakt\/connect$/ },
+  { method: "DELETE", pattern: /^\/trackers\/trakt$/ },
   // Browsing and playing.
   { method: "GET", pattern: /^\/library$/ },
   { method: "GET", pattern: /^\/library\/browse$/ },

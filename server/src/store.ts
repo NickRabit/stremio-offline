@@ -160,6 +160,8 @@ export interface InstanceSettings {
   tmdbApiKey: string;
   /** Stored locally; never returned by GET /api/settings. */
   mdblistApiKey?: string;
+  /** Public Trakt application id; an administrator's override wins over the shipped default. */
+  traktClientId?: string;
   /** Administrators must enrol before they can use anything else. */
   requireAdminTwoFactor?: boolean;
 }

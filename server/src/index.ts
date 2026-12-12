@@ -148,6 +148,7 @@ import { HomeCatalogCache, homeCatalogTargets } from "./home-catalogs.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
+import { registerTrackerRoutes } from "./routes/trackers.js";
 import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
 import { registerUsersRoutes } from "./routes/users.js";
 import { registerSearchEverywhereRoutes, searchEverywhereEnabled } from "./routes/search-everywhere.js";
@@ -168,7 +169,13 @@ import { isRemoteMediaStream, remoteSecretStamp, type RemoteContentRef } from ".
 import { MediaServerSources } from "./media-server-sources.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import { TrackerSecrets } from "./tracker-secrets.js";
+import { traktClientId } from "./trackers/client-id.js";
+import { TrackerConnect } from "./trackers/connect.js";
+import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
+import { TrackerService } from "./trackers/service.js";
+import { TraktClient } from "./trackers/trakt-client.js";
+import { TrackerWorker } from "./trackers/worker.js";
 import { answerMediaFailure, failureCode, isMediaBytesPath, mediaFailureStatus } from "./media-failure.js";
 import { isMediaServerError } from "./media-server-types.js";
 import { prepareContainerMediaKey, TRACKER_SECRETS_DIRECTORY } from "./prepare-media-key.js";
@@ -298,6 +305,38 @@ const notifications = new NotificationStore({
 });
 await store.load();
 await trackerLinks.load();
+const trackerGate = new LifecycleGate();
+const trackerClient = new TraktClient({
+  clientId: () => traktClientId(store.settings()),
+  userAgent: `stremio-offline/${build.version}`,
+});
+const trackerAccountActive = (userId: string): boolean => {
+  const user = findUserById(store.users(), userId);
+  return Boolean(user && !user.disabled && !user.child);
+};
+const trackerWorker = new TrackerWorker({
+  store,
+  links: trackerLinks,
+  client: trackerClient,
+  gate: trackerGate,
+  accountActive: trackerAccountActive,
+});
+let trackerService: TrackerService;
+const trackerConnect = new TrackerConnect({
+  client: trackerClient,
+  complete: (userId, tokens, signal) => trackerService.completeLink(userId, tokens, signal),
+});
+trackerService = new TrackerService({
+  store,
+  links: trackerLinks,
+  secrets: trackerSecrets,
+  client: trackerClient,
+  gate: trackerGate,
+  worker: trackerWorker,
+  connect: trackerConnect,
+  accountActive: trackerAccountActive,
+});
+trackerWorker.start();
 await listStore.load();
 const listsRemoved = async (ids: string[]): Promise<void> => {
   const removed = new Set(ids);
@@ -1015,17 +1054,20 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
   deleteNotificationAccount(userId);
-  await deleteListAccount(userId);
+  await Promise.all([deleteListAccount(userId), trackerService.forgetAccount(userId)]);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
 };
 /** What an edit took away from one account: switching it off goes entirely, losing the
  *  right to queue pauses the queue behind it and touches nothing else. */
-const permissionsChanged = (before: UserRecord, after: UserRecord) => {
+const permissionsChanged = async (before: UserRecord, after: UserRecord) => {
   searchSessions?.invalidateContent();
   catalogSearchSessions?.invalidateContent();
   if (!before.child && after.child) deleteNotificationAccount(after.id);
+  if ((after.child && !before.child) || (after.disabled && !before.disabled)) {
+    await trackerService.forgetAccount(after.id);
+  }
   return revocations.permissionsChanged(before, after);
 };
 /** One account's hold on one library or addon. Passing no user sweeps everybody,
@@ -1259,6 +1301,14 @@ const routeContext: RouteContext = {
 };
 const { verifyAccount } = registerAuthRoutes(app, routeContext);
 registerProfilesRoutes(app, routeContext);
+registerTrackerRoutes(app, {
+  ...routeContext,
+  connect: trackerConnect,
+  service: trackerService,
+  links: trackerLinks,
+  secrets: trackerSecrets,
+  clientId: () => traktClientId(store.settings()),
+});
 registerNotificationRoutes(app, {
   ...routeContext,
   notifications,
@@ -1276,6 +1326,8 @@ registerUsersRoutes(app, {
   permissionsChanged,
   listOwner: (id) => listStore.get(id)?.ownerId,
   listName: (id) => listStore.get(id)?.name,
+  trackerSummary: (userId) => trackerService.adminSummary(userId),
+  trackerDisconnect: (userId, provider) => trackerService.disconnect(userId, provider),
 });
 registerSourceProfilesRoutes(app, routeContext);
 registerAdminSourceProfilesRoutes(app, routeContext);
@@ -2961,7 +3013,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => trackerLinks.providers(userId) });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => trackerLinks.providers(userId), trackerQueued: (userId) => trackerWorker.kick(userId) });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -3978,6 +4030,10 @@ const flushDatabaseStores = async () => {
     trackerLinks.flush(),
   ]);
 };
+const trackerShutdown = async () => {
+  trackerConnect.stop();
+  await trackerWorker.stop();
+};
 const shutdown = createShutdown({
   inFlight,
   maintenance,
@@ -3989,7 +4045,7 @@ const shutdown = createShutdown({
       log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
     }
   },
-  flushes: [() => filmSeriesBackfill.stop(), () => notificationSender.stop(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
+  flushes: [() => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],
   store,
   closeStorage: async () => {
