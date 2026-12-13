@@ -284,6 +284,9 @@
   <string name="settings_subtitle_language">Jazyk titulkov</string>
   <string name="settings_stream_sort">Predvolené poradie zdroja</string>
   <string name="settings_default_rules_hint">Podľa nich sa radí „Odporúčané“ a Prehrať vyberie prvý zdroj, ktorý ich spĺňa.</string>
+  <string name="settings_stream_sort_device">Na tomto zariadení</string>
+  <string name="settings_stream_sort_device_hint">Platí len pre prehrávanie na tomto zariadení. Sťahovanie sa riadi nastavením účtu.</string>
+  <string name="settings_stream_sort_device_account">Podľa účtu</string>
   <string name="settings_start_view">Úvodná stránka</string>
   <string name="settings_up_next_at">Ponúknuť ďalšiu epizódu</string>
   <string name="settings_up_next_end">Až keď epizóda skončí</string>

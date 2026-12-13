@@ -278,6 +278,9 @@
   <string name="settings_subtitle_language">Idioma da legenda</string>
   <string name="settings_stream_sort">Ordem de origem padrão</string>
   <string name="settings_default_rules_hint">“Recomendado” ordena as fontes por estas regras, e Reproduzir escolhe a primeira que as cumpre.</string>
+  <string name="settings_stream_sort_device">Neste dispositivo</string>
+  <string name="settings_stream_sort_device_hint">Só para reprodução neste dispositivo. Os downloads seguem as configurações da conta.</string>
+  <string name="settings_stream_sort_device_account">Igual à conta</string>
   <string name="settings_start_view">Página inicial</string>
   <string name="settings_up_next_at">Oferecer o próximo episódio</string>
   <string name="settings_up_next_end">Quando o episódio terminar</string>

@@ -116,6 +116,16 @@ object Streams {
     return StreamSort.Rule(id)
   }
 
+  /** The device order when it is set and valid for [profileIds], otherwise [account].
+   *  A device rule is valid when [profileIds] is empty or contains its id; a fixed order is
+   *  always valid. */
+  fun effectiveSort(account: String?, device: String?, profileIds: List<String>): String? {
+    val parsed = StreamSort.of(device)
+    if (parsed == StreamSort.FirstRule) return account
+    if (parsed is StreamSort.Rule && profileIds.isNotEmpty() && parsed.profileId !in profileIds) return account
+    return device
+  }
+
   /** The profile a rule sort orders and plays by. A size sort, an addon sort and an unresolved
    *  [StreamSort.FirstRule] have none. */
   fun ruleIdOf(sort: StreamSort): String? = (sort as? StreamSort.Rule)?.profileId

@@ -278,6 +278,9 @@
   <string name="settings_subtitle_language">Langue des sous-titres</string>
   <string name="settings_stream_sort">Ordre source par défaut</string>
   <string name="settings_default_rules_hint">« Recommandé » trie les sources selon ces règles, et Lire choisit la première qui les respecte.</string>
+  <string name="settings_stream_sort_device">Sur cet appareil</string>
+  <string name="settings_stream_sort_device_hint">Uniquement pour la lecture sur cet appareil. Les téléchargements suivent les réglages du compte.</string>
+  <string name="settings_stream_sort_device_account">Comme le compte</string>
   <string name="settings_start_view">Page de démarrage</string>
   <string name="settings_up_next_at">Proposer l’épisode suivant</string>
   <string name="settings_up_next_end">À la fin de l’épisode</string>

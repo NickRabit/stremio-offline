@@ -48,6 +48,7 @@ class LibraryPlaySources(
   private val api: TvApi,
   private val catalogue: Boolean = true,
   private val unknownProviderLabel: String = UNKNOWN_MEDIA_SERVER_LABEL,
+  private val deviceStreamSort: String? = null,
 ) {
 
   private val addonPermits = Semaphore(MAX_GROUP_REQUESTS)
@@ -118,9 +119,10 @@ class LibraryPlaySources(
     } else {
       emptyList()
     }
-    val sort = Streams.resolveRuleSort(Streams.StreamSort.of(settings.streamSort), profileIds)
+    val effectiveSort = Streams.effectiveSort(settings.streamSort, deviceStreamSort, profileIds)
+    val sort = Streams.resolveRuleSort(Streams.StreamSort.of(effectiveSort), profileIds)
     val filters = Streams.StreamFilters(sort = sort)
-    val noteProfile = Streams.noteProfileId(sort, settings.streamSort, profileIds)
+    val noteProfile = Streams.noteProfileId(sort, effectiveSort, profileIds)
     val streams = mutableListOf<StreamDto>()
     val local = mutableListOf<StreamDto>()
     // Both halves are asked in parallel, and the panel says it is asking until the last of them

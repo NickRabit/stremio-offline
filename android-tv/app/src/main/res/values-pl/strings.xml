@@ -284,6 +284,9 @@
   <string name="settings_subtitle_language">Język napisów</string>
   <string name="settings_stream_sort">Domyślna kolejność źródeł</string>
   <string name="settings_default_rules_hint">„Zalecane” sortuje źródła według tych reguł, a Odtwórz wybiera pierwsze, które je spełnia.</string>
+  <string name="settings_stream_sort_device">Na tym urządzeniu</string>
+  <string name="settings_stream_sort_device_hint">Tylko do odtwarzania na tym urządzeniu. Pobieranie korzysta z ustawień konta.</string>
+  <string name="settings_stream_sort_device_account">Jak na koncie</string>
   <string name="settings_start_view">Strona startowa</string>
   <string name="settings_up_next_at">Proponuj następny odcinek</string>
   <string name="settings_up_next_end">Gdy odcinek się skończy</string>

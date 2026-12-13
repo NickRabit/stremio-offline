@@ -284,6 +284,9 @@
   <string name="settings_subtitle_language">Язык субтитров</string>
   <string name="settings_stream_sort">Исходный порядок по умолчанию</string>
   <string name="settings_default_rules_hint">«Рекомендуется» сортирует источники по этим правилам, а «Воспроизвести» выбирает первый подходящий.</string>
+  <string name="settings_stream_sort_device">На этом устройстве</string>
+  <string name="settings_stream_sort_device_hint">Только для воспроизведения на этом устройстве. Загрузки следуют настройкам аккаунта.</string>
+  <string name="settings_stream_sort_device_account">Как в аккаунте</string>
   <string name="settings_start_view">Начальная страница</string>
   <string name="settings_up_next_at">Предлагать следующий эпизод</string>
   <string name="settings_up_next_end">Когда эпизод закончится</string>

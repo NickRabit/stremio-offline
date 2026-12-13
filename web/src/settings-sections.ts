@@ -86,7 +86,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: ListFilter,
     title: "settings.section.sources",
     text: "settings.section.sourcesText",
-    terms: ["settings.streamSort", "settings.defaultRulesDownloads", "settings.defaultRulesFollows", "settings.downloadTitleLanguage", "settings.myAddonsTitle"],
+    terms: ["settings.streamSort", "settings.streamSortDevice", "settings.defaultRulesDownloads", "settings.defaultRulesFollows", "settings.downloadTitleLanguage", "settings.myAddonsTitle"],
   },
   {
     id: "privacy",

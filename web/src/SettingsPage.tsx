@@ -23,6 +23,7 @@ import { DiagnosticsCounters } from "./stats-counters";
 import { SignInAttemptsSettings, SignInRulesSettings } from "./SignInRulesSettings";
 import { TwoFactorRequirement } from "./TwoFactorRequirement";
 import { resolveStreamSort } from "./streams";
+import { applicableDeviceStreamSort } from "./device-stream-sort";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
@@ -349,7 +350,7 @@ function DownloadWindowSettings({ settings, restricted, onSave }: { settings: Ap
  *  held upright keeps the app's sidebar, and the two columns left beside it are too narrow. */
 const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 
-export function SettingsPage({ build, restricted = false, settings, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
+export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
@@ -681,6 +682,14 @@ export function SettingsPage({ build, restricted = false, settings, search, onSe
         <SettingControl title={t("settings.streamSort")} text={t("settings.defaultRulesHint")}>
           <select aria-label={t("settings.streamSort")} disabled={restricted} value={resolveStreamSort(settings.streamSort, sourceProfiles)} onChange={(event) => void onSave({ streamSort: event.target.value })}>
             <SourceSortOptions profiles={sourceProfiles} value={settings.streamSort}/>
+          </select>
+        </SettingControl>
+        <SettingControl title={t("settings.streamSortDevice")} text={t("settings.streamSortDeviceHint")}>
+          <select aria-label={t("settings.streamSortDevice")} disabled={restricted}
+            value={applicableDeviceStreamSort(deviceStreamSort ?? null, sourceProfiles) ?? ""}
+            onChange={(event) => onDeviceStreamSort?.(event.target.value || null)}>
+            <option value="">{t("settings.streamSortDeviceAccount")}</option>
+            <SourceSortOptions profiles={sourceProfiles} value={deviceStreamSort ?? settings.streamSort}/>
           </select>
         </SettingControl>
         {/* One card for the account's own source and file-name choices: the download limits the

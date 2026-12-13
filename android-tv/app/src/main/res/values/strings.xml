@@ -278,6 +278,9 @@
   <string name="settings_subtitle_language">Subtitle language</string>
   <string name="settings_stream_sort">Default source order</string>
   <string name="settings_default_rules_hint">“Recommended” sorts sources by these rules, and Play picks the first one that meets them.</string>
+  <string name="settings_stream_sort_device">On this device</string>
+  <string name="settings_stream_sort_device_hint">Only for playback on this device. Downloads keep the account\'s rules.</string>
+  <string name="settings_stream_sort_device_account">Same as account</string>
   <string name="settings_start_view">Start page</string>
   <string name="settings_up_next_at">Offer the next episode</string>
   <string name="settings_up_next_end">When the episode ends</string>

@@ -278,6 +278,9 @@
   <string name="settings_subtitle_language">Lingua dei sottotitoli</string>
   <string name="settings_stream_sort">Ordine di origine predefinito</string>
   <string name="settings_default_rules_hint">«Consigliato» ordina le fonti secondo queste regole e Riproduci sceglie la prima che le rispetta.</string>
+  <string name="settings_stream_sort_device">Su questo dispositivo</string>
+  <string name="settings_stream_sort_device_hint">Solo per la riproduzione su questo dispositivo. I download seguono le impostazioni dell\'account.</string>
+  <string name="settings_stream_sort_device_account">Come l\'account</string>
   <string name="settings_start_view">Pagina iniziale</string>
   <string name="settings_up_next_at">Proponi l\'episodio successivo</string>
   <string name="settings_up_next_end">Quando l\'episodio termina</string>
