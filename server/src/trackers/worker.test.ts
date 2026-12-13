@@ -43,6 +43,7 @@ function harness(options: {
   refresh?: TrackerWorkerDeps["client"]["refresh"];
   replaceTokens?: (tokens: TrackerTokens) => void;
   setTimer?: TrackerWorkerDeps["setTimer"];
+  clock?: () => number;
 } = {}): Harness {
   const data: UserData = {
     ...emptyUserData(),
@@ -112,7 +113,7 @@ function harness(options: {
     client: client as unknown as TrackerWorkerDeps["client"],
     gate: new LifecycleGate(),
     accountActive: () => accountActive.value,
-    clock: () => options.now ?? Date.parse("2026-01-02T00:00:00.000Z"),
+    clock: options.clock ?? (() => options.now ?? Date.parse("2026-01-02T00:00:00.000Z")),
     setTimer: options.setTimer,
   });
   return {
@@ -167,13 +168,20 @@ test("429 schedules Retry-After and 420 marks the account limit", async () => {
   await rate.worker.deliverOnce(USER);
   assert.deepEqual(waits, [7000]);
 
+  let limitCalls = 0;
+  let now = Date.parse("2026-01-02T00:00:00.000Z");
   const limit = harness({
-    addHistory: async () => { throw new TraktError(420, "limit"); },
+    clock: () => now,
+    addHistory: async () => { limitCalls += 1; throw new TraktError(420, "limit"); },
     setTimer: () => undefined,
   });
   await limit.worker.deliverOnce(USER);
   assert.equal(limit.state.link.state, "limit");
   assert.ok(limit.data.trackerOutbox?.first);
+  now += 5_000;
+  limit.worker.kick(USER);
+  await limit.worker.deliverOnce(USER);
+  assert.equal(limitCalls, 1);
 });
 
 test("400 drops the batch and counts it", async () => {

@@ -803,14 +803,13 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     }
     const now = new Date();
     const userId = viewerOf(currentUser(req)).id;
-    const providers = linkedTrackers(userId);
     const queueMark = prefsOf(req).trackProgress !== false;
     if (kind === "movie") {
       let queued = 0;
       await updateData(req, (data) => {
         const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
         if (changed && markWatched && queueMark) {
-          queued += queueTrackerSend(data, providers, {
+          queued += queueTrackerSend(data, linkedTrackers(userId), {
             kind: "movie",
             titleId: ids[0]!,
             aliases: ids.slice(1),
@@ -869,6 +868,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
 
     let queued = 0;
     await updateData(req, (data) => {
+      // Read inside the write: a disconnect that lands during the metadata fetch must win.
+      const providers = linkedTrackers(userId);
       for (const item of targets) {
         const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
         if (changed && markWatched && queueMark) {

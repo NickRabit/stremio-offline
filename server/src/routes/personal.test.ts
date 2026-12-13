@@ -73,6 +73,7 @@ interface Harness {
 const addons: AddonRecord[] = [];
 let metaLookups: Array<{ type: string; id: string; viewer: string | undefined }> = [];
 let metaAnswer: MetaItem | null = null;
+let duringMetaLookup: (() => void) | undefined;
 
 const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<Harness> => {
   const users = new Map<string, UserData>([[ALICE, emptyUserData()], [BOB, emptyUserData()]]);
@@ -121,7 +122,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
     attachBrowseMeta: async (item) => ({ item, backfill: false }),
-    cachedMeta: async (type, id, language, viewer) => { metaLookups.push({ type, id, viewer: viewer?.id }); return metaAnswer; },
+    cachedMeta: async (type, id, language, viewer) => { metaLookups.push({ type, id, viewer: viewer?.id }); duringMetaLookup?.(); return metaAnswer; },
     dataOf: (req) => {
       const id = userOf(req);
       if (!id) throw new ResourceError(401, "AUTH_REQUIRED");
@@ -207,7 +208,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     authorityOf: () => ({ actor: { id: ALICE, secret: "unused" }, assertCurrent: () => undefined }),
     wirePath: (key) => key,
     watchHistoryEnabled: () => watchHistoryEnabled,
-    linkedTrackers: (userId) => userId === ALICE ? linkedProviders : [],
+    linkedTrackers: (userId) => userId === ALICE ? [...linkedProviders] : [],
     trackerQueued: (userId) => { trackerKicks.push(userId); },
     titleIdentity: (_type, id) => {
       if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
@@ -773,6 +774,25 @@ test("marking a linked season queues one released row per changed episode and a 
   await api(harness.base, "/api/watched", { method: "POST", user: ALICE, body });
   assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 3);
   assert.deepEqual(harness.trackerKicks, [ALICE]);
+});
+
+test("a disconnect during the series metadata fetch leaves nothing queued", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  harness.linkedProviders.push("trakt");
+  duringMetaLookup = () => { harness.linkedProviders.length = 0; };
+  t.after(() => { duringMetaLookup = undefined; });
+
+  const answer = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "season", season: 1, watched: true },
+  });
+  assert.equal(answer.status, 200);
+  assert.equal(Object.keys(watchedItemsOf(harness.data(ALICE))).length, 3);
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+  assert.deepEqual(harness.trackerKicks, []);
 });
 
 test("marking with tracking off writes the mark but queues nothing", async (t) => {

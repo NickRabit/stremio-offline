@@ -120,6 +120,12 @@ export class TrackerWorker {
     return link?.state === "needs-sign-in" ? undefined : link;
   }
 
+  /** A 420 holds this account like a 429 does, so a new watch cannot send again early. */
+  private holdForLimit(userId: string): void {
+    this.account(userId).nextAt = this.clock() + DEFAULT_RATE_WAIT_MS;
+    this.schedule(DEFAULT_RATE_WAIT_MS);
+  }
+
   private retry(userId: string, error: TraktError): void {
     const state = this.account(userId);
     const now = this.clock();
@@ -210,7 +216,7 @@ export class TrackerWorker {
           }
           if (error.code === "limit") {
             await this.markState(userId, provider, "limit", signal);
-            this.schedule(DEFAULT_RATE_WAIT_MS);
+            this.holdForLimit(userId);
             return;
           }
           this.retry(userId, error);
@@ -255,7 +261,7 @@ export class TrackerWorker {
           await this.markState(userId, provider, "needs-sign-in", signal);
         } else if (error.code === "limit") {
           await this.markState(userId, provider, "limit", signal);
-          this.schedule(DEFAULT_RATE_WAIT_MS);
+          this.holdForLimit(userId);
         } else if (error.code === "rejected") {
           if (!this.activeLink(userId, provider, signal)) return;
           await this.remove(userId, provider, ids);
