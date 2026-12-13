@@ -49,7 +49,7 @@ export type EnvResetOutcome =
 const PERSONAL_MARKER = "domain.personal";
 const PERSONAL_MAP_DOMAINS = ["progress", "watchedSeries", "watchedTitles", "watchlist", "remoteMedia"] as const;
 const PERSONAL_DOMAINS = [...PERSONAL_MAP_DOMAINS, "favorites"] as const;
-const WATCH_DOMAINS = ["watched", "watchedFloors"] as const;
+const WATCH_DOMAINS = ["watched", "watchedFloors", "trackerOutbox"] as const;
 type PersonalDomain = typeof PERSONAL_DOMAINS[number];
 type PersonalMapDomain = typeof PERSONAL_MAP_DOMAINS[number];
 
@@ -71,11 +71,14 @@ const WATCH_ITEM_UPSERT = "INSERT INTO watched_items (user_id, kind, title_id, s
 const WATCH_ITEM_DELETE = "DELETE FROM watched_items WHERE user_id = ? AND kind = ? AND title_id = ? AND season = ? AND episode = ?";
 const WATCH_FLOOR_UPSERT = "INSERT INTO watched_floors (user_id, title_id, season, episode, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, title_id) DO UPDATE SET season = excluded.season, episode = excluded.episode, at = excluded.at";
 const WATCH_FLOOR_DELETE = "DELETE FROM watched_floors WHERE user_id = ? AND title_id = ?";
+const TRACKER_OUTBOX_UPSERT = "INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?) ON CONFLICT (user_id, id) DO UPDATE SET data = excluded.data";
+const TRACKER_OUTBOX_DELETE = "DELETE FROM tracker_outbox WHERE user_id = ? AND id = ?";
 type WatchOp = [key: string, value: string | null];
 
 type WatchKey =
   | ["item", string, WatchedKind, string, number, number]
-  | ["floor", string, string];
+  | ["floor", string, string]
+  | ["outbox", string, string];
 
 const parseWatchKey = (stored: string): WatchKey => {
   const value: unknown = JSON.parse(stored);
@@ -88,7 +91,24 @@ const parseWatchKey = (stored: string): WatchKey => {
   if (value.length === 3 && value[0] === "floor" && typeof value[1] === "string" && typeof value[2] === "string") {
     return value as WatchKey;
   }
+  if (value.length === 3 && value[0] === "outbox" && typeof value[1] === "string" && typeof value[2] === "string") {
+    return value as WatchKey;
+  }
   throw new Error("A watched row key is malformed.");
+};
+
+const validOutboxEntry = (value: unknown): boolean => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  if (entry.provider !== "trakt" || (entry.kind !== "movie" && entry.kind !== "episode")
+    || !entry.ids || typeof entry.ids !== "object" || Array.isArray(entry.ids)
+    || !Number.isInteger(entry.season) || !Number.isInteger(entry.episode)
+    || (typeof entry.watchedAt !== "string" && entry.watchedAt !== "released")
+    || typeof entry.queuedAt !== "string") return false;
+  const ids = entry.ids as Record<string, unknown>;
+  return (ids.imdb === undefined || (typeof ids.imdb === "string" && /^tt\d+$/.test(ids.imdb)))
+    && (ids.tmdb === undefined || (Number.isInteger(ids.tmdb) && Number(ids.tmdb) >= 0))
+    && (ids.imdb !== undefined || ids.tmdb !== undefined);
 };
 
 /** The shapes inside `UserData`. It keeps its maps opaque so the user model stays clear of
@@ -140,6 +160,8 @@ export interface InstanceSettings {
   tmdbApiKey: string;
   /** Stored locally; never returned by GET /api/settings. */
   mdblistApiKey?: string;
+  /** Public Trakt application id; an administrator's override wins over the shipped default. */
+  traktClientId?: string;
   /** Administrators must enrol before they can use anything else. */
   requireAdminTwoFactor?: boolean;
 }
@@ -611,6 +633,9 @@ export class Store {
         const floor = value as WatchedFloor;
         rows.set(JSON.stringify(["floor", userId, titleId]), JSON.stringify([floor.season, floor.episode, floor.at]));
       }
+      for (const [id, value] of Object.entries(data.trackerOutbox ?? {})) {
+        rows.set(JSON.stringify(["outbox", userId, id]), JSON.stringify(value));
+      }
     }
     return rows;
   }
@@ -631,14 +656,21 @@ export class Store {
           params: [userId, kind, titleId, season, episode, item[0], item[1], item[2], item[3], item[4]],
         };
       }
-      const [, userId, titleId] = parsed;
-      if (value === null) return { sql: WATCH_FLOOR_DELETE, params: [userId, titleId] };
-      const floor = JSON.parse(value) as unknown;
-      if (!Array.isArray(floor) || floor.length !== 3 || !Number.isInteger(floor[0])
-        || !Number.isInteger(floor[1]) || typeof floor[2] !== "string") {
-        throw new Error("A watched floor row is malformed.");
+      if (parsed[0] === "floor") {
+        const [, userId, titleId] = parsed;
+        if (value === null) return { sql: WATCH_FLOOR_DELETE, params: [userId, titleId] };
+        const floor = JSON.parse(value) as unknown;
+        if (!Array.isArray(floor) || floor.length !== 3 || !Number.isInteger(floor[0])
+          || !Number.isInteger(floor[1]) || typeof floor[2] !== "string") {
+          throw new Error("A watched floor row is malformed.");
+        }
+        return { sql: WATCH_FLOOR_UPSERT, params: [userId, titleId, floor[0], floor[1], floor[2]] };
       }
-      return { sql: WATCH_FLOOR_UPSERT, params: [userId, titleId, floor[0], floor[1], floor[2]] };
+      const [, userId, id] = parsed;
+      if (value === null) return { sql: TRACKER_OUTBOX_DELETE, params: [userId, id] };
+      const entry = JSON.parse(value) as unknown;
+      if (!validOutboxEntry(entry)) throw new Error("A tracker outbox row is malformed.");
+      return { sql: TRACKER_OUTBOX_UPSERT, params: [userId, id, value] };
     });
   }
   private coldJson(): string {
@@ -742,8 +774,14 @@ export class Store {
       episode: number;
       at: string;
     }>("SELECT user_id, title_id, season, episode, at FROM watched_floors ORDER BY user_id, title_id");
+    const outboxRows = await database.all<{
+      user_id: string;
+      id: string;
+      data: string;
+    }>("SELECT user_id, id, data FROM tracker_outbox ORDER BY user_id, id");
     const watchedByUser = new Map<string, Record<string, WatchedItem>>();
     const floorsByUser = new Map<string, Record<string, WatchedFloor>>();
+    const outboxByUser = new Map<string, Record<string, unknown>>();
     this.persistedWatchRows = new Map();
     for (const row of itemRows) {
       if (!known.has(row.user_id)) continue;
@@ -774,6 +812,29 @@ export class Store {
         JSON.stringify([floor.season, floor.episode, floor.at]),
       );
     }
+    let malformedOutbox = 0;
+    for (const row of outboxRows) {
+      if (!known.has(row.user_id)) continue;
+      // A queue entry that cannot be read is only a view Trakt will not get; it must not stop startup.
+      let entry: unknown;
+      try {
+        entry = JSON.parse(row.data);
+      } catch {
+        entry = undefined;
+      }
+      if (!validOutboxEntry(entry)) {
+        malformedOutbox += 1;
+        continue;
+      }
+      const values = outboxByUser.get(row.user_id) ?? {};
+      values[row.id] = entry;
+      outboxByUser.set(row.user_id, values);
+      this.persistedWatchRows.set(
+        JSON.stringify(["outbox", row.user_id, row.id]),
+        JSON.stringify(entry),
+      );
+    }
+    if (malformedOutbox) log("WARN", "Tracker queue entries that could not be read were left out", { count: malformedOutbox });
     const byUser = new Map<string, Map<PersonalDomain, Map<string, unknown>>>();
     for (const row of stored) {
       if (typeof row.user_id !== "string" || typeof row.domain !== "string"
@@ -827,6 +888,7 @@ export class Store {
       else delete data.remoteMedia;
       data.watched = watchedByUser.get(userId) ?? {};
       data.watchedFloors = floorsByUser.get(userId) ?? {};
+      data.trackerOutbox = outboxByUser.get(userId) ?? {};
     }
 
     this.persistedRows = new Map();
@@ -852,6 +914,7 @@ export class Store {
     for (const data of Object.values(this.state.userData ?? {})) {
       data.watched = {};
       data.watchedFloors = {};
+      data.trackerOutbox = {};
     }
     this.persistedWatchRows = new Map();
     const rows = this.personalRows();

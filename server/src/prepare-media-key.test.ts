@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test";
 import {
   MEDIA_SERVER_KEY_NAME,
   MEDIA_SERVER_SECRETS_DIRECTORY,
+  TRACKER_SECRETS_DIRECTORY,
   mediaServerKeyPath,
   prepareContainerMediaKey,
   type MediaKeyLog,
@@ -135,6 +136,15 @@ test("a non-empty vault stops a fresh key", async (t) => {
   const dir = await tempDir(t);
   await mkdir(vaultDir(dir), { recursive: true });
   await writeFile(path.join(vaultDir(dir), "msecret_00000000000000000000000000000002"), "envelope");
+  assert.equal(await prepareContainerMediaKey(dir, {}), keyPath(dir));
+  assert.equal(await exists(keyPath(dir)), false);
+});
+
+test("a populated tracker vault stops a fresh key", async (t) => {
+  const dir = await tempDir(t);
+  const trackerDir = path.join(dir, TRACKER_SECRETS_DIRECTORY);
+  await mkdir(trackerDir, { recursive: true });
+  await writeFile(path.join(trackerDir, "msecret_00000000000000000000000000000003"), "envelope");
   assert.equal(await prepareContainerMediaKey(dir, {}), keyPath(dir));
   assert.equal(await exists(keyPath(dir)), false);
 });

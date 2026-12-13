@@ -24,6 +24,7 @@ import {
 } from "./media-server-provider.js";
 import { openRemoteContent, remoteSecretStamp, sealRemoteContent, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
+import { TrackerSecrets } from "./tracker-secrets.js";
 import type { MediaServerTransport, MediaServerTransportConfig } from "./media-server-security.js";
 import {
   MEDIA_SERVER_CAPABILITIES,
@@ -1449,7 +1450,13 @@ test("removing a connection queues and drains its secret, never touching a live 
   });
 });
 
-const reconcile = async (state: unknown | undefined, run: (harness: { vault: MediaServerSecrets; manager: MediaServerManager; store: Store }) => Promise<void>) => {
+const reconcile = async (state: unknown | undefined, run: (harness: {
+  vault: MediaServerSecrets;
+  trackerSecrets: TrackerSecrets;
+  trackerRef: string;
+  manager: MediaServerManager;
+  store: Store;
+}) => Promise<void>) => {
   const root = await mkdtemp(path.join(tmpdir(), "media-reconcile-"));
   try {
     const keyFile = path.join(root, "secret.key");
@@ -1460,12 +1467,18 @@ const reconcile = async (state: unknown | undefined, run: (harness: { vault: Med
     }
     const vault = new MediaServerSecrets(path.join(root, "vault"), keyFile);
     await vault.put({ connectionId: "mconn_00000000000000000000000000000001", provider: "jellyfin", serverId: "s", accountId: "a" }, "orphan");
+    await mkdir(path.join(root, "data"), { recursive: true, mode: 0o700 });
+    const trackerSecrets = new TrackerSecrets(path.join(root, "data", "tracker-secrets"), keyFile);
+    const trackerRef = await trackerSecrets.put(
+      { userId: "usr_00000001", provider: "trakt", serviceUserId: "trakt-user" },
+      JSON.stringify({ accessToken: "access", refreshToken: "refresh", expiresAt: "2026-01-01T00:00:00.000Z" }),
+    );
     const store = new Store(path.join(root, "data"), root);
     await store.load();
     const server = new FakeServer();
     const manager = new MediaServerManager(store, vault, { providerFactory: () => stubProvider(server), transportFactory: (_kind) => stubTransport(server), networkStartIntervalMs: 0 });
     await manager.initialize();
-    await run({ vault, manager, store });
+    await run({ vault, trackerSecrets, trackerRef, manager, store });
     await manager.close();
   } finally { await rm(root, { recursive: true, force: true }); }
 };
@@ -1481,6 +1494,13 @@ test("startup reconciliation preserves the vault for a missing or legacy state",
     assert.equal(store.hasPersistedState(), true);
     assert.equal(store.hasMediaServerState(), false, "a state that never knew media-server fields proves nothing");
     assert.equal((await vault.references()).length, 1, "a legacy state does not authorize deleting a newer vault");
+  });
+});
+
+test("media-server reconciliation leaves the tracker vault alone", async () => {
+  await reconcile({ ...legacyState, mediaConnections: [], remoteLibraries: [] }, async ({ trackerSecrets, trackerRef, store }) => {
+    assert.deepEqual(await trackerSecrets.references(), [trackerRef]);
+    assert.deepEqual(store.mediaSecretCleanup().filter((ref) => ref === trackerRef), []);
   });
 });
 

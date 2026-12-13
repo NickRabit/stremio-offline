@@ -198,6 +198,9 @@ function parseSettings(value: unknown): Settings {
     ...(typeof source.mdblistApiKey === "string"
       ? { mdblistApiKey: source.mdblistApiKey.trim() }
       : fallback.mdblistApiKey ? { mdblistApiKey: fallback.mdblistApiKey } : {}),
+    ...(typeof source.traktClientId === "string"
+      ? { traktClientId: source.traktClientId.trim() }
+      : fallback.traktClientId ? { traktClientId: fallback.traktClientId } : {}),
   };
 }
 

@@ -352,6 +352,25 @@ export interface PlexResource {
 }
 export interface PlexPin { handle: string; expiresAt: string; authUrl: string }
 export interface PlexPinStatus { state: "pending" | "expired" | "linked"; resources?: PlexResource[] }
+export interface TrackerLinkView {
+  provider: "trakt";
+  serviceUserName: string;
+  state: "ok" | "needs-sign-in" | "limit";
+  linkedAt: string;
+  pending: number;
+  couldNotSend: number;
+}
+export interface TrackerOverview {
+  enabled: boolean;
+  clientIdConfigured: boolean;
+  keyAvailable: boolean;
+  links: TrackerLinkView[];
+}
+export type TrackerConnectStatus =
+  | { status: "none" }
+  | { status: "pending"; userCode: string; verificationUrl: string; expiresAt: string }
+  | { status: "linked"; serviceUserName: string }
+  | { status: "denied" | "expired" | "failed"; code?: string };
 /** One connection as the administrator list answers it, runtime status included. */
 export interface MediaServerConnection {
   id: string; provider: MediaServerProvider; name: string; baseUrl: string;
@@ -653,6 +672,8 @@ export interface Settings {
   /** This account's default download rules for a new follow. */
   followSourceProfile?: string;
   realDebridConfigured: boolean; tmdbConfigured: boolean; mdblistConfigured?: boolean;
+  /** Public Trakt application id. Returned to administrators only. */
+  traktClientId?: string;
 }
 /** The instance keys the settings endpoints leave out for an ordinary account, which is told
  *  only what the ordinary interface behaves on: `secureMode` and `realDebridConfigured`. */
@@ -660,11 +681,11 @@ type AdminOnlySetting =
   | "concurrentDownloads" | "parallelPerProvider" | "downloadSegments"
   | "downloadWindow" | "downloadSpeedLimitMbps" | "serverTimeZone"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
-  | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured";
+  | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;
-export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string };
+export type SettingsPatch = Partial<Omit<Settings, "realDebridConfigured" | "tmdbConfigured" | "mdblistConfigured" | "homeLayout" | "downloadWindow" | "serverTimeZone" | "downloadSourceProfile" | "followSourceProfile" | "subtitleStyle" | "subtitleStyleHdr">> & { homeLayout?: HomeLayout | null; downloadWindow?: DownloadWindow | null; downloadSourceProfile?: string | null; followSourceProfile?: string | null; subtitleStyle?: SubtitleStyle | null; subtitleStyleHdr?: SubtitleStyle | null; realDebridToken?: string; tmdbApiKey?: string; mdblistApiKey?: string; traktClientId?: string };
 /** The media-server metadata a version 3 backup adds: the server's own metadata-only export,
  *  reused so a credential, generation or grant can never reach a settings file. */
 export type SettingsBackupMediaServers = MediaServerConfigurationExport;
@@ -734,6 +755,7 @@ export interface UserAccount {
   sessionDays: number;
   libraries: number; addons: number; remoteLibraries?: number;
   twoFactor?: boolean;
+  trackers?: Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>;
 }
 /** `mustChangePassword` is set when an administrator chose the password this session signed
  *  in with. The server refuses everything but the change itself while it stands. */

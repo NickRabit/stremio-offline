@@ -20,6 +20,12 @@ export interface MediaServerSecretBinding {
   accountId: string;
 }
 
+interface SecretVaultBinding<B> {
+  purpose: string;
+  check(binding: B): void;
+  parts(binding: B): string[];
+}
+
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const O_NONBLOCK = fsConstants.O_NONBLOCK ?? 0;
 const ENVELOPE_MAX = 32 * 1024;
@@ -31,13 +37,7 @@ const keyUnavailable = (message: string): MediaServerError => new MediaServerErr
 const secretUnavailable = (message: string): MediaServerError => new MediaServerError("secret-unavailable", message);
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 
-const aadFor = (binding: MediaServerSecretBinding, ref: string): Buffer =>
-  Buffer.from(
-    JSON.stringify(["media-server-secret", VERSION, binding.connectionId, binding.provider, binding.serverId, binding.accountId, ref]),
-    "utf8",
-  );
-
-function checkBinding(binding: MediaServerSecretBinding): void {
+function checkMediaServerBinding(binding: MediaServerSecretBinding): void {
   if (typeof binding !== "object" || binding === null) throw invalid("The secret binding is malformed.");
   if (typeof binding.connectionId !== "string" || !MEDIA_CONNECTION_ID.test(binding.connectionId)) throw invalid("The secret binding connection id is malformed.");
   if (!isMediaServerKind(binding.provider)) throw invalid("The secret binding provider is malformed.");
@@ -51,15 +51,17 @@ const checkRef = (ref: unknown): string => {
   return ref;
 };
 
-/** The encrypted token store. One file per secret, bound to the connection and remote identity
- *  by AES-256-GCM additional data, so a swapped file or binding fails to decrypt. The key is
- *  read on every operation, never cached, so a changed or removed key fails closed. */
-export class MediaServerSecrets {
+/** The encrypted secret store. One file per secret, bound to its owner (for a media server the
+ *  connection and remote identity) by AES-256-GCM additional data, so a swapped file or binding
+ *  fails to decrypt. The key is read on every operation, never cached, so a changed or removed
+ *  key fails closed. */
+export class SecretVault<B> {
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly directory: string,
     private readonly keyFile: string | undefined,
+    private readonly binding: SecretVaultBinding<B>,
     private readonly seams: { rename?: (from: string, to: string) => Promise<void> } = {},
   ) {}
 
@@ -97,16 +99,16 @@ export class MediaServerSecrets {
     });
   }
 
-  put(binding: MediaServerSecretBinding, token: string): Promise<string> {
+  put(binding: B, value: string): Promise<string> {
     return this.serialize(async () => {
       const key = await this.readKey();
-      checkBinding(binding);
-      const value = validateMediaServerToken(token);
+      this.checkBinding(binding);
+      const stored = this.prepareValue(binding, value);
       const ref = newSecretRef();
       const iv = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, iv);
-      cipher.setAAD(aadFor(binding, ref));
-      const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+      cipher.setAAD(this.aadFor(binding, ref));
+      const ciphertext = Buffer.concat([cipher.update(stored, "utf8"), cipher.final()]);
       const envelope = Buffer.from(JSON.stringify({
         v: VERSION,
         iv: iv.toString("base64"),
@@ -118,13 +120,13 @@ export class MediaServerSecrets {
     });
   }
 
-  get(binding: MediaServerSecretBinding, ref: string): Promise<string> {
+  get(binding: B, ref: string): Promise<string> {
     return this.serialize(async () => {
       const validRef = checkRef(ref);
-      checkBinding(binding);
+      this.checkBinding(binding);
       const key = await this.readKey();
       const envelope = await this.readEnvelope(validRef);
-      return validateMediaServerToken(this.decrypt(key, binding, validRef, envelope));
+      return this.unwrapValue(binding, this.decrypt(key, binding, validRef, envelope));
     });
   }
 
@@ -144,6 +146,24 @@ export class MediaServerSecrets {
         if (error.code !== "ENOENT") throw secretUnavailable("The stored secret could not be removed.");
       });
     });
+  }
+
+  protected prepareValue(_binding: B, value: string): string {
+    return value;
+  }
+
+  protected unwrapValue(_binding: B, value: string): string {
+    return value;
+  }
+
+  private checkBinding(binding: B): void {
+    this.binding.check(binding);
+    const parts = this.binding.parts(binding);
+    if (parts.some((part) => typeof part !== "string")) throw invalid("The secret binding is malformed.");
+  }
+
+  private aadFor(binding: B, ref: string): Buffer {
+    return Buffer.from(JSON.stringify([this.binding.purpose, VERSION, ...this.binding.parts(binding), ref]), "utf8");
   }
 
   /** Operations run one after another so two writes never fight over the temp file and a
@@ -297,7 +317,7 @@ export class MediaServerSecrets {
     return Buffer.concat(chunks);
   }
 
-  private decrypt(key: Buffer, binding: MediaServerSecretBinding, ref: string, envelope: Buffer): string {
+  private decrypt(key: Buffer, binding: B, ref: string, envelope: Buffer): string {
     let parsed: { v?: unknown; iv?: unknown; tag?: unknown; ct?: unknown };
     try { parsed = JSON.parse(envelope.toString("utf8")); }
     catch { throw secretUnavailable("The stored secret envelope is corrupt."); }
@@ -309,7 +329,7 @@ export class MediaServerSecrets {
     const ciphertext = Buffer.from(parsed.ct, "base64");
     if (iv.length !== 12 || tag.length !== 16) throw secretUnavailable("The stored secret envelope is corrupt.");
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
-    decipher.setAAD(aadFor(binding, ref));
+    decipher.setAAD(this.aadFor(binding, ref));
     decipher.setAuthTag(tag);
     try { return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8"); }
     catch { throw secretUnavailable("The stored secret could not be decrypted."); }
@@ -338,5 +358,27 @@ export class MediaServerSecrets {
       await unlink(temp).catch(() => undefined);
       throw error instanceof MediaServerError ? error : secretUnavailable("The secret could not be stored.");
     }
+  }
+}
+
+export class MediaServerSecrets extends SecretVault<MediaServerSecretBinding> {
+  constructor(
+    directory: string,
+    keyFile: string | undefined,
+    seams: { rename?: (from: string, to: string) => Promise<void> } = {},
+  ) {
+    super(directory, keyFile, {
+      purpose: "media-server-secret",
+      check: checkMediaServerBinding,
+      parts: (binding) => [binding.connectionId, binding.provider, binding.serverId, binding.accountId],
+    }, seams);
+  }
+
+  protected override prepareValue(_binding: MediaServerSecretBinding, token: string): string {
+    return validateMediaServerToken(token);
+  }
+
+  protected override unwrapValue(_binding: MediaServerSecretBinding, token: string): string {
+    return validateMediaServerToken(token);
   }
 }

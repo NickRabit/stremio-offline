@@ -94,6 +94,8 @@ interface Harness {
   stoppedPlayback: string[];
   stoppedUsers: string[];
   permissionChanges: number;
+  trackerForgotten: string[];
+  trackerDisconnects: string[];
   lists: Map<string, { ownerId: string; name: string }>;
   /** How many writes are waiting for `releaseWrites`, so a test can interleave two of them. */
   pendingWrites(): number;
@@ -120,6 +122,7 @@ const mount = async (options: {
   realQueue?: boolean;
   files?: (dir: string) => Promise<void>;
   lists?: Record<string, { ownerId: string; name: string }>;
+  trackers?: Record<string, Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>>;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-users-"));
   const users = options.users ?? [admin];
@@ -145,6 +148,8 @@ const mount = async (options: {
   const paused: string[] = [];
   const removed: string[] = [];
   let permissionChanges = 0;
+  const trackerForgotten: string[] = [];
+  const trackerDisconnects: string[] = [];
   const fakeQueue: RevocationQueue = {
     ownerOf: (candidate) => candidate.ownerUserId,
     pauseMatching: async (match) => {
@@ -241,10 +246,13 @@ const mount = async (options: {
     deleteUserAccess: (userId) => revocations.deleteUser(userId),
     permissionsChanged: async (before, after) => {
       permissionChanges += 1;
+      if ((after.child && !before.child) || (after.disabled && !before.disabled)) trackerForgotten.push(after.id);
       await revocations.permissionsChanged(before, after);
     },
     listOwner: (listId) => managedLists.get(listId)?.ownerId,
     listName: (listId) => managedLists.get(listId)?.name,
+    trackerSummary: (userId) => options.trackers?.[userId] ?? [],
+    trackerDisconnect: async (userId) => { trackerDisconnects.push(userId); },
   };
 
   const app = express();
@@ -277,6 +285,7 @@ const mount = async (options: {
     store,
     jobs: () => (real ? real.list() : jobs),
     paused, removed, resources, activeMedia, deviceTickets, stoppedPlayback, stoppedUsers,
+    trackerForgotten, trackerDisconnects,
     lists: managedLists,
     get permissionChanges() { return permissionChanges; },
     pendingWrites: () => held.length,
@@ -342,7 +351,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
     createdAt: "2026-01-01T00:00:00.000Z",
     permissions: newUserPermissions(), child: false, catalogue: false, switcher: false, unlock: "password", hasPin: false,
     twoFactor: true, sessionDays: 30,
-    libraries: 1, addons: 1, remoteLibraries: 0,
+    libraries: 1, addons: 1, remoteLibraries: 0, trackers: [],
   });
   assert.deepEqual(body[0]!.libraries, 0, "an administrator is granted nothing by a list");
   const wire = JSON.stringify(body);
@@ -352,7 +361,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   // Every response goes through publicUser, not just the list.
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
-  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "switcher", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "switcher", "trackers", "twoFactor", "unlock", "username"]);
 });
 
 test("POST /api/users creates an account with the defaults of a new user", async (t) => {
@@ -374,6 +383,51 @@ test("POST /api/users creates an account with the defaults of a new user", async
   // nothing has been watched, queued or reordered yet.
   assert.deepEqual({ ...harness.store.userData(record.id), prefs: undefined }, { ...emptyUserData(), prefs: undefined });
   assert.equal(harness.store.users().length, 2);
+});
+
+test("the administrator account view summarizes links without token fields", async (t) => {
+  const harness = await mount({
+    users: [admin, bob],
+    trackers: {
+      [BOB]: [{ provider: "trakt", serviceUserName: "Ada", state: "ok" }],
+    },
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/users");
+  assert.equal(response.status, 200);
+  const body = await response.json() as Array<{ id: string; trackers: unknown }>;
+  assert.deepEqual(body.find((user) => user.id === BOB)?.trackers, [
+    { provider: "trakt", serviceUserName: "Ada", state: "ok" },
+  ]);
+  const wire = JSON.stringify(body);
+  for (const secret of ["accessToken", "refreshToken", "secretRef"]) assert.equal(wire.includes(secret), false);
+});
+
+test("an administrator can disconnect an account's Trakt link", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/users/${BOB}/trackers/trakt`, { method: "DELETE" });
+  assert.equal(response.status, 204);
+  assert.deepEqual(harness.trackerDisconnects, [BOB]);
+
+  const unknownProvider = await api(harness.base, `/api/users/${BOB}/trackers/simkl`, { method: "DELETE" });
+  assert.equal(unknownProvider.status, 400);
+  assert.equal(await keyOf(unknownProvider), "err.invalidRequest");
+
+  const unknownUser = await api(harness.base, "/api/users/usr_00000009/trackers/trakt", { method: "DELETE" });
+  assert.equal(unknownUser.status, 404);
+  assert.equal(await keyOf(unknownUser), "err.unknownUser");
+});
+
+test("disabling an account through the administrator route forgets its tracker account", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+
+  const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { disabled: true } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(harness.trackerForgotten, [BOB]);
 });
 
 test("POST /api/users creates a child with catalogue browsing", async (t) => {
@@ -663,6 +717,7 @@ test("an administrator assigns only their own list as a child's Home list", asyn
     libraries: 0,
     addons: 0,
     remoteLibraries: 0,
+    trackers: [],
   });
   assert.equal(findUserById(harness.store.users(), BOB)?.permissionsVersion, 0);
   assert.equal(harness.permissionChanges, 0);

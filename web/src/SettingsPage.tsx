@@ -1,8 +1,9 @@
 import { PasswordInput } from "./PasswordInput";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
+import { Captions, Check, ChevronLeft, ChevronRight, CirclePlay, Download, FileJson, HardDrive, Heart, KeyRound, Library, Link2, ListFilter, PackagePlus, Server, ShieldCheck, Trash2, Upload, Users } from "lucide-react";
 import { api } from "./api";
 import { AddonManager } from "./AddonManager";
+import { TraktAccountCard } from "./ConnectedServices";
 import { DiagnosticsSection } from "./DiagnosticsPanel";
 import { AccountSettings } from "./Login";
 import { LibraryManager } from "./LibraryManager";
@@ -121,6 +122,90 @@ export function MdblistSettings({ configured, onSave, onError, restricted = fals
       <button className="primary" disabled={busy || !apiKey.trim()} onClick={() => void submit()}>{t(configured ? "mdblist.replaceKey" : "mdblist.saveKey")}</button>
       {configured && <button className="danger" disabled={busy} onClick={() => void clear()}>{t("common.remove")}</button>}
     </div></div>}
+  </section>;
+}
+
+export function TraktSettings({ configured, onSave, onError, restricted = false, admin = false }: {
+  configured: boolean;
+  onSave: (patch: SettingsPatch) => Promise<void>;
+  onError: (error: unknown) => void;
+  restricted?: boolean;
+  admin?: boolean;
+}) {
+  const [clientId, setClientId] = useState("");
+  const [shipped, setShipped] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  useUnsavedDraft(clientId.trim() !== "", clientId);
+
+  useEffect(() => {
+    if (configured) return;
+    let live = true;
+    api.trackers().then(
+      (answer) => { if (live) setShipped(answer.clientIdConfigured); },
+      (error) => { if (live) onError(error); },
+    );
+    return () => { live = false; };
+  }, [configured]);
+
+  const submit = async () => {
+    const value = clientId.trim();
+    if (!value) return;
+    setBusy(true);
+    try {
+      await onSave({ traktClientId: value });
+      setClientId("");
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm(t("traktAdmin.removeConfirm"))) return;
+    setBusy(true);
+    try {
+      await onSave({ traktClientId: "" });
+      setClientId("");
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <section className="panel settings-section credentials-section trakt-admin-section">
+    <SettingsSectionHead icon={<Link2/>} title={t("traktAdmin.title")} text={t("traktAdmin.sectionText")}/>
+    <p className={`credentials-status${configured || shipped ? "" : " muted"}`} role="status">
+      {configured
+        ? t("traktAdmin.own")
+        : shipped === null
+          ? t("common.loading")
+          : shipped ? t("traktAdmin.shipped") : t("traktAdmin.missing")}
+    </p>
+    {!restricted && admin && <div className="credentials-row">
+      <label className="credentials-field">
+        <span>{t("traktAdmin.clientId")}</span>
+        <input value={clientId} autoComplete="off" spellCheck={false}
+          aria-label={t("traktAdmin.clientId")} placeholder={t("traktAdmin.placeholder")}
+          onChange={(event) => setClientId(event.target.value)}/>
+      </label>
+      <div className="setting-actions">
+        <button type="button" className="primary" disabled={busy || !clientId.trim()} onClick={() => void submit()}>
+          {t("common.save")}
+        </button>
+        {configured && <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+          {t("common.remove")}
+        </button>}
+      </div>
+    </div>}
+    <p className="setting-note">
+      {t("traktAdmin.howTo")}{" "}
+      <a href="https://app.trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">
+        https://app.trakt.tv/oauth/applications/new
+      </a>{" "}
+      <code>urn:ietf:wg:oauth:2.0:oob</code>
+    </p>
   </section>;
 }
 
@@ -731,12 +816,16 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       {section === "services" && <>
       <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <MdblistSettings configured={settings.mdblistConfigured ?? false} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
+      <TraktSettings configured={Boolean(settings.traktClientId)} onSave={onSave} onError={onError}
+        restricted={restricted} admin={admin}/>
       <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       </>}
       {section === "account" && <>
         <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
         {!session.child && <TvAddonSettings session={session} restricted={restricted} onNotify={onNotify} onError={onError}/>}
+        {!session.child && <TraktAccountCard restricted={restricted} trackProgress={settings.trackProgress} admin={admin}
+          onOpenServices={() => selectSection("services")} onNotify={onNotify} onError={onError}/>}
       </>}
       {section === "libraries" && <>
         <section className="panel settings-section library-manager-section"><SettingsSectionHead icon={<Library/>} title={t("settings.localLibrariesTitle")} text={t("library.librariesHint")}/><LibraryManager restricted={restricted || !admin} onChanged={onLibrariesChanged} onError={onError} onNotify={onNotify}/></section>

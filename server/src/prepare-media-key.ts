@@ -9,6 +9,8 @@ export const MEDIA_SERVER_KEY_FILE_ENV = "MEDIA_SERVER_KEY_FILE";
 export const MEDIA_SERVER_KEY_NAME = "media-server.key";
 /** The vault the server keeps beside `state.json`. */
 export const MEDIA_SERVER_SECRETS_DIRECTORY = "media-server-secrets";
+/** Tracker tokens use the same key format in a vault of their own. */
+export const TRACKER_SECRETS_DIRECTORY = "tracker-secrets";
 const KEY_BYTES = 32;
 const OWNER_ONLY = 0o600;
 
@@ -82,7 +84,8 @@ async function vaultHasEntries(vaultDir: string): Promise<boolean> {
 /** Whether already-encrypted material proves the install is not in its first run. */
 async function hasCredentialEvidence(dataDir: string): Promise<boolean> {
   if (await stateBindsSecret(path.join(dataDir, "state.json"))) return true;
-  return vaultHasEntries(path.join(dataDir, MEDIA_SERVER_SECRETS_DIRECTORY));
+  return await vaultHasEntries(path.join(dataDir, MEDIA_SERVER_SECRETS_DIRECTORY))
+    || await vaultHasEntries(path.join(dataDir, TRACKER_SECRETS_DIRECTORY));
 }
 
 /** The data directory must be, or become, a real directory. A symlink is never followed. */

@@ -149,6 +149,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       </div>}
     {accounts.map((account) => {
       const lockedUntil = signInLocks.get(account.id);
+      const trakt = account.trackers?.find((tracker) => tracker.provider === "trakt");
       return <article className="library-admin-row user-admin-row" key={account.id}>
         <div className="library-admin-head user-admin-head">
           <div className="library-admin-title user-admin-title">
@@ -163,6 +164,9 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
               {account.disabled && <i className="library-badge off">{t("users.disabled")}</i>}
               {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
               {account.twoFactor && <i className="library-badge">{t("users.twoFactorBadge")}</i>}
+              {trakt && <i className={`library-badge${trakt.state === "ok" ? "" : " warn"}`}
+                title={trakt.state === "ok" ? t("users.traktBadgeHint", { name: trakt.serviceUserName })
+                  : t(trakt.state === "limit" ? "trakt.limit" : "trakt.needsSignIn")}>{t("users.traktBadge")}</i>}
               {lockedUntil !== undefined && <i className="library-badge warn"
                 title={t("users.signInLockedUntil", { time: shortTimeText(lockedUntil) })}>{t("users.signInLocked")}</i>}
             </small>
@@ -185,6 +189,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
       session={session} restricted={restricted} onClose={() => { setCreating(false); setEditingId(null); }}
+      onReloadAccounts={async () => { await load(); }}
       onCreated={async (created) => {
         setAccounts((rows) => [...rows, created]);
         setCreating(false);
@@ -214,14 +219,14 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
 /** Everything an administrator decides about one person. Each block writes on its own, the
  *  way the rest of Settings does, so the dialog has no save button to press. */
 function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, restricted = false, onClose, onCreated, onUpdated,
-  onLibraryUpdated, onRemoteLibraryUpdated, onAddonUpdated, onChanged, onRemove, onNotify, onError }: {
+  onLibraryUpdated, onRemoteLibraryUpdated, onAddonUpdated, onChanged, onRemove, onNotify, onError, onReloadAccounts }: {
   account: UserAccount | null; accounts: UserAccount[]; libraries: LibraryView[];
   remoteLibraries: AdminRemoteLibrary[]; addons: Addon[]; session: Session; restricted?: boolean; grantsReady: boolean; onRetryGrants: () => void;
   onClose: () => void; onCreated: (created: UserAccount) => Promise<void>; onUpdated: (next: UserAccount) => void;
   onLibraryUpdated: (library: LibraryView) => void; onRemoteLibraryUpdated: (remote: AdminRemoteLibrary) => void;
   onAddonUpdated: (addon: Addon) => void;
   onChanged?: () => void; onRemove: (account: UserAccount) => Promise<void>;
-  onNotify: (message: string) => void; onError: (error: unknown) => void;
+  onNotify: (message: string) => void; onError: (error: unknown) => void; onReloadAccounts: () => Promise<void>;
 }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
@@ -290,11 +295,20 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const currentPermissions = creating ? permissions : account.permissions;
   const locked = Boolean(account && isLastAdmin(account, accounts));
   const self = Boolean(account && sameName(account.username, session.username));
+  const trakt = account?.trackers?.find((tracker) => tracker.provider === "trakt");
   const resetTwoFactor = () => {
     if (!account || !confirm(t("users.twoFactorResetConfirm", { name: account.username }))) return;
     void run(async () => {
       onUpdated(await api.disableUserTwoFactor(account.id));
       onNotify(t("users.twoFactorResetDone", { name: account.username }));
+    });
+  };
+  const disconnectTrakt = () => {
+    if (!account || !trakt || !confirm(t("users.traktDisconnectConfirm", { name: account.username }))) return;
+    void run(async () => {
+      await api.disconnectUserTracker(account.id, "trakt");
+      onNotify(t("users.traktDisconnected", { name: account.username }));
+      await onReloadAccounts();
     });
   };
 
@@ -575,6 +589,8 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           {account && <div className="user-edit-danger">
             {account.twoFactor && !self && !restricted && <button type="button" className="danger" disabled={busy} onClick={resetTwoFactor}>
               {t("users.twoFactorReset")}</button>}
+            {trakt && !restricted && <button type="button" className="danger" disabled={busy} onClick={disconnectTrakt}>
+              {t("users.traktDisconnect")}</button>}
             <button type="button" className="danger" disabled={busy || locked || self} onClick={() => void onRemove(account)}>
               <Trash2/> {t("users.deleteAccount")}</button>
             {self && !locked && <p className="identify-hint">{t("users.selfDeleteHint")}</p>}
