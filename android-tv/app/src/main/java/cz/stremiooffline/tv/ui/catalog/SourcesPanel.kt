@@ -697,9 +697,14 @@ internal fun sourceRuleBreaksNote(stream: StreamDto, profileId: String?): String
   return stringResource(R.string.sources_rule_breaks, reasons)
 }
 
-/** One row's headline: the stream's name, or the first line it wrote about itself. */
+/**
+ * One row's headline: the stream's name, or the first line it wrote about itself. A name may span
+ * lines ("Sosáč\nSK 720p"); the web lays it out as one line, and a one-line Text would cut it at the
+ * first break.
+ */
 internal fun streamLabel(stream: StreamDto): String =
-  stream.name ?: stream.title?.split("\n")?.firstOrNull() ?: stream.description?.split("\n")?.firstOrNull() ?: ""
+  stream.name?.trim()?.replace(Regex("\\s+"), " ")
+    ?: stream.title?.split("\n")?.firstOrNull() ?: stream.description?.split("\n")?.firstOrNull() ?: ""
 
 /**
  * The line under the action row naming the source the viewer chose in the panel, as `group · label
