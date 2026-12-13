@@ -75,6 +75,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
+| Proposed | Security assurance and release supply chain | Finish scanner coverage for Kotlin, Swift, GitHub Actions, arm64 and the exact published digest; attach SBOM, provenance and checksums; pin every workflow action by commit; add a written threat model and adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
 | Implemented | Major dependency updates | Node 26, Vite 8, TypeScript 7, Electron 45, Vitest 5, undici 8, lucide-react 1 and the Android TV toolchain, one PR each. See [Major dependency updates](#major-dependency-updates). |
 | Implemented | Selective SQLite storage | Image links, statistics, activity, file facts, TMDB id mappings, downloads, follows and library metadata now use changed-row writes in one embedded database (#679, 0.7.7). Accounts and settings stay in JSON. [Storage](#storage), [decision record](adr/0001-sqlite-storage.md). |
@@ -1191,6 +1192,82 @@ Open questions for the owner: whether a device signed out from the list should
 see a message saying so; how long an idle device stays listed (proposed: until
 its token's own expiry); and whether per-device settings such as the source
 order should later travel with the list, so the web can change a TV's choice.
+
+### Security assurance and release supply chain
+
+The application boundary is already unusually strong for a hobby project:
+there is no addon-code execution, sessions are HttpOnly and revocable, roles,
+2FA, sign-in bans, outbound DNS checks, secure mode and path/auth regression
+tests are shipped, and CodeQL plus a fixed-vulnerability Trivy policy run in
+CI. The remaining gap is proving that the exact bytes shipped are the bytes
+tested and that every distributed platform has equivalent coverage.
+
+This is assurance work, not a new product feature. Take it before describing a
+release as security-hardened or production-ready.
+
+1. **Make every workflow action immutable.**
+   Pin every `uses:` entry by commit SHA, including `actions/checkout`,
+   setup/build actions and release helpers, and keep the release version in a
+   comment. Add a workflow linter such as `actionlint` and a GitHub Actions
+   security scanner such as `zizmor`. Check explicit least-privilege
+   `permissions`, `persist-credentials: false`, expression injection and
+   untrusted PR data at every credential-bearing job.
+
+   Done when CI rejects a mutable action reference, a dangerous workflow
+   pattern or a permission wider than the job needs.
+
+2. **Publish verifiable release artifacts.**
+   Build with BuildKit SBOM and maximum provenance, generate SHA-256 checksums
+   for images and installers, and attach GitHub artifact attestations for the
+   exact workflow, commit and digest. Verify the manifest digest after the
+   registry copy and make the digest visible in the release notes. Sign the
+   macOS and Windows desktop packages when maintainable certificates are
+   available; until then, keep the unsigned label and publish checksums and
+   attestations for the exact bytes users download. Extend the verification to
+   the arm64 image and the artifacts consumed by an installer, not only a
+   freshly built amd64 image.
+
+   Done when a user can trace a downloaded installer back to the source
+   commit and workflow, and the documented digest equals the published digest.
+
+3. **Extend scanner coverage without claiming perfection.**
+   Add CodeQL or an equivalent reviewed scanner for Kotlin and Swift, Gradle
+   and Swift dependency inspection, Android manifest checks and workflow
+   scanning. Keep the existing policy for fixable HIGH and CRITICAL findings.
+   Record unsupported platforms and scanner modes explicitly in `SECURITY.md`;
+   an excluded platform is a known gap, not a clean result.
+
+   Done when the security workflow reports which artifact or source tree was
+   scanned, scanner and database versions, and every deliberate exclusion.
+
+4. **Write the threat model and request an adversarial release review.**
+   Document assets, actors and trust boundaries for the browser, server,
+   desktop/Android clients, addons, media servers, notification transports and
+   release infrastructure. Include abuse cases for SSRF, DNS rebinding,
+   cross-account ownership, revoked sessions, cache poisoning, secret leakage,
+   malicious manifests and compromised CI. Then have an independent reviewer
+   attack the current release with concrete counterexamples rather than review
+   the author's summary.
+
+   Done when the model names what is explicitly out of scope, the review either
+   finds no blocker or lists reproducible blockers, and those blockers have
+   regressions before the next release.
+
+5. **Keep application hardening current while doing assurance work.**
+   Add `Strict-Transport-Security` only when the request is known to be HTTPS
+   and the deployment owns the host for the full max-age period. Keep CSP,
+   secure-mode URL rewriting, rate-limit bounds, login/session expiry and
+   dependency updates covered by regression tests. Re-run the complete browser,
+   Docker, Android TV and packaged-desktop suites on the release candidate,
+   not just the unit suites used during development.
+
+   Done when the release evidence records test counts, scanned artifacts and
+   any device/environment not exercised.
+
+This work has no runtime version requirement until implementation. A docs-only
+addition does not bump the package. Individual implementation slices follow the
+repository PR and version rules, and any change to authentication, network
+policy, path containment or release trust gets the strongest design review.
 
 ### Considered and declined
 
