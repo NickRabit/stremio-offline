@@ -1208,6 +1208,28 @@ test("mutations require same-origin browser intent and JSON or an explicit inten
   assert.equal((await manager(harness, ADULT, undefined, { method: "POST", body: {} })).status, 403);
 });
 
+test("behind a TLS-terminating proxy an ordinary account manages its link from the HTTPS page", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  // The server sees plain HTTP from the proxy; the browser page is HTTPS on the same host.
+  const secure = harness.base.replace(/^http:/, "https:");
+  const issued = await manager(harness, ADULT, undefined, { method: "POST", fetchSite: "same-origin", origin: secure, body: {} });
+  assert.equal(issued.status, 200, await issued.clone().text());
+  const { manifestUrl } = await issued.json() as { manifestUrl: string };
+  assert.ok(manifestUrl.startsWith(`${secure}/tv-addon/`), manifestUrl);
+  assert.equal((await manager(harness, ADULT, undefined, { method: "DELETE", fetchSite: "same-origin", origin: secure, body: {} })).status, 200);
+
+  const otherHost = new URL(secure);
+  otherHost.hostname = "evil.example";
+  assert.equal((await manager(harness, ADULT, undefined, { method: "POST", origin: otherHost.origin, body: {} })).status, 403);
+  const downgrade = {
+    protocol: "https",
+    socket: { encrypted: true },
+    get: (name: string) => name === "host" ? "media.example.test" : name === "origin" ? "http://media.example.test" : undefined,
+  } as unknown as express.Request;
+  assert.equal(addonBaseUrl(downgrade, ""), "https://media.example.test");
+});
+
 test("PUBLIC_URL wins with its base path, while no configured value uses only the request host", () => {
   const request = {
     protocol: "http",

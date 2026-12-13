@@ -563,7 +563,10 @@ const configuredBase = (value: string | undefined): string | undefined => {
   }
 };
 
-/** The request's own host, never a forwarded host or a caller-supplied return address. */
+/** The request's own host, never a forwarded host or a caller-supplied return address.
+ *  A proxy that terminates TLS hands us plain HTTP for the same host; a browser page served
+ *  over HTTPS on exactly that host says so in its Origin, so the scheme is raised to HTTPS.
+ *  It is never lowered, and a different host is never taken from the Origin. */
 const requestBase = (req: express.Request): string | undefined => {
   const host = req.get("host");
   if (!host || !ADDON_HOST.test(host)) return undefined;
@@ -571,6 +574,10 @@ const requestBase = (req: express.Request): string | undefined => {
   try {
     const url = new URL(`${protocol}://${host}`);
     if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined;
+    if (url.protocol === "http:") {
+      const secure = new URL(`https://${host}`);
+      if (req.get("origin") === secure.origin) return secure.origin;
+    }
     return url.origin;
   } catch {
     return undefined;
