@@ -55,18 +55,22 @@ class AudioStartSelectionTest {
   )
 
   /** An audio renderer like the TV's: it plays AC-3, and DTS only when the amplifier takes it. */
-  private fun audioRenderer(dts: Boolean) = object : RendererCapabilities {
+  private fun audioRenderer(dts: Boolean, dtsSupport: Int = C.FORMAT_HANDLED) = object : RendererCapabilities {
     override fun getName() = "audio"
     override fun getTrackType() = C.TRACK_TYPE_AUDIO
-    override fun supportsFormat(format: Format): Int {
-      val plays = MimeTypes.isAudio(format.sampleMimeType) && (dts || format.sampleMimeType != MimeTypes.AUDIO_DTS)
-      return RendererCapabilities.create(if (plays) C.FORMAT_HANDLED else C.FORMAT_UNSUPPORTED_SUBTYPE)
-    }
+    override fun supportsFormat(format: Format): Int = RendererCapabilities.create(
+      when {
+        !MimeTypes.isAudio(format.sampleMimeType) -> C.FORMAT_UNSUPPORTED_TYPE
+        format.sampleMimeType != MimeTypes.AUDIO_DTS -> C.FORMAT_HANDLED
+        dts -> dtsSupport
+        else -> C.FORMAT_UNSUPPORTED_SUBTYPE
+      },
+    )
     override fun supportsMixedMimeTypeAdaptation(): Int = RendererCapabilities.ADAPTIVE_NOT_SUPPORTED
   }
 
   /** The group the player's first selection plays, before any override exists. */
-  private fun firstSelection(chosen: Int?, dts: Boolean = true, tracks: List<DescriptorTrack> = descriptor): Int {
+  private fun firstSelection(chosen: Int?, dts: Boolean = true, tracks: List<DescriptorTrack> = descriptor, dtsSupport: Int = C.FORMAT_HANDLED): Int {
     // The player hands its parameters over before the first selection, as `prepare` does.
     val params = TrackSelectionParameters.Builder().preferAudio(chosen?.let { tracks[it] }).build()
     val selector = ChosenAudioTrackSelector(context)
@@ -74,7 +78,7 @@ class AudioStartSelectionTest {
     selector.onParametersActivated(params)
     selector.chosen = chosen?.let { ChosenAudio(tracks, it) }
     selector.init({}, DefaultBandwidthMeter.getSingletonInstance(context))
-    val result = selector.selectTracks(arrayOf(audioRenderer(dts)), groups, MediaPeriodId(Any()), FakeTimeline())
+    val result = selector.selectTracks(arrayOf(audioRenderer(dts, dtsSupport)), groups, MediaPeriodId(Any()), FakeTimeline())
     return groups.indexOf(result.selections[0]!!.trackGroup)
   }
 
@@ -106,6 +110,11 @@ class AudioStartSelectionTest {
   @Test
   fun `a DTS choice the TV cannot play falls back to the same language`() {
     assertEquals(1, firstSelection(chosen = 0, dts = false))
+  }
+
+  @Test
+  fun `a DTS track beyond the renderer's stated limits is still the one the server chose`() {
+    assertEquals(0, firstSelection(chosen = 0, dtsSupport = C.FORMAT_EXCEEDS_CAPABILITIES))
   }
 
   @Test

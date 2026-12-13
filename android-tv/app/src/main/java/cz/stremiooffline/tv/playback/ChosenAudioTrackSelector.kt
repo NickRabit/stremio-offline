@@ -18,7 +18,7 @@ data class ChosenAudio(val tracks: List<DescriptorTrack>, val index: Int)
  * set once the tracks are known, by which time the player has started its own pick (the file's
  * default, or the locale's language) and has to set the sound output up again for the right one.
  * Some TVs (Philips on Android 9) answer that second setup with their volume overlay. A track the
- * renderer cannot play is left to the default choice.
+ * renderer cannot play at all is left to the default choice.
  */
 @UnstableApi
 class ChosenAudioTrackSelector(context: Context) : DefaultTrackSelector(context) {
@@ -45,7 +45,7 @@ class ChosenAudioTrackSelector(context: Context) : DefaultTrackSelector(context)
     val match = matchTrack(wanted.tracks, wanted.index, groups, C.TRACK_TYPE_AUDIO) ?: return default
     val (renderer, group) = places[match.groupIndex]
     val support = rendererFormatSupports[renderer][group][match.trackIndex]
-    if (RendererCapabilities.getFormatSupport(support) != C.FORMAT_HANDLED) return default
+    if (!playable(RendererCapabilities.getFormatSupport(support))) return default
     return Pair(ExoTrackSelection.Definition(mappedTrackInfo.getTrackGroups(renderer)[group], match.trackIndex), renderer)
   }
 }
@@ -55,3 +55,9 @@ private fun playerTracks(group: TrackGroup): List<PlayerTrack> = (0 until group.
   val format = group.getFormat(index)
   PlayerTrack(format.language, format.sampleMimeType, format.channelCount)
 }
+
+/** A track the renderer plays, if only beyond its stated limits; the override in the player keeps the
+ *  same rule, so it never forces a track the first selection passed over. */
+@UnstableApi
+internal fun playable(formatSupport: Int): Boolean =
+  formatSupport == C.FORMAT_HANDLED || formatSupport == C.FORMAT_EXCEEDS_CAPABILITIES

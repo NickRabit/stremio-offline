@@ -393,10 +393,11 @@ fun PlayerScreen(
     (exoPlayer.trackSelector as? ChosenAudioTrackSelector)?.chosen =
       if (direct) ChosenAudio(snapshot.audioTracks, snapshot.audioTrackIndex) else null
     builder.preferAudio(if (direct) snapshot.audioTrack else null)
-    val audioMatch = if (snapshot.mode == PlaybackMode.Direct) matchTrack(snapshot.audioTracks, snapshot.audioTrackIndex, groups, C.TRACK_TYPE_AUDIO) else null
-    if (audioMatch != null) {
-      val mediaGroup = exoPlayer.currentTracks.groups[audioMatch.groupIndex].mediaTrackGroup
-      builder.setOverrideForType(TrackSelectionOverride(mediaGroup, audioMatch.trackIndex))
+    val audioMatch = if (direct) matchTrack(snapshot.audioTracks, snapshot.audioTrackIndex, groups, C.TRACK_TYPE_AUDIO) else null
+    val audioGroup = audioMatch?.let { exoPlayer.currentTracks.groups[it.groupIndex] }
+    // A track the device cannot play at all is not forced: the first selection already passed over it.
+    if (audioMatch != null && audioGroup!!.isTrackSupported(audioMatch.trackIndex, true)) {
+      builder.setOverrideForType(TrackSelectionOverride(audioGroup.mediaTrackGroup, audioMatch.trackIndex))
     } else {
       builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
     }
