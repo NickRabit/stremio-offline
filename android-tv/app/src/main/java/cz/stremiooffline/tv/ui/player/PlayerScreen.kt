@@ -100,7 +100,10 @@ import cz.stremiooffline.tv.playback.browserCapabilities
 import cz.stremiooffline.tv.playback.detectCapabilities
 import cz.stremiooffline.tv.playback.diagPath
 import cz.stremiooffline.tv.playback.introQueryOf
+import cz.stremiooffline.tv.playback.ChosenAudio
+import cz.stremiooffline.tv.playback.ChosenAudioTrackSelector
 import cz.stremiooffline.tv.playback.matchTrack
+import cz.stremiooffline.tv.playback.preferAudio
 import cz.stremiooffline.tv.playback.nextEpisodeOf
 import cz.stremiooffline.tv.playback.CatalogueNext
 import cz.stremiooffline.tv.playback.EndAction
@@ -386,10 +389,15 @@ fun PlayerScreen(
     val groups = offeredTracks()
     val builder = exoPlayer.trackSelectionParameters.buildUpon()
 
-    val audioMatch = if (snapshot.mode == PlaybackMode.Direct) matchTrack(snapshot.audioTracks, snapshot.audioTrackIndex, groups, C.TRACK_TYPE_AUDIO) else null
-    if (audioMatch != null) {
-      val mediaGroup = exoPlayer.currentTracks.groups[audioMatch.groupIndex].mediaTrackGroup
-      builder.setOverrideForType(TrackSelectionOverride(mediaGroup, audioMatch.trackIndex))
+    val direct = snapshot.mode == PlaybackMode.Direct
+    (exoPlayer.trackSelector as? ChosenAudioTrackSelector)?.chosen =
+      if (direct) ChosenAudio(snapshot.audioTracks, snapshot.audioTrackIndex) else null
+    builder.preferAudio(if (direct) snapshot.audioTrack else null)
+    val audioMatch = if (direct) matchTrack(snapshot.audioTracks, snapshot.audioTrackIndex, groups, C.TRACK_TYPE_AUDIO) else null
+    val audioGroup = audioMatch?.let { exoPlayer.currentTracks.groups[it.groupIndex] }
+    // A track the device cannot play at all is not forced: the first selection already passed over it.
+    if (audioMatch != null && audioGroup!!.isTrackSupported(audioMatch.trackIndex, true)) {
+      builder.setOverrideForType(TrackSelectionOverride(audioGroup.mediaTrackGroup, audioMatch.trackIndex))
     } else {
       builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
     }
@@ -989,6 +997,8 @@ fun PlayerScreen(
       } else {
         exoPlayer.setMediaItem(MediaItem.fromUri(url))
       }
+      // The preference has to be in place before the first selection, which `prepare` starts.
+      applyTracks()
       exoPlayer.prepare()
     }
     val target = playerStartAt ?: state.target
@@ -1603,6 +1613,7 @@ internal fun buildExoPlayer(context: Context, http: okhttp3.OkHttpClient, nightA
   }
   return ExoPlayer.Builder(context)
     .setRenderersFactory(renderers)
+    .setTrackSelector(ChosenAudioTrackSelector(context))
     .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
     .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(targetBufferBytes).build())
     .build()

@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionParameters
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -78,6 +79,16 @@ fun matchTrack(tracks: List<DescriptorTrack>, index: Int, groups: List<PlayerTra
   }
   return null
 }
+
+/**
+ * Points the player's own choice at the server's track before it knows the file's tracks, so the
+ * first selection is already that track. An override can only follow once the tracks are known,
+ * and switching the audio after it started reconfigures the output, which some TVs (Philips on
+ * Android 9) answer with their volume overlay. Language decides first, then codec MIME.
+ */
+fun TrackSelectionParameters.Builder.preferAudio(track: DescriptorTrack?): TrackSelectionParameters.Builder =
+  setPreferredAudioLanguage(normalizeLanguage(track?.language))
+    .setPreferredAudioMimeType(mimeOf(track?.codec)?.takeIf { it.startsWith("audio/") })
 
 /** Whether two descriptor rows carry the same language, codec and channel count. */
 private fun DescriptorTrack.sameAttributes(other: DescriptorTrack): Boolean =
