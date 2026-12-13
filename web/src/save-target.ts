@@ -4,6 +4,8 @@ import type { AddonDownloadSettings, DownloadTargetSettings, LibraryView } from 
 export type SaveKind = "movie" | "series";
 export interface SaveTarget { libraryId: string; subfolder: string; layout: "structured" | "flat" }
 
+const rememberedKey = (kind: SaveKind) => `stremio-offline-save-target-${kind}`;
+
 const usable = (library: LibraryView) => library.enabled && !library.readOnly && !library.unreachable;
 const takes = (library: LibraryView, kind: SaveKind) => library.type === kind || library.type === "mixed";
 
@@ -11,6 +13,31 @@ const takes = (library: LibraryView, kind: SaveKind) => library.type === kind ||
  *  and the account may queue a download there at all. */
 export function offeredLibraries(libraries: LibraryView[], kind: SaveKind): LibraryView[] {
   return libraries.filter((library) => usable(library) && library.writable && takes(library, kind));
+}
+
+export function readRememberedTarget(kind: SaveKind, libraries: LibraryView[]): SaveTarget | null {
+  try {
+    const raw = window.localStorage.getItem(rememberedKey(kind));
+    if (raw === null) return null;
+    const value: unknown = JSON.parse(raw);
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+    const { libraryId, subfolder, layout } = value as Record<string, unknown>;
+    if (typeof libraryId !== "string" || !libraryId || typeof subfolder !== "string"
+      || (layout !== "structured" && layout !== "flat")) return null;
+    if (!offeredLibraries(libraries, kind).some((library) => library.id === libraryId)) return null;
+    return { libraryId, subfolder, layout };
+  } catch {
+    return null;
+  }
+}
+
+export function rememberTarget(kind: SaveKind, target: SaveTarget | null): void {
+  try {
+    if (target === null) window.localStorage.removeItem(rememberedKey(kind));
+    else window.localStorage.setItem(rememberedKey(kind), JSON.stringify(target));
+  } catch {
+    // Storage is only a convenience.
+  }
 }
 
 /** The rule a native media-server copy is preselected to: the whole destination the server

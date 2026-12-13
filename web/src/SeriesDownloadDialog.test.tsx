@@ -44,6 +44,9 @@ const movieLibrary: LibraryView = {
   writeArtwork: false, autoScanMetadata: false, unreachable: false, readOnly: false, writable: true,
   defaultMovie: true, defaultSeries: false, titles: 0, files: 0, bytes: 0,
 };
+const archiveLibrary: LibraryView = {
+  ...movieLibrary, id: "lib_archive", name: "Archive", defaultMovie: false,
+};
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let root: Root;
@@ -295,6 +298,62 @@ describe("SeriesDownloadDialog", () => {
     expect(selectedProfile()).toBe("best");
   });
 
+  it("remembers a movie destination after a successful rule download", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    setupFetch([balanced]);
+    await renderDialog({
+      type: "movie", title: "Heat", episodes: [{ id: "tt-film" }],
+      libraries: [movieLibrary, archiveLibrary], onSubmit,
+    });
+    await act(async () => {
+      [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+        .find((input) => input.closest("label")?.textContent?.includes("Somewhere else"))!.click();
+    });
+    await act(async () => {
+      [...host.querySelectorAll<HTMLButtonElement>(".move-libraries button")]
+        .find((button) => button.textContent?.includes("Archive"))!.click();
+    });
+    await act(async () => { primary().click(); await Promise.resolve(); await Promise.resolve(); });
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      { profile: { profileId: "balanced", revision: 3 } },
+      { libraryId: "lib_archive", subfolder: "", layout: "structured" },
+    );
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-movie")!)).toEqual({
+      libraryId: "lib_archive", subfolder: "", layout: "structured",
+    });
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    setupFetch([balanced]);
+    await renderDialog({ type: "movie", title: "Heat", episodes: [{ id: "tt-film" }], libraries: [movieLibrary, archiveLibrary] });
+    expect([...host.querySelectorAll(".move-libraries button")]
+      .find((button) => button.textContent?.includes("Archive"))!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps an existing follow's target and does not overwrite the remembered default", async () => {
+    const remembered = { libraryId: "lib_archive", subfolder: "Shows", layout: "flat" };
+    window.localStorage.setItem("stremio-offline-save-target-series", JSON.stringify(remembered));
+    const films = { ...movieLibrary, type: "mixed" as const, defaultSeries: true };
+    const archive = { ...archiveLibrary, type: "mixed" as const, defaultSeries: false };
+    const initial: FollowAutoDownload = {
+      enabledAt: "2024-01-01T00:00:00.000Z", startMode: "new",
+      selection: {
+        addonKeys: [], sourceStrategy: "priority", audioLanguage: "en", subtitleMode: "off",
+        targetSettings: { libraryId: "lib_films", subfolder: "Current", layout: "structured" },
+      },
+      sourceProfile: { profileId: "balanced", revision: 3 },
+    };
+    setupFetch([balanced]);
+    await renderDialog({ libraries: [films, archive], follow: { followId: "f1", initial } });
+    expect([...host.querySelectorAll(".move-libraries button")]
+      .find((button) => button.textContent?.includes("Films"))!.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => { primary().click(); await Promise.resolve(); await Promise.resolve(); });
+
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-series")!)).toEqual(remembered);
+  });
+
   it("falls back to the selected source when the remembered rules were deleted", async () => {
     window.localStorage.setItem("stremio-offline-single-download-choice", "gone");
     setupFetch([balanced, best]);
@@ -320,6 +379,9 @@ describe("SeriesDownloadDialog", () => {
     await act(async () => { primary().click(); await Promise.resolve(); });
     expect(onExactSave).toHaveBeenCalledWith(expect.objectContaining({ libraryId: "lib_films" }));
     expect(onSubmit).not.toHaveBeenCalled();
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-movie")!)).toEqual({
+      libraryId: "lib_films", subfolder: "", layout: "structured",
+    });
   });
 
   it("submits a film through the bulk API when a rule is selected", async () => {

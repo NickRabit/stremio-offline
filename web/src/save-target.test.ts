@@ -1,9 +1,13 @@
-import { beforeEach, expect, it } from "vitest";
-import { offeredLibraries, ruleTarget, sourceTargetRule, targetPreview } from "./save-target";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { offeredLibraries, readRememberedTarget, rememberTarget, ruleTarget, sourceTargetRule, targetPreview } from "./save-target";
 import { setLocale } from "./i18n";
 import type { AddonDownloadSettings, LibraryType, LibraryView } from "./types";
 
-beforeEach(() => setLocale("en"));
+beforeEach(() => {
+  setLocale("en");
+  window.localStorage.clear();
+});
+afterEach(() => vi.restoreAllMocks());
 
 const library = (id: string, name: string, type: LibraryType, extra: Partial<LibraryView> = {}): LibraryView => ({
   id, name, type, root: `/media/${name}`, enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z",
@@ -33,6 +37,67 @@ it("offers only the libraries a title of this kind can be written to", () => {
 it("does not offer a library the account may not write to", () => {
   const libraries = [library("lib_a", "Films", "movie"), library("lib_b", "Locked", "movie", { writable: false })];
   expect(offeredLibraries(libraries, "movie").map((item) => item.id)).toEqual(["lib_a"]);
+});
+
+it("round-trips a remembered target under the key for its kind", () => {
+  const libraries = [library("lib_a", "Films", "movie")];
+  const target = { libraryId: "lib_a", subfolder: "Films/2024", layout: "flat" as const };
+
+  rememberTarget("movie", target);
+
+  expect(window.localStorage.getItem("stremio-offline-save-target-movie")).toBe(JSON.stringify(target));
+  expect(readRememberedTarget("movie", libraries)).toEqual(target);
+  expect(readRememberedTarget("series", libraries)).toBeNull();
+});
+
+it("clears only the remembered target for the selected kind", () => {
+  const movie = { libraryId: "lib_a", subfolder: "", layout: "structured" as const };
+  const series = { libraryId: "lib_b", subfolder: "Shows", layout: "flat" as const };
+  rememberTarget("movie", movie);
+  rememberTarget("series", series);
+
+  rememberTarget("movie", null);
+
+  expect(readRememberedTarget("movie", [library("lib_a", "Films", "movie")])).toBeNull();
+  expect(readRememberedTarget("series", [library("lib_b", "Shows", "series")])).toEqual(series);
+});
+
+it("ignores invalid JSON", () => {
+  window.localStorage.setItem("stremio-offline-save-target-movie", "{");
+  expect(readRememberedTarget("movie", [library("lib_a", "Films", "movie")])).toBeNull();
+});
+
+it.each([
+  ["null", "null"],
+  ["array", "[]"],
+  ["missing fields", "{}"],
+  ["empty library", JSON.stringify({ libraryId: "", subfolder: "", layout: "structured" })],
+  ["bad subfolder", JSON.stringify({ libraryId: "lib_a", subfolder: 1, layout: "structured" })],
+  ["bad layout", JSON.stringify({ libraryId: "lib_a", subfolder: "", layout: "nested" })],
+])("ignores an invalid remembered shape: %s", (_label, value) => {
+  window.localStorage.setItem("stremio-offline-save-target-movie", value);
+  expect(readRememberedTarget("movie", [library("lib_a", "Films", "movie")])).toBeNull();
+});
+
+it("ignores a remembered library that is no longer offered for the kind", () => {
+  const target = { libraryId: "lib_a", subfolder: "", layout: "structured" as const };
+  for (const extra of [{ enabled: false }, { readOnly: true }, { unreachable: true }, { writable: false }, { type: "series" as const }]) {
+    rememberTarget("movie", target);
+    expect(readRememberedTarget("movie", [library("lib_a", "Films", "movie", extra)]), JSON.stringify(extra)).toBeNull();
+  }
+});
+
+it("swallows storage failures when reading and writing", () => {
+  const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
+  expect(readRememberedTarget("movie", [library("lib_a", "Films", "movie")])).toBeNull();
+  getItem.mockRestore();
+
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("denied"); });
+  const removeItem = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("denied"); });
+  expect(() => rememberTarget("movie", { libraryId: "lib_a", subfolder: "", layout: "structured" })).not.toThrow();
+  expect(() => rememberTarget("movie", null)).not.toThrow();
+  setItem.mockRestore();
+  removeItem.mockRestore();
 });
 
 it("names the library a rule would use, falling back to the default-flagged one", () => {
