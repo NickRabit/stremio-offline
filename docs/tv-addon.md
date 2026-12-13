@@ -218,6 +218,7 @@ refuse a plain-HTTP addon address that is not on the local network.
 | **Create link** says the address is not available | The page was opened at an address the server does not accept for the link. Set [`PUBLIC_URL`](configuration.md#paths-and-identity) to the address the TV uses. |
 | The client cannot install the link | Open the link in a browser on the same network as the TV; it should show a small JSON document. If it does not, the TV cannot reach that address either. |
 | Rows are there, but empty | The link was rotated or removed, the password was changed, or the account lost access to that row. Create a new link and install it. |
+| Behind an HTTPS reverse proxy, rows show no pictures or films do not start | The addon answers with `http://` addresses when it cannot tell the TV came over HTTPS. Have the proxy send `X-Forwarded-Proto: https`, or set [`PUBLIC_URL`](configuration.md#paths-and-identity) to the HTTPS address. |
 | A film does not start | Play the same source in the app. If it plays there only after conversion, the TV cannot decode the original. |
 | An addon row is missing for a child | Turn on **Catalogue browsing** for the child and grant the addon. |
 
