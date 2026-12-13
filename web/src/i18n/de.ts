@@ -3360,4 +3360,5 @@ export const de: Catalog = {
   "err.trackerKeyUnavailable": "Der geheime Schlüssel des Servers ist nicht verfügbar.",
   "err.trackerBusy": "Zu viele Trakt-Verbindungen warten auf Bestätigung. Versuchen Sie es in einigen Minuten erneut.",
   "err.trackerUnreachable": "Trakt konnte nicht erreicht werden. Versuchen Sie es später erneut.",
+  "err.trackerReplaced": "Eine neuere Trakt-Anmeldung hat diese ersetzt.",
 };

@@ -3360,4 +3360,5 @@ export const ptBR: Catalog = {
   "err.trackerKeyUnavailable": "A chave secreta do servidor não está disponível.",
   "err.trackerBusy": "Há muitas conexões do Trakt aguardando aprovação. Tente novamente em alguns minutos.",
   "err.trackerUnreachable": "Não foi possível acessar o Trakt. Tente novamente mais tarde.",
+  "err.trackerReplaced": "Um login mais recente no Trakt substituiu este.",
 };

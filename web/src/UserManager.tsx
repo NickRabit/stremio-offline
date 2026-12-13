@@ -165,7 +165,8 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
               {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
               {account.twoFactor && <i className="library-badge">{t("users.twoFactorBadge")}</i>}
               {trakt && <i className={`library-badge${trakt.state === "ok" ? "" : " warn"}`}
-                title={t("users.traktBadgeHint", { name: trakt.serviceUserName })}>{t("users.traktBadge")}</i>}
+                title={trakt.state === "ok" ? t("users.traktBadgeHint", { name: trakt.serviceUserName })
+                  : t(trakt.state === "limit" ? "trakt.limit" : "trakt.needsSignIn")}>{t("users.traktBadge")}</i>}
               {lockedUntil !== undefined && <i className="library-badge warn"
                 title={t("users.signInLockedUntil", { time: shortTimeText(lockedUntil) })}>{t("users.signInLocked")}</i>}
             </small>

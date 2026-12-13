@@ -122,6 +122,10 @@ export class TrackerLinkStore {
     return link ? { ...link } : undefined;
   }
 
+  userIds(): string[] {
+    return [...new Set([...this.links.values()].map((link) => link.userId))];
+  }
+
   providers(userId: string): TrackerProvider[] {
     return [...this.links.values()]
       .filter((link) => link.userId === userId)

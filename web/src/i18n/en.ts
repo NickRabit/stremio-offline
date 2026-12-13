@@ -3423,4 +3423,5 @@ export const en = {
   "err.trackerKeyUnavailable": "The server's secret key is not available.",
   "err.trackerBusy": "Too many Trakt connections are waiting. Try again in a few minutes.",
   "err.trackerUnreachable": "Trakt could not be reached. Try again later.",
+  "err.trackerReplaced": "A newer Trakt sign-in replaced this one.",
 };

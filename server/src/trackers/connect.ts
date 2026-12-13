@@ -26,6 +26,7 @@ interface FinalStatus {
 const FINAL_STATUS_MS = 5 * 60_000;
 const MAX_PENDING = 20;
 const BUSY_MESSAGE = "Too many Trakt sign-ins are waiting for approval.";
+const replaced = () => new AppError("A newer Trakt sign-in replaced this one.", "err.trackerReplaced", 409);
 
 function errorCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;
@@ -39,6 +40,7 @@ export class TrackerConnect {
   private readonly final = new Map<string, FinalStatus>();
   private readonly starting = new Map<string, number>();
   private readonly generations = new Map<string, number>();
+  private readonly startingControllers = new Map<string, AbortController>();
   private stopped = false;
 
   constructor(private readonly deps: {
@@ -67,9 +69,10 @@ export class TrackerConnect {
     const generation = (this.generations.get(userId) ?? 0) + 1;
     this.generations.set(userId, generation);
     const controller = new AbortController();
+    this.startingControllers.set(userId, controller);
     try {
       const code = await this.deps.client.deviceCode(controller.signal);
-      if (this.stopped || generation !== this.generations.get(userId)) throw controller.signal.reason;
+      if (this.stopped || generation !== this.generations.get(userId)) throw replaced();
       const now = this.clock();
       const pending: PendingCode = {
         userCode: code.userCode,
@@ -91,9 +94,11 @@ export class TrackerConnect {
       this.schedule(userId, pending);
       return answer;
     } catch (error) {
-      if (generation === this.generations.get(userId) && !this.stopped) this.finish(userId, "failed", error);
+      if (this.stopped || generation !== this.generations.get(userId)) throw replaced();
+      this.finish(userId, "failed", error);
       throw error;
     } finally {
+      if (this.startingControllers.get(userId) === controller) this.startingControllers.delete(userId);
       const count = this.starting.get(userId) ?? 0;
       if (count <= 1) this.starting.delete(userId);
       else this.starting.set(userId, count - 1);
@@ -123,6 +128,7 @@ export class TrackerConnect {
 
   cancel(userId: string): void {
     this.generations.set(userId, (this.generations.get(userId) ?? 0) + 1);
+    this.startingControllers.get(userId)?.abort();
     const pending = this.pending.get(userId);
     if (pending) this.end(userId, pending);
     this.final.delete(userId);
@@ -131,6 +137,8 @@ export class TrackerConnect {
   stop(): void {
     this.stopped = true;
     for (const pending of this.pending.values()) pending.controller.abort();
+    for (const controller of this.startingControllers.values()) controller.abort();
+    this.startingControllers.clear();
     this.pending.clear();
     this.starting.clear();
     this.generations.clear();

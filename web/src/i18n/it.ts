@@ -3360,4 +3360,5 @@ export const it: Catalog = {
   "err.trackerKeyUnavailable": "La chiave segreta del server non è disponibile.",
   "err.trackerBusy": "Troppe connessioni Trakt sono in attesa di approvazione. Riprova tra qualche minuto.",
   "err.trackerUnreachable": "Impossibile raggiungere Trakt. Riprova più tardi.",
+  "err.trackerReplaced": "Un accesso a Trakt più recente ha sostituito questo.",
 };

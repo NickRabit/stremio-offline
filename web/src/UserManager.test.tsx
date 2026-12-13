@@ -748,7 +748,7 @@ it("marks a Trakt link that needs a new sign-in and disconnects it after confirm
   const badge = [...host.querySelectorAll<HTMLElement>(".user-admin-state .library-badge")]
     .find((candidate) => candidate.textContent === "Trakt")!;
   expect(badge.classList.contains("warn")).toBe(true);
-  expect(badge.title).toBe("Connected to Trakt as bob_on_trakt");
+  expect(badge.title).toBe("Trakt no longer accepts this connection. Connect again; nothing waiting is lost.");
 
   await clickText("Edit");
   const disconnect = [...host.querySelectorAll<HTMLButtonElement>("button")]

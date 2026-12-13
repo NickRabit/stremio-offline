@@ -284,3 +284,10 @@ test("a send that succeeds clears the limit state and schedules the next batch",
   assert.equal(Object.keys(state.data.trackerOutbox ?? {}).length, 1);
   assert.ok(delays.some((ms) => ms <= 1000), "the remaining row is sent after the one-second gap, not a minute later");
 });
+
+test("titles Trakt reports as not found leave the queue and count as not sent", async () => {
+  const fixture = harness({ addHistory: async (_token, entries) => ({ added: entries.length - 1, notFound: 1 }) });
+  await fixture.worker.deliverOnce(USER);
+  assert.deepEqual(fixture.data.trackerOutbox, {});
+  assert.equal(fixture.worker.couldNotSend(USER), 1);
+});

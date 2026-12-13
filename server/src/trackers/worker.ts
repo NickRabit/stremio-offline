@@ -245,8 +245,9 @@ export class TrackerWorker {
     const batch = current.map(([, entry]) => entry) as OutboxEntry[];
     const ids = current.map(([id]) => id);
     state.lastCallAt = this.clock();
+    let sent: { added: number; notFound: number };
     try {
-      await this.deps.client.addHistory(tokens.accessToken, batch, signal);
+      sent = await this.deps.client.addHistory(tokens.accessToken, batch, signal);
     } catch (error) {
       if (this.stopping || signal.aborted) return;
       if (error instanceof TraktError) {
@@ -270,6 +271,7 @@ export class TrackerWorker {
 
     if (!this.activeLink(userId, provider, signal)) return;
     await this.remove(userId, provider, ids);
+    state.couldNotSend += Math.min(sent.notFound, ids.length);
     state.attempts = 0;
     state.nextAt = 0;
     if (currentLink.state === "limit") await this.deps.links.setState(userId, provider, "ok");

@@ -195,3 +195,30 @@ test("cancel and stop abort pending codes and their later timers", async () => {
   await state.advance(5_000);
   assert.equal(state.polls(), 0);
 });
+
+test("a newer start aborts the older request and the older caller gets a real error", async () => {
+  const signals: AbortSignal[] = [];
+  const client = {
+    deviceCode: (signal?: AbortSignal) => {
+      signals.push(signal!);
+      if (signals.length === 1) {
+        return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+      }
+      return Promise.resolve({
+        deviceCode: "device-2",
+        userCode: "CODE-2",
+        verificationUrl: "https://trakt.example/2",
+        expiresIn: 300,
+        interval: 5,
+      });
+    },
+  } as unknown as TraktClient;
+  const connect = new TrackerConnect({ client, complete: async () => "ada", setTimer: () => undefined });
+  const first = connect.start("usr_1");
+  const second = connect.start("usr_1");
+  await assert.rejects(first, { status: 409, messageKey: "err.trackerReplaced" });
+  assert.equal(signals[0]!.aborted, true);
+  assert.equal((await second).status, "pending");
+  assert.equal(connect.status("usr_1").status, "pending");
+  connect.stop();
+});

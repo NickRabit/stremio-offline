@@ -3377,4 +3377,5 @@ export const ru: Catalog = {
   "err.trackerKeyUnavailable": "Секретный ключ сервера недоступен.",
   "err.trackerBusy": "Слишком много подключений Trakt ожидают подтверждения. Повторите попытку через несколько минут.",
   "err.trackerUnreachable": "Не удалось связаться с Trakt. Повторите попытку позже.",
+  "err.trackerReplaced": "Этот вход в Trakt заменён более новым.",
 };

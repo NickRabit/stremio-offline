@@ -3374,4 +3374,5 @@ export const sk: Catalog = {
   "err.trackerKeyUnavailable": "Tajný kľúč servera nie je dostupný.",
   "err.trackerBusy": "Na potvrdenie čaká príliš veľa pripojení k Traktu. Skúste to o pár minút.",
   "err.trackerUnreachable": "Trakt nie je dostupný. Skúste to neskôr.",
+  "err.trackerReplaced": "Novšie prihlásenie do Traktu nahradilo toto.",
 };

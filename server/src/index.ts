@@ -336,7 +336,12 @@ trackerService = new TrackerService({
   connect: trackerConnect,
   accountActive: trackerAccountActive,
 });
-trackerWorker.start();
+if (trackerLinks.enabled()) {
+  trackerWorker.start();
+  void trackerService.reconcile().catch((error: unknown) => {
+    log("WARN", "Tracker startup cleanup failed", { reason: error instanceof Error ? error.message : String(error) });
+  });
+}
 await listStore.load();
 const listsRemoved = async (ids: string[]): Promise<void> => {
   const removed = new Set(ids);

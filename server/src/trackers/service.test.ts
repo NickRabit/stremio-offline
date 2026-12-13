@@ -31,6 +31,7 @@ function fixture(options: {
   linked?: boolean;
   me?: (accessToken: string) => Promise<{ slug: string; username: string }>;
   revoke?: (token: string) => Promise<void>;
+  save?: () => Promise<void>;
 } = {}) {
   let active = true;
   const data: UserData = {
@@ -49,6 +50,7 @@ function fixture(options: {
   } as unknown as State;
   let storeUpdates = 0;
   const store = {
+    users: () => [{ id: USER }],
     settings: () => state.settings,
     userData: (id: string) => state.userData?.[id] ?? emptyUserData(),
     update: async (mutate: (value: State) => unknown) => {
@@ -76,9 +78,11 @@ function fixture(options: {
   let removeUserAttempts = 0;
   const linkStore = {
     enabled: () => true,
+    userIds: () => (links.size ? [USER] : []),
     providers: () => [...links.keys()],
     link: (_userId: string, provider: "trakt") => links.get(provider),
     save: async (link: TrackerLink, value: TrackerTokens) => {
+      await options.save?.();
       saved.push({ link: { ...link }, tokens: { ...value } });
       const stored = { ...link, secretRef: "secret-new" };
       links.set(link.provider, stored);
@@ -234,4 +238,44 @@ test("a token whose /users/me fails is revoked and never stored", async () => {
   await assert.rejects(state.service.completeLink(USER, tokens, new AbortController().signal));
   assert.equal(state.saved.length, 0);
   assert.deepEqual(state.revoked, ["access"]);
+});
+
+test("a link that cannot be stored gives its new token back", async () => {
+  const state = fixture({ linked: false, save: async () => { throw new Error("disk full"); } });
+  await assert.rejects(state.service.completeLink(USER, tokens, new AbortController().signal), /disk full/);
+  assert.deepEqual(state.revoked, ["access"]);
+  assert.equal(state.links.size, 0);
+});
+
+test("disconnect also stops a delivery that was still queued behind the running one", async () => {
+  const state = fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const running = state.gate.run(USER, () => new Promise<void>((resolve) => { release = resolve; entered(); }));
+  await started;
+  let queuedSawAbort: boolean | undefined;
+  const queued = state.gate.run(USER, async (signal) => { queuedSawAbort = signal.aborted; });
+  const disconnected = state.service.disconnect(USER, "trakt");
+  release();
+  await Promise.all([running, queued, disconnected]);
+  assert.equal(queuedSawAbort, true);
+  assert.equal(state.links.size, 0);
+});
+
+test("startup cleanup forgets the link of an account that may no longer hold one", async () => {
+  const state = fixture();
+  state.setActive(false);
+  await state.service.reconcile();
+  assert.deepEqual(state.revoked, ["access"]);
+  assert.equal(state.links.size, 0);
+  assert.deepEqual(Object.keys(state.data.trackerOutbox ?? {}), []);
+});
+
+test("startup cleanup drops queued entries whose link is gone and keeps the rest", async () => {
+  const state = fixture();
+  await state.service.reconcile();
+  assert.deepEqual(state.revoked, []);
+  assert.equal(state.links.size, 1);
+  assert.deepEqual(Object.keys(state.data.trackerOutbox ?? {}), ["trakt"]);
 });

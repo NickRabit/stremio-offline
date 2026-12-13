@@ -109,23 +109,29 @@ export class TrackerService {
         await this.revoke(tokens.accessToken, gateSignal);
         throw new Error("The account is no longer eligible for Tracker links.");
       }
-      await this.deps.links.save({
-        userId,
-        provider: "trakt",
-        serviceUserId: me.slug,
-        serviceUserName: me.username,
-        secretRef: "",
-        expiresAt: tokens.expiresAt,
-        state: "ok",
-        linkedAt: new Date().toISOString(),
-      }, tokens);
+      try {
+        await this.deps.links.save({
+          userId,
+          provider: "trakt",
+          serviceUserId: me.slug,
+          serviceUserName: me.username,
+          secretRef: "",
+          expiresAt: tokens.expiresAt,
+          state: "ok",
+          linkedAt: new Date().toISOString(),
+        }, tokens);
+      } catch (error) {
+        await this.revoke(tokens.accessToken, gateSignal);
+        throw error;
+      }
       return me.username;
     });
   }
 
   async disconnect(userId: string, provider: TrackerProvider): Promise<void> {
     this.deps.connect.cancel(userId);
-    await this.deps.gate.cancel(userId);
+    // Queued at once behind the cancel, so no delivery started in between can reach Trakt first.
+    const cancelled = this.deps.gate.cancel(userId);
     await this.deps.gate.run(userId, async (signal) => {
       const link = this.deps.links.link(userId, provider);
       if (link) {
@@ -139,11 +145,13 @@ export class TrackerService {
       }
       await this.removeOutbox(userId, provider);
     });
+    await cancelled;
   }
 
   async forgetAccount(userId: string): Promise<void> {
     this.deps.connect.cancel(userId);
-    await this.deps.gate.cancel(userId);
+    // Queued at once behind the cancel, so no delivery started in between can reach Trakt first.
+    const cancelled = this.deps.gate.cancel(userId);
     await this.deps.gate.run(userId, async (signal) => {
       for (const provider of this.deps.links.providers(userId)) {
         try {
@@ -172,6 +180,27 @@ export class TrackerService {
         reason: lastError instanceof Error ? lastError.message : String(lastError),
       });
     });
+    await cancelled;
+  }
+
+  /** Finishes what an interrupted cleanup left behind: links of accounts that may no longer
+   *  hold one, and queued entries whose link is gone. */
+  async reconcile(): Promise<void> {
+    for (const userId of this.deps.links.userIds()) {
+      if (!this.deps.accountActive(userId)) await this.forgetAccount(userId);
+    }
+    for (const user of this.deps.store.users()) {
+      const linkless = (provider: TrackerProvider) => !this.deps.links.link(user.id, provider);
+      if (!Object.values(outboxOf(this.deps.store.userData(user.id))).some((entry) => linkless(entry.provider))) continue;
+      await this.deps.gate.run(user.id, () => this.deps.store.update((state) => {
+        const data = state.userData?.[user.id];
+        if (!data) return false;
+        const current = outboxOf(data);
+        const next = Object.fromEntries(Object.entries(current).filter(([, entry]) => !linkless(entry.provider)));
+        if (Object.keys(next).length === Object.keys(current).length) return false;
+        data.trackerOutbox = next;
+      }));
+    }
   }
 
   private async revoke(accessToken: string, signal: AbortSignal): Promise<void> {

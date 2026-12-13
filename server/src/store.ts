@@ -812,10 +812,20 @@ export class Store {
         JSON.stringify([floor.season, floor.episode, floor.at]),
       );
     }
+    let malformedOutbox = 0;
     for (const row of outboxRows) {
       if (!known.has(row.user_id)) continue;
-      const entry: unknown = JSON.parse(row.data);
-      if (!validOutboxEntry(entry)) throw new Error("A tracker outbox row is malformed.");
+      // A queue entry that cannot be read is only a view Trakt will not get; it must not stop startup.
+      let entry: unknown;
+      try {
+        entry = JSON.parse(row.data);
+      } catch {
+        entry = undefined;
+      }
+      if (!validOutboxEntry(entry)) {
+        malformedOutbox += 1;
+        continue;
+      }
       const values = outboxByUser.get(row.user_id) ?? {};
       values[row.id] = entry;
       outboxByUser.set(row.user_id, values);
@@ -824,6 +834,7 @@ export class Store {
         JSON.stringify(entry),
       );
     }
+    if (malformedOutbox) log("WARN", "Tracker queue entries that could not be read were left out", { count: malformedOutbox });
     const byUser = new Map<string, Map<PersonalDomain, Map<string, unknown>>>();
     for (const row of stored) {
       if (typeof row.user_id !== "string" || typeof row.domain !== "string"

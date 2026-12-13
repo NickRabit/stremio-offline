@@ -909,6 +909,30 @@ test("tracker outbox rows share the watched batch, survive a restart and stay ou
   assert.deepEqual(restarted.userData(ADA).trackerOutbox, { outbox1: entry });
 });
 
+test("an unreadable tracker outbox row is left out and does not stop the start", async (t) => {
+  const fixtureState = await fixture(t);
+  await fixtureState.seed();
+  const entry: OutboxEntry = {
+    provider: "trakt",
+    kind: "movie",
+    ids: { imdb: "tt911" },
+    season: 0,
+    episode: 0,
+    watchedAt: "2026-02-01T00:00:00.000Z",
+    queuedAt: "2026-02-01T00:00:00.000Z",
+  };
+  const first = new Store(fixtureState.dataDir);
+  first.attachDatabase(fixtureState.database);
+  await first.load();
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "good", JSON.stringify(entry)]);
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "broken", "{not json"]);
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "wrong", "{\"provider\":\"trakt\"}"]);
+  const store = new Store(fixtureState.dataDir);
+  store.attachDatabase(await fixtureState.reopen());
+  await store.load();
+  assert.deepEqual(store.userData(ADA).trackerOutbox, { good: entry });
+});
+
 test("the watch journal restores an outbox row and an unchanged outbox write issues no statement", async (t) => {
   const fixtureState = await fixture(t);
   await fixtureState.seed();

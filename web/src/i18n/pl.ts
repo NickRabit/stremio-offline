@@ -3377,4 +3377,5 @@ export const pl: Catalog = {
   "err.trackerKeyUnavailable": "Tajny klucz serwera jest niedostępny.",
   "err.trackerBusy": "Zbyt wiele połączeń Trakt oczekuje na zatwierdzenie. Spróbuj ponownie za kilka minut.",
   "err.trackerUnreachable": "Nie można połączyć się z Trakt. Spróbuj ponownie później.",
+  "err.trackerReplaced": "Nowsze logowanie do Trakt zastąpiło to.",
 };
