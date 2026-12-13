@@ -5,7 +5,7 @@ import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
 import { inlineLanguageName, t, useI18n } from "./i18n";
 import { SaveTargetFields } from "./SaveTargetFields";
-import type { SaveTarget } from "./save-target";
+import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
 import { profileAudioLanguage, profileAudioMode, profileSummary, sourceProfileName } from "./source-profile-copy";
 import type { FollowAutoDownload, FollowPreview, FollowStartMode, FollowView, LibraryView, ProfileSelection, SourceProfile, Stream } from "./types";
 
@@ -61,7 +61,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   onRememberFollowSourceProfile?: (profileId: string | null) => Promise<void>;
   follow?: { followId?: string; initial?: FollowAutoDownload; create?: { metaId: string; name: string; poster?: string; addonKey?: string }; onFollowed?: (follow: FollowView) => void };
   exactSource?: { stream: Stream; label: string; preferred: boolean };
-  onExactSave?: (target?: SaveTarget) => Promise<void>;
+  onExactSave?: (target?: SaveTarget) => Promise<boolean>;
   onClose: () => void;
   onSubmit?: (selection: ProfileSelection, target?: SaveTarget) => Promise<void>;
 }) {
@@ -72,6 +72,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const initial = follow?.initial;
   const creating = Boolean(follow?.create);
   const isMovie = type === "movie";
+  const kind = isMovie ? "movie" : "series";
   const [followMode, setFollowMode] = useState<"notify" | "download">("notify");
   const downloading = !child && (!creating || followMode === "download");
   const [profiles, setProfiles] = useState<SourceProfile[]>([]);
@@ -83,10 +84,16 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const [rememberProfile, setRememberProfile] = useState(false);
   const [graceDays, setGraceDays] = useState(initial?.graceDays ?? (follow ? 2 : 0));
   const [retentionDays, setRetentionDays] = useState<number>(initial?.retention?.afterWatchedDays ?? 0);
+  const editingFollow = Boolean(follow?.followId);
   const [target, setTarget] = useState<SaveTarget | null>(() => {
+    if (!editingFollow) return readRememberedTarget(kind, libraries);
     const settings = initial?.selection.targetSettings;
-    return settings?.libraryId ? { libraryId: settings.libraryId, subfolder: settings.subfolder, layout: settings.layout } : null;
+    return settings?.libraryId
+      ? { libraryId: settings.libraryId, subfolder: settings.subfolder, layout: settings.layout }
+      : null;
   });
+  const targetTouched = useRef(false);
+  const waitingForTargetLibraries = useRef(!editingFollow && libraries.length === 0);
   const [startMode, setStartMode] = useState<FollowStartMode>(initial?.startMode ?? "new");
   const [startSeason, setStartSeason] = useState<number | undefined>(initial?.startSeason);
   const [startEpisode, setStartEpisode] = useState<number | undefined>(initial?.startEpisode);
@@ -111,6 +118,15 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, onClose]);
+
+  useEffect(() => {
+    if (!waitingForTargetLibraries.current) return;
+    if (targetTouched.current) { waitingForTargetLibraries.current = false; return; }
+    if (libraries.length === 0) return;
+    waitingForTargetLibraries.current = false;
+    const remembered = readRememberedTarget(kind, libraries);
+    if (remembered) setTarget(remembered);
+  }, [kind, libraries]);
 
   useEffect(() => {
     if (!downloading || profilesRequested.current) return;
@@ -177,8 +193,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         return;
       }
       if (exactSelected && exactSource) {
-        if (!onExactSave) return;
-        await onExactSave(target ?? undefined);
+        if (!await onExactSave?.(target ?? undefined)) return;
+        if (!editingFollow) rememberTarget(kind, target);
         writeSingleChoice(EXACT_CHOICE);
         onClose();
         return;
@@ -203,6 +219,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         await onSubmit(selection, target ?? undefined);
         if (exactSource) writeSingleChoice(selectedProfile!.id);
       }
+      if (downloading && !editingFollow) rememberTarget(kind, target);
       if (rememberProfile && showRemember) void Promise.resolve().then(() => remember?.(profileId)).catch(() => undefined);
       onClose();
     } catch (value) { setError(describeError(value)); }
@@ -246,7 +263,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
             {follow && waitsForAudio && <div className="bulk-language-grid rules-grace"><label><span>{graceLabel}</span><select aria-label={graceLabel} value={graceDays} onChange={(event) => setGraceDays(Number(event.target.value))}><option value={0}>{t("rules.waitNone")}</option>{[1, 2, 3, 7, 14].map((days) => <option key={days} value={days}>{t("rules.waitDays", { count: days })}</option>)}</select></label></div>}
             {showRemember && <label className="bulk-remember-profile"><input type="checkbox" aria-label={t(follow ? "rules.rememberForFollows" : "rules.rememberForDownloads")} checked={rememberProfile} onChange={(event) => setRememberProfile(event.target.checked)}/><span>{t(follow ? "rules.rememberForFollows" : "rules.rememberForDownloads")}</span></label>}
           </section>
-          <section className="bulk-section"><div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div><SaveTargetFields kind={isMovie ? "movie" : "series"} title={title} libraries={libraries} rule={undefined} value={target} onChange={setTarget}/></section>
+          <section className="bulk-section"><div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div><SaveTargetFields kind={kind} title={title} libraries={libraries} rule={undefined} value={target}
+            onChange={(next) => { targetTouched.current = true; setTarget(next); }}/></section>
           {follow && !isMovie && canRetain && <section className="bulk-section"><div className="bulk-section-head"><Trash2/><div><h3>{t("follow.retentionHeading")}</h3></div></div><div className="bulk-language-grid"><label><select aria-label={t("follow.retentionHeading")} value={retentionDays} onChange={(event) => setRetentionDays(Number(event.target.value))}><option value={0}>{t("follow.retentionKeep")}</option>{[1, 7, 30].map((days) => <option key={days} value={days}>{t("follow.retentionAfter", { count: days })}</option>)}</select></label></div><p className="identify-hint">{t("follow.retentionHint")}</p></section>}
         </>}
         {error && <p className="login-error" role="alert">{error}</p>}

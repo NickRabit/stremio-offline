@@ -43,6 +43,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  window.localStorage.clear();
   sourceCalls = []; itemCalls = []; downloadCalls = [];
   sourcesReply = () => json({ streams: [stream("v1", "720p", 800_000_000, true, "lib_1"), stream("v2", "1080p", 3_000_000_000, true, "lib_1")] });
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

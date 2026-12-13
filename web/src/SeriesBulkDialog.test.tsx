@@ -7,6 +7,7 @@ import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import type {
   BulkPrepareResponse,
   CatalogueBulkRequest,
+  LibraryView,
   PreparedBulkEpisode,
   RemoteBulkRequest,
   SourceProfile,
@@ -60,6 +61,11 @@ const response = (episodes: PreparedBulkEpisode[], over: Partial<BulkPrepareResp
   listing: { complete: true },
   ...over,
 });
+const library = (id: string, name: string): LibraryView => ({
+  id, name, type: "mixed", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z",
+  writeArtwork: false, autoScanMetadata: false, unreachable: false, readOnly: false, writable: true,
+  defaultMovie: false, defaultSeries: false, titles: 0, files: 0, bytes: 0,
+});
 
 let root: Root;
 let host: HTMLDivElement;
@@ -80,6 +86,7 @@ beforeEach(() => {
     ],
   });
   vi.spyOn(api, "downloadBulk").mockResolvedValue({ added: 0, skipped: 0, results: [] });
+  window.localStorage.clear();
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -100,11 +107,11 @@ const settlePrepare = async () => {
   await act(async () => { await new Promise((done) => setTimeout(done, 650)); });
   await flush();
 };
-const renderDialog = async (request: CatalogueBulkRequest | RemoteBulkRequest = catalogueRequest()) => {
+const renderDialog = async (request: CatalogueBulkRequest | RemoteBulkRequest = catalogueRequest(), libraries: LibraryView[] = []) => {
   const onQueued = vi.fn();
   const onClose = vi.fn();
   await act(async () => {
-    root.render(<SeriesBulkDialog request={request} libraries={[]} onQueued={onQueued} onClose={onClose}/>);
+    root.render(<SeriesBulkDialog request={request} libraries={libraries} onQueued={onQueued} onClose={onClose}/>);
   });
   await settlePrepare();
   return { onQueued, onClose };
@@ -231,6 +238,27 @@ describe("SeriesBulkDialog", () => {
     expect(maximum).toBe(1);
     expect(onQueued).toHaveBeenCalledWith(1234, 0);
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("opens on the remembered series destination and writes a newly queued choice", async () => {
+    const films = library("lib_films", "Films");
+    const archive = library("lib_archive", "Archive");
+    window.localStorage.setItem("stremio-offline-save-target-series", JSON.stringify({
+      libraryId: "lib_films", subfolder: "Shows", layout: "flat",
+    }));
+    await renderDialog(catalogueRequest(), [films, archive]);
+    expect([...document.querySelectorAll(".move-libraries button")]
+      .find((button) => button.textContent?.includes("Films"))!.getAttribute("aria-pressed")).toBe("true");
+
+    await click([...document.querySelectorAll(".move-libraries button")]
+      .find((button) => button.textContent?.includes("Archive"))!);
+    await settlePrepare();
+    await click(primary());
+    await flush();
+
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-series")!)).toEqual({
+      libraryId: "lib_archive", subfolder: "", layout: "flat",
+    });
   });
 
   it("keeps the dialog open with the partly-added count when a later batch fails", async () => {

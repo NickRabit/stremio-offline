@@ -6,7 +6,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
 import { SaveTargetFields } from "./SaveTargetFields";
-import type { SaveKind, SaveTarget } from "./save-target";
+import { readRememberedTarget, rememberTarget, type SaveKind, type SaveTarget } from "./save-target";
 import type { AddonDownloadSettings, LibraryView } from "./types";
 
 /** The "Save to…" dialog: the addon's rule or a destination the user picks, with a preview of
@@ -29,12 +29,20 @@ export function SaveTargetDialog({ label, kind, title, season, libraries, rule, 
   onSubmit: (target?: SaveTarget) => Promise<boolean>;
 }) {
   useI18n();
-  const [value, setValue] = useState<SaveTarget | null>(null);
+  const [value, setValue] = useState<SaveTarget | null>(() => readRememberedTarget(kind, libraries));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const alive = useRef(true);
   const submitting = useRef(false);
+  const choiceTouched = useRef(false);
+  const waitingForLibraries = useRef(libraries.length === 0);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (!waitingForLibraries.current || choiceTouched.current || libraries.length === 0) return;
+    waitingForLibraries.current = false;
+    const remembered = readRememberedTarget(kind, libraries);
+    if (remembered) setValue(remembered);
+  }, [kind, libraries]);
   const overlay = useRef<HTMLDivElement | null>(null);
   // The panel is a container-query container, which would trap a fixed overlay inside it and
   // clip it; the dialog is portalled to the body so it covers the viewport as the shell intends.
@@ -52,7 +60,10 @@ export function SaveTargetDialog({ label, kind, title, season, libraries, rule, 
     submitting.current = true;
     setBusy(true); setError("");
     try {
-      if (await onSubmit(value ?? undefined) && alive.current) onClose();
+      if (await onSubmit(value ?? undefined)) {
+        rememberTarget(kind, value);
+        if (alive.current) onClose();
+      }
     } catch (value) { if (alive.current) setError(describeError(value)); }
     finally { submitting.current = false; if (alive.current) setBusy(false); }
   };
@@ -66,7 +77,8 @@ export function SaveTargetDialog({ label, kind, title, season, libraries, rule, 
       </div>
       <div className="dialog-body">
         {children}
-        <SaveTargetFields kind={kind} title={title} season={season} libraries={libraries} rule={rule} ruleUnavailable={ruleUnavailable} value={value} onChange={setValue}/>
+        <SaveTargetFields kind={kind} title={title} season={season} libraries={libraries} rule={rule} ruleUnavailable={ruleUnavailable} value={value}
+          onChange={(next) => { choiceTouched.current = true; setValue(next); }}/>
       </div>
       <footer className="dialog-foot">
         {error && <p className="login-error" role="alert">{error}</p>}

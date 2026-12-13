@@ -17,6 +17,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  window.localStorage.clear();
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -30,6 +31,8 @@ afterEach(() => {
 const flush = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 const dialog = () => document.querySelector<HTMLElement>(".save-target-card");
 const primary = () => dialog()?.querySelector<HTMLButtonElement>("footer button.primary") ?? null;
+const byText = (selector: string, text: string) =>
+  [...document.querySelectorAll<HTMLElement>(selector)].find((node) => node.textContent?.includes(text));
 
 const render = (over: Partial<Parameters<typeof SaveTargetDialog>[0]> = {}) => {
   const onClose = vi.fn();
@@ -147,5 +150,57 @@ describe("SaveTargetDialog with no projected native destination", () => {
     await act(async () => { primary()!.click(); });
     await flush();
     expect(onSubmit).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe("SaveTargetDialog remembered destination", () => {
+  const archive = () => library({ id: "lib_2", name: "Archive", defaultMovie: false });
+
+  it("reopens with a destination that was saved successfully", async () => {
+    const libraries = [library(), archive()];
+    render({ libraries });
+    await act(async () => { byText(".bulk-strategy label", "Somewhere else")!.querySelector("input")!.click(); });
+    await act(async () => { byText(".move-libraries button", "Archive")!.click(); });
+    await act(async () => { primary()!.click(); });
+    await flush();
+
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-movie")!)).toEqual({
+      libraryId: "lib_2", subfolder: "", layout: "structured",
+    });
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    render({ libraries });
+    expect(byText(".bulk-strategy label", "Somewhere else")!.querySelector<HTMLInputElement>("input")!.checked).toBe(true);
+    expect(byText(".move-libraries button", "Archive")!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("writes nothing when the dialog is cancelled", async () => {
+    render({ libraries: [library(), archive()] });
+    await act(async () => { byText(".bulk-strategy label", "Somewhere else")!.querySelector("input")!.click(); });
+    await act(async () => { byText(".dialog-foot button", "Cancel")!.click(); });
+    expect(window.localStorage.getItem("stremio-offline-save-target-movie")).toBeNull();
+  });
+
+  it("writes nothing when the submit does not succeed", async () => {
+    const onSubmit = vi.fn(async () => false);
+    render({ libraries: [library(), archive()], onSubmit });
+    await act(async () => { byText(".bulk-strategy label", "Somewhere else")!.querySelector("input")!.click(); });
+    await act(async () => { primary()!.click(); });
+    await flush();
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(window.localStorage.getItem("stremio-offline-save-target-movie")).toBeNull();
+  });
+
+  it("applies a remembered target once when libraries arrive after mount", async () => {
+    const libraries = [library(), archive()];
+    window.localStorage.setItem("stremio-offline-save-target-movie", JSON.stringify({
+      libraryId: "lib_2", subfolder: "Movies", layout: "flat",
+    }));
+    const { props } = render({ libraries: [] });
+    act(() => root.render(<SaveTargetDialog {...props} libraries={libraries}/>));
+    await flush();
+    expect(byText(".bulk-strategy label", "Somewhere else")!.querySelector<HTMLInputElement>("input")!.checked).toBe(true);
+    expect(byText(".move-libraries button", "Archive")!.getAttribute("aria-pressed")).toBe("true");
   });
 });

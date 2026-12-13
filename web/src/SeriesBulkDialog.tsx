@@ -8,7 +8,7 @@ import { mediaServerLabel } from "./media-server-kinds";
 import { galleryPayload, gridArt } from "./meta";
 import { catalogueGalleryImages } from "./gallery-images";
 import { SaveTargetFields } from "./SaveTargetFields";
-import type { SaveTarget } from "./save-target";
+import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
 import { resolveSourceProfile, usableProfile } from "./SeriesDownloadDialog";
 import { profileSummary, sourceProfileName } from "./source-profile-copy";
 import type {
@@ -54,7 +54,9 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const [season, setSeason] = useState<number | undefined>(request.scope === "season" ? request.season : undefined);
   const [includeSpecials, setIncludeSpecials] = useState(false);
   const [sourceMode, setSourceMode] = useState<"library" | "catalogue">(remote ? "library" : "catalogue");
-  const [target, setTarget] = useState<SaveTarget | null>(null);
+  const [target, setTarget] = useState<SaveTarget | null>(() => readRememberedTarget("series", libraries));
+  const targetTouched = useRef(false);
+  const waitingForTargetLibraries = useRef(libraries.length === 0);
   const [answer, setAnswer] = useState<BulkPrepareResponse | null>(null);
   const [resolvedCatalogueId, setResolvedCatalogueId] = useState<string | undefined>(undefined);
   const [preparedKey, setPreparedKey] = useState("");
@@ -75,6 +77,13 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const catalogueAttempt = useRef<string | null>(null);
   const profile = profiles?.find((candidate) => candidate.id === profileId);
   const catalogueId = remote ? resolvedCatalogueId : undefined;
+
+  useEffect(() => {
+    if (!waitingForTargetLibraries.current || targetTouched.current || libraries.length === 0) return;
+    waitingForTargetLibraries.current = false;
+    const remembered = readRememberedTarget("series", libraries);
+    if (remembered) setTarget(remembered);
+  }, [libraries]);
 
   useEffect(() => {
     let live = true;
@@ -277,6 +286,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         skippedCount += result.skipped;
         setDone(Math.min(ready.length, offset + batch.length));
       }
+      rememberTarget("series", target);
       onQueued(added, skippedCount);
       onClose();
     } catch (error) {
@@ -356,7 +366,8 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
 
         <section className="bulk-section">
           <div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div>
-          <SaveTargetFields kind="series" title={preparedOrigin?.title ?? request.title} libraries={libraries} rule={undefined} value={target} onChange={setTarget}/>
+          <SaveTargetFields kind="series" title={preparedOrigin?.title ?? request.title} libraries={libraries} rule={undefined} value={target}
+            onChange={(next) => { targetTouched.current = true; setTarget(next); }}/>
           {targetName && <p className="identify-hint">{t("seriesBulk.savesTo", { library: targetName })}</p>}
         </section>
 
