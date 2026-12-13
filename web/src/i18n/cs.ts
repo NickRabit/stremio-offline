@@ -1532,6 +1532,7 @@ export const cs: Catalog = {
   "err.sourceProfileNameTaken": "Pravidla výběru zdroje s tímto názvem už existují.",
   "err.sourceProfileInvalid": "Nastavení pravidel stahování není platné.",
   "err.sourceProfileBuiltIn": "Tato vestavěná pravidla stahování takto změnit nelze.",
+  "err.sourceProfileLastRule": "Alespoň jedno pravidlo stahování musí zůstat.",
   "err.sourceProfileOperationUnavailable": "Tato pravidla stahování nelze pro tuto operaci použít.",
   "err.sourceProfileOperationForbidden": "Tento účet nesmí tato pravidla stahování použít.",
   "err.sourceProviderScopeUnavailable": "Pro tato pravidla stahování není dostupný žádný povolený zdroj.",

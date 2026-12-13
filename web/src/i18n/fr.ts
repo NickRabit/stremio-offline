@@ -1460,6 +1460,7 @@ export const fr: Catalog = {
   "err.sourceProfileNameTaken": "Des règles de téléchargement portant ce nom existent déjà.",
   "err.sourceProfileInvalid": "Les paramètres des règles de téléchargement ne sont pas valides.",
   "err.sourceProfileBuiltIn": "Ces règles de téléchargement intégrées ne peuvent pas être modifiées de cette façon.",
+  "err.sourceProfileLastRule": "Au moins une règle de téléchargement doit rester.",
   "err.sourceProfileOperationUnavailable": "Ces règles de téléchargement ne peuvent pas être utilisées pour cette opération.",
   "err.sourceProfileOperationForbidden": "Ce compte ne peut pas utiliser ces règles de téléchargement.",
   "err.sourceProviderScopeUnavailable": "Aucune source autorisée n’est disponible pour ces règles de téléchargement.",

@@ -1535,6 +1535,7 @@ export const en = {
   "err.sourceProfileNameTaken": "Download rules with this name already exist.",
   "err.sourceProfileInvalid": "The download rule settings are invalid.",
   "err.sourceProfileBuiltIn": "These built-in download rules cannot be changed that way.",
+  "err.sourceProfileLastRule": "At least one download rule must remain.",
   "err.sourceProfileOperationUnavailable": "These download rules cannot be used for this operation.",
   "err.sourceProfileOperationForbidden": "This account may not use these download rules.",
   "err.sourceProviderScopeUnavailable": "No authorized source is available for these download rules.",

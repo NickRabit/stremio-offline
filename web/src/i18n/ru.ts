@@ -1462,6 +1462,7 @@ export const ru: Catalog = {
   "err.sourceProfileNameTaken": "Правила скачивания с таким названием уже существуют.",
   "err.sourceProfileInvalid": "Настройки правил скачивания недействительны.",
   "err.sourceProfileBuiltIn": "Встроенные правила скачивания нельзя изменить таким способом.",
+  "err.sourceProfileLastRule": "Должно остаться хотя бы одно правило загрузки.",
   "err.sourceProfileOperationUnavailable": "Эти правила скачивания нельзя использовать для этой операции.",
   "err.sourceProfileOperationForbidden": "Этой учётной записи нельзя использовать эти правила скачивания.",
   "err.sourceProviderScopeUnavailable": "Для этих правил скачивания нет доступного разрешённого источника.",

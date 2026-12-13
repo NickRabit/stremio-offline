@@ -1460,6 +1460,7 @@ export const ptBR: Catalog = {
   "err.sourceProfileNameTaken": "Já existem regras de download com este nome.",
   "err.sourceProfileInvalid": "As configurações das regras de download não são válidas.",
   "err.sourceProfileBuiltIn": "Estas regras de download integradas não podem ser alteradas dessa forma.",
+  "err.sourceProfileLastRule": "Pelo menos uma regra de download precisa permanecer.",
   "err.sourceProfileOperationUnavailable": "Estas regras de download não podem ser usadas para esta operação.",
   "err.sourceProfileOperationForbidden": "Esta conta não pode usar estas regras de download.",
   "err.sourceProviderScopeUnavailable": "Nenhuma origem autorizada está disponível para estas regras de download.",

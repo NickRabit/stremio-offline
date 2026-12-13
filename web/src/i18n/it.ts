@@ -1460,6 +1460,7 @@ export const it: Catalog = {
   "err.sourceProfileNameTaken": "Esistono già regole di download con questo nome.",
   "err.sourceProfileInvalid": "Le impostazioni delle regole di download non sono valide.",
   "err.sourceProfileBuiltIn": "Queste regole di download predefinite non possono essere modificate in questo modo.",
+  "err.sourceProfileLastRule": "Deve rimanere almeno una regola di download.",
   "err.sourceProfileOperationUnavailable": "Queste regole di download non possono essere usate per questa operazione.",
   "err.sourceProfileOperationForbidden": "Questo account non può usare queste regole di download.",
   "err.sourceProviderScopeUnavailable": "Nessuna origine autorizzata è disponibile per queste regole di download.",
