@@ -690,3 +690,8 @@ err.badCode
 err.challengeExpired
 tv.errTwoFactorSetup
 tv.switchSecondFactor
+settings.deviceName
+settings.deviceNameHint
+settings.deviceNamePlaceholder
+tv.settings.deviceNameSave
+tv.settings.deviceNameClear

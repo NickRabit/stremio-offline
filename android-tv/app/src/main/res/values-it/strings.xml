@@ -735,4 +735,9 @@
   <string name="err_challenge_expired">L’accesso ha richiesto troppo tempo. Inserisci di nuovo la password.</string>
   <string name="tv_err_two_factor_setup">Completa la configurazione dell’accesso in due passaggi nell’interfaccia web, poi accedi di nuovo.</string>
   <string name="tv_switch_second_factor">Questo profilo usa l’accesso in due passaggi. Esci e accedi al profilo con il suo codice.</string>
+  <string name="settings_device_name">Nome del dispositivo</string>
+  <string name="settings_device_name_hint">Compare nella cronologia degli accessi dal prossimo accesso. Salvato solo su questo dispositivo.</string>
+  <string name="settings_device_name_placeholder">es. TV del soggiorno</string>
+  <string name="tv_settings_device_name_save">Salva</string>
+  <string name="tv_settings_device_name_clear">Cancella nome</string>
 </resources>

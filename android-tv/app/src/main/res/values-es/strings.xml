@@ -735,4 +735,9 @@
   <string name="err_challenge_expired">El inicio de sesión tardó demasiado. Vuelve a introducir la contraseña.</string>
   <string name="tv_err_two_factor_setup">Termina de configurar el inicio de sesión en dos pasos en la interfaz web y vuelve a iniciar sesión.</string>
   <string name="tv_switch_second_factor">Este perfil usa inicio de sesión en dos pasos. Cierra sesión e inicia sesión en él con su código.</string>
+  <string name="settings_device_name">Nombre del dispositivo</string>
+  <string name="settings_device_name_hint">Aparece en el historial de inicios de sesión desde el próximo inicio. Solo se guarda en este dispositivo.</string>
+  <string name="settings_device_name_placeholder">p. ej. TV del salón</string>
+  <string name="tv_settings_device_name_save">Guardar</string>
+  <string name="tv_settings_device_name_clear">Borrar nombre</string>
 </resources>

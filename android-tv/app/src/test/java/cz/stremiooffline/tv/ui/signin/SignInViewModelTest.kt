@@ -87,6 +87,27 @@ class SignInViewModelTest {
     assertEquals("tv-token", store.loadSession(address.origin))
     assertEquals(1, transport.settingsCalls)
     assertTrue(transport.started)
+    assertEquals("Test TV", transport.startDeviceLabel)
+  }
+
+  @Test
+  fun `pairing starts with the stored device name`() = runTest(dispatcher) {
+    val transport = FakeTransport(polls = ArrayDeque(listOf(PairingPollOutcome.Approved("owner", "cs"))))
+    val viewModel = SignInViewModel(
+      MemoryStore(context),
+      { _, _, _, _, _, _, _ -> },
+      PairingTransportFactory { transport },
+      now = { 1_000L },
+      wait = {},
+      deviceLabel = "Test TV",
+      deviceName = { "Living room TV" },
+    )
+
+    viewModel.reset(address.display, null)
+    viewModel.startPairing()
+    advanceUntilIdle()
+
+    assertEquals("Living room TV", transport.startDeviceLabel)
   }
 
   @Test
@@ -817,12 +838,14 @@ class SignInViewModelTest {
   ) : PairingTransport {
     override val api: ApiClient = this@SignInViewModelTest.api
     var started = false
+    var startDeviceLabel: String? = null
     var pollCalls = 0
     val pollTimes = mutableListOf<Long>()
     var settingsCalls = 0
 
     override suspend fun start(deviceLabel: String): PairingStartOutcome {
       started = true
+      startDeviceLabel = deviceLabel
       return when (val outcome = startOutcome) {
         is PairingStartOutcome.Started -> outcome.copy(expiresIn = expiresIn)
         else -> outcome

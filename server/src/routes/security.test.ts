@@ -247,14 +247,15 @@ test("paging accepts the issued cursor and rejects a corrupted copy", async (t) 
   const harness = await mount();
   t.after(harness.close);
   const input = {
-    outcome: "success", address: { resolved: true, address: "203.0.113.8" }, userId: ADMIN,
+    outcome: "success", address: { resolved: true, address: "203.0.113.8" }, userId: ADMIN, deviceName: "Living room TV",
   } as const;
   const ids = await Promise.all([harness.history.record(input), harness.history.record(input)]);
   const endpoint = "/api/security/sign-ins?hours=1&limit=1";
   const first = await get(harness, endpoint);
   assert.equal(first.status, 200);
-  const page = await first.json() as { items: { id: string }[]; next: string };
+  const page = await first.json() as { items: { id: string; deviceName: string | null }[]; next: string };
   assert.ok(page.next);
+  assert.equal(page.items[0]?.deviceName, "Living room TV");
   const second = await get(harness, endpoint + "&before=" + page.next);
   assert.equal(second.status, 200);
   const last = await second.json() as { items: { id: string }[]; next?: string };

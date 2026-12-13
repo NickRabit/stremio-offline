@@ -336,6 +336,7 @@ test("pairing records one success at the polling address and logs only its event
   assert.equal(audit.records[0]?.outcome, "success");
   assert.deepEqual(audit.records[0]?.address, { resolved: true, address: "198.51.100.25" });
   assert.equal(audit.records[0]?.userId, harness.user.id);
+  assert.equal(audit.records[0]?.deviceName, "Living room TV");
 
   harness.now.value += PAIRING_INTERVAL_MS;
   const replay = await api(harness, "/api/auth/pair/poll", { body: { pollToken: started.pollToken } });
@@ -346,6 +347,22 @@ test("pairing records one success at the polling address and logs only its event
   const signIn = await readLog({ level: "INFO", search: "Sign-in" });
   assert.match(signIn, /"event":"pair-event-1"/);
   assert.doesNotMatch(signIn, /"username"|"from"/);
+});
+
+test("pairing stores the device label given at start", async (t) => {
+  const harness = await realPairingHarness(t);
+  const started = await start(harness);
+  await approveAs(harness, started.code);
+  harness.now.value += PAIRING_INTERVAL_MS;
+  const delivered = await api(harness, "/api/auth/pair/poll", {
+    body: { pollToken: started.pollToken },
+    headers: { "x-forwarded-for": "198.51.100.26" },
+  });
+  assert.equal(delivered.status, 200);
+  assert.deepEqual(
+    await harness.database!.get("SELECT device, device_name FROM sign_in_attempts WHERE outcome = 'success'"),
+    { device: "Unknown", device_name: "Living room TV" },
+  );
 });
 
 test("per-record polling gets retry-after and never extends the original deadline", async (t) => {

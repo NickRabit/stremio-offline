@@ -12,6 +12,7 @@ import {
   type StoredListItem,
 } from "./lists.js";
 import { openAppDatabase, StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
+import { MIGRATIONS } from "./storage/migrations.js";
 
 async function fixture(t: TestContext) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "lists-"));
@@ -274,7 +275,7 @@ const statementTable = (sql: string): string => {
 test("migration 22 adds source and malformed JSON reads as unlinked without a rewrite", async (t) => {
   const state = await fixture(t);
   const version = await state.database.get<{ user_version: number }>("PRAGMA user_version");
-  assert.equal(version?.user_version, 23);
+  assert.equal(version?.user_version, MIGRATIONS.at(-1)!.version);
   await state.database.run("INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 0, ?, ?)", [
     "lst_old", "owner", "Old", "manual", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z",
   ]);

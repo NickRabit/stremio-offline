@@ -1149,6 +1149,7 @@ export interface SignInItem {
   typedName: string | null;
   account: { id: string; username: string } | null;
   device: string;
+  deviceName: string | null;
   newAddress: boolean;
   newDevice: boolean;
 }

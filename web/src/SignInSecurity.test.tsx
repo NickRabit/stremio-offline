@@ -35,6 +35,7 @@ const item = (id: string, overrides: Partial<SignInItem> = {}): SignInItem => ({
   typedName: "Ada",
   account: null,
   device: "Firefox on Linux",
+  deviceName: null,
   newAddress: false,
   newDevice: false,
   ...overrides,
@@ -238,6 +239,26 @@ it("renders an attacker-controlled typed name as text", async () => {
   const section = host.querySelector(".stats-signins")!;
   expect(section.textContent).toContain(typedName);
   expect(section.querySelector("img")).toBeNull();
+});
+
+it("renders a named device beside its derived description and keeps the plain form", async () => {
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/security/rules") return Promise.resolve(json(rulesResponse()));
+    return Promise.resolve(json(url.pathname.endsWith("/summary")
+      ? summary
+      : firstPage([
+        item("named", { deviceName: "<b>Living room TV</b>", device: "Android TV app" }),
+        item("plain", { device: "Chrome · Windows" }),
+      ])));
+  });
+  await render();
+
+  const devices = [...host.querySelectorAll(".stats-signins-device")];
+  expect(devices[0]?.textContent).toBe("“<b>Living room TV</b>” · Android TV app");
+  expect(devices[0]?.querySelectorAll("bdi")).toHaveLength(2);
+  expect(devices[0]?.querySelector("b")).toBeNull();
+  expect(devices[1]?.textContent).toBe("Chrome · Windows");
 });
 
 it("does not render a list response after hours changes", async () => {

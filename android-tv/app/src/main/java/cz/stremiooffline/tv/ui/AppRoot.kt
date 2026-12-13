@@ -68,6 +68,7 @@ import cz.stremiooffline.tv.data.ProfileApi
 import cz.stremiooffline.tv.data.ServerAddress
 import cz.stremiooffline.tv.data.SessionStore
 import cz.stremiooffline.tv.data.TvApi
+import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
@@ -356,7 +357,8 @@ private fun AppContent() {
     SessionState.Loading -> Box(Modifier.fillMaxSize().appBackground())
 
     is SessionState.SignedOut -> {
-      val signIn = viewModel<SignInViewModel>(factory = SignInViewModel.factory(store, session::signedIn))
+      val signInPreferences = remember { TvPreferences(context.applicationContext) }
+      val signIn = viewModel<SignInViewModel>(factory = SignInViewModel.factory(store, session::signedIn) { signInPreferences.deviceName })
       LaunchedEffect(state.address, state.error) { signIn.reset(state.address, state.error) }
       SignInScreen(signIn, prefillAddress = state.address)
     }

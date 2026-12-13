@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
 import { api, ApiError, describeError } from "./api";
+import { deviceName } from "./device-name";
 import { useI18n } from "./i18n";
 import { viewerIdentity } from "./push-subscription";
 import { reconcileViewer } from "./push-viewer";
@@ -210,7 +211,7 @@ export function PhoneSignIn({ onSession, onCancel }: {
     setBan("");
     setStarted(null);
     try {
-      const next = await api.startPairing(browserDeviceLabel());
+      const next = await api.startPairing(deviceName() ?? browserDeviceLabel());
       if (current !== generation.current) {
         void api.cancelPairing(next.pollToken).catch(() => undefined);
         return;

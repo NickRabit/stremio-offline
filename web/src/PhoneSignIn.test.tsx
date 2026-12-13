@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { browserDeviceLabel, isLoopbackHost, phoneApprovalUrl, PhoneSignIn } from "./PhoneSignIn";
+import { rememberDeviceName } from "./device-name";
 import { setLocale } from "./i18n";
 
 const json = (body: unknown, status = 200) =>
@@ -33,6 +34,7 @@ const held = () => {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  localStorage.clear();
   setLocale("en");
   calls = [];
   answers = new Map();
@@ -103,7 +105,7 @@ describe("PhoneSignIn", () => {
     expect(host.querySelector("img.phone-sign-in-qr")).toBeNull();
     expect(host.querySelector(".phone-sign-in-local")?.textContent).toContain("localhost");
     expect(host.textContent).toContain("5:00");
-    expect(calls[0]!.body).toMatchObject({ deviceLabel: expect.any(String) });
+    expect(calls[0]!.body).toEqual({ deviceLabel: browserDeviceLabel() });
     expect(JSON.stringify(host.innerHTML)).not.toContain(TOKEN);
 
     await advance(4_999);
@@ -117,6 +119,16 @@ describe("PhoneSignIn", () => {
     act(() => root.unmount());
     root = createRoot(host);
     expect(paths()).not.toContain("/api/auth/pair/cancel");
+  });
+
+  it("starts pairing with the stored device name when there is one", async () => {
+    rememberDeviceName("Living room TV");
+    answer("/api/auth/pair/start", () => json(started, 201));
+    await mount();
+    expect(calls[0]).toEqual({
+      url: "/api/auth/pair/start",
+      body: { deviceLabel: "Living room TV" },
+    });
   });
 
   it("a cancel waits for the poll in flight and cancels an approval it brought, never entering", async () => {

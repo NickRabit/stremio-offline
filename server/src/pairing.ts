@@ -49,6 +49,7 @@ export type PairingPoll =
     username: string;
     role: UserRecord["role"];
     language: string;
+    deviceLabel: string;
     token: string;
     expiresAt: number;
     maxAgeSeconds: number;
@@ -224,6 +225,7 @@ export class PairingRegistry {
         username: current.username,
         role: current.role,
         language: languageOf(current.id),
+        deviceLabel: record.deviceLabel,
         token,
         expiresAt,
         maxAgeSeconds: record.issued.maxAgeSeconds,
@@ -251,6 +253,7 @@ export class PairingRegistry {
       username: current.username,
       role: current.role,
       language: languageOf(current.id),
+      deviceLabel: record.deviceLabel,
       token: issued.token,
       expiresAt: issued.expiresAt,
       maxAgeSeconds: issued.maxAgeSeconds,

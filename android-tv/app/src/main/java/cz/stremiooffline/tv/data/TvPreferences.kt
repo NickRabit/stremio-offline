@@ -45,6 +45,14 @@ open class TvPreferences(context: Context) {
       }.apply()
     }
 
+  open var deviceName: String?
+    get() = prefs.getString(KEY_DEVICE_NAME, null)
+    set(value) {
+      prefs.edit().apply {
+        if (value == null) remove(KEY_DEVICE_NAME) else putString(KEY_DEVICE_NAME, value)
+      }.apply()
+    }
+
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
@@ -52,6 +60,7 @@ open class TvPreferences(context: Context) {
     const val KEY_NIGHT_AUDIO = "night_audio"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
     const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
+    const val KEY_DEVICE_NAME = "device_name"
     val IDLE_SCREEN_CHOICES = listOf(0, 5, 10, 15, 30)
   }
 }

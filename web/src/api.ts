@@ -5,6 +5,7 @@ import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
 import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
+import { deviceName } from "./device-name";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -645,9 +646,20 @@ export const api = {
   status: () => request<BuildInfo>("/api/status"),
   me: () => request<AuthStatus>("/api/auth/me"),
   setup: (username: string, password: string, language: string) => request<Session>("/api/auth/setup", { method: "POST", body: JSON.stringify({ username, password, language }) }),
-  login: (username: string, password: string, remember: boolean) => request<Session>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, remember }) }),
-  loginCode: (body: { challenge: string; code?: string; recoveryCode?: string }) =>
-    request<Session & { recoveryCodesLeft?: number }>("/api/auth/login/code", { method: "POST", body: JSON.stringify(body) }),
+  login: (username: string, password: string, remember: boolean) => {
+    const name = deviceName();
+    return request<Session>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password, remember, ...(name ? { deviceName: name } : {}) }),
+    });
+  },
+  loginCode: (body: { challenge: string; code?: string; recoveryCode?: string }) => {
+    const name = deviceName();
+    return request<Session & { recoveryCodesLeft?: number }>("/api/auth/login/code", {
+      method: "POST",
+      body: JSON.stringify({ ...body, ...(name ? { deviceName: name } : {}) }),
+    });
+  },
   logout: (everywhere = false, pushEndpoint?: string) =>
     request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere, ...(pushEndpoint ? { pushEndpoint } : {}) }) }),
   changeCredentials: (payload: { username?: string; currentPassword?: string; newPassword: string; code?: string; recoveryCode?: string }) => request<Session>("/api/auth/password", { method: "PATCH", body: JSON.stringify(payload) }),

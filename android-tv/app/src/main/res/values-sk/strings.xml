@@ -771,4 +771,9 @@
   <string name="err_challenge_expired">Prihlásenie trvalo príliš dlho. Zadajte znova heslo.</string>
   <string name="tv_err_two_factor_setup">Dokončite nastavenie dvojfázového prihlásenia vo webovom rozhraní a potom sa prihláste znova.</string>
   <string name="tv_switch_second_factor">Tento profil používa dvojfázové prihlásenie. Odhláste sa a prihláste sa doň s jeho kódom.</string>
+  <string name="settings_device_name">Názov zariadenia</string>
+  <string name="settings_device_name_hint">Zobrazí sa v histórii prihlásení od ďalšieho prihlásenia. Uloží sa len v tomto zariadení.</string>
+  <string name="settings_device_name_placeholder">napr. Televízor v obývačke</string>
+  <string name="tv_settings_device_name_save">Uložiť</string>
+  <string name="tv_settings_device_name_clear">Vymazať názov</string>
 </resources>

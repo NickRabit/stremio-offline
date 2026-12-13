@@ -410,6 +410,42 @@ describe("SettingsPage tabs", () => {
     expect(host.textContent).toContain(en["settings.uiScaleLimited"].replace("{percent}", "112%"));
   });
 
+  it("keeps the device name below interface size and saves it on blur or Enter", async () => {
+    await render({}, true);
+    const titles = [...host.querySelectorAll<HTMLElement>(".setting-control strong")].map((element) => element.textContent);
+    expect(titles.indexOf(en["settings.deviceName"])).toBe(titles.indexOf(en["settings.uiScale"]) + 1);
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${en["settings.deviceName"]}"]`)!;
+    expect(input.disabled).toBe(false);
+    expect(input.maxLength).toBe(40);
+    expect(input.placeholder).toBe(en["settings.deviceNamePlaceholder"]);
+
+    const type = async (value: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await type("  Living room TV  ");
+    await act(async () => {
+      input.focus();
+      input.blur();
+    });
+    expect(localStorage.getItem("device-name")).toBe("Living room TV");
+
+    await type(" Work laptop ");
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(localStorage.getItem("device-name")).toBe("Work laptop");
+
+    await type("");
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(localStorage.getItem("device-name")).toBeNull();
+  });
+
   it("is disabled for a restricted account", async () => {
     await render({}, true);
     expect(startView().disabled).toBe(true);

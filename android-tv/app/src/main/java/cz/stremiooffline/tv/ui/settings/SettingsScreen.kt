@@ -77,6 +77,7 @@ import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.catalog.ruleName
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
+import cz.stremiooffline.tv.ui.components.TvTextField
 import cz.stremiooffline.tv.ui.profiles.AvatarPickerScreen
 import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -99,6 +100,7 @@ const val TagSettingsRowAudio = "settings_row_audio"
 const val TagSettingsRowSubtitle = "settings_row_subtitle"
 const val TagSettingsRowSubtitleStyle = "settings_row_subtitle_style"
 const val TagSettingsRowStreamSort = "settings_row_stream_sort"
+const val TagSettingsRowDeviceName = "settings_row_device_name"
 const val TagSettingsRowDeviceStreamSort = "settings_row_device_stream_sort"
 const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
@@ -117,6 +119,10 @@ const val TagSettingsSignOutCancel = "settings_sign_out_cancel"
 const val TagSettingsSignOutConfirm = "settings_sign_out_confirm"
 const val TagSettingsClearHistoryCancel = "settings_clear_history_cancel"
 const val TagSettingsClearHistoryConfirm = "settings_clear_history_confirm"
+const val TagSettingsDeviceNameInput = "settings_device_name_input"
+const val TagSettingsDeviceNameText = "settings_device_name_text"
+const val TagSettingsDeviceNameSave = "settings_device_name_save"
+const val TagSettingsDeviceNameClear = "settings_device_name_clear"
 const val TagSettingsError = "settings_error"
 
 fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_option_$code"
@@ -125,7 +131,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceStreamSort, StartView, UpNext, HomeLayout, ClearHistory }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, HomeLayout, ClearHistory }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -167,6 +173,7 @@ fun SettingsRoute(
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
+  var deviceName by remember(preferences) { mutableStateOf(preferences.deviceName) }
   val appVersion = remember(context) { appVersionOf(context) }
   val device = remember {
     listOfNotNull(Build.MODEL.takeIf { !it.isNullOrBlank() }, "Android ${Build.VERSION.RELEASE}".takeIf { Build.VERSION.RELEASE?.isNotBlank() == true })
@@ -198,6 +205,11 @@ fun SettingsRoute(
     onSubtitleLanguage = viewModel::setSubtitleLanguage,
     onSubtitleStyles = viewModel::saveSubtitleStyles,
     onStreamSort = viewModel::setStreamSort,
+    deviceName = deviceName,
+    onDeviceName = {
+      deviceName = it
+      preferences.deviceName = it
+    },
     deviceStreamSort = deviceStreamSort,
     onDeviceStreamSort = {
       deviceStreamSort = it
@@ -260,6 +272,8 @@ fun SettingsScreen(
   onSubtitleLanguage: (String) -> Unit,
   onSubtitleStyles: (SubtitleStyles) -> Unit = {},
   onStreamSort: (String) -> Unit,
+  deviceName: String? = null,
+  onDeviceName: (String?) -> Unit = {},
   deviceStreamSort: String? = null,
   onDeviceStreamSort: (String?) -> Unit = {},
   onStartView: (String) -> Unit,
@@ -300,6 +314,7 @@ fun SettingsScreen(
   val subtitleFocus = remember { FocusRequester() }
   val subtitleStyleFocus = remember { FocusRequester() }
   val streamSortFocus = remember { FocusRequester() }
+  val deviceNameFocus = remember { FocusRequester() }
   val deviceStreamSortFocus = remember { FocusRequester() }
   val startFocus = remember { FocusRequester() }
   val upNextFocus = remember { FocusRequester() }
@@ -447,6 +462,12 @@ fun SettingsScreen(
         note = stringResource(R.string.settings_default_rules_hint),
         onClick = { openPanel(SettingsPanel.StreamSort, streamSortFocus) },
         modifier = Modifier.testTag(TagSettingsRowStreamSort).focusRequester(streamSortFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_device_name),
+        value = deviceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_device_name_placeholder),
+        onClick = { openPanel(SettingsPanel.DeviceName, deviceNameFocus) },
+        modifier = Modifier.testTag(TagSettingsRowDeviceName).focusRequester(deviceNameFocus),
       )
       SettingsRow(
         label = stringResource(R.string.settings_stream_sort_device),
@@ -637,6 +658,12 @@ fun SettingsScreen(
       onClose = { closePanel() },
       onPick = { closePanel(); onStreamSort(it) },
     )
+    SettingsPanel.DeviceName -> DeviceNamePanel(
+      current = deviceName,
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onSave = onDeviceName,
+    )
     SettingsPanel.DeviceStreamSort -> DeviceStreamSortPanel(
       profiles = sourceProfiles,
       current = validDeviceStreamSort,
@@ -715,6 +742,57 @@ fun SettingsScreen(
           modifier = Modifier.testTag(TagSettingsClearHistoryConfirm),
         )
       }
+    }
+  }
+}
+
+@Composable
+private fun DeviceNamePanel(
+  current: String?,
+  panelFocus: FocusRequester,
+  onClose: () -> Unit,
+  onSave: (String?) -> Unit,
+) {
+  var draft by remember(current) { mutableStateOf(current.orEmpty()) }
+  val fieldFocus = remember { FocusRequester() }
+  SidePanel(
+    title = stringResource(R.string.settings_device_name),
+    onClose = onClose,
+    modifier = Modifier.testTag(TagSettingsPanel),
+    initialFocus = fieldFocus,
+  ) {
+    TvTextField(
+      label = stringResource(R.string.settings_device_name),
+      value = draft,
+      onValueChange = { draft = it },
+      testTag = TagSettingsDeviceNameInput,
+      inputTestTag = TagSettingsDeviceNameText,
+      surfaceRequester = fieldFocus,
+    )
+    Text(
+      stringResource(R.string.settings_device_name_hint),
+      color = Tokens.Muted,
+      fontSize = 11.sp,
+      lineHeight = 15.sp,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+      FocusButton(
+        text = stringResource(R.string.tv_settings_device_name_clear),
+        onClick = {
+          onSave(null)
+          onClose()
+        },
+        modifier = Modifier.focusRequester(panelFocus).testTag(TagSettingsDeviceNameClear),
+      )
+      FocusButton(
+        text = stringResource(R.string.tv_settings_device_name_save),
+        onClick = {
+          onSave(draft.trim().ifBlank { null })
+          onClose()
+        },
+        kind = FocusButtonKind.Primary,
+        modifier = Modifier.testTag(TagSettingsDeviceNameSave),
+      )
     }
   }
 }

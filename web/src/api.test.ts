@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeError, ApiError, api, ChildRefusedError, logDownloadUrl, subtitleUrl } from "./api";
 import { setChildSession } from "./child-policy";
 import { resetUpdateStateForTests, updatePending } from "./app-update";
+import { rememberDeviceName } from "./device-name";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -11,6 +12,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   resetUpdateStateForTests();
   setChildSession(null);
+  localStorage.clear();
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -52,6 +54,20 @@ describe("request", () => {
     await api.addAddon("https://addon.example/manifest.json", "both");
     expect(optionsOf().headers).toMatchObject({ "content-type": "application/json" });
     expect(optionsOf().body).toBe(JSON.stringify({ url: "https://addon.example/manifest.json", role: "both" }));
+  });
+
+  it("sends a stored device name with password and code sign-in only when present", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ username: "ada" })));
+    await api.login("ada", "secret", true);
+    expect(JSON.parse(String(optionsOf(0).body))).not.toHaveProperty("deviceName");
+    await api.loginCode({ challenge: "ch", code: "123456" });
+    expect(JSON.parse(String(optionsOf(1).body))).not.toHaveProperty("deviceName");
+
+    rememberDeviceName("Living room TV");
+    await api.login("ada", "secret", true);
+    expect(JSON.parse(String(optionsOf(2).body))).toMatchObject({ deviceName: "Living room TV" });
+    await api.loginCode({ challenge: "ch", code: "123456" });
+    expect(JSON.parse(String(optionsOf(3).body))).toMatchObject({ deviceName: "Living room TV" });
   });
 
   it("asks the library identity and match endpoints", async () => {

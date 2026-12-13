@@ -771,4 +771,9 @@
   <string name="err_challenge_expired">Вход занял слишком много времени. Введите пароль ещё раз.</string>
   <string name="tv_err_two_factor_setup">Завершите настройку двухфакторного входа в веб-интерфейсе и войдите снова.</string>
   <string name="tv_switch_second_factor">Этот профиль использует двухфакторный вход. Выйдите и войдите в него с его кодом.</string>
+  <string name="settings_device_name">Название устройства</string>
+  <string name="settings_device_name_hint">Появится в истории входов со следующего входа. Хранится только на этом устройстве.</string>
+  <string name="settings_device_name_placeholder">напр. Телевизор в гостиной</string>
+  <string name="tv_settings_device_name_save">Сохранить</string>
+  <string name="tv_settings_device_name_clear">Очистить название</string>
 </resources>

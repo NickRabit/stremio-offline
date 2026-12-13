@@ -771,4 +771,9 @@
   <string name="err_challenge_expired">Logowanie trwało za długo. Wpisz hasło ponownie.</string>
   <string name="tv_err_two_factor_setup">Dokończ konfigurację logowania dwuetapowego w interfejsie webowym, a potem zaloguj się ponownie.</string>
   <string name="tv_switch_second_factor">Ten profil używa logowania dwuetapowego. Wyloguj się i zaloguj do niego z jego kodem.</string>
+  <string name="settings_device_name">Nazwa urządzenia</string>
+  <string name="settings_device_name_hint">Widoczna w historii logowań od następnego logowania. Zapisana tylko na tym urządzeniu.</string>
+  <string name="settings_device_name_placeholder">np. Telewizor w salonie</string>
+  <string name="tv_settings_device_name_save">Zapisz</string>
+  <string name="tv_settings_device_name_clear">Usuń nazwę</string>
 </resources>
