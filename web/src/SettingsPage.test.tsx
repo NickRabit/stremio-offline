@@ -80,17 +80,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const render = async (over: Partial<AppSettings> = {}, restricted = false, role: Session["role"] = "user", profiles: SourceProfile[] | null = sourceProfiles) => {
+const render = async (
+  over: Partial<AppSettings> = {},
+  restricted = false,
+  role: Session["role"] = "user",
+  profiles: SourceProfile[] | null = sourceProfiles,
+  deviceStreamSort: string | null = null,
+) => {
   const onSave = vi.fn(() => Promise.resolve());
+  const onDeviceStreamSort = vi.fn();
   const onAddonsChanged = vi.fn(() => Promise.resolve());
   await act(async () => {
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
+      deviceStreamSort={deviceStreamSort} onDeviceStreamSort={onDeviceStreamSort}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
       session={{ username: "bob", role }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
       onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
-  return { onSave, onAddonsChanged };
+  return { onSave, onDeviceStreamSort, onAddonsChanged };
 };
 
 const settingsTabs = () => host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
@@ -960,6 +968,50 @@ describe("SettingsPage sources section", () => {
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSort"]}"]`)!.value).toBe("rule:best");
   });
 
+  it("offers a device source order that starts with the account", async () => {
+    stubSourceProfiles();
+    await render();
+    await selectTab("Sources and downloads");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortDevice"]}"]`)!;
+
+    expect(select.value).toBe("");
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
+      ["", en["settings.streamSortDeviceAccount"]],
+      ["rule:balanced", "Balanced"],
+      ["rule:best", "Best quality"],
+      ["rule:my-language", "My language only"],
+      ["size-desc", en["sources.sortLargest"]],
+      ["size-asc", en["sources.sortSmallest"]],
+      ["addon", en["sources.sortAddon"]],
+    ]);
+    expect(new Set([...select.options].map((option) => option.value)).size).toBe(select.options.length);
+  });
+
+  it("reports only device source-order changes to the device callback", async () => {
+    stubSourceProfiles();
+    const { onSave, onDeviceStreamSort } = await render();
+    await selectTab("Sources and downloads");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortDevice"]}"]`)!;
+
+    await act(async () => { select.value = "size-asc"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onDeviceStreamSort).toHaveBeenLastCalledWith("size-asc");
+    expect(onSave).not.toHaveBeenCalled();
+
+    await act(async () => { select.value = ""; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onDeviceStreamSort).toHaveBeenLastCalledWith(null);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("shows the account when a stored device rule is missing and keeps every option value unique", async () => {
+    stubSourceProfiles();
+    await render({ streamSort: "rule:balanced" }, false, "user", sourceProfiles, "rule:deleted");
+    await selectTab("Sources and downloads");
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.streamSortDevice"]}"]`)!;
+
+    expect(select.value).toBe("");
+    expect(new Set([...select.options].map((option) => option.value)).size).toBe(select.options.length);
+  });
+
   it("shows defaults and source order without rules to a non-admin", async () => {
     stubSourceProfiles();
     await render();
@@ -996,7 +1048,7 @@ describe("SettingsPage sources section", () => {
     await render({}, true);
     await selectTab("Sources and downloads");
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".settings-grid select")];
-    expect(selects).toHaveLength(4);
+    expect(selects).toHaveLength(5);
     expect(selects.every((select) => select.disabled)).toBe(true);
   });
 });

@@ -193,6 +193,38 @@ class StreamsTest {
   }
 
   @Test
+  fun `effectiveSort follows the account without a device order`() {
+    assertEquals("rule:balanced", Streams.effectiveSort("rule:balanced", null, listOf("balanced", "best")))
+  }
+
+  @Test
+  fun `effectiveSort treats an empty or unknown device value as not set`() {
+    assertEquals("size-desc", Streams.effectiveSort("size-desc", "", listOf("balanced")))
+    assertEquals("size-desc", Streams.effectiveSort("size-desc", "recommended", listOf("balanced")))
+    assertEquals("size-desc", Streams.effectiveSort("size-desc", "bogus", listOf("balanced")))
+  }
+
+  @Test
+  fun `effectiveSort lets a fixed device order beat an account rule`() {
+    assertEquals("size-asc", Streams.effectiveSort("rule:balanced", "size-asc", listOf("balanced")))
+  }
+
+  @Test
+  fun `effectiveSort keeps a device rule that is present in the profiles`() {
+    assertEquals("rule:balanced", Streams.effectiveSort("size-desc", "rule:balanced", listOf("balanced")))
+  }
+
+  @Test
+  fun `effectiveSort falls back to the account when a loaded profile list lost the device rule`() {
+    assertEquals("size-desc", Streams.effectiveSort("size-desc", "rule:missing", listOf("balanced")))
+  }
+
+  @Test
+  fun `effectiveSort keeps a device rule until the profile list is loaded`() {
+    assertEquals("rule:missing", Streams.effectiveSort("size-desc", "rule:missing", emptyList()))
+  }
+
+  @Test
   fun `arrangeStreams puts the preferred language first then the largest`() {
     assertEquals(listOf("cz-big", "cz-small", "en-big", "unknown"), names(Streams.arrangeStreams(all, filters(), "cs")))
   }

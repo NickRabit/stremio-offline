@@ -849,7 +849,12 @@ fun Shell(
     val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
     LaunchedEffect(openPlayer, librarySourcesRetry) {
       librarySources = OfferedSources()
-      LibraryPlaySources(api, catalogue = !child || childCatalogue, unknownProviderLabel = unknownProviderLabel)
+      LibraryPlaySources(
+        api,
+        catalogue = !child || childCatalogue,
+        unknownProviderLabel = unknownProviderLabel,
+        deviceStreamSort = TvPreferences(preferencesContext).deviceStreamSort,
+      )
         .load(openPlayer) { librarySources = it }
     }
     val sourcesNow = playerSourcesFor(openPlayer, playerSources, librarySources)

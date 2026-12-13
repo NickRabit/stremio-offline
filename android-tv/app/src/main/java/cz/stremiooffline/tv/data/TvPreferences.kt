@@ -36,12 +36,22 @@ open class TvPreferences(context: Context) {
       prefs.edit().putInt(KEY_IDLE_SCREEN_MINUTES, value).apply()
     }
 
+  /** The source order this device uses for playback; null follows the account's `streamSort`. */
+  open var deviceStreamSort: String?
+    get() = prefs.getString(KEY_DEVICE_STREAM_SORT, null)
+    set(value) {
+      prefs.edit().apply {
+        if (value == null) remove(KEY_DEVICE_STREAM_SORT) else putString(KEY_DEVICE_STREAM_SORT, value)
+      }.apply()
+    }
+
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
     const val KEY_PLAYBACK_SPEED = "playback_speed"
     const val KEY_NIGHT_AUDIO = "night_audio"
     const val KEY_IDLE_SCREEN_MINUTES = "idle_screen_minutes"
+    const val KEY_DEVICE_STREAM_SORT = "device_stream_sort"
     val IDLE_SCREEN_CHOICES = listOf(0, 5, 10, 15, 30)
   }
 }

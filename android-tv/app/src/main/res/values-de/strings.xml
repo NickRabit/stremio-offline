@@ -278,6 +278,9 @@
   <string name="settings_subtitle_language">Untertitelsprache</string>
   <string name="settings_stream_sort">Standard-Quellreihenfolge</string>
   <string name="settings_default_rules_hint">„Empfohlen“ sortiert Quellen nach diesen Regeln, und Abspielen wählt die erste passende.</string>
+  <string name="settings_stream_sort_device">Auf diesem Gerät</string>
+  <string name="settings_stream_sort_device_hint">Gilt nur für die Wiedergabe auf diesem Gerät. Downloads folgen den Kontoeinstellungen.</string>
+  <string name="settings_stream_sort_device_account">Wie im Konto</string>
   <string name="settings_start_view">Startseite</string>
   <string name="settings_up_next_at">Nächste Folge anbieten</string>
   <string name="settings_up_next_end">Wenn die Folge endet</string>

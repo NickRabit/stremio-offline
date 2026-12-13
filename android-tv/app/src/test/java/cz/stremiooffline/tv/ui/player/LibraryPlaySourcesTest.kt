@@ -12,6 +12,7 @@ import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.RemoteProviderIdsDto
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.SourceProfileDto
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.StreamSourceDto
 import cz.stremiooffline.tv.ui.FakeTvApi
@@ -85,6 +86,25 @@ class LibraryPlaySourcesTest {
     assertEquals(0, api.sourceProfilesCalls)
     assertEquals(0, api.streamSourcesRequests.size)
     assertEquals(0, api.streamsRequests.size)
+  }
+
+  @Test
+  fun `a valid device order sorts library play sources ahead of the account rule`() = runTest {
+    val api = FakeTvApi()
+    api.settingsValue = SettingsResponse(uiLanguage = "en", audioLanguage = "en", streamSort = "rule:p1")
+    api.sourceProfilesValue = listOf(SourceProfileDto(id = "p1", template = "rules"))
+    api.libraryTitleValues["Filmy/Heat/Heat.mkv"] = LibraryTitleDto("movie", "tt1", name = "Heat")
+    api.streamSourcesValues["movie:tt1"] = listOf(StreamSourceDto("alpha", "Alpha"))
+    api.addonStreams["movie:tt1|alpha"] = listOf(
+      alpha("large").copy(title = "Czech 8 GB"),
+      alpha("small").copy(title = "Czech 1 GB"),
+    )
+    api.remoteLibrariesValue = emptyList()
+    val reports = mutableListOf<OfferedSources>()
+
+    LibraryPlaySources(api, deviceStreamSort = "size-asc").load(target("Filmy/Heat/Heat.mkv")) { reports += it }
+
+    assertEquals("small", reports.last().streams.first().sourceId)
   }
 
   @Test

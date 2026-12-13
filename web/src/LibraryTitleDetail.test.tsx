@@ -98,6 +98,13 @@ describe("LibraryTitleDetail sources", () => {
     expect(chosenRow()!.textContent).toContain("Small");
   });
 
+  it("defaults to the smallest version when the order is smallest first", () => {
+    const sources = [remote("s1", "720p", 800_000_000), remote("s2", "1080p", 3_000_000_000), remote("s3", "Small", 10)];
+    const { onPlay } = render({ sources, defaultSort: "size-asc" });
+    click(playButton());
+    expect(onPlay.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ sourceId: "s3" }));
+  });
+
   it("reports whether the selected version came from an explicit pick", async () => {
     const onSourceChange = vi.fn();
     render({ sources: [remote("s1", "720p", 800_000_000), remote("s2", "1080p", 3_000_000_000)], onSourceChange });
@@ -629,6 +636,13 @@ describe("LibraryTitleDetail supplementary source groups", () => {
     click(host.querySelector(".split-button-toggle"));
     const card = document.querySelector<HTMLElement>(".library-source-card")!;
     expect([...card.querySelectorAll('[role="status"]')].map((node) => node.textContent)).toEqual(["No active source addon has a stream for this title."]);
+  });
+
+  it("keeps a fixed order on the title's own versions when a smaller group row arrives", () => {
+    const own = [remote("n1", "1080p", 2_000_000_000), remote("n2", "720p", 900_000_000)];
+    const { onPlay } = render({ sources: own, defaultSources: own, defaultSort: "size-asc", sourceGroups: addonGroup([addon("a1", "SD", 100)]) });
+    click(playButton());
+    expect(onPlay.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ sourceId: "n2" }));
   });
 
   it("keeps the largest native version as the default when a larger group row arrives", () => {

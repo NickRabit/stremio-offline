@@ -99,6 +99,7 @@ const val TagSettingsRowAudio = "settings_row_audio"
 const val TagSettingsRowSubtitle = "settings_row_subtitle"
 const val TagSettingsRowSubtitleStyle = "settings_row_subtitle_style"
 const val TagSettingsRowStreamSort = "settings_row_stream_sort"
+const val TagSettingsRowDeviceStreamSort = "settings_row_device_stream_sort"
 const val TagSettingsRowStartView = "settings_row_start_view"
 const val TagSettingsRowUpNext = "settings_row_up_next"
 const val TagSettingsRowSkipSegments = "settings_row_skip_segments"
@@ -124,7 +125,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, StartView, UpNext, HomeLayout, ClearHistory }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceStreamSort, StartView, UpNext, HomeLayout, ClearHistory }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -165,6 +166,7 @@ fun SettingsRoute(
   val preferences = remember(context) { TvPreferences(context) }
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
+  var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
   val appVersion = remember(context) { appVersionOf(context) }
   val device = remember {
     listOfNotNull(Build.MODEL.takeIf { !it.isNullOrBlank() }, "Android ${Build.VERSION.RELEASE}".takeIf { Build.VERSION.RELEASE?.isNotBlank() == true })
@@ -196,6 +198,11 @@ fun SettingsRoute(
     onSubtitleLanguage = viewModel::setSubtitleLanguage,
     onSubtitleStyles = viewModel::saveSubtitleStyles,
     onStreamSort = viewModel::setStreamSort,
+    deviceStreamSort = deviceStreamSort,
+    onDeviceStreamSort = {
+      deviceStreamSort = it
+      preferences.deviceStreamSort = it
+    },
     onStartView = viewModel::setStartView,
     onUpNextAt = viewModel::setUpNextAt,
     onToggleSkipSegmentsAuto = viewModel::toggleSkipSegmentsAuto,
@@ -253,6 +260,8 @@ fun SettingsScreen(
   onSubtitleLanguage: (String) -> Unit,
   onSubtitleStyles: (SubtitleStyles) -> Unit = {},
   onStreamSort: (String) -> Unit,
+  deviceStreamSort: String? = null,
+  onDeviceStreamSort: (String?) -> Unit = {},
   onStartView: (String) -> Unit,
   onUpNextAt: (String) -> Unit,
   onToggleSkipSegmentsAuto: () -> Unit,
@@ -291,6 +300,7 @@ fun SettingsScreen(
   val subtitleFocus = remember { FocusRequester() }
   val subtitleStyleFocus = remember { FocusRequester() }
   val streamSortFocus = remember { FocusRequester() }
+  val deviceStreamSortFocus = remember { FocusRequester() }
   val startFocus = remember { FocusRequester() }
   val upNextFocus = remember { FocusRequester() }
   val skipSegmentsFocus = remember { FocusRequester() }
@@ -335,6 +345,8 @@ fun SettingsScreen(
   val audioName = state.audioLanguage?.let { contentLanguageLabel(it, uiLanguage) }.orEmpty()
   val subtitleName = state.subtitleLanguage?.let { contentLanguageLabel(it, uiLanguage) }.orEmpty()
   val startView = state.startView?.takeIf { it in START_VIEWS } ?: "home"
+  val profileIds = sourceProfiles.map { it.id }.filter { it.isNotBlank() }
+  val validDeviceStreamSort = Streams.effectiveSort(null, deviceStreamSort, profileIds)
   val startName = when (startView) {
     "home" -> stringResource(R.string.nav_home)
     "library" -> stringResource(R.string.nav_library)
@@ -435,6 +447,14 @@ fun SettingsScreen(
         note = stringResource(R.string.settings_default_rules_hint),
         onClick = { openPanel(SettingsPanel.StreamSort, streamSortFocus) },
         modifier = Modifier.testTag(TagSettingsRowStreamSort).focusRequester(streamSortFocus),
+      )
+      SettingsRow(
+        label = stringResource(R.string.settings_stream_sort_device),
+        value = validDeviceStreamSort?.let { streamSortValue(it, sourceProfiles) }
+          ?: stringResource(R.string.settings_stream_sort_device_account),
+        note = stringResource(R.string.settings_stream_sort_device_hint),
+        onClick = { openPanel(SettingsPanel.DeviceStreamSort, deviceStreamSortFocus) },
+        modifier = Modifier.testTag(TagSettingsRowDeviceStreamSort).focusRequester(deviceStreamSortFocus),
       )
       SettingsRow(
         label = stringResource(R.string.settings_start_view),
@@ -617,6 +637,13 @@ fun SettingsScreen(
       onClose = { closePanel() },
       onPick = { closePanel(); onStreamSort(it) },
     )
+    SettingsPanel.DeviceStreamSort -> DeviceStreamSortPanel(
+      profiles = sourceProfiles,
+      current = validDeviceStreamSort,
+      panelFocus = panelFocus,
+      onClose = { closePanel() },
+      onPick = { closePanel(); onDeviceStreamSort(it) },
+    )
     SettingsPanel.StartView -> SidePanel(
       title = stringResource(R.string.settings_start_view),
       onClose = { closePanel() },
@@ -790,6 +817,49 @@ private fun StreamSortPanel(
         modifier = Modifier
           .testTag(settingsOptionTag("sort", option.wire))
           .then(if (index == selected) Modifier.focusRequester(panelFocus) else Modifier),
+      )
+    }
+  }
+}
+
+@Composable
+private fun DeviceStreamSortPanel(
+  profiles: List<SourceProfileDto>,
+  current: String?,
+  panelFocus: FocusRequester,
+  onClose: () -> Unit,
+  onPick: (String?) -> Unit,
+) {
+  val options = streamSortOptions(profiles)
+  val currentIndex = options.indexOfFirst { it.wire == current }
+  val selectedIndex = when {
+    current == null -> 0
+    currentIndex >= 0 -> currentIndex + 1
+    options.isNotEmpty() -> 1
+    else -> 0
+  }
+  SidePanel(
+    title = stringResource(R.string.settings_stream_sort_device),
+    onClose = onClose,
+    modifier = Modifier.testTag(TagSettingsPanel),
+    initialFocus = panelFocus,
+  ) {
+    PanelOption(
+      text = stringResource(R.string.settings_stream_sort_device_account),
+      selected = current == null,
+      onClick = { onPick(null) },
+      modifier = Modifier
+        .testTag(settingsOptionTag("device-sort", "account"))
+        .then(if (selectedIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
+    )
+    options.forEachIndexed { index, option ->
+      PanelOption(
+        text = option.label,
+        selected = option.wire == current,
+        onClick = { onPick(option.wire) },
+        modifier = Modifier
+          .testTag(settingsOptionTag("device-sort", option.wire))
+          .then(if (index + 1 == selectedIndex) Modifier.focusRequester(panelFocus) else Modifier),
       )
     }
   }

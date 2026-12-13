@@ -75,6 +75,7 @@ import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.TitlePersonDto
+import cz.stremiooffline.tv.data.TvPreferences
 import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.playback.VersionProgress
@@ -309,6 +310,7 @@ fun CatalogDetailScreen(
   val remote = remember { RemoteSourcesState() }
 
   val context = LocalContext.current
+  val deviceStreamSort = remember(context) { TvPreferences(context).deviceStreamSort }
   val texts = detailTexts()
 
   /** The one place the message line is set, so its kind -- which is what picks the colour --
@@ -636,7 +638,13 @@ fun CatalogDetailScreen(
     }
   }
 
-  val filters = sourceFilters.filters(settings.streamSort)
+  val sourceProfileIds = sourceFilters.profiles.map { it.id }.filter { it.isNotBlank() }
+  val effectiveStreamSort = Streams.effectiveSort(
+    settings.streamSort,
+    deviceStreamSort,
+    sourceProfileIds,
+  )
+  val filters = sourceFilters.filters(effectiveStreamSort)
   val unknownProviderLabel = stringResource(R.string.media_server_provider_unknown)
   // Merged, sorted and filtered once per change of the raw list or the filters, never on a
   // focus-driven recomposition: parsing hundreds of sizes and languages on every move is what
@@ -762,7 +770,7 @@ fun CatalogDetailScreen(
   }
 
   // The player applies its own filters to the complete list while the addons keep answering.
-  LaunchedEffect(playbackRows, anyAsking, remoteFailed, remote.discoveryFailed, filters, settings.streamSort) {
+  LaunchedEffect(playbackRows, anyAsking, remoteFailed, remote.discoveryFailed, filters, effectiveStreamSort) {
     // A title of the viewer's own with a single file has nothing to switch to: no Sources button.
     if (!args.backend.catalogue && playbackRows.size < 2) {
       onSources(OfferedSources())
@@ -773,7 +781,7 @@ fun CatalogDetailScreen(
         playbackRows,
         anyAsking,
         if (remoteFailed) RemoteSourcesFailure(remoteFailedLabels, remote.discoveryFailed) else null,
-        sourceFilters.noteProfileId(settings.streamSort),
+        sourceFilters.noteProfileId(effectiveStreamSort),
       ),
     )
   }
@@ -1718,7 +1726,7 @@ fun CatalogDetailScreen(
           null
         },
         remoteNote = remoteNotice(remoteFailed, remoteFailedLabels),
-        ruleNoteProfileId = sourceFilters.noteProfileId(settings.streamSort),
+        ruleNoteProfileId = sourceFilters.noteProfileId(effectiveStreamSort),
         initialFocus = focus.sourcesPanel,
       )
     }

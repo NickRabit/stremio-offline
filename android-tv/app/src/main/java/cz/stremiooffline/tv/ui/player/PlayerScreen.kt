@@ -165,6 +165,7 @@ fun PlayerScreen(
   clock: () -> Long = System::currentTimeMillis,
 ) {
   val context = LocalContext.current
+  val deviceStreamSort = remember(context) { TvPreferences(context).deviceStreamSort }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   // The device's own decoders decide the routing and the labels; "Prefer server conversion" only
   // changes the lists the start sends, so the server treats the TV like a browser.
@@ -318,7 +319,7 @@ fun PlayerScreen(
     replacementSources = OfferedSources(Streams.deduped(target.initialSources ?: target.remoteSources))
     replacementSourcesLoading = true
     scope.launch {
-      LibraryPlaySources(api, catalogue, unknownProviderLabel).load(target) {
+      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort).load(target) {
         if (epoch != replacementSourcesEpoch) return@load
         replacementSources = it
         replacementSourcesLoading = it.loading
@@ -657,7 +658,7 @@ fun PlayerScreen(
     val startedAt = clock()
     return scope.launch {
       var renewed = false
-      LibraryPlaySources(api, catalogue, unknownProviderLabel).load(from, renew = true) { found ->
+      LibraryPlaySources(api, catalogue, unknownProviderLabel, deviceStreamSort).load(from, renew = true) { found ->
         if (epoch != renewalEpoch) return@load
         found.streams.forEach { if (it.sourceId.isNotBlank()) listedAt[it.sourceId] = startedAt }
         renewedSources = found
@@ -685,7 +686,9 @@ fun PlayerScreen(
     // A list read again names the playing row under a new id; it is still the row that plays.
     ?: playedStream?.let { played -> offeredSources.firstOrNull { sameSource(played, it) } }
   SideEffect { if (playingSource != null) playedStream = playingSource }
-  val filters = sourceFilters.filters(settings.streamSort)
+  val sourceProfileIds = sourceFilters.profiles.map { it.id }.filter { it.isNotBlank() }
+  val effectiveStreamSort = Streams.effectiveSort(settings.streamSort, deviceStreamSort, sourceProfileIds)
+  val filters = sourceFilters.filters(effectiveStreamSort)
   val lists = remember(offeredSources, sourceAddons, filters, settings, currentTarget.remoteItem, unknownProviderLabel) {
     playerSourceLists(
       offered = offeredSources,
@@ -1482,7 +1485,7 @@ fun PlayerScreen(
           emptyText = stringResource(R.string.sources_none),
           failureText = stringResource(R.string.tv_load_error),
           remoteNote = remoteFailureNote,
-          ruleNoteProfileId = sourceFilters.noteProfileId(settings.streamSort) ?: currentRuleNoteProfileId,
+          ruleNoteProfileId = sourceFilters.noteProfileId(effectiveStreamSort) ?: currentRuleNoteProfileId,
           filters = if (offeredSources.size > 1) chips else emptyList(),
           onFilterSelect = sourceFilters::select,
           countText = if (offeredSources.size > 1) {

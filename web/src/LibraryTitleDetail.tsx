@@ -225,6 +225,11 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   const activeRuleId = sortRuleId(resolvedSort);
   const ruleAware = Boolean(activeRuleId && pickable.some((stream) => stream.rules?.[activeRuleId]));
   const localCopy = preferLocalCopy ? pickable.find((stream) => stream.playable && isLocalStream(stream)) : undefined;
+  // A size or addon order picks the first of the title's own versions in that order; only the
+  // rule-less "recommended" keeps the largest one.
+  const fixedOrderPick = (pool: Stream[]): Stream | null => resolvedSort === "recommended" || activeRuleId
+    ? defaultSource(pool)
+    : pickable.find((row) => row.playable && pool.some((mine) => sourceRowKey(mine) === sourceRowKey(row))) ?? defaultSource(pool);
   const defaultPick = defaultSources === null
     ? null
     : localCopy
@@ -236,7 +241,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         ? pickDefaultStream(pickable.filter((row) => (defaultSources ?? own).some((mine) => sourceRowKey(mine) === sourceRowKey(row))), activeRuleId)
           ?? defaultSource(defaultSources ?? own)
         : pickDefaultStream(pickable, activeRuleId) ?? null
-      : defaultSource(defaultSources === undefined ? own : defaultSources);
+      : fixedOrderPick(defaultSources === undefined ? own : defaultSources);
   const picked = chosen?.identity === identityKey ? pickable.find((stream) => sourceRowKey(stream) === chosen.key) : undefined;
   // The row this detail was opened on is the selection until the viewer picks another one: later
   // arrivals keep it, and while it is still on its way the default stands in for it.
