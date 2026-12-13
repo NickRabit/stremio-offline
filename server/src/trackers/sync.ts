@@ -414,8 +414,9 @@ export class TrackerSync {
       .filter(([, show]) => show.aliases.some((id) => Object.prototype.hasOwnProperty.call(markers, id))
         || show.aliases.some((id) => this.deps.follows.findByMeta(run.userId, "series", id) !== undefined)
         || Date.parse(show.newest) >= cutoff)
-      .sort((left, right) => Date.parse(right[1].newest) - Date.parse(left[1].newest))
-      .slice(0, 100);
+      // Bounded by eligibility itself (pointers, follows, the last 30 days); a cap would lose
+      // the rest for good, because a later incremental run never sees those rows again.
+      .sort((left, right) => Date.parse(right[1].newest) - Date.parse(left[1].newest));
     if (candidates.length === 0) return true;
 
     const loaded: Array<{
@@ -468,7 +469,9 @@ export class TrackerSync {
           if (!marker && !follow && Date.parse(show.newest) < this.clock() - RECENT_IMPORT_MS) continue;
 
           const end = contiguousWatchedEnd(account, show.ids, show.meta.list, marker);
-          if (!end || (marker && marker.season > 0 && compareEpisodes(end, marker) <= 0)) continue;
+          // A pointer on a special sorts after every regular episode, so it is never moved:
+          // a regular pointer would newly expose that run to following's retention.
+          if (!end || (marker && compareEpisodes(end, marker) <= 0)) continue;
           if (!marker && Object.keys(current).length >= 60) continue;
 
           const name = marker ? marker.name : follow ? follow.name : show.meta.name;

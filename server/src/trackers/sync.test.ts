@@ -830,3 +830,49 @@ test("a run cut short during metadata reads moves the pointer on the next run", 
   await fixture.run();
   assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 2);
 });
+
+test("a pointer on a special is never moved onto a regular episode", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 0, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      seasons: [{ number: 1, episodes: [
+        { number: 1, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" },
+        { number: 2, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", list: episodes(2) }),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(storedMarker(fixture.data, "tmdb:20"), { name: "Show", season: 0, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" });
+});
+
+test("an eligible pointer older than 100 recent shows still moves", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 1, episode: 1, updatedAt: "2025-01-01T00:00:00.000Z" },
+  };
+  const recent = Array.from({ length: 100 }, (_, index) => show({
+    show: { ids: { tmdb: 1000 + index } },
+    seasons: [{ number: 1, episodes: [{ number: 1, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" }] }],
+  }));
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([...recent, show({
+      seasons: [{ number: 1, episodes: [
+        { number: 1, plays: 1, lastWatchedAt: "2025-01-01T00:00:00.000Z" },
+        { number: 2, plays: 1, lastWatchedAt: "2025-01-02T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", list: episodes(2) }),
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 2);
+});
