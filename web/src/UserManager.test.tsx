@@ -726,6 +726,45 @@ it("badges an account that has two-factor sign-in and turns it off after confirm
   expect(writes).toContain("/api/users/usr_00000002/two-factor");
 });
 
+it("marks a Trakt link that needs a new sign-in and disconnects it after confirmation", async () => {
+  const bob = account({
+    id: "usr_00000002", username: "bob", role: "user",
+    trackers: [{ provider: "trakt", serviceUserName: "bob_on_trakt", state: "needs-sign-in" }],
+  });
+  const confirmMock = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirmMock);
+  const writes: string[] = [];
+  const onNotify = vi.fn();
+  await mount({
+    session: admin,
+    users: [bob],
+    onNotify,
+    onWrite: (url) => {
+      writes.push(url);
+      return new Response(null, { status: 204 });
+    },
+  });
+
+  const badge = [...host.querySelectorAll<HTMLElement>(".user-admin-state .library-badge")]
+    .find((candidate) => candidate.textContent === "Trakt")!;
+  expect(badge.classList.contains("warn")).toBe(true);
+  expect(badge.title).toBe("Trakt no longer accepts this connection. Connect again; nothing waiting is lost.");
+
+  await clickText("Edit");
+  const disconnect = [...host.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => button.textContent?.trim() === "Disconnect Trakt")!;
+  expect(disconnect.classList.contains("danger")).toBe(true);
+  await clickText("Disconnect Trakt");
+  expect(writes).toEqual([]);
+
+  confirmMock.mockReturnValue(true);
+  await clickText("Disconnect Trakt");
+  await flush();
+  expect(confirmMock).toHaveBeenCalledWith("Disconnect Trakt from bob?");
+  expect(writes).toEqual(["/api/users/usr_00000002/trackers/trakt"]);
+  expect(onNotify).toHaveBeenCalledWith("Trakt disconnected from bob.");
+});
+
 
 it("creates an administrator without any grant writes", async () => {
   const patched: Array<{ url: string; body: Record<string, unknown> }> = [];

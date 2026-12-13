@@ -9,6 +9,7 @@ import { assertStillAdmin } from "../roles.js";
 import { ResourceError } from "../media-resources.js";
 import type { SecurityChange, SecurityEvent } from "../notifications/security-events.js";
 import type { State } from "../store.js";
+import type { TrackerProvider } from "../trackers/types.js";
 import {
   assertAdminRemains, effectiveUnlock, emptyUserData, findUser, findUserById, newUserPermissions, newUserId,
   checkNewPassword, PIN_PATTERN, publicUser, USERNAME_MIN,
@@ -26,6 +27,8 @@ export interface UsersDeps extends RouteContext {
   /** What an edit took away: switching the account off goes entirely, losing the right to
    *  queue pauses only the queue behind it. */
   permissionsChanged(before: UserRecord, after: UserRecord): Promise<void>;
+  trackerSummary(userId: string): Array<{ provider: TrackerProvider; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>;
+  trackerDisconnect(userId: string, provider: TrackerProvider): Promise<void>;
 }
 
 /** Take one deleted account's id out of every grant list. Only deletion needs it: the id
@@ -80,6 +83,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       : store.addons().filter((addon) => (addon.allowedUsers ?? []).includes(user.id)).length,
     remoteLibraries: user.role === "admin" ? 0
       : store.remoteLibraries().filter((library) => library.allowedUsers.includes(user.id)).length,
+    trackers: deps.trackerSummary(user.id),
   });
 
   /** One action, one line naming who did it and to whom, both by name and id: a hash in the
@@ -428,6 +432,17 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     await stopUserSessions(id);
     audit("Two-factor sign-in turned off by an administrator", actor, before);
     res.json(view(requireUser(id)));
+  }));
+
+  app.delete("/api/users/:id/trackers/:provider", asyncRoute(async (req, res) => {
+    const actor = actorOf(req);
+    const id = String(req.params.id);
+    const target = requireUser(id);
+    const provider = String(req.params.provider);
+    if (provider !== "trakt") throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    await deps.trackerDisconnect(id, provider);
+    audit("Tracker link disconnected", actor, target, { provider });
+    res.status(204).end();
   }));
 
   app.delete("/api/users/:id", asyncRoute(async (req, res) => {

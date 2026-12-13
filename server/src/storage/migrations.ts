@@ -200,4 +200,11 @@ export const MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE sign_in_attempts ADD COLUMN device_name TEXT",
     ],
   },
+  {
+    version: 25,
+    statements: [
+      "CREATE TABLE tracker_links (user_id TEXT NOT NULL, provider TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (user_id, provider)) STRICT, WITHOUT ROWID",
+      "CREATE TABLE tracker_outbox (user_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (user_id, id)) STRICT, WITHOUT ROWID",
+    ],
+  },
 ];

@@ -106,6 +106,8 @@ const mount = async (options: {
     permissionsChanged: async () => undefined,
     listOwner: () => undefined,
     listName: () => undefined,
+    trackerSummary: () => [],
+    trackerDisconnect: async () => undefined,
   };
 
   const app = express();

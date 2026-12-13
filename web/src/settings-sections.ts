@@ -111,7 +111,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: UserRound,
     title: "settings.section.account",
     text: "settings.section.accountText",
-    terms: ["auth.sectionTitle", "twoFactor.title", "desktopRecovery.title", "avatar.title", "profiles.ownPin", "tvAddon.title"],
+    terms: ["auth.sectionTitle", "twoFactor.title", "desktopRecovery.title", "avatar.title", "profiles.ownPin", "tvAddon.title", "trakt.title"],
   },
   {
     id: "libraries",
@@ -168,7 +168,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: Plug,
     title: "settings.section.services",
     text: "settings.section.servicesText",
-    terms: ["tmdb.title", "mdblist.title", "debrid.title", "notifyAdmin.title"],
+    terms: ["tmdb.title", "mdblist.title", "traktAdmin.title", "debrid.title", "notifyAdmin.title"],
   },
   {
     id: "backup",

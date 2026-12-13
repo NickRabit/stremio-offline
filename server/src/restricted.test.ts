@@ -66,6 +66,8 @@ test("secret GETs match DENIED_GETS and ordinary GETs do not", () => {
   assert.equal(isDeniedGet("GET", "/media-servers/mconn_00000000000000000000000000000001"), false, "there is no such admin GET");
   assert.equal(isDeniedGet("GET", "/media-servers-other"), false, "the pattern does not widen to a prefix");
   assert.equal(isDeniedGet("GET", "/remote-libraries"), false, "granted remote metadata stays readable");
+  assert.equal(isDeniedGet("GET", "/trackers"), false, "the account's link overview stays readable");
+  assert.equal(isDeniedGet("GET", "/trackers/trakt/connect"), true, "the pending device code is a secret");
   assert.equal(isDeniedGet("GET", "/remote-libraries/rlib_00000000000000000000000000000001/items"), false);
   assert.equal(isDeniedGet("GET", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1"), false);
 });
@@ -157,6 +159,9 @@ test("ALLOWED_MUTATIONS covers the demo writes and omits configuration", () => {
   assert.equal(isAllowedMutation("POST", "/media-servers/import"), false);
   assert.equal(isAllowedMutation("POST", "/media-servers/mconn_00000000000000000000000000000001/libraries"), false);
   assert.equal(isAllowedMutation("DELETE", "/remote-libraries/rlib_00000000000000000000000000000001"), false);
+  assert.equal(isAllowedMutation("POST", "/trackers/trakt/connect"), false);
+  assert.equal(isAllowedMutation("DELETE", "/trackers/trakt/connect"), false);
+  assert.equal(isAllowedMutation("DELETE", "/trackers/trakt"), false);
 });
 
 test("logoutDenied blocks only everywhere:true while the flag is on", (t) => {
@@ -202,7 +207,12 @@ test("middleware fail-closes writes and secret GETs when the flag is on", (t) =>
   assert.ok(invoke("GET", "/logs") instanceof RestrictedError);
   assert.ok(invoke("GET", "/diagnostics") instanceof RestrictedError);
   assert.ok(invoke("GET", "/admin/source-profiles") instanceof RestrictedError);
+  assert.ok(invoke("GET", "/trackers/trakt/connect") instanceof RestrictedError);
+  assert.ok(invoke("POST", "/trackers/trakt/connect") instanceof RestrictedError);
+  assert.ok(invoke("DELETE", "/trackers/trakt/connect") instanceof RestrictedError);
+  assert.ok(invoke("DELETE", "/trackers/trakt") instanceof RestrictedError);
   assert.equal(invoke("GET", "/addons"), undefined);
+  assert.equal(invoke("GET", "/trackers"), undefined);
   assert.equal(invoke("GET", "/catalogs"), undefined);
   assert.equal(invoke("GET", "/downloads"), undefined);
   assert.equal(invoke("POST", "/downloads"), undefined);

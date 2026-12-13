@@ -326,6 +326,55 @@ test("an ordinary account cannot set an MDBList key", async (t) => {
   assert.equal(harness.state.settings.mdblistApiKey, undefined);
 });
 
+test("an administrator can set and clear a public Trakt client id without a verification call", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  let requests = 0;
+  setFetchTransport(async () => {
+    requests += 1;
+    return Response.json({});
+  });
+  t.after(() => setFetchTransport());
+
+  const clientId = "  trakt_client-id_1234567890  ";
+  const saved = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { traktClientId: clientId },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(harness.state.settings.traktClientId, "trakt_client-id_1234567890");
+  assert.equal(requests, 0);
+  const admin = await (await api(harness.base, "/api/settings", { user: "ada" })).json() as Record<string, unknown>;
+  assert.equal(admin.traktClientId, "trakt_client-id_1234567890");
+  const ordinary = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+  assert.equal("traktClientId" in ordinary, false);
+
+  const malformed = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { traktClientId: "too-short" },
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  assert.equal(harness.state.settings.traktClientId, "trakt_client-id_1234567890");
+
+  const forbidden = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { traktClientId: "another_client-id_1234567890" },
+  });
+  assert.equal(forbidden.status, 403);
+
+  const cleared = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "ada",
+    body: { traktClientId: "" },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal("traktClientId" in harness.state.settings, false);
+});
+
 test("a metadata language change rebuilds entries without dropping the file walk", async (t) => {
   const harness = await mount();
   t.after(harness.close);

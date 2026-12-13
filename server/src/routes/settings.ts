@@ -496,6 +496,13 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       mdblistApiKey = String(req.body.mdblistApiKey).trim();
       if (mdblistApiKey) await verifyMdblistKey(mdblistApiKey);
     }
+    let traktClientId: string | undefined;
+    if (req.body.traktClientId !== undefined) {
+      traktClientId = String(req.body.traktClientId).trim();
+      if (traktClientId && !/^[A-Za-z0-9_-]{16,128}$/.test(traktClientId)) {
+        throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+      }
+    }
     const languageBefore = prefsOf(req).uiLanguage;
     const userId = accountIdOf(req);
     const touchesPrefs = PERSONAL_SETTINGS.some((key) => req.body[key] !== undefined);
@@ -697,6 +704,10 @@ export function registerSettingsRoutes(app: express.Application, deps: SettingsD
       if (mdblistApiKey !== undefined) {
         if (mdblistApiKey) state.settings.mdblistApiKey = mdblistApiKey;
         else delete state.settings.mdblistApiKey;
+      }
+      if (traktClientId !== undefined) {
+        if (traktClientId) state.settings.traktClientId = traktClientId;
+        else delete state.settings.traktClientId;
       }
       if (userId && touchesPrefs) mutateData(state, userId, (data) => { data.prefs = prefs; });
       // A save that changes nothing is not written to disk.
