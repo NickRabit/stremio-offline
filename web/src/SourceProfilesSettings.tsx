@@ -131,6 +131,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   const [advanced, setAdvanced] = useState(false);
   const [duplicate, setDuplicate] = useState<DuplicateSession | null>(null);
   const [remove, setRemove] = useState<DeleteSession | null>(null);
+  const canDelete = profiles.filter((profile) => profile.template === "rules").length > 1;
   const rows = [
     { key: "local", name: t("rules.localLibrary") },
     ...remoteLibraries.filter((library) => library.enabled)
@@ -222,7 +223,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     try {
       const loaded = await refresh();
       const fresh = loaded.profiles.find((profile) => profile.id === remove.id);
-      if (!fresh || fresh.nameKey !== undefined) setRemove(null);
+      if (!fresh) setRemove(null);
       else setRemove({ id: fresh.id, revision: fresh.revision, name: profileName(fresh) });
       setDialogError(""); setCanReload(false);
     } catch (error) { setDialogError(describeError(error)); }
@@ -339,13 +340,12 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     {loading && <p className="identify-hint">{t("common.loading")}</p>}
     {loadError && <p className="login-error" role="alert">{loadError}</p>}
     {!loading && <ul className="source-profile-list">{profiles.map((profile) => {
-      const builtIn = profile.nameKey !== undefined;
       return <li key={profile.id} className="source-profile-row" data-profile-id={profile.id}>
         <span><strong>{profileName(profile)}</strong>{profile.parameters && <small>{rulesSummary(profile.parameters)}</small>}</span>
         <span className="source-profile-actions">
           <button type="button" onClick={() => openEdit(profile)}>{t("rules.edit")}</button>
           <button type="button" onClick={() => { setDialogError(""); setDuplicate({ id: profile.id, sourceName: profileName(profile), name: "" }); }}>{t("rules.duplicate")}</button>
-          {!builtIn && <button type="button" onClick={() => { setDialogError(""); setCanReload(false); setRemove({ id: profile.id, revision: profile.revision, name: profileName(profile) }); }}>{t("common.delete")}</button>}
+          {canDelete && <button type="button" onClick={() => { setDialogError(""); setCanReload(false); setRemove({ id: profile.id, revision: profile.revision, name: profileName(profile) }); }}>{t("common.delete")}</button>}
         </span>
       </li>;
     })}</ul>}

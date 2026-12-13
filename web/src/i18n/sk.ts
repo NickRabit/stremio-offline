@@ -1462,6 +1462,7 @@ export const sk: Catalog = {
   "err.sourceProfileNameTaken": "Pravidlá sťahovania s týmto názvom už existujú.",
   "err.sourceProfileInvalid": "Nastavenia pravidiel sťahovania nie sú platné.",
   "err.sourceProfileBuiltIn": "Tieto vstavané pravidlá sťahovania takto zmeniť nemožno.",
+  "err.sourceProfileLastRule": "Aspoň jedno pravidlo sťahovania musí zostať.",
   "err.sourceProfileOperationUnavailable": "Tieto pravidlá sťahovania nie je možné použiť na túto operáciu.",
   "err.sourceProfileOperationForbidden": "Tento účet nesmie použiť tieto pravidlá sťahovania.",
   "err.sourceProviderScopeUnavailable": "Pre tieto pravidlá sťahovania nie je dostupný žiadny povolený zdroj.",

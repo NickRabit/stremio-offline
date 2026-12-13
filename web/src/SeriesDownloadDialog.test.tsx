@@ -2,7 +2,7 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { SeriesDownloadDialog } from "./SeriesDownloadDialog";
+import { resolveSourceProfile, SeriesDownloadDialog } from "./SeriesDownloadDialog";
 import { ChildModeProvider } from "./child-mode";
 import { setLocale } from "./i18n";
 import type { FollowAutoDownload, LibraryView, SourceProfile, Stream } from "./types";
@@ -85,6 +85,12 @@ const selectedProfile = () => host.querySelector<HTMLInputElement>('input[name="
 const primary = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.classList.contains("primary"))!;
 
 describe("SeriesDownloadDialog", () => {
+  it("falls back to the first offered rule when Balanced is missing", () => {
+    const offered = [best, myLanguage];
+    expect(resolveSourceProfile(offered, undefined, false)).toBe(offered[0]);
+    expect(resolveSourceProfile(offered, "missing", false)).toBe(offered[0]);
+  });
+
   it("offers a child only notification following, with no download or retention setup", async () => {
     setupFetch([balanced]);
     await renderDialog({ follow: { create: { metaId: "tt1", name: "Show" } } }, true);

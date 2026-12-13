@@ -1460,6 +1460,7 @@ export const es: Catalog = {
   "err.sourceProfileNameTaken": "Ya existen reglas de descarga con este nombre.",
   "err.sourceProfileInvalid": "La configuración de las reglas de descarga no es válida.",
   "err.sourceProfileBuiltIn": "Estas reglas de descarga integradas no se pueden cambiar de esta forma.",
+  "err.sourceProfileLastRule": "Debe quedar al menos una regla de descarga.",
   "err.sourceProfileOperationUnavailable": "Estas reglas de descarga no se pueden usar para esta operación.",
   "err.sourceProfileOperationForbidden": "Esta cuenta no puede usar estas reglas de descarga.",
   "err.sourceProviderScopeUnavailable": "No hay ninguna fuente autorizada disponible para estas reglas de descarga.",

@@ -5,9 +5,9 @@ import { ForbiddenError } from "../roles.js";
 import {
   declaresStream,
   RULE_PRESETS,
-  SOURCE_PROFILE_IDS,
 } from "../source-profiles.js";
 import { parseDownloadRules, type DownloadRules } from "../download-rules.js";
+import { fallbackRulesProfileId } from "../stream-sort.js";
 import type { State, StoredSourceProfile } from "../store.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
@@ -31,6 +31,9 @@ const invalidProfile = (): AppError =>
 
 const builtInProfile = (): AppError =>
   new AppError("This built-in profile cannot be changed that way.", "err.sourceProfileBuiltIn", 400);
+
+const lastRulesProfile = (): AppError =>
+  new AppError("At least one download rule must remain.", "err.sourceProfileLastRule", 409);
 
 const profileUnavailable = (): AppError =>
   new AppError("That source profile is unavailable.", "err.sourceProfileUnavailable", 404);
@@ -250,15 +253,22 @@ export function registerAdminSourceProfilesRoutes(
         ? Number(req.query.revision)
         : NaN;
       if (revision !== profile.revision) throw staleRevision();
-      if (PRESET_IDS.has(profile.id)) throw builtInProfile();
 
-      state.sourceProfiles = profiles.filter((candidate) => candidate.id !== profile.id);
+      const remainingProfiles = profiles.filter((candidate) => candidate.id !== profile.id);
+      if (profile.template === "rules"
+        && remainingProfiles.every((candidate) => candidate.template !== "rules")) {
+        throw lastRulesProfile();
+      }
+      const fallbackProfileId = fallbackRulesProfileId(remainingProfiles);
+
+      state.sourceProfiles = remainingProfiles;
       state.deletedSourceProfileIds = [...(state.deletedSourceProfileIds ?? []), profile.id];
       for (const data of Object.values(state.userData ?? {})) {
         if (data.prefs.downloadSourceProfile === profile.id) delete data.prefs.downloadSourceProfile;
         if (data.prefs.followSourceProfile === profile.id) delete data.prefs.followSourceProfile;
-        // A source order or playback default that named the deleted rules falls back to Balanced.
-        if (data.prefs.streamSort === `rule:${profile.id}`) data.prefs.streamSort = `rule:${SOURCE_PROFILE_IDS.balanced}`;
+        if (fallbackProfileId && data.prefs.streamSort === `rule:${profile.id}`) {
+          data.prefs.streamSort = `rule:${fallbackProfileId}`;
+        }
         if (data.prefs.defaultRulesProfileId === profile.id) delete data.prefs.defaultRulesProfileId;
       }
     });

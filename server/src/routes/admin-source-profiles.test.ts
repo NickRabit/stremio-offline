@@ -649,7 +649,7 @@ test("PATCH never advances a profile revision beyond the safe-integer limit", as
   assert.equal(harness.store.sourceProfiles().find((profile) => profile.id === VARIANT)?.revision, Number.MAX_SAFE_INTEGER);
 });
 
-test("built-in profiles allow parameter edits but protect their names, identity and deletion", async (t) => {
+test("built-in profiles allow parameter edits and deletion but protect their names and identity", async (t) => {
   const harness = await mount();
   t.after(harness.close);
   const parameters = { ...ruleParameters(), resolution: { min: 1080, max: 1080 } };
@@ -673,14 +673,88 @@ test("built-in profiles allow parameter edits but protect their names, identity 
   assert.equal(rename.status, 400);
   assert.equal(await messageKey(rename), "err.sourceProfileBuiltIn");
 
+  await harness.store.update((state) => {
+    const prefs = state.userData![MEMBER]!.prefs;
+    prefs.downloadSourceProfile = SOURCE_PROFILE_IDS.balanced;
+    prefs.followSourceProfile = SOURCE_PROFILE_IDS.balanced;
+    prefs.streamSort = `rule:${SOURCE_PROFILE_IDS.balanced}`;
+    prefs.defaultRulesProfileId = SOURCE_PROFILE_IDS.balanced;
+  });
   const remove = await api(
     harness.base,
     `/api/admin/source-profiles/${SOURCE_PROFILE_IDS.balanced}?revision=2`,
     { user: ADMIN, method: "DELETE" },
   );
-  assert.equal(remove.status, 400);
-  assert.equal(await messageKey(remove), "err.sourceProfileBuiltIn");
+  assert.equal(remove.status, 204);
+  assert.equal(
+    harness.store.sourceProfiles().some((profile) => profile.id === SOURCE_PROFILE_IDS.balanced),
+    false,
+  );
+  assert.equal(
+    harness.store.deletedSourceProfileIds().filter((id) => id === SOURCE_PROFILE_IDS.balanced).length,
+    1,
+  );
+  assert.equal(Object.hasOwn(harness.store.userData(MEMBER).prefs, "downloadSourceProfile"), false);
+  assert.equal(Object.hasOwn(harness.store.userData(MEMBER).prefs, "followSourceProfile"), false);
+  assert.equal(
+    harness.store.userData(MEMBER).prefs.streamSort,
+    `rule:${SOURCE_PROFILE_IDS.best}`,
+  );
+  assert.equal(
+    Object.hasOwn(harness.store.userData(MEMBER).prefs, "defaultRulesProfileId"),
+    false,
+  );
+});
 
+test("the last rules profile cannot be deleted", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  await harness.store.update((state) => {
+    state.sourceProfiles = state.sourceProfiles?.filter(
+      (profile) => profile.id === SOURCE_PROFILE_IDS.balanced,
+    );
+    state.deletedSourceProfileIds = [
+      SOURCE_PROFILE_IDS.best,
+      SOURCE_PROFILE_IDS.smaller,
+      SOURCE_PROFILE_IDS.myLanguage,
+    ];
+    state.userData![MEMBER]!.prefs.streamSort = `rule:${SOURCE_PROFILE_IDS.balanced}`;
+  });
+  const profilesBefore = structuredClone(harness.store.sourceProfiles());
+  const deletedBefore = structuredClone(harness.store.deletedSourceProfileIds());
+  const prefsBefore = structuredClone(harness.store.userData(MEMBER).prefs);
+
+  const response = await api(
+    harness.base,
+    `/api/admin/source-profiles/${SOURCE_PROFILE_IDS.balanced}?revision=1`,
+    { user: ADMIN, method: "DELETE" },
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal(await messageKey(response), "err.sourceProfileLastRule");
+  assert.deepEqual(harness.store.sourceProfiles(), profilesBefore);
+  assert.deepEqual(harness.store.deletedSourceProfileIds(), deletedBefore);
+  assert.deepEqual(harness.store.userData(MEMBER).prefs, prefsBefore);
+});
+
+test("a deleted preset is not reseeded when the store reloads", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const response = await api(
+    harness.base,
+    `/api/admin/source-profiles/${SOURCE_PROFILE_IDS.balanced}?revision=1`,
+    { user: ADMIN, method: "DELETE" },
+  );
+  assert.equal(response.status, 204);
+
+  const reloaded = new Store(harness.dataDir, path.join(harness.dataDir, "downloads"));
+  await reloaded.load();
+  assert.equal(
+    reloaded.sourceProfiles().some((profile) => profile.id === SOURCE_PROFILE_IDS.balanced),
+    false,
+  );
+  assert.ok(reloaded.deletedSourceProfileIds().includes(SOURCE_PROFILE_IDS.balanced));
 });
 
 test("deleting a variant clears preferences while follows and queued snapshots keep their references", async (t) => {
