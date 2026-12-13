@@ -564,13 +564,19 @@ const configuredBase = (value: string | undefined): string | undefined => {
 };
 
 /** The request's own host, never a forwarded host or a caller-supplied return address.
- *  A proxy that terminates TLS hands us plain HTTP for the same host; a browser page served
- *  over HTTPS on exactly that host says so in its Origin, so the scheme is raised to HTTPS.
- *  It is never lowered, and a different host is never taken from the Origin. */
+ *  A proxy that terminates TLS hands us plain HTTP for the same host. It says so in
+ *  X-Forwarded-Proto, which a TV client's requests carry too, and a browser page served over
+ *  HTTPS on exactly that host says so in its Origin; either raises the scheme to HTTPS. It is
+ *  never lowered, and a different host is never taken from either header. Like the session
+ *  cookie's Secure flag, the forwarded scheme is taken from any peer: it only changes the
+ *  addresses answered to the request that named it. */
 const requestBase = (req: express.Request): string | undefined => {
   const host = req.get("host");
   if (!host || !ADDON_HOST.test(host)) return undefined;
-  const protocol = req.protocol === "https" || (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? "https" : "http";
+  const forwardedProto = req.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const protocol = req.protocol === "https"
+    || (req.socket as { encrypted?: boolean } | undefined)?.encrypted
+    || forwardedProto === "https" ? "https" : "http";
   try {
     const url = new URL(`${protocol}://${host}`);
     if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined;
