@@ -40,9 +40,16 @@ then reads *Direct Stream* and the CPU stays idle. See
 
 A direct stream the browser refuses before its first frame is converted once,
 as a transcode. A browser can also fail to open a file without saying so:
-Chromium keeps requesting byte ranges of some MP4s cut into hundreds of media
-boxes and never reaches their metadata. After 20 seconds of wanting to play
-with no metadata, the player asks for a conversion too. Since such a stall says
+Chromium keeps requesting byte ranges of an MP4 whose media follows the index
+as many separate top-level boxes, and never reaches its metadata. Before
+handing a browser a remote MP4 as it is, the server therefore reads the
+top-level box headers (a few 16-byte range reads, at most three seconds,
+remembered with the inspection). When four or more media boxes follow the
+index in a row, the file is copied into a stream from the start, which plays
+within seconds. Native clients are not checked and still get the file.
+
+Should a direct stream still never load, after 20 seconds of wanting to play
+with no metadata the player asks for a conversion too. Since such a stall says
 nothing against the codecs, the server copies the streams first and transcodes
 only if the copy is refused as well. Time spent paused does not count.
 
