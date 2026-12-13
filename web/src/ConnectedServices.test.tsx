@@ -216,6 +216,56 @@ describe("TraktAccountCard", () => {
     expect(onNotify).toHaveBeenCalledWith(en["trakt.disconnected"]);
   });
 
+  it("syncs on request, re-reads while the server is reading and says when it is done", async () => {
+    const linkView = (over: object) => ({
+      provider: "trakt" as const, serviceUserName: "ada", state: "ok" as const,
+      linkedAt: "2026-12-13T11:00:00.000Z", pending: 0, couldNotSend: 0, ...over,
+    });
+    const answers = [
+      overview({ links: [linkView({ lastSyncAt: "2026-12-13T10:00:00.000Z", syncing: false, skipped: 2 })] }),
+      overview({ links: [linkView({ lastSyncAt: "2026-12-13T10:00:00.000Z", syncing: true })] }),
+      overview({ links: [linkView({ lastSyncAt: "2026-12-13T12:00:00.000Z", syncing: false })] }),
+    ];
+    let reads = 0;
+    let posts = 0;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/trackers") return Promise.resolve(json(answers[Math.min(reads++, answers.length - 1)]));
+      if (url === "/api/trackers/trakt/sync" && init?.method === "POST") { posts += 1; return Promise.resolve(empty()); }
+      if (url === "/api/trackers/trakt/connect") return Promise.resolve(json({ status: "none" }));
+      throw new Error(`unexpected ${url}`);
+    }));
+    const onNotify = vi.fn();
+    await render({ onNotify });
+    expect(host.textContent).toContain("Last synced");
+    expect(host.textContent).toContain(en["trakt.skipped"].replace("{count}", "2"));
+
+    await click(en["trakt.syncNow"]);
+    expect(posts).toBe(1);
+    expect(host.textContent).toContain(en["trakt.syncing"]);
+    expect(button(en["trakt.syncNow"])?.disabled).toBe(true);
+    expect(onNotify).not.toHaveBeenCalled();
+
+    await advance(3_000);
+    expect(reads).toBe(3);
+    expect(host.textContent).not.toContain(en["trakt.syncing"]);
+    expect(onNotify).toHaveBeenCalledWith(en["trakt.synced"]);
+    await advance(10_000);
+    expect(reads).toBe(3);
+  });
+
+  it("says when Trakt history was not read yet and offers a sync", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json(overview({
+      links: [{
+        provider: "trakt", serviceUserName: "ada", state: "ok",
+        linkedAt: "2026-12-13T11:00:00.000Z", pending: 0, couldNotSend: 0,
+      }],
+    })))));
+    await render();
+    expect(host.textContent).toContain(en["trakt.notSynced"]);
+    expect(button(en["trakt.syncNow"])).toBeTruthy();
+  });
+
   it("shows a broken link and lets the account connect it again", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json(overview({
       links: [{
