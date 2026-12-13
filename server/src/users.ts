@@ -133,6 +133,8 @@ export interface UserData {
   watchedFloors?: Record<string, unknown>;
   /** Tracker deliveries waiting for one account. Shape pinned in trackers/types.ts. */
   trackerOutbox?: Record<string, unknown>;
+  /** Trakt views at or before this time were cleared here and must not return by import. */
+  watchHistoryClearedAt?: string;
   /** One account's own state for verified media-server items, keyed by their remote progress
    *  key. Kept apart from `progress` so filesystem and catalogue parsers never read a remote
    *  id as a path or a series. Absent until the first write, so older state keeps its shape. */

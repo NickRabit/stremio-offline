@@ -6,6 +6,7 @@ import type { TrackerConnect } from "./connect.js";
 import { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
 import { TrackerService } from "./service.js";
+import type { TrackerSync } from "./sync.js";
 import type { TraktClient } from "./trakt-client.js";
 import type { OutboxEntry, TrackerLink, TrackerTokens } from "./types.js";
 import type { TrackerWorker } from "./worker.js";
@@ -113,6 +114,8 @@ function fixture(options: {
   let cancelled = 0;
   const connect = { cancel: () => { cancelled += 1; } } as unknown as TrackerConnect;
   const worker = { couldNotSend: () => 2 } as unknown as TrackerWorker;
+  let syncing = false;
+  const sync = { running: () => syncing } as unknown as TrackerSync;
   const service = new TrackerService({
     store,
     links: linkStore,
@@ -120,6 +123,7 @@ function fixture(options: {
     client,
     gate,
     worker,
+    sync,
     connect,
     accountActive: () => active,
   });
@@ -134,9 +138,36 @@ function fixture(options: {
     attempts: () => removeUserAttempts,
     storeUpdates: () => storeUpdates,
     setActive(value: boolean) { active = value; },
+    setSyncing(value: boolean) { syncing = value; },
     cancelled: () => cancelled,
   };
 }
+
+test("overview reports the stored sync and whether a sync is running", () => {
+  const state = fixture();
+  state.links.set("trakt", {
+    ...state.links.get("trakt")!,
+    sync: {
+      at: "2026-01-02T00:00:00.000Z",
+      imported: 7,
+      skipped: 2,
+    },
+  });
+  state.setSyncing(true);
+  const overview = state.service.overview(USER);
+  assert.deepEqual(overview.links[0], {
+    provider: "trakt",
+    serviceUserName: "old",
+    state: "ok",
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    pending: 1,
+    couldNotSend: 2,
+    lastSyncAt: "2026-01-02T00:00:00.000Z",
+    imported: 7,
+    skipped: 2,
+    syncing: true,
+  });
+});
 
 test("completeLink stores the slug, user name and tokens", async () => {
   const state = fixture();

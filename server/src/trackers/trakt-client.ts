@@ -6,6 +6,43 @@ import type { OutboxEntry, TrackerTokens } from "./types.js";
 const AUTH_BASE = "https://auth.trakt.tv";
 const API_BASE = "https://api.trakt.tv";
 const MAX_JSON_BYTES = 256 * 1024;
+const MAX_READ_BYTES = 4 * 1024 * 1024;
+
+export interface Page<T> {
+  items: T[];
+  pageCount: number;
+  dropped: number;
+}
+
+export interface TraktIds {
+  imdb?: string;
+  tmdb?: number;
+}
+
+export interface TraktWatchedMovie {
+  plays: number;
+  lastWatchedAt?: string;
+  movie: { ids: TraktIds };
+}
+
+export interface TraktWatchedShow {
+  show: { ids: TraktIds };
+  seasons: Array<{
+    number: number;
+    episodes: Array<{
+      number: number;
+      plays: number;
+      lastWatchedAt?: string;
+    }>;
+  }>;
+}
+
+export interface TraktHistoryEvent {
+  watchedAt?: string;
+  movie?: { ids: TraktIds };
+  show?: { ids: TraktIds };
+  episode?: { season: number; number: number };
+}
 
 export interface TraktClientOptions {
   clientId: () => string | undefined;
@@ -40,6 +77,109 @@ function tokenCount(value: unknown): number {
     sum + (Array.isArray(item) ? item.length : typeof item === "number" && Number.isFinite(item) ? item : 0), 0);
 }
 
+const finiteNonNegativeInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+interface ParseResult<T> {
+  value?: T;
+  dropped: number;
+}
+
+function idsOf(value: unknown): TraktIds | undefined {
+  if (!isRecord(value)) return undefined;
+  const imdb = typeof value.imdb === "string" && /^tt\d+$/.test(value.imdb) ? value.imdb : undefined;
+  const tmdb = finiteNonNegativeInteger(value.tmdb) && value.tmdb > 0 ? value.tmdb : undefined;
+  return imdb || tmdb !== undefined ? { ...(imdb ? { imdb } : {}), ...(tmdb !== undefined ? { tmdb } : {}) } : undefined;
+}
+
+function watchedMovie(value: unknown): ParseResult<TraktWatchedMovie> {
+  if (!isRecord(value) || !finiteNonNegativeInteger(value.plays) || value.plays < 1
+    || !isRecord(value.movie) || (value.last_watched_at !== undefined && typeof value.last_watched_at !== "string")) {
+    return { dropped: 1 };
+  }
+  const ids = idsOf(value.movie.ids);
+  return ids ? {
+    value: {
+      plays: value.plays,
+      ...(value.last_watched_at !== undefined ? { lastWatchedAt: value.last_watched_at } : {}),
+      movie: { ids },
+    },
+    dropped: 0,
+  } : { dropped: 1 };
+}
+
+function watchedShow(value: unknown): ParseResult<TraktWatchedShow> {
+  if (!isRecord(value) || !isRecord(value.show) || !Array.isArray(value.seasons)) return { dropped: 1 };
+  const ids = idsOf(value.show.ids);
+  if (!ids) return { dropped: 1 };
+  const seasons: TraktWatchedShow["seasons"] = [];
+  let dropped = 0;
+  for (const rawSeason of value.seasons) {
+    if (!isRecord(rawSeason) || !finiteNonNegativeInteger(rawSeason.number) || !Array.isArray(rawSeason.episodes)) {
+      dropped += 1;
+      continue;
+    }
+    const episodes: TraktWatchedShow["seasons"][number]["episodes"] = [];
+    for (const rawEpisode of rawSeason.episodes) {
+      if (!isRecord(rawEpisode) || !finiteNonNegativeInteger(rawEpisode.number)
+        || !finiteNonNegativeInteger(rawEpisode.plays) || rawEpisode.plays < 1
+        || (rawEpisode.last_watched_at !== undefined && typeof rawEpisode.last_watched_at !== "string")) {
+        dropped += 1;
+        continue;
+      }
+      episodes.push({
+        number: rawEpisode.number,
+        plays: rawEpisode.plays,
+        ...(rawEpisode.last_watched_at !== undefined ? { lastWatchedAt: rawEpisode.last_watched_at } : {}),
+      });
+    }
+    seasons.push({ number: rawSeason.number, episodes });
+  }
+  return { value: { show: { ids }, seasons }, dropped };
+}
+
+function historyEvent(value: unknown, kind: "movies" | "episodes"): ParseResult<TraktHistoryEvent> {
+  if (!isRecord(value) || (value.watched_at !== undefined && typeof value.watched_at !== "string")) return { dropped: 1 };
+  if (kind === "movies") {
+    if (!isRecord(value.movie)) return { dropped: 1 };
+    const ids = idsOf(value.movie.ids);
+    return ids ? {
+      value: {
+        ...(value.watched_at !== undefined ? { watchedAt: value.watched_at } : {}),
+        movie: { ids },
+      },
+      dropped: 0,
+    } : { dropped: 1 };
+  }
+  if (!isRecord(value.show) || !isRecord(value.episode)
+    || !finiteNonNegativeInteger(value.episode.season) || !finiteNonNegativeInteger(value.episode.number)) {
+    return { dropped: 1 };
+  }
+  const ids = idsOf(value.show.ids);
+  return ids ? {
+    value: {
+      ...(value.watched_at !== undefined ? { watchedAt: value.watched_at } : {}),
+      show: { ids },
+      episode: { season: value.episode.season, number: value.episode.number },
+    },
+    dropped: 0,
+  } : { dropped: 1 };
+}
+
+function parsedPage<T>(body: unknown, parse: (entry: unknown) => ParseResult<T>, response: Response): Page<T> {
+  if (!Array.isArray(body)) throw new TraktError(200, "server");
+  const items: T[] = [];
+  let dropped = 0;
+  for (const entry of body) {
+    const result = parse(entry);
+    if (result.value) items.push(result.value);
+    dropped += result.dropped;
+  }
+  const header = response.headers.get("x-pagination-page-count")?.trim();
+  const parsed = header && /^\d+$/.test(header) ? Number(header) : 1;
+  return { items, pageCount: Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1, dropped };
+}
+
 export class TraktClient {
   private readonly fetchImpl: FetchLike;
 
@@ -72,9 +212,9 @@ export class TraktClient {
     }
   }
 
-  private async json(response: Response, signal?: AbortSignal): Promise<unknown> {
+  private async json(response: Response, signal?: AbortSignal, limit = MAX_JSON_BYTES): Promise<unknown> {
     try {
-      const bytes = await readLimitedBody(response, MAX_JSON_BYTES, signal);
+      const bytes = await readLimitedBody(response, limit, signal);
       return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -207,6 +347,71 @@ export class TraktClient {
       throw new TraktError(200, "server");
     }
     return { slug: value.ids.slug, username: value.username };
+  }
+
+  async lastActivities(
+    accessToken: string,
+    signal?: AbortSignal,
+  ): Promise<{ moviesWatchedAt?: string; episodesWatchedAt?: string }> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/last_activities`, {
+      method: "GET",
+      headers: this.headers(clientId, accessToken),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal, MAX_READ_BYTES);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    const movies = isRecord(value.movies) && typeof value.movies.watched_at === "string"
+      ? value.movies.watched_at
+      : undefined;
+    const episodes = isRecord(value.episodes) && typeof value.episodes.watched_at === "string"
+      ? value.episodes.watched_at
+      : undefined;
+    return {
+      ...(movies ? { moviesWatchedAt: movies } : {}),
+      ...(episodes ? { episodesWatchedAt: episodes } : {}),
+    };
+  }
+
+  async watchedMovies(accessToken: string, page: number, signal?: AbortSignal): Promise<Page<TraktWatchedMovie>> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watched/movies?page=${page}&limit=250`, {
+      method: "GET",
+      headers: this.headers(clientId, accessToken),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    return parsedPage(await this.json(response, signal, MAX_READ_BYTES), watchedMovie, response);
+  }
+
+  async watchedShows(accessToken: string, page: number, signal?: AbortSignal): Promise<Page<TraktWatchedShow>> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watched/shows?page=${page}&limit=250`, {
+      method: "GET",
+      headers: this.headers(clientId, accessToken),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    return parsedPage(await this.json(response, signal, MAX_READ_BYTES), watchedShow, response);
+  }
+
+  async history(
+    accessToken: string,
+    kind: "movies" | "episodes",
+    startAt: string,
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<Page<TraktHistoryEvent>> {
+    const clientId = this.clientId();
+    const query = new URLSearchParams({ start_at: startAt, page: String(page), limit: "250" });
+    const response = await this.request(`${API_BASE}/sync/history/${kind}?${query}`, {
+      method: "GET",
+      headers: this.headers(clientId, accessToken),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    return parsedPage(
+      await this.json(response, signal, MAX_READ_BYTES),
+      (entry) => historyEvent(entry, kind),
+      response,
+    );
   }
 
   async addHistory(

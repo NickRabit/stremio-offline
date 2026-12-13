@@ -1,0 +1,451 @@
+import { log } from "../logger.js";
+import type { Store } from "../store.js";
+import type { UserData } from "../users.js";
+import { watchedItemKey, watchedItemsOf, type WatchedItem } from "../watch-history.js";
+import type { LifecycleGate } from "./lifecycle-gate.js";
+import type { TrackerLinkStore } from "./link-store.js";
+import {
+  TraktError,
+  type Page,
+  type TraktClient,
+  type TraktHistoryEvent,
+  type TraktIds,
+  type TraktWatchedMovie,
+  type TraktWatchedShow,
+} from "./trakt-client.js";
+import type { TrackerProvider, TrackerSyncState } from "./types.js";
+import { ensureFreshTokens } from "./worker.js";
+
+export interface ImportedWatch {
+  kind: "movie" | "episode";
+  ids: TraktIds;
+  season: number;
+  episode: number;
+  plays: number;
+  lastWatchedAt?: string;
+}
+
+interface RunState {
+  userId: string;
+  kind: "full" | "incremental";
+  imported: number;
+  skipped: number;
+  rateRetries: number;
+  generation: number;
+}
+
+const DEFAULT_RATE_WAIT_MS = 60_000;
+const MIN_CALL_GAP_MS = 1000;
+const TICK_FIRST_MS = 5 * 60_000;
+const TICK_EVERY_MS = 3 * 60 * 60_000;
+
+const titleIds = (ids: TraktIds): { canonical: string; aliases: string[] } | undefined => {
+  const imdb = typeof ids.imdb === "string" && /^tt\d+$/.test(ids.imdb) ? ids.imdb : undefined;
+  const tmdb = Number.isInteger(ids.tmdb) && Number(ids.tmdb) > 0 ? `tmdb:${ids.tmdb}` : undefined;
+  const canonical = imdb ?? tmdb;
+  return canonical ? { canonical, aliases: [canonical, ...(tmdb && tmdb !== canonical ? [tmdb] : [])] } : undefined;
+};
+
+const latest = (current: string | undefined, incoming: string): string => {
+  if (!current) return incoming;
+  const a = Date.parse(current);
+  const b = Date.parse(incoming);
+  return Number.isFinite(a) && Number.isFinite(b) && a >= b ? current : incoming;
+};
+
+export function applyImported(
+  data: UserData,
+  items: readonly ImportedWatch[],
+  provider: TrackerProvider,
+  now: Date,
+): { written: number; skipped: number } {
+  const current = watchedItemsOf(data);
+  const next = { ...current };
+  const clearedAt = typeof data.watchHistoryClearedAt === "string"
+    ? Date.parse(data.watchHistoryClearedAt)
+    : undefined;
+  const at = now.toISOString();
+  let written = 0;
+  let skipped = 0;
+
+  for (const item of items) {
+    const ids = titleIds(item.ids);
+    const lastPlayedAt = item.lastWatchedAt === undefined ? Number.NaN : Date.parse(item.lastWatchedAt);
+    if (!ids || !Number.isFinite(lastPlayedAt) || !Number.isInteger(item.plays) || item.plays < 1) {
+      skipped += 1;
+      continue;
+    }
+    if (clearedAt !== undefined && Number.isFinite(clearedAt) && lastPlayedAt <= clearedAt) continue;
+
+    const key = ids.aliases
+      .map((id) => watchedItemKey(item.kind, id, item.season, item.episode))
+      .find((candidate) => Object.prototype.hasOwnProperty.call(current, candidate));
+    const previous = key ? current[key] : undefined;
+    const updatedAt = previous ? Date.parse(previous.updatedAt) : Number.NaN;
+    if (previous?.played === 0 && Number.isFinite(updatedAt) && updatedAt > lastPlayedAt) continue;
+
+    if (previous?.played === 1) {
+      const plays = Math.max(Number.isInteger(previous.plays) ? previous.plays : 0, item.plays);
+      const lastPlayed = latest(previous.lastPlayed, item.lastWatchedAt!);
+      if (plays === previous.plays && lastPlayed === previous.lastPlayed) continue;
+      next[key!] = { ...previous, plays, lastPlayed, updatedAt: at };
+      written += 1;
+      continue;
+    }
+
+    next[key ?? watchedItemKey(item.kind, ids.canonical, item.season, item.episode)] = {
+      played: 1,
+      plays: item.plays,
+      lastPlayed: item.lastWatchedAt,
+      origin: `import:${provider}`,
+      updatedAt: at,
+    } satisfies WatchedItem;
+    written += 1;
+  }
+
+  if (written) data.watched = next;
+  return { written, skipped };
+}
+
+function importedMovie(movie: TraktWatchedMovie): ImportedWatch {
+  return {
+    kind: "movie",
+    ids: movie.movie.ids,
+    season: 0,
+    episode: 0,
+    plays: movie.plays,
+    lastWatchedAt: movie.lastWatchedAt,
+  };
+}
+
+function importedShow(show: TraktWatchedShow): ImportedWatch[] {
+  return show.seasons.flatMap((season) => season.episodes.map((episode) => ({
+    kind: "episode" as const,
+    ids: show.show.ids,
+    season: season.number,
+    episode: episode.number,
+    plays: episode.plays,
+    lastWatchedAt: episode.lastWatchedAt,
+  })));
+}
+
+function importedHistory(event: TraktHistoryEvent, kind: "movies" | "episodes"): ImportedWatch | undefined {
+  if (kind === "movies" && event.movie) {
+    return {
+      kind: "movie",
+      ids: event.movie.ids,
+      season: 0,
+      episode: 0,
+      plays: 1,
+      lastWatchedAt: event.watchedAt,
+    };
+  }
+  if (kind === "episodes" && event.show && event.episode) {
+    return {
+      kind: "episode",
+      ids: event.show.ids,
+      season: event.episode.season,
+      episode: event.episode.number,
+      plays: 1,
+      lastWatchedAt: event.watchedAt,
+    };
+  }
+  return undefined;
+}
+
+export class TrackerSync {
+  private readonly clock: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly runningRuns = new Map<string, Promise<void>>();
+  private readonly queued = new Set<string>();
+  private readonly lastCallAt = new Map<string, number>();
+  private readonly waiters = new Set<() => void>();
+  private readonly seenUsers = new Set<string>();
+  private started = false;
+  private stopping = false;
+  private tickToken = 0;
+
+  constructor(private readonly deps: {
+    store: Store;
+    links: TrackerLinkStore;
+    client: TraktClient;
+    gate: LifecycleGate;
+    accountActive(userId: string): boolean;
+    clock?: () => number;
+    setTimer?: (fn: () => void, ms: number) => unknown;
+  }) {
+    this.clock = deps.clock ?? Date.now;
+    this.setTimer = deps.setTimer ?? ((fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref?.();
+      return timer;
+    });
+  }
+
+  start(): void {
+    if (this.started || this.stopping) return;
+    this.started = true;
+    this.scheduleTick(TICK_FIRST_MS);
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true;
+    this.started = false;
+    this.tickToken += 1;
+    for (const wake of [...this.waiters]) wake();
+    await Promise.all([...this.seenUsers].map((userId) => this.deps.gate.cancel(userId)));
+    await Promise.allSettled(this.runningRuns.values());
+  }
+
+  request(userId: string): void {
+    if (this.stopping || this.queued.has(userId) || this.runningRuns.has(userId)
+      || !this.deps.accountActive(userId) || !this.deps.links.link(userId, "trakt")) return;
+    this.seenUsers.add(userId);
+    this.queued.add(userId);
+    this.setTimer(() => {
+      if (this.stopping || !this.queued.delete(userId)) return;
+      this.launch(userId);
+    }, 0);
+  }
+
+  running(userId: string): boolean {
+    return this.queued.has(userId) || this.runningRuns.has(userId);
+  }
+
+  private scheduleTick(ms: number): void {
+    if (!this.started || this.stopping) return;
+    const token = ++this.tickToken;
+    this.setTimer(() => {
+      if (token !== this.tickToken || !this.started || this.stopping) return;
+      for (const userId of this.deps.links.userIds()) this.request(userId);
+      this.scheduleTick(TICK_EVERY_MS);
+    }, ms);
+  }
+
+  private launch(userId: string): void {
+    if (this.stopping || this.runningRuns.has(userId)) return;
+    const run = this.run(userId).finally(() => {
+      this.runningRuns.delete(userId);
+    });
+    this.runningRuns.set(userId, run);
+  }
+
+  private activeLink(userId: string, provider: TrackerProvider, signal: AbortSignal) {
+    if (this.stopping || signal.aborted || !this.deps.accountActive(userId)) return undefined;
+    const link = this.deps.links.link(userId, provider);
+    return link?.state === "needs-sign-in" ? undefined : link;
+  }
+
+  private canContinue(run: RunState, signal: AbortSignal): boolean {
+    return this.deps.gate.generation(run.userId) === run.generation
+      && this.activeLink(run.userId, "trakt", signal) !== undefined;
+  }
+
+  private async wait(ms: number): Promise<void> {
+    if (this.stopping) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        this.waiters.delete(done);
+        resolve();
+      };
+      this.waiters.add(done);
+      this.setTimer(done, Math.max(0, ms));
+    });
+  }
+
+  private async pace(userId: string): Promise<void> {
+    const previous = this.lastCallAt.get(userId);
+    if (previous !== undefined) {
+      const remaining = MIN_CALL_GAP_MS - (this.clock() - previous);
+      if (remaining > 0) await this.wait(remaining);
+    }
+    this.lastCallAt.set(userId, this.clock());
+  }
+
+  private async attempt<T>(
+    run: RunState,
+    work: (tokens: string, signal: AbortSignal) => Promise<T>,
+  ): Promise<T | undefined> {
+    while (!this.stopping) {
+      if (this.deps.gate.generation(run.userId) !== run.generation) return undefined;
+      try {
+        return await this.deps.gate.run(run.userId, async (signal) => {
+          if (!this.canContinue(run, signal)) return undefined;
+          try {
+            const tokens = await ensureFreshTokens({
+              links: this.deps.links,
+              client: this.deps.client,
+              clock: this.clock,
+              activeLink: (userId, provider, activeSignal) =>
+                this.deps.gate.generation(run.userId) === run.generation
+                  ? this.activeLink(userId, provider, activeSignal)
+                  : undefined,
+              beforeRequest: () => this.pace(run.userId),
+            }, run.userId, "trakt", signal);
+            if (!tokens) return undefined;
+            await this.pace(run.userId);
+            if (!this.canContinue(run, signal)) return undefined;
+            return await work(tokens.accessToken, signal);
+          } catch (error) {
+            if (error instanceof TraktError && (error.code === "unauthorized" || error.code === "limit")
+              && this.canContinue(run, signal)) {
+              await this.deps.links.setState(
+                run.userId,
+                "trakt",
+                error.code === "unauthorized" ? "needs-sign-in" : "limit",
+              );
+            }
+            throw error;
+          }
+        });
+      } catch (error) {
+        if (this.stopping) return undefined;
+        if (error instanceof TraktError && error.code === "rate" && run.rateRetries < 3) {
+          run.rateRetries += 1;
+          await this.wait(error.retryAfterMs ?? DEFAULT_RATE_WAIT_MS);
+          continue;
+        }
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  private async applyPage(
+    run: RunState,
+    load: (token: string, signal: AbortSignal) => Promise<Page<ImportedWatch>>,
+  ): Promise<Page<ImportedWatch> | undefined> {
+    let blocked = false;
+    const page = await this.attempt(run, async (token, signal) => {
+      const loaded = await load(token, signal);
+      if (!this.canContinue(run, signal)) return undefined;
+      await this.deps.store.update((state) => {
+        if (!this.canContinue(run, signal)) {
+          blocked = true;
+          return false;
+        }
+        const data = state.userData?.[run.userId];
+        if (!data) {
+          blocked = true;
+          return false;
+        }
+        const result = applyImported(data, loaded.items, "trakt", new Date(this.clock()));
+        run.imported += result.written;
+        run.skipped += result.skipped + loaded.dropped;
+        return result.written === 0 ? false : undefined;
+      });
+      return loaded;
+    });
+    return blocked ? undefined : page;
+  }
+
+  private async readAllPages(
+    run: RunState,
+    load: (token: string, page: number, signal: AbortSignal) => Promise<Page<ImportedWatch>>,
+  ): Promise<boolean> {
+    for (let page = 1; ; page += 1) {
+      const loaded = await this.applyPage(run, (token, signal) => load(token, page, signal));
+      if (!loaded) return false;
+      if (page >= loaded.pageCount) return true;
+    }
+  }
+
+  private async storedSync(run: RunState, sync: TrackerSyncState): Promise<boolean> {
+    return this.deps.gate.run(run.userId, async (signal) => {
+      if (!this.canContinue(run, signal)) return false;
+      await this.deps.links.setSync(run.userId, "trakt", sync);
+      return true;
+    });
+  }
+
+  private async full(run: RunState): Promise<boolean> {
+    const activities = await this.attempt(run, async (token, signal) =>
+      this.deps.client.lastActivities(token, signal));
+    if (!activities) return false;
+
+    const movies = await this.readAllPages(run, async (token, page, signal) => {
+      const result = await this.deps.client.watchedMovies(token, page, signal);
+      return { ...result, items: result.items.map(importedMovie) };
+    });
+    if (!movies) return false;
+    const shows = await this.readAllPages(run, async (token, page, signal) => {
+      const result = await this.deps.client.watchedShows(token, page, signal);
+      return { ...result, items: result.items.flatMap(importedShow) };
+    });
+    if (!shows) return false;
+
+    return this.storedSync(run, {
+      at: new Date(this.clock()).toISOString(),
+      ...activities,
+      imported: run.imported,
+      skipped: run.skipped,
+    });
+  }
+
+  private historyStart(stored: string | undefined, fallbackAt: string): string {
+    const fallback = Date.parse(fallbackAt);
+    const cursor = Date.parse(stored ?? "");
+    return new Date((Number.isFinite(cursor) ? cursor : Number.isFinite(fallback) ? fallback : this.clock()) - 60_000).toISOString();
+  }
+
+  private async incremental(run: RunState, sync: TrackerSyncState): Promise<boolean> {
+    const activities = await this.attempt(run, async (token, signal) =>
+      this.deps.client.lastActivities(token, signal));
+    if (!activities) return false;
+
+    for (const [kind, current] of [
+      ["movies", activities.moviesWatchedAt],
+      ["episodes", activities.episodesWatchedAt],
+    ] as const) {
+      const previous = kind === "movies" ? sync.moviesWatchedAt : sync.episodesWatchedAt;
+      if (current === previous) continue;
+      const startAt = this.historyStart(previous, sync.at);
+      const read = await this.readAllPages(run, async (token, page, signal) => {
+        const result = await this.deps.client.history(token, kind, startAt, page, signal);
+        return {
+          ...result,
+          items: result.items.flatMap((event) => {
+            const imported = importedHistory(event, kind);
+            return imported ? [imported] : [];
+          }),
+        };
+      });
+      if (!read) return false;
+    }
+
+    return this.storedSync(run, {
+      at: new Date(this.clock()).toISOString(),
+      ...activities,
+      imported: run.imported,
+      skipped: run.skipped,
+    });
+  }
+
+  private async run(userId: string): Promise<void> {
+    if (this.stopping || !this.deps.accountActive(userId)) return;
+    const link = this.deps.links.link(userId, "trakt");
+    if (!link || link.state === "needs-sign-in") return;
+    const kind = link.sync ? "incremental" : "full";
+    const run: RunState = {
+      userId,
+      kind,
+      imported: 0,
+      skipped: 0,
+      rateRetries: 0,
+      generation: this.deps.gate.generation(userId),
+    };
+    try {
+      if (link.sync) await this.incremental(run, link.sync);
+      else await this.full(run);
+    } catch {
+      // A failed run keeps the previous cursor and runs again on the next tick.
+    } finally {
+      log("INFO", "Tracker sync finished", {
+        userId,
+        kind,
+        imported: run.imported,
+        skipped: run.skipped,
+      });
+    }
+  }
+}

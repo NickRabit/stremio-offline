@@ -520,6 +520,7 @@ test("DELETE /api/progress clears watched rows and floors", async (t) => {
   assert.equal((await api(harness.base, "/api/progress", { method: "DELETE", user: ALICE })).status, 204);
   assert.deepEqual(harness.data(ALICE).watched, {});
   assert.deepEqual(harness.data(ALICE).watchedFloors, {});
+  assert.ok(Number.isFinite(Date.parse(harness.data(ALICE).watchHistoryClearedAt!)));
 });
 
 test("GET /api/watched/title reads films through aliases and series with their marker", async (t) => {

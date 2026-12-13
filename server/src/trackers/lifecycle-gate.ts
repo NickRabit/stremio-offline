@@ -39,6 +39,10 @@ export class LifecycleGate {
     return result;
   }
 
+  generation(userId: string): number {
+    return this.state(userId).epoch;
+  }
+
   async cancel(userId: string): Promise<void> {
     const state = this.state(userId);
     state.epoch += 1;

@@ -4,9 +4,11 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import { AppError, messageKeyOf } from "../errors.js";
+import { ForbiddenError, isChildAllowed } from "../roles.js";
 import type { TrackerConnect, ConnectStatus } from "../trackers/connect.js";
 import type { TrackerService } from "../trackers/service.js";
 import type { TrackerLinkStore } from "../trackers/link-store.js";
+import type { TrackerSync } from "../trackers/sync.js";
 import { TraktError } from "../trackers/trakt-client.js";
 import { registerTrackerRoutes, type TrackerRoutesDeps } from "./trackers.js";
 
@@ -24,6 +26,8 @@ async function mount(t: { after(fn: () => Promise<void>): void }) {
     cancelled: [] as string[],
     started: [] as string[],
     disconnected: [] as string[],
+    syncRequests: [] as string[],
+    trackerLinked: true,
   };
   const connect = {
     start: async (userId: string) => {
@@ -56,10 +60,14 @@ async function mount(t: { after(fn: () => Promise<void>): void }) {
         linkedAt: "2026-01-01T00:00:00.000Z",
         pending: 2,
         couldNotSend: 1,
+        syncing: false,
       }],
     }),
     disconnect: async (userId: string) => { state.disconnected.push(userId); },
   } as unknown as TrackerService;
+  const sync = {
+    request: (userId: string) => { state.syncRequests.push(userId); },
+  } as unknown as TrackerSync;
   const deps = {
     store: {},
     needsSetup: () => false,
@@ -76,7 +84,13 @@ async function mount(t: { after(fn: () => Promise<void>): void }) {
     stopContentAccess: async () => undefined,
     connect,
     service,
-    links: { enabled: () => state.enabled } as unknown as TrackerLinkStore,
+    sync,
+    links: {
+      enabled: () => state.enabled,
+      link: (_userId: string, provider: "trakt") => state.trackerLinked && provider === "trakt"
+        ? {} as ReturnType<TrackerLinkStore["link"]>
+        : undefined,
+    } as unknown as TrackerLinkStore,
     secrets: {
       keyConfigured: () => state.keyConfigured,
       put: async () => {
@@ -89,6 +103,13 @@ async function mount(t: { after(fn: () => Promise<void>): void }) {
     clientId: () => state.clientId,
   } as unknown as TrackerRoutesDeps;
   const app = express();
+  app.use((req, _res, next) => {
+    if (req.header("x-child") === "1" && !isChildAllowed(req.method, req.path.replace(/^\/api/, ""), true)) {
+      next(new ForbiddenError());
+      return;
+    }
+    next();
+  });
   registerTrackerRoutes(app, deps);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -124,6 +145,7 @@ test("ordinary account routes use the session account and never expose tracker s
       linkedAt: "2026-01-01T00:00:00.000Z",
       pending: 2,
       couldNotSend: 1,
+      syncing: false,
     }],
   });
 
@@ -144,8 +166,31 @@ test("ordinary account routes use the session account and never expose tracker s
   assert.equal(disconnected.status, 204);
   assert.deepEqual(harness.state.disconnected, [BOB]);
 
+  const sync = await api(harness.base, "/api/trackers/trakt/sync", "POST");
+  assert.equal(sync.status, 202);
+  assert.deepEqual(harness.state.syncRequests, [BOB]);
+
   const wire = JSON.stringify([overviewBody]);
   for (const secret of ["accessToken", "refreshToken", "secretRef"]) assert.equal(wire.includes(secret), false);
+});
+
+test("Sync now refuses an account with no Trakt link", async (t) => {
+  const harness = await mount(t);
+  harness.state.trackerLinked = false;
+  const response = await api(harness.base, "/api/trackers/trakt/sync", "POST");
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.trackerNotLinked");
+  assert.deepEqual(harness.state.syncRequests, []);
+});
+
+test("Sync now is forbidden for a child account", async (t) => {
+  const harness = await mount(t);
+  const response = await fetch(`${harness.base}/api/trackers/trakt/sync`, {
+    method: "POST",
+    headers: { "x-user": BOB, "x-child": "1" },
+  });
+  assert.equal(response.status, 403);
+  assert.deepEqual(harness.state.syncRequests, []);
 });
 
 test("tracker routes map unavailable storage, missing configuration and Trakt failures", async (t) => {

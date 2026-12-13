@@ -161,6 +161,7 @@ test("ALLOWED_MUTATIONS covers the demo writes and omits configuration", () => {
   assert.equal(isAllowedMutation("DELETE", "/remote-libraries/rlib_00000000000000000000000000000001"), false);
   assert.equal(isAllowedMutation("POST", "/trackers/trakt/connect"), false);
   assert.equal(isAllowedMutation("DELETE", "/trackers/trakt/connect"), false);
+  assert.equal(isAllowedMutation("POST", "/trackers/trakt/sync"), false);
   assert.equal(isAllowedMutation("DELETE", "/trackers/trakt"), false);
 });
 
@@ -210,6 +211,7 @@ test("middleware fail-closes writes and secret GETs when the flag is on", (t) =>
   assert.ok(invoke("GET", "/trackers/trakt/connect") instanceof RestrictedError);
   assert.ok(invoke("POST", "/trackers/trakt/connect") instanceof RestrictedError);
   assert.ok(invoke("DELETE", "/trackers/trakt/connect") instanceof RestrictedError);
+  assert.ok(invoke("POST", "/trackers/trakt/sync") instanceof RestrictedError);
   assert.ok(invoke("DELETE", "/trackers/trakt") instanceof RestrictedError);
   assert.equal(invoke("GET", "/addons"), undefined);
   assert.equal(invoke("GET", "/trackers"), undefined);

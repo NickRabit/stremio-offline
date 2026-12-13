@@ -3365,4 +3365,5 @@ export const ptBR: Catalog = {
   "err.trackerBusy": "Há muitas conexões do Trakt aguardando aprovação. Tente novamente em alguns minutos.",
   "err.trackerUnreachable": "Não foi possível acessar o Trakt. Tente novamente mais tarde.",
   "err.trackerReplaced": "Um login mais recente no Trakt substituiu este.",
+  "err.trackerNotLinked": "O Trakt não está conectado a esta conta.",
 };

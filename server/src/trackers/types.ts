@@ -1,6 +1,14 @@
 export type TrackerProvider = "trakt";
 export type TrackerLinkState = "ok" | "needs-sign-in" | "limit";
 
+export interface TrackerSyncState {
+  at: string;
+  moviesWatchedAt?: string;
+  episodesWatchedAt?: string;
+  imported: number;
+  skipped: number;
+}
+
 export interface TrackerLink {
   userId: string;
   provider: TrackerProvider;
@@ -10,6 +18,7 @@ export interface TrackerLink {
   expiresAt: string;
   state: TrackerLinkState;
   linkedAt: string;
+  sync?: TrackerSyncState;
 }
 
 export interface TrackerTokens {

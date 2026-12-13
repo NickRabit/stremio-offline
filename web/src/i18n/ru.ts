@@ -3382,4 +3382,5 @@ export const ru: Catalog = {
   "err.trackerBusy": "Слишком много подключений Trakt ожидают подтверждения. Повторите попытку через несколько минут.",
   "err.trackerUnreachable": "Не удалось связаться с Trakt. Повторите попытку позже.",
   "err.trackerReplaced": "Этот вход в Trakt заменён более новым.",
+  "err.trackerNotLinked": "Trakt не подключён к этому аккаунту.",
 };

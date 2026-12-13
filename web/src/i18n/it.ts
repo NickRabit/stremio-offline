@@ -3365,4 +3365,5 @@ export const it: Catalog = {
   "err.trackerBusy": "Troppe connessioni Trakt sono in attesa di approvazione. Riprova tra qualche minuto.",
   "err.trackerUnreachable": "Impossibile raggiungere Trakt. Riprova più tardi.",
   "err.trackerReplaced": "Un accesso a Trakt più recente ha sostituito questo.",
+  "err.trackerNotLinked": "Trakt non è connesso a questo account.",
 };

@@ -69,6 +69,39 @@ test("save survives a reload and tokens decrypt with the saved binding", async (
   assert.deepEqual(await restarted.tokens("usr_00000001", "trakt"), tokens());
 });
 
+test("a row without sync loads and setSync round-trips", async (t) => {
+  const state = await fixture(t);
+  await state.store.save(link(), tokens());
+  assert.equal(state.store.link("usr_00000001", "trakt")?.sync, undefined);
+  await state.store.setSync("usr_00000001", "trakt", {
+    at: "2026-01-02T00:00:00.000Z",
+    moviesWatchedAt: "2026-01-01T00:00:00.000Z",
+    imported: 3,
+    skipped: 1,
+  });
+  const restarted = await state.reopen();
+  await restarted.load();
+  assert.deepEqual(restarted.link("usr_00000001", "trakt")?.sync, {
+    at: "2026-01-02T00:00:00.000Z",
+    moviesWatchedAt: "2026-01-01T00:00:00.000Z",
+    imported: 3,
+    skipped: 1,
+  });
+});
+
+test("a malformed sync field is dropped without dropping the link", async (t) => {
+  const state = await fixture(t);
+  await state.store.save(link(), tokens());
+  const row = await state.database.get<{ data: string }>("SELECT data FROM tracker_links");
+  await state.database.run("UPDATE tracker_links SET data = ?", [
+    JSON.stringify({ ...JSON.parse(row!.data), sync: { at: 1, imported: "many" } }),
+  ]);
+  const restarted = await state.reopen();
+  await restarted.load();
+  assert.equal(restarted.link("usr_00000001", "trakt")?.serviceUserName, "ada");
+  assert.equal(restarted.link("usr_00000001", "trakt")?.sync, undefined);
+});
+
 test("replaceTokens is on disk before it resolves", async (t) => {
   const state = await fixture(t);
   await state.store.save(link(), tokens());

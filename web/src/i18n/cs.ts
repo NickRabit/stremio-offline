@@ -3435,4 +3435,5 @@ export const cs: Catalog = {
   "err.trackerBusy": "Na potvrzení čeká příliš mnoho připojení k Traktu. Zkuste to za pár minut.",
   "err.trackerUnreachable": "Trakt není dostupný. Zkuste to později.",
   "err.trackerReplaced": "Novější přihlášení k Traktu nahradilo toto.",
+  "err.trackerNotLinked": "Trakt není k tomuto účtu připojený.",
 };

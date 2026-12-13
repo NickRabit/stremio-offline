@@ -3365,4 +3365,5 @@ export const de: Catalog = {
   "err.trackerBusy": "Zu viele Trakt-Verbindungen warten auf Bestätigung. Versuchen Sie es in einigen Minuten erneut.",
   "err.trackerUnreachable": "Trakt konnte nicht erreicht werden. Versuchen Sie es später erneut.",
   "err.trackerReplaced": "Eine neuere Trakt-Anmeldung hat diese ersetzt.",
+  "err.trackerNotLinked": "Trakt ist nicht mit diesem Konto verbunden.",
 };

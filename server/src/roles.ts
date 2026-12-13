@@ -133,6 +133,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/trackers\/trakt\/connect$/ },
   { method: "GET", pattern: /^\/trackers\/trakt\/connect$/ },
   { method: "DELETE", pattern: /^\/trackers\/trakt\/connect$/ },
+  { method: "POST", pattern: /^\/trackers\/trakt\/sync$/ },
   { method: "DELETE", pattern: /^\/trackers\/trakt$/ },
   // Browsing and playing.
   { method: "GET", pattern: /^\/library$/ },

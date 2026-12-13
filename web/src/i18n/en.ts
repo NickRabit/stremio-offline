@@ -3428,4 +3428,5 @@ export const en = {
   "err.trackerBusy": "Too many Trakt connections are waiting. Try again in a few minutes.",
   "err.trackerUnreachable": "Trakt could not be reached. Try again later.",
   "err.trackerReplaced": "A newer Trakt sign-in replaced this one.",
+  "err.trackerNotLinked": "Trakt is not connected to this account.",
 };

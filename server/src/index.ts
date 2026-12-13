@@ -174,6 +174,7 @@ import { TrackerConnect } from "./trackers/connect.js";
 import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
 import { TrackerService } from "./trackers/service.js";
+import { TrackerSync } from "./trackers/sync.js";
 import { TraktClient } from "./trackers/trakt-client.js";
 import { TrackerWorker } from "./trackers/worker.js";
 import { answerMediaFailure, failureCode, isMediaBytesPath, mediaFailureStatus } from "./media-failure.js";
@@ -321,10 +322,22 @@ const trackerWorker = new TrackerWorker({
   gate: trackerGate,
   accountActive: trackerAccountActive,
 });
+let trackerSync!: TrackerSync;
 let trackerService: TrackerService;
 const trackerConnect = new TrackerConnect({
   client: trackerClient,
-  complete: (userId, tokens, signal) => trackerService.completeLink(userId, tokens, signal),
+  complete: async (userId, tokens, signal) => {
+    const username = await trackerService.completeLink(userId, tokens, signal);
+    trackerSync.request(userId);
+    return username;
+  },
+});
+trackerSync = new TrackerSync({
+  store,
+  links: trackerLinks,
+  client: trackerClient,
+  gate: trackerGate,
+  accountActive: trackerAccountActive,
 });
 trackerService = new TrackerService({
   store,
@@ -333,11 +346,13 @@ trackerService = new TrackerService({
   client: trackerClient,
   gate: trackerGate,
   worker: trackerWorker,
+  sync: trackerSync,
   connect: trackerConnect,
   accountActive: trackerAccountActive,
 });
 if (trackerLinks.enabled()) {
   trackerWorker.start();
+  trackerSync.start();
   void trackerService.reconcile().catch((error: unknown) => {
     log("WARN", "Tracker startup cleanup failed", { reason: error instanceof Error ? error.message : String(error) });
   });
@@ -1310,6 +1325,7 @@ registerTrackerRoutes(app, {
   ...routeContext,
   connect: trackerConnect,
   service: trackerService,
+  sync: trackerSync,
   links: trackerLinks,
   secrets: trackerSecrets,
   clientId: () => traktClientId(store.settings()),
@@ -4037,7 +4053,7 @@ const flushDatabaseStores = async () => {
 };
 const trackerShutdown = async () => {
   trackerConnect.stop();
-  await trackerWorker.stop();
+  await Promise.all([trackerWorker.stop(), trackerSync.stop()]);
 };
 const shutdown = createShutdown({
   inFlight,

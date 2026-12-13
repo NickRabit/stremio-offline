@@ -6,6 +6,7 @@ import type { TrackerConnect } from "./connect.js";
 import type { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
 import { outboxOf } from "./outbox.js";
+import type { TrackerSync } from "./sync.js";
 import type { TraktClient } from "./trakt-client.js";
 import type { TrackerLinkState, TrackerProvider, TrackerTokens } from "./types.js";
 import type { TrackerWorker } from "./worker.js";
@@ -17,6 +18,10 @@ export interface TrackerLinkView {
   linkedAt: string;
   pending: number;
   couldNotSend: number;
+  lastSyncAt?: string;
+  syncing: boolean;
+  imported?: number;
+  skipped?: number;
 }
 
 export interface TrackerOverview {
@@ -58,6 +63,7 @@ export class TrackerService {
     client: TraktClient;
     gate: LifecycleGate;
     worker: TrackerWorker;
+    sync: TrackerSync;
     connect: TrackerConnect;
     accountActive(userId: string): boolean;
   }) {}
@@ -76,6 +82,12 @@ export class TrackerService {
         linkedAt: link.linkedAt,
         pending,
         couldNotSend: this.deps.worker.couldNotSend(userId),
+        ...(link.sync ? {
+          lastSyncAt: link.sync.at,
+          imported: link.sync.imported,
+          skipped: link.sync.skipped,
+        } : {}),
+        syncing: this.deps.sync.running(userId),
       }];
     });
     return {

@@ -1113,12 +1113,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     res.status(204).end();
   }));
   app.delete("/api/progress", asyncRoute(async (req, res) => {
+    const clearedAt = new Date().toISOString();
     await updateData(req, (data) => {
       data.progress = {};
       data.watchedSeries = {};
       data.watchedTitles = {};
       data.watched = {};
       data.watchedFloors = {};
+      data.watchHistoryClearedAt = clearedAt;
     });
     log("INFO", "Watch history cleared");
     res.status(204).end();
