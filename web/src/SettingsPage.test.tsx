@@ -86,6 +86,7 @@ const render = async (
   role: Session["role"] = "user",
   profiles: SourceProfile[] | null = sourceProfiles,
   deviceStreamSort: string | null = null,
+  sessionOver: Partial<Session> = {},
 ) => {
   const onSave = vi.fn(() => Promise.resolve());
   const onDeviceStreamSort = vi.fn();
@@ -94,7 +95,7 @@ const render = async (
     root.render(<SettingsPage build={null} restricted={restricted} settings={settings(over)} search={null}
       deviceStreamSort={deviceStreamSort} onDeviceStreamSort={onDeviceStreamSort}
       onSearch={vi.fn()} languages={[{ code: "en", name: "English" }]} libraries={[]} addons={addonFixtures}
-      session={{ username: "bob", role }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
+      session={{ username: "bob", role, ...sessionOver }} onSession={vi.fn()} onSave={onSave} sourceProfiles={profiles}
       onImported={vi.fn(() => Promise.resolve())} onLibrariesChanged={vi.fn()} onAddonsChanged={onAddonsChanged}
       onNotify={vi.fn()} onError={vi.fn()}/>);
   });
@@ -544,6 +545,53 @@ describe("SettingsPage search and external opens", () => {
       .find((button) => button.textContent?.trim() === en["mdblist.replaceKey"])!;
     await act(async () => { save.click(); await Promise.resolve(); });
     expect(onSave).toHaveBeenCalledWith({ mdblistApiKey: "mdblist-key" });
+  });
+
+  it("keeps the Trakt card away from a child account and makes no tracker request", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      const notifications = notificationStub(url);
+      if (notifications) return notifications;
+      if (url.includes("/api/home/layout")) {
+        return Promise.resolve(json({ rows: [], layout: { order: [], hidden: [], feeds: [] } }));
+      }
+      return Promise.resolve(json({ saveHistory: true, liveSearch: true, defaultOrder: "source", recent: [] }));
+    }));
+    await render({}, false, "user", sourceProfiles, null, { child: true });
+    await selectTab("Account");
+    expect(host.querySelector(".trakt-section")).toBeNull();
+    expect(calls).not.toContain("/api/trackers");
+  });
+
+  it("saves and removes the Trakt client id in Services", async () => {
+    const confirmMock = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmMock);
+    const { onSave } = await render({ traktClientId: "client-id-1234567890" }, false, "admin");
+    await selectTab(en["settings.section.services"]);
+    const section = [...host.querySelectorAll<HTMLElement>(".credentials-section")]
+      .find((candidate) => candidate.textContent?.includes(en["traktAdmin.title"]))!;
+    expect(section.textContent).toContain(en["traktAdmin.own"]);
+    const input = section.querySelector<HTMLInputElement>(`input[aria-label="${en["traktAdmin.clientId"]}"]`)!;
+    expect(input.type).toBe("text");
+    expect(section.querySelector<HTMLAnchorElement>('a[href="https://app.trakt.tv/oauth/applications/new"]')).not.toBeNull();
+    expect(section.querySelector("code")?.textContent).toBe("urn:ietf:wg:oauth:2.0:oob");
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "replacement-client-id-123");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["common.save"])!;
+    await act(async () => { save.click(); await Promise.resolve(); });
+    expect(onSave).toHaveBeenCalledWith({ traktClientId: "replacement-client-id-123" });
+
+    const remove = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["common.remove"])!;
+    await act(async () => { remove.click(); await Promise.resolve(); });
+    expect(confirmMock).toHaveBeenCalledWith(en["traktAdmin.removeConfirm"]);
+    expect(onSave).toHaveBeenCalledWith({ traktClientId: "" });
   });
 
   it("keeps the MDBList key read-only for a restricted account", async () => {

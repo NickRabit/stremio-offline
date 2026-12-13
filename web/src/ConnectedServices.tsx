@@ -1,0 +1,240 @@
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { Link2 } from "lucide-react";
+import { renderSVG } from "uqr";
+import { api, ApiError } from "./api";
+import { useI18n } from "./i18n";
+import { SettingsSectionHead } from "./settings-ui";
+import type { TrackerConnectStatus, TrackerOverview } from "./types";
+
+const POLL_MS = 3_000;
+
+const trackersUnavailable = (error: unknown) =>
+  error instanceof ApiError && error.status === 409 && error.messageKey === "err.trackersUnavailable";
+
+export function TraktAccountCard(props: {
+  restricted: boolean;
+  trackProgress: boolean;
+  admin: boolean;
+  onOpenServices(): void;
+  onNotify(text: string): void;
+  onError(error: unknown): void;
+}): JSX.Element | null {
+  const { restricted, trackProgress, admin, onOpenServices, onNotify, onError } = props;
+  const { t } = useI18n();
+  const [overview, setOverview] = useState<TrackerOverview | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [connectStatus, setConnectStatus] = useState<TrackerConnectStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(false);
+  const overviewGeneration = useRef(0);
+  const pollGeneration = useRef(0);
+  const pollTimer = useRef<number | undefined>(undefined);
+  const notifyRef = useRef(onNotify);
+  const errorRef = useRef(onError);
+  notifyRef.current = onNotify;
+  errorRef.current = onError;
+
+  const clearPoll = () => {
+    window.clearTimeout(pollTimer.current);
+    pollTimer.current = undefined;
+  };
+
+  const loadOverview = async (): Promise<boolean> => {
+    const request = ++overviewGeneration.current;
+    try {
+      const next = await api.trackers();
+      if (!mounted.current || request !== overviewGeneration.current) return false;
+      setUnavailable(false);
+      setOverview(next);
+      return true;
+    } catch (error) {
+      if (!mounted.current || request !== overviewGeneration.current) return false;
+      if (trackersUnavailable(error)) {
+        setOverview(null);
+        setUnavailable(true);
+      } else {
+        errorRef.current(error);
+      }
+      return false;
+    }
+  };
+
+  const schedulePoll = () => {
+    clearPoll();
+    const generation = ++pollGeneration.current;
+    pollTimer.current = window.setTimeout(() => {
+      pollTimer.current = undefined;
+      void poll(generation);
+    }, POLL_MS);
+  };
+
+  const acceptStatus = (next: TrackerConnectStatus) => {
+    clearPoll();
+    pollGeneration.current += 1;
+    setConnectStatus(next);
+    if (next.status === "pending") {
+      schedulePoll();
+      return;
+    }
+    if (next.status === "linked") {
+      notifyRef.current(t("trakt.linkedNotice", { name: next.serviceUserName }));
+      void loadOverview().then(() => {
+        if (mounted.current) setConnectStatus((current) => current === next ? null : current);
+      });
+    }
+  };
+
+  const poll = async (generation: number) => {
+    if (!mounted.current || generation !== pollGeneration.current) return;
+    try {
+      const next = await api.traktConnectStatus();
+      if (!mounted.current || generation !== pollGeneration.current) return;
+      acceptStatus(next);
+    } catch (error) {
+      if (!mounted.current || generation !== pollGeneration.current) return;
+      clearPoll();
+      pollGeneration.current += 1;
+      errorRef.current(error);
+    }
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    void loadOverview();
+    // A code started before the page was left is still being polled by the server: pick it
+    // up again rather than offer a second Connect. Restricted mode refuses this read.
+    if (!restricted) {
+      const generation = ++pollGeneration.current;
+      void api.traktConnectStatus().then((next) => {
+        if (!mounted.current || generation !== pollGeneration.current) return;
+        if (next.status === "pending") acceptStatus(next);
+      }).catch(() => undefined);
+    }
+    return () => {
+      mounted.current = false;
+      overviewGeneration.current += 1;
+      pollGeneration.current += 1;
+      clearPoll();
+    };
+  }, []);
+
+  const start = async () => {
+    clearPoll();
+    pollGeneration.current += 1;
+    setBusy(true);
+    try {
+      const next = await api.startTraktConnect();
+      if (mounted.current) acceptStatus(next);
+    } catch (error) {
+      if (mounted.current) errorRef.current(error);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    clearPoll();
+    pollGeneration.current += 1;
+    setBusy(true);
+    try {
+      await api.cancelTraktConnect();
+      if (mounted.current) setConnectStatus(null);
+    } catch (error) {
+      if (mounted.current) errorRef.current(error);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    if (!confirm(t("trakt.disconnectConfirm"))) return;
+    setBusy(true);
+    try {
+      await api.disconnectTrakt();
+      if (!mounted.current) return;
+      notifyRef.current(t("trakt.disconnected"));
+      await loadOverview();
+    } catch (error) {
+      if (mounted.current) errorRef.current(error);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const pending = connectStatus?.status === "pending" ? connectStatus : null;
+  const qr = useMemo(() => pending
+    ? renderSVG(pending.verificationUrl, { ecc: "M", border: 1 })
+    : "", [pending]);
+  const link = overview?.links?.find((candidate) => candidate.provider === "trakt");
+  const linkedName = link?.serviceUserName
+    ?? (connectStatus?.status === "linked" ? connectStatus.serviceUserName : undefined);
+  const finalStatus = connectStatus && (connectStatus.status === "denied"
+    || connectStatus.status === "expired"
+    || connectStatus.status === "failed") ? connectStatus : null;
+  const canConnect = !restricted && overview?.clientIdConfigured === true && overview.keyAvailable;
+  const connectButton = () => <button type="button" className="primary" disabled={busy} onClick={() => void start()}>
+    {t("trakt.connect")}
+  </button>;
+
+  return <section className="panel settings-section trakt-section">
+    <SettingsSectionHead icon={<Link2/>} title={t("trakt.title")} text={t("trakt.sectionText")}/>
+    {unavailable
+      ? <p>{t("trakt.unavailable")}</p>
+      : !overview
+        ? <p className="credentials-status muted" role="status">{t("common.loading")}</p>
+        : pending
+          ? <>
+            <p>{t("trakt.codeLead")}</p>
+            <code className="trakt-code">{pending.userCode}</code>
+            <p><a href={pending.verificationUrl} target="_blank" rel="noreferrer">{pending.verificationUrl}</a></p>
+            {qr && <img className="two-factor-qr phone-sign-in-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)}
+              alt="" data-link={pending.verificationUrl}/>}
+            <p className="credentials-status" role="status">{t("trakt.waiting")}</p>
+            {!restricted && <div className="setting-actions">
+              <button type="button" disabled={busy} onClick={() => void cancel()}>{t("common.cancel")}</button>
+            </div>}
+          </>
+          : finalStatus
+            ? <>
+              <p className="notice" role="status">
+                {t(finalStatus.status === "denied" ? "trakt.denied"
+                  : finalStatus.status === "expired" ? "trakt.expired" : "trakt.failed")}
+              </p>
+              {canConnect && <div className="setting-actions">{connectButton()}</div>}
+            </>
+            : linkedName
+              ? <>
+                <p className="credentials-status" role="status">{t("trakt.linkedAs", { name: linkedName })}</p>
+                {link?.state === "needs-sign-in" && <p className="notice">{t("trakt.needsSignIn")}</p>}
+                {link?.state === "limit" && <p className="notice">{t("trakt.limit")}</p>}
+                {(link?.pending ?? 0) > 0 && <p>{t("trakt.pending", { count: link!.pending })}</p>}
+                {(link?.couldNotSend ?? 0) > 0 && <p>{t("trakt.couldNotSend", { count: link!.couldNotSend })}</p>}
+                <small className="setting-note">{t("trakt.mediaServersNote")}</small>
+                {!trackProgress && <p className="notice">{t("trakt.trackingOff")}</p>}
+                {!restricted && <div className="setting-actions">
+                  {link?.state === "needs-sign-in" && connectButton()}
+                  <button type="button" className="danger" disabled={busy} onClick={() => void disconnect()}>
+                    {t("trakt.disconnect")}
+                  </button>
+                </div>}
+              </>
+              : <>
+                {!overview.enabled
+                  ? <p>{t("trakt.unavailable")}</p>
+                  : <>
+                    {!overview.clientIdConfigured && <>
+                      <p>{t("trakt.noClientId")}</p>
+                      {!restricted && admin && <div className="setting-actions">
+                        <button type="button" onClick={onOpenServices}>{t("trakt.openServices")}</button>
+                      </div>}
+                    </>}
+                    {!overview.keyAvailable && <p>{t("trakt.noKey")}</p>}
+                    {overview.clientIdConfigured && overview.keyAvailable && <>
+                        <p>{t("trakt.notLinked")}</p>
+                        {canConnect && <div className="setting-actions">{connectButton()}</div>}
+                    </>}
+                  </>}
+              </>}
+    <small className="setting-note">{t("trakt.attribution")}</small>
+  </section>;
+}
