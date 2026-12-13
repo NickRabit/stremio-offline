@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { releaseMediaElement, HLS_PLAYER_CONFIG, canRecoverDecode, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchRemuxStart, waitForSeekable } from "./player-hls";
+import { releaseMediaElement, HLS_PLAYER_CONFIG, canRecoverDecode, ignoreHlsErrorDuringRestart, planDecodeRecovery, planSeek, recordDecodeRecover, watchDirectStart, watchRemuxStart, waitForSeekable, DIRECT_START_TIMEOUT_MS } from "./player-hls";
 
 describe("HLS_PLAYER_CONFIG", () => {
   it("keeps the forward buffer short enough that an 8x remux burst should not fill MSE", () => {
@@ -111,6 +111,58 @@ describe("releaseMediaElement", () => {
   });
 });
 
+
+describe("watchDirectStart", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("calls a start that never reaches its metadata stuck, once", () => {
+    vi.useFakeTimers();
+    const stuck = vi.fn();
+    watchDirectStart({ readyState: 0, error: null }, () => true, () => true, stuck);
+    vi.advanceTimersByTime(DIRECT_START_TIMEOUT_MS - 500);
+    expect(stuck).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(stuck).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(stuck).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a start that reaches its metadata late alone", () => {
+    vi.useFakeTimers();
+    const video = { readyState: 0, error: null };
+    const stuck = vi.fn();
+    watchDirectStart(video, () => true, () => true, stuck);
+    vi.advanceTimersByTime(19_000);
+    video.readyState = 1;
+    vi.advanceTimersByTime(60_000);
+    expect(stuck).not.toHaveBeenCalled();
+  });
+
+  it("counts only the time the viewer wants to play", () => {
+    vi.useFakeTimers();
+    let playing = false;
+    const stuck = vi.fn();
+    watchDirectStart({ readyState: 0, error: null }, () => true, () => playing, stuck);
+    vi.advanceTimersByTime(120_000);
+    expect(stuck).not.toHaveBeenCalled();
+    playing = true;
+    vi.advanceTimersByTime(DIRECT_START_TIMEOUT_MS);
+    expect(stuck).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["error", "replaced", "cancelled"])("stays quiet after %s", (change) => {
+    vi.useFakeTimers();
+    const video: { readyState: number; error: MediaError | null } = { readyState: 0, error: null };
+    let current = true;
+    const stuck = vi.fn();
+    const cancel = watchDirectStart(video, () => current, () => true, stuck);
+    if (change === "error") video.error = { code: 4 } as MediaError;
+    if (change === "replaced") current = false;
+    if (change === "cancelled") cancel();
+    vi.advanceTimersByTime(60_000);
+    expect(stuck).not.toHaveBeenCalled();
+  });
+});
 
 describe("watchRemuxStart", () => {
   afterEach(() => vi.useRealTimers());

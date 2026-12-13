@@ -633,7 +633,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.post("/api/playback/:id/escalate", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     beforeConversion(id);
-    const value = await playback.escalate(id, Number(req.body.time) || 0);
+    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true);
     guardOwned(id);
     res.json(playbackResponse(value));
   }));

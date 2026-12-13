@@ -910,10 +910,15 @@ export class PlaybackManager {
 
   /** The browser refused what the server sent. Repeating it is pointless: the copy is dropped
    * and the session starts again as a real transcode. */
-  async escalate(id: string, time: number) {
+  async escalate(id: string, time: number, stalled = false) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(() => {
+      // A direct start that never loaded says nothing against the codecs: the file is copied into
+      // a stream the browser can take, and only a refusal of that copy costs a transcode.
+      if (stalled && session.mode === "direct" && !session.copyRejected) {
+        return this.restart(session, time, "Direct play never started, converting instead");
+      }
       const first = !session.copyRejected;
       session.copyRejected = true;
       return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error");

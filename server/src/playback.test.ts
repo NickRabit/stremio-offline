@@ -2781,6 +2781,22 @@ test("escalate from direct play converts instead of handing the file over again"
   assert.equal(session.mode, "transcode");
 });
 
+test("a direct start that never loaded is copied, not transcoded", async () => {
+  const manager = new PlaybackManager(tmp("test-playback")) as any;
+  const session = remuxSession(manager, { mode: "direct" });
+  const spawned = stubSpawn(manager, session);
+
+  const restarted = await manager.escalate("escalated", 612, true);
+
+  assert.equal(restarted.mode, "remux");
+  assert.equal(session.copyRejected, undefined);
+  assert.deepEqual(spawned, [612]);
+  // The copy refused as well: only now is the picture transcoded.
+  const again = await manager.escalate("escalated", 612, true);
+  assert.equal(again.mode, "transcode");
+  assert.equal(session.copyRejected, true);
+});
+
 test("escalate on a native direct session converts instead of handing the file over again", async () => {
   const manager = new PlaybackManager(tmp("test-native-escalate")) as any;
   const session = remuxSession(manager, { capabilities: nativeCaps, mode: "direct" });
