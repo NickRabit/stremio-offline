@@ -204,9 +204,9 @@ class ApiClient(
   /** The version `/api/status` reports, read for the Settings screen's mismatch line. */
   override suspend fun serverVersion(): String = status().version
 
-  suspend fun login(username: String, password: String): LoginResult {
+  suspend fun login(username: String, password: String, deviceName: String? = null): LoginResult {
     val started = System.currentTimeMillis()
-    val payload = json.encodeToString(LoginRequest.serializer(), LoginRequest(username, password, true))
+    val payload = json.encodeToString(LoginRequest.serializer(), LoginRequest(username, password, true, deviceName))
     call(Request.Builder().url(address.resolve("/api/auth/login")).post(payload.toRequestBody(mediaType)).build())
       .closing { response ->
         val body = readBody(response)
@@ -246,13 +246,14 @@ class ApiClient(
       }
   }
 
-  suspend fun loginCode(challenge: String, code: String): LoginResult {
+  suspend fun loginCode(challenge: String, code: String, deviceName: String? = null): LoginResult {
     val started = System.currentTimeMillis()
     val normalized = code.trim().replace(" ", "")
     val field = if (normalized.length == 6 && normalized.all { it in '0'..'9' }) "code" else "recoveryCode"
     val payload = buildJsonObject {
       put("challenge", challenge)
       put(field, normalized)
+      if (deviceName != null) put("deviceName", deviceName)
     }.toString()
     call(Request.Builder().url(address.resolve("/api/auth/login/code")).post(payload.toRequestBody(mediaType)).build())
       .closing { response ->

@@ -194,4 +194,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE watched_floors (user_id TEXT NOT NULL, title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (user_id, title_id)) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 24,
+    statements: [
+      "ALTER TABLE sign_in_attempts ADD COLUMN device_name TEXT",
+    ],
+  },
 ];

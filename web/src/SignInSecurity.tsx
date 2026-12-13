@@ -28,11 +28,28 @@ type RulesResponse = ({ available: true } & SignInRulesValue) | Unavailable;
 const hostRange = (source: string) => `${source}${source.includes(":") ? "/128" : "/32"}`;
 const activeBan = (ban: BanRule) => ban.expiresAt === null || ban.expiresAt > Date.now();
 
-function NamedText({ message, name }: { message: Key; name: string }) {
+function NamedText({ message, name, device }: { message: Key; name: string; device?: string }) {
   const text = t(message);
-  const marker = "{name}";
-  const at = text.indexOf(marker);
-  return at < 0 ? text : <>{text.slice(0, at)}<bdi>{name}</bdi>{text.slice(at + marker.length)}</>;
+  const parts: Array<string | { value: string }> = [];
+  let rest = text;
+  while (rest) {
+    const nameAt = rest.indexOf("{name}");
+    const deviceAt = device === undefined ? -1 : rest.indexOf("{device}");
+    const at = [nameAt, deviceAt].filter((position) => position >= 0).sort((left, right) => left - right)[0];
+    if (at === undefined) {
+      parts.push(rest);
+      break;
+    }
+    parts.push(rest.slice(0, at));
+    if (at === nameAt) {
+      parts.push({ value: name });
+      rest = rest.slice(at + "{name}".length);
+    } else {
+      parts.push({ value: device! });
+      rest = rest.slice(at + "{device}".length);
+    }
+  }
+  return <>{parts.map((part, index) => typeof part === "string" ? part : <bdi key={index}>{part.value}</bdi>)}</>;
 }
 
 function Attempt({ item }: { item: SignInItem }) {
@@ -48,7 +65,11 @@ function Attempt({ item }: { item: SignInItem }) {
         ? <NamedText message="stats.signIns.account" name={item.account.username}/>
         : item.outcome !== "success" ? t("stats.signIns.noAccount") : null}
     </span>
-    <span className="stats-signins-device">{item.device}</span>
+    <span className="stats-signins-device">
+      {item.deviceName
+        ? <NamedText message="stats.signIns.namedDevice" name={item.deviceName} device={item.device}/>
+        : item.device}
+    </span>
     {item.newAddress && <span className="stats-signins-badge">{t("stats.signIns.newAddress")}</span>}
     {item.newDevice && <span className="stats-signins-badge">{t("stats.signIns.newDevice")}</span>}
   </li>;

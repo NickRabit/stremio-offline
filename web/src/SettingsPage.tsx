@@ -24,6 +24,7 @@ import { SignInAttemptsSettings, SignInRulesSettings } from "./SignInRulesSettin
 import { TwoFactorRequirement } from "./TwoFactorRequirement";
 import { resolveStreamSort } from "./streams";
 import { applicableDeviceStreamSort } from "./device-stream-sort";
+import { deviceName, rememberDeviceName } from "./device-name";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
@@ -353,6 +354,7 @@ const SETTINGS_NARROW_QUERY = "(max-width: 900px)";
 export function SettingsPage({ build, restricted = false, settings, deviceStreamSort, onDeviceStreamSort, search, onSearch, languages, libraries = [], addons, session, onSession, onSave, onImported, onLibrariesChanged, onAddonsChanged, onNotify, onError, sourceProfiles, onSourceProfilesChanged }: { onSourceProfilesChanged?: () => void; build: BuildInfo | null; restricted?: boolean; settings: AppSettings; deviceStreamSort?: string | null; onDeviceStreamSort?: (value: string | null) => void; search: SearchState | null; onSearch: (state: SearchState) => void; languages: Array<{ code: string; name: string }>; libraries?: LibraryView[]; addons: Addon[]; session: Session; onSession: (session: Session) => void; onSave: (patch: SettingsPatch) => Promise<void>; onImported: (backup: unknown) => Promise<void>; onLibrariesChanged: () => void; onAddonsChanged: () => Promise<void>; onNotify: (message: string) => void; onError: (error: unknown) => void; sourceProfiles: SourceProfile[] | null }) {
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
+  const [savedDeviceName, setSavedDeviceName] = useState(() => deviceName() ?? "");
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
   const admin = session.role === "admin";
   const sections = visibleSettingsSections({ admin, restricted });
@@ -604,6 +606,19 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
               {t("settings.uiScaleLimited", { percent: uiScalePercent.format(effectiveUiScaleValue) })}
             </small>}
           </div>
+        </SettingControl>
+        <SettingControl title={t("settings.deviceName")} text={t("settings.deviceNameHint")}>
+          <input
+            aria-label={t("settings.deviceName")}
+            maxLength={40}
+            placeholder={t("settings.deviceNamePlaceholder")}
+            value={savedDeviceName}
+            onBlur={() => rememberDeviceName(savedDeviceName)}
+            onChange={(event) => setSavedDeviceName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") rememberDeviceName(savedDeviceName);
+            }}
+          />
         </SettingControl>
       </section>}
       {section === "appearance" && <section className="panel settings-section appearance-section">

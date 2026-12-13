@@ -20,6 +20,7 @@ class TvPreferencesTest {
   @Before
   fun clearDeviceStreamSort() {
     preferences().deviceStreamSort = null
+    preferences().deviceName = null
   }
 
   @Test
@@ -31,5 +32,16 @@ class TvPreferencesTest {
 
     preferences.deviceStreamSort = null
     assertNull(preferences.deviceStreamSort)
+  }
+
+  @Test
+  fun `deviceName round trips and null removes it`() {
+    val preferences = preferences()
+
+    preferences.deviceName = "Living room TV"
+    assertEquals("Living room TV", preferences.deviceName)
+
+    preferences.deviceName = null
+    assertNull(preferences.deviceName)
   }
 }

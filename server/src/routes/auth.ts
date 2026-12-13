@@ -295,6 +295,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const client = clientAddress(req);
     const from = clientAddressLabel(client);
     const userAgent = req.get("user-agent");
+    const deviceName = req.body?.deviceName;
     const refusal = await checkSourceBan(res, client, userAgent);
     if (refusal) return refusal;
     const clientKey = clientAddressKey(client);
@@ -349,6 +350,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
             typedName: username,
             ...(account ? { userId: account.id } : {}),
             userAgent,
+            deviceName,
           }, lockKey);
           return { kind: "wrong", event, locked: false };
         }
@@ -359,6 +361,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
             typedName: username,
             userId: signIn.id,
             userAgent,
+            deviceName,
           });
           return {
             kind: "challenge",
@@ -377,6 +380,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           typedName: username,
           userId: signIn.id,
           userAgent,
+          deviceName,
         });
         const lifetimeMs = remember ? sessionLifetimeMs(signIn) : 24 * 60 * 60 * 1000;
         const expiresAt = Date.now() + lifetimeMs;
@@ -432,6 +436,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     const client = clientAddress(req);
     const from = clientAddressLabel(client);
     const userAgent = req.get("user-agent");
+    const deviceName = req.body?.deviceName;
     const refusal = await checkSourceBan(res, client, userAgent);
     if (refusal) return refusal;
     const clientKey = clientAddressKey(client);
@@ -493,6 +498,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
             address: client,
             userId: account.id,
             userAgent,
+            deviceName,
           }, lockKey);
           return { kind: "wrong", event, spent };
         }
@@ -539,6 +545,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
               address: client,
               userId: account.id,
               userAgent,
+              deviceName,
             }, lockKey);
             return { kind: "wrong", event };
           }
@@ -548,7 +555,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           }
           throw error;
         }
-        const record = { outcome: "success" as const, address: client, userId: signedIn.id, userAgent };
+        const record = { outcome: "success" as const, address: client, userId: signedIn.id, userAgent, deviceName };
         let event: string | undefined;
         if (pending) {
           const marker = pending;

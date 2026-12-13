@@ -6,7 +6,12 @@ import kotlinx.serialization.Serializable
 data class StatusResponse(val status: String? = null, val version: String? = null, val searchEverywhere: Boolean = false)
 
 @Serializable
-data class LoginRequest(val username: String, val password: String, val remember: Boolean)
+data class LoginRequest(
+  val username: String,
+  val password: String,
+  val remember: Boolean,
+  val deviceName: String? = null,
+)
 
 @Serializable
 data class LoginResponse(

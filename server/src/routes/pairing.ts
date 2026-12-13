@@ -156,6 +156,7 @@ export function registerPairingRoutes(
               address: client,
               userId: result.userId,
               userAgent,
+              deviceName: result.deviceLabel,
             });
           } catch (error) {
             if (error instanceof SignInPolicyError) {

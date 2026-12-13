@@ -37,6 +37,7 @@ export interface SignInRecordInput {
   userId?: string;
   userAgent?: string;
   device?: string;
+  deviceName?: string;
 }
 
 export interface PreparedAttempt {
@@ -54,6 +55,7 @@ export interface SignInItem {
   typedName: string | null;
   account: { id: string; username: string } | null;
   device: string;
+  deviceName: string | null;
   newAddress: boolean;
   newDevice: boolean;
 }
@@ -90,6 +92,7 @@ interface AttemptRow {
   typed_name: string | null;
   user_id: string | null;
   device: string;
+  device_name: string | null;
   new_address: number;
   new_device: number;
 }
@@ -147,6 +150,12 @@ const cleanTypedName = (value: string | undefined): string | null => {
   const cleaned = value.replace(CONTROL_CHARACTERS, "").trim().slice(0, 64);
   return cleaned || null;
 };
+
+export function cleanDeviceName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(CONTROL_CHARACTERS, "").replace(/\s+/gu, " ").trim();
+  return cleaned ? Array.from(cleaned).slice(0, 40).join("") : null;
+}
 
 export class SignInHistory {
   private database: AppDatabase | undefined;
@@ -209,9 +218,10 @@ export class SignInHistory {
       + ` AND NOT EXISTS (SELECT 1 FROM sign_in_seen WHERE user_id = ? AND kind = '${kind}' AND value = ? AND last_seen >= ?) THEN 1 ELSE 0 END`;
     const statements: Statement[] = [
       {
-        sql: `INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, typed_name, user_id, device, new_address, new_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${isNew("address")}, ${isNew("device")})`,
+        sql: `INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, typed_name, user_id, device, device_name, new_address, new_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${isNew("address")}, ${isNew("device")})`,
         params: [
           id, at, input.outcome, source, sourceGroup(source), cleanTypedName(input.typedName), userId, device,
+          cleanDeviceName(input.deviceName),
           tracked ? 1 : 0, userId, recentSince, userId, source, recentSince,
           tracked ? 1 : 0, userId, recentSince, userId, device, recentSince,
         ],
@@ -284,7 +294,7 @@ export class SignInHistory {
     params.push(limit + 1);
 
     const rows = await database.all<AttemptRow>(
-      `SELECT id, at, outcome, source, typed_name, user_id, device, new_address, new_device
+      `SELECT id, at, outcome, source, typed_name, user_id, device, device_name, new_address, new_device
        FROM sign_in_attempts
        WHERE ${clauses.join(" AND ")}
        ORDER BY at DESC, id DESC
@@ -303,6 +313,7 @@ export class SignInHistory {
         typedName: row.typed_name,
         account: row.user_id && username ? { id: row.user_id, username } : null,
         device: row.device,
+        deviceName: row.device_name,
         newAddress: row.new_address === 1,
         newDevice: row.new_device === 1,
       };

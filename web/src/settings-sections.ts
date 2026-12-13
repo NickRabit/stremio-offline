@@ -41,7 +41,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     icon: Languages,
     title: "settings.section.general",
     text: "settings.section.generalText",
-    terms: ["settings.uiLanguage", "settings.startView", "settings.uiScale"],
+    terms: ["settings.uiLanguage", "settings.startView", "settings.uiScale", "settings.deviceName"],
   },
   {
     id: "appearance",

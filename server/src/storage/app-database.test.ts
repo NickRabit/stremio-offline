@@ -39,7 +39,7 @@ function fixture(t: TestContext) {
 test("a fresh database has the schema and an owner-only file", async (t) => {
   const { open } = fixture(t);
   const database = await open();
-  assert.equal(database.info.schemaVersion, 23);
+  assert.equal(database.info.schemaVersion, 24);
   assert.equal(database.info.journalMode, "wal");
   assert.deepEqual(
     await database.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'"),
@@ -104,6 +104,10 @@ test("a fresh database has the schema and an owner-only file", async (t) => {
   assert.deepEqual(
     await database.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sign_in_attempts'"),
     { name: "sign_in_attempts" },
+  );
+  assert.deepEqual(
+    await database.all("SELECT name FROM pragma_table_info('sign_in_attempts') WHERE name = 'device_name'"),
+    [{ name: "device_name" }],
   );
   assert.deepEqual(
     await database.get("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sign_in_issuances'"),

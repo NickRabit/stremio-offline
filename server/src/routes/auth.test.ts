@@ -2001,6 +2001,31 @@ test("a wrong password writes one attempt and one source failure in one batch", 
   assert.equal(await tableCount(harness.database!, "sign_in_source_failures", "WHERE source = ?", ["203.0.113.8"]), 1);
 });
 
+test("password sign-in stores the cleaned device name on success and failure", async (t) => {
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, { password: "right-password" });
+
+  const failed = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "wrong-password", deviceName: "  Work \t laptop  " },
+    ip: "203.0.113.8",
+  });
+  assert.equal(failed.status, 401);
+  const signedIn = await api(harness.base, "/api/auth/login", {
+    method: "POST",
+    body: { username: "owner", password: "right-password", deviceName: "Living room TV" },
+    ip: "203.0.113.8",
+  });
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual(
+    await harness.database!.all("SELECT outcome, device_name FROM sign_in_attempts ORDER BY outcome"),
+    [
+      { outcome: "password_failed", device_name: "Work laptop" },
+      { outcome: "success", device_name: "Living room TV" },
+    ],
+  );
+});
+
 test("a ban refusal adds no policy counters and increments hourly throttled", async (t) => {
   const harness = await realAuthHarness(t);
   await seedUser(harness.store, { password: "right-password" });
@@ -2368,6 +2393,40 @@ test("a successful code sign-in completes one issuance and clears its marker", a
   assert.deepEqual(
     await harness.database!.get("SELECT id, completed_at FROM sign_in_issuances"),
     { id: success?.id, completed_at: success?.at },
+  );
+});
+
+test("code sign-in stores the device name on success and failure", async (t) => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const harness = await realAuthHarness(t);
+  await seedUser(harness.store, {
+    password: "right-password",
+    twoFactor: factorRecord(secret, -1),
+  });
+
+  const failedChallenge = await startCodeSignIn(harness, "right-password", "203.0.113.72");
+  const failed = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge: failedChallenge, code: wrongCodeFor(secret, -1), deviceName: "Work laptop" },
+    ip: "203.0.113.72",
+  });
+  assert.equal(failed.status, 401);
+
+  const successChallenge = await startCodeSignIn(harness, "right-password", "203.0.113.72");
+  const signedIn = await api(harness.base, "/api/auth/login/code", {
+    method: "POST",
+    body: { challenge: successChallenge, code: nextCode(secret, -1), deviceName: "Living room TV" },
+    ip: "203.0.113.72",
+  });
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual(
+    await harness.database!.all(
+      "SELECT outcome, device_name FROM sign_in_attempts WHERE outcome IN ('factor_failed', 'success') ORDER BY outcome",
+    ),
+    [
+      { outcome: "factor_failed", device_name: "Work laptop" },
+      { outcome: "success", device_name: "Living room TV" },
+    ],
   );
 });
 

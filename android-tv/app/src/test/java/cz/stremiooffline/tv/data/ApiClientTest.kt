@@ -165,11 +165,11 @@ class ApiClientTest {
   fun `loginCode sends code for six digits and recoveryCode otherwise`() = runTest {
     val api = client(start())
     server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin"}"""))
-    api.loginCode("tok", " 12 34 56 ")
+    api.loginCode("tok", " 12 34 56 ", "Living room TV")
     val codeRequest = server.takeRequest()
     assertEquals("POST", codeRequest.method)
     assertEquals("/api/auth/login/code", codeRequest.path)
-    assertEquals("""{"challenge":"tok","code":"123456"}""", codeRequest.body.readUtf8())
+    assertEquals("""{"challenge":"tok","code":"123456","deviceName":"Living room TV"}""", codeRequest.body.readUtf8())
 
     server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin"}"""))
     api.loginCode("tok", " ABCD EFGH ")
@@ -369,11 +369,12 @@ class ApiClientTest {
   @Test
   fun `sign-in asks to be remembered`() = runTest {
     server.enqueue(MockResponse().setBody("""{"username":"demo","role":"admin","mustChangePassword":false}"""))
-    client(start()).login("demo", "secret")
+    client(start()).login("demo", "secret", "Living room TV")
     val request = server.takeRequest()
     val body = request.body.readUtf8()
     assertTrue(body, body.contains("\"remember\":true"))
     assertTrue(body, body.contains("\"username\":\"demo\""))
+    assertTrue(body, body.contains("\"deviceName\":\"Living room TV\""))
   }
 
   @Test

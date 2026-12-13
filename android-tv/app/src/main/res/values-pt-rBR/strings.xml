@@ -735,4 +735,9 @@
   <string name="err_challenge_expired">O login demorou demais. Digite a senha novamente.</string>
   <string name="tv_err_two_factor_setup">Conclua a configuração do login em duas etapas na interface web e entre novamente.</string>
   <string name="tv_switch_second_factor">Este perfil usa login em duas etapas. Saia e entre nele com o código dele.</string>
+  <string name="settings_device_name">Nome do dispositivo</string>
+  <string name="settings_device_name_hint">Aparece no histórico de entradas a partir da próxima entrada. Fica salvo só neste dispositivo.</string>
+  <string name="settings_device_name_placeholder">ex.: TV da sala</string>
+  <string name="tv_settings_device_name_save">Salvar</string>
+  <string name="tv_settings_device_name_clear">Limpar nome</string>
 </resources>

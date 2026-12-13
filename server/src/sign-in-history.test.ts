@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import test, { type TestContext } from "node:test";
 import type { ClientAddress } from "./client-address.js";
 import {
+  cleanDeviceName,
   decodeSignInCursor,
   deviceDescription,
   SIGN_IN_OUTCOMES,
@@ -15,6 +16,7 @@ import {
 } from "./sign-in-history.js";
 import { sourceGroup } from "./sign-in-source-group.js";
 import { openAppDatabase, type AppDatabase } from "./storage/app-database.js";
+import { MIGRATIONS } from "./storage/migrations.js";
 
 const NOW = Date.parse("2026-11-30T12:34:56.000Z");
 const HOUR = 3_600_000;
@@ -199,11 +201,36 @@ test("typed names drop control characters and truncate to 64 UTF-16 units", asyn
   assert.equal(row?.typed_name?.length, 64);
 });
 
+test("device names are cleaned, bounded by code point and stored beside the derived device", async (t) => {
+  assert.equal(cleanDeviceName(undefined), null);
+  assert.equal(cleanDeviceName(null), null);
+  assert.equal(cleanDeviceName(42), null);
+  assert.equal(cleanDeviceName(" \u0000 Living \n\t room\u202e TV \u007f "), "Living room TV");
+  assert.equal(cleanDeviceName(`${"a".repeat(39)}😀b`), `${"a".repeat(39)}😀`);
+
+  const { history, database } = await fixture(t);
+  await history.record({
+    ...success("203.0.113.9"),
+    deviceName: `  Living \t room ${"x".repeat(50)}  `,
+  });
+  assert.deepEqual(
+    await database.get("SELECT device, device_name FROM sign_in_attempts"),
+    { device: "Chrome · Windows", device_name: `Living room ${"x".repeat(28)}` },
+  );
+  assert.deepEqual(
+    {
+      device: (await pageItems(history))[0]?.device,
+      deviceName: (await pageItems(history))[0]?.deviceName,
+    },
+    { device: "Chrome · Windows", deviceName: `Living room ${"x".repeat(28)}` },
+  );
+});
+
 test("seen flags cover first, address, device and aged-out successes", async (t) => {
   const { history, now } = await fixture(t);
-  await history.record(success("203.0.113.10"));
-  await history.record(success("203.0.113.11"));
-  await history.record(success("203.0.113.11", "usr_00000001", FIREFOX_WINDOWS));
+  await history.record({ ...success("203.0.113.10"), deviceName: "Living room TV" });
+  await history.record({ ...success("203.0.113.11"), deviceName: "Work laptop" });
+  await history.record({ ...success("203.0.113.11", "usr_00000001", FIREFOX_WINDOWS), deviceName: "Work laptop" });
   const items = await pageItems(history);
   assert.deepEqual(items.map(({ newAddress, newDevice }) => [newAddress, newDevice]), [
     [false, true],
@@ -216,6 +243,32 @@ test("seen flags cover first, address, device and aged-out successes", async (t)
   const aged = (await pageItems(history))[0];
   assert.equal(aged?.newAddress, false);
   assert.equal(aged?.newDevice, false);
+});
+
+test("an old database gains device_name and existing rows read it as null", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sign-in-history-migration-"));
+  const old = await openAppDatabase({
+    dataDir: dir,
+    migrations: MIGRATIONS.filter(({ version }) => version <= 23),
+  });
+  await old.run(
+    "INSERT INTO sign_in_attempts (id, at, outcome, source, source_group, device) VALUES ('old', ?, 'success', '203.0.113.90', '203.0.113.90', 'Unknown')",
+    [NOW],
+  );
+  await old.close();
+
+  const database = await openAppDatabase({ dataDir: dir });
+  const history = new SignInHistory({ now: () => NOW });
+  history.attachDatabase(database);
+  t.after(async () => {
+    await database.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const [item] = await pageItems(history);
+  assert.equal(item?.id, "old");
+  assert.equal(item?.deviceName, null);
+  assert.deepEqual(await database.get("SELECT device_name FROM sign_in_attempts WHERE id = 'old'"), { device_name: null });
 });
 
 test("the 257th distinct address evicts the least recently seen and returning is new", async (t) => {

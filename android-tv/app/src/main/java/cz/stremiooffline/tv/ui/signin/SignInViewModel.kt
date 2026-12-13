@@ -158,6 +158,7 @@ class SignInViewModel(
   private val deviceLabel: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
     .ifBlank { "Android TV" }
     .take(80),
+  private val deviceName: () -> String? = { null },
 ) : ViewModel(), SignInActions {
 
   override var state by mutableStateOf(SignInState())
@@ -260,7 +261,7 @@ class SignInViewModel(
           }
           null -> Unit
         }
-        afterLogin(api, api.login(username, password), address, mine)
+        afterLogin(api, api.login(username, password, deviceName()), address, mine)
       } catch (error: ApiError) {
         if (!isCurrent(mine)) return@launch
         if (error.failure == ApiFailure.SecondFactor && !error.challenge.isNullOrBlank()) {
@@ -294,7 +295,7 @@ class SignInViewModel(
       state = state.copy(busy = true, error = null, errorSeconds = null)
       val api = stagedClient(address)
       try {
-        afterLogin(api, api.loginCode(challenge, code), address, mine)
+        afterLogin(api, api.loginCode(challenge, code, deviceName()), address, mine)
       } catch (error: ApiError) {
         if (!isCurrent(mine)) return@launch
         when (error.failure) {
@@ -366,7 +367,7 @@ class SignInViewModel(
     state = state.copy(busy = true, pairing = PairingState.Starting, error = null, errorSeconds = null)
     pairingJob = viewModelScope.launch {
       val transport = pairingFactory.open(address)
-      val started = transport.start(deviceLabel)
+      val started = transport.start(deviceName()?.takeIf { it.isNotBlank() } ?: deviceLabel)
       if (!isCurrent(currentGeneration)) return@launch
       when (started) {
         is PairingStartOutcome.Failed -> pairingFailed(started.error, currentGeneration)
@@ -566,7 +567,8 @@ class SignInViewModel(
     fun factory(
       store: SessionStore,
       onSignedIn: (String, String?, Section, ApiClient, Boolean, Boolean, AvatarDto?) -> Unit,
+      deviceName: () -> String? = { null },
     ) =
-      viewModelFactory { initializer { SignInViewModel(store, onSignedIn) } }
+      viewModelFactory { initializer { SignInViewModel(store, onSignedIn, deviceName = deviceName) } }
   }
 }
