@@ -834,7 +834,11 @@ class PlayerExpiredSourcesTest {
   private inner class WifiLateApi(var downStarts: Int) : RelistingApi() {
     // The test's stream cannot play. Refused outright, it fails as an ordinary player error and never
     // as lost media, whose own restart would race the wake's tries counted here.
+    // Held, the refusal waits: a test can look at the screen before that ordinary error lands.
+    @Volatile var holdMedia = false
+    val mediaReleased = java.util.concurrent.CountDownLatch(1)
     override val http: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+      if (holdMedia) mediaReleased.await(30, java.util.concurrent.TimeUnit.SECONDS)
       okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(403).message("Forbidden")
         .body(okhttp3.ResponseBody.create(null, ByteArray(0))).build()
     }.build()
@@ -933,13 +937,20 @@ class PlayerExpiredSourcesTest {
 
     // Emulator: Try again once the network was back started the film over from the beginning.
     api.downStarts = 0
-    press(Key.DirectionCenter)
-    compose.waitUntil(5_000) { api.startedSources.size == tries + 1 }
-    compose.waitForIdle()
-    assertEquals("the file kept the id it played under", 1, api.mints)
-    // Every restart, Try again's too, aims at the place the play stood.
-    assertEquals(List(tries) { PLAYED_TO }, api.startTimes.drop(1))
-    assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    // The restarted stream is refused too, and that error offers Try again of its own: held until
+    // the screen has been looked at, it cannot race the check that the wake's prompt is gone.
+    api.holdMedia = true
+    try {
+      press(Key.DirectionCenter)
+      compose.waitUntil(5_000) { api.startedSources.size == tries + 1 }
+      compose.waitForIdle()
+      assertEquals("the file kept the id it played under", 1, api.mints)
+      // Every restart, Try again's too, aims at the place the play stood.
+      assertEquals(List(tries) { PLAYED_TO }, api.startTimes.drop(1))
+      assertEquals(0, compose.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+    } finally {
+      api.mediaReleased.countDown()
+    }
   }
 
   // Astra: a standby while the wake waited for the network left the next try armed, so a session
