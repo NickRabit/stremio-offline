@@ -1150,6 +1150,29 @@ describe("Player track preferences across a switch", () => {
     await openSettings();
     expect(subtitleSelect()!.value).toBe("addon:1");
   });
+
+  it("starts the first film with the account's languages that arrived while the player was closed", async () => {
+    // The player is mounted, closed, before the account's settings load: the app's
+    // defaults are what it is first handed.
+    await render({ open: false, stream: null, audioLanguage: "en", subtitleLanguage: "en" });
+    await rerender({ open: false, stream: null, audioLanguage: "cs", subtitleLanguage: "cs" });
+    await rerender({ open: true, stream: addonRow(), audioLanguage: "cs", subtitleLanguage: "cs" });
+    await waitUntil(() => playbackPosts.length > 0);
+
+    expect(playbackPosts[0]!.audioLanguage).toBe("cs");
+    expect(playbackPosts[0]!.subtitleLanguage).toBe("cs");
+  });
+
+  it("follows a language changed in the settings while the player is closed", async () => {
+    await render({ open: true, stream: addonRow(), audioLanguage: "cs", subtitleLanguage: "cs" });
+    await rerender({ open: false, stream: null, audioLanguage: "cs", subtitleLanguage: "cs" });
+    await rerender({ open: false, stream: null, audioLanguage: "de", subtitleLanguage: null as unknown as string });
+    await rerender({ open: true, stream: addonRow({ sourceId: "addon-2" }), audioLanguage: "de", subtitleLanguage: null as unknown as string });
+    await waitUntil(() => playbackPosts.length > 1);
+
+    expect(playbackPosts[1]!.audioLanguage).toBe("de");
+    expect(playbackPosts[1]!.subtitleLanguage).toBe(null);
+  });
 });
 
 describe("Player progress reporting", () => {

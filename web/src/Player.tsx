@@ -332,9 +332,6 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const mediaOwnerRef = useRef(Symbol("player"));
   const mediaOpenedRef = useRef(false);
   const mediaHandlersCleanupRef = useRef<(() => void) | null>(null);
-  // Read when the player closes, where a stale prop would leak the last film's language.
-  const preferenceDefaultsRef = useRef({ audioLanguage, subtitleLanguage });
-  preferenceDefaultsRef.current = { audioLanguage, subtitleLanguage };
 
   const cancelNext = () => { setUpNext(false); setUpNextSeconds(5); };
   const dismissNext = () => {
@@ -389,9 +386,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   useEffect(() => {
     if (open) return;
     cancelNext();
-    audioPreferenceRef.current = preferenceDefaultsRef.current.audioLanguage;
-    subtitlePreferenceRef.current = preferenceDefaultsRef.current.subtitleLanguage;
   }, [open]);
+  // While closed, the next film starts from the account's languages. They can arrive after the
+  // player is mounted (settings load after sign-in) or change in the settings meanwhile.
+  useEffect(() => {
+    if (open) return;
+    audioPreferenceRef.current = audioLanguage;
+    subtitlePreferenceRef.current = subtitleLanguage;
+  }, [open, audioLanguage, subtitleLanguage]);
 
   // The overlay is unmounted whenever the player closes, so the element's own volume is back to
   // the browser's default on every open: the remembered one is applied here instead. Listening
