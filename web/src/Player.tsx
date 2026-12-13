@@ -461,6 +461,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const directRefusedRef = useRef(false);
   /** The escalation under way is for a direct start that never loaded, which a copy can still fix. */
   const escalateStalledRef = useRef(false);
+  /** A copy asked for because the direct stream never loaded: refused too, it is transcoded. */
+  const stalledCopyRef = useRef(false);
   const cancelDirectWatchRef = useRef<(() => void) | null>(null);
   /** Where a direct stream is to start once its metadata arrives; a conversion asked for before
    *  then starts there too, not at zero. */
@@ -781,7 +783,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (autoplay) void video.play().catch(() => undefined);
       cancelDirectWatchRef.current = watchDirectStart(video,
         () => seq === attachSeqRef.current && !abandonedRef.current && !seekInFlightRef.current && modeRef.current === "direct",
-        () => !userPausedRef.current,
+        () => !video.paused && !userPausedRef.current,
         (waited) => refuseDirectRef.current("stalled", { waitedMs: waited, readyState: video.readyState, networkState: video.networkState }));
       return;
     }
@@ -1021,7 +1023,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
-    decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(0);
+    decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(0);
     setSubtitlesHidden(false); subtitlesHiddenRef.current = false;
     // Resuming: the server knows the position and starts playback right there. A start-over
     // never reads the store and never writes to it -- the saved position simply stays.
@@ -1052,7 +1054,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // starting time itself. With remux/transcode the offset is already in the session URL.
       directStartRef.current = created.mode === "direct" ? from : 0;
       if (from > 0 && created.mode === "direct") {
-        const move = () => { directStartRef.current = 0; if (!disposed) { video.currentTime = from; showTime(from); } };
+        // Only for the stream it was meant for: a conversion that replaced it starts at `from` already.
+        const attached = attachSeqRef.current;
+        const move = () => { if (disposed || attached !== attachSeqRef.current) return; directStartRef.current = 0; video.currentTime = from; showTime(from); };
         if (video.readyState >= 1) move(); else video.addEventListener("loadedmetadata", move, { once: true });
       }
       // The server has chosen among the tracks the film carries; an addon fills the gap only
@@ -1313,10 +1317,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** A direct stream the browser cannot start gets one conversion: a copy when it simply never
    *  loaded, a transcode when it refused the stream outright. */
   refuseDirectRef.current = (why, details = {}) => {
-    if (modeRef.current !== "direct" || playedRef.current || directRefusedRef.current || abandonedRef.current) return;
+    if (modeRef.current !== "direct" || abandonedRef.current) return;
+    // A stall is this stream's own, even when an earlier one of the session played.
+    if (why === "refused" && (playedRef.current || directRefusedRef.current)) return;
     directRefusedRef.current = true;
     escalateRef.current = true;
     escalateStalledRef.current = why === "stalled";
+    stalledCopyRef.current = why === "stalled";
+    if (why === "stalled") playedRef.current = false;
     report("WARN", why === "stalled"
       ? "Direct play never loaded, asking for a conversion"
       : "Direct play refused before it started, asking for a conversion", { ...context(), ...details });
@@ -2211,7 +2219,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }}
         onDurationChange={(event) => { const value = event.currentTarget.duration; if (Number.isFinite(value) && modeRef.current === "direct") setDuration(value); }}
         onWaiting={noteStall} onPlaying={() => {
-          playedRef.current = true; lostRecoveredRef.current = false;
+          playedRef.current = true; stalledCopyRef.current = false; lostRecoveredRef.current = false;
           if (seekBeganAtRef.current !== null) { seekBeganAtRef.current = null; seekResumedAtRef.current = Date.now(); }
           clearBuffering();
         }}
@@ -2236,6 +2244,13 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           // (Safari and HEVC under hev1); a conversion of it may still play.
           if (media?.code === 4 && modeRef.current === "direct" && !playedRef.current && !directRefusedRef.current) {
             refuseDirectRef.current("refused");
+            return;
+          }
+          if (media?.code === 4 && modeRef.current === "remux" && stalledCopyRef.current && !playedRef.current && !seekInFlightRef.current) {
+            stalledCopyRef.current = false;
+            escalateRef.current = true;
+            report("WARN", "The copy of a direct stream that never loaded was refused, asking for a transcode", context());
+            void seekTo(timeRef.current, true);
             return;
           }
           const failed = t("player.browserRefused");

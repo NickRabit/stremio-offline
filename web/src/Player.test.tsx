@@ -1836,11 +1836,13 @@ describe("Player playback speed", () => {
 describe("Player refused direct stream", () => {
   let escalations: string[];
   let escalationBodies: Record<string, unknown>[];
+  let escalatedModes: string[];
   /** The server forgot the session, as after a restart. */
   let escalateGone: boolean;
   beforeEach(() => {
     escalations = [];
     escalationBodies = [];
+    escalatedModes = [];
     escalateGone = false;
     // Safari plays the escalated HLS natively.
     const native = HTMLMediaElement.prototype.canPlayType;
@@ -1852,7 +1854,8 @@ describe("Player refused direct stream", () => {
         escalations.push(path);
         escalationBodies.push(JSON.parse(String(init?.body ?? "{}")));
         if (escalateGone) return Promise.resolve(json({ error: "gone", code: "RESOURCE_NOT_FOUND" }, 404));
-        return Promise.resolve(json({ ...session(), mode: "transcode", url: "/api/playback/sess1/2/master.m3u8" }));
+        const mode = escalatedModes.shift() ?? "transcode";
+        return Promise.resolve(json({ ...session(), mode, url: `/api/playback/sess1/${escalations.length + 1}/master.m3u8` }));
       }
       return base(input, init);
     }));
@@ -1878,6 +1881,8 @@ describe("Player refused direct stream", () => {
 
   /** Chromium on an MP4 cut into hundreds of media boxes: it asks for byte ranges forever,
    *  never reaches the metadata and never reports an error. */
+  /** The element took the play call: what a browser reports while it fetches toward the first frame. */
+  const wantsToPlay = () => Object.defineProperty(host.querySelector("video")!, "paused", { configurable: true, get: () => false });
   const neverLoads = async (seconds: number) => {
     for (let waited = 0; waited < seconds; waited += 1) {
       await act(async () => { vi.advanceTimersByTime(1000); });
@@ -1889,6 +1894,7 @@ describe("Player refused direct stream", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       await render();
+      wantsToPlay();
       await neverLoads(19);
       expect(escalations).toEqual([]);
       await neverLoads(2);
@@ -1904,6 +1910,7 @@ describe("Player refused direct stream", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       await render();
+      wantsToPlay();
       const video = host.querySelector("video")!;
       Object.defineProperty(video, "readyState", { configurable: true, get: () => 1 });
       await neverLoads(60);
@@ -1927,11 +1934,50 @@ describe("Player refused direct stream", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       await render();
+      wantsToPlay();
       await neverLoads(19);
       await refuse();
       await neverLoads(60);
       expect(escalations).toHaveLength(1);
       expect(escalationBodies[0]).not.toHaveProperty("stalled");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not convert a direct stream whose autoplay the browser blocked", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await render();
+      await neverLoads(60);
+      expect(escalations).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("starts the conversion at the resume point and does not move it there a second time", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await render({ startAtSeconds: 612 });
+      wantsToPlay();
+      await neverLoads(21);
+      expect(escalationBodies[0]).toMatchObject({ time: 612, stalled: true });
+      const video = host.querySelector("video")!;
+      video.currentTime = 0;
+      await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
+      expect(video.currentTime).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("transcodes when the copy of a stream that never loaded is refused as well", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      escalatedModes = ["remux"];
+      await render();
+      wantsToPlay();
+      await neverLoads(21);
+      expect(escalations).toHaveLength(1);
+      await refuse();
+      expect(escalations).toHaveLength(2);
+      expect(escalationBodies[1]).not.toHaveProperty("stalled");
+      expect(host.querySelector(".player-error")).toBeNull();
     } finally { vi.useRealTimers(); }
   });
 

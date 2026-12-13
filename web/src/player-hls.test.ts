@@ -114,11 +114,12 @@ describe("releaseMediaElement", () => {
 
 describe("watchDirectStart", () => {
   afterEach(() => vi.useRealTimers());
+  const element = () => Object.assign(new EventTarget(), { readyState: 0, error: null as MediaError | null });
 
   it("calls a start that never reaches its metadata stuck, once", () => {
     vi.useFakeTimers();
     const stuck = vi.fn();
-    watchDirectStart({ readyState: 0, error: null }, () => true, () => true, stuck);
+    watchDirectStart(element(), () => true, () => true, stuck);
     vi.advanceTimersByTime(DIRECT_START_TIMEOUT_MS - 500);
     expect(stuck).not.toHaveBeenCalled();
     vi.advanceTimersByTime(500);
@@ -129,7 +130,7 @@ describe("watchDirectStart", () => {
 
   it("lets a start that reaches its metadata late alone", () => {
     vi.useFakeTimers();
-    const video = { readyState: 0, error: null };
+    const video = element();
     const stuck = vi.fn();
     watchDirectStart(video, () => true, () => true, stuck);
     vi.advanceTimersByTime(19_000);
@@ -142,21 +143,24 @@ describe("watchDirectStart", () => {
     vi.useFakeTimers();
     let playing = false;
     const stuck = vi.fn();
-    watchDirectStart({ readyState: 0, error: null }, () => true, () => playing, stuck);
+    const video = element();
+    watchDirectStart(video, () => true, () => playing, stuck);
     vi.advanceTimersByTime(120_000);
     expect(stuck).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     playing = true;
+    video.dispatchEvent(new Event("play"));
     vi.advanceTimersByTime(DIRECT_START_TIMEOUT_MS);
     expect(stuck).toHaveBeenCalledTimes(1);
   });
 
   it.each(["error", "replaced", "cancelled"])("stays quiet after %s", (change) => {
     vi.useFakeTimers();
-    const video: { readyState: number; error: MediaError | null } = { readyState: 0, error: null };
+    const video = element();
     let current = true;
     const stuck = vi.fn();
     const cancel = watchDirectStart(video, () => current, () => true, stuck);
-    if (change === "error") video.error = { code: 4 } as MediaError;
+    if (change === "error") Object.assign(video, { error: { code: 4 } });
     if (change === "replaced") current = false;
     if (change === "cancelled") cancel();
     vi.advanceTimersByTime(60_000);

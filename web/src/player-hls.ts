@@ -67,12 +67,12 @@ export function watchRemuxStart(video: StartStallVideo, isCurrent: () => boolean
  *  file with its index at the end costs the browser extra round trips over a slow link. */
 export const DIRECT_START_TIMEOUT_MS = 20_000;
 
-type DirectStartVideo = Pick<HTMLVideoElement, "readyState" | "error">;
+type DirectStartVideo = Pick<HTMLVideoElement, "readyState" | "error" | "addEventListener" | "removeEventListener">;
 
 /** A browser can fail to open a file without ever saying so: it keeps asking for byte ranges and
  *  never reaches its metadata, so no `error` event comes to trigger a conversion. Only time spent
- *  wanting to play counts, so a viewer who paused before the start is not converted behind
- *  their back. */
+ *  wanting to play counts, so a viewer who paused before the start, or whose autoplay the browser
+ *  blocked, is not converted behind their back; nothing ticks until they play. */
 export function watchDirectStart(
   video: DirectStartVideo,
   isCurrent: () => boolean,
@@ -82,18 +82,30 @@ export function watchDirectStart(
 ) {
   const tick = 500;
   let waited = 0;
-  const timer = setInterval(() => {
-    if (!isCurrent() || video.error || video.readyState >= 1) {
-      clearInterval(timer);
-      return;
-    }
-    if (!wantsToPlay()) return;
-    waited += tick;
-    if (waited < timeoutMs) return;
-    clearInterval(timer);
-    onStuck(waited);
-  }, tick);
-  return () => clearInterval(timer);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    if (timer !== undefined) clearInterval(timer);
+    timer = undefined;
+    video.removeEventListener("play", run);
+  };
+  function run() {
+    if (timer !== undefined) return;
+    timer = setInterval(() => {
+      if (!isCurrent() || video.error || video.readyState >= 1) { stop(); return; }
+      if (!wantsToPlay()) {
+        clearInterval(timer);
+        timer = undefined;
+        return;
+      }
+      waited += tick;
+      if (waited < timeoutMs) return;
+      stop();
+      onStuck(waited);
+    }, tick);
+  }
+  video.addEventListener("play", run);
+  run();
+  return stop;
 }
 
 /** How far past the current playlist we wait for FFmpeg instead of restarting. */
