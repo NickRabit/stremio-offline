@@ -785,3 +785,48 @@ test("two views of one title in one page keep the newer time and count one row",
   assert.equal(result.written, 1);
   assert.equal(watchedItemsOf(data)[watchedItemKey("movie", "tt7", 0, 0)]?.lastPlayed, "2026-01-10T00:00:00.000Z");
 });
+
+test("a new pointer for a followed show is keyed by the id it was followed under", async () => {
+  const fixture = harness({
+    follows: (id) => id === "tmdb:30" ? follow() : undefined,
+    watchedShows: async () => page([show({
+      show: { ids: { imdb: "tt30", tmdb: 30 } },
+      seasons: [{ number: 1, episodes: [{ number: 1, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" }] }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", list: episodes(2) }),
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:30")?.episode, 1);
+  assert.equal(fixture.data.watchedSeries?.["tt30"], undefined);
+});
+
+test("a run cut short during metadata reads moves the pointer on the next run", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  let cancelOnce = true;
+  let fixture!: Harness;
+  fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      seasons: [{ number: 1, episodes: [
+        { number: 2, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => {
+      if (cancelOnce) {
+        cancelOnce = false;
+        await fixture.gate.cancel(USER);
+      }
+      return { name: "Metadata show", list: episodes(2) };
+    },
+  });
+
+  await fixture.run();
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 1);
+  await fixture.run();
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 2);
+});

@@ -111,7 +111,12 @@ export function applyImported(
     if (previous?.played === 1) {
       const plays = Math.max(Number.isInteger(previous.plays) ? previous.plays : 0, item.plays);
       const lastPlayed = latest(previous.lastPlayed, item.lastWatchedAt!);
-      if (plays === previous.plays && lastPlayed === previous.lastPlayed) continue;
+      if (plays === previous.plays && lastPlayed === previous.lastPlayed) {
+        // Still a watched episode Trakt reports: a run cut short before its pointer step
+        // must find the show again when the same rows are read once more.
+        remember(ids, item);
+        continue;
+      }
       next[key!] = { ...previous, plays, lastPlayed, updatedAt: at };
       changed.add(key!);
       remember(ids, item);
@@ -470,7 +475,8 @@ export class TrackerSync {
           if (!name?.trim()) continue;
           const poster = marker ? marker.poster : follow ? follow.poster : show.meta.poster;
           const addonKey = marker ? marker.addonKey : follow?.addonKey;
-          current[markerId ?? show.ids[0]!] = {
+          // Following reads the pointer under the id the show was followed by.
+          current[markerId ?? follow?.metaId ?? show.ids[0]!] = {
             name,
             ...(poster !== undefined ? { poster } : {}),
             ...(addonKey !== undefined ? { addonKey } : {}),
