@@ -38,6 +38,14 @@ as it is. On a NAS without QuickSync, stay on original quality — the mode labe
 then reads *Direct Stream* and the CPU stays idle. See
 [Hardware acceleration](hardware-acceleration.md).
 
+A direct stream the browser refuses before its first frame is converted once,
+as a transcode. A browser can also fail to open a file without saying so:
+Chromium keeps requesting byte ranges of some MP4s cut into hundreds of media
+boxes and never reaches their metadata. After 20 seconds of wanting to play
+with no metadata, the player asks for a conversion too. Since such a stall says
+nothing against the codecs, the server copies the streams first and transcodes
+only if the copy is refused as well. Time spent paused does not count.
+
 When playback stalls repeatedly, the player offers a lower quality; a smaller
 bitrate helps network drop-outs. The offer appears only when the server has
 hardware acceleration, because a software transcode on a weak CPU would make
