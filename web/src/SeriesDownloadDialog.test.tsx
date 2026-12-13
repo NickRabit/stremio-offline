@@ -331,6 +331,24 @@ describe("SeriesDownloadDialog", () => {
       .find((button) => button.textContent?.includes("Archive"))!.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it.each([false, true])("keeps the storage rule for an existing follow without a pinned library (late libraries: %s)", async (late) => {
+    const remembered = JSON.stringify({ libraryId: "lib_archive", subfolder: "Shows", layout: "flat" });
+    window.localStorage.setItem("stremio-offline-save-target-series", remembered);
+    const libraries = [{ ...archiveLibrary, type: "mixed" as const }];
+    const initial: FollowAutoDownload = {
+      enabledAt: "2024-01-01T00:00:00.000Z", startMode: "new",
+      selection: { addonKeys: ["old"], sourceStrategy: "priority", audioLanguage: "cs", subtitleMode: "off" },
+    };
+    const follow = { followId: "f1", initial };
+    setupFetch([balanced]);
+    if (late) await renderDialog({ follow });
+    await renderDialog({ libraries, follow });
+    await act(async () => { primary().click(); });
+    const patch = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")!;
+    expect(JSON.parse(String((patch[1] as RequestInit).body)).autoDownload.target).toBeUndefined();
+    expect(window.localStorage.getItem("stremio-offline-save-target-series")).toBe(remembered);
+  });
+
   it("keeps an existing follow's target and does not overwrite the remembered default", async () => {
     const remembered = { libraryId: "lib_archive", subfolder: "Shows", layout: "flat" };
     window.localStorage.setItem("stremio-offline-save-target-series", JSON.stringify(remembered));
@@ -361,8 +379,28 @@ describe("SeriesDownloadDialog", () => {
     expect(host.querySelector<HTMLInputElement>('input[name="download-rules"][value="exact-source"]')!.checked).toBe(true);
   });
 
+  it("keeps the dialog open and preserves both choices when the exact source fails to queue", async () => {
+    const onExactSave = vi.fn().mockResolvedValue(false);
+    const onClose = vi.fn();
+    setupFetch([balanced]);
+    await renderDialog({
+      type: "movie", episodes: [{ id: "tt-film" }], libraries: [movieLibrary],
+      exactSource: { stream: selectedStream, label: "1080p · English", preferred: true },
+      onExactSave, onClose,
+    });
+    const somewhereElse = [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+      .find((input) => input.closest("label")?.textContent?.includes("Somewhere else"))!;
+    await act(async () => { somewhereElse.click(); });
+    await act(async () => { primary().click(); });
+    expect(onExactSave).toHaveBeenCalledWith(expect.objectContaining({ libraryId: "lib_films" }));
+    expect(window.localStorage.getItem("stremio-offline-save-target-movie")).toBeNull();
+    expect(window.localStorage.getItem("stremio-offline-single-download-choice")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(primary().disabled).toBe(false);
+  });
+
   it("saves the exact source with the chosen target and does not submit a rule", async () => {
-    const onExactSave = vi.fn().mockResolvedValue(undefined);
+    const onExactSave = vi.fn().mockResolvedValue(true);
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     setupFetch([balanced]);
     await renderDialog({

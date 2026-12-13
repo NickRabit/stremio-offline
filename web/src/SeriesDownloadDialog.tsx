@@ -61,7 +61,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   onRememberFollowSourceProfile?: (profileId: string | null) => Promise<void>;
   follow?: { followId?: string; initial?: FollowAutoDownload; create?: { metaId: string; name: string; poster?: string; addonKey?: string }; onFollowed?: (follow: FollowView) => void };
   exactSource?: { stream: Stream; label: string; preferred: boolean };
-  onExactSave?: (target?: SaveTarget) => Promise<void>;
+  onExactSave?: (target?: SaveTarget) => Promise<boolean>;
   onClose: () => void;
   onSubmit?: (selection: ProfileSelection, target?: SaveTarget) => Promise<void>;
 }) {
@@ -84,14 +84,16 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const [rememberProfile, setRememberProfile] = useState(false);
   const [graceDays, setGraceDays] = useState(initial?.graceDays ?? (follow ? 2 : 0));
   const [retentionDays, setRetentionDays] = useState<number>(initial?.retention?.afterWatchedDays ?? 0);
+  const editingFollow = Boolean(follow?.followId);
   const [target, setTarget] = useState<SaveTarget | null>(() => {
+    if (!editingFollow) return readRememberedTarget(kind, libraries);
     const settings = initial?.selection.targetSettings;
     return settings?.libraryId
       ? { libraryId: settings.libraryId, subfolder: settings.subfolder, layout: settings.layout }
-      : readRememberedTarget(kind, libraries);
+      : null;
   });
   const targetTouched = useRef(false);
-  const waitingForTargetLibraries = useRef(libraries.length === 0 && !initial?.selection.targetSettings?.libraryId);
+  const waitingForTargetLibraries = useRef(!editingFollow && libraries.length === 0);
   const [startMode, setStartMode] = useState<FollowStartMode>(initial?.startMode ?? "new");
   const [startSeason, setStartSeason] = useState<number | undefined>(initial?.startSeason);
   const [startEpisode, setStartEpisode] = useState<number | undefined>(initial?.startEpisode);
@@ -191,9 +193,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         return;
       }
       if (exactSelected && exactSource) {
-        if (!onExactSave) return;
-        await onExactSave(target ?? undefined);
-        if (!follow?.followId) rememberTarget(kind, target);
+        if (!await onExactSave?.(target ?? undefined)) return;
+        if (!editingFollow) rememberTarget(kind, target);
         writeSingleChoice(EXACT_CHOICE);
         onClose();
         return;
@@ -218,7 +219,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         await onSubmit(selection, target ?? undefined);
         if (exactSource) writeSingleChoice(selectedProfile!.id);
       }
-      if (downloading && !follow?.followId) rememberTarget(kind, target);
+      if (downloading && !editingFollow) rememberTarget(kind, target);
       if (rememberProfile && showRemember) void Promise.resolve().then(() => remember?.(profileId)).catch(() => undefined);
       onClose();
     } catch (value) { setError(describeError(value)); }
