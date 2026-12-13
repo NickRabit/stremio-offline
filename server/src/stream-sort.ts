@@ -6,6 +6,14 @@ export const STREAM_SORTS = new Set(["size-desc", "size-asc", "addon"]);
 const ruleIds = (profiles: readonly StoredSourceProfile[]): Set<string> =>
   new Set(profiles.filter((profile) => profile.template === "rules").map((profile) => profile.id));
 
+export function fallbackRulesProfileId(
+  profiles: readonly StoredSourceProfile[],
+): string | undefined {
+  return profiles.find((profile) =>
+    profile.template === "rules" && profile.id === SOURCE_PROFILE_IDS.balanced)?.id
+    ?? profiles.find((profile) => profile.template === "rules")?.id;
+}
+
 export function normalizeStreamSort(
   value: string,
   profiles: readonly StoredSourceProfile[],
@@ -17,6 +25,7 @@ export function normalizeStreamSort(
   if (requested && ids.has(requested)) return value;
   const fallback = defaultRulesProfileId && ids.has(defaultRulesProfileId)
     ? defaultRulesProfileId
-    : SOURCE_PROFILE_IDS.balanced;
+    : fallbackRulesProfileId(profiles);
+  if (!fallback) return "size-desc";
   return `rule:${fallback}`;
 }

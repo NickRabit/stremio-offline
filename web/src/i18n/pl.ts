@@ -1462,6 +1462,7 @@ export const pl: Catalog = {
   "err.sourceProfileNameTaken": "Reguły pobierania o tej nazwie już istnieją.",
   "err.sourceProfileInvalid": "Ustawienia reguł pobierania są nieprawidłowe.",
   "err.sourceProfileBuiltIn": "Tych wbudowanych reguł pobierania nie można zmienić w ten sposób.",
+  "err.sourceProfileLastRule": "Musi pozostać co najmniej jedna reguła pobierania.",
   "err.sourceProfileOperationUnavailable": "Tych reguł pobierania nie można użyć do tej operacji.",
   "err.sourceProfileOperationForbidden": "To konto nie może używać tych reguł pobierania.",
   "err.sourceProviderScopeUnavailable": "Dla tych reguł pobierania nie ma dostępnego autoryzowanego źródła.",

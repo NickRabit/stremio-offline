@@ -128,15 +128,21 @@ const mount = async (
   await flush();
 };
 
-it("lists preset and custom rules with summaries and protects the preset from deletion", async () => {
+it("lists preset and custom rules with summaries and allows deleting the preset", async () => {
   await mount();
   const presetRow = host.querySelector<HTMLElement>(`[data-profile-id="${BALANCED}"]`)!;
   const customRow = host.querySelector<HTMLElement>(`[data-profile-id="${CUSTOM}"]`)!;
   expect(presetRow.textContent).toContain("Balanced");
   expect(presetRow.textContent).toContain("720p–1080p · prefer my language · up to ~4 GB per episode");
-  expect([...presetRow.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Edit", "Duplicate"]);
+  expect([...presetRow.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Edit", "Duplicate", "Delete"]);
   expect(customRow.textContent).toContain("Living room");
   expect([...customRow.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Edit", "Duplicate", "Delete"]);
+});
+
+it("hides deletion while only one rules profile remains", async () => {
+  await mount([custom]);
+  const row = host.querySelector<HTMLElement>(`[data-profile-id="${CUSTOM}"]`)!;
+  expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Edit", "Duplicate"]);
 });
 
 it("accepts the Sources heading without replacing the catalogue default", async () => {
