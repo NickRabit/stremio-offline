@@ -1230,6 +1230,23 @@ test("behind a TLS-terminating proxy an ordinary account manages its link from t
   assert.equal(addonBaseUrl(downgrade, ""), "https://media.example.test");
 });
 
+test("behind a TLS-terminating proxy the TV gets HTTPS addresses for artwork and streams", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const manifestUrl = await issue(harness, ADULT);
+  const secure = harness.base.replace(/^http:/, "https:");
+  // The TV reached the proxy over HTTPS; the server sees plain HTTP plus the proxy's header.
+  const viaProxy = { "x-forwarded-proto": "https" };
+  const manifest = await (await fetch(manifestUrl, { headers: viaProxy })).json() as { logo: string };
+  assert.equal(manifest.logo, `${secure}/icon-512.png`);
+  const bearer = bearerOf(manifestUrl);
+  const streams = await (await fetch(`${harness.base}/tv-addon/${bearer}/stream/movie/tt1.json`, { headers: viaProxy })).json() as {
+    streams: Array<{ url: string }>;
+  };
+  const ticket = streams.streams[0]!.url;
+  assert.ok(ticket.startsWith(`${secure}/tv-addon/media/`), ticket);
+});
+
 test("PUBLIC_URL wins with its base path, while no configured value uses only the request host", () => {
   const request = {
     protocol: "http",
@@ -1239,6 +1256,15 @@ test("PUBLIC_URL wins with its base path, while no configured value uses only th
   assert.equal(addonBaseUrl(request, "https://media.example.test/stremio/"), "https://media.example.test/stremio");
   assert.equal(addonBaseUrl(request, "javascript:alert(1)"), "http://192.168.1.20:8090");
   assert.equal(addonBaseUrl({ ...request, get: (name: string) => name === "host" ? "evil.example/path" : undefined } as express.Request, ""), undefined);
+  const forwarded = (proto: string, protocol = "http") => ({
+    ...request,
+    protocol,
+    get: (name: string) => name === "host" ? "media.example.test" : name === "x-forwarded-proto" ? proto : undefined,
+  } as unknown as express.Request);
+  assert.equal(addonBaseUrl(forwarded("https"), ""), "https://media.example.test");
+  assert.equal(addonBaseUrl(forwarded("HTTPS, http"), ""), "https://media.example.test");
+  assert.equal(addonBaseUrl(forwarded("http", "https"), ""), "https://media.example.test", "never lowered");
+  assert.equal(addonBaseUrl(forwarded("ftp"), ""), "http://media.example.test");
 });
 
 test("a live administrator two-factor requirement blocks management and issued media", async (t) => {
