@@ -65,7 +65,7 @@ export function applyImported(
     ? Date.parse(data.watchHistoryClearedAt)
     : undefined;
   const at = now.toISOString();
-  let written = 0;
+  const changed = new Set<string>();
   let skipped = 0;
 
   for (const item of items) {
@@ -79,8 +79,9 @@ export function applyImported(
 
     const key = ids.aliases
       .map((id) => watchedItemKey(item.kind, id, item.season, item.episode))
-      .find((candidate) => Object.prototype.hasOwnProperty.call(current, candidate));
-    const previous = key ? current[key] : undefined;
+      .find((candidate) => Object.prototype.hasOwnProperty.call(next, candidate));
+    // Read the rows this page already changed: one page may hold several views of one title.
+    const previous = key ? next[key] as WatchedItem : undefined;
     const updatedAt = previous ? Date.parse(previous.updatedAt) : Number.NaN;
     if (previous?.played === 0 && Number.isFinite(updatedAt) && updatedAt > lastPlayedAt) continue;
 
@@ -89,22 +90,23 @@ export function applyImported(
       const lastPlayed = latest(previous.lastPlayed, item.lastWatchedAt!);
       if (plays === previous.plays && lastPlayed === previous.lastPlayed) continue;
       next[key!] = { ...previous, plays, lastPlayed, updatedAt: at };
-      written += 1;
+      changed.add(key!);
       continue;
     }
 
-    next[key ?? watchedItemKey(item.kind, ids.canonical, item.season, item.episode)] = {
+    const target = key ?? watchedItemKey(item.kind, ids.canonical, item.season, item.episode);
+    next[target] = {
       played: 1,
       plays: item.plays,
       lastPlayed: item.lastWatchedAt,
       origin: `import:${provider}`,
       updatedAt: at,
     } satisfies WatchedItem;
-    written += 1;
+    changed.add(target);
   }
 
-  if (written) data.watched = next;
-  return { written, skipped };
+  if (changed.size) data.watched = next;
+  return { written: changed.size, skipped };
 }
 
 function importedMovie(movie: TraktWatchedMovie): ImportedWatch {

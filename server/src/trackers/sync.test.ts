@@ -460,3 +460,18 @@ test("an inactive account is never read", async () => {
   await fixture.run();
   assert.equal(calls, 0);
 });
+
+test("two views of one title in one page keep the newer time and count one row", () => {
+  const data = emptyUserData();
+  const view = (lastWatchedAt: string) => ({
+    kind: "movie" as const,
+    ids: { imdb: "tt7" },
+    season: 0,
+    episode: 0,
+    plays: 1,
+    lastWatchedAt,
+  });
+  const result = applyImported(data, [view("2026-01-10T00:00:00.000Z"), view("2026-01-09T00:00:00.000Z")], "trakt", new Date(NOW));
+  assert.equal(result.written, 1);
+  assert.equal(watchedItemsOf(data)[watchedItemKey("movie", "tt7", 0, 0)]?.lastPlayed, "2026-01-10T00:00:00.000Z");
+});
