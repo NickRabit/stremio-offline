@@ -34,7 +34,7 @@ import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID } from "../watched-films.js";
 import {
-  filmWatchState, isEpisodeWatched, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { outboxOf, queueTrackerSend } from "../trackers/outbox.js";
@@ -892,14 +892,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         const pointerAt = marker && marker.season > 0
           ? regular.findIndex((entry) => same(entry, marker))
           : -1;
-        let at = pointerAt >= 0 ? pointerAt + 1 : 0;
-        let last: EpisodeRef | undefined;
-        while (at < regular.length) {
-          const entry = regular[at]!;
-          if (!isEpisodeWatched(data, ids, entry.season, entry.episode)) break;
-          last = entry;
-          at += 1;
-        }
+        let last = contiguousWatchedEnd(data, ids, regular, marker);
         // A library list names only the files the detail holds, so it must reach back to where the
         // show stands -- the pointer's own episode, or the very first one -- before it may move the
         // pointer; and the pointer never passes an episode marked unwatched before it.

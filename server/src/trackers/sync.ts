@@ -1,7 +1,14 @@
+import type { FollowStore } from "../follows.js";
 import { log } from "../logger.js";
+import { compareEpisodes } from "../local-series.js";
 import type { Store } from "../store.js";
 import type { UserData } from "../users.js";
-import { watchedItemKey, watchedItemsOf, type WatchedItem } from "../watch-history.js";
+import {
+  contiguousWatchedEnd,
+  watchedItemKey,
+  watchedItemsOf,
+  type WatchedItem,
+} from "../watch-history.js";
 import type { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
 import {
@@ -32,12 +39,19 @@ interface RunState {
   skipped: number;
   rateRetries: number;
   generation: number;
+  touched: Map<string, TouchedShow>;
+}
+
+interface TouchedShow {
+  aliases: string[];
+  newest: string;
 }
 
 const DEFAULT_RATE_WAIT_MS = 60_000;
 const MIN_CALL_GAP_MS = 1000;
 const TICK_FIRST_MS = 5 * 60_000;
 const TICK_EVERY_MS = 3 * 60 * 60_000;
+const RECENT_IMPORT_MS = 30 * 24 * 60 * 60_000;
 
 const titleIds = (ids: TraktIds): { canonical: string; aliases: string[] } | undefined => {
   const imdb = typeof ids.imdb === "string" && /^tt\d+$/.test(ids.imdb) ? ids.imdb : undefined;
@@ -58,6 +72,7 @@ export function applyImported(
   items: readonly ImportedWatch[],
   provider: TrackerProvider,
   now: Date,
+  touched?: Map<string, TouchedShow>,
 ): { written: number; skipped: number } {
   const current = watchedItemsOf(data);
   const next = { ...current };
@@ -67,6 +82,14 @@ export function applyImported(
   const at = now.toISOString();
   const changed = new Set<string>();
   let skipped = 0;
+  const remember = (ids: ReturnType<typeof titleIds>, item: ImportedWatch) => {
+    if (!ids || item.kind !== "episode" || !touched || item.lastWatchedAt === undefined) return;
+    const current = touched.get(ids.canonical);
+    touched.set(ids.canonical, {
+      aliases: ids.aliases,
+      newest: latest(current?.newest, item.lastWatchedAt),
+    });
+  };
 
   for (const item of items) {
     const ids = titleIds(item.ids);
@@ -91,6 +114,7 @@ export function applyImported(
       if (plays === previous.plays && lastPlayed === previous.lastPlayed) continue;
       next[key!] = { ...previous, plays, lastPlayed, updatedAt: at };
       changed.add(key!);
+      remember(ids, item);
       continue;
     }
 
@@ -103,6 +127,7 @@ export function applyImported(
       updatedAt: at,
     } satisfies WatchedItem;
     changed.add(target);
+    remember(ids, item);
   }
 
   if (changed.size) data.watched = next;
@@ -161,6 +186,7 @@ export class TrackerSync {
   private readonly runningRuns = new Map<string, Promise<void>>();
   private readonly queued = new Set<string>();
   private readonly lastCallAt = new Map<string, number>();
+  private readonly pointerStops = new Set<AbortController>();
   private readonly waiters = new Set<() => void>();
   private readonly seenUsers = new Set<string>();
   private started = false;
@@ -173,6 +199,12 @@ export class TrackerSync {
     client: TraktClient;
     gate: LifecycleGate;
     accountActive(userId: string): boolean;
+    follows: Pick<FollowStore, "findByMeta">;
+    episodes(
+      userId: string,
+      seriesId: string,
+      signal: AbortSignal,
+    ): Promise<{ name?: string; poster?: string; list: { season: number; episode: number }[] } | undefined>;
     clock?: () => number;
     setTimer?: (fn: () => void, ms: number) => unknown;
   }) {
@@ -194,6 +226,7 @@ export class TrackerSync {
     this.stopping = true;
     this.started = false;
     this.tickToken += 1;
+    for (const controller of this.pointerStops) controller.abort();
     for (const wake of [...this.waiters]) wake();
     await Promise.all([...this.seenUsers].map((userId) => this.deps.gate.cancel(userId)));
     await Promise.allSettled(this.runningRuns.values());
@@ -331,7 +364,7 @@ export class TrackerSync {
           blocked = true;
           return false;
         }
-        const result = applyImported(data, loaded.items, "trakt", new Date(this.clock()));
+        const result = applyImported(data, loaded.items, "trakt", new Date(this.clock()), run.touched);
         run.imported += result.written;
         run.skipped += result.skipped + loaded.dropped;
         return result.written === 0 ? false : undefined;
@@ -360,6 +393,103 @@ export class TrackerSync {
     });
   }
 
+  private async movePointers(run: RunState): Promise<boolean> {
+    if (run.touched.size === 0) return true;
+    const data = this.deps.store.userData(run.userId);
+    const markers = (data.watchedSeries ?? {}) as Record<string, {
+      name: string;
+      poster?: string;
+      addonKey?: string;
+      season: number;
+      episode: number;
+      updatedAt: string;
+    }>;
+    const cutoff = this.clock() - RECENT_IMPORT_MS;
+    const candidates = [...run.touched.entries()]
+      .filter(([, show]) => show.aliases.some((id) => Object.prototype.hasOwnProperty.call(markers, id))
+        || show.aliases.some((id) => this.deps.follows.findByMeta(run.userId, "series", id) !== undefined)
+        || Date.parse(show.newest) >= cutoff)
+      .sort((left, right) => Date.parse(right[1].newest) - Date.parse(left[1].newest))
+      .slice(0, 100);
+    if (candidates.length === 0) return true;
+
+    const loaded: Array<{
+      ids: string[];
+      newest: string;
+      meta: { name?: string; poster?: string; list: { season: number; episode: number }[] };
+    }> = [];
+    const controller = new AbortController();
+    this.pointerStops.add(controller);
+    try {
+      for (const [canonical, show] of candidates) {
+        if (!this.canContinue(run, controller.signal)) return false;
+        try {
+          const meta = await this.deps.episodes(run.userId, canonical, controller.signal);
+          if (!this.canContinue(run, controller.signal)) return false;
+          if (!meta || meta.list.length === 0) continue;
+          loaded.push({ ids: show.aliases, newest: show.newest, meta });
+        } catch {
+          if (!this.canContinue(run, controller.signal)) return false;
+        }
+      }
+    } finally {
+      this.pointerStops.delete(controller);
+    }
+    if (loaded.length === 0) return this.canContinue(run, controller.signal);
+
+    let blocked = false;
+    await this.deps.gate.run(run.userId, async (signal) => {
+      if (!this.canContinue(run, signal)) return;
+      await this.deps.store.update((state) => {
+        if (!this.canContinue(run, signal)) {
+          blocked = true;
+          return false;
+        }
+        const account = state.userData?.[run.userId];
+        if (!account) {
+          blocked = true;
+          return false;
+        }
+        const current = (account.watchedSeries ?? {}) as typeof markers;
+        let changed = false;
+        const now = new Date(this.clock()).toISOString();
+
+        for (const show of loaded) {
+          const markerId = show.ids.find((id) => Object.prototype.hasOwnProperty.call(current, id));
+          const marker = markerId ? current[markerId] : undefined;
+          const follow = show.ids
+            .map((id) => this.deps.follows.findByMeta(run.userId, "series", id))
+            .find((value) => value !== undefined);
+          if (!marker && !follow && Date.parse(show.newest) < this.clock() - RECENT_IMPORT_MS) continue;
+
+          const end = contiguousWatchedEnd(account, show.ids, show.meta.list, marker);
+          if (!end || (marker && marker.season > 0 && compareEpisodes(end, marker) <= 0)) continue;
+          if (!marker && Object.keys(current).length >= 60) continue;
+
+          const name = marker ? marker.name : follow ? follow.name : show.meta.name;
+          if (!name?.trim()) continue;
+          const poster = marker ? marker.poster : follow ? follow.poster : show.meta.poster;
+          const addonKey = marker ? marker.addonKey : follow?.addonKey;
+          current[markerId ?? show.ids[0]!] = {
+            name,
+            ...(poster !== undefined ? { poster } : {}),
+            ...(addonKey !== undefined ? { addonKey } : {}),
+            season: end.season,
+            episode: end.episode,
+            updatedAt: now,
+          };
+          changed = true;
+        }
+
+        if (!changed) return false;
+        const markerIds = Object.keys(current)
+          .sort((left, right) => current[right]!.updatedAt.localeCompare(current[left]!.updatedAt));
+        account.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((id) => [id, current[id]!]));
+      });
+    });
+    return !blocked && this.canContinue(run, controller.signal);
+  }
+
   private async full(run: RunState): Promise<boolean> {
     const activities = await this.attempt(run, async (token, signal) =>
       this.deps.client.lastActivities(token, signal));
@@ -375,6 +505,7 @@ export class TrackerSync {
       return { ...result, items: result.items.flatMap(importedShow) };
     });
     if (!shows) return false;
+    if (!await this.movePointers(run)) return false;
 
     return this.storedSync(run, {
       at: new Date(this.clock()).toISOString(),
@@ -414,6 +545,7 @@ export class TrackerSync {
       });
       if (!read) return false;
     }
+    if (!await this.movePointers(run)) return false;
 
     return this.storedSync(run, {
       at: new Date(this.clock()).toISOString(),
@@ -435,6 +567,7 @@ export class TrackerSync {
       skipped: 0,
       rateRetries: 0,
       generation: this.deps.gate.generation(userId),
+      touched: new Map(),
     };
     try {
       if (link.sync) await this.incremental(run, link.sync);

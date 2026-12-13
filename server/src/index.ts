@@ -156,6 +156,7 @@ import { registerShuffleRoutes } from "./routes/shuffle.js";
 import { registerSourceProfilesRoutes } from "./routes/source-profiles.js";
 import { IntroSegmentsCache } from "./intro-segments.js";
 import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission } from "./routes/source-profile-selection.js";
+import { orderedEpisodeRefs } from "./next-episode.js";
 import { SourceAdmissionRejected } from "./source-admission.js";
 import { MediaServerManager, type MediaServerAuthority } from "./media-server-manager.js";
 import { plexDevOverrides, plexDevOverridesActive } from "./plex-dev.js";
@@ -338,6 +339,18 @@ trackerSync = new TrackerSync({
   client: trackerClient,
   gate: trackerGate,
   accountActive: trackerAccountActive,
+  follows: followStore,
+  episodes: async (userId, seriesId, signal) => {
+    const user = findUserById(store.users(), userId);
+    if (!user || signal.aborted) return undefined;
+    const meta = await cachedMeta("series", seriesId, store.prefs(userId).uiLanguage, viewerOf(user), { signal });
+    if (!meta || signal.aborted) return undefined;
+    return {
+      name: meta.name,
+      ...(meta.poster !== undefined ? { poster: meta.poster } : {}),
+      list: orderedEpisodeRefs(meta.videos),
+    };
+  },
 });
 trackerService = new TrackerService({
   store,

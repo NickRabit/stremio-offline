@@ -159,6 +159,27 @@ export function isEpisodeWatched(data: UserData, ids: readonly string[], season:
   return markerCovers(floor, { season, episode });
 }
 
+export function contiguousWatchedEnd(
+  data: UserData,
+  ids: readonly string[],
+  episodes: readonly { season: number; episode: number }[],
+  marker: { season: number; episode: number } | undefined,
+): { season: number; episode: number } | undefined {
+  const regular = episodes.filter((entry) => entry.season > 0);
+  const pointerAt = marker && marker.season > 0
+    ? regular.findIndex((entry) => entry.season === marker.season && entry.episode === marker.episode)
+    : -1;
+  let at = pointerAt >= 0 ? pointerAt + 1 : 0;
+  let last: { season: number; episode: number } | undefined;
+  while (at < regular.length) {
+    const entry = regular[at]!;
+    if (!isEpisodeWatched(data, ids, entry.season, entry.episode)) break;
+    last = entry;
+    at += 1;
+  }
+  return last;
+}
+
 /** Writes a manual mark for one item. */
 export function markItem(
   data: UserData,

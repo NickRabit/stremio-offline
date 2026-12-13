@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Follow } from "../follows.js";
 import type { State, Store } from "../store.js";
 import { emptyUserData, type UserData } from "../users.js";
 import { watchedItemKey, watchedItemsOf } from "../watch-history.js";
@@ -39,6 +40,34 @@ const show = (over: Partial<TraktWatchedShow> = {}): TraktWatchedShow => ({
   ...over,
 });
 
+const follow = (over: Partial<Follow> = {}): Follow => ({
+  id: "follow-1",
+  ownerUserId: USER,
+  type: "series",
+  metaId: "tmdb:30",
+  name: "Followed show",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  enabled: true,
+  revision: 1,
+  nextCheckAt: "2026-01-01T00:00:00.000Z",
+  failures: 0,
+  episodes: {},
+  ...over,
+});
+
+const episodes = (last: number, season = 1): { season: number; episode: number }[] =>
+  Array.from({ length: last }, (_, index) => ({ season, episode: index + 1 }));
+
+const storedMarker = (data: UserData, id: string) => data.watchedSeries[id] as {
+  name?: string;
+  poster?: string;
+  addonKey?: string;
+  season: number;
+  episode: number;
+  updatedAt: string;
+} | undefined;
+
 const page = <T>(items: T[], pageCount = 1): Page<T> => ({ items, pageCount, dropped: 0 });
 
 interface Harness {
@@ -66,6 +95,12 @@ function harness(options: {
   watchedMovies?: TraktClient["watchedMovies"];
   watchedShows?: TraktClient["watchedShows"];
   history?: TraktClient["history"];
+  follows?: (id: string) => Follow | undefined;
+  episodes?: (userId: string, seriesId: string, signal: AbortSignal) => Promise<{
+    name?: string;
+    poster?: string;
+    list: { season: number; episode: number }[];
+  } | undefined>;
 } = {}): Harness {
   const data = options.data ?? emptyUserData();
   let link: TrackerLink | undefined = {
@@ -141,6 +176,10 @@ function harness(options: {
     client: client as unknown as TraktClient,
     gate,
     accountActive: () => active,
+    follows: {
+      findByMeta: (_userId, type, id) => type === "series" ? options.follows?.(id) : undefined,
+    },
+    episodes: options.episodes ?? (async () => undefined),
     clock: () => NOW,
     setTimer: (fn) => {
       queueMicrotask(fn);
@@ -149,7 +188,9 @@ function harness(options: {
   });
   return {
     sync,
-    data,
+    get data() {
+      return state.userData[USER]!;
+    },
     gate,
     client,
     link: () => link,
@@ -207,6 +248,273 @@ test("a full run imports a film and every watched episode and stores the cursor"
 
   await fixture.run();
   assert.equal(fullLists, 2, "the stored cursor selects the incremental run");
+});
+
+test("an imported run moves an existing alias pointer and keeps its name", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": {
+      name: "Existing show",
+      poster: "existing.jpg",
+      addonKey: "cinemeta",
+      season: 1,
+      episode: 2,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      show: { ids: { imdb: "tt20", tmdb: 20 } },
+      seasons: [{
+        number: 1,
+        episodes: [3, 4, 5].map((number) => ({
+          number,
+          plays: 1,
+          lastWatchedAt: `2026-01-0${number}T00:00:00.000Z`,
+        })),
+      }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", poster: "metadata.jpg", list: episodes(5) }),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(fixture.data.watchedSeries?.["tmdb:20"], {
+    name: "Existing show",
+    poster: "existing.jpg",
+    addonKey: "cinemeta",
+    season: 1,
+    episode: 5,
+    updatedAt: new Date(NOW).toISOString(),
+  });
+  assert.equal(fixture.data.watchedSeries?.tt20, undefined);
+});
+
+test("a followed show gets a new pointer named from the follow", async () => {
+  const fixture = harness({
+    follows: (id) => id === "tmdb:30" ? follow({ poster: "follow.jpg", addonKey: "follow-addon" }) : undefined,
+    watchedShows: async () => page([show({
+      show: { ids: { tmdb: 30 } },
+      seasons: [{ number: 1, episodes: [
+        { number: 1, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" },
+        { number: 2, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", poster: "metadata.jpg", list: episodes(2) }),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(fixture.data.watchedSeries?.["tmdb:30"], {
+    name: "Followed show",
+    poster: "follow.jpg",
+    addonKey: "follow-addon",
+    season: 1,
+    episode: 2,
+    updatedAt: new Date(NOW).toISOString(),
+  });
+});
+
+test("only shows viewed within 30 days or otherwise cared about get a new pointer", async () => {
+  const fixture = harness({
+    watchedShows: async () => page([
+      show({
+        show: { ids: { tmdb: 20 } },
+        seasons: [{ number: 1, episodes: [
+          { number: 1, plays: 1, lastWatchedAt: "2025-12-31T12:00:00.000Z" },
+        ] }],
+      }),
+      show({
+        show: { ids: { tmdb: 21 } },
+        seasons: [{ number: 1, episodes: [
+          { number: 1, plays: 1, lastWatchedAt: "2025-12-01T12:00:00.000Z" },
+        ] }],
+      }),
+    ]),
+    episodes: async (_userId, seriesId) => ({
+      name: seriesId === "tmdb:20" ? "Recent show" : "Old show",
+      poster: `${seriesId}.jpg`,
+      list: episodes(1),
+    }),
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.name, "Recent show");
+  assert.equal(fixture.data.watchedSeries?.["tmdb:21"], undefined);
+});
+
+test("a gap leaves the pointer before the missing episode", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 1, episode: 2, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      seasons: [{ number: 1, episodes: [
+        { number: 4, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", list: episodes(4) }),
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 2);
+});
+
+test("an explicit unwatched row stops the pointer before it", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 1, episode: 2, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  data.watched = {
+    [watchedItemKey("episode", "tmdb:20", 1, 4)]: {
+      played: 0,
+      plays: 1,
+      origin: "manual",
+      updatedAt: "2026-01-09T00:00:00.000Z",
+    },
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      seasons: [{ number: 1, episodes: [
+        { number: 3, plays: 1, lastWatchedAt: "2026-01-03T00:00:00.000Z" },
+        { number: 5, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => ({ name: "Metadata show", list: episodes(5) }),
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 3);
+});
+
+test("the 60-pointer bound blocks a new pointer but still permits an existing move", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Existing", season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+    ...Object.fromEntries(Array.from({ length: 59 }, (_, index) => [
+      `other:${index}`,
+      { name: `Other ${index}`, season: 1, episode: 1, updatedAt: "2026-01-02T00:00:00.000Z" },
+    ])),
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([
+      show({
+        show: { ids: { tmdb: 20 } },
+        seasons: [{ number: 1, episodes: [
+          { number: 2, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+        ] }],
+      }),
+      show({
+        show: { ids: { tmdb: 30 } },
+        seasons: [{ number: 1, episodes: [
+          { number: 1, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" },
+        ] }],
+      }),
+    ]),
+    episodes: async () => ({ name: "Metadata show", list: episodes(2) }),
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 2);
+  assert.equal(fixture.data.watchedSeries?.["tmdb:30"], undefined);
+  assert.equal(Object.keys(fixture.data.watchedSeries ?? {}).length, 60);
+});
+
+test("a metadata failure leaves that pointer alone, moves others, and still stores sync", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Fails", season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+    "tmdb:30": { name: "Moves", season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([
+      show({
+        show: { ids: { tmdb: 20 } },
+        seasons: [{ number: 1, episodes: [
+          { number: 2, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+        ] }],
+      }),
+      show({
+        show: { ids: { tmdb: 30 } },
+        seasons: [{ number: 1, episodes: [
+          { number: 2, plays: 1, lastWatchedAt: "2026-01-08T00:00:00.000Z" },
+        ] }],
+      }),
+    ]),
+    episodes: async (_userId, seriesId) => {
+      if (seriesId === "tmdb:20") throw new Error("metadata unavailable");
+      return { name: "Metadata show", list: episodes(2) };
+    },
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 1);
+  assert.equal(storedMarker(fixture.data, "tmdb:30")?.episode, 2);
+  assert.ok(fixture.link()?.sync);
+});
+
+test("a disconnect during metadata reads writes no pointer", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  let fixture!: Harness;
+  fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      seasons: [{ number: 1, episodes: [
+        { number: 2, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => {
+      await fixture.gate.cancel(USER);
+      return { name: "Metadata show", list: episodes(2) };
+    },
+  });
+
+  await fixture.run();
+
+  assert.equal(storedMarker(data, "tmdb:20")?.episode, 1);
+  assert.equal(fixture.link()?.sync, undefined);
+});
+
+test("an import of an early episode never moves the pointer backwards", async () => {
+  const data = emptyUserData();
+  data.watchedSeries = {
+    "tmdb:20": { name: "Show", season: 2, episode: 3, updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  const fixture = harness({
+    data,
+    watchedShows: async () => page([show({
+      seasons: [{ number: 1, episodes: [
+        { number: 1, plays: 1, lastWatchedAt: "2026-01-09T00:00:00.000Z" },
+      ] }],
+    })]),
+    episodes: async () => ({
+      name: "Metadata show",
+      list: [{ season: 1, episode: 1 }, { season: 2, episode: 3 }, { season: 2, episode: 4 }],
+    }),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(fixture.data.watchedSeries?.["tmdb:20"], {
+    name: "Show",
+    season: 2,
+    episode: 3,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
 });
 
 test("a watched row is only raised, origin is kept, and an equal row is not written", async () => {
@@ -411,6 +719,8 @@ test("a disconnect between pages stops before the next page and does not store s
     client,
     gate,
     accountActive: () => true,
+    follows: { findByMeta: () => undefined },
+    episodes: async () => undefined,
     clock: () => NOW,
     setTimer: (fn) => { queueMicrotask(fn); return undefined; },
   });
