@@ -932,6 +932,7 @@ export const cs: Catalog = {
   "rules.add": "Přidat pravidla",
   "rules.edit": "Upravit",
   "rules.duplicate": "Duplikovat",
+  "rules.floorHint": "Zdroje pod {height}p se vyřadí i tehdy, když jako jediné mají požadovaný zvuk.",
   "rules.preferSection": "Čemu dát přednost",
   "rules.advanced": "Pokročilé",
   "rules.newTitle": "Nová pravidla výběru zdroje",

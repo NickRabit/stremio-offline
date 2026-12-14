@@ -504,3 +504,17 @@ it("removes subtitle priority when subtitles are turned off in 4K Maximum", asyn
   await clickText("Save", dialog());
   expect(patched).toMatchObject({ rules: { subtitles: "off", preference: ["language", "resolutionHigher", "larger", "addonOrder"] } });
 });
+
+it("explains the resolution floor and shows the effective order before opening Advanced", async () => {
+  await mount([{ ...preset, parameters: rules({ preference: ["resolutionHigher"] }) }]);
+  await clickText("Edit");
+  expect(dialog().querySelector(".rules-floor-hint")?.textContent).toContain("below 720p");
+  const order = () => dialog().querySelector(".rules-order-summary")?.textContent;
+  expect(order()).toBe("Higher resolution → My language → Addon order");
+  await setSelect("Resolution from", "360");
+  expect(dialog().querySelector(".rules-floor-hint")).toBeNull();
+  await setSelect("Audio", "only");
+  expect(order()).toBe("Higher resolution → Addon order");
+  await clickText("Advanced", dialog());
+  expect(order()).toBeUndefined();
+});

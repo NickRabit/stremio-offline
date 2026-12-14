@@ -245,9 +245,15 @@ new server:
 | **Balanced** | 720p–1080p | prefer my language | ~4 GB per episode, ~12 GB per film |
 | **Best quality** | 1080p–2160p | prefer my language | none |
 | **Smaller files** | 480p–720p | prefer my language | ~1.5 GB per episode, ~5 GB per film |
-| **My language only** | 720p–1080p | my language only | ~4 GB per episode, ~15 GB per film |
+| **My language only** | 360p–1080p | my language only | ~4 GB per episode, ~15 GB per film |
 | **4K** | 720p–2160p | prefer my language | ~12 GB per episode, ~45 GB per film |
 | **4K Maximum** | 1080p–2160p | prefer my language | none |
+
+**My language only** accepts older SD copies when the preferred audio is
+missing from HD releases. It still ranks higher resolutions first among
+matching copies. Downloads require a matching audio track. A filename
+alone cannot verify the language. On upgrade only the original, unedited
+720p–1080p preset changes. Existing queue and follow snapshots keep their limits.
 
 Balanced targets a shared 50 Mbit/s connection. A 12 GB film lasting 90 minutes
 averages about 18 Mbit/s and a 4 GB episode lasting 45 minutes averages about

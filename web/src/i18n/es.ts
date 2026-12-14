@@ -871,6 +871,7 @@ export const es: Catalog = {
   "rules.add": "Añadir reglas",
   "rules.edit": "Editar",
   "rules.duplicate": "Duplicar",
+  "rules.floorHint": "Se excluyen las fuentes por debajo de {height}p aunque sean las únicas con el audio solicitado.",
   "rules.preferSection": "Qué preferir",
   "rules.advanced": "Opciones avanzadas",
   "rules.newTitle": "Nuevas reglas de selección de fuente",

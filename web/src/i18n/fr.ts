@@ -871,6 +871,7 @@ export const fr: Catalog = {
   "rules.add": "Ajouter des règles",
   "rules.edit": "Modifier",
   "rules.duplicate": "Dupliquer",
+  "rules.floorHint": "Les sources sous {height}p sont exclues même si elles seules proposent la piste audio souhaitée.",
   "rules.preferSection": "À privilégier",
   "rules.advanced": "Avancé",
   "rules.newTitle": "Nouvelles règles de choix de la source",

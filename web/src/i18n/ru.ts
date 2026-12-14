@@ -873,6 +873,7 @@ export const ru: Catalog = {
   "rules.add": "Добавить правила",
   "rules.edit": "Изменить",
   "rules.duplicate": "Дублировать",
+  "rules.floorHint": "Источники ниже {height}p исключаются, даже если только у них есть нужная звуковая дорожка.",
   "rules.preferSection": "Что предпочитать",
   "rules.advanced": "Дополнительно",
   "rules.newTitle": "Новые правила выбора источника",

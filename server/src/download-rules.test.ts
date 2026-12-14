@@ -134,7 +134,7 @@ test("each preset maps to the expected episode and movie policy", () => {
       sourceKinds: ["localFile", "mediaServerOriginal", "http", "torrent"],
       audio: { mode: "strict", preferred: { preference: "audio" } },
       subtitles: { mode: "optional", preferred: { preference: "subtitle" } },
-      heightPixels: { min: 720, max: 1080 },
+      heightPixels: { min: 360, max: 1080 },
       bytes: { max: 15_000_000_000 },
       excludeReleaseKinds: ["cam", "telesync", "screener"],
     },

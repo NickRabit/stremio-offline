@@ -18,7 +18,7 @@ import { automaticMetadataEnabled } from "./libraries.js";
 import type { AddonRecord } from "./types.js";
 import { PERSONAL_SETTINGS } from "./users.js";
 import { verifyPassword } from "./auth.js";
-import { defaultTemplateParameters, SOURCE_PROFILE_IDS } from "./source-profiles.js";
+import { defaultTemplateParameters, rulesForPreset, SOURCE_PROFILE_IDS } from "./source-profiles.js";
 
 const legacyAddon = () => ({
   key: "provider-1", manifestUrl: "https://example.com/manifest.json", role: "source" as const,
@@ -291,6 +291,32 @@ test("the download-rule presets seed once and deleted presets stay deleted", asy
     await fourth.load();
     assert.equal(fourth.sourceProfiles().some((profile) => profile.id === SOURCE_PROFILE_IDS.balanced), false);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("only the untouched language preset gains SD support, once", async (t) => {
+  for (const [revision, limit, migrate] of [[1, 4, true], [2, 4, false], [1, 6, false]] as const) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-language-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const first = new Store(directory);
+    await first.load();
+    await first.update((state) => {
+      const row = state.sourceProfiles!.find((item) => item.id === SOURCE_PROFILE_IDS.myLanguage)!;
+      row.revision = revision;
+      const rules = rulesForPreset("myLanguage");
+      rules.resolution.min = 720;
+      rules.sizeGb.episode.max = limit;
+      row.parameters = rules;
+    });
+    const updated = new Store(directory);
+    await updated.load();
+    const profile = updated.sourceProfiles().find((item) => item.id === SOURCE_PROFILE_IDS.myLanguage)!;
+    assert.equal(profile.revision, migrate ? 2 : revision);
+    assert.deepEqual(profile.parameters, migrate ? rulesForPreset("myLanguage")
+      : first.sourceProfiles().find((item) => item.id === profile.id)!.parameters);
+    const restarted = new Store(directory);
+    await restarted.load();
+    assert.deepEqual(restarted.sourceProfiles(), updated.sourceProfiles());
+  }
 });
 
 test("upgrading adds 4K once, keeps edited drafts and respects later deletions", async (t) => {

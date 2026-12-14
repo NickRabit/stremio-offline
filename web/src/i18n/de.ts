@@ -871,6 +871,7 @@ export const de: Catalog = {
   "rules.add": "Regeln hinzufügen",
   "rules.edit": "Bearbeiten",
   "rules.duplicate": "Duplizieren",
+  "rules.floorHint": "Quellen unter {height}p werden auch dann ausgeschlossen, wenn nur sie die gewünschte Tonspur haben.",
   "rules.preferSection": "Was bevorzugt werden soll",
   "rules.advanced": "Erweitert",
   "rules.newTitle": "Neue Regeln für die Quellenauswahl",
