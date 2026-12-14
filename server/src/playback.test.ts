@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, nvencBusy } from "./playback.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
+import { mp4Patches, mp4SourceKey } from "./mp4-layout.js";
 import { flushLog, initLogger, readLog, setLevel } from "./logger.js";
 
 process.env.LOG_STDOUT = "0";
@@ -1597,13 +1598,44 @@ test("the layout check reads box headers through the proxy, never the media, and
   const port = (server.address() as { port: number }).port;
   const manager = new PlaybackManager(tmp("test-playback-layout")) as any;
   manager.localUrl = () => `http://127.0.0.1:${port}/media`;
-  const stream = { url: "https://cdn.example/episode.mp4" };
+  const stream = { url: "https://cdn.example/layout-check.mp4" };
+  t.after(() => mp4Patches.set(mp4SourceKey(stream), undefined));
 
   assert.equal(await manager.sourceLayout(stream), "split");
   assert.equal(ranges.length, 6);
   assert.equal(served <= 6 * 16, true);
+  // The proxy will serve the first media box as reaching the end of the file.
+  const patch = mp4Patches.get(mp4SourceKey(stream))!;
+  assert.equal(patch.offset, 4032);
+  assert.equal(patch.bytes.readUInt32BE(0), total - 4032);
+  assert.equal(patch.fileSize, total);
   assert.equal(await manager.sourceLayout(stream), "split");
   assert.equal(ranges.length, 6);
+});
+
+test("a split MP4 the proxy can serve as an ordinary one plays directly", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-split-patched")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 1800, video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [],
+  });
+  const stream = { url: "https://cdn.example/patched.mp4" };
+  manager.sourceLayout = async () => {
+    mp4Patches.set(mp4SourceKey(stream), { offset: 4032, original: Buffer.from([0, 0, 0x13, 0x88]), bytes: Buffer.alloc(4), fileSize: 99_999 });
+    return "split";
+  };
+  manager.spawnAt = async () => { throw new Error("no conversion expected"); };
+  assert.equal((await manager.start(stream, playCaps)).mode, "direct");
+});
+
+test("an inspection of an MP4 looks at its layout before ffprobe opens it", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-layout-first")) as any;
+  const order: string[] = [];
+  manager.sourceLayout = async () => { order.push("layout"); return "split"; };
+  manager.probeSource = async () => { order.push("probe"); return { container: "mov,mp4", video: { codec: "h264" }, audioTracks: [], subtitleTracks: [] }; };
+  await manager.loadInspection({ url: "https://cdn.example/episode.mp4" });
+  await manager.loadInspection({ url: "https://cdn.example/film.mkv" });
+  assert.deepEqual(order, ["layout", "probe", "probe"]);
 });
 
 test("going back to the original track does not hand a split MP4 to the browser", async () => {

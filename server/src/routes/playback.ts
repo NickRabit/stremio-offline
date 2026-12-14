@@ -18,6 +18,7 @@ import { sourcePace } from "../conversion-pace.js";
 import { log } from "../logger.js";
 import { failureCode, refusalCode } from "../media-failure.js";
 import { patchedRange, SeekIndexPatches, type PatchedFile } from "../matroska-seek-index.js";
+import { mp4Patches, mp4SourceKey, patchResponse } from "../mp4-layout.js";
 import { mediaChildPath, mediaResources, openMediaUrl, ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { isRemoteMediaStream } from "../media-server-reference.js";
 import type { MediaServerPlaybackGuard } from "../media-server-playback.js";
@@ -780,6 +781,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const addonPlayback = grant?.playbackId.startsWith("addon-") ? grant.playbackId : undefined;
     if (addonPlayback) deps.addonPlaybacks?.attach(addonPlayback, res);
     trackMedia(grant ? { ...resource.owner, expiresAt: grant.expiresAt } : resource.owner, res, resource.parent ?? resource.id);
+    // An MP4 split into many media boxes is served as an ordinary one (see mp4-layout.ts). The
+    // layout check itself reads the file as it is.
+    const mp4 = !headerRead && req.method === "GET" ? mp4Patches.get(mp4SourceKey(resource.stream)) : undefined;
+    if (mp4) patchResponse(res, mp4);
     if (isRemoteMediaStream(resource.stream)) {
       // A media-server original is a single file, never a playlist, and it leaves only through
       // the scoped transport: the internal address is never resolved as a URL here.
@@ -811,7 +816,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         throw new AppError("The media server is unavailable.", "err.mediaServerUnavailable", 502);
       };
-      const wanted = internal && req.method === "GET" ? /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? "")) : null;
+      const wanted = internal && !headerRead && req.method === "GET" ? /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? "")) : null;
       if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {
         const key = resource.stream.url!;
         const open: OpenRange = (range, signal) => mediaSources.open(resource.stream, owner, { method: "GET", range }, signal);

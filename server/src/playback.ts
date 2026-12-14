@@ -14,7 +14,7 @@ import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
 import { safeFetch } from "./security.js";
-import { mp4Layout, type Mp4Layout } from "./mp4-layout.js";
+import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Scan } from "./mp4-layout.js";
 import { isRemoteMediaStream } from "./media-server-reference.js";
 import type { StreamItem } from "./types.js";
 import { videoResolutionClass } from "./video-resolution.js";
@@ -789,7 +789,7 @@ export class PlaybackManager {
   }
 
   private inspectionKey(stream: StreamItem) {
-    return createHash("sha256").update(JSON.stringify([stream.url, stream.behaviorHints?.proxyHeaders?.request])).digest("hex");
+    return mp4SourceKey(stream);
   }
 
   /** The top-level layout of a remote MP4, from a handful of header reads through the media
@@ -818,15 +818,19 @@ export class PlaybackManager {
       return bytes.length > length * 4 ? null : bytes;
     };
     const started = Date.now();
-    let layout: Mp4Layout;
+    let scan: Mp4Scan;
     try {
       const first = await read(0, 16);
-      layout = first ? await mp4Layout((start, length) => start === 0 ? Promise.resolve(first) : read(start, length), size) : "unknown";
+      scan = first ? await mp4Scan((start, length) => start === 0 ? Promise.resolve(first) : read(start, length), size) : { layout: "unknown" };
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
-      layout = "unknown";
+      scan = { layout: "unknown" };
     }
-    log(layout === "split" ? "INFO" : "DEBUG", "Source layout checked", { layout, ms: Date.now() - started, host: this.hostOf(stream.url) });
+    const { layout } = scan;
+    // From now on the proxy serves the file as an ordinary one -- to the browser, the TV, FFmpeg.
+    const patch = layout === "unknown" ? mp4Patches.get(key) : mp4Patch(scan, size);
+    if (layout !== "unknown") mp4Patches.set(key, patch);
+    log(layout === "split" ? "INFO" : "DEBUG", "Source layout checked", { layout, served: patch ? "as one media box" : "as it is", ms: Date.now() - started, host: this.hostOf(stream.url) });
     if (layout !== "unknown") {
       if (this.layouts.size > 200) this.layouts.clear();
       this.layouts.set(key, { layout, at: Date.now() });
@@ -840,11 +844,15 @@ export class PlaybackManager {
   private async checkLayout(session: Session, signal?: AbortSignal): Promise<boolean> {
     if (session.splitLayout !== undefined || native(session.capabilities) || !session.info) return false;
     if (this.directKind(session.stream, session.info) !== "mp4") return false;
-    session.splitLayout = await this.sourceLayout(session.stream, signal) === "split";
+    // A split file the proxy can serve as an ordinary one plays directly, at once.
+    session.splitLayout = await this.sourceLayout(session.stream, signal) === "split"
+      && !mp4Patches.get(this.inspectionKey(session.stream));
     return session.splitLayout;
   }
 
   private async loadInspection(stream: StreamItem, signal?: AbortSignal) {
+    // Before the probe: ffprobe opening a split MP4 walks every media box, a request each.
+    if (DIRECT_MP4.has(this.extension(stream))) await this.sourceLayout(stream, signal);
     const info = await this.probeSource(stream, signal);
     // Only a source that was still wanted when the probe finished is worth logging or remembering.
     signal?.throwIfAborted();
