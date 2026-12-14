@@ -873,6 +873,7 @@ export const pl: Catalog = {
   "rules.add": "Dodaj reguły",
   "rules.edit": "Edytuj",
   "rules.duplicate": "Duplikuj",
+  "rules.floorHint": "Źródła poniżej {height}p są pomijane, nawet jeśli tylko one mają wybraną ścieżkę dźwiękową.",
   "rules.preferSection": "Co preferować",
   "rules.advanced": "Zaawansowane",
   "rules.newTitle": "Nowe reguły wyboru źródła",

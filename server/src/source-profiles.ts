@@ -177,7 +177,7 @@ export const RULE_PRESETS: readonly RulePreset[] = Object.freeze([
   }),
   preset(SOURCE_PROFILE_IDS.myLanguage, "rules.preset.myLanguage", {
     ...commonPresetRules,
-    resolution: { min: 720, max: 1080 },
+    resolution: { min: 360, max: 1080 },
     audio: { mode: "only", language: "mine", fallback: null },
     sizeGb: {
       episode: { min: null, max: 4 },

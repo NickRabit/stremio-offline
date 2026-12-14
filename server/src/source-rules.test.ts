@@ -16,6 +16,7 @@ import {
   listedAddonSourceEvidence,
 } from "./source-addon-evidence.js";
 import { evaluateSourceCandidate, type SourceEvidenceCandidateV1 } from "./source-evidence.js";
+import { rulesForPreset } from "./source-profiles.js";
 import { verifyRulesAddonStreams } from "./source-rules-execution.js";
 import {
   parseRulesContinuationCursorV1,
@@ -915,6 +916,22 @@ for (const torrent of [false, true]) {
     });
   }
 }
+
+test("My language only keeps SD dub tracks and still prefers matching HD over SD", async () => {
+  const preset = rulesForPreset("myLanguage");
+  const sd = stream("Czech", { size: 43_651_782 });
+  const hd = stream("Czech 1080p", { size: 80_325_617 });
+  for (const language of ["eng", "cze"]) {
+    const result = await verifyRulesAddonStreams({
+      snapshot: snapshot({ ...preset, audio: { ...preset.audio, language: "cs" } }),
+      streams: [hd, sd], externalSubtitles: [], episode: true,
+      inspect: async (item) => item === hd ? media(1078, [language]) : media(416, ["cze"]),
+      shouldContinue: () => true, scopeStamp: "language", hasRealDebrid: false,
+    });
+    assert.equal(result.status, "selected");
+    if (result.status === "selected") assert.equal(result.stream.url, language === "cze" ? hd.url : sd.url);
+  }
+});
 
 test("4K Maximum considers embedded subtitles before resolution and resolution before size", async () => {
   const rows = [

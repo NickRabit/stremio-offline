@@ -328,6 +328,9 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     preference === "language" && draft && draft.rules.audio.language !== "mine"
       ? languageName(draft.rules.audio.language)
       : t(PREFERENCE_LABEL[preference]);
+  const effectiveOrder = draft?.rules.preference.filter((item) => item !== "language" || draft.rules.audio.mode === "prefer") ?? [];
+  if (draft?.rules.audio.mode === "prefer" && !effectiveOrder.includes("language")) effectiveOrder.push("language");
+  if (!effectiveOrder.includes("addonOrder")) effectiveOrder.push("addonOrder");
   const preferenceDisabled = (preference: RulePreference) => {
     if (!draft || draft.rules.preference.includes(preference)) return false;
     if (draft.rules.preference.length >= 5) return true;
@@ -417,6 +420,9 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
         </div>
       </fieldset>
       <fieldset className="rules-fieldset"><legend>{t("rules.preferSection")}</legend>
+        {draft.rules.audio.mode !== "any" && draft.rules.resolution.min !== null && draft.rules.resolution.min > 360 &&
+          <small className="rules-floor-hint">{t("rules.floorHint", { height: draft.rules.resolution.min })}</small>}
+        {!advanced && <span className="rules-order-summary">{effectiveOrder.map(preferenceLabel).join(" → ")}</span>}
         <button type="button" className="rules-advanced-toggle" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>{t("rules.advanced")}</button>
         {advanced && <><span className="rules-subheading">{t("rules.preferenceOrder")}</span>
           <div className="rules-preference-choices">{PREFERENCES.filter((preference) => (preference !== "language" || draft.rules.audio.mode !== "any") && (preference !== "subtitles" || draft.rules.subtitles !== "off")).map((preference) => <label key={preference}><input type="checkbox" aria-label={preferenceLabel(preference)} checked={draft.rules.preference.includes(preference)} disabled={preferenceDisabled(preference)} onChange={() => togglePreference(preference)}/><span>{preferenceLabel(preference)}</span></label>)}</div>

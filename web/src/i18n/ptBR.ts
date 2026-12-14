@@ -871,6 +871,7 @@ export const ptBR: Catalog = {
   "rules.add": "Adicionar regras",
   "rules.edit": "Editar",
   "rules.duplicate": "Duplicar",
+  "rules.floorHint": "As fontes abaixo de {height}p são excluídas mesmo que sejam as únicas com o áudio desejado.",
   "rules.preferSection": "O que priorizar",
   "rules.advanced": "Avançado",
   "rules.newTitle": "Novas regras de seleção de fonte",

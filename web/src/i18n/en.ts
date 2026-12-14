@@ -935,6 +935,7 @@ export const en = {
   "rules.add": "Add rules",
   "rules.edit": "Edit",
   "rules.duplicate": "Duplicate",
+  "rules.floorHint": "Sources below {height}p are excluded even if they are the only ones with the requested audio.",
   "rules.preferSection": "What to prefer",
   "rules.advanced": "Advanced",
   "rules.newTitle": "New source selection rules",

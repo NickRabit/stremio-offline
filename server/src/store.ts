@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -18,6 +19,7 @@ import {
   parseTemplateParameters,
   RULE_PRESETS,
   rulesForLegacyVariant,
+  rulesForPreset,
   SOURCE_PROFILE_IDS,
   SOURCE_PROFILE_LIMIT,
   type ProviderPriorityParameters,
@@ -1041,6 +1043,14 @@ export class Store {
             reason: "duplicate id",
           });
           continue;
+        }
+        if (profile.id === SOURCE_PROFILE_IDS.myLanguage && profile.revision === 1) {
+          const rules = rulesForPreset("myLanguage");
+          const original = { ...rules, resolution: { min: 720, max: 1080 } };
+          if (isDeepStrictEqual(profile.parameters, original)) {
+            profile = { ...profile, parameters: rules, revision: 2, updatedAt: new Date().toISOString() };
+            changed = true;
+          }
         }
         seen.add(profile.id);
         profiles.push(profile);

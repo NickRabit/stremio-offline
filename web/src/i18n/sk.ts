@@ -873,6 +873,7 @@ export const sk: Catalog = {
   "rules.add": "Pridať pravidlá",
   "rules.edit": "Upraviť",
   "rules.duplicate": "Duplikovať",
+  "rules.floorHint": "Zdroje pod {height}p sa vyradia, aj keď ako jediné majú požadovaný zvuk.",
   "rules.preferSection": "Čomu dať prednosť",
   "rules.advanced": "Pokročilé",
   "rules.newTitle": "Nové pravidlá výberu zdroja",
