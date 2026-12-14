@@ -809,11 +809,13 @@ export class PlaybackManager {
     const read = async (start: number, length: number) => {
       const response = await fetch(url, { headers: { range: `bytes=${start}-${start + length - 1}`, "x-header-read": "1" }, signal: abort });
       const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(response.headers.get("content-range") ?? "");
-      if (response.status !== 206 || !range || Number(range[1]) !== start) {
+      // Only the bytes asked for, or a little more; a source answering with far more is not read.
+      if (response.status !== 206 || !range || Number(range[1]) !== start || Number(range[2]) - start + 1 > length * 4) {
         await response.body?.cancel().catch(() => undefined);
         return null;
       }
-      if (range[3] !== "*") size = Number(range[3]);
+      // A total that only echoes the end asked for says nothing about the file.
+      if (range[3] !== "*" && Number(range[3]) > start + length) size = Math.max(size ?? 0, Number(range[3]));
       const bytes = new Uint8Array(await response.arrayBuffer());
       return bytes.length > length * 4 ? null : bytes;
     };

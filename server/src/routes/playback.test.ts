@@ -2810,7 +2810,7 @@ test("a split MP4 is served with its first media box reaching the end, in every 
   file.writeUInt32BE(5000, at); file.write("mdat", at + 4, "latin1");
   const host = await addonHost(t, file, "video/mp4");
   const stream = { url: host.url } as StreamItem;
-  const patch = { offset: at, original: Buffer.from(file.subarray(at, at + 4)), bytes: Buffer.alloc(4), fileSize: file.length };
+  const patch = { offset: at, original: Buffer.from(file.subarray(at, at + 8)), bytes: Buffer.from(file.subarray(at, at + 8)), fileSize: file.length };
   patch.bytes.writeUInt32BE(file.length - at);
   mp4Patches.set(mp4SourceKey(stream), patch);
   t.after(() => mp4Patches.set(mp4SourceKey(stream), undefined));
@@ -2819,12 +2819,15 @@ test("a split MP4 is served with its first media box reaching the end, in every 
   for (const [headers, from, to] of [
     [{ "user-agent": "okhttp/5.1.0" }, 0, file.length - 1],
     [{ "user-agent": CHROME_MAC }, at - 2, at + 9],
-    [{ "x-internal": "1" }, at + 2, at + 100],
+    [{ "x-internal": "1" }, at - 100, at + 100],
+    [{ "user-agent": CHROME_MAC }, 0, at + 7],
+    // A read that starts inside the header cannot check it, and gets the file's own bytes.
     [{ "user-agent": CHROME_MAC }, at + 4, at + 100],
   ] as const) {
     const response = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-${to}` } });
     assert.equal(response.status, 206);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected.subarray(from, to + 1), `bytes ${from}-${to}`);
+    const whole = from <= at && to >= at + 7;
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), (whole ? expected : file).subarray(from, to + 1), `bytes ${from}-${to}`);
   }
   // The layout check reads the file as it is.
   const header = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", "x-internal": "1", "x-header-read": "1", range: `bytes=${at}-${at + 15}` } });

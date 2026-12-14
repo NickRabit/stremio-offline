@@ -1613,6 +1613,36 @@ test("the layout check reads box headers through the proxy, never the media, and
   assert.equal(ranges.length, 6);
 });
 
+test("a source that echoes the range asked for is still seen as split, but not rewritten", async (t) => {
+  const boxes: [string, number][] = [["ftyp", 32], ["moov", 4000], ...Array.from({ length: 50 }, (): [string, number] => ["mdat", 100_000])];
+  const total = boxes.reduce((sum, [, size]) => sum + size, 0);
+  const file = Buffer.alloc(total);
+  let at = 0;
+  for (const [type, size] of boxes) { file.writeUInt32BE(size, at); file.write(type, at + 4, "latin1"); at += size; }
+  let huge = false;
+  const server = createServer((req, res) => {
+    const [, from, to] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "") ?? [];
+    const start = Number(from); const end = Number(to);
+    if (huge) { res.writeHead(206, { "content-range": `bytes ${start}-${total - 1}/${total}` }); return res.end(file.subarray(start)); }
+    // The total echoes the end of the range asked for, as some hosts answer.
+    res.writeHead(206, { "content-range": `bytes ${start}-${end}/${end + 1}` });
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const port = (server.address() as { port: number }).port;
+  const manager = new PlaybackManager(tmp("test-playback-layout-echo")) as any;
+  manager.localUrl = () => `http://127.0.0.1:${port}/media`;
+  const stream = { url: "https://cdn.example/echoing.mp4" };
+  assert.equal(await manager.sourceLayout(stream), "split");
+  assert.equal(mp4Patches.get(mp4SourceKey(stream)), undefined);
+  // A source answering a header read with the whole rest of the file is not read at all.
+  huge = true;
+  manager.layouts.clear();
+  assert.equal(await manager.sourceLayout({ url: "https://cdn.example/huge.mp4" }), "unknown");
+});
+
 test("a split MP4 the proxy can serve as an ordinary one plays directly", async () => {
   const manager = new PlaybackManager(tmp("test-playback-split-patched")) as any;
   manager.inspect = async () => ({

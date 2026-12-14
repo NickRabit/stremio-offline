@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { proxyRequestHeaders } from "./media-resources.js";
 
 /** Reads `length` bytes at `start`, or null when the source would not answer that range exactly. */
 export type RangeReader = (start: number, length: number) => Promise<Uint8Array | null>;
@@ -120,39 +121,35 @@ export function mp4Patch(scan: Mp4Scan, fileSize: number | undefined): Mp4Patch 
   if (scan.layout !== "split" || !scan.firstMedia || fileSize === undefined) return undefined;
   const { offset, large, header } = scan.firstMedia;
   const span = fileSize - offset;
-  if (large) {
-    const original = Buffer.from(header.subarray(8, 16));
-    const bytes = Buffer.alloc(8);
-    bytes.writeBigUInt64BE(BigInt(span));
-    return { offset: offset + 8, original, bytes, fileSize };
-  }
-  if (span > 0xffff_ffff) return undefined;
-  const original = Buffer.from(header.subarray(0, 4));
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(span);
+  // The whole header is matched, the type included, though only the size changes.
+  const original = Buffer.from(header.subarray(0, large ? 16 : 8));
+  const bytes = Buffer.from(original);
+  if (large) bytes.writeBigUInt64BE(BigInt(span), 8);
+  else if (span > 0xffff_ffff) return undefined;
+  else bytes.writeUInt32BE(span, 0);
   return { offset, original, bytes, fileSize };
 }
 
 /**
- * A chunk served at `position` with the patch applied where they overlap. The chunk is copied,
- * never changed in place: it may be a block other readers share. Bytes that are not the ones
- * the patch was made for -- the file changed under the same address -- are left alone.
+ * A chunk served at `position` with the patch applied, when the chunk holds the whole patched
+ * header. The chunk is copied, never changed in place: it may be a block other readers share.
+ * A header that is not the one the patch was made for -- the file changed under the same
+ * address -- is left alone, and so is a part of one: it cannot be checked.
  */
 export function patchChunk(chunk: Buffer, position: number, patch: Mp4Patch): Buffer {
-  const from = Math.max(position, patch.offset);
-  const to = Math.min(position + chunk.length, patch.offset + patch.bytes.length);
-  if (from >= to) return chunk;
-  const here = chunk.subarray(from - position, to - position);
-  if (!here.equals(patch.original.subarray(from - patch.offset, to - patch.offset))) return chunk;
+  const at = patch.offset - position;
+  if (at < 0 || at + patch.original.length > chunk.length) return chunk;
+  if (!chunk.subarray(at, at + patch.original.length).equals(patch.original)) return chunk;
   const out = Buffer.from(chunk);
-  patch.bytes.copy(out, from - position, from - patch.offset, to - patch.offset);
+  patch.bytes.copy(out, at);
   return out;
 }
 
 /** The key a source is known by: its address and the headers it is asked with. */
 export const mp4SourceKey = (stream: { url?: string; behaviorHints?: { proxyHeaders?: { request?: Record<string, string> } } }) => {
-  // The proxy keeps a source with empty headers where playback has none: the same request.
-  const headers = Object.entries(stream.behaviorHints?.proxyHeaders?.request ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  // Normalised as the proxy keeps them: playback may hold none where the proxy holds `{}`,
+  // or `Referer` where it holds `referer`.
+  const headers = [...proxyRequestHeaders(stream.behaviorHints?.proxyHeaders?.request)];
   return createHash("sha256").update(JSON.stringify([stream.url, headers])).digest("hex");
 };
 
@@ -195,16 +192,34 @@ export function patchResponse(res: ServerResponse, patch: Mp4Patch) {
     else if (headers) for (const [name, value] of Object.entries(headers)) given[name.toLowerCase()] = value;
     return writeHead(...args);
   }) as ServerResponse["writeHead"];
-  const patched = (chunk: unknown): unknown => {
+  // A chunk that ends inside the header keeps its tail back, so the next one brings the rest
+  // and the whole header is checked at once.
+  let held: Buffer | undefined;
+  let heldAt = 0;
+  const patched = (chunk: unknown, last: boolean): unknown => {
     const at = start();
     if (at === null || chunk == null || typeof chunk === "string" || !(chunk instanceof Uint8Array)) return chunk;
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    position = at + bytes.length;
-    return patchChunk(bytes, at, patch);
+    let bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    let from = at;
+    if (held) { bytes = Buffer.concat([held, bytes]); from = heldAt; held = undefined; }
+    position = from + bytes.length;
+    const headerEnd = patch.offset + patch.original.length;
+    if (!last && from <= patch.offset && position > patch.offset && position < headerEnd) {
+      const keep = patch.offset - from;
+      held = Buffer.from(bytes.subarray(keep)); heldAt = patch.offset;
+      return bytes.subarray(0, keep);
+    }
+    return patchChunk(bytes, from, patch);
   };
   const write = res.write.bind(res) as (...args: unknown[]) => boolean;
   const end = res.end.bind(res) as (...args: unknown[]) => ServerResponse;
-  res.write = ((chunk: unknown, ...rest: unknown[]) => write(patched(chunk), ...rest)) as ServerResponse["write"];
-  res.end = ((chunk?: unknown, ...rest: unknown[]) =>
-    typeof chunk === "function" || chunk === undefined ? end(chunk, ...rest) : end(patched(chunk), ...rest)) as ServerResponse["end"];
+  res.write = ((chunk: unknown, ...rest: unknown[]) => write(patched(chunk, false), ...rest)) as ServerResponse["write"];
+  res.end = ((chunk?: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === "function" || chunk === undefined) {
+      // A response that ended inside the header still sends what it held.
+      if (held) { const rest2 = held; held = undefined; return end(rest2, ...(chunk === undefined ? rest : [chunk, ...rest])); }
+      return end(chunk, ...rest);
+    }
+    return end(patched(chunk, true), ...rest);
+  }) as ServerResponse["end"];
 }
