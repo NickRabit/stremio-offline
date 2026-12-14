@@ -18,7 +18,7 @@ import { openAppDatabase, type AppDatabase, type Statement } from "../storage/ap
 import type { Store } from "../store.js";
 import type { UserRecord } from "../users.js";
 import type { TmdbConfig } from "../tmdb.js";
-import { registerListRoutes } from "./lists.js";
+import { registerListRoutes, type ListRouteDeps } from "./lists.js";
 
 const owner = { id: "usr_owner", username: "Owner", role: "user", permissions: {}, permissionsVersion: 1 } as UserRecord;
 const recipient = { id: "usr_recipient", username: "Recipient", role: "user", permissions: {}, permissionsVersion: 1 } as UserRecord;
@@ -52,6 +52,7 @@ async function mount(t: TestContext, options: {
   tmdb?: TmdbConfig;
   fetchImpl?: FetchLike;
   listSync?: ListSync;
+  trackerSync?: ListRouteDeps["trackerSync"];
 } = {}): Promise<Harness> {
   resetMdblistCache();
   outbound.closeAfterOutage(0);
@@ -109,6 +110,7 @@ async function mount(t: TestContext, options: {
     listSync: options.listSync ?? (options.fetchImpl && options.mdblistKey
       ? new ListSync(lists, () => options.mdblistKey, options.fetchImpl!, () => clock)
       : undefined),
+    trackerSync: options.trackerSync,
     now: () => new Date(clock++),
     newId: () => `lst_${(nextId++).toString(16).padStart(12, "0")}`,
   });
@@ -639,6 +641,73 @@ test("linked item edits are refused until unlink keeps the titles", async (t) =>
   harness.lists.setSource = async (...args) => { sourceWrites += 1; return setSource(...args); };
   assert.equal((await call(harness, owner, "PATCH", `/api/lists/${list.id}`, { source: null })).status, 200);
   assert.equal(sourceWrites, 0);
+});
+
+test("a Trakt list reports its source, refuses edits and refreshes through TrackerSync", async (t) => {
+  let trackerRequests = 0;
+  let mdblistRequests = 0;
+  const harness = await mount(t, {
+    mdblistKey: "secret",
+    fetchImpl: mdblistFetch({ onRequest: () => { mdblistRequests += 1; } }),
+    trackerSync: {
+      request: (userId) => {
+        assert.equal(userId, owner.id);
+        trackerRequests += 1;
+      },
+    },
+  });
+  t.after(() => harness.close());
+  const trakt = await harness.lists.create(owner.id, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_trakt_watchlist", {
+    source: {
+      kind: "trakt",
+      id: 1,
+      url: "https://trakt.tv/users/ada/watchlist",
+      syncedAt: "2026-01-01T00:00:00.000Z",
+      skipped: 1,
+      truncated: false,
+    },
+    items: [{ type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] } }],
+  });
+
+  const detailAnswer = await call(harness, owner, "GET", `/api/lists/${trakt.id}`);
+  assert.equal(detailAnswer.status, 200);
+  assert.deepEqual((detailAnswer.body as {
+    list: { source?: unknown };
+  }).list.source, {
+    kind: "trakt",
+    url: "https://trakt.tv/users/ada/watchlist",
+    syncedAt: "2026-01-01T00:00:00.000Z",
+    skipped: 1,
+    truncated: false,
+  });
+  assert.equal(mdblistRequests, 0);
+
+  const edit = await call(harness, owner, "POST", `/api/lists/${trakt.id}/items`, {
+    type: "movie", id: "tt2", name: "Two", origin: { kind: "catalog" },
+  });
+  assert.equal(edit.status, 409);
+  assert.equal((edit.body as { messageKey?: string }).messageKey, "err.listLinked");
+  assert.deepEqual(harness.lists.items(trakt.id).map((item) => item.titleId), ["tt1"]);
+
+  for (let index = 0; index < 30; index += 1) {
+    const refreshed = await call(harness, owner, "POST", `/api/lists/${trakt.id}/sync`);
+    assert.equal(refreshed.status, 200);
+    assert.equal((refreshed.body as { source?: { kind?: string } }).source?.kind, "trakt");
+  }
+  assert.equal(trackerRequests, 30);
+  assert.equal(mdblistRequests, 0);
+
+  const mdblist = await harness.lists.create(owner.id, { name: "MDBList", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_mdblist", {
+    source: {
+      kind: "mdblist",
+      id: 12,
+      url: "https://mdblist.com/lists/ada/weekend",
+      syncedAt: "2026-01-01T00:00:00.000Z",
+    },
+  });
+  const mdblistRefresh = await call(harness, owner, "POST", `/api/lists/${mdblist.id}/sync`);
+  assert.equal(mdblistRefresh.status, 200);
+  assert.ok(mdblistRequests > 0);
 });
 
 test("manual sync succeeds, records failure and refuses readers or unlinked lists", async (t) => {

@@ -20,6 +20,7 @@ function syncOf(value: unknown): TrackerSyncState | undefined {
   if (typeof sync.at !== "string"
     || (sync.moviesWatchedAt !== undefined && typeof sync.moviesWatchedAt !== "string")
     || (sync.episodesWatchedAt !== undefined && typeof sync.episodesWatchedAt !== "string")
+    || (sync.watchlistAt !== undefined && typeof sync.watchlistAt !== "string")
     || typeof sync.imported !== "number" || !Number.isInteger(sync.imported) || sync.imported < 0
     || typeof sync.skipped !== "number" || !Number.isInteger(sync.skipped) || sync.skipped < 0) {
     return undefined;
@@ -28,6 +29,7 @@ function syncOf(value: unknown): TrackerSyncState | undefined {
     at: sync.at,
     ...(sync.moviesWatchedAt !== undefined ? { moviesWatchedAt: sync.moviesWatchedAt } : {}),
     ...(sync.episodesWatchedAt !== undefined ? { episodesWatchedAt: sync.episodesWatchedAt } : {}),
+    ...(sync.watchlistAt !== undefined ? { watchlistAt: sync.watchlistAt } : {}),
     imported: sync.imported,
     skipped: sync.skipped,
   };
@@ -45,7 +47,9 @@ function linkOfRow(row: { user_id: string; provider: string; data: string }): Tr
     || typeof stored.secretRef !== "string"
     || typeof stored.expiresAt !== "string"
     || (stored.state !== "ok" && stored.state !== "needs-sign-in" && stored.state !== "limit")
-    || typeof stored.linkedAt !== "string") {
+    || typeof stored.linkedAt !== "string"
+    || (stored.watchlistListId !== undefined
+      && (typeof stored.watchlistListId !== "string" || stored.watchlistListId.length === 0))) {
     throw new Error("A tracker link row is malformed.");
   }
   const sync = syncOf(stored.sync);
@@ -58,6 +62,7 @@ function linkOfRow(row: { user_id: string; provider: string; data: string }): Tr
     expiresAt: stored.expiresAt,
     state: stored.state,
     linkedAt: stored.linkedAt,
+    ...(stored.watchlistListId !== undefined ? { watchlistListId: stored.watchlistListId } : {}),
     ...(sync ? { sync } : {}),
   };
 }
@@ -69,6 +74,7 @@ const storedLink = (link: TrackerLink): string => JSON.stringify({
   expiresAt: link.expiresAt,
   state: link.state,
   linkedAt: link.linkedAt,
+  ...(link.watchlistListId !== undefined ? { watchlistListId: link.watchlistListId } : {}),
   ...(link.sync ? { sync: link.sync } : {}),
 });
 
@@ -164,7 +170,12 @@ export class TrackerLinkStore {
         provider: link.provider,
         serviceUserId: link.serviceUserId,
       }, JSON.stringify(tokens));
-      const saved = { ...link, secretRef };
+      const watchlistListId = link.watchlistListId ?? previous?.watchlistListId;
+      const saved = {
+        ...link,
+        secretRef,
+        ...(watchlistListId === undefined ? {} : { watchlistListId }),
+      };
       await database.run(LINK_UPSERT, [saved.userId, saved.provider, storedLink(saved)]);
       this.links.set(keyOf(saved.userId, saved.provider), saved);
       if (previous && previous.secretRef !== secretRef) {
@@ -188,6 +199,16 @@ export class TrackerLinkStore {
       const current = this.links.get(keyOf(userId, provider));
       if (!current) return;
       const next = { ...current, sync: { ...sync } };
+      await this.requireDatabase().run(LINK_UPSERT, [userId, provider, storedLink(next)]);
+      this.links.set(keyOf(userId, provider), next);
+    });
+  }
+
+  setWatchlistListId(userId: string, provider: TrackerProvider, listId: string): Promise<void> {
+    return this.serialize(async () => {
+      const current = this.links.get(keyOf(userId, provider));
+      if (!current || current.watchlistListId !== undefined) return;
+      const next = { ...current, watchlistListId: listId };
       await this.requireDatabase().run(LINK_UPSERT, [userId, provider, storedLink(next)]);
       this.links.set(keyOf(userId, provider), next);
     });

@@ -52,9 +52,9 @@ keeping two histories by hand.
 - **Never destructive.** Reading from the service only adds to what is here.
   It never removes a local watched mark, a position or a favourite, and
   sending never removes anything on the service.
-- **The watchlist is a Home row.** The service's watchlist appears as an
-  optional Home row of the account, read-only in v1. It is not merged into
-  Favourites.
+- **The watchlist is a pinned list.** The service's watchlist is a list with a
+  Trakt source, created automatically and pinned to Home, read-only while
+  linked in v1. It is not merged into Favourites.
 - **Disconnect** revokes the token at the service, deletes it here and stops
   every send and read. What was imported stays.
 - **Visible state.** The account settings show the connected user name, the
@@ -112,12 +112,12 @@ confirmed 2026-12-12):
 
 1. **The project registers one app and ships its client id.** Every adult
    account can connect with no setup at all: nobody has to visit
-   app.trakt.tv first. The owner creates the app (creating one has required
-   Trakt VIP since about 2026-07-30, by third-party reports) and links a
-   GitHub account to it before 2027-01-01: from that day Trakt unapproves
-   every app without one and signs its users out. Until the owner supplies
-   the client id, the build ships none and Connect asks the administrator
-   for one.
+   app.trakt.tv first. The owner creates the app; creating one needs a
+   verified GitHub account, not Trakt VIP, and new apps start in Development
+   mode for the owner and up to 16 added people. Linking that GitHub account
+   before 2027-01-01 is required: from that day Trakt unapproves every app
+   without one and signs its users out. Until the owner supplies the client
+   id, the build ships none and Connect asks the administrator for one.
 2. **The administrator may override it** with the client id of their own app
    in **Settings → Services**, beside the TMDB and MDBList keys, for example
    to keep their installation within limits of its own. The settings page
@@ -306,13 +306,21 @@ they send through the same outbox without any client change.
 
 ## The watchlist row
 
-A new optional Home row kind, **Trakt watchlist** (or **Simkl plan to
-watch**), offered in the account's Home layout once a link exists. Its cards
-are ordinary catalogue tiles resolved through the existing IMDb/TMDB lookup,
-with local copies first, like the other catalogue rows. The row is read from
-the stored copy refreshed by the sync, never from the service while Home
-renders. Web, desktop and Android TV draw it through the existing Home row
-contract.
+The watchlist is a list whose `source` is Trakt, not a new Home row kind.
+The first Trakt sync creates one list named **Trakt watchlist**, pins it to
+Home, and stores its id on the tracker link. Later syncs refresh that same
+list from the stored copy; Home never reads the service. The list is
+read-only while linked: pinning, renaming, sharing, unlinking and deleting
+stay available, and editing its titles is refused as for an MDBList list.
+
+The stored source carries only the public watchlist URL, never a token or
+Trakt user id. Disconnecting Trakt unlinks the list: it keeps its titles and
+becomes an ordinary editable list. Deleting or unlinking the list makes the
+account's choice final for that link; sync never recreates it. A later
+reconnect is a new link and creates a new list.
+
+Web, desktop and Android TV already draw a pinned list as a Home row. The
+list model needs no Android TV change.
 
 ## Children and permissions
 
@@ -372,9 +380,9 @@ step ([watch history](watch-history-spec.md)).
 
 Decided by the owner on 2026-12-12, after the slice-1 analysis:
 
-6. **The project app** stays: the owner creates it, with Trakt VIP, and links
-   GitHub before 2027-01-01. The community app limit of free Trakt accounts
-   is accepted; no Developer Premium.
+6. **The project app** stays: the owner creates it with a verified GitHub
+   account, not Trakt VIP, and links GitHub before 2027-01-01. The community
+   app limit of free Trakt accounts is accepted; no Developer Premium.
 7. **No client secret** anywhere: Trakt deprecated it.
 8. **Media servers**: v1 sends neither plays nor hand marks of Jellyfin,
    Emby or Plex items.
@@ -429,9 +437,11 @@ endpoints and never call the real services in CI.
 2. **Import and incremental sync** — first full read, `last_activities`,
    mapping into `watched_items`, the show pointer and `progress`, the counts
    of skipped items, **Sync now**.
-3. **Watchlist Home row** — web, desktop and Android TV. An older TV build
-   that receives a layout with the new row kind skips it without crashing (a
-   test fails first on today's TV parser).
+3. **Watchlist list** — the watchlist as a synced list pinned to Home: a
+   Trakt source in lists, one list created and pinned by the first sync,
+   read-only while linked, unlinked on disconnect, and never recreated after
+   the account deletes or unlinks it. Web, desktop and Android TV reuse the
+   existing pinned-list Home row, so Android TV needs no change.
 4. **Android TV connect** — the code and QR screen in the TV's settings.
 5. **Simkl** — the PIN adapter and the same send and read paths.
 

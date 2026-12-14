@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ListSource, ListStore, StoredList } from "../lists.js";
 import type { Store, State } from "../store.js";
 import { emptyUserData, type UserData } from "../users.js";
 import type { TrackerConnect } from "./connect.js";
@@ -33,6 +34,8 @@ function fixture(options: {
   me?: (accessToken: string) => Promise<{ slug: string; username: string }>;
   revoke?: (token: string) => Promise<void>;
   save?: () => Promise<void>;
+  watchlistListId?: string;
+  list?: StoredList;
 } = {}) {
   let active = true;
   const data: UserData = {
@@ -72,6 +75,7 @@ function fixture(options: {
       expiresAt: tokens.expiresAt,
       state: "ok",
       linkedAt: "2026-01-01T00:00:00.000Z",
+      ...(options.watchlistListId === undefined ? {} : { watchlistListId: options.watchlistListId }),
     });
     vault.add("secret-old");
   }
@@ -111,6 +115,18 @@ function fixture(options: {
     },
   } as unknown as TraktClient;
   const gate = new LifecycleGate();
+  let watchlistList = options.list ? structuredClone(options.list) : undefined;
+  const watchlistItems = ["tt1", "tt2"];
+  const listStore = {
+    get: (listId: string) => watchlistList?.id === listId ? structuredClone(watchlistList) : undefined,
+    ownedBy: (userId: string) => watchlistList && watchlistList.ownerId === userId ? [structuredClone(watchlistList)] : [],
+    setSource: async (listId: string, source: ListSource | undefined) => {
+      if (!watchlistList || watchlistList.id !== listId) return undefined;
+      const { source: _source, ...rest } = watchlistList;
+      watchlistList = { ...rest, ...(source === undefined ? {} : { source }) };
+      return structuredClone(watchlistList);
+    },
+  } as unknown as ListStore;
   let cancelled = 0;
   const connect = { cancel: () => { cancelled += 1; } } as unknown as TrackerConnect;
   const worker = { couldNotSend: () => 2 } as unknown as TrackerWorker;
@@ -125,12 +141,15 @@ function fixture(options: {
     worker,
     sync,
     connect,
+    lists: listStore,
     accountActive: () => active,
   });
   return {
     service,
     data,
     links,
+    list: () => watchlistList,
+    items: () => [...watchlistItems],
     vault,
     saved,
     revoked,
@@ -199,6 +218,33 @@ test("disconnect removes the link, vault entry and only that provider's outbox r
   assert.deepEqual([...state.vault], []);
   assert.deepEqual(Object.keys(state.data.trackerOutbox ?? {}), ["other"]);
   assert.equal(state.cancelled(), 1);
+});
+
+test("disconnect unlinks the Trakt watchlist list and keeps its items", async () => {
+  const state = fixture({
+    watchlistListId: "lst_trakt_watchlist",
+    list: {
+      id: "lst_trakt_watchlist",
+      ownerId: USER,
+      name: "Trakt watchlist",
+      sort: "manual",
+      pinned: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      source: {
+        kind: "trakt",
+        id: 1,
+        url: "https://trakt.tv/users/ada/watchlist",
+      },
+    },
+  });
+  const items = state.items();
+
+  await state.service.disconnect(USER, "trakt");
+
+  assert.equal(state.list()?.source, undefined);
+  assert.deepEqual(state.items(), items);
+  assert.equal(state.links.size, 0);
 });
 
 test("a failed revocation still removes the local link and rows", async () => {

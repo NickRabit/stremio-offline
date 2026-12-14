@@ -57,7 +57,7 @@ import { BecauseCache } from "./because.js";
 import { FilmSeriesMembers } from "./film-series-members.js";
 import { FilmSeriesNames } from "./film-series-names.js";
 import { TitleFactsStore } from "./title-facts.js";
-import { ListStore } from "./lists.js";
+import { ListStore, newListId } from "./lists.js";
 import { ListSync } from "./list-sync.js";
 import { ownedTitleKeys } from "./person-filmography.js";
 import { attachTitleExtrasDisk } from "./title-extras.js";
@@ -340,6 +340,8 @@ trackerSync = new TrackerSync({
   gate: trackerGate,
   accountActive: trackerAccountActive,
   follows: followStore,
+  lists: listStore,
+  newListId,
   episodes: async (userId, seriesId, signal) => {
     const user = findUserById(store.users(), userId);
     if (!user || signal.aborted) return undefined;
@@ -361,6 +363,7 @@ trackerService = new TrackerService({
   worker: trackerWorker,
   sync: trackerSync,
   connect: trackerConnect,
+  lists: listStore,
   accountActive: trackerAccountActive,
 });
 if (trackerLinks.enabled()) {
@@ -2159,6 +2162,8 @@ registerListRoutes(app, {
   mdblistKey: () => store.settings().mdblistApiKey,
   tmdb: () => tmdbConfigOf(prefsOf().uiLanguage),
   listSync,
+  trackerSync,
+  newId: newListId,
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
  *  walk while the next one runs. Anything that acts on the tree asks for a current one. */

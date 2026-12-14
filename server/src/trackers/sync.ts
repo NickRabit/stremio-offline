@@ -1,4 +1,5 @@
 import type { FollowStore } from "../follows.js";
+import { LIST_LIMITS, type ListStore, type NewListItem } from "../lists.js";
 import { log } from "../logger.js";
 import { compareEpisodes } from "../local-series.js";
 import type { Store } from "../store.js";
@@ -14,9 +15,11 @@ import type { TrackerLinkStore } from "./link-store.js";
 import {
   TraktError,
   type Page,
+  type TraktActivities,
   type TraktClient,
   type TraktHistoryEvent,
   type TraktIds,
+  type TraktWatchlistItem,
   type TraktWatchedMovie,
   type TraktWatchedShow,
 } from "./trakt-client.js";
@@ -214,6 +217,8 @@ export class TrackerSync {
       seriesId: string,
       signal: AbortSignal,
     ): Promise<{ name?: string; poster?: string; list: { season: number; episode: number }[] } | undefined>;
+    lists: ListStore;
+    newListId: () => string;
     clock?: () => number;
     setTimer?: (fn: () => void, ms: number) => unknown;
   }) {
@@ -413,7 +418,8 @@ export class TrackerSync {
       // Nothing read and the cursor unchanged: keep the time in memory, no disk write.
       const unchanged = stored !== undefined && run.imported === 0
         && stored.moviesWatchedAt === sync.moviesWatchedAt
-        && stored.episodesWatchedAt === sync.episodesWatchedAt;
+        && stored.episodesWatchedAt === sync.episodesWatchedAt
+        && stored.watchlistAt === sync.watchlistAt;
       if (!unchanged) await this.deps.links.setSync(run.userId, "trakt", sync);
       this.completedAt.set(run.userId, sync.at);
       return true;
@@ -521,6 +527,135 @@ export class TrackerSync {
     return !blocked && this.canContinue(run, controller.signal);
   }
 
+  private async syncWatchlist(
+    run: RunState,
+    activities: TraktActivities,
+    sync: TrackerSyncState | undefined,
+  ): Promise<boolean> {
+    if (!this.deps.lists.persistent) return true;
+    const link = this.deps.links.link(run.userId, "trakt");
+    if (!link) return false;
+    const existingId = link.watchlistListId;
+    if (existingId !== undefined) {
+      const existing = this.deps.lists.get(existingId);
+      if (!existing || existing.source?.kind !== "trakt") return true;
+      if (activities.watchlistAt === sync?.watchlistAt) return true;
+    }
+
+    const candidates: Array<{ item: NewListItem; listedAt: string; order: number }> = [];
+    let skipped = 0;
+    for (const kind of ["movies", "shows"] as const) {
+      for (let pageNumber = 1; ; pageNumber += 1) {
+        const loaded = await this.attempt(run, async (token, signal) => {
+          const result = await this.deps.client.watchlist(token, kind, pageNumber, signal);
+          return this.canContinue(run, signal) ? result : undefined;
+        });
+        if (!loaded) return false;
+        skipped += loaded.dropped;
+        for (const item of loaded.items) {
+          const mapped = this.watchlistCandidate(item, kind, candidates.length);
+          if (!mapped) {
+            skipped += 1;
+            continue;
+          }
+          candidates.push(mapped);
+        }
+        if (pageNumber >= loaded.pageCount) break;
+      }
+    }
+
+    candidates.sort((left, right) => {
+      const leftTime = Date.parse(left.listedAt);
+      const rightTime = Date.parse(right.listedAt);
+      if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
+        return rightTime - leftTime;
+      }
+      if (left.listedAt !== right.listedAt) return right.listedAt.localeCompare(left.listedAt);
+      return left.order - right.order;
+    });
+    const seen = new Set<string>();
+    const items: NewListItem[] = [];
+    let truncated = false;
+    for (const candidate of candidates) {
+      const key = `${candidate.item.type}:${candidate.item.titleId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (items.length >= LIST_LIMITS.items) {
+        truncated = true;
+        break;
+      }
+      items.push(candidate.item);
+    }
+
+    return this.deps.gate.run(run.userId, async (signal) => {
+      if (!this.canContinue(run, signal)) return false;
+      const currentLink = this.deps.links.link(run.userId, "trakt");
+      if (!currentLink) return false;
+      const now = new Date(this.clock()).toISOString();
+      if (existingId === undefined) {
+        // A list this account already follows Trakt with (a crash after creating it, before its
+        // id reached the link) is taken over rather than created a second time.
+        const adopted = this.deps.lists.ownedBy(run.userId).find((list) => list.source?.kind === "trakt");
+        if (adopted) {
+          await this.deps.lists.commitSync(adopted.id, 1, { ok: true, items, skipped, truncated }, now);
+          await this.deps.links.setWatchlistListId(run.userId, "trakt", adopted.id);
+          return true;
+        }
+        const created = await this.deps.lists.create(
+          run.userId,
+          { name: "Trakt watchlist", sort: "manual" },
+          now,
+          this.deps.newListId(),
+          {
+            source: {
+              kind: "trakt",
+              id: 1,
+              url: `https://trakt.tv/users/${encodeURIComponent(currentLink.serviceUserName)}/watchlist`,
+              syncedAt: now,
+              skipped,
+              truncated,
+            },
+            items,
+          },
+        );
+        await this.deps.lists.setPinned(created.id, run.userId, true);
+        await this.deps.links.setWatchlistListId(run.userId, "trakt", created.id);
+        return true;
+      }
+
+      const current = this.deps.lists.get(existingId);
+      if (!current || current.source?.kind !== "trakt") return true;
+      await this.deps.lists.commitSync(
+        existingId,
+        1,
+        { ok: true, items, skipped, truncated },
+        now,
+      );
+      return true;
+    });
+  }
+
+  private watchlistCandidate(
+    item: TraktWatchlistItem,
+    kind: "movies" | "shows",
+    order: number,
+  ): { item: NewListItem; listedAt: string; order: number } | undefined {
+    const media = "movie" in item ? item.movie : item.show;
+    const ids = titleIds(media.ids);
+    if (!ids) return undefined;
+    return {
+      item: {
+        type: kind === "movies" ? "movie" : "series",
+        titleId: ids.canonical,
+        name: media.title,
+        ...(media.year === undefined ? {} : { year: String(media.year) }),
+        origins: { catalog: true, remote: [] },
+      },
+      listedAt: item.listedAt,
+      order,
+    };
+  }
+
   private async full(run: RunState): Promise<boolean> {
     const activities = await this.attempt(run, async (token, signal) =>
       this.deps.client.lastActivities(token, signal));
@@ -537,6 +672,7 @@ export class TrackerSync {
     });
     if (!shows) return false;
     if (!await this.movePointers(run)) return false;
+    if (!await this.syncWatchlist(run, activities, undefined)) return false;
 
     return this.storedSync(run, {
       at: run.startedAt,
@@ -577,6 +713,7 @@ export class TrackerSync {
       if (!read) return false;
     }
     if (!await this.movePointers(run)) return false;
+    if (!await this.syncWatchlist(run, activities, sync)) return false;
 
     return this.storedSync(run, {
       at: run.startedAt,

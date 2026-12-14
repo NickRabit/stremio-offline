@@ -1,4 +1,5 @@
 import { log } from "../logger.js";
+import type { ListStore } from "../lists.js";
 import type { Store } from "../store.js";
 import type { TrackerSecrets } from "../tracker-secrets.js";
 import { traktClientId } from "./client-id.js";
@@ -65,6 +66,7 @@ export class TrackerService {
     worker: TrackerWorker;
     sync: TrackerSync;
     connect: TrackerConnect;
+    lists: ListStore;
     accountActive(userId: string): boolean;
   }) {}
 
@@ -156,6 +158,12 @@ export class TrackerService {
           // Local removal still has to finish when the vault or Trakt cannot answer.
         }
         await this.deps.links.remove(userId, provider);
+      }
+      // Every list of this account that follows Trakt stops following it and keeps its titles.
+      for (const list of this.deps.lists.ownedBy(userId)) {
+        if (list.source?.kind === "trakt") {
+          await this.deps.lists.setSource(list.id, undefined);
+        }
       }
       await this.removeOutbox(userId, provider);
     });

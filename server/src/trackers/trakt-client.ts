@@ -44,6 +44,24 @@ export interface TraktHistoryEvent {
   episode?: { season: number; number: number };
 }
 
+export interface TraktActivities {
+  moviesWatchedAt?: string;
+  episodesWatchedAt?: string;
+  watchlistAt?: string;
+}
+
+export interface TraktWatchlistMovie {
+  listedAt: string;
+  movie: { title: string; year?: number; ids: TraktIds };
+}
+
+export interface TraktWatchlistShow {
+  listedAt: string;
+  show: { title: string; year?: number; ids: TraktIds };
+}
+
+export type TraktWatchlistItem = TraktWatchlistMovie | TraktWatchlistShow;
+
 export interface TraktClientOptions {
   clientId: () => string | undefined;
   fetch?: FetchLike;
@@ -166,7 +184,39 @@ function historyEvent(value: unknown, kind: "movies" | "episodes"): ParseResult<
   } : { dropped: 1 };
 }
 
+function watchlistItem(value: unknown, kind: "movies" | "shows"): ParseResult<TraktWatchlistItem> {
+  if (!isRecord(value) || typeof value.listed_at !== "string") return { dropped: 1 };
+  const media = value[kind === "movies" ? "movie" : "show"];
+  if (!isRecord(media) || typeof media.title !== "string" || media.title.trim().length === 0) {
+    return { dropped: 1 };
+  }
+  const ids = idsOf(media.ids);
+  if (!ids) return { dropped: 1 };
+  const details = {
+    title: media.title,
+    ...(typeof media.year === "number" && Number.isFinite(media.year) ? { year: media.year } : {}),
+    ids,
+  };
+  return kind === "movies"
+    ? { value: { listedAt: value.listed_at, movie: details }, dropped: 0 }
+    : { value: { listedAt: value.listed_at, show: details }, dropped: 0 };
+}
+
 const PAGE_LIMIT = 250;
+
+function latestTimestamp(...values: Array<string | undefined>): string | undefined {
+  let chosen: string | undefined;
+  let chosenTime = Number.NEGATIVE_INFINITY;
+  for (const value of values) {
+    if (value === undefined) continue;
+    const time = Date.parse(value);
+    if (chosen === undefined || (Number.isFinite(time) && (!Number.isFinite(chosenTime) || time > chosenTime))) {
+      chosen = value;
+      chosenTime = time;
+    }
+  }
+  return chosen;
+}
 
 function parsedPage<T>(body: unknown, parse: (entry: unknown) => ParseResult<T>, response: Response): Page<T> {
   if (!Array.isArray(body)) throw new TraktError(200, "server");
@@ -357,7 +407,7 @@ export class TraktClient {
   async lastActivities(
     accessToken: string,
     signal?: AbortSignal,
-  ): Promise<{ moviesWatchedAt?: string; episodesWatchedAt?: string }> {
+  ): Promise<TraktActivities> {
     const clientId = this.clientId();
     const response = await this.request(`${API_BASE}/sync/last_activities`, {
       method: "GET",
@@ -372,9 +422,20 @@ export class TraktClient {
     const episodes = isRecord(value.episodes) && typeof value.episodes.watched_at === "string"
       ? value.episodes.watched_at
       : undefined;
+    const explicitWatchlist = isRecord(value.watchlist) && typeof value.watchlist.updated_at === "string"
+      ? value.watchlist.updated_at
+      : undefined;
+    const movieWatchlist = isRecord(value.movies) && typeof value.movies.watchlisted_at === "string"
+      ? value.movies.watchlisted_at
+      : undefined;
+    const showWatchlist = isRecord(value.shows) && typeof value.shows.watchlisted_at === "string"
+      ? value.shows.watchlisted_at
+      : undefined;
+    const watchlistAt = explicitWatchlist ?? latestTimestamp(movieWatchlist, showWatchlist);
     return {
       ...(movies ? { moviesWatchedAt: movies } : {}),
       ...(episodes ? { episodesWatchedAt: episodes } : {}),
+      ...(watchlistAt !== undefined ? { watchlistAt } : {}),
     };
   }
 
@@ -396,6 +457,25 @@ export class TraktClient {
     }, signal);
     if (!response.ok) throw await this.error(response, signal);
     return parsedPage(await this.json(response, signal, MAX_READ_BYTES), watchedShow, response);
+  }
+
+  async watchlist(
+    accessToken: string,
+    kind: "movies" | "shows",
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<Page<TraktWatchlistItem>> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watchlist/${kind}?page=${page}&limit=${PAGE_LIMIT}`, {
+      method: "GET",
+      headers: this.headers(clientId, accessToken),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    return parsedPage(
+      await this.json(response, signal, MAX_READ_BYTES),
+      (entry) => watchlistItem(entry, kind),
+      response,
+    );
   }
 
   async history(

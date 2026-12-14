@@ -248,7 +248,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   };
 
   const unlink = async () => {
-    if (!current || !window.confirm(t("lists.linked.unlinkConfirm"))) return;
+    if (!current) return;
+    const confirmation = current.source?.kind === "trakt"
+      ? "lists.linkedTrakt.unlinkConfirm"
+      : "lists.linked.unlinkConfirm";
+    if (!window.confirm(t(confirmation))) return;
     setError("");
     setOutsideNotice("");
     try {
@@ -298,7 +302,9 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
             ? <PosterMosaic posters={list.posters.slice(0, 4)} label={t("lists.count", { count: list.count })} fallback={<ListVideo/>}/>
             : <TileArt shape={shape} poster={list.posters[0]} fallback={<ListVideo/>}/>}
           {list.pinned && <i className="fav-mark list-pin-mark" title={t("lists.pinned")} aria-label={t("lists.pinned")}><Pin/></i>}
-          {list.source && <i className="browse-badge">{t("lists.linked")}</i>}
+          {list.source && <i className="browse-badge">
+            {t(list.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")}
+          </i>}
         </span>
         <strong>{list.name}</strong>
         <small>{caption(list)}</small>
@@ -374,11 +380,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
           <h2>{current.name}</h2>
           {current.source && <div className="list-linked-status">
             <a className="scope-badge" href={current.source.url} target="_blank" rel="noreferrer">
-              {t("lists.linked")} <ExternalLink/>
+              {t(current.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")} <ExternalLink/>
             </a>
             <span>
               {current.source.error
-                ? t(`lists.linked.error.${current.source.error}` as Parameters<typeof t>[0])
+                ? current.source.kind === "trakt"
+                  ? t("lists.linkedTrakt.error.unavailable")
+                  : t(`lists.linked.error.${current.source.error}` as Parameters<typeof t>[0])
                 : current.source.syncedAt
                   ? t("lists.linked.updated", { when: relativeAge(current.source.syncedAt, Date.now(), localeTag(locale)) })
                   : t("lists.linked.never")}

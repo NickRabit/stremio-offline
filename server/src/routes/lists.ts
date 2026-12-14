@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type express from "express";
 import type { FetchLike } from "../debrid.js";
 import { AppError } from "../errors.js";
@@ -12,9 +11,11 @@ import {
   listName,
   listSort,
   listYear,
+  newListId,
   readableBy,
   sortItems,
   type ListItemView,
+  type ListSource,
   type ListStore,
   type ListSummary,
   type StoredList,
@@ -36,6 +37,7 @@ import {
 import { ForbiddenError } from "../roles.js";
 import type { Store } from "../store.js";
 import type { TmdbConfig } from "../tmdb.js";
+import type { TrackerSync } from "../trackers/sync.js";
 import type { UserRecord } from "../users.js";
 import { asyncRoute, viewerOf } from "./context.js";
 
@@ -51,6 +53,7 @@ export interface ListRouteDeps {
   mdblistKey?(): string | undefined;
   tmdb?(): TmdbConfig | undefined;
   listSync?: ListSync;
+  trackerSync?: Pick<TrackerSync, "request">;
   fetchImpl?: FetchLike;
   now?: () => Date;
   newId?: () => string;
@@ -89,10 +92,30 @@ const adultEnabled = (user: UserRecord | undefined): user is UserRecord =>
 const bodyOf = (req: express.Request): Record<string, unknown> =>
   req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
 const nameOf = (users: UserRecord[], id: string) => users.find((user) => user.id === id)?.username ?? id;
+const sourceForSummary = (source: ListSource): NonNullable<ListSummary["source"]> => {
+  const common = {
+    url: source.url,
+    ...(source.syncedAt === undefined ? {} : { syncedAt: source.syncedAt }),
+    ...(source.skipped === undefined ? {} : { skipped: source.skipped }),
+    ...(source.truncated === undefined ? {} : { truncated: source.truncated }),
+  };
+  if (source.kind === "trakt") {
+    return {
+      ...common,
+      kind: "trakt",
+      ...(source.error === undefined ? {} : { error: source.error }),
+    };
+  }
+  return {
+    ...common,
+    kind: "mdblist",
+    ...(source.error === undefined ? {} : { error: source.error }),
+  };
+};
 
 export function registerListRoutes(app: express.Application, deps: ListRouteDeps): void {
   const nowOf = () => deps.now?.() ?? new Date();
-  const newId = () => deps.newId?.() ?? `lst_${randomBytes(6).toString("hex")}`;
+  const newId = () => deps.newId?.() ?? newListId();
   const mdblistKey = () => deps.mdblistKey?.()?.trim() || undefined;
   const tmdb = () => deps.tmdb?.();
   const mdblistInfoCache = new Map<string, { expiresAt: number; value: MdblistListInfo[] }>();
@@ -225,14 +248,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       posters,
       updatedAt: list.updatedAt,
       ...(list.source === undefined ? {} : {
-        source: {
-          kind: "mdblist" as const,
-          url: list.source.url,
-          ...(list.source.syncedAt === undefined ? {} : { syncedAt: list.source.syncedAt }),
-          ...(list.source.error === undefined ? {} : { error: list.source.error }),
-          ...(list.source.skipped === undefined ? {} : { skipped: list.source.skipped }),
-          ...(list.source.truncated === undefined ? {} : { truncated: list.source.truncated }),
-        },
+        source: sourceForSummary(list.source),
       }),
       ...(own ? {
         shares: deps.lists.shares(list.id).map((share) => ({ id: share.userId, name: nameOf(users, share.userId) })),
@@ -542,6 +558,13 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
     if (!list.source) throw new AppError("This list is not linked to MDBList.", "err.listNotLinked", 409);
+    if (list.source.kind === "trakt") {
+      if (!deps.trackerSync) throw listsUnavailable();
+      deps.trackerSync.request(user.id);
+      const view = await viewing(req, user, viewer);
+      res.json(summary(list, true, list.pinned, view));
+      return;
+    }
     if (!deps.listSync) throw listsUnavailable();
     consumeMdblistCall(user.id);
     const synced = await deps.listSync.syncNow(list.id, new AbortController().signal);

@@ -138,6 +138,35 @@ describe("ListsPage", () => {
     expect(host.querySelector(".list-title-tile .browse-actions")).toBeNull();
   });
 
+  it("shows the Trakt badge, error text and Trakt unlink confirmation", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const linked = list({
+      id: "linked-trakt",
+      name: "Trakt watchlist",
+      source: {
+        kind: "trakt",
+        url: "https://trakt.tv/users/ada/watchlist",
+        error: "unavailable",
+      },
+    });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [linked] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: linked, items: [item("movie", "tt1", "Heat")], total: 1 });
+    await render();
+    expect(tile("Trakt watchlist")?.querySelector(".browse-badge")?.textContent).toBe("Trakt");
+    await open("Trakt watchlist");
+    expect(host.querySelector(".scope-badge")?.textContent).toContain("Trakt");
+    expect(host.querySelector(".list-linked-status")?.textContent)
+      .toContain("Trakt could not be reached; showing the last titles");
+    const unlinkButton = [...host.querySelectorAll<HTMLButtonElement>(".list-detail-actions button")]
+      .find((button) => button.textContent?.includes("Unlink"))!;
+    await act(async () => { unlinkButton.click(); });
+    expect(confirm).toHaveBeenCalledWith(
+      "The list keeps its titles and stops following your Trakt watchlist. You can then edit it. It will not be created again.",
+    );
+    expect(api.updateList).not.toHaveBeenCalledWith("linked-trakt", { source: null });
+  });
+
   it("hides the MDBList entry point when no key is configured", async () => {
     vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [] });
     await render();
