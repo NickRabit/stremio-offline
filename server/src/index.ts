@@ -1470,7 +1470,7 @@ const autoRefresh = async () => {
   await storeRefreshed(outcomes);
   await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
 };
-if (autoRefreshEnabled()) {
+if (autoRefreshEnabled() && !testInstance()) {
   setTimeout(() => {
     void autoRefresh();
     setInterval(() => void autoRefresh(), AUTO_REFRESH_CHECK_MS).unref();
@@ -4036,7 +4036,8 @@ try {
   // Readiness is announced first: the warm-up only fills the walks, and nothing waits on it.
   void warmLibraryCaches();
   warmHomeCatalogs();
-  setInterval(warmHomeCatalogs, homeCatalogs.interval).unref();
+  // A copy keeps the addons' Home catalogues warm only while someone browses it.
+  if (!testInstance()) setInterval(warmHomeCatalogs, homeCatalogs.interval).unref();
   // The desktop shell holds the Mac awake while something streams or downloads; Docker has no
   // parent port.
   const activityPort = utilityParentPort();
