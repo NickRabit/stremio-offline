@@ -24,10 +24,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -83,6 +86,7 @@ import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
 import java.util.Locale
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.flow.collect
 
 /** The ten interface languages by their own names, mirroring `LOCALE_NAMES` in web/src/i18n. */
 val UI_LOCALE_NAMES: List<Pair<String, String>> = listOf(
@@ -94,6 +98,7 @@ val UI_LOCALE_NAMES: List<Pair<String, String>> = listOf(
 const val TagSettingsRowServer = "settings_row_server"
 const val TagSettingsRowAccount = "settings_row_account"
 const val TagSettingsRowAvatar = "settings_row_avatar"
+const val TagSettingsRowTrakt = "settings_row_trakt"
 const val TagSettingsRowSwitchProfile = "settings_row_switch_profile"
 const val TagSettingsRowUiLanguage = "settings_row_ui_language"
 const val TagSettingsRowAudio = "settings_row_audio"
@@ -131,7 +136,7 @@ fun settingsOptionTag(kind: String, code: String): String = "settings_${kind}_op
  *  else -- the same value drives the row's label, the panel's tint and the panel's focus. */
 private val START_VIEWS = listOf("home", "catalog", "library")
 
-private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, HomeLayout, ClearHistory }
+private enum class SettingsPanel { SignOut, UiLanguage, AudioLanguage, SubtitleLanguage, SubtitleStyle, StreamSort, DeviceName, DeviceStreamSort, StartView, UpNext, HomeLayout, ClearHistory, Trakt }
 
 private val UP_NEXT_VALUES = listOf("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
 
@@ -151,6 +156,7 @@ fun SettingsRoute(
   onSwitchProfile: () -> Unit = {},
   avatar: AvatarDto? = null,
   onAvatarChanged: (AvatarDto?) -> Unit = {},
+  child: Boolean = false,
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
   var avatarPickerOpen by remember { mutableStateOf(false) }
@@ -166,6 +172,25 @@ fun SettingsRoute(
     return
   }
   val context = LocalContext.current
+  val resources = LocalResources.current
+  val traktViewModel = viewModel<TraktViewModel>(
+    key = "trakt-${if (child) "child" else "adult"}",
+    factory = TraktViewModel.factory(api, child),
+  )
+  val currentHint by rememberUpdatedState(onHint)
+  LaunchedEffect(traktViewModel) {
+    traktViewModel.events.collect { event ->
+      currentHint(
+        when (event) {
+          is TraktEvent.Linked -> resources.getString(R.string.trakt_linked_notice, event.serviceUserName)
+          TraktEvent.Disconnected -> resources.getString(R.string.trakt_disconnected)
+        },
+      )
+    }
+  }
+  DisposableEffect(traktViewModel) {
+    onDispose { traktViewModel.closePanel() }
+  }
   val capabilities = remember(context) { runCatching { cz.stremiooffline.tv.playback.detectCapabilities(context) }.getOrElse { ClientCapabilitiesDto() } }
   // The conversion preference belongs to this television, so it lives in the device store, not
   // in the account settings the screen patches.
@@ -247,6 +272,15 @@ fun SettingsRoute(
     canSwitch = canSwitch,
     onSwitchProfile = onSwitchProfile,
     onOpenAvatarPicker = { avatarPickerOpen = true },
+    traktState = traktViewModel.state,
+    onOpenTrakt = traktViewModel::openPanel,
+    onCloseTraktPanel = traktViewModel::closePanel,
+    onConnectTrakt = traktViewModel::startConnect,
+    onCancelTraktConnect = traktViewModel::cancelConnect,
+    onSyncTrakt = traktViewModel::syncNow,
+    onAskDisconnectTrakt = traktViewModel::requestDisconnect,
+    onCancelDisconnectTrakt = traktViewModel::cancelDisconnect,
+    onConfirmDisconnectTrakt = traktViewModel::confirmDisconnect,
     onSignOut = onSignOut,
     focusRequester = focusRequester,
   )
@@ -302,6 +336,15 @@ fun SettingsScreen(
   canSwitch: Boolean = false,
   onSwitchProfile: () -> Unit = {},
   onOpenAvatarPicker: () -> Unit = {},
+  traktState: TraktState = TraktState.Hidden,
+  onOpenTrakt: () -> Unit = {},
+  onCloseTraktPanel: () -> Unit = {},
+  onConnectTrakt: () -> Unit = {},
+  onCancelTraktConnect: () -> Unit = {},
+  onSyncTrakt: () -> Unit = {},
+  onAskDisconnectTrakt: () -> Unit = {},
+  onCancelDisconnectTrakt: () -> Unit = {},
+  onConfirmDisconnectTrakt: () -> Unit = {},
   onSignOut: () -> Unit,
   focusRequester: FocusRequester,
 ) {
@@ -309,6 +352,7 @@ fun SettingsScreen(
   var returnFocus by remember { mutableStateOf<FocusRequester?>(null) }
 
   val accountFocus = remember { FocusRequester() }
+  val traktFocus = remember { FocusRequester() }
   val uiFocus = remember { FocusRequester() }
   val audioFocus = remember { FocusRequester() }
   val subtitleFocus = remember { FocusRequester() }
@@ -347,12 +391,18 @@ fun SettingsScreen(
   }
 
   fun closePanel() {
+    val closing = panel
     panel = null
+    if (closing == SettingsPanel.Trakt) onCloseTraktPanel()
   }
 
   fun openPanel(target: SettingsPanel, opener: FocusRequester) {
     returnFocus = opener
     panel = target
+  }
+
+  LaunchedEffect(panel, traktState) {
+    if (panel == SettingsPanel.Trakt && traktState is TraktState.Hidden) closePanel()
   }
 
   val uiLanguage = state.uiLanguage
@@ -424,6 +474,17 @@ fun SettingsScreen(
         onClick = onOpenAvatarPicker,
         modifier = Modifier.testTag(TagSettingsRowAvatar),
       )
+      if (traktState !is TraktState.Hidden) {
+        SettingsRow(
+          label = stringResource(R.string.trakt_title),
+          value = traktRowValue(traktState),
+          onClick = {
+            onOpenTrakt()
+            openPanel(SettingsPanel.Trakt, traktFocus)
+          },
+          modifier = Modifier.testTag(TagSettingsRowTrakt).focusRequester(traktFocus),
+        )
+      }
       if (canSwitch) {
         SettingsRow(
           label = stringResource(R.string.profiles_switch),
@@ -743,6 +804,17 @@ fun SettingsScreen(
         )
       }
     }
+    SettingsPanel.Trakt -> TraktPanel(
+      state = traktState,
+      onClose = { closePanel() },
+      onConnect = onConnectTrakt,
+      onCancelConnect = onCancelTraktConnect,
+      onSync = onSyncTrakt,
+      onAskDisconnect = onAskDisconnectTrakt,
+      onCancelDisconnect = onCancelDisconnectTrakt,
+      onConfirmDisconnect = onConfirmDisconnectTrakt,
+      modifier = Modifier.testTag(TagSettingsPanel),
+    )
   }
 }
 

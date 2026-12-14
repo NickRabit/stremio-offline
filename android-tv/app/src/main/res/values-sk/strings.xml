@@ -778,4 +778,40 @@
   <string name="settings_device_name_placeholder">napr. Televízor v obývačke</string>
   <string name="tv_settings_device_name_save">Uložiť</string>
   <string name="tv_settings_device_name_clear">Vymazať názov</string>
+  <string name="trakt_title">Trakt</string>
+  <string name="trakt_unavailable">Trakt potrebuje databázové úložisko tohto servera.</string>
+  <string name="trakt_no_client_id">Na tomto serveri zatiaľ nie je nastavená aplikácia Trakt.</string>
+  <string name="trakt_no_key">Tajný kľúč servera nie je dostupný, preto sa Trakt nedá pripojiť.</string>
+  <string name="trakt_not_linked">Nepripojené.</string>
+  <string name="trakt_connect">Pripojiť Trakt</string>
+  <string name="trakt_code_lead">Otvorte odkaz v telefóne alebo počítači a zadajte tento kód:</string>
+  <string name="trakt_waiting">Čaká sa na potvrdenie…</string>
+  <string name="trakt_linked_notice">Trakt pripojený ako %1$s.</string>
+  <string name="trakt_denied">Pripojenie bolo na Trakte odmietnuté.</string>
+  <string name="trakt_expired">Platnosť kódu vypršala. Začnite znova.</string>
+  <string name="trakt_failed">Trakt sa nepodarilo pripojiť. Skúste to neskôr.</string>
+  <string name="trakt_linked_as">Pripojené ako %1$s.</string>
+  <string name="trakt_needs_sign_in">Trakt už toto pripojenie neprijíma. Pripojte ho znova, nič čakajúce sa nestratí.</string>
+  <string name="trakt_limit">Váš účet na Trakte dosiahol limit. Odosielanie bude pokračovať, keď to Trakt dovolí.</string>
+  <plurals name="trakt_pending">
+    <item quantity="one">Čaká na odoslanie: %1$s</item>
+    <item quantity="few">Čaká na odoslanie: %1$s</item>
+    <item quantity="many">Čaká na odoslanie: %1$s</item>
+    <item quantity="other">Čaká na odoslanie: %1$s</item>
+  </plurals>
+  <plurals name="trakt_could_not_send">
+    <item quantity="one">Nepodarilo sa odoslať: %1$s</item>
+    <item quantity="few">Nepodarilo sa odoslať: %1$s</item>
+    <item quantity="many">Nepodarilo sa odoslať: %1$s</item>
+    <item quantity="other">Nepodarilo sa odoslať: %1$s</item>
+  </plurals>
+  <string name="trakt_disconnect">Odpojiť</string>
+  <string name="trakt_disconnect_confirm">Odpojiť Trakt? Čo už bolo odoslané, na Trakte zostane.</string>
+  <string name="trakt_disconnected">Trakt odpojený.</string>
+  <string name="trakt_attribution">Používa Trakt, ale Trakt ho neschválil ani necertifikoval.</string>
+  <string name="trakt_sync_now">Synchronizovať teraz</string>
+  <string name="trakt_syncing">Načítava sa história z Traktu…</string>
+  <string name="trakt_last_sync">Naposledy synchronizované %1$s.</string>
+  <string name="trakt_not_synced">História z Traktu sa zatiaľ nenačítala.</string>
+  <string name="trakt_skipped">Neprevzaté (bez ID IMDb ani TMDB): %1$s</string>
 </resources>

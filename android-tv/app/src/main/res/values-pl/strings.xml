@@ -778,4 +778,40 @@
   <string name="settings_device_name_placeholder">np. Telewizor w salonie</string>
   <string name="tv_settings_device_name_save">Zapisz</string>
   <string name="tv_settings_device_name_clear">Usuń nazwę</string>
+  <string name="trakt_title">Trakt</string>
+  <string name="trakt_unavailable">Trakt wymaga pamięci bazy danych tego serwera.</string>
+  <string name="trakt_no_client_id">Na tym serwerze nie skonfigurowano jeszcze aplikacji Trakt.</string>
+  <string name="trakt_no_key">Tajny klucz serwera jest niedostępny, więc nie można połączyć Trakt.</string>
+  <string name="trakt_not_linked">Nie połączono.</string>
+  <string name="trakt_connect">Połącz Trakt</string>
+  <string name="trakt_code_lead">Otwórz link na telefonie lub komputerze i wpisz ten kod:</string>
+  <string name="trakt_waiting">Oczekiwanie na zatwierdzenie…</string>
+  <string name="trakt_linked_notice">Połączono z Trakt jako %1$s.</string>
+  <string name="trakt_denied">Połączenie zostało odrzucone w Trakt.</string>
+  <string name="trakt_expired">Kod wygasł. Rozpocznij ponownie.</string>
+  <string name="trakt_failed">Nie udało się połączyć z Trakt. Spróbuj ponownie później.</string>
+  <string name="trakt_linked_as">Połączono jako %1$s.</string>
+  <string name="trakt_needs_sign_in">Trakt nie akceptuje już tego połączenia. Połącz ponownie; nic oczekującego nie zostanie utracone.</string>
+  <string name="trakt_limit">Twoje konto Trakt osiągnęło limit. Wysyłanie wznowi się, gdy Trakt na to pozwoli.</string>
+  <plurals name="trakt_pending">
+    <item quantity="one">%1$s oczekuje na wysłanie</item>
+    <item quantity="few">%1$s oczekują na wysłanie</item>
+    <item quantity="many">%1$s oczekuje na wysłanie</item>
+    <item quantity="other">%1$s oczekuje na wysłanie</item>
+  </plurals>
+  <plurals name="trakt_could_not_send">
+    <item quantity="one">%1$s nie został wysłany</item>
+    <item quantity="few">%1$s nie zostały wysłane</item>
+    <item quantity="many">%1$s nie zostało wysłanych</item>
+    <item quantity="other">%1$s nie zostało wysłanych</item>
+  </plurals>
+  <string name="trakt_disconnect">Rozłącz</string>
+  <string name="trakt_disconnect_confirm">Rozłączyć Trakt? To, co już wysłano, pozostanie w Trakt.</string>
+  <string name="trakt_disconnected">Rozłączono Trakt.</string>
+  <string name="trakt_attribution">Korzysta z Trakt, ale nie jest zatwierdzone ani certyfikowane przez Trakt.</string>
+  <string name="trakt_sync_now">Synchronizuj teraz</string>
+  <string name="trakt_syncing">Wczytywanie historii z Trakt…</string>
+  <string name="trakt_last_sync">Ostatnia synchronizacja: %1$s.</string>
+  <string name="trakt_not_synced">Historia z Trakt nie została jeszcze wczytana.</string>
+  <string name="trakt_skipped">Nie przeniesiono (brak ID IMDb lub TMDB): %1$s</string>
 </resources>

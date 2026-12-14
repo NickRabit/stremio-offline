@@ -742,4 +742,36 @@
   <string name="settings_device_name_placeholder">z. B. Fernseher im Wohnzimmer</string>
   <string name="tv_settings_device_name_save">Speichern</string>
   <string name="tv_settings_device_name_clear">Namen löschen</string>
+  <string name="trakt_title">Trakt</string>
+  <string name="trakt_unavailable">Trakt benötigt die Datenbankspeicherung dieses Servers.</string>
+  <string name="trakt_no_client_id">Auf diesem Server ist noch keine Trakt-App eingerichtet.</string>
+  <string name="trakt_no_key">Der geheime Schlüssel des Servers ist nicht verfügbar, daher kann Trakt nicht verbunden werden.</string>
+  <string name="trakt_not_linked">Nicht verbunden.</string>
+  <string name="trakt_connect">Trakt verbinden</string>
+  <string name="trakt_code_lead">Öffnen Sie den Link auf Ihrem Telefon oder Computer und geben Sie diesen Code ein:</string>
+  <string name="trakt_waiting">Warte auf Bestätigung…</string>
+  <string name="trakt_linked_notice">Trakt verbunden als %1$s.</string>
+  <string name="trakt_denied">Die Verbindung wurde auf Trakt abgelehnt.</string>
+  <string name="trakt_expired">Der Code ist abgelaufen. Beginnen Sie erneut.</string>
+  <string name="trakt_failed">Trakt konnte nicht verbunden werden. Versuchen Sie es später erneut.</string>
+  <string name="trakt_linked_as">Verbunden als %1$s.</string>
+  <string name="trakt_needs_sign_in">Trakt akzeptiert diese Verbindung nicht mehr. Verbinden Sie erneut; nichts Wartendes geht verloren.</string>
+  <string name="trakt_limit">Ihr Trakt-Konto hat sein Limit erreicht. Das Senden wird fortgesetzt, sobald Trakt es erlaubt.</string>
+  <plurals name="trakt_pending">
+    <item quantity="one">%1$s wartet auf das Senden</item>
+    <item quantity="other">%1$s warten auf das Senden</item>
+  </plurals>
+  <plurals name="trakt_could_not_send">
+    <item quantity="one">%1$s konnte nicht gesendet werden</item>
+    <item quantity="other">%1$s konnten nicht gesendet werden</item>
+  </plurals>
+  <string name="trakt_disconnect">Trennen</string>
+  <string name="trakt_disconnect_confirm">Trakt trennen? Bereits Gesendetes bleibt auf Trakt.</string>
+  <string name="trakt_disconnected">Trakt getrennt.</string>
+  <string name="trakt_attribution">Verwendet Trakt, wird von Trakt jedoch nicht empfohlen oder zertifiziert.</string>
+  <string name="trakt_sync_now">Jetzt synchronisieren</string>
+  <string name="trakt_syncing">Ihr Trakt-Verlauf wird gelesen…</string>
+  <string name="trakt_last_sync">Zuletzt synchronisiert %1$s.</string>
+  <string name="trakt_not_synced">Ihr Trakt-Verlauf wurde noch nicht gelesen.</string>
+  <string name="trakt_skipped">Nicht übernommen (keine IMDb- oder TMDB-ID): %1$s</string>
 </resources>
