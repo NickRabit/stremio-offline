@@ -16,7 +16,6 @@ import { useFilmSeries } from "./film-series";
 import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { titleLanguage } from "./languages";
-import { sourceRowKey } from "./library-detail-sources";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
@@ -182,7 +181,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const [local, setLocal] = useState<Stream[]>([]);
   const resumed = useRef(false);
   const [offlineResumeDone, setOfflineResumeDone] = useState(false);
-  const heldDefault = useRef<Stream | null>(null);
 
   // The catalogue's snapshot is already the answer; a title that only Home or a favourite knows
   // reads its metadata here, and a failure says so with a retry instead of an empty detail.
@@ -201,7 +199,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     setPickedEpisode(null); setPickerSeason(null); setSourceError("");
     resumed.current = false;
     setOfflineResumeDone(false);
-    heldDefault.current = null;
   }, [type, id]);
 
   const videos = snapshot?.videos ?? [];
@@ -408,17 +405,6 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   );
   /** The first playable row the active rule accepts, then the first unverified row. */
   const firstPlayable = pickDefaultStream(detailSources ?? [], sortRuleId(resolvedSort)) ?? null;
-  const heldScope = useRef(streamId);
-  if (heldScope.current !== streamId) {
-    heldScope.current = streamId;
-    heldDefault.current = null;
-  }
-  if (rows === null && firstPlayable) heldDefault.current ??= firstPlayable;
-  const held = heldDefault.current;
-  const heldStill = Boolean(held && detailSources?.some((stream) => sourceRowKey(stream) === sourceRowKey(held)));
-  if (!heldStill && rows !== null) heldDefault.current = null;
-  const defaultRow = heldStill && held ? held : firstPlayable;
-
   // What this detail holds is the caller's business too: its chips, its saved position and the
   // episode after the one it plays all belong to the title read here.
   const latest = useRef({ snapshot, rows, effective, pendingProviders });
@@ -613,7 +599,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
         ? await watched.mark({ scope: "episode", season: shownEpisode.season, episode: shownEpisode.episode, watched: nextWatched })
         : false;
     // Seen means there is nothing left to resume; marking it unseen keeps the position.
-    if (marked && nextWatched && progress && defaultRow && onClearProgress) await onClearProgress(defaultRow);
+    if (marked && nextWatched && progress && firstPlayable && onClearProgress) await onClearProgress(firstPlayable);
   } : appOnToggleWatched;
 
   return <div className="catalogue-title-detail">
@@ -657,8 +643,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       sources={detailSources}
       keepOrder
       {...(addonPriority ? { addonPriority } : {})}
-      defaultSources={defaultRow ? [defaultRow] : []}
-      {...(heldStill && held ? { preferredSource: held } : {})}
+      defaultSources={firstPlayable ? [firstPlayable] : []}
       {...(seed ? { initialSource: seed } : {})}
       episodes={episodePicker}
       {...(episodeCard ? { episodeCard } : {})}

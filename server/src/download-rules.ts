@@ -13,6 +13,7 @@ export interface RuleSizeRange { min: number | null; max: number | null }
 export type VideoAvoid = "av1" | "hevc" | "dolbyVision" | "hdr";
 export type RulePreference =
   | "language"
+  | "subtitles"
   | "resolutionHigher"
   | "resolutionLower"
   | "smaller"
@@ -184,9 +185,10 @@ const parser = (value: unknown): DownloadRules => {
   const max = resolution(bounds.max);
   if (min !== null && max !== null && min > max) return fail();
 
-  const preferences = arrayValue(input.preference, 1, 4)
+  const preferences = arrayValue(input.preference, 1, 5)
     .map((preference) => enumValue(preference, [
       "language",
+      "subtitles",
       "resolutionHigher",
       "resolutionLower",
       "smaller",
@@ -243,7 +245,7 @@ const parser = (value: unknown): DownloadRules => {
     : input.subtitleLanguage === "mine"
       ? "mine"
       : languageCode(input.subtitleLanguage) ?? fail();
-  if (subtitles === "off" && subtitleLanguage !== "mine") return fail();
+  if (subtitles === "off" && (subtitleLanguage !== "mine" || preferences.includes("subtitles"))) return fail();
   const videoAvoidInput = Object.hasOwn(input, "videoAvoid")
     ? arrayValue(input.videoAvoid, 0, Number.MAX_SAFE_INTEGER)
       .map((value) => enumValue(value, videoAvoidOrder))
@@ -281,6 +283,7 @@ const criterionFor = (
 ): SourcePolicyCriterion => {
   switch (preference) {
     case "language": return { kind: "audioTier" };
+    case "subtitles": return { kind: "subtitleTier" };
     case "resolutionHigher": return { kind: "resolution", direction: "desc" };
     case "resolutionLower": return { kind: "resolution", direction: "asc" };
     case "smaller": return { kind: "size", direction: "asc" };
@@ -381,6 +384,7 @@ const sameArray = <T>(left: readonly T[], right: readonly T[]): boolean =>
 const preferenceFor = (criterion: SourcePolicyCriterion): RulePreference | undefined => {
   switch (criterion.kind) {
     case "audioTier": return "language";
+    case "subtitleTier": return "subtitles";
     case "providerOrder": return "addonOrder";
     case "resolution": return criterion.direction === "desc" ? "resolutionHigher" : "resolutionLower";
     case "size": return criterion.direction === "desc" ? "larger" : "smaller";

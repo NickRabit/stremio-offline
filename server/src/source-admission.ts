@@ -281,9 +281,13 @@ export function materializeSourceAdmissionPolicy(
   });
 
   const audioPreferred = resolveLanguage(policy.constraints.audio.preferred, preferences.audioLanguage);
-  const audioFallback = policy.constraints.audio.fallback === undefined
+  let audioFallback = policy.constraints.audio.fallback === undefined
     ? undefined
     : resolveLanguage(policy.constraints.audio.fallback, preferences.audioLanguage);
+  if ("preference" in policy.constraints.audio.preferred && "code" in audioPreferred
+    && audioFallback && "code" in audioFallback && audioPreferred.code === audioFallback.code) {
+    audioFallback = undefined;
+  }
   noDuplicateLanguage(audioPreferred, audioFallback);
 
   let subtitles: SourcePolicyV1["constraints"]["subtitles"];

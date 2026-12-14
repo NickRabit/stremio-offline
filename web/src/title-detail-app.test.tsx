@@ -136,6 +136,7 @@ let downloadPosts: Array<Record<string, unknown>>;
 let devicePosts: Array<Record<string, unknown>>;
 let progressPosts: Array<Record<string, unknown>>;
 let streamCalls: URL[];
+let nextLocalCopy: boolean;
 let subtitleCalls: URL[];
 let addonStreamReply: (url: URL) => Response | Promise<Response>;
 let playbackStarts: Array<Record<string, unknown>>;
@@ -162,6 +163,7 @@ beforeEach(() => {
   searchEverywhere = true;
   startBodies = [];
   searchQueries = [];
+  nextLocalCopy = false;
   catalogItems = [heat];
   libraryItems = [];
   remoteLibraries = [];
@@ -370,7 +372,12 @@ beforeEach(() => {
       if (subtitleGate) await subtitleGate;
       return json([{ subtitleId: `addon-${decodeURIComponent(path.split("/").pop() ?? "subtitle")}`, lang: "en", addonName: "Subtitles" }]);
     }
-    if (path.startsWith("/api/local-streams/")) return json([]);
+    if (path.startsWith("/api/local-streams/")) {
+      return json(nextLocalCopy && decodeURIComponent(path).endsWith("tt9:1:2") ? [{
+        sourceId: "local-two", kind: "library", playable: true, localPath: "Shows/Second.mkv",
+        rules: { balanced: { profileId: "balanced", status: "meets", reasons: [], rank: [0] } },
+      }] : []);
+    }
     if (path === "/api/search" && method === "GET") {
       searchQueries.push(url.searchParams.get("query") ?? "");
       return json({ items: [], cursor: "", hasMore: false, sources: 0 });
@@ -854,7 +861,7 @@ describe("title detail from the catalogue", () => {
     expect(host.querySelector(".view-title-detail .episode-card")?.textContent).toContain("Second");
   });
 
-  it("moves the shared catalogue player to the next episode's full context", async () => {
+  const advanceDetailEpisode = async () => {
     catalogItems = [show];
     configuredAddons = [{
       key: "alpha", role: "source", enabled: true, globalSearch: false,
@@ -884,6 +891,16 @@ describe("title detail from the catalogue", () => {
 
     await act(async () => { host.querySelector<HTMLButtonElement>(".next-episode")!.click(); });
     await until(() => playbackStarts.length === 2);
+  };
+
+  it("plays the next episode's local copy when it wins the active rule", async () => {
+    nextLocalCopy = true;
+    await advanceDetailEpisode();
+    expect(playbackStarts[1]).toMatchObject({ sourceId: "exact" });
+  });
+
+  it("moves the shared catalogue player to the next episode's full context", async () => {
+    await advanceDetailEpisode();
     expect(playbackStarts[1]).toEqual(expect.objectContaining({ sourceId: "episode-2" }));
     await until(() => subtitleCalls.some((url) => url.pathname === "/api/subtitles/series/tt9%3A1%3A2"));
     await act(async () => { host.querySelector<HTMLButtonElement>(".player-sources-toggle")!.click(); });

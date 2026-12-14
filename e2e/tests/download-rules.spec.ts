@@ -137,6 +137,31 @@ test("the Best quality preset rejects the 480p fixture with a reason key", async
   expect(job?.errorKey).toMatch(/^err\./);
 });
 
+test("4K Maximum saves all five priorities and no size limits", async ({ page, request }) => {
+  await cleanupRules(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+  await openSettingsSection(page, "Pravidla výběru zdroje");
+  await page.getByRole("button", { name: "4K Maximum", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Nová pravidla výběru zdroje" });
+  await expect(editor.getByRole("textbox", { name: "Název" })).toHaveValue("4K Maximum");
+  await editor.getByRole("textbox", { name: "Název" }).fill(RULES_NAME);
+  await editor.getByRole("button", { name: "Pokročilé" }).click();
+  await expect(editor.locator(".rules-order-list > div > span:first-child")).toHaveText([
+    "1 Můj jazyk", "2 Jazyk titulků", "3 Vyšší rozlišení", "4 Větší soubor", "5 Pořadí doplňků",
+  ]);
+  await editor.getByRole("button", { name: "Uložit" }).click();
+  await expect(editor).toHaveCount(0);
+  const { profiles } = await (await request.get("/api/admin/source-profiles")).json() as { profiles: AdminProfile[] };
+  const saved = profiles.find((item) => item.name === RULES_NAME)!;
+  expect(saved.parameters).toMatchObject({
+    resolution: { min: 1080, max: 2160 },
+    sizeGb: { episode: { min: null, max: null }, movie: { min: null, max: null } },
+    preference: ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"],
+  });
+  await queueEpisode(request, saved, BEST_TITLE);
+});
+
 test("an administrator creates, lists and deletes a download rule", async ({ page, request }) => {
   await cleanupRules(request);
   await page.goto("/");

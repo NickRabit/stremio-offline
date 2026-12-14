@@ -51,9 +51,11 @@ object Streams {
   fun streamLanguages(stream: StreamDto, titleLanguage: String? = null): List<String> {
     // A media-server version names its own tracks; that wins over a guess from its name.
     if (stream.audioLanguages.isNotEmpty()) return stream.audioLanguages.distinct()
-    val found = (Languages.guessLanguages(streamText(stream)) +
+    val text = streamText(stream)
+    val audio = Languages.audioText(text)
+    val found = (Languages.guessLanguages(audio) +
       Languages.bingeGroupLanguages(stream.behaviorHints?.bingeGroup)).distinct()
-    if (found.isNotEmpty() || titleLanguage == null || !Languages.leavesLanguageBlank(stream.behaviorHints?.bingeGroup)) return found
+    if (found.isNotEmpty() || audio != text || titleLanguage == null || !Languages.leavesLanguageBlank(stream.behaviorHints?.bingeGroup)) return found
     return listOf(titleLanguage)
   }
 
@@ -413,6 +415,12 @@ object Streams {
     val label: String = "",
   )
 
+  private fun orderLibrary(rows: List<StreamDto>, sort: StreamSort): List<StreamDto> = when (sort) {
+    is StreamSort.Rule -> rows.sortedWith { a, b -> compareRuleRank(a, b, sort.profileId) }
+    StreamSort.SizeAsc, StreamSort.SizeDesc -> arrangeStreams(rows, StreamFilters(sort = sort), "en")
+    else -> rows
+  }
+
   /**
    * The list a source panel shows, as the web builds it. [addon] is already filtered and sorted.
    * The Local choice of the addon filter shows the library copies alone, and a named addon shows
@@ -441,13 +449,13 @@ object Streams {
     remote: List<RemoteGroup> = emptyList(),
     origins: Origins = Origins(),
   ): List<StreamDto> = when {
-    filters.addon == LOCAL_FILTER -> origins.rows.filter { isLocalStream(it) } + local
+    filters.addon == LOCAL_FILTER -> orderLibrary(origins.rows.filter { isLocalStream(it) } + local, filters.sort)
     // The item's own library answers with the rows the detail holds, which are not among the
     // groups the supplementary discovery matched.
-    originFilterLibrary(filters.addon, origins) != null -> origins.rows
+    originFilterLibrary(filters.addon, origins) != null -> orderLibrary(origins.rows, filters.sort)
     // A remote filter shows that one library's matched versions, even when it matched nothing.
     remoteFilterLibrary(filters.addon) != null ->
-      remote.firstOrNull { it.libraryId == remoteFilterLibrary(filters.addon) }?.streams.orEmpty()
+      orderLibrary(remote.firstOrNull { it.libraryId == remoteFilterLibrary(filters.addon) }?.streams.orEmpty(), filters.sort)
     filters.addon.isNotEmpty() -> addon
     filters.sort == StreamSort.Addon ->
       origins.rows + local + remote.flatMap { it.streams } + addon

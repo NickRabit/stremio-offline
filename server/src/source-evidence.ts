@@ -155,7 +155,7 @@ const audioAssessment = (
   return { status: "needsInspection" };
 };
 
-const subtitleAssessment = (
+export const subtitleAssessment = (
   mode: "off" | "optional" | "required",
   facts: SourceEvidenceFactsV1,
   preferred: string | undefined,

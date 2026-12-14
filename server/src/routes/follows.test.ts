@@ -451,7 +451,7 @@ test("a film follow materializes a rules profile with its movie size limit", asy
     await h.service.admit(film.id);
     const admission = h.jobs.find((job) => job.sourceAdmission?.profile.template === "rules")?.sourceAdmission;
     assert.deepEqual(admission?.profile, { id: balanced.id, revision: 1, template: "rules" });
-    assert.deepEqual(admission?.policy.constraints.bytes, { max: 15_000_000_000 });
+    assert.deepEqual(admission?.policy.constraints.bytes, { max: 12_000_000_000 });
   } finally { await h.close(); }
 });
 

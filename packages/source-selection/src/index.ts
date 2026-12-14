@@ -33,7 +33,7 @@ const FLAGS: Record<string, string> = {
   "\u{1F1EA}\u{1F1F8}": "es", "\u{1F1EE}\u{1F1F9}": "it", "\u{1F1F7}\u{1F1FA}": "ru", "\u{1F1FA}\u{1F1E6}": "uk",
 };
 const WORDS: Array<[RegExp, string]> = [
-  [/\b(czech|cesky|česky|čeština|cestina|cz|cze|ces)\b/i, "cs"],
+  [/(?<![\p{L}\d_])(czech|cesky|česky|čeština|cestina|cz|cze|ces)\b/iu, "cs"],
   [/\b(slovak|slovensky|slovenčina|sk|slk)\b/i, "sk"],
   [/\b(english|eng|en)\b/i, "en"],
   [/\b(german|deutsch|ger|deu)\b/i, "de"],
@@ -76,10 +76,21 @@ export function bingeGroupLanguages(value?: string): string[] {
 export const leavesLanguageBlank = (value?: string): boolean =>
   !!value && value.includes("|") && value.split("|").includes("");
 
+const languageToken = [...Object.keys(FLAGS), ...WORDS.map(([pattern]) => pattern.source)].join("|");
+const subtitleLabel = String.raw`\b(?:subtitles?|subs?|titulky|tit)\b`;
+const subtitleList = String.raw`(?:${languageToken})(?:[ ]*[,/][ ]*(?:${languageToken}))*`;
+const subtitleField = new RegExp(String.raw`${subtitleLabel}[ ]*:[ ]*${subtitleList}`, "giu");
+const subtitleLanguages = new RegExp(
+  String.raw`${subtitleList}[ ._-]*${subtitleLabel}|${subtitleLabel}[ ._-]*${subtitleList}`,
+  "giu",
+);
+
 export function sourceLanguages(source: ListedSource, titleFallback?: string): string[] {
-  const found = new Set([...guessLanguages(sourceText(source)), ...bingeGroupLanguages(source.behaviorHints?.bingeGroup)]);
+  const text = sourceText(source);
+  const audio = text.replace(subtitleField, " ").replace(subtitleLanguages, " ");
+  const found = new Set([...guessLanguages(audio), ...bingeGroupLanguages(source.behaviorHints?.bingeGroup)]);
   // A blank addon field admits no match; a torrent listing's absent field does not.
-  if (!found.size && titleFallback && leavesLanguageBlank(source.behaviorHints?.bingeGroup)) found.add(titleFallback);
+  if (!found.size && audio === text && titleFallback && leavesLanguageBlank(source.behaviorHints?.bingeGroup)) found.add(titleFallback);
   return [...found];
 }
 

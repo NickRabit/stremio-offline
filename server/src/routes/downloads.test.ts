@@ -1157,7 +1157,7 @@ test("a film queued by a rules profile becomes one lazy movie job with the movie
   assert.deepEqual(harness.pending[0]?.sourceAdmission?.profile, {
     id: balanced.id, revision: 1, template: "rules",
   });
-  assert.deepEqual(harness.pending[0]?.sourceAdmission?.policy.constraints.bytes, { max: 15_000_000_000 });
+  assert.deepEqual(harness.pending[0]?.sourceAdmission?.policy.constraints.bytes, { max: 12_000_000_000 });
 });
 
 test("a film bulk request refuses a legacy source selection", async (t) => {

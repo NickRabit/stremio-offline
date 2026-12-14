@@ -531,6 +531,94 @@ test("the sixteenth probe returns a cursor and the next attempt can select its 1
   if (second.status === "selected") assert.equal(second.selection.heightPixels, 1080);
 });
 
+for (const count of [15, 20, 61]) {
+  test(`${count} temporary language claims cannot starve an unlabelled playable source`, async () => {
+    const failing = Array.from({ length: count }, (_, index) => candidate(stream(`English 1080p temporary ${index}`)));
+    const playable = candidate(stream("1080p playable"));
+    const calls: string[] = [];
+    const input = {
+      snapshot: snapshot({
+        resolution: { min: 720, max: 2160 },
+        audio: { mode: "only", language: "mine", fallback: null },
+        preference: ["resolutionHigher"],
+      }),
+      candidates: [...failing, playable],
+      inspect: async (source: SourceEvidenceCandidateV1) => {
+        calls.push(source.sourceId);
+        return source === playable
+          ? { status: "ok" as const, candidate: inspectedAddonSourceEvidence(source, media(1080)) }
+          : { status: "temporaryFailure" as const };
+      },
+      shouldContinue: () => true,
+      scopeStamp: "language-starvation",
+      hasRealDebrid: false,
+    };
+    let cursor: RulesContinuationCursorV1 | undefined;
+    for (let pass = 0; pass <= 1; pass++) {
+      calls.length = 0;
+      for (let batch = 0; batch <= Math.floor(count / RULES_INSPECTION_BUDGET); batch++) {
+        const outcome = await verifyRulesCandidates({
+          ...input, ...(cursor ? { cursor } : {}), finalTemporaryAttempt: pass === 1,
+        });
+        if (outcome.status === "budgetExhausted") {
+          cursor = parseRulesContinuationCursorV1(JSON.parse(JSON.stringify(outcome.cursor)));
+          continue;
+        }
+        assert.equal(new Set(calls).size, calls.length);
+        if (pass === 0) {
+          assert.equal(calls.length, count + 1);
+          assert.equal(calls.at(-1), playable.sourceId);
+          assert.equal(outcome.status, "temporaryFailure");
+          if (outcome.status === "temporaryFailure") cursor = outcome.cursor;
+          break;
+        }
+        assert.equal(outcome.status, "selected");
+        if (outcome.status === "selected") assert.equal(outcome.selection.candidate.sourceId, playable.sourceId);
+        return;
+      }
+    }
+    assert.fail("the final pass did not select the verified source");
+  });
+}
+
+test("all temporary failures finish a full pass before consuming a retry", async () => {
+  const input = {
+    snapshot: snapshot({ resolution: { min: 720, max: 1080 } }),
+    candidates: Array.from({ length: 16 }, (_, index) => candidate(stream(`English 1080p ${index}`))),
+    inspect: async () => ({ status: "temporaryFailure" as const }),
+    shouldContinue: () => true, scopeStamp: "all-temporary", hasRealDebrid: false,
+  };
+  const first = await verifyRulesCandidates(input);
+  assert.equal(first.status, "budgetExhausted");
+  if (first.status !== "budgetExhausted") return;
+  assert.throws(() => parseRulesContinuationCursorV1({ ...first.cursor, deferredIndex: first.cursor.nextIndex }));
+  const second = await verifyRulesCandidates({ ...input, cursor: first.cursor });
+  assert.equal(second.status, "temporaryFailure");
+  assert.equal(second.observations.probesUsed, 1);
+  if (second.status === "temporaryFailure") assert.deepEqual(second.cursor.rejectedIndices, []);
+});
+
+test("a deferred source that recovers on the next pass is no longer deferred", async () => {
+  const sources = Array.from({ length: 16 }, (_, index) => candidate(stream(`English 1080p ${index}`)));
+  const input = {
+    snapshot: snapshot({ resolution: { min: 720, max: 2160 }, preference: ["resolutionHigher"] }),
+    candidates: sources,
+    inspect: async (source: SourceEvidenceCandidateV1) => source === sources[0]
+      ? { status: "temporaryFailure" as const }
+      : { status: "ok" as const, candidate: inspectedAddonSourceEvidence(source, media(1080)) },
+    shouldContinue: () => true, scopeStamp: "recover", hasRealDebrid: false,
+  };
+  const first = await verifyRulesCandidates(input);
+  assert.equal(first.status, "budgetExhausted");
+  if (first.status !== "budgetExhausted") return;
+  const second = await verifyRulesCandidates({ ...input, cursor: first.cursor });
+  assert.equal(second.status, "temporaryFailure");
+  if (second.status !== "temporaryFailure") return;
+  const recovered = await verifyRulesCandidates({ ...input, cursor: second.cursor, inspect: inspectWith(720, []) });
+  assert.equal(recovered.status, "selected");
+  if (recovered.status === "selected") assert.equal(recovered.selection.heightPixels, 1080);
+});
+
 test("a changed listing resets the continuation cursor", async () => {
   const first = candidate(stream("English 720p one"));
   const second = candidate(stream("English 720p two"));
@@ -798,4 +886,62 @@ test("a torrent without a listed resolution is not selected under a resolution r
     hasRealDebrid: true,
   });
   assert.equal(result.status, "noMatch");
+});
+
+for (const torrent of [false, true]) {
+  for (const bounded of [false, true]) {
+    test(`required subtitles survive ${torrent ? "torrent" : "HTTP"} selection with resolution bounds ${bounded}`, async () => {
+      const subtitle = { lang: "en", url: "https://subs.example/episode.vtt" };
+      const item = stream("English 1080p", torrent ? { infoHash: "a".repeat(40), fileIdx: 1 } : {});
+      const result = await verifyRulesAddonStreams({
+        snapshot: snapshot({
+          torrents: true, subtitles: "required",
+          ...(bounded ? { resolution: { min: 720, max: 2160 } } : {}),
+        }),
+        streams: [torrent ? item : { ...item, subtitles: [subtitle] }],
+        externalSubtitles: torrent ? [subtitle] : [],
+        episode: true,
+        inspect: async () => media(1080),
+        shouldContinue: () => true,
+        scopeStamp: "subtitle-links",
+        hasRealDebrid: true,
+      });
+      assert.equal(result.status, "selected");
+      if (result.status !== "selected" || "remoteDownload" in result) return assert.fail();
+      assert.equal(result.resolution.subtitleStatus, "ready");
+      assert.equal(result.resolution.subtitleSource, "addon");
+      assert.equal(result.resolution.audioEvidence, bounded && !torrent ? "probe" : "listing");
+      assert.deepEqual(result.subtitle, subtitle);
+    });
+  }
+}
+
+test("4K Maximum considers embedded subtitles before resolution and resolution before size", async () => {
+  const rows = [
+    ["English 2160p", 90, "cs", true],
+    ["English 2160p", 80, "en", false],
+    ["English 2160p", 20, "en", true],
+    ["English 1080p", 35, "en", true],
+    ["English 2160p", 25, "en", true],
+  ] as const;
+  const streams = rows.map(([name, size], index) => stream(name, { url: `https://cdn.example/${index}`, size: size * 1e9 }));
+  const result = await verifyRulesAddonStreams({
+    snapshot: snapshot({
+      resolution: { min: 1080, max: 2160 }, subtitles: "ifAvailable",
+      preference: ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"],
+    }),
+    streams, externalSubtitles: [], episode: true,
+    inspect: async (item) => {
+      const [name, , audio, subtitles] = rows[streams.indexOf(item)]!;
+      return {
+        ...media(name.includes("2160") ? 2160 : 1080, [audio]),
+        subtitleTracks: subtitles ? [{ index: 1, codec: "srt", language: "en" }] : [],
+      };
+    },
+    shouldContinue: () => true, scopeStamp: "maximum", hasRealDebrid: true,
+  });
+  assert.equal(result.status, "selected");
+  if (result.status !== "selected") return;
+  assert.equal(result.stream.url, streams[4]!.url);
+  assert.equal(result.resolution.subtitleSource, "embedded");
 });

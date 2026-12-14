@@ -4,6 +4,7 @@ import {
   compareFinalTie,
   evaluateSourceCandidate,
   rankingBytes,
+  subtitleAssessment,
   type EligibleSourceCandidate,
   type SourceEvidenceCandidateV1,
   type SourceEvidenceTier,
@@ -33,6 +34,7 @@ export interface RulesContinuationCursorV1 {
   readonly scopeFingerprint: string;
   readonly listingFingerprint: string;
   readonly nextIndex: number;
+  readonly deferredIndex?: number;
   readonly rejectedIndices: readonly number[];
   readonly verified: readonly RulesVerifiedCandidateV1[];
 }
@@ -233,6 +235,7 @@ export const parseRulesContinuationCursorV1 = (
     "rejectedIndices",
     "verified",
   ];
+  if (Object.hasOwn(input, "deferredIndex")) expected.push("deferredIndex");
   const keys = Object.keys(input);
   if (keys.length !== expected.length || expected.some((key) => !Object.hasOwn(input, key))) invalid();
   const cursor = input as Record<string, unknown>;
@@ -245,6 +248,9 @@ export const parseRulesContinuationCursorV1 = (
     return invalid();
   }
 
+  if (Object.hasOwn(cursor, "deferredIndex")
+    && (typeof cursor.deferredIndex !== "number" || !Number.isSafeInteger(cursor.deferredIndex)
+      || cursor.deferredIndex < 0 || cursor.deferredIndex >= cursor.nextIndex)) return invalid();
   let previous = -1;
   for (const index of cursor.rejectedIndices) {
     if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || index <= previous) invalid();
@@ -257,6 +263,7 @@ export const parseRulesContinuationCursorV1 = (
     scopeFingerprint: cursor.scopeFingerprint,
     listingFingerprint: cursor.listingFingerprint,
     nextIndex: cursor.nextIndex,
+    ...(typeof cursor.deferredIndex === "number" ? { deferredIndex: cursor.deferredIndex } : {}),
     rejectedIndices: [...cursor.rejectedIndices] as number[],
     verified,
   };
@@ -336,6 +343,9 @@ const comparePreference = (
       case "audioTier":
         comparison = tierRank[left.audioTier] - tierRank[right.audioTier];
         break;
+      case "subtitleTier":
+        comparison = tierRank[left.subtitleTier] - tierRank[right.subtitleTier];
+        break;
       case "resolution":
         comparison = compareKnown(left.heightPixels, right.heightPixels, criterion.direction);
         break;
@@ -378,6 +388,16 @@ const actualRanking = (
   };
 };
 
+const listedSubtitleTier = (candidate: SourceEvidenceCandidateV1, snapshot: SourceAdmissionSnapshotV1): SourceEvidenceTier => {
+  const policy = snapshot.policy.constraints.subtitles;
+  const subtitles = subtitleAssessment(
+    policy.mode, candidate.facts,
+    policy.preferred && "code" in policy.preferred ? policy.preferred.code : undefined,
+    policy.fallback && "code" in policy.fallback ? policy.fallback.code : undefined,
+  );
+  return subtitles.status === "tier" ? subtitles.tier : "unknown";
+};
+
 const listingRanking = (
   candidate: SourceEvidenceCandidateV1,
   snapshot: SourceAdmissionSnapshotV1,
@@ -385,7 +405,7 @@ const listingRanking = (
 ): RankedCandidate => ({
   candidate,
   audioTier: listingAudioTier(candidate, snapshot),
-  subtitleTier: "unknown",
+  subtitleTier: listedSubtitleTier(candidate, snapshot),
   ...(knownHeight(candidate) === undefined ? {} : { heightPixels: knownHeight(candidate) }),
   responseOrder,
 });
@@ -410,6 +430,7 @@ const optimisticRanking = (
   }
   return {
     ...base,
+    subtitleTier: "preferred",
     audioTier: rulesAudioMode(snapshot.policy) !== "any"
       ? "preferred"
       : base.audioTier,
@@ -531,7 +552,7 @@ export async function verifyRulesCandidates(
   }
 
   const scopeFingerprint = fingerprint(input.scopeStamp);
-  const listingFingerprint = fingerprint(listing(snapshot, input.candidates));
+  const listingFingerprint = fingerprint(["language-pass-v1", listing(snapshot, input.candidates)]);
   const sameAttempt = priorCursor !== undefined
     && priorCursor.scopeFingerprint === scopeFingerprint
     && priorCursor.listingFingerprint === listingFingerprint;
@@ -570,10 +591,13 @@ export async function verifyRulesCandidates(
     }
   }
 
+  const preferLanguage = rulesAudioMode(snapshot.policy) !== "any";
   const sorted = http.map((entry) => ({
     ...entry,
     ranking: listingRanking(entry.candidate, snapshot, entry.responseOrder),
-  })).sort((left, right) => comparePreference(snapshot, left.ranking, right.ranking)
+  })).sort((left, right) =>
+    (preferLanguage ? tierRank[left.ranking.audioTier] - tierRank[right.ranking.audioTier] : 0)
+    || comparePreference(snapshot, left.ranking, right.ranking)
     || left.ranking.responseOrder - right.ranking.responseOrder);
   const sameCursor = sameAttempt ? priorCursor : undefined;
   const persistedRejections = sameCursor?.rejectedIndices ?? [];
@@ -584,9 +608,8 @@ export async function verifyRulesCandidates(
   if (sameCursor && sorted.length > 0 && sameCursor.nextIndex >= sorted.length) invalid();
 
   let nextIndex = sameCursor !== undefined && sorted.length > 0 ? sameCursor.nextIndex : 0;
-  const inspectedThisAttempt = new Set<number>();
-  const temporarilyFailed = new Set<number>();
-  const unresolved = new Set<number>();
+  // Keep the strongest unresolved contender across batches. A retry starts a new pass.
+  let deferredIndex = sameCursor?.deferredIndex;
   let probesUsed = 0;
   let confirmedRejections = 0;
   let temporaryFailures = input.temporaryFailures ?? 0;
@@ -594,37 +617,19 @@ export async function verifyRulesCandidates(
 
   const rankedVerified = (): RankedCandidate[] =>
     [...verified.values()].sort((left, right) => comparePreference(snapshot, left, right));
-  const isAvailable = (index: number): boolean => {
-    const candidate = sorted[index]!.candidate;
-    return !rejected.has(index)
-      && !inspectedThisAttempt.has(index)
-      && !verified.has(continuationKey(candidate));
-  };
-  const canBeat = (index: number, incumbent: RankedCandidate | undefined): boolean => {
-    if (!isAvailable(index)) return false;
-    if (!incumbent) return true;
-    const optimistic = optimisticRanking(sorted[index]!.candidate, snapshot, index);
-    return comparePreference(snapshot, optimistic, incumbent) < 0;
-  };
-  const canStillBeat = (index: number, incumbent: RankedCandidate | undefined): boolean => {
-    if (!isAvailable(index) && !temporarilyFailed.has(index)) return false;
-    if (!incumbent) return true;
-    const optimistic = optimisticRanking(sorted[index]!.candidate, snapshot, index);
-    return comparePreference(snapshot, optimistic, incumbent) < 0;
+  const optimistic = (index: number) => optimisticRanking(sorted[index]!.candidate, snapshot, sorted[index]!.responseOrder);
+  const defer = (index: number) => {
+    if (deferredIndex === undefined || comparePreference(snapshot, optimistic(index), optimistic(deferredIndex)) < 0) {
+      deferredIndex = index;
+    }
   };
   const nextProbe = (incumbent: RankedCandidate | undefined): number | undefined => {
-    if (sorted.length === 0) return undefined;
-    let best: { index: number; claimRank: number } | undefined;
-    for (let visited = 0; visited < sorted.length; visited++) {
-      const index = (nextIndex + visited) % sorted.length;
-      if (!canBeat(index, incumbent)) continue;
-      const audioMode = rulesAudioMode(snapshot.policy);
-      const claimRank = audioMode !== "any"
-        ? tierRank[listingAudioTier(sorted[index]!.candidate, snapshot)]
-        : 0;
-      if (!best || claimRank < best.claimRank) best = { index, claimRank };
+    while (nextIndex < sorted.length) {
+      const index = nextIndex++;
+      if (rejected.has(index) || verified.has(continuationKey(sorted[index]!.candidate))) continue;
+      if (!incumbent || comparePreference(snapshot, optimistic(index), incumbent) < 0) return index;
     }
-    return best?.index;
+    return undefined;
   };
 
   while (probesUsed < RULES_INSPECTION_BUDGET) {
@@ -640,14 +645,12 @@ export async function verifyRulesCandidates(
           confirmedRejections,
           temporaryFailures,
           accessDenials,
-          unresolvedCandidates: unresolved.size,
+          unresolvedCandidates: temporaryFailures + accessDenials,
         }),
       };
     }
 
     const original = sorted[index]!.candidate;
-    inspectedThisAttempt.add(index);
-    nextIndex = (index + 1) % sorted.length;
     probesUsed++;
     let result: RulesInspectionResult;
     try {
@@ -664,20 +667,18 @@ export async function verifyRulesCandidates(
           confirmedRejections,
           temporaryFailures,
           accessDenials,
-          unresolvedCandidates: unresolved.size,
+          unresolvedCandidates: temporaryFailures + accessDenials,
         }),
       };
     }
     if (result?.status === "temporaryFailure") {
       temporaryFailures++;
-      temporarilyFailed.add(index);
-      unresolved.add(index);
+      defer(index);
       continue;
     }
     if (result?.status === "accessDenied") {
       accessDenials++;
-      unresolved.add(index);
-      continue;
+      break;
     }
     if (result?.status !== "ok" || result.candidate === null || typeof result.candidate !== "object"
       || !sameInspectionIdentity(original, result.candidate)) {
@@ -691,7 +692,7 @@ export async function verifyRulesCandidates(
         audioTier: evaluation.audioTier,
         subtitleTier: evaluation.subtitleTier,
         ...(height.evidence !== "unknown" && Number.isFinite(height.value) ? { heightPixels: height.value } : {}),
-        responseOrder: index,
+        responseOrder: sorted[index]!.responseOrder,
       });
     } else if (evaluation.status === "excluded") {
       confirmedRejections++;
@@ -699,59 +700,33 @@ export async function verifyRulesCandidates(
         rejected.add(index);
       }
     } else {
-      unresolved.add(index);
       temporaryFailures++;
-      temporarilyFailed.add(index);
+      defer(index);
     }
   }
 
   const incumbent = rankedVerified()[0];
-  const remainingPotential = sorted.some((_entry, index) => canStillBeat(index, incumbent));
+  const remaining = nextProbe(incumbent);
+  const deferred = deferredIndex !== undefined
+    && (!incumbent || comparePreference(snapshot, optimistic(deferredIndex), incumbent) < 0);
   const observationsValue = observations({
-    probesUsed,
-    confirmedRejections,
-    temporaryFailures,
-    accessDenials,
-    unresolvedCandidates: unresolved.size,
+    probesUsed, confirmedRejections, temporaryFailures, accessDenials,
+    unresolvedCandidates: accessDenials + temporaryFailures + Number(sameCursor?.deferredIndex !== undefined),
   });
-  if (incumbent && !remainingPotential) return selected(incumbent, observationsValue);
-
-  const cursorForOutcome = (): RulesContinuationCursorV1 => cursorFor({
-    scopeFingerprint,
-    listingFingerprint,
-    nextIndex: sorted.length === 0 ? 0 : nextIndex,
-    rejectedIndices: rejected,
-    verified: rankedVerified(),
+  if (accessDenials) return { status: "accessDenied", retryable: false, observations: observationsValue };
+  const cursorForOutcome = (): RulesContinuationCursorV1 => ({
+    ...cursorFor({
+      scopeFingerprint, listingFingerprint, nextIndex: remaining ?? 0,
+      rejectedIndices: rejected, verified: rankedVerified(),
+    }),
+    ...(remaining !== undefined && deferred && deferredIndex !== undefined ? { deferredIndex } : {}),
   });
-  if (probesUsed === RULES_INSPECTION_BUDGET && remainingPotential) {
-    return {
-      status: "budgetExhausted",
-      retryable: true,
-      observations: observationsValue,
-      cursor: cursorForOutcome(),
-    };
+  if (remaining !== undefined) {
+    return { status: "budgetExhausted", retryable: true, observations: observationsValue, cursor: cursorForOutcome() };
   }
-  if (unresolved.size > 0) {
-    if (temporaryFailures > 0) {
-      if (incumbent && input.finalTemporaryAttempt === true) {
-        return selected(incumbent, observationsValue);
-      }
-      return {
-        status: "temporaryFailure",
-        retryable: true,
-        observations: observationsValue,
-        cursor: cursorForOutcome(),
-      };
-    }
-    return { status: "accessDenied", retryable: false, observations: observationsValue };
-  }
-  if (remainingPotential) {
-    return {
-      status: "budgetExhausted",
-      retryable: true,
-      observations: observationsValue,
-      cursor: cursorForOutcome(),
-    };
+  if (incumbent && (!deferred || input.finalTemporaryAttempt === true)) return selected(incumbent, observationsValue);
+  if (deferred) {
+    return { status: "temporaryFailure", retryable: true, observations: observationsValue, cursor: cursorForOutcome() };
   }
 
   if (input.hasRealDebrid) {
@@ -760,7 +735,7 @@ export async function verifyRulesCandidates(
       const audioTier = rulesAudioMode(snapshot.policy) === "only"
         ? "preferred" as const
         : entry.evaluation.status === "eligible" ? entry.evaluation.audioTier : listingAudioTier(entry.candidate, snapshot);
-      const subtitleTier = entry.evaluation.status === "eligible" ? entry.evaluation.subtitleTier : "unknown";
+      const subtitleTier = listedSubtitleTier(entry.candidate, snapshot);
       const heightPixels = knownHeight(entry.candidate);
       return {
         candidate: entry.candidate,
