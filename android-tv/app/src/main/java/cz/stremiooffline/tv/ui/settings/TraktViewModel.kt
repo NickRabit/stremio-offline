@@ -53,9 +53,9 @@ class TraktViewModel(
   val events: Flow<TraktEvent> = eventChannel.receiveAsFlow()
 
   private var panelOpen = false
-  private var overviewGeneration = 0
-  private var connectPollGeneration = 0
-  private var syncPollGeneration = 0
+  private var panelGeneration = 0L
+  private var panelJob: Job? = null
+  private var reloadJob: Job? = null
   private var connectPollJob: Job? = null
   private var syncPollJob: Job? = null
   private var linkedNoticeSent = false
@@ -66,19 +66,20 @@ class TraktViewModel(
 
   fun load() {
     if (child) return
-    val generation = ++overviewGeneration
+    panelOpen = false
+    val generation = ++panelGeneration
+    cancelPanelWork()
     state = TraktState.Loading
     viewModelScope.launch {
       try {
         val overview = api.trackers()
-        if (generation == overviewGeneration) {
-          linkedNoticeSent = traktLink(overview) != null
-          state = TraktState.Ready(overview = overview)
-        }
+        if (generation != panelGeneration) return@launch
+        linkedNoticeSent = traktLink(overview) != null
+        state = TraktState.Ready(overview = overview)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        if (generation == overviewGeneration) state = failureState(error.failure)
+        if (generation == panelGeneration) state = overviewFailure(error.failure)
       }
     }
   }
@@ -86,135 +87,143 @@ class TraktViewModel(
   fun openPanel() {
     if (child || state is TraktState.Hidden) return
     panelOpen = true
-    stopConnectPoll()
-    stopSyncPoll()
-    val generation = ++overviewGeneration
+    val generation = beginPanelOperation()
     if (state !is TraktState.Ready) state = TraktState.Loading
-    viewModelScope.launch {
-      try {
-        val overview = api.trackers()
-        if (!panelOpen || generation != overviewGeneration) return@launch
-        val connect = api.traktConnectStatus().normalized()
-        if (!panelOpen || generation != overviewGeneration) return@launch
-        state = TraktState.Ready(overview = overview, connect = connect)
-        when (connect.status) {
-          "pending" -> startConnectPoll()
-          "linked" -> acceptLinked(connect)
-          else -> Unit
-        }
-        if (traktLink(overview)?.syncing == true) startSyncPoll()
+    panelJob = viewModelScope.launch {
+      val overview = try {
+        api.trackers()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        if (panelOpen && generation == overviewGeneration) state = failureState(error.failure)
+        failOverview(generation, error)
+        return@launch
       }
+      if (!currentPanel(generation)) return@launch
+      val connect = try {
+        api.traktConnectStatus().normalized()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: ApiError) {
+        failPanel(generation, error)
+        return@launch
+      }
+      if (!currentPanel(generation)) return@launch
+      state = TraktState.Ready(overview = overview, connect = connect)
+      when (connect.status) {
+        "pending" -> startConnectPoll(generation)
+        "linked" -> {
+          acceptLinked(connect, generation)
+          return@launch
+        }
+      }
+      if (traktLink(overview)?.syncing == true) startSyncPoll(generation)
     }
   }
 
   fun closePanel() {
     panelOpen = false
-    overviewGeneration += 1
-    stopConnectPoll()
-    stopSyncPoll()
+    panelGeneration += 1
+    cancelPanelWork()
   }
 
   fun startConnect() {
     val ready = state as? TraktState.Ready ?: return
-    if (child || ready.busy || !canConnect(ready.overview)) return
+    if (child || !panelOpen || ready.busy || !canConnect(ready.overview)) return
     linkedNoticeSent = false
-    overviewGeneration += 1
-    stopConnectPoll()
+    val generation = beginPanelOperation()
     state = ready.copy(busy = true, confirmDisconnect = false)
-    viewModelScope.launch {
+    panelJob = viewModelScope.launch {
       val next = try {
         api.startTraktConnect().normalized()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        state = failureState(error.failure)
+        failPanel(generation, error)
         return@launch
       }
-      acceptConnectStatus(next)
+      if (!currentPanel(generation)) return@launch
+      acceptConnectStatus(next, generation)
     }
   }
 
   fun cancelConnect() {
     val ready = state as? TraktState.Ready ?: return
-    if (child || ready.busy) return
-    overviewGeneration += 1
-    stopConnectPoll()
+    if (child || !panelOpen || ready.busy) return
+    val generation = beginPanelOperation()
     state = ready.copy(busy = true, confirmDisconnect = false)
-    viewModelScope.launch {
+    panelJob = viewModelScope.launch {
       try {
         api.cancelTraktConnect()
-        val current = state as? TraktState.Ready ?: return@launch
-        state = current.copy(connect = TrackerConnectStatusDto(), busy = false, confirmDisconnect = false)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        state = failureState(error.failure)
+        failPanel(generation, error)
+        return@launch
       }
+      if (!currentPanel(generation)) return@launch
+      val current = state as? TraktState.Ready ?: return@launch
+      state = current.copy(connect = TrackerConnectStatusDto(), busy = false, confirmDisconnect = false)
     }
   }
 
   fun syncNow() {
     val ready = state as? TraktState.Ready ?: return
     val link = traktLink(ready.overview) ?: return
-    if (child || ready.busy || link.state == "needs-sign-in" || link.syncing == true) return
-    overviewGeneration += 1
-    stopSyncPoll()
+    if (child || !panelOpen || ready.busy || link.state == "needs-sign-in" || link.syncing == true) return
+    val generation = beginPanelOperation()
     state = ready.copy(busy = true, confirmDisconnect = false)
-    viewModelScope.launch {
+    panelJob = viewModelScope.launch {
       try {
         api.syncTrakt()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        state = failureState(error.failure)
+        failPanel(generation, error)
         return@launch
       }
+      if (!currentPanel(generation)) return@launch
       val overview = try {
         api.trackers()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        state = failureState(error.failure)
+        failPanel(generation, error)
         return@launch
       }
+      if (!currentPanel(generation)) return@launch
       val current = state as? TraktState.Ready ?: return@launch
       state = current.copy(overview = overview, busy = false, confirmDisconnect = false)
-      if (panelOpen && traktLink(overview)?.syncing == true) startSyncPoll()
+      if (traktLink(overview)?.syncing == true) startSyncPoll(generation)
     }
   }
 
   fun requestDisconnect() {
     val ready = state as? TraktState.Ready ?: return
-    if (child || ready.busy || ready.confirmDisconnect) return
+    if (child || !panelOpen || ready.busy || ready.confirmDisconnect) return
     state = ready.copy(confirmDisconnect = true)
   }
 
   fun cancelDisconnect() {
     val ready = state as? TraktState.Ready ?: return
-    if (!ready.confirmDisconnect || ready.busy) return
+    if (!panelOpen || !ready.confirmDisconnect || ready.busy) return
     state = ready.copy(confirmDisconnect = false)
   }
 
   fun confirmDisconnect() {
     val ready = state as? TraktState.Ready ?: return
-    if (child || ready.busy || !ready.confirmDisconnect) return
-    overviewGeneration += 1
-    stopConnectPoll()
-    stopSyncPoll()
+    if (child || !panelOpen || ready.busy || !ready.confirmDisconnect) return
+    val generation = beginPanelOperation()
     state = ready.copy(busy = true)
-    viewModelScope.launch {
+    panelJob = viewModelScope.launch {
       try {
         api.disconnectTrakt()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        state = failureState(error.failure)
+        failPanel(generation, error)
         return@launch
       }
+      if (!currentPanel(generation)) return@launch
       linkedNoticeSent = false
       eventChannel.trySend(TraktEvent.Disconnected)
       val overview = try {
@@ -222,99 +231,104 @@ class TraktViewModel(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        state = failureState(error.failure)
+        failPanel(generation, error)
         return@launch
       }
+      if (!currentPanel(generation)) return@launch
       state = TraktState.Ready(overview = overview)
     }
   }
 
-  private fun acceptConnectStatus(status: TrackerConnectStatusDto) {
+  private fun beginPanelOperation(): Long {
+    cancelPanelWork()
+    return ++panelGeneration
+  }
+
+  private fun currentPanel(generation: Long): Boolean =
+    panelOpen && generation == panelGeneration
+
+  private fun cancelPanelWork() {
+    panelJob?.cancel()
+    panelJob = null
+    reloadJob?.cancel()
+    reloadJob = null
+    stopConnectPoll()
+    stopSyncPoll()
+  }
+
+  private fun acceptConnectStatus(status: TrackerConnectStatusDto, generation: Long) {
+    if (!currentPanel(generation)) return
     val ready = state as? TraktState.Ready ?: return
     val normalized = status.normalized()
     state = ready.copy(connect = normalized, busy = false, confirmDisconnect = false)
     when (normalized.status) {
-      "pending" -> if (panelOpen) startConnectPoll()
-      "linked" -> acceptLinked(normalized)
+      "pending" -> startConnectPoll(generation)
+      "linked" -> acceptLinked(normalized, generation)
       else -> stopConnectPoll()
     }
   }
 
-  private fun acceptLinked(status: TrackerConnectStatusDto) {
+  private fun acceptLinked(status: TrackerConnectStatusDto, generation: Long) {
+    if (!currentPanel(generation)) return
     stopConnectPoll()
     if (!linkedNoticeSent) {
       linkedNoticeSent = true
       eventChannel.trySend(TraktEvent.Linked(status.serviceUserName.orEmpty()))
     }
-    viewModelScope.launch { reloadLinkedOverview() }
+    reloadJob?.cancel()
+    reloadJob = viewModelScope.launch { reloadLinkedOverview(generation) }
   }
 
-  private suspend fun reloadLinkedOverview() {
+  private suspend fun reloadLinkedOverview(generation: Long) {
     val overview = try {
       api.trackers()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: ApiError) {
-      state = failureState(error.failure)
+      failPanel(generation, error)
       return
     }
-    if (!panelOpen) {
-      state = (state as? TraktState.Ready)?.copy(
-        overview = overview,
-        connect = TrackerConnectStatusDto(),
-      ) ?: TraktState.Ready(overview = overview)
-      return
-    }
-    state = (state as? TraktState.Ready)?.copy(
-      overview = overview,
-      connect = TrackerConnectStatusDto(),
-    ) ?: TraktState.Ready(overview = overview)
-    if (traktLink(overview)?.syncing == true) startSyncPoll() else stopSyncPoll()
+    if (!currentPanel(generation)) return
+    val current = state as? TraktState.Ready ?: return
+    state = current.copy(overview = overview, connect = TrackerConnectStatusDto())
+    if (traktLink(overview)?.syncing == true) startSyncPoll(generation) else stopSyncPoll()
   }
 
-  private fun startConnectPoll() {
-    if (child || !panelOpen) return
+  private fun startConnectPoll(generation: Long) {
+    if (child || !currentPanel(generation)) return
     stopConnectPoll()
-    val generation = ++connectPollGeneration
     connectPollJob = viewModelScope.launch {
-      while (isActive && panelOpen && generation == connectPollGeneration) {
+      while (isActive && currentPanel(generation)) {
         delay(POLL_MS)
         val next = try {
           api.traktConnectStatus().normalized()
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (error: ApiError) {
-          if (panelOpen && generation == connectPollGeneration) {
-            stopSyncPoll()
-            state = failureState(error.failure)
-          }
+          failPanel(generation, error)
           return@launch
         }
-        if (!panelOpen || generation != connectPollGeneration) return@launch
+        if (!currentPanel(generation)) return@launch
         val ready = state as? TraktState.Ready ?: return@launch
         state = ready.copy(connect = next, busy = false, confirmDisconnect = false)
         if (next.status == "pending") continue
-        when (next.status) {
-          "linked" -> acceptLinked(next)
-          else -> stopConnectPoll()
-        }
+        connectPollJob = null
+        if (next.status == "linked") acceptLinked(next, generation)
         return@launch
       }
     }
   }
 
   private fun stopConnectPoll() {
-    connectPollGeneration += 1
     connectPollJob?.cancel()
     connectPollJob = null
   }
 
-  private fun startSyncPoll() {
-    if (child || !panelOpen) return
+  private fun startSyncPoll(generation: Long) {
+    if (child || !currentPanel(generation)) return
     stopSyncPoll()
-    val generation = ++syncPollGeneration
     syncPollJob = viewModelScope.launch {
-      while (isActive && panelOpen && generation == syncPollGeneration) {
+      while (isActive && currentPanel(generation)) {
         delay(POLL_MS)
         val overview = try {
           api.trackers()
@@ -323,11 +337,11 @@ class TraktViewModel(
         } catch (_: ApiError) {
           continue
         }
-        if (!panelOpen || generation != syncPollGeneration) return@launch
+        if (!currentPanel(generation)) return@launch
         val ready = state as? TraktState.Ready ?: return@launch
         state = ready.copy(overview = overview)
         if (traktLink(overview)?.syncing != true) {
-          stopSyncPoll()
+          syncPollJob = null
           return@launch
         }
       }
@@ -335,12 +349,28 @@ class TraktViewModel(
   }
 
   private fun stopSyncPoll() {
-    syncPollGeneration += 1
     syncPollJob?.cancel()
     syncPollJob = null
   }
 
-  private fun failureState(failure: ApiFailure): TraktState =
+  private fun failOverview(generation: Long, error: ApiError) {
+    if (!currentPanel(generation)) return
+    if (error.failure == ApiFailure.NotFound || error.failure == ApiFailure.Forbidden) {
+      panelOpen = false
+      panelGeneration += 1
+      state = TraktState.Hidden
+    } else {
+      state = TraktState.Failed(error.failure)
+    }
+  }
+
+  private fun failPanel(generation: Long, error: ApiError) {
+    if (!currentPanel(generation)) return
+    state = TraktState.Failed(error.failure)
+    stopSyncPoll()
+  }
+
+  private fun overviewFailure(failure: ApiFailure): TraktState =
     if (failure == ApiFailure.NotFound || failure == ApiFailure.Forbidden) {
       TraktState.Hidden
     } else {

@@ -75,6 +75,7 @@ fun TraktPanel(
 ) {
   val firstFocus = remember { FocusRequester() }
   val focusTarget = traktFocusTarget(state)
+  val initialFocus = if (focusTarget == TraktFocus.None) null else firstFocus
   LaunchedEffect(focusTarget) {
     if (focusTarget == TraktFocus.None) return@LaunchedEffect
     awaitFrame()
@@ -85,7 +86,7 @@ fun TraktPanel(
     title = stringResource(R.string.trakt_title),
     onClose = onClose,
     modifier = modifier,
-    initialFocus = firstFocus,
+    initialFocus = initialFocus,
   ) {
     when (state) {
       TraktState.Hidden -> Unit
@@ -137,7 +138,7 @@ private fun TraktReady(
     return
   }
 
-  if (state.confirmDisconnect && link != null) {
+  if (state.confirmDisconnect) {
     Text(
       stringResource(R.string.trakt_disconnect_confirm),
       color = Tokens.Muted,
@@ -323,7 +324,7 @@ private fun ConnectedTrakt(
   }
 
   Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-    if (link?.state != "needs-sign-in") {
+    if (link != null && link.state != "needs-sign-in") {
       FocusButton(
         text = stringResource(R.string.trakt_sync_now),
         onClick = onSync,
@@ -408,6 +409,7 @@ private fun traktFocusTarget(state: TraktState): TraktFocus {
   val link = traktLink(overview)
   val linked = link != null || ready.connect.status == "linked"
   if (!linked) return TraktFocus.Connect
-  if (link?.state == "needs-sign-in") return TraktFocus.Connect
-  return if (link?.syncing == true) TraktFocus.Disconnect else TraktFocus.Sync
+  if (link == null) return TraktFocus.Disconnect
+  if (link.state == "needs-sign-in") return TraktFocus.Connect
+  return if (link.syncing == true) TraktFocus.Disconnect else TraktFocus.Sync
 }

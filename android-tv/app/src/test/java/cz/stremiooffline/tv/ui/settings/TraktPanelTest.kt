@@ -6,11 +6,16 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -78,6 +83,24 @@ class TraktPanelTest {
 
   private fun press(key: Key) {
     compose.onRoot().performKeyInput { pressKey(key) }
+    compose.waitForIdle()
+  }
+
+  private fun mountPanel(state: State<TraktState>, onAskDisconnect: () -> Unit = {}) {
+    scenario.onActivity { activity ->
+      activity.setContent {
+        TraktPanel(
+          state = state.value,
+          onClose = {},
+          onConnect = {},
+          onCancelConnect = {},
+          onSync = {},
+          onAskDisconnect = onAskDisconnect,
+          onCancelDisconnect = {},
+          onConfirmDisconnect = {},
+        )
+      }
+    }
     compose.waitForIdle()
   }
 
@@ -174,6 +197,45 @@ class TraktPanelTest {
     assertEquals(1, tracker.disconnectCalls)
     assertEquals(listOf(context.getString(R.string.trakt_disconnected)), hints)
     compose.onNodeWithTag(TagTraktConnect).assertExists()
+  }
+
+  @Test
+  fun `the panel takes focus when its state has no enabled button`() {
+    mountPanel(mutableStateOf<TraktState>(TraktState.Ready(availableTrackers().copy(enabled = false))))
+
+    compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)).assertExists()
+  }
+
+  @Test
+  fun `focus returns to the panel when its button becomes unavailable`() {
+    val state = mutableStateOf<TraktState>(TraktState.Ready(availableTrackers(), pendingTrakt()))
+    mountPanel(state)
+    compose.onNodeWithTag(TagTraktCancel).assertIsFocused()
+
+    compose.runOnIdle {
+      state.value = TraktState.Ready(availableTrackers(), pendingTrakt(), busy = true)
+    }
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(TagTraktCancel).assertIsNotFocused()
+    compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)).assertExists()
+  }
+
+  @Test
+  fun `a linked status without its overview focuses Disconnect instead of a no-op Sync now`() {
+    val initial = TraktState.Ready(
+      overview = availableTrackers(),
+      connect = TrackerConnectStatusDto(status = "linked", serviceUserName = "Ada"),
+    )
+    val state = mutableStateOf<TraktState>(initial)
+
+    mountPanel(state, onAskDisconnect = { state.value = initial.copy(confirmDisconnect = true) })
+
+    compose.onNodeWithTag(TagTraktSyncNow).assertDoesNotExist()
+    compose.onNodeWithTag(TagTraktDisconnect).assertIsFocused()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagTraktDisconnectConfirm).assertExists()
+    compose.onNodeWithTag(TagTraktCancel).assertIsFocused()
   }
 
   private class TrackerTvApi(private val tracker: FakeTrackerApi) : FakeTvApi() {
