@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -219,6 +221,47 @@ test("a queue file that is valid JSON but not a list is copied aside", async () 
     assert.equal(await readFile(path.join(data, damaged[0]!), "utf8"), original, "the original bytes are copied aside");
   } finally {
     await queue.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a test instance brings every unfinished job back paused and runs none of them", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-dl-"));
+  const data = path.join(directory, "data");
+  const downloads = path.join(directory, "downloads");
+  const library = downloadLibrary(downloads);
+  let requests = 0;
+  const server = http.createServer((_req, res) => { requests += 1; res.destroy(); });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = (name: string) => `http://127.0.0.1:${(server.address() as AddressInfo).port}/${name}.mkv`;
+  const open = (holdOnLoad: boolean) => new DownloadQueue(() => 1, () => 1, data, downloads, {
+    libraries: () => [library],
+    defaultLibrary: () => library,
+    holdOnLoad,
+  });
+  try {
+    const original = open(false);
+    await original.load();
+    const queued = await original.add("Queued", { url: url("queued") });
+    const paused = await original.add("Paused", { url: url("paused") });
+    await original.pause(paused.id);
+    await original.stop();
+    assert.equal(original.get(queued.id)?.status, "queued", "a dropped connection is retried, not failed");
+
+    const copy = open(true);
+    const before = requests;
+    await copy.load();
+    try {
+      assert.equal(copy.get(queued.id)?.status, "paused");
+      assert.equal(copy.get(queued.id)?.pauseReason, "user");
+      assert.equal(copy.get(paused.id)?.status, "paused");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(requests, before, "nothing starts on its own");
+    } finally {
+      await copy.stop();
+    }
+  } finally {
+    server.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

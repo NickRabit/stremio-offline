@@ -301,6 +301,7 @@ Details in [Playback](playback.md) and
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `RESTRICTED_MODE` | `0` | `1` locks the whole instance for a shared demo. Addons, settings, passwords and secret export become read-only, and the account list is visible but unchangeable. Guests can still browse, play, download to the library and save to their own device. Create the account (or inject `ADMIN_USERNAME` / `ADMIN_PASSWORD`) and confirm sign-in, then set `1` and recreate the container — not merely restart. For real separation between people use an account, not this: see [Accounts](users.md). |
+| `TEST_INSTANCE` | `0` | `1` marks an instance that runs on a copy of another instance's data. Everything done by hand still works, but nothing that starts on its own reaches outside: unfinished downloads come back paused, followed series are not checked, Trakt is neither read nor written, the library is not scanned on a timer, and no notification is sent. Remote media servers are still contacted when someone browses or plays from them. See [A test instance beside the real one](install-synology.md#a-test-instance-beside-the-real-one). |
 
 ## Remote media servers
 

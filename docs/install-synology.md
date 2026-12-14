@@ -180,6 +180,37 @@ leave one core for the system. The lasting fix is QuickSync — see
 [Hardware acceleration](hardware-acceleration.md). If the log says
 `gpuScaling:false`, a slice of the scaling work stays on CPU; that is expected.
 
+## A test instance beside the real one
+
+A second instance can follow every release while the real one is updated once
+a night, and start each new version on a fresh copy of the real instance's
+data. [`deploy/synology/test-instance/`](../deploy/synology/test-instance/)
+holds its compose file, an `.env.example` and `pre-deploy.sh`, which takes the
+copy. No SSH is needed; the scheduled tasks run as root.
+
+1. Create a project folder, for example `/volume2/docker/stremio-test`, and put
+   the three files into it, `.env.example` renamed to `.env`. Check the paths:
+   `SOURCE_DATA_PATH` is the real instance's data folder, and the two media
+   folders are mounted read-only at the paths the real instance uses.
+2. Run `sh pre-deploy.sh` from that folder once (Task Scheduler, as root), then
+   create the project in Container Manager.
+3. Keep it current with `auto-update.sh` from the
+   [my-pleasure-addon](https://github.com/NickRabit/my-pleasure-addon/tree/main/deploy/synology)
+   repository: the test project in `auto-update.conf` (every ten minutes), the
+   real one in a second list run nightly with `--wait --conf`. That script calls
+   `pre-deploy.sh` before each redeploy of the test project, and only then.
+
+`pre-deploy.sh` reads the real database through SQLite's online backup and
+copies the rest with `cp --reflink`, which on Btrfs shares the blocks instead of
+writing them again. Caches, the log and the state of work in progress are left
+out. A failure leaves the running test instance as it was.
+
+The compose file sets `TEST_INSTANCE=1` (see the
+[configuration reference](configuration.md)), so the copy does not repeat the
+real instance's downloads, follow checks, Trakt sync or notifications. It still
+holds every account, password hash and saved login of the real instance: if it
+gets an address of its own, put an access gate in front of it.
+
 ## Where data lives
 
 Beside downloaded films, the server keeps its own data: the accounts, addon list,

@@ -493,6 +493,9 @@ export interface QueueHooks {
   /** How many connections one file is split across. */
   segments?: () => number;
   notifications?: QueueNotificationHook;
+  /** Every unfinished job comes back paused by the user instead of running again: a test
+   *  instance on a copy of the data must not repeat the original's transfers on its own. */
+  holdOnLoad?: boolean;
   /** Bytes per second shared by every running transfer. `0` or absent means no limit. */
   speedLimit?: () => number;
   /** The backend a remote original copy runs on. Absent means no remote copy can be admitted
@@ -969,6 +972,7 @@ export class DownloadQueue {
   private debrid?: DebridEngine;
   private readonly rememberDebridReady?: QueueHooks["rememberDebridReady"];
   private readonly notifications?: QueueNotificationHook;
+  private readonly holdOnLoad: boolean;
   private readonly debridPollMs: number;
   private readonly debridRetryMs: number;
   private readonly debridTimeoutMs: number;
@@ -1027,6 +1031,7 @@ export class DownloadQueue {
     this.debrid = hooks.debrid;
     this.rememberDebridReady = hooks.rememberDebridReady;
     this.notifications = hooks.notifications;
+    this.holdOnLoad = hooks.holdOnLoad ?? false;
     this.debridPollMs = hooks.debridPollMs ?? 15_000;
     this.debridRetryMs = hooks.debridRetryMs ?? 30_000;
     this.debridTimeoutMs = hooks.debridTimeoutMs ?? 72 * 60 * 60_000;
@@ -1371,6 +1376,16 @@ export class DownloadQueue {
         if (job.status !== "paused" && job.status !== "failed") job.status = "queued";
       }
       if (job.sourceAdmission && job.stream) this.failSourceAdmission(job);
+    }
+    if (this.holdOnLoad) {
+      let held = 0;
+      for (const job of this.jobs) {
+        if (job.status !== "queued" && job.status !== "waiting") continue;
+        job.status = "paused";
+        job.pauseReason = "user";
+        held += 1;
+      }
+      if (held) log("INFO", "Restored downloads were paused for a test instance", { count: held });
     }
     if (this.jobs.some((job) => job.status === "paused" && job.pauseReason === "storage")) {
       this.halt = { reason: "storage", at: new Date().toISOString(), message: "No space left on the disk.", messageKey: "err.noSpace" };
