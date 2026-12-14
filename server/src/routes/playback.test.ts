@@ -23,6 +23,7 @@ import { MediaServerSources } from "../media-server-sources.js";
 import { MediaServerError } from "../media-server-types.js";
 import type { PlaybackManager } from "../playback.js";
 import { RangeCache } from "../range-cache.js";
+import { mp4Patches, mp4SourceKey } from "../mp4-layout.js";
 import { RemoteReadAhead, type OpenRange } from "../remote-read-ahead.js";
 import { SharedRemoteReads } from "../shared-remote-read.js";
 import { isUserAllowed } from "../roles.js";
@@ -2784,6 +2785,57 @@ test("an index the probe read near the end of the file, over more than two block
     assert.deepEqual(Buffer.from(await answer.arrayBuffer()), file.subarray(from, to + 1), `bytes ${from}-${to}`);
   }
   assert.equal(host.ranges.length, 2, "the player's reads of the index asked the source nothing");
+});
+
+test("the server's look at a box header asks the source for those bytes alone", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const host = await addonHost(t, file, "video/mp4");
+  const id = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  for (const from of [0, 4 * MIB + 123]) {
+    const response = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", "x-internal": "1", "x-header-read": "1", range: `bytes=${from}-${from + 15}` } });
+    assert.equal(response.status, 206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from, from + 16));
+  }
+  assert.deepEqual(host.ranges, ["bytes=0-15", `bytes=${4 * MIB + 123}-${4 * MIB + 138}`]);
+});
+
+test("a split MP4 is served with its first media box reaching the end, in every range that covers it", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const file = filmBytes(3 * 1024 * 1024);
+  const at = 1_000_000;
+  file.writeUInt32BE(5000, at); file.write("mdat", at + 4, "latin1");
+  const host = await addonHost(t, file, "video/mp4");
+  const stream = { url: host.url } as StreamItem;
+  const patch = { offset: at, original: Buffer.from(file.subarray(at, at + 8)), bytes: Buffer.from(file.subarray(at, at + 8)), fileSize: file.length };
+  patch.bytes.writeUInt32BE(file.length - at);
+  mp4Patches.set(mp4SourceKey(stream), patch);
+  t.after(() => mp4Patches.set(mp4SourceKey(stream), undefined));
+  const id = registry.mediaStream(stream, ADA).resourceId;
+  const expected = Buffer.from(file); patch.bytes.copy(expected, at);
+  for (const [headers, from, to] of [
+    [{ "user-agent": "okhttp/5.1.0" }, 0, file.length - 1],
+    [{ "user-agent": CHROME_MAC }, at - 2, at + 9],
+    [{ "x-internal": "1" }, at - 100, at + 100],
+    [{ "user-agent": CHROME_MAC }, 0, at + 7],
+    // A read that starts inside the header cannot check it, and gets the file's own bytes.
+    [{ "user-agent": CHROME_MAC }, at + 4, at + 100],
+  ] as const) {
+    const response = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", ...headers, range: `bytes=${from}-${to}` } });
+    assert.equal(response.status, 206);
+    const whole = from <= at && to >= at + 7;
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), (whole ? expected : file).subarray(from, to + 1), `bytes ${from}-${to}`);
+  }
+  // The layout check reads the file as it is.
+  const header = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", "x-internal": "1", "x-header-read": "1", range: `bytes=${at}-${at + 15}` } });
+  assert.deepEqual(Buffer.from(await header.arrayBuffer()), file.subarray(at, at + 16));
+  // Another size: another file, whose bytes are left alone.
+  mp4Patches.set(mp4SourceKey(stream), { ...patch, fileSize: file.length + 1 });
+  const other = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", "user-agent": CHROME_MAC, range: `bytes=${at}-${at + 15}` } });
+  assert.deepEqual(Buffer.from(await other.arrayBuffer()), file.subarray(at, at + 16));
 });
 
 test("a media server's read far from the end still takes only two blocks", async (t) => {

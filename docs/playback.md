@@ -38,6 +38,28 @@ as it is. On a NAS without QuickSync, stay on original quality — the mode labe
 then reads *Direct Stream* and the CPU stays idle. See
 [Hardware acceleration](hardware-acceleration.md).
 
+A direct stream the browser refuses before its first frame is converted once,
+as a transcode. Some MP4s put their index first and the media after it as
+hundreds of separate top-level boxes. FFmpeg's MP4 reader -- Chromium's too --
+walks every top-level box when it opens such a file: hundreds of range
+requests, or the whole file read through, before the first frame. Chromium
+never gets there and reports no error. Before such a source is inspected, the
+server reads its top-level box headers (a few 16-byte range reads, at most three
+seconds). When four or more media boxes follow the index, the media proxy
+serves the file with the first media box's size grown to reach the end of the
+file. The other boxes' headers become bytes inside it that nobody reads --
+every sample is found by its absolute position in the index -- so the file
+opens as an ordinary one, with one request, in the browser, on the TV and in
+FFmpeg. The rewrite applies only to a response of exactly the size the check
+saw, and only over the bytes it saw. When it cannot be made (an unknown size, or
+a box too large for its header), a browser gets a copy into a stream from the
+start instead.
+
+Should a direct stream still never load, after 20 seconds of wanting to play
+with no metadata the player asks for a conversion too. Since such a stall says
+nothing against the codecs, the server copies the streams first and transcodes
+only if the copy is refused as well. Time spent paused does not count.
+
 When playback stalls repeatedly, the player offers a lower quality; a smaller
 bitrate helps network drop-outs. The offer appears only when the server has
 hardware acceleration, because a software transcode on a weak CPU would make

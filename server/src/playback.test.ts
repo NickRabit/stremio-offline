@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { DOLBY_VISION_UNITS_FILTER, PlaybackManager, fitsQuality, SOURCE_UNREACHABLE, SerialOperations, clientCapabilities, describeFailure, hlsCanStart, hlsPlaylistFiles, isPlaylistSource, shortConversion, sourceReachable, nvencBusy } from "./playback.js";
 import { mediaResources as registry, type ResourceOwner } from "./media-resources.js";
 import { setFetchTransport } from "./security.js";
+import { mp4Patches, mp4SourceKey } from "./mp4-layout.js";
 import { flushLog, initLogger, readLog, setLevel } from "./logger.js";
 
 process.env.LOG_STDOUT = "0";
@@ -1556,6 +1557,166 @@ test("a playable mp4 with a preferred subtitle stays on direct play", async () =
   await manager.sidecars.stop(started.id);
 });
 
+test("an MP4 split into many media boxes starts as a copy for a browser, at once", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-split")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 1800, video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [],
+  });
+  const checked: string[] = [];
+  manager.sourceLayout = async (stream: { url: string }) => { checked.push(stream.url); return "split"; };
+  const spawned: number[] = [];
+  manager.spawnAt = async (_session: unknown, at: number) => { spawned.push(at); return "/hls/master.m3u8"; };
+
+  const started = await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { startTime: 120 });
+  assert.equal(started.mode, "remux");
+  assert.deepEqual(spawned, [120]);
+  assert.deepEqual(checked, ["https://cdn.example/episode.mp4"]);
+  // A track change must not hand the broken file over after all.
+  assert.equal(manager.directAllowed(manager.sessions.get(started.id)).ok, false);
+});
+
+test("the layout check reads box headers through the proxy, never the media, and remembers", async (t) => {
+  const boxes: [string, number][] = [["ftyp", 32], ["moov", 4000], ...Array.from({ length: 50 }, (): [string, number] => ["mdat", 100_000])];
+  const total = boxes.reduce((sum, [, size]) => sum + size, 0);
+  const file = Buffer.alloc(total);
+  let at = 0;
+  for (const [type, size] of boxes) { file.writeUInt32BE(size, at); file.write(type, at + 4, "latin1"); at += size; }
+  const ranges: string[] = [];
+  let served = 0;
+  const server = createServer((req, res) => {
+    const [, from, to] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "") ?? [];
+    ranges.push(req.headers.range ?? "");
+    const start = Number(from); const end = Math.min(Number(to), total - 1);
+    served += end - start + 1;
+    res.writeHead(206, { "content-range": `bytes ${start}-${end}/${total}`, "content-length": end - start + 1 });
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const port = (server.address() as { port: number }).port;
+  const manager = new PlaybackManager(tmp("test-playback-layout")) as any;
+  manager.localUrl = () => `http://127.0.0.1:${port}/media`;
+  const stream = { url: "https://cdn.example/layout-check.mp4" };
+  t.after(() => mp4Patches.set(mp4SourceKey(stream), undefined));
+
+  assert.equal(await manager.sourceLayout(stream), "split");
+  assert.equal(ranges.length, 6);
+  assert.equal(served <= 6 * 16, true);
+  // The proxy will serve the first media box as reaching the end of the file.
+  const patch = mp4Patches.get(mp4SourceKey(stream))!;
+  assert.equal(patch.offset, 4032);
+  assert.equal(patch.bytes.readUInt32BE(0), total - 4032);
+  assert.equal(patch.fileSize, total);
+  assert.equal(await manager.sourceLayout(stream), "split");
+  assert.equal(ranges.length, 6);
+});
+
+test("a source that echoes the range asked for is still seen as split, but not rewritten", async (t) => {
+  const boxes: [string, number][] = [["ftyp", 32], ["moov", 4000], ...Array.from({ length: 50 }, (): [string, number] => ["mdat", 100_000])];
+  const total = boxes.reduce((sum, [, size]) => sum + size, 0);
+  const file = Buffer.alloc(total);
+  let at = 0;
+  for (const [type, size] of boxes) { file.writeUInt32BE(size, at); file.write(type, at + 4, "latin1"); at += size; }
+  let huge = false;
+  let wild = false;
+  const server = createServer((req, res) => {
+    const [, from, to] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "") ?? [];
+    const start = Number(from); const end = Number(to);
+    if (huge) { res.writeHead(206, { "content-range": `bytes ${start}-${total - 1}/${total}` }); return res.end(file.subarray(start)); }
+    // A range that claims to be the one asked for, with an unknown total, and far more behind it.
+    if (wild) { res.writeHead(206, { "content-range": `bytes ${start}-${end}/*` }); return res.end(file.subarray(start)); }
+    // The total echoes the end of the range asked for, as some hosts answer.
+    res.writeHead(206, { "content-range": `bytes ${start}-${end}/${end + 1}` });
+    res.end(file.subarray(start, end + 1));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const port = (server.address() as { port: number }).port;
+  const manager = new PlaybackManager(tmp("test-playback-layout-echo")) as any;
+  manager.localUrl = () => `http://127.0.0.1:${port}/media`;
+  const stream = { url: "https://cdn.example/echoing.mp4" };
+  assert.equal(await manager.sourceLayout(stream), "split");
+  assert.equal(mp4Patches.get(mp4SourceKey(stream)), undefined);
+  // A source answering a header read with the whole rest of the file is not read at all.
+  huge = true;
+  manager.layouts.clear();
+  assert.equal(await manager.sourceLayout({ url: "https://cdn.example/huge.mp4" }), "unknown");
+  huge = false; wild = true;
+  assert.equal(await manager.sourceLayout({ url: "https://cdn.example/wild.mp4" }), "unknown");
+});
+
+test("a split MP4 the proxy can serve as an ordinary one plays directly", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-split-patched")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 1800, video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [],
+  });
+  const stream = { url: "https://cdn.example/patched.mp4" };
+  manager.sourceLayout = async () => {
+    mp4Patches.set(mp4SourceKey(stream), { offset: 4032, original: Buffer.from([0, 0, 0x13, 0x88]), bytes: Buffer.alloc(4), fileSize: 99_999 });
+    return "split";
+  };
+  manager.spawnAt = async () => { throw new Error("no conversion expected"); };
+  assert.equal((await manager.start(stream, playCaps)).mode, "direct");
+});
+
+test("an inspection of an MP4 looks at its layout before ffprobe opens it", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-layout-first")) as any;
+  const order: string[] = [];
+  manager.sourceLayout = async () => { order.push("layout"); return "split"; };
+  manager.probeSource = async () => { order.push("probe"); return { container: "mov,mp4", video: { codec: "h264" }, audioTracks: [], subtitleTracks: [] }; };
+  await manager.loadInspection({ url: "https://cdn.example/episode.mp4" });
+  await manager.loadInspection({ url: "https://cdn.example/film.mkv" });
+  assert.deepEqual(order, ["layout", "probe", "probe"]);
+});
+
+test("going back to the original track does not hand a split MP4 to the browser", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-split-track")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 1800, video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac" }, { index: 1, codec: "aac" }], subtitleTracks: [],
+  });
+  manager.sourceLayout = async () => "split";
+  manager.spawnAt = async () => "/hls/master.m3u8";
+
+  const started = await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { audioTrack: 1 });
+  assert.equal(started.mode, "remux");
+  const switched = await manager.track(started.id, { audio: 0, time: 30 });
+  assert.notEqual(switched.mode, "direct");
+});
+
+test("a remembered layout is looked at again once the inspection would be", async (t) => {
+  const manager = new PlaybackManager(tmp("test-playback-layout-ttl")) as any;
+  let reads = 0;
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = (async () => { reads += 1; return new Response(null, { status: 200 }); }) as typeof fetch;
+  const stream = { url: "https://cdn.example/episode.mp4" };
+  manager.layouts.set(manager.inspectionKey(stream), { layout: "ordinary", at: Date.now() - 11 * 60_000 });
+  assert.equal(await manager.sourceLayout(stream), "unknown");
+  assert.equal(reads, 1);
+});
+
+test("an ordinary MP4 still plays directly, and a native client is never checked", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-ordinary")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 1800, video: { codec: "h264", pixelFormat: "yuv420p", profile: "High" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [],
+  });
+  let checks = 0;
+  manager.sourceLayout = async () => { checks += 1; return checks === 1 ? "ordinary" : "split"; };
+  manager.spawnAt = async () => { throw new Error("no conversion expected"); };
+
+  assert.equal((await manager.start({ url: "https://cdn.example/film.mp4" }, playCaps)).mode, "direct");
+  assert.equal(checks, 1);
+  const tv = await manager.start({ url: "https://cdn.example/film.mp4" }, { ...nativeCaps, containers: ["mp4"], audioDecode: ["aac"] });
+  assert.equal(tv.mode, "direct");
+  assert.equal(checks, 1);
+});
+
 test("mkv with subtitles still remuxes", async () => {
   const manager = new PlaybackManager(tmp("test-playback-sidecar-mkv")) as any;
   manager.inspect = async () => ({
@@ -2779,6 +2940,22 @@ test("escalate from direct play converts instead of handing the file over again"
 
   assert.equal(restarted.mode, "transcode");
   assert.equal(session.mode, "transcode");
+});
+
+test("a direct start that never loaded is copied, not transcoded", async () => {
+  const manager = new PlaybackManager(tmp("test-playback")) as any;
+  const session = remuxSession(manager, { mode: "direct" });
+  const spawned = stubSpawn(manager, session);
+
+  const restarted = await manager.escalate("escalated", 612, true);
+
+  assert.equal(restarted.mode, "remux");
+  assert.equal(session.copyRejected, undefined);
+  assert.deepEqual(spawned, [612]);
+  // The copy refused as well: only now is the picture transcoded.
+  const again = await manager.escalate("escalated", 612, true);
+  assert.equal(again.mode, "transcode");
+  assert.equal(session.copyRejected, true);
 });
 
 test("escalate on a native direct session converts instead of handing the file over again", async () => {

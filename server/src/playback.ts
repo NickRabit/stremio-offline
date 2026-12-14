@@ -14,10 +14,15 @@ import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
 import { safeFetch } from "./security.js";
+import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Scan } from "./mp4-layout.js";
+import { isRemoteMediaStream } from "./media-server-reference.js";
 import type { StreamItem } from "./types.js";
 import { videoResolutionClass } from "./video-resolution.js";
 
 const REACHABILITY_TIMEOUT_MS = 8_000;
+/** The whole layout check, all its header reads together. */
+const LAYOUT_TIMEOUT_MS = 3_000;
+const LAYOUT_TTL_MS = 10 * 60_000;
 
 /** A one-byte range request is far cheaper than spawning ffprobe, so a source that is simply
  *  gone -- a dead torrent, an expired debrid link -- is ruled out before paying for that. Only
@@ -264,6 +269,8 @@ interface Session {
   retired?: { generation: number; directory: string; until: number };
   /** The client refused the copied stream, so this session must never copy again. */
   copyRejected?: boolean;
+  /** An MP4 whose media is split into many top-level boxes: a browser never opens it as it is. */
+  splitLayout?: boolean;
   ending?: { generation: number; short: boolean; failed?: boolean; reached?: number };
   ledger?: ConversionLedger;
 }
@@ -455,6 +462,7 @@ export class PlaybackManager {
   private readonly leadCapHigh: number;
   private readonly leadCapLow: number;
   private inspected = new Map<string, { info?: MediaInfo; at: number }>();
+  private layouts = new Map<string, { layout: Mp4Layout; at: number }>();
   private inspecting = new Map<string, Promise<MediaInfo | undefined>>();
   private readonly cancelableInspecting = new Map<string, CancelableInspection>();
   private sidecars = new PlayerSidecars(undefined, (id, error) => {
@@ -781,10 +789,84 @@ export class PlaybackManager {
   }
 
   private inspectionKey(stream: StreamItem) {
-    return createHash("sha256").update(JSON.stringify([stream.url, stream.behaviorHints?.proxyHeaders?.request])).digest("hex");
+    return mp4SourceKey(stream);
+  }
+
+  /** The top-level layout of a remote MP4, from a handful of header reads through the media
+   *  proxy, remembered with the inspection. A source that will not answer ranges, or a check
+   *  that runs long, is `unknown`, and the file is handed over as before. */
+  private async sourceLayout(stream: StreamItem, signal?: AbortSignal): Promise<Mp4Layout> {
+    // Remote files only: an addon's link or a verified media-server original.
+    if (!/^https?:\/\//i.test(stream.url ?? "") && !isRemoteMediaStream(stream)) return "unknown";
+    const key = this.inspectionKey(stream);
+    const known = this.layouts.get(key);
+    // As long as an inspection is trusted: a replaced file is looked at again.
+    if (known && Date.now() - known.at < LAYOUT_TTL_MS) return known.layout;
+    const deadline = AbortSignal.timeout(LAYOUT_TIMEOUT_MS);
+    const abort = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const url = this.localUrl(this.proxyPath(stream));
+    let size: number | undefined;
+    const read = async (start: number, length: number) => {
+      const response = await fetch(url, { headers: { range: `bytes=${start}-${start + length - 1}`, "x-header-read": "1" }, signal: abort });
+      const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(response.headers.get("content-range") ?? "");
+      // Only the bytes asked for, or a little more; a source answering with far more is not read.
+      if (response.status !== 206 || !range || Number(range[1]) !== start || Number(range[2]) - start + 1 > length * 4) {
+        await response.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      // A total that only echoes the end asked for says nothing about the file.
+      if (range[3] !== "*" && Number(range[3]) > start + length) size = Math.max(size ?? 0, Number(range[3]));
+      // Read as it comes, and given up on past the limit: the declared end is not to be trusted.
+      const limit = length * 4;
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      const reader = response.body?.getReader();
+      if (!reader) return null;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > limit) { await reader.cancel().catch(() => undefined); return null; }
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks);
+    };
+    const started = Date.now();
+    let scan: Mp4Scan;
+    try {
+      const first = await read(0, 16);
+      scan = first ? await mp4Scan((start, length) => start === 0 ? Promise.resolve(first) : read(start, length), size) : { layout: "unknown" };
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason ?? error;
+      scan = { layout: "unknown" };
+    }
+    const { layout } = scan;
+    // From now on the proxy serves the file as an ordinary one -- to the browser, the TV, FFmpeg.
+    const patch = layout === "unknown" ? mp4Patches.get(key) : mp4Patch(scan, size);
+    if (layout !== "unknown") mp4Patches.set(key, patch);
+    log(layout === "split" ? "INFO" : "DEBUG", "Source layout checked", { layout, served: patch ? "as one media box" : "as it is", ms: Date.now() - started, host: this.hostOf(stream.url) });
+    if (layout !== "unknown") {
+      if (this.layouts.size > 200) this.layouts.clear();
+      this.layouts.set(key, { layout, at: Date.now() });
+    }
+    return layout;
+  }
+
+  /** Checked only where it matters, a browser about to be handed an MP4 as it is: a few header
+   *  reads instead of the twenty seconds the browser would spend getting nowhere. True when it
+   *  ruled direct play out. */
+  private async checkLayout(session: Session, signal?: AbortSignal): Promise<boolean> {
+    if (session.splitLayout !== undefined || native(session.capabilities) || !session.info) return false;
+    if (this.directKind(session.stream, session.info) !== "mp4") return false;
+    // A split file the proxy can serve as an ordinary one plays directly, at once.
+    session.splitLayout = await this.sourceLayout(session.stream, signal) === "split"
+      && !mp4Patches.get(this.inspectionKey(session.stream));
+    return session.splitLayout;
   }
 
   private async loadInspection(stream: StreamItem, signal?: AbortSignal) {
+    // Before the probe: ffprobe opening a split MP4 walks every media box, a request each.
+    if (DIRECT_MP4.has(this.extension(stream))) await this.sourceLayout(stream, signal);
     const info = await this.probeSource(stream, signal);
     // Only a source that was still wanted when the probe finished is worth logging or remembering.
     signal?.throwIfAborted();
@@ -853,7 +935,8 @@ export class PlaybackManager {
       // Audio and quality decide conversion. Embedded subtitles ride as a sidecar unless the
       // client renders them itself: muxing WebVTT into fMP4 HLS makes the muxer die with
       // "timescale not set".
-      const direct = this.directAllowed(session);
+      let direct = this.directAllowed(session);
+      if (direct.ok && await this.checkLayout(session, signal)) direct = this.directAllowed(session);
       reason = direct.reason;
       if (direct.ok) {
         signal?.throwIfAborted();
@@ -910,10 +993,15 @@ export class PlaybackManager {
 
   /** The browser refused what the server sent. Repeating it is pointless: the copy is dropped
    * and the session starts again as a real transcode. */
-  async escalate(id: string, time: number) {
+  async escalate(id: string, time: number, stalled = false) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(() => {
+      // A direct start that never loaded says nothing against the codecs: the file is copied into
+      // a stream the browser can take, and only a refusal of that copy costs a transcode.
+      if (stalled && session.mode === "direct" && !session.copyRejected) {
+        return this.restart(session, time, "Direct play never started, converting instead");
+      }
       const first = !session.copyRejected;
       session.copyRejected = true;
       return this.restart(session, time, first ? "Copy refused by the client, transcoding instead" : "Playback restarted after another decode error");
@@ -952,7 +1040,7 @@ export class PlaybackManager {
           return this.describe(session, this.currentUrl(session));
         }
         // Going back to the original may satisfy the conditions for direct play again.
-        if (this.directAllowed(session).ok) {
+        if (this.directAllowed(session).ok && !await this.checkLayout(session)) {
           session.pendingKill = this.kill(session);
           session.mode = "direct"; session.offset = 0;
           if (session.subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, changes.time ?? 0);
@@ -1559,6 +1647,9 @@ export class PlaybackManager {
   private directAllowed(session: Session): { ok: boolean; reason: string } {
     if (session.quality !== null) return { ok: false, reason: "a quality was chosen" };
     if (session.copyRejected) return { ok: false, reason: "the client refused a copy" };
+    if (session.splitLayout && !native(session.capabilities)) {
+      return { ok: false, reason: "mp4 media is split into many boxes, which a browser does not open as it is" };
+    }
     if (native(session.capabilities)) return this.directPlay(session.stream, session.info, session.capabilities, session.audioTrack);
     if (session.audioTrack !== 0) return { ok: false, reason: "a non-default audio track was requested" };
     return this.directPlay(session.stream, session.info, session.capabilities);
