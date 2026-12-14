@@ -370,6 +370,18 @@ describe("local copies", () => {
     expect(catalogSourceRows([first, second], sorted, LOCAL_SOURCE, "rule:balanced").map((item) => item.name)).toEqual(["First", "Second"]);
   });
 
+  it("keeps size and rule ordering inside a single library filter", () => {
+    for (const filter of [LOCAL_SOURCE, remoteSourceFilter("lib")]) {
+      const large = { ...local, libraryId: "lib", behaviorHints: { videoSize: 8 } };
+      const small = { ...local, libraryId: "lib", behaviorHints: { videoSize: 2 },
+        rules: { balanced: { profileId: "balanced", status: "meets" as const, reasons: [], rank: [0] } } };
+      for (const sort of ["size-asc", "rule:balanced"] as const) {
+        expect(catalogSourceRows([large, small], [], filter, sort, "cs", new Map(), undefined, [large, small]))
+          .toEqual([small, large]);
+      }
+    }
+  });
+
   it("keeps local copies ineligible for downloads when All includes them", () => {
     const rows = catalogSourceRows([local], visibleCatalogStreams([addon], filters(), "cs", new Map(), true), "", "rule:balanced");
     expect(rows[0]).toBe(local);

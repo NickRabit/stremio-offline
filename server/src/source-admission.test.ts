@@ -294,7 +294,7 @@ test("rules profiles admit by media kind and their policies round-trip", () => {
     operation: "downloadToLibrary",
     mediaKind: "movie",
   }));
-  assert.deepEqual(movie.policy.constraints.bytes, { max: 15_000_000_000 });
+  assert.deepEqual(movie.policy.constraints.bytes, { max: 12_000_000_000 });
 
   assert.deepEqual(parseSourceProfileSnapshot({
     profileId: profile.id,
@@ -480,7 +480,7 @@ test("operation grants and source paths are checked inside admission", () => {
   );
 });
 
-test("language preferences resolve canonically and conflicting values fail", () => {
+test("language preferences resolve canonically and a redundant viewer audio fallback is ignored", () => {
   const snapshot = materializeSourceAdmission(
     reference(SOURCE_PROFILE_IDS.recommended),
     context(account(), {
@@ -506,13 +506,10 @@ test("language preferences resolve canonically and conflicting values fail", () 
     rejectionCode("languagePreferenceUnavailable"),
   );
 
-  assert.throws(
-    () => materializeSourceAdmissionPolicy(selectedPolicy(["addon:a"], { audioFallback: "en" }), ["addon:a"], {
-      audioLanguage: "English",
-      subtitleLanguage: "cs",
-    }),
-    rejectionCode("languagePreferenceDuplicate"),
-  );
+  const same = materializeSourceAdmissionPolicy(selectedPolicy(["addon:a"], { audioFallback: "en" }), ["addon:a"], {
+    audioLanguage: "English", subtitleLanguage: "cs",
+  });
+  assert.deepEqual(same.constraints.audio, { mode: "preferred", preferred: { code: "en" } });
   assert.throws(
     () => materializeSourceAdmissionPolicy(selectedPolicy(["addon:a"], { subtitleFallback: "en" }), ["addon:a"], {
       audioLanguage: "cs",

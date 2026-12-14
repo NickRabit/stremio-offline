@@ -942,8 +942,9 @@ class PlayerExpiredSourcesTest {
     api.holdMedia = true
     try {
       press(Key.DirectionCenter)
-      compose.waitUntil(5_000) { api.startedSources.size == tries + 1 }
-      compose.waitForIdle()
+      compose.waitUntil(5_000) {
+        api.startedSources.size == tries + 1 && compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isEmpty()
+      }
       assertEquals("the file kept the id it played under", 1, api.mints)
       // Every restart, Try again's too, aims at the place the play stood.
       assertEquals(List(tries) { PLAYED_TO }, api.startTimes.drop(1))
@@ -964,7 +965,7 @@ class PlayerExpiredSourcesTest {
     compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
     compose.waitForIdle()
     val asleep = api.startedSources.size
-    idleFor(30)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(30))
 
     assertEquals(asleep, api.startedSources.size)
   }

@@ -265,7 +265,7 @@ describe("CatalogueTitleDetail sources", () => {
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ localPath: "Films/Film.mkv" }), expect.anything(), false);
   });
 
-  it("keeps the local copy under Play when a better addon row answers late under a rule", async () => {
+  it("updates the automatic choice when a better addon row answers late under a rule", async () => {
     const late = deferred<Response>();
     const meetingLocal = { ...local("Films/Film.mkv", "Film.mkv", 500), rules: { balanced: ruleVerdict([0, 1], "meets") } };
     const betterAddon = { ...addon("a1", "1080p", 1_000), rules: { balanced: ruleVerdict([0, 0], "meets") } };
@@ -279,7 +279,7 @@ describe("CatalogueTitleDetail sources", () => {
     await act(async () => { late.resolve(json([betterAddon])); });
     await flush();
     await click(playButton());
-    expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ localPath: "Films/Film.mkv" }), expect.anything(), false);
+    expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: betterAddon.sourceId }), expect.anything(), false);
   });
 
   it("resumes a local copy while an addon never settles", async () => {

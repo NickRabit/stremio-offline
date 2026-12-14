@@ -242,10 +242,28 @@ new server:
 
 | Rules | Resolution | Audio | Size limit |
 | --- | --- | --- | --- |
-| **Balanced** | 720p–1080p | prefer my language | ~4 GB per episode, ~15 GB per film |
+| **Balanced** | 720p–1080p | prefer my language | ~4 GB per episode, ~12 GB per film |
 | **Best quality** | 1080p–2160p | prefer my language | none |
 | **Smaller files** | 480p–720p | prefer my language | ~1.5 GB per episode, ~5 GB per film |
 | **My language only** | 720p–1080p | my language only | ~4 GB per episode, ~15 GB per film |
+
+Balanced targets a shared 50 Mbit/s connection. A 12 GB film lasting 90 minutes
+averages about 18 Mbit/s and a 4 GB episode lasting 45 minutes averages about
+12 Mbit/s. These are averages. Shorter videos and bitrate peaks can need more
+bandwidth. The size filters use reported sizes and allow unknown sizes.
+
+**Start from 4K template** opens an editable draft for faster networks. It
+prefers the viewer's language, higher resolution (720p–2160p), viewer provider
+order and then smaller files, with approximate limits of 12 GB per episode
+and 45 GB per film. Saving creates a separate profile. Existing profiles and
+queued downloads keep their settings.
+
+**4K Maximum** opens a 1080p–2160p draft without file size limits. It
+prefers the viewer's audio language, then their subtitle language, higher
+resolution, larger files and finally provider order. Subtitles are optional.
+Playback can rank only the tracks known at selection time. Download inspection
+can also discover embedded tracks. A known file size is a tie-breaker, not
+a direct measurement of picture quality.
 
 "My language" is the audio language in each person's own settings, so one set of
 rules serves everyone. All four skip cinema copies (CAM, TS) and use the addons
@@ -264,7 +282,7 @@ rules**. One set of rules holds:
   language" or a chosen one, with an optional fallback language; subtitles off,
   when available or required, in "my language" or a chosen one.
 - **What to prefer** -- the order in which the remaining sources are compared:
-  my language, higher or lower resolution, smaller or larger file, addon order.
+  audio language, subtitle language, higher or lower resolution, smaller or larger file, addon order.
 
 A change applies to downloads and follows saved afterwards; jobs already in the
 queue keep the rules they were admitted with. Everyone picks from the rules the
@@ -276,9 +294,10 @@ rest are ranked by the preference order. Only probing a file with ffprobe tells
 its real audio and subtitle tracks, and that is slow, so a source whose name
 already promises the wanted language is checked first. A dead link -- an
 expired debrid cache entry, a torrent with no seeders -- is ruled out with a
-one-byte range request before ffprobe starts, and resolving one episode stops
-after inspecting 15 candidates, so an obscure title with mostly dead or
-wrong-language sources fails in bounded time instead of stalling the queue.
+one-byte range request before ffprobe starts. Each batch inspects at most
+15 candidates. With an unchanged listing, the next batch continues where
+the last one stopped. Temporary failures are retried after a pass through
+the remaining contenders.
 
 Unknown or missing audio metadata never counts as a language match. A fallback
 language is used only when no source has the preferred one. Required subtitles

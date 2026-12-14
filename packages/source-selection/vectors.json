@@ -1,5 +1,12 @@
 {
   "languageCases": [
+    {"name": "adjacent audio and subtitle fields", "source": {"title": "Audio: EN Subtitles: CZ/SK"}, "expected": {"text": "Audio: EN Subtitles: CZ/SK", "guessLanguages": ["cs", "sk", "en"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": ["en"]}},
+    {"name": "česky", "source": {"title": "česky"}, "expected": {"text": "česky", "guessLanguages": ["cs"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": ["cs"]}},
+    {"name": "čeština", "source": {"title": "čeština"}, "expected": {"text": "čeština", "guessLanguages": ["cs"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": ["cs"]}},
+    {"name": "ENG audio | CZ subtitles", "source": {"title": "ENG audio | CZ subtitles"}, "expected": {"text": "ENG audio | CZ subtitles", "guessLanguages": ["cs", "en"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": ["en"]}},
+    {"name": "CZ titulky", "source": {"title": "CZ titulky"}, "expected": {"text": "CZ titulky", "guessLanguages": ["cs"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": []}},
+    {"name": "CZ dabing / titulky: EN", "source": {"title": "CZ dabing / titulky: EN"}, "expected": {"text": "CZ dabing / titulky: EN", "guessLanguages": ["cs", "en"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": ["cs"]}},
+    {"name": "CZ/EN dual audio", "source": {"title": "CZ/EN dual audio"}, "expected": {"text": "CZ/EN dual audio", "guessLanguages": ["cs", "en"], "bingeGroupLanguages": [], "leavesLanguageBlank": false, "sourceLanguages": ["cs", "en"]}},
     {
       "name": "country flag",
       "source": {
@@ -10,7 +17,7 @@
         "guessLanguages": ["cs"],
         "bingeGroupLanguages": [],
         "leavesLanguageBlank": false,
-        "sourceLanguages": ["cs"]
+        "sourceLanguages": []
       }
     },
     {

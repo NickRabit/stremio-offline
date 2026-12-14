@@ -430,3 +430,24 @@ test("a read local copy outside the rule's resolution says so", () => {
   assert.equal(localVerdict.status, "breaks");
   assert.deepEqual(localVerdict.reasons, ["resolutionLow"]);
 });
+
+test("4K Maximum ranks audio, subtitles, resolution and then size", () => {
+  const profile = snapshot(rule({
+    resolution: { min: 1080, max: 2160 },
+    preference: ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"],
+  }));
+  const rows = [
+    ["English 2160p", 90, true],
+    ["Czech 2160p", 80, false],
+    ["Czech 2160p", 20, true],
+    ["Czech 1080p", 35, true],
+    ["Czech 2160p", 25, true],
+  ] as const;
+  const candidates = rows.map(([name, size, subtitles], index) => addon(String(index), {
+    name, url: `https://media.example/${index}`, behaviorHints: { videoSize: size * 1e9 },
+    subtitles: subtitles ? [{ lang: "en", url: "https://subs.example/title.vtt" }] : [],
+  }, "addon:a", index));
+  const results = ruleVerdicts(profile, candidates);
+  const ranks = candidates.map((candidate) => results.get(candidate.sourceId)!.rank);
+  assert.deepEqual([0, 1, 2, 3, 4].sort((a, b) => compareRanks(ranks[a]!, ranks[b]!)), [4, 2, 3, 1, 0]);
+});

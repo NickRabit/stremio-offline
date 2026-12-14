@@ -496,7 +496,9 @@ export function App() {
   const [playerSubject, setPlayerSubject] = useState<PlayerSubject | null>(null);
   /** Playback the shared catalogue detail started. It is not the browse panel, so its title,
    *  episode and row travel here: the panel's own selection stays exactly as it was left. */
-  const [detailPlaying, setDetailPlaying] = useState<{ target: CatalogueDetailTarget; stream: Stream; title: string; subtitles: Subtitle[]; fromBeginning?: boolean } | null>(null);
+  const detailStreamRef = useRef<Stream | null>(null);
+  const [detailPlaying, setDetailPlaying] = useState<{ keepProvider: boolean; target: CatalogueDetailTarget; stream: Stream; title: string; subtitles: Subtitle[]; fromBeginning?: boolean } | null>(null);
+  detailStreamRef.current = detailPlaying?.stream ?? null;
   const detailPlaybackId = detailPlaying ? catalogueStreamId(detailPlaying.target) : null;
   // A play the shared detail started reads its own subtitles: the panel's list belongs to whatever
   // it has selected, and an episode of another show never answers for this one. A file reads the
@@ -3919,7 +3921,7 @@ export function App() {
   /** Plays the row the shared detail selected: a file the account owns plays as itself, and every
    *  other row travels under the detail's own title and episode. The browse panel's selection --
    *  the title it shows, the episode and source it picked -- is never moved by it. */
-  const playCatalogueDetail = (stream: Stream, target: CatalogueDetailTarget, fromBeginning: boolean, startAt?: number) => {
+  const playCatalogueDetail = (stream: Stream, target: CatalogueDetailTarget, fromBeginning: boolean, startAt?: number, keepProvider = detailSourcePicked || Boolean(target.initialSource && sourceIdentity(target.initialSource) === sourceIdentity(stream))) => {
     endShuffle();
     const anchor = { kind: "catalog" as const, key: `${target.type}:${target.id}` };
     if (isLocalStream(stream) && stream.localPath) {
@@ -3934,7 +3936,7 @@ export function App() {
     // a detail's play is a catalogue play, whichever panel happens to be open behind it.
     setPlayingCatalogue({ type: target.type, id: catalogueStreamId(target) });
     setStartAtSeconds(undefined);
-    setDetailPlaying({ target, stream, subtitles: [], title: detailPlaybackTitle(target), ...(fromBeginning ? { fromBeginning: true } : {}) });
+    setDetailPlaying({ target, stream, keepProvider, subtitles: [], title: detailPlaybackTitle(target), ...(fromBeginning ? { fromBeginning: true } : {}) });
     // The detail is the subject of the play: the header names its own title and episode, the star
     // and the progress store read its own identity, and the source list offers its own rows.
     openPlayer(anchor, { title: detailPlaybackTitle(target), ...(target.poster ? { poster: target.poster } : {}), episode: target.season != null, key: `${target.type}:${catalogueStreamId(target)}` });
@@ -3982,15 +3984,31 @@ export function App() {
       const current = playing.stream;
       const libraryId = isRemoteStream(current) ? current.remoteItem?.libraryId : undefined;
       const prefetched = freshPrefetch(detailNextPrefetchRef.current);
-      const answer = libraryId
-        ? { streams: await api.remoteLibraryStreams(libraryId, target.type, id, undefined, target.name) }
-        : prefetched?.id === id ? await prefetched.promise : await episodeSources(target.type, id);
-      // The viewer keeps the provider and the language they were watching where the next episode
-      // has them; only a show whose row is gone moves to the best version there is.
+      const stale = () => !playerOpenRef.current || detailStreamRef.current !== current;
+      if (libraryId) {
+        const versions = await api.remoteLibraryStreams(libraryId, target.type, id, undefined, target.name);
+        const wanted = current.name?.trim();
+        const match = wanted && versions.find((row) => row.playable && row.provider === current.provider && row.name?.trim() === wanted);
+        if (!match || stale()) return false;
+        playCatalogueDetail(match, target, false, undefined, playing.keepProvider);
+        return true;
+      }
+      const includeLocal = !playing.keepProvider && sortRuleId(defaultStreamSort);
+      const [answer, localRows] = await Promise.all([
+        prefetched?.id === id ? prefetched.promise.catch(() => episodeSources(target.type, id)) : episodeSources(target.type, id),
+        includeLocal ? api.localStreams(target.type, id).then((rows) => rows.filter(isLocalStream)).catch(() => []) : [],
+      ]);
+      if (stale()) return false;
+      let nextStreams = answer.streams;
+      if (playing.keepProvider && current.addonKey && !nextStreams.some((row) => row.addonKey === current.addonKey)) {
+        const again = await loadStreamPart(target.type, id, { key: current.addonKey, name: current.addonName ?? "" });
+        if (stale()) return false;
+        nextStreams = [...nextStreams, ...again];
+      }
       const preferred = playbackPreferences.audioLanguage ?? (current ? streamLanguages(current, metaLanguage)[0] : undefined) ?? settings.audioLanguage;
-      const nextStream = pickNextEpisodeStream(answer.streams, current, preferred, addonPriority, metaLanguage, defaultStreamSort);
+      const nextStream = pickNextEpisodeStream(nextStreams, current, preferred, addonPriority, metaLanguage, defaultStreamSort, localRows, playing.keepProvider);
       if (!nextStream?.playable) return false;
-      playCatalogueDetail(nextStream, target, false);
+      playCatalogueDetail(nextStream, target, false, undefined, playing.keepProvider);
       return true;
     } catch { return false; }
     finally { nextBusyRef.current = false; setNextBusy(false); }
@@ -4035,7 +4053,7 @@ export function App() {
     // changes, and the browse panel's selection is never moved by it. A local row still replaces
     // the file on screen through the shared branch below.
     if (detailPlaying) {
-      setDetailPlaying((current) => current ? { ...current, stream, subtitles: [] } : current);
+      setDetailPlaying((current) => current ? { ...current, stream, keepProvider: true, subtitles: [] } : current);
       if (isLocalStream(stream) && stream.localPath) {
         setLocalTitle(stream.behaviorHints?.filename || localTitle);
         setLocalStream(stream);

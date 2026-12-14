@@ -293,7 +293,8 @@ test("a series opens the full detail on the episode the catalogue had and lets a
   await expect(page.locator(".poster-grid .poster-card.selected")).toHaveCount(1);
 });
 
-test("a series nobody has started opens on its first episode with its source already chosen", async ({ page }) => {
+test("a series nobody has started opens on its first episode with its source already chosen in addon order", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("device-stream-sort", "addon"));
   await openCatalogue(page, /Seriály/);
   await page.getByRole("button", { name: /Zkušební seriál/ }).click();
   await expect(page.locator(".detail-panel").getByRole("heading", { name: "Epizody" })).toBeVisible();
@@ -307,8 +308,7 @@ test("a series nobody has started opens on its first episode with its source alr
   await expect(main.locator(".episode-card")).toContainText("První díl");
   await expect(main.locator(".catalogue-episodes .episode-list button.selected")).toContainText("První díl");
   await expect(main.locator(".library-title-detail .hero")).not.toContainText(/S\d+ E\d+/);
-  // The episode's sources are read on opening, and the rules pick one before anything is pressed:
-  // here the downloaded copy of that episode.
+  // Addon order keeps the downloaded copy ahead of external sources.
   await expect(main.locator(".detail-tech")).toContainText("Zkušební seriál S01E01.mkv");
   expect(streams.length).toBeGreaterThan(0);
   expect(streams.every((url) => new URL(url).pathname.includes(encodeURIComponent("tt-e2e-series:1:1")))).toBe(true);
@@ -319,11 +319,13 @@ test("a series nobody has started opens on its first episode with its source alr
   await expect(player.locator(".player-head strong")).toHaveText("Zkušební seriál · S1 · E1 · První díl");
 });
 
-for (const { name, position, shown, source } of [
-  { name: "a half-watched episode", position: 300, shown: "Druhý díl", source: "Zkušební seriál S01E02.mkv" },
+for (const { name, position, shown, source, addonOrder } of [
+  { name: "a half-watched episode under the default rule", position: 300, shown: "Druhý díl", source: "E2E 1080p" },
+  { name: "a half-watched episode in addon order", addonOrder: true, position: 300, shown: "Druhý díl", source: "Zkušební seriál S01E02.mkv" },
   { name: "the episode after a finished one", position: 1790, shown: "Nová série", source: "E2E 1080p" },
 ]) {
   test(`a started series opens on ${name} with its source already chosen`, async ({ page, request }) => {
+    if (addonOrder) await page.addInitScript(() => localStorage.setItem("device-stream-sort", "addon"));
     const watchedKey = "series:tt-e2e-series:1:2";
     await request.post("/api/progress", { data: { key: watchedKey, position, duration: 1800, title: "Zkušební seriál" } });
     try {
