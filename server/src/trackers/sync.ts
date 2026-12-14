@@ -653,6 +653,9 @@ export class TrackerSync {
         titleId: ids.canonical,
         name: media.title,
         ...(media.year === undefined ? {} : { year: String(media.year) }),
+        // Trakt sends no pictures; Cinemeta's poster address is keyed by the IMDb id, as for an
+        // imported file.
+        ...(ids.canonical.startsWith("tt") ? { poster: `https://images.metahub.space/poster/small/${ids.canonical}/img` } : {}),
         origins: { catalog: true, remote: [] },
       },
       listedAt: item.listedAt,
