@@ -742,4 +742,36 @@
   <string name="settings_device_name_placeholder">p. ej. TV del salón</string>
   <string name="tv_settings_device_name_save">Guardar</string>
   <string name="tv_settings_device_name_clear">Borrar nombre</string>
+  <string name="trakt_title">Trakt</string>
+  <string name="trakt_unavailable">Trakt necesita el almacenamiento de base de datos de este servidor.</string>
+  <string name="trakt_no_client_id">Este servidor aún no tiene configurada una aplicación de Trakt.</string>
+  <string name="trakt_no_key">La clave secreta del servidor no está disponible, así que no se puede conectar Trakt.</string>
+  <string name="trakt_not_linked">No conectado.</string>
+  <string name="trakt_connect">Conectar Trakt</string>
+  <string name="trakt_code_lead">Abre el enlace en tu teléfono u ordenador e introduce este código:</string>
+  <string name="trakt_waiting">Esperando la aprobación…</string>
+  <string name="trakt_linked_notice">Trakt conectado como %1$s.</string>
+  <string name="trakt_denied">La conexión se rechazó en Trakt.</string>
+  <string name="trakt_expired">El código ha caducado. Empieza de nuevo.</string>
+  <string name="trakt_failed">No se pudo conectar Trakt. Inténtalo más tarde.</string>
+  <string name="trakt_linked_as">Conectado como %1$s.</string>
+  <string name="trakt_needs_sign_in">Trakt ya no acepta esta conexión. Vuelve a conectarla; no se perderá nada de lo pendiente.</string>
+  <string name="trakt_limit">Tu cuenta de Trakt ha alcanzado su límite. El envío se reanudará cuando Trakt lo permita.</string>
+  <plurals name="trakt_pending">
+    <item quantity="one">%1$s pendiente de envío</item>
+    <item quantity="other">%1$s pendientes de envío</item>
+  </plurals>
+  <plurals name="trakt_could_not_send">
+    <item quantity="one">%1$s no se pudo enviar</item>
+    <item quantity="other">%1$s no se pudieron enviar</item>
+  </plurals>
+  <string name="trakt_disconnect">Desconectar</string>
+  <string name="trakt_disconnect_confirm">¿Desconectar Trakt? Lo que ya se envió permanecerá en Trakt.</string>
+  <string name="trakt_disconnected">Trakt desconectado.</string>
+  <string name="trakt_attribution">Usa Trakt, pero no está respaldado ni certificado por Trakt.</string>
+  <string name="trakt_sync_now">Sincronizar ahora</string>
+  <string name="trakt_syncing">Leyendo tu historial de Trakt…</string>
+  <string name="trakt_last_sync">Última sincronización: %1$s.</string>
+  <string name="trakt_not_synced">Tu historial de Trakt aún no se ha leído.</string>
+  <string name="trakt_skipped">No importados (sin ID de IMDb ni TMDB): %1$s</string>
 </resources>

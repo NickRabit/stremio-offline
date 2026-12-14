@@ -38,6 +38,20 @@ interface ListsApi {
     throw ApiError(ApiFailure.Generic)
 }
 
+interface TrackerApi {
+  suspend fun trackers(): TrackerOverviewDto = throw ApiError(ApiFailure.Generic)
+
+  suspend fun startTraktConnect(): TrackerConnectStatusDto = throw ApiError(ApiFailure.Generic)
+
+  suspend fun traktConnectStatus(): TrackerConnectStatusDto = throw ApiError(ApiFailure.Generic)
+
+  suspend fun cancelTraktConnect(): Unit = throw ApiError(ApiFailure.Generic)
+
+  suspend fun disconnectTrakt(): Unit = throw ApiError(ApiFailure.Generic)
+
+  suspend fun syncTrakt(): Unit = throw ApiError(ApiFailure.Generic)
+}
+
 /** The one merged Continue watching list: Home's resume row paged and filtered, plus the forget
  *  that drops every stored key one card stands for. */
 interface ResumeApi {
@@ -268,7 +282,7 @@ interface RemoteLibraryApi {
 }
 
 /** Everything a signed-in screen does: library, detail, catalogue, Home, images and playback. */
-interface TvApi : LibraryApi, FavoritesApi, ListsApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
+interface TvApi : LibraryApi, FavoritesApi, ListsApi, TrackerApi, ResumeApi, DetailApi, PlaybackApi, CatalogApi, FollowApi, GlobalSearchApi, HomeApi, DownloadsApi, RemoteLibraryApi {
   val http: OkHttpClient
   /** The address as the user typed it, shown on the Settings screen. */
   val serverAddress: String

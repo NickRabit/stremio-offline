@@ -742,4 +742,36 @@
   <string name="settings_device_name_placeholder">es. TV del soggiorno</string>
   <string name="tv_settings_device_name_save">Salva</string>
   <string name="tv_settings_device_name_clear">Cancella nome</string>
+  <string name="trakt_title">Trakt</string>
+  <string name="trakt_unavailable">Trakt richiede l\'archiviazione su database di questo server.</string>
+  <string name="trakt_no_client_id">Su questo server non è ancora configurata un\'app Trakt.</string>
+  <string name="trakt_no_key">La chiave segreta del server non è disponibile, quindi Trakt non può essere connesso.</string>
+  <string name="trakt_not_linked">Non connesso.</string>
+  <string name="trakt_connect">Connetti Trakt</string>
+  <string name="trakt_code_lead">Apri il link sul telefono o sul computer e inserisci questo codice:</string>
+  <string name="trakt_waiting">In attesa di approvazione…</string>
+  <string name="trakt_linked_notice">Trakt connesso come %1$s.</string>
+  <string name="trakt_denied">La connessione è stata rifiutata su Trakt.</string>
+  <string name="trakt_expired">Il codice è scaduto. Ricomincia.</string>
+  <string name="trakt_failed">Non è stato possibile connettere Trakt. Riprova più tardi.</string>
+  <string name="trakt_linked_as">Connesso come %1$s.</string>
+  <string name="trakt_needs_sign_in">Trakt non accetta più questa connessione. Riconnettila; nulla di quanto in attesa andrà perso.</string>
+  <string name="trakt_limit">Il tuo account Trakt ha raggiunto il limite. L\'invio riprenderà quando Trakt lo consentirà.</string>
+  <plurals name="trakt_pending">
+    <item quantity="one">%1$s in attesa di invio</item>
+    <item quantity="other">%1$s in attesa di invio</item>
+  </plurals>
+  <plurals name="trakt_could_not_send">
+    <item quantity="one">%1$s non è stato inviato</item>
+    <item quantity="other">%1$s non sono stati inviati</item>
+  </plurals>
+  <string name="trakt_disconnect">Disconnetti</string>
+  <string name="trakt_disconnect_confirm">Disconnettere Trakt? Quanto è già stato inviato resta su Trakt.</string>
+  <string name="trakt_disconnected">Trakt disconnesso.</string>
+  <string name="trakt_attribution">Usa Trakt ma non è approvato o certificato da Trakt.</string>
+  <string name="trakt_sync_now">Sincronizza ora</string>
+  <string name="trakt_syncing">Lettura della cronologia di Trakt…</string>
+  <string name="trakt_last_sync">Ultima sincronizzazione: %1$s.</string>
+  <string name="trakt_not_synced">La cronologia di Trakt non è ancora stata letta.</string>
+  <string name="trakt_skipped">Non importati (nessun ID IMDb o TMDB): %1$s</string>
 </resources>

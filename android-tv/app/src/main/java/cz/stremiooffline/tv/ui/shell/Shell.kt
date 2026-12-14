@@ -749,6 +749,7 @@ fun Shell(
           avatar = avatar,
           onAvatarChanged = onAvatarChanged,
           onIdleScreenMinutes = { idleScreenMinutes = it },
+          child = child,
         )
       }
     }

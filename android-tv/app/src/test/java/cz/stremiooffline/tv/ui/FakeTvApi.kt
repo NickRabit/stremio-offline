@@ -86,6 +86,7 @@ import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.StreamSourceDto
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TrackChange
+import cz.stremiooffline.tv.data.TrackerOverviewDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.data.bulkDownloadBody
 import cz.stremiooffline.tv.data.WatchlistEntryDto
@@ -824,6 +825,8 @@ open class FakeTvApi : TvApi {
   }
 
   override suspend fun serverVersion(): String = serverVersionValue
+
+  override suspend fun trackers(): TrackerOverviewDto = throw ApiError(ApiFailure.NotFound)
 
   override suspend fun updateSettings(field: String, value: String): SettingsResponse {
     val call = settingsPatches.size

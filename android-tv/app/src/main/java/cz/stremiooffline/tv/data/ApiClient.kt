@@ -594,6 +594,44 @@ class ApiClient(
     )
   }
 
+  override suspend fun trackers(): TrackerOverviewDto =
+    request(Request.Builder().url(address.resolve("/api/trackers")).get().build())
+      .decode<TrackerOverviewDto>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun startTraktConnect(): TrackerConnectStatusDto =
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/trackers/trakt/connect"))
+        .post("{}".toRequestBody(mediaType))
+        .build(),
+    ).decode<TrackerConnectStatusDto>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun traktConnectStatus(): TrackerConnectStatusDto =
+    request(Request.Builder().url(address.resolve("/api/trackers/trakt/connect")).get().build())
+      .decode<TrackerConnectStatusDto>() ?: throw ApiError(ApiFailure.Generic)
+
+  override suspend fun cancelTraktConnect() {
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/trackers/trakt/connect"))
+        .delete()
+        .build(),
+    )
+  }
+
+  override suspend fun disconnectTrakt() {
+    request(Request.Builder().url(address.resolve("/api/trackers/trakt")).delete().build())
+  }
+
+  override suspend fun syncTrakt() {
+    request(
+      Request.Builder()
+        .url(address.resolve("/api/trackers/trakt/sync"))
+        .post("{}".toRequestBody(mediaType))
+        .build(),
+    )
+  }
+
   /** One page of the one merged Continue watching list, filtered by card kind. */
   override suspend fun resume(filter: ResumeFilter, limit: Int, skip: Int): ResumePage {
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"

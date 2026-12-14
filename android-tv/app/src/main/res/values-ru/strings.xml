@@ -778,4 +778,40 @@
   <string name="settings_device_name_placeholder">напр. Телевизор в гостиной</string>
   <string name="tv_settings_device_name_save">Сохранить</string>
   <string name="tv_settings_device_name_clear">Очистить название</string>
+  <string name="trakt_title">Trakt</string>
+  <string name="trakt_unavailable">Trakt требуется хранилище базы данных этого сервера.</string>
+  <string name="trakt_no_client_id">На этом сервере ещё не настроено приложение Trakt.</string>
+  <string name="trakt_no_key">Секретный ключ сервера недоступен, поэтому Trakt нельзя подключить.</string>
+  <string name="trakt_not_linked">Не подключено.</string>
+  <string name="trakt_connect">Подключить Trakt</string>
+  <string name="trakt_code_lead">Откройте ссылку на телефоне или компьютере и введите этот код:</string>
+  <string name="trakt_waiting">Ожидание подтверждения…</string>
+  <string name="trakt_linked_notice">Trakt подключён как %1$s.</string>
+  <string name="trakt_denied">Подключение отклонено в Trakt.</string>
+  <string name="trakt_expired">Срок действия кода истёк. Начните заново.</string>
+  <string name="trakt_failed">Не удалось подключить Trakt. Повторите попытку позже.</string>
+  <string name="trakt_linked_as">Подключено как %1$s.</string>
+  <string name="trakt_needs_sign_in">Trakt больше не принимает это подключение. Подключите снова; ничего ожидающего не потеряется.</string>
+  <string name="trakt_limit">Ваша учётная запись Trakt достигла лимита. Отправка возобновится, когда Trakt это разрешит.</string>
+  <plurals name="trakt_pending">
+    <item quantity="one">%1$s ожидает отправки</item>
+    <item quantity="few">%1$s ожидают отправки</item>
+    <item quantity="many">%1$s ожидают отправки</item>
+    <item quantity="other">%1$s ожидают отправки</item>
+  </plurals>
+  <plurals name="trakt_could_not_send">
+    <item quantity="one">%1$s не удалось отправить</item>
+    <item quantity="few">%1$s не удалось отправить</item>
+    <item quantity="many">%1$s не удалось отправить</item>
+    <item quantity="other">%1$s не удалось отправить</item>
+  </plurals>
+  <string name="trakt_disconnect">Отключить</string>
+  <string name="trakt_disconnect_confirm">Отключить Trakt? Уже отправленное останется в Trakt.</string>
+  <string name="trakt_disconnected">Trakt отключён.</string>
+  <string name="trakt_attribution">Использует Trakt, но не одобрен и не сертифицирован Trakt.</string>
+  <string name="trakt_sync_now">Синхронизировать</string>
+  <string name="trakt_syncing">Читается история Trakt…</string>
+  <string name="trakt_last_sync">Последняя синхронизация: %1$s.</string>
+  <string name="trakt_not_synced">История Trakt ещё не прочитана.</string>
+  <string name="trakt_skipped">Не перенесено (нет ID IMDb или TMDB): %1$s</string>
 </resources>
