@@ -83,7 +83,9 @@ export class TrackerService {
         pending,
         couldNotSend: this.deps.worker.couldNotSend(userId),
         ...(link.sync ? {
-          lastSyncAt: link.sync.at,
+          lastSyncAt: [link.sync.at, this.deps.sync.lastCompletedAt(userId)]
+            .filter((value): value is string => value !== undefined)
+            .reduce((left, right) => (right > left ? right : left)),
           imported: link.sync.imported,
           skipped: link.sync.skipped,
         } : {}),

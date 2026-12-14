@@ -40,6 +40,8 @@ interface RunState {
   rateRetries: number;
   generation: number;
   touched: Map<string, TouchedShow>;
+  /** Before Trakt was first asked: a view during the run is never older than the next start. */
+  startedAt: string;
 }
 
 interface TouchedShow {
@@ -190,6 +192,8 @@ export class TrackerSync {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly runningRuns = new Map<string, Promise<void>>();
   private readonly queued = new Set<string>();
+  private readonly again = new Set<string>();
+  private readonly completedAt = new Map<string, string>();
   private readonly lastCallAt = new Map<string, number>();
   private readonly pointerStops = new Set<AbortController>();
   private readonly waiters = new Set<() => void>();
@@ -238,8 +242,14 @@ export class TrackerSync {
   }
 
   request(userId: string): void {
-    if (this.stopping || this.queued.has(userId) || this.runningRuns.has(userId)
+    if (this.stopping || this.queued.has(userId)
       || !this.deps.accountActive(userId) || !this.deps.links.link(userId, "trakt")) return;
+    // A run still finishing (a disconnect cut it short, or it waits out a limit) must not
+    // swallow this request: it runs again once that one ends.
+    if (this.runningRuns.has(userId)) {
+      this.again.add(userId);
+      return;
+    }
     this.seenUsers.add(userId);
     this.queued.add(userId);
     this.setTimer(() => {
@@ -266,6 +276,7 @@ export class TrackerSync {
     if (this.stopping || this.runningRuns.has(userId)) return;
     const run = this.run(userId).finally(() => {
       this.runningRuns.delete(userId);
+      if (this.again.delete(userId)) this.request(userId);
     });
     this.runningRuns.set(userId, run);
   }
@@ -390,10 +401,21 @@ export class TrackerSync {
     }
   }
 
+  /** When the last successful run ended, also when it changed nothing and wrote nothing. */
+  lastCompletedAt(userId: string): string | undefined {
+    return this.completedAt.get(userId);
+  }
+
   private async storedSync(run: RunState, sync: TrackerSyncState): Promise<boolean> {
     return this.deps.gate.run(run.userId, async (signal) => {
       if (!this.canContinue(run, signal)) return false;
-      await this.deps.links.setSync(run.userId, "trakt", sync);
+      const stored = this.deps.links.link(run.userId, "trakt")?.sync;
+      // Nothing read and the cursor unchanged: keep the time in memory, no disk write.
+      const unchanged = stored !== undefined && run.imported === 0
+        && stored.moviesWatchedAt === sync.moviesWatchedAt
+        && stored.episodesWatchedAt === sync.episodesWatchedAt;
+      if (!unchanged) await this.deps.links.setSync(run.userId, "trakt", sync);
+      this.completedAt.set(run.userId, sync.at);
       return true;
     });
   }
@@ -517,7 +539,7 @@ export class TrackerSync {
     if (!await this.movePointers(run)) return false;
 
     return this.storedSync(run, {
-      at: new Date(this.clock()).toISOString(),
+      at: run.startedAt,
       ...activities,
       imported: run.imported,
       skipped: run.skipped,
@@ -557,7 +579,7 @@ export class TrackerSync {
     if (!await this.movePointers(run)) return false;
 
     return this.storedSync(run, {
-      at: new Date(this.clock()).toISOString(),
+      at: run.startedAt,
       ...activities,
       imported: run.imported,
       skipped: run.skipped,
@@ -577,6 +599,7 @@ export class TrackerSync {
       rateRetries: 0,
       generation: this.deps.gate.generation(userId),
       touched: new Map(),
+      startedAt: new Date(this.clock()).toISOString(),
     };
     try {
       if (link.sync) await this.incremental(run, link.sync);

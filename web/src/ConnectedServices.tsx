@@ -30,7 +30,9 @@ export function TraktAccountCard(props: {
   const pollGeneration = useRef(0);
   const pollTimer = useRef<number | undefined>(undefined);
   const syncTimer = useRef<number | undefined>(undefined);
-  const syncAnnounced = useRef(false);
+  // The last sync time seen when Sync now was pressed: undefined when no sync was asked for,
+  // null when Trakt had never been read. Only a newer time is announced as done.
+  const syncFrom = useRef<string | null | undefined>(undefined);
   const notifyRef = useRef(onNotify);
   const errorRef = useRef(onError);
   notifyRef.current = onNotify;
@@ -121,29 +123,39 @@ export function TraktAccountCard(props: {
     };
   }, []);
 
-  const syncing = overview?.links?.find((candidate) => candidate.provider === "trakt")?.syncing === true;
-  // While the server reads Trakt history, re-read the overview so the card shows when it ends.
+  const traktLink = overview?.links?.find((candidate) => candidate.provider === "trakt");
+  const syncing = traktLink?.syncing === true;
+  // While the server reads Trakt history, re-read the overview so the card shows when it ends;
+  // a failed read tries again rather than leaving the card on "reading".
   useEffect(() => {
     if (!syncing) {
-      if (syncAnnounced.current) {
-        syncAnnounced.current = false;
-        notifyRef.current(t("trakt.synced"));
+      const from = syncFrom.current;
+      if (from !== undefined) {
+        syncFrom.current = undefined;
+        if (traktLink?.lastSyncAt && traktLink.lastSyncAt !== from) notifyRef.current(t("trakt.synced"));
       }
       return;
     }
-    syncTimer.current = window.setTimeout(() => {
-      syncTimer.current = undefined;
-      void loadOverview();
-    }, POLL_MS);
+    const schedule = () => {
+      window.clearTimeout(syncTimer.current);
+      syncTimer.current = window.setTimeout(() => {
+        syncTimer.current = undefined;
+        void loadOverview().then((loaded) => {
+          if (!loaded && mounted.current) schedule();
+        });
+      }, POLL_MS);
+    };
+    schedule();
     return () => window.clearTimeout(syncTimer.current);
   }, [overview]);
 
   const syncNow = async () => {
     setBusy(true);
     try {
+      const before = traktLink?.lastSyncAt ?? null;
       await api.syncTrakt();
       if (!mounted.current) return;
-      syncAnnounced.current = true;
+      syncFrom.current = before;
       await loadOverview();
     } catch (error) {
       if (mounted.current) errorRef.current(error);
@@ -186,6 +198,7 @@ export function TraktAccountCard(props: {
     try {
       await api.disconnectTrakt();
       if (!mounted.current) return;
+      syncFrom.current = undefined;
       notifyRef.current(t("trakt.disconnected"));
       await loadOverview();
     } catch (error) {

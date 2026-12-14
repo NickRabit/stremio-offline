@@ -272,3 +272,12 @@ test("every method rejects without a client id before calling fetch", async () =
   }
   assert.equal(calls, 0);
 });
+
+test("a page with no page count is complete only when it comes back short", async () => {
+  const film = { plays: 1, last_watched_at: "2026-01-01T00:00:00.000Z", movie: { ids: { imdb: "tt1", tmdb: 10 } } };
+  let size = 250;
+  const trakt = client(async () => json(Array.from({ length: size }, () => film)));
+  assert.ok((await trakt.watchedMovies("access", 1)).pageCount > 1);
+  size = 3;
+  assert.equal((await trakt.watchedMovies("access", 2)).pageCount, 1);
+});

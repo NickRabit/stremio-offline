@@ -115,7 +115,7 @@ function fixture(options: {
   const connect = { cancel: () => { cancelled += 1; } } as unknown as TrackerConnect;
   const worker = { couldNotSend: () => 2 } as unknown as TrackerWorker;
   let syncing = false;
-  const sync = { running: () => syncing } as unknown as TrackerSync;
+  const sync = { running: () => syncing, lastCompletedAt: () => undefined } as unknown as TrackerSync;
   const service = new TrackerService({
     store,
     links: linkStore,

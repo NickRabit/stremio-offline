@@ -166,6 +166,8 @@ function historyEvent(value: unknown, kind: "movies" | "episodes"): ParseResult<
   } : { dropped: 1 };
 }
 
+const PAGE_LIMIT = 250;
+
 function parsedPage<T>(body: unknown, parse: (entry: unknown) => ParseResult<T>, response: Response): Page<T> {
   if (!Array.isArray(body)) throw new TraktError(200, "server");
   const items: T[] = [];
@@ -176,8 +178,11 @@ function parsedPage<T>(body: unknown, parse: (entry: unknown) => ParseResult<T>,
     dropped += result.dropped;
   }
   const header = response.headers.get("x-pagination-page-count")?.trim();
-  const parsed = header && /^\d+$/.test(header) ? Number(header) : 1;
-  return { items, pageCount: Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1, dropped };
+  const parsed = header && /^\d+$/.test(header) ? Number(header) : undefined;
+  if (parsed !== undefined && Number.isSafeInteger(parsed) && parsed >= 1) return { items, pageCount: parsed, dropped };
+  // No usable page count: a full page may have more behind it, so keep reading until a
+  // page comes back short rather than take the first one for all of history.
+  return { items, pageCount: body.length >= PAGE_LIMIT ? Number.MAX_SAFE_INTEGER : 1, dropped };
 }
 
 export class TraktClient {
@@ -375,7 +380,7 @@ export class TraktClient {
 
   async watchedMovies(accessToken: string, page: number, signal?: AbortSignal): Promise<Page<TraktWatchedMovie>> {
     const clientId = this.clientId();
-    const response = await this.request(`${API_BASE}/sync/watched/movies?page=${page}&limit=250`, {
+    const response = await this.request(`${API_BASE}/sync/watched/movies?page=${page}&limit=${PAGE_LIMIT}`, {
       method: "GET",
       headers: this.headers(clientId, accessToken),
     }, signal);
@@ -385,7 +390,7 @@ export class TraktClient {
 
   async watchedShows(accessToken: string, page: number, signal?: AbortSignal): Promise<Page<TraktWatchedShow>> {
     const clientId = this.clientId();
-    const response = await this.request(`${API_BASE}/sync/watched/shows?page=${page}&limit=250`, {
+    const response = await this.request(`${API_BASE}/sync/watched/shows?page=${page}&limit=${PAGE_LIMIT}`, {
       method: "GET",
       headers: this.headers(clientId, accessToken),
     }, signal);
@@ -401,7 +406,7 @@ export class TraktClient {
     signal?: AbortSignal,
   ): Promise<Page<TraktHistoryEvent>> {
     const clientId = this.clientId();
-    const query = new URLSearchParams({ start_at: startAt, page: String(page), limit: "250" });
+    const query = new URLSearchParams({ start_at: startAt, page: String(page), limit: String(PAGE_LIMIT) });
     const response = await this.request(`${API_BASE}/sync/history/${kind}?${query}`, {
       method: "GET",
       headers: this.headers(clientId, accessToken),

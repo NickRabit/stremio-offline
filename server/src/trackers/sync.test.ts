@@ -84,6 +84,7 @@ interface Harness {
   link: () => TrackerLink | undefined;
   setActive(value: boolean): void;
   writes(): number;
+  linkWrites(): number;
   run(): Promise<void>;
 }
 
@@ -95,6 +96,7 @@ function harness(options: {
   watchedMovies?: TraktClient["watchedMovies"];
   watchedShows?: TraktClient["watchedShows"];
   history?: TraktClient["history"];
+  clock?: () => number;
   follows?: (id: string) => Follow | undefined;
   episodes?: (userId: string, seriesId: string, signal: AbortSignal) => Promise<{
     name?: string;
@@ -133,6 +135,7 @@ function harness(options: {
   } satisfies State;
   let active = options.active ?? true;
   let writes = 0;
+  let linkWrites = 0;
   const store = {
     users: () => state.users,
     userData: (userId: string) => state.userData?.[userId] ?? emptyUserData(),
@@ -149,6 +152,7 @@ function harness(options: {
   const links = {
     link: () => link ? { ...link, ...(link.sync ? { sync: { ...link.sync } } : {}) } : undefined,
     setSync: async (_userId: string, _provider: "trakt", sync: TrackerSyncState) => {
+      linkWrites += 1;
       if (link) link = { ...link, sync: { ...sync } };
     },
     setState: async (_userId: string, _provider: "trakt", value: "ok" | "needs-sign-in" | "limit") => {
@@ -180,7 +184,7 @@ function harness(options: {
       findByMeta: (_userId, type, id) => type === "series" ? options.follows?.(id) : undefined,
     },
     episodes: options.episodes ?? (async () => undefined),
-    clock: () => NOW,
+    clock: options.clock ?? (() => NOW),
     setTimer: (fn) => {
       queueMicrotask(fn);
       return undefined;
@@ -196,6 +200,7 @@ function harness(options: {
     link: () => link,
     setActive(value) { active = value; },
     writes: () => writes,
+    linkWrites: () => linkWrites,
     async run() {
       sync.request(USER);
       for (let turn = 0; turn < 100; turn += 1) {
@@ -658,6 +663,8 @@ test("an unchanged cursor performs no data write and a changed part reads histor
   await fixture.run();
   assert.deepEqual(starts, []);
   assert.equal(fixture.writes(), 0);
+  assert.equal(fixture.linkWrites(), 0);
+  assert.equal(fixture.sync.lastCompletedAt(USER), new Date(NOW).toISOString());
 
   episodes = "2026-01-10T00:00:00.000Z";
   await fixture.run();
@@ -875,4 +882,35 @@ test("an eligible pointer older than 100 recent shows still moves", async () => 
   await fixture.run();
 
   assert.equal(storedMarker(fixture.data, "tmdb:20")?.episode, 2);
+});
+
+test("the stored sync time is when the run began, so a view during a long run is read next time", async () => {
+  let now = NOW;
+  const fixture = harness({
+    clock: () => now,
+    lastActivities: async () => {
+      now += 10 * 60_000;
+      return { moviesWatchedAt: "2026-01-03T00:00:00.000Z" };
+    },
+  });
+  await fixture.run();
+  assert.equal(fixture.link()?.sync?.at, new Date(NOW).toISOString());
+});
+
+test("a request while a run is still finishing runs again when it ends", async () => {
+  let release!: () => void;
+  let reads = 0;
+  const fixture = harness({
+    lastActivities: async () => {
+      reads += 1;
+      if (reads === 1) await new Promise<void>((resolve) => { release = resolve; });
+      return { moviesWatchedAt: "2026-01-03T00:00:00.000Z" };
+    },
+  });
+  fixture.sync.request(USER);
+  for (let turn = 0; turn < 10 && reads === 0; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  fixture.sync.request(USER);
+  release();
+  for (let turn = 0; turn < 100 && reads < 2; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(reads, 2);
 });
