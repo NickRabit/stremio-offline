@@ -85,7 +85,7 @@ export function registerTrackerRoutes(app: express.Application, deps: TrackerRou
       throw new AppError("Trakt is not connected to this account.", "err.trackerNotLinked", 409);
     }
     deps.sync.request(userId);
-    res.status(202).end();
+    res.status(202).json({ syncing: true });
   });
 
   app.delete("/api/trackers/trakt", asyncRoute(async (req, res) => {

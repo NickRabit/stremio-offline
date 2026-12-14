@@ -231,7 +231,7 @@ describe("TraktAccountCard", () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/trackers") return Promise.resolve(json(answers[Math.min(reads++, answers.length - 1)]));
-      if (url === "/api/trackers/trakt/sync" && init?.method === "POST") { posts += 1; return Promise.resolve(empty()); }
+      if (url === "/api/trackers/trakt/sync" && init?.method === "POST") { posts += 1; return Promise.resolve(json({ syncing: true }, 202)); }
       if (url === "/api/trackers/trakt/connect") return Promise.resolve(json({ status: "none" }));
       throw new Error(`unexpected ${url}`);
     }));
@@ -269,7 +269,7 @@ describe("TraktAccountCard", () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/trackers") return Promise.resolve(answers[Math.min(reads++, answers.length - 1)]!());
-      if (url === "/api/trackers/trakt/sync" && init?.method === "POST") return Promise.resolve(empty());
+      if (url === "/api/trackers/trakt/sync" && init?.method === "POST") return Promise.resolve(json({ syncing: true }, 202));
       if (url === "/api/trackers/trakt/connect") return Promise.resolve(json({ status: "none" }));
       throw new Error(`unexpected ${url}`);
     }));

@@ -168,6 +168,8 @@ test("ordinary account routes use the session account and never expose tracker s
 
   const sync = await api(harness.base, "/api/trackers/trakt/sync", "POST");
   assert.equal(sync.status, 202);
+  // The web client reads every answer but a 204 as JSON; Safari fails an empty body.
+  assert.deepEqual(await sync.json(), { syncing: true });
   assert.deepEqual(harness.state.syncRequests, [BOB]);
 
   const wire = JSON.stringify([overviewBody]);
