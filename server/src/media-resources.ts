@@ -247,10 +247,16 @@ export const stableKeyOfFile = (key: string): string => stableSourceKey({ url: `
 export const stableKeyOfRemote = (writer: { libraryId: string; itemId: string; mediaSourceId: string }): string =>
   `m:${createHash("sha256").update([writer.libraryId, writer.itemId, writer.mediaSourceId].join("\n")).digest("hex").slice(0, 24)}`;
 
+/** The headers a source is asked with, as every reader of it sends them. */
+export function proxyRequestHeaders(request: Record<string, string> | undefined): Headers {
+  const headers = new Headers(request);
+  for (const name of ["host", "connection", "content-length", "transfer-encoding", "x-forwarded-for", "forwarded"]) headers.delete(name);
+  return headers;
+}
+
 function normalizedStream(input: StreamItem): StreamItem {
   if (isRemoteMediaStream(input) && !openRemoteContent(input.url)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
-  const headers = new Headers(input.behaviorHints?.proxyHeaders?.request);
-  for (const name of ["host", "connection", "content-length", "transfer-encoding", "x-forwarded-for", "forwarded"]) headers.delete(name);
+  const headers = proxyRequestHeaders(input.behaviorHints?.proxyHeaders?.request);
   const infoHash = infoHashOf(input);
   const fileIdx = Number.isInteger(input.fileIdx) && (input.fileIdx as number) >= 0 ? input.fileIdx : undefined;
   const languageCodes = (values: unknown): string[] | undefined => {

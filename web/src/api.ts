@@ -496,7 +496,7 @@ export const api = {
     }),
   playbackStatus: (id: string) => request<PlaybackStatus>(`/api/playback/${id}/status`, { timeoutMs: 5_000 }),
   /** The browser refused the stream: the server stops copying and really transcodes. */
-  escalatePlayback: (id: string, time: number) => request<PlaybackSession>(`/api/playback/${id}/escalate`, { method: "POST", body: JSON.stringify({ time }), timeoutMs: PLAYBACK_RESTART_MS }),
+  escalatePlayback: (id: string, time: number, stalled = false) => request<PlaybackSession>(`/api/playback/${id}/escalate`, { method: "POST", body: JSON.stringify(stalled ? { time, stalled } : { time }), timeoutMs: PLAYBACK_RESTART_MS }),
   pingPlayback: (id: string, body?: { paused?: boolean; waitingFor?: number }) =>
     request<void>(`/api/playback/${id}/ping`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
   stopPlayback: (id: string) => request<void>(`/api/playback/${id}`, { method: "DELETE" }),

@@ -18,6 +18,7 @@ import { sourcePace } from "../conversion-pace.js";
 import { log } from "../logger.js";
 import { failureCode, refusalCode } from "../media-failure.js";
 import { patchedRange, SeekIndexPatches, type PatchedFile } from "../matroska-seek-index.js";
+import { mp4Patches, mp4SourceKey, patchResponse } from "../mp4-layout.js";
 import { mediaChildPath, mediaResources, openMediaUrl, ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { isRemoteMediaStream } from "../media-server-reference.js";
 import type { MediaServerPlaybackGuard } from "../media-server-playback.js";
@@ -633,7 +634,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.post("/api/playback/:id/escalate", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
     beforeConversion(id);
-    const value = await playback.escalate(id, Number(req.body.time) || 0);
+    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true);
     guardOwned(id);
     res.json(playbackResponse(value));
   }));
@@ -772,12 +773,18 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // The server's own read of the start of a film a WebKit player is about to play (see
     // `openStart`): routed as that player's read, so that its answer is there for the player.
     const opening = internal && req.headers["x-opening-read"] === "1";
+    // The server's look at a box header (`sourceLayout`): those bytes alone, no read-ahead behind them.
+    const headerRead = internal && req.headers["x-header-read"] === "1";
     const grant = airplayRequest(req);
     const resource = mediaResources.get(String(req.params.resourceId), grant?.owner.sid ?? currentSession(req)?.sid, "media", internal);
     // A TV addon's player has no playback session; its grant names the viewing instead.
     const addonPlayback = grant?.playbackId.startsWith("addon-") ? grant.playbackId : undefined;
     if (addonPlayback) deps.addonPlaybacks?.attach(addonPlayback, res);
     trackMedia(grant ? { ...resource.owner, expiresAt: grant.expiresAt } : resource.owner, res, resource.parent ?? resource.id);
+    // An MP4 split into many media boxes is served as an ordinary one (see mp4-layout.ts). The
+    // layout check itself reads the file as it is.
+    const mp4 = !headerRead && req.method === "GET" ? mp4Patches.get(mp4SourceKey(resource.stream)) : undefined;
+    if (mp4) patchResponse(res, mp4);
     if (isRemoteMediaStream(resource.stream)) {
       // A media-server original is a single file, never a playlist, and it leaves only through
       // the scoped transport: the internal address is never resolved as a URL here.
@@ -809,7 +816,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         throw new AppError("The media server is unavailable.", "err.mediaServerUnavailable", 502);
       };
-      const wanted = internal && req.method === "GET" ? /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? "")) : null;
+      const wanted = internal && !headerRead && req.method === "GET" ? /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? "")) : null;
       if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {
         const key = resource.stream.url!;
         const open: OpenRange = (range, signal) => mediaSources.open(resource.stream, owner, { method: "GET", range }, signal);
@@ -1094,7 +1101,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const bounded = !internal && req.method === "GET" ? /^bytes=(\d+)-(\d+)$/.exec(askedRange) : null;
     const heldRead = !!bounded && Number(bounded[2]) >= Number(bounded[1])
       && remoteReadAhead.holds(blockKey, Number(bounded[1]), Number(bounded[2]), user);
-    const wanted = ((internal && !opening) || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
+    const wanted = ((internal && !opening && !headerRead) || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
       && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname)
       ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {
