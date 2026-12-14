@@ -4,7 +4,7 @@ import type { TrackerLinkStore } from "./link-store.js";
 import type { LifecycleGate } from "./lifecycle-gate.js";
 import { outboxOf } from "./outbox.js";
 import { TraktError, type TraktClient } from "./trakt-client.js";
-import type { OutboxEntry, TrackerLink, TrackerProvider } from "./types.js";
+import type { OutboxEntry, TrackerLink, TrackerProvider, TrackerTokens } from "./types.js";
 
 export interface TrackerWorkerDeps {
   store: Store;
@@ -29,6 +29,34 @@ const MIN_CALL_GAP_MS = 1000;
 const DEFAULT_RATE_WAIT_MS = 60_000;
 const MAX_BACKOFF_MS = 6 * 60 * 60 * 1000;
 const BATCH_LIMIT = 100;
+
+export async function ensureFreshTokens(
+  deps: {
+    links: TrackerLinkStore;
+    client: TraktClient;
+    clock: () => number;
+    activeLink(userId: string, provider: TrackerProvider, signal: AbortSignal): TrackerLink | undefined;
+    beforeRequest?: () => Promise<void>;
+  },
+  userId: string,
+  provider: TrackerProvider,
+  signal: AbortSignal,
+): Promise<TrackerTokens | undefined> {
+  const currentLink = deps.activeLink(userId, provider, signal);
+  if (!currentLink) return undefined;
+  let tokens = await deps.links.tokens(userId, provider);
+  if (!deps.activeLink(userId, provider, signal)) return undefined;
+  const expiresAt = Date.parse(currentLink.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt - deps.clock() < DAY_MS) {
+    await deps.beforeRequest?.();
+    if (!deps.activeLink(userId, provider, signal)) return undefined;
+    tokens = await deps.client.refresh(tokens.refreshToken, signal);
+    if (!deps.activeLink(userId, provider, signal)) return undefined;
+    await deps.links.replaceTokens(userId, provider, tokens);
+    if (!deps.activeLink(userId, provider, signal)) return undefined;
+  }
+  return tokens;
+}
 
 export class TrackerWorker {
   private readonly clock: () => number;
@@ -197,34 +225,32 @@ export class TrackerWorker {
 
     let currentLink = this.activeLink(userId, provider, signal);
     if (!currentLink) return;
-    const expiresAt = Date.parse(currentLink.expiresAt);
-    if (!Number.isFinite(expiresAt) || expiresAt - now < DAY_MS) {
-      try {
-        const tokens = await this.deps.links.tokens(userId, provider);
-        if (!this.activeLink(userId, provider, signal)) return;
-        const refreshed = await this.deps.client.refresh(tokens.refreshToken, signal);
-        if (!this.activeLink(userId, provider, signal)) return;
-        await this.deps.links.replaceTokens(userId, provider, refreshed);
-        if (!this.activeLink(userId, provider, signal)) return;
-        currentLink = this.deps.links.link(userId, provider)!;
-      } catch (error) {
-        if (this.stopping || signal.aborted) return;
-        if (error instanceof TraktError) {
-          if (error.code === "unauthorized") {
-            await this.markState(userId, provider, "needs-sign-in", signal);
-            return;
-          }
-          if (error.code === "limit") {
-            await this.markState(userId, provider, "limit", signal);
-            this.holdForLimit(userId);
-            return;
-          }
-          this.retry(userId, error);
+    try {
+      if (!await ensureFreshTokens({
+        links: this.deps.links,
+        client: this.deps.client,
+        clock: this.clock,
+        activeLink: (account, tracker, activeSignal) => this.activeLink(account, tracker, activeSignal),
+      }, userId, provider, signal)) return;
+      currentLink = this.activeLink(userId, provider, signal);
+      if (!currentLink) return;
+    } catch (error) {
+      if (this.stopping || signal.aborted) return;
+      if (error instanceof TraktError) {
+        if (error.code === "unauthorized") {
+          await this.markState(userId, provider, "needs-sign-in", signal);
           return;
         }
-        this.retry(userId, new TraktError(0, "network"));
+        if (error.code === "limit") {
+          await this.markState(userId, provider, "limit", signal);
+          this.holdForLimit(userId);
+          return;
+        }
+        this.retry(userId, error);
         return;
       }
+      this.retry(userId, new TraktError(0, "network"));
+      return;
     }
 
     const current = Object.entries(outboxOf(this.deps.store.userData(userId)))

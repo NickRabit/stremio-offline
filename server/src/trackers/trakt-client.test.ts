@@ -10,6 +10,15 @@ const client = (fetch: FetchLike, clientId: () => string | undefined = () => "cl
 const json = (value: unknown, status = 200): Response =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
+const pageJson = (value: unknown, pageCount = 1): Response =>
+  new Response(JSON.stringify(value), {
+    status: 200,
+    headers: {
+      "content-type": "application/json",
+      "x-pagination-page-count": String(pageCount),
+    },
+  });
+
 const entry = (over: Partial<OutboxEntry> = {}): OutboxEntry => ({
   provider: "trakt",
   kind: "movie",
@@ -138,6 +147,111 @@ test("addHistory groups episodes by show and season and omits absent ids", async
   });
 });
 
+test("read methods paginate, use API auth headers and drop malformed entries", async () => {
+  const calls: Array<{ url: URL; init: RequestInit }> = [];
+  const trakt = client(async (url, init = {}) => {
+    calls.push({ url: new URL(url), init });
+    if (url.endsWith("/sync/last_activities")) {
+      return json({
+        movies: { watched_at: "2026-01-03T00:00:00.000Z" },
+        episodes: { watched_at: "2026-01-02T00:00:00.000Z" },
+      });
+    }
+    if (url.includes("/sync/watched/movies")) {
+      return pageJson([
+        { plays: 2, last_watched_at: "2026-01-01T00:00:00.000Z", movie: { ids: { imdb: "tt1", tmdb: 10 } } },
+        { plays: 0, movie: { ids: { imdb: "tt2" } } },
+      ], 3);
+    }
+    if (url.includes("/sync/watched/shows")) {
+      return pageJson([{
+        show: { ids: { tmdb: 20 } },
+        seasons: [{
+          number: 1,
+          episodes: [
+            { number: 2, plays: 1, last_watched_at: "2026-01-02T00:00:00.000Z" },
+            { number: "three", plays: 1 },
+          ],
+        }],
+      }, { seasons: "bad" }], 2);
+    }
+    return pageJson([
+      { watched_at: "2026-01-02T00:00:00.000Z", movie: { ids: { tmdb: 10 } } },
+      { watched_at: "bad", movie: {} },
+    ]);
+  });
+
+  assert.deepEqual(await trakt.lastActivities("access"), {
+    moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+    episodesWatchedAt: "2026-01-02T00:00:00.000Z",
+  });
+  const movies = await trakt.watchedMovies("access", 2);
+  const shows = await trakt.watchedShows("access", 3);
+  const history = await trakt.history("access", "movies", "2026-01-01T00:00:00.000Z", 4);
+
+  assert.equal(movies.pageCount, 3);
+  assert.equal(movies.dropped, 1);
+  assert.deepEqual(movies.items[0], {
+    plays: 2,
+    lastWatchedAt: "2026-01-01T00:00:00.000Z",
+    movie: { ids: { imdb: "tt1", tmdb: 10 } },
+  });
+  assert.equal(shows.pageCount, 2);
+  assert.equal(shows.dropped, 2);
+  assert.deepEqual(shows.items[0]?.seasons[0]?.episodes, [{
+    number: 2,
+    plays: 1,
+    lastWatchedAt: "2026-01-02T00:00:00.000Z",
+  }]);
+  assert.equal(history.pageCount, 1);
+  assert.equal(history.dropped, 1);
+  assert.deepEqual(history.items, [{
+    watchedAt: "2026-01-02T00:00:00.000Z",
+    movie: { ids: { tmdb: 10 } },
+  }]);
+
+  assert.equal(calls[0]!.url.pathname, "/sync/last_activities");
+  assert.equal(calls[1]!.url.searchParams.get("page"), "2");
+  assert.equal(calls[1]!.url.searchParams.get("limit"), "250");
+  assert.equal(calls[2]!.url.searchParams.get("page"), "3");
+  assert.equal(calls[2]!.url.searchParams.get("limit"), "250");
+  assert.equal(calls[3]!.url.pathname, "/sync/history/movies");
+  assert.equal(calls[3]!.url.searchParams.get("start_at"), "2026-01-01T00:00:00.000Z");
+  assert.equal(calls[3]!.url.searchParams.get("page"), "4");
+  assert.equal(calls[3]!.url.searchParams.get("limit"), "250");
+  for (const { init } of calls) {
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers.authorization, "Bearer access");
+    assert.equal(headers["trakt-api-version"], "2");
+    assert.equal(headers["trakt-api-key"], "client-id");
+    assert.equal(headers["user-agent"], "stremio-offline/test");
+  }
+});
+
+test("read methods reject a non-array page and map delivery failures", async () => {
+  await assert.rejects(client(async () => json({ not: "items" })).watchedMovies("access", 1),
+    (error: unknown) => error instanceof TraktError && error.status === 200 && error.code === "server");
+
+  for (const [status, code, retryAfterMs] of [
+    [401, "unauthorized", undefined],
+    [420, "limit", undefined],
+    [429, "rate", 7000],
+  ] as const) {
+    const answer = new Response("", {
+      status,
+      headers: status === 429 ? { "retry-after": "7" } : undefined,
+    });
+    await assert.rejects(client(async () => answer).history(
+      "access",
+      "episodes",
+      "2026-01-01T00:00:00.000Z",
+      1,
+    ), (error: unknown) =>
+      error instanceof TraktError && error.status === status && error.code === code
+      && error.retryAfterMs === retryAfterMs);
+  }
+});
+
 test("every method rejects without a client id before calling fetch", async () => {
   let calls = 0;
   const trakt = client(async () => { calls += 1; return json({}); }, () => undefined);
@@ -148,9 +262,22 @@ test("every method rejects without a client id before calling fetch", async () =
     () => trakt.revoke("access"),
     () => trakt.me("access"),
     () => trakt.addHistory("access", [entry()]),
+    () => trakt.lastActivities("access"),
+    () => trakt.watchedMovies("access", 1),
+    () => trakt.watchedShows("access", 1),
+    () => trakt.history("access", "movies", "2026-01-01T00:00:00.000Z", 1),
   ]) {
     await assert.rejects(work(), (error: unknown) =>
       error instanceof TraktError && error.status === 0 && error.code === "rejected");
   }
   assert.equal(calls, 0);
+});
+
+test("a page with no page count is complete only when it comes back short", async () => {
+  const film = { plays: 1, last_watched_at: "2026-01-01T00:00:00.000Z", movie: { ids: { imdb: "tt1", tmdb: 10 } } };
+  let size = 250;
+  const trakt = client(async () => json(Array.from({ length: size }, () => film)));
+  assert.ok((await trakt.watchedMovies("access", 1)).pageCount > 1);
+  size = 3;
+  assert.equal((await trakt.watchedMovies("access", 2)).pageCount, 1);
 });

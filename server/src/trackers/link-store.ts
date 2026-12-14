@@ -5,6 +5,7 @@ import type {
   TrackerLink,
   TrackerLinkState,
   TrackerProvider,
+  TrackerSyncState,
   TrackerTokens,
 } from "./types.js";
 
@@ -12,6 +13,25 @@ const LINK_UPSERT = "INSERT INTO tracker_links (user_id, provider, data) VALUES 
 const LINK_DELETE = "DELETE FROM tracker_links WHERE user_id = ? AND provider = ?";
 
 const keyOf = (userId: string, provider: TrackerProvider): string => JSON.stringify([userId, provider]);
+
+function syncOf(value: unknown): TrackerSyncState | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const sync = value as Record<string, unknown>;
+  if (typeof sync.at !== "string"
+    || (sync.moviesWatchedAt !== undefined && typeof sync.moviesWatchedAt !== "string")
+    || (sync.episodesWatchedAt !== undefined && typeof sync.episodesWatchedAt !== "string")
+    || typeof sync.imported !== "number" || !Number.isInteger(sync.imported) || sync.imported < 0
+    || typeof sync.skipped !== "number" || !Number.isInteger(sync.skipped) || sync.skipped < 0) {
+    return undefined;
+  }
+  return {
+    at: sync.at,
+    ...(sync.moviesWatchedAt !== undefined ? { moviesWatchedAt: sync.moviesWatchedAt } : {}),
+    ...(sync.episodesWatchedAt !== undefined ? { episodesWatchedAt: sync.episodesWatchedAt } : {}),
+    imported: sync.imported,
+    skipped: sync.skipped,
+  };
+}
 
 function linkOfRow(row: { user_id: string; provider: string; data: string }): TrackerLink {
   let value: unknown;
@@ -28,6 +48,7 @@ function linkOfRow(row: { user_id: string; provider: string; data: string }): Tr
     || typeof stored.linkedAt !== "string") {
     throw new Error("A tracker link row is malformed.");
   }
+  const sync = syncOf(stored.sync);
   return {
     userId: row.user_id,
     provider: row.provider,
@@ -37,6 +58,7 @@ function linkOfRow(row: { user_id: string; provider: string; data: string }): Tr
     expiresAt: stored.expiresAt,
     state: stored.state,
     linkedAt: stored.linkedAt,
+    ...(sync ? { sync } : {}),
   };
 }
 
@@ -47,6 +69,7 @@ const storedLink = (link: TrackerLink): string => JSON.stringify({
   expiresAt: link.expiresAt,
   state: link.state,
   linkedAt: link.linkedAt,
+  ...(link.sync ? { sync: link.sync } : {}),
 });
 
 function parseTokens(value: string): TrackerTokens {
@@ -119,7 +142,7 @@ export class TrackerLinkStore {
 
   link(userId: string, provider: TrackerProvider): TrackerLink | undefined {
     const link = this.links.get(keyOf(userId, provider));
-    return link ? { ...link } : undefined;
+    return link ? { ...link, ...(link.sync ? { sync: { ...link.sync } } : {}) } : undefined;
   }
 
   userIds(): string[] {
@@ -155,6 +178,16 @@ export class TrackerLinkStore {
       const current = this.links.get(keyOf(userId, provider));
       if (!current || current.state === state) return;
       const next = { ...current, state };
+      await this.requireDatabase().run(LINK_UPSERT, [userId, provider, storedLink(next)]);
+      this.links.set(keyOf(userId, provider), next);
+    });
+  }
+
+  setSync(userId: string, provider: TrackerProvider, sync: TrackerSyncState): Promise<void> {
+    return this.serialize(async () => {
+      const current = this.links.get(keyOf(userId, provider));
+      if (!current) return;
+      const next = { ...current, sync: { ...sync } };
       await this.requireDatabase().run(LINK_UPSERT, [userId, provider, storedLink(next)]);
       this.links.set(keyOf(userId, provider), next);
     });

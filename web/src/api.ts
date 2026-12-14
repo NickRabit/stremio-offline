@@ -434,6 +434,7 @@ export const api = {
   traktConnectStatus: () => request<TrackerConnectStatus>("/api/trackers/trakt/connect"),
   cancelTraktConnect: () => request<void>("/api/trackers/trakt/connect", { method: "DELETE" }),
   disconnectTrakt: () => request<void>("/api/trackers/trakt", { method: "DELETE" }),
+  syncTrakt: () => request<{ syncing: boolean }>("/api/trackers/trakt/sync", { method: "POST", body: "{}" }),
   tvAddonInstallation: (childId?: string) =>
     request<{ active: boolean }>(tvAddonInstallationPath(childId)),
   issueTvAddonInstallation: (childId?: string) =>

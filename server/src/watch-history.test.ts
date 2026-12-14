@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyUserData } from "./users.js";
 import {
+  contiguousWatchedEnd,
   filmWatchState,
   isEpisodeWatched,
   isFilmWatched,
@@ -47,6 +48,88 @@ test("recordFinishedPlay counts one play per playback gap and replaces an unwatc
   assert.equal(recordFinishedPlay(data, episode, fourHoursLater()), true);
   assert.equal(watchedItemsOf(data)[watchedItemKey("episode", "tt2", 1, 2)]?.played, 1);
   assert.equal(watchedItemsOf(data)[watchedItemKey("episode", "tt2", 1, 2)]?.plays, 5);
+});
+
+test("contiguousWatchedEnd starts after the marker or at the first regular episode", () => {
+  const data = emptyUserData();
+  const list = [
+    { season: 1, episode: 1 },
+    { season: 1, episode: 2 },
+    { season: 1, episode: 3 },
+    { season: 2, episode: 1 },
+  ];
+  for (const entry of list.slice(0, 3)) {
+    data.watched = {
+      ...data.watched,
+      [watchedItemKey("episode", "tt1", entry.season, entry.episode)]: {
+        played: 1,
+        plays: 1,
+        origin: "manual",
+        updatedAt: FIRST.toISOString(),
+      },
+    };
+  }
+
+  assert.deepEqual(contiguousWatchedEnd(data, ["tt1"], list, undefined), { season: 1, episode: 3 });
+  assert.deepEqual(contiguousWatchedEnd(data, ["tt1"], list, { season: 1, episode: 1 }), { season: 1, episode: 3 });
+  assert.equal(contiguousWatchedEnd(data, ["tt1"], list, { season: 1, episode: 3 }), undefined);
+});
+
+test("contiguousWatchedEnd stops at a gap and at an explicit unwatched row", () => {
+  const data = emptyUserData();
+  const list = [
+    { season: 1, episode: 1 },
+    { season: 1, episode: 2 },
+    { season: 1, episode: 3 },
+    { season: 1, episode: 4 },
+    { season: 1, episode: 5 },
+  ];
+  const row = (episode: number, played: 0 | 1): WatchedItem => ({
+    played,
+    plays: 1,
+    ...(played ? { lastPlayed: FIRST.toISOString() } : {}),
+    origin: "manual",
+    updatedAt: FIRST.toISOString(),
+  });
+  data.watched = {
+    [watchedItemKey("episode", "tt1", 1, 1)]: row(1, 1),
+    [watchedItemKey("episode", "tt1", 1, 2)]: row(2, 1),
+    [watchedItemKey("episode", "tt1", 1, 4)]: row(4, 1),
+  };
+
+  assert.deepEqual(contiguousWatchedEnd(data, ["tt1"], list, undefined), { season: 1, episode: 2 });
+  assert.equal(contiguousWatchedEnd(data, ["tt1"], list, { season: 1, episode: 2 }), undefined);
+
+  data.watched = {
+    ...data.watched,
+    [watchedItemKey("episode", "tt1", 1, 3)]: row(3, 1),
+    [watchedItemKey("episode", "tt1", 1, 4)]: row(4, 0),
+  };
+  assert.deepEqual(contiguousWatchedEnd(data, ["tt1"], list, { season: 1, episode: 2 }), { season: 1, episode: 3 });
+});
+
+test("contiguousWatchedEnd ignores specials", () => {
+  const data = emptyUserData();
+  const list = [
+    { season: 0, episode: 1 },
+    { season: 1, episode: 1 },
+    { season: 0, episode: 2 },
+    { season: 1, episode: 2 },
+  ];
+  for (const entry of list) {
+    data.watched = {
+      ...data.watched,
+      [watchedItemKey("episode", "tt1", entry.season, entry.episode)]: {
+        played: 1,
+        plays: 1,
+        origin: "manual",
+        updatedAt: FIRST.toISOString(),
+      },
+    };
+  }
+
+  assert.deepEqual(contiguousWatchedEnd(data, ["tt1"], list, undefined), { season: 1, episode: 2 });
+  assert.deepEqual(contiguousWatchedEnd(data, ["tt1"], list, { season: 0, episode: 1 }), { season: 1, episode: 2 });
 });
 
 test("filmWatchState prefers an explicit row, then a remote flag", () => {

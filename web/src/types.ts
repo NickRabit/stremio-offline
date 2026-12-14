@@ -359,6 +359,12 @@ export interface TrackerLinkView {
   linkedAt: string;
   pending: number;
   couldNotSend: number;
+  /** When Trakt history was last read into this account; absent before the first read. */
+  lastSyncAt?: string;
+  /** A read is queued or running. Absent from servers older than the sync. */
+  syncing?: boolean;
+  imported?: number;
+  skipped?: number;
 }
 export interface TrackerOverview {
   enabled: boolean;

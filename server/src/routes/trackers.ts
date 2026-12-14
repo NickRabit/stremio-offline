@@ -4,12 +4,14 @@ import type { TrackerSecrets } from "../tracker-secrets.js";
 import type { TrackerConnect } from "../trackers/connect.js";
 import type { TrackerLinkStore } from "../trackers/link-store.js";
 import type { TrackerService } from "../trackers/service.js";
+import type { TrackerSync } from "../trackers/sync.js";
 import { TraktError } from "../trackers/trakt-client.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 
 export interface TrackerRoutesDeps extends RouteContext {
   connect: TrackerConnect;
   service: TrackerService;
+  sync: TrackerSync;
   links: TrackerLinkStore;
   secrets: TrackerSecrets;
   clientId(): string | undefined;
@@ -74,6 +76,16 @@ export function registerTrackerRoutes(app: express.Application, deps: TrackerRou
     requireStorage();
     deps.connect.cancel(userIdOf(req));
     res.status(204).end();
+  });
+
+  app.post("/api/trackers/trakt/sync", (req, res) => {
+    requireStorage();
+    const userId = userIdOf(req);
+    if (!deps.links.link(userId, "trakt")) {
+      throw new AppError("Trakt is not connected to this account.", "err.trackerNotLinked", 409);
+    }
+    deps.sync.request(userId);
+    res.status(202).json({ syncing: true });
   });
 
   app.delete("/api/trackers/trakt", asyncRoute(async (req, res) => {

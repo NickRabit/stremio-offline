@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { Link2 } from "lucide-react";
 import { renderSVG } from "uqr";
 import { api, ApiError } from "./api";
-import { useI18n } from "./i18n";
+import { localeTag, useI18n } from "./i18n";
 import { SettingsSectionHead } from "./settings-ui";
 import type { TrackerConnectStatus, TrackerOverview } from "./types";
 
@@ -29,6 +29,10 @@ export function TraktAccountCard(props: {
   const overviewGeneration = useRef(0);
   const pollGeneration = useRef(0);
   const pollTimer = useRef<number | undefined>(undefined);
+  const syncTimer = useRef<number | undefined>(undefined);
+  // The last sync time seen when Sync now was pressed: undefined when no sync was asked for,
+  // null when Trakt had never been read. Only a newer time is announced as done.
+  const syncFrom = useRef<string | null | undefined>(undefined);
   const notifyRef = useRef(onNotify);
   const errorRef = useRef(onError);
   notifyRef.current = onNotify;
@@ -115,8 +119,50 @@ export function TraktAccountCard(props: {
       overviewGeneration.current += 1;
       pollGeneration.current += 1;
       clearPoll();
+      window.clearTimeout(syncTimer.current);
     };
   }, []);
+
+  const traktLink = overview?.links?.find((candidate) => candidate.provider === "trakt");
+  const syncing = traktLink?.syncing === true;
+  // While the server reads Trakt history, re-read the overview so the card shows when it ends;
+  // a failed read tries again rather than leaving the card on "reading".
+  useEffect(() => {
+    if (!syncing) {
+      const from = syncFrom.current;
+      if (from !== undefined) {
+        syncFrom.current = undefined;
+        if (traktLink?.lastSyncAt && traktLink.lastSyncAt !== from) notifyRef.current(t("trakt.synced"));
+      }
+      return;
+    }
+    const schedule = () => {
+      window.clearTimeout(syncTimer.current);
+      syncTimer.current = window.setTimeout(() => {
+        syncTimer.current = undefined;
+        void loadOverview().then((loaded) => {
+          if (!loaded && mounted.current) schedule();
+        });
+      }, POLL_MS);
+    };
+    schedule();
+    return () => window.clearTimeout(syncTimer.current);
+  }, [overview]);
+
+  const syncNow = async () => {
+    setBusy(true);
+    try {
+      const before = traktLink?.lastSyncAt ?? null;
+      await api.syncTrakt();
+      if (!mounted.current) return;
+      syncFrom.current = before;
+      await loadOverview();
+    } catch (error) {
+      if (mounted.current) errorRef.current(error);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
 
   const start = async () => {
     clearPoll();
@@ -152,6 +198,7 @@ export function TraktAccountCard(props: {
     try {
       await api.disconnectTrakt();
       if (!mounted.current) return;
+      syncFrom.current = undefined;
       notifyRef.current(t("trakt.disconnected"));
       await loadOverview();
     } catch (error) {
@@ -209,10 +256,19 @@ export function TraktAccountCard(props: {
                 {link?.state === "limit" && <p className="notice">{t("trakt.limit")}</p>}
                 {(link?.pending ?? 0) > 0 && <p>{t("trakt.pending", { count: link!.pending })}</p>}
                 {(link?.couldNotSend ?? 0) > 0 && <p>{t("trakt.couldNotSend", { count: link!.couldNotSend })}</p>}
+                {link && <p className="credentials-status muted" role="status">
+                  {link.syncing ? t("trakt.syncing")
+                    : link.lastSyncAt ? t("trakt.lastSync", { when: new Date(link.lastSyncAt).toLocaleString(localeTag(), { dateStyle: "short", timeStyle: "short" }) })
+                      : t("trakt.notSynced")}
+                </p>}
+                {(link?.skipped ?? 0) > 0 && <p>{t("trakt.skipped", { count: link!.skipped! })}</p>}
+                <small className="setting-note">{t("trakt.syncNote")}</small>
                 <small className="setting-note">{t("trakt.mediaServersNote")}</small>
                 {!trackProgress && <p className="notice">{t("trakt.trackingOff")}</p>}
                 {!restricted && <div className="setting-actions">
                   {link?.state === "needs-sign-in" && connectButton()}
+                  {link && link.state !== "needs-sign-in" && <button type="button" disabled={busy || link.syncing === true}
+                    onClick={() => void syncNow()}>{t("trakt.syncNow")}</button>}
                   <button type="button" className="danger" disabled={busy} onClick={() => void disconnect()}>
                     {t("trakt.disconnect")}
                   </button>
