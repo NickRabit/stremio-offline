@@ -816,8 +816,20 @@ export class PlaybackManager {
       }
       // A total that only echoes the end asked for says nothing about the file.
       if (range[3] !== "*" && Number(range[3]) > start + length) size = Math.max(size ?? 0, Number(range[3]));
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      return bytes.length > length * 4 ? null : bytes;
+      // Read as it comes, and given up on past the limit: the declared end is not to be trusted.
+      const limit = length * 4;
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      const reader = response.body?.getReader();
+      if (!reader) return null;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > limit) { await reader.cancel().catch(() => undefined); return null; }
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks);
     };
     const started = Date.now();
     let scan: Mp4Scan;

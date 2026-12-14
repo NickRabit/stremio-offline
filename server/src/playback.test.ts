@@ -1620,10 +1620,13 @@ test("a source that echoes the range asked for is still seen as split, but not r
   let at = 0;
   for (const [type, size] of boxes) { file.writeUInt32BE(size, at); file.write(type, at + 4, "latin1"); at += size; }
   let huge = false;
+  let wild = false;
   const server = createServer((req, res) => {
     const [, from, to] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "") ?? [];
     const start = Number(from); const end = Number(to);
     if (huge) { res.writeHead(206, { "content-range": `bytes ${start}-${total - 1}/${total}` }); return res.end(file.subarray(start)); }
+    // A range that claims to be the one asked for, with an unknown total, and far more behind it.
+    if (wild) { res.writeHead(206, { "content-range": `bytes ${start}-${end}/*` }); return res.end(file.subarray(start)); }
     // The total echoes the end of the range asked for, as some hosts answer.
     res.writeHead(206, { "content-range": `bytes ${start}-${end}/${end + 1}` });
     res.end(file.subarray(start, end + 1));
@@ -1641,6 +1644,8 @@ test("a source that echoes the range asked for is still seen as split, but not r
   huge = true;
   manager.layouts.clear();
   assert.equal(await manager.sourceLayout({ url: "https://cdn.example/huge.mp4" }), "unknown");
+  huge = false; wild = true;
+  assert.equal(await manager.sourceLayout({ url: "https://cdn.example/wild.mp4" }), "unknown");
 });
 
 test("a split MP4 the proxy can serve as an ordinary one plays directly", async () => {
