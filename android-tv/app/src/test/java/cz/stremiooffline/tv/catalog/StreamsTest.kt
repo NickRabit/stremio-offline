@@ -588,6 +588,8 @@ class StreamsTest {
   fun `the size sorts rank a local copy with the addon rows`() {
     val small = stream(sourceId = "small", name = "SD", addonName = "Luna", title = "100 MB")
     val big = stream(sourceId = "big", name = "HD", addonName = "Luna", title = "9 GB")
+    val filtered = Streams.catalogSourceList(listOf(big, small), emptyList(), filters(addon = Streams.LOCAL_FILTER, sort = StreamSort.SizeAsc))
+    assertEquals(listOf(small, big), filtered)
     val rows = Streams.catalogSourceList(listOf(localStream), listOf(small), filters(sort = StreamSort.SizeDesc), "cs")
     // Without a size of its own the local copy ranks after the sized addon row, as the web ranks it.
     assertEquals(listOf(small.sourceId), rows.filter { !Streams.isLocalStream(it) }.map { it.sourceId })

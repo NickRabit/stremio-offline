@@ -11,9 +11,10 @@ import type { Addon, AdminRemoteLibrary, AdminSourceProfile, DownloadRules, Rule
 
 const RESOLUTIONS: RuleResolution[] = [360, 480, 720, 1080, 2160];
 const VIDEO_AVOID_ORDER = ["av1", "hevc", "dolbyVision", "hdr"] as const;
-const PREFERENCES: RulePreference[] = ["language", "resolutionHigher", "resolutionLower", "smaller", "larger", "addonOrder"];
+const PREFERENCES: RulePreference[] = ["language", "subtitles", "resolutionHigher", "resolutionLower", "smaller", "larger", "addonOrder"];
 const PREFERENCE_LABEL: Record<RulePreference, Key> = {
   language: "rules.preference.language",
+  subtitles: "rules.subtitleLanguage",
   resolutionHigher: "rules.preference.resolutionHigher",
   resolutionLower: "rules.preference.resolutionLower",
   smaller: "rules.preference.smaller",
@@ -37,7 +38,7 @@ const blankRules = (): DownloadRules => ({
   addons: { scope: "all", order: "viewer" }, torrents: true,
   resolution: { min: 720, max: 1080 }, audio: { mode: "prefer", language: "mine", fallback: null },
   subtitles: "ifAvailable", subtitleLanguage: "mine", sizeGb: {
-    episode: { min: null, max: 4 }, movie: { min: null, max: 15 },
+    episode: { min: null, max: 4 }, movie: { min: null, max: 12 },
   }, skipCinema: true,
   videoAvoid: [],
   preference: ["language", "resolutionHigher", "addonOrder", "smaller"],
@@ -59,7 +60,7 @@ const canSave = (draft: Draft, builtIn: boolean) => {
     && (rules.resolution.min === null || rules.resolution.max === null || rules.resolution.min <= rules.resolution.max)
     && (rules.audio.mode === "prefer" || rules.audio.fallback === null)
     && validRange(rules.sizeGb.episode) && validRange(rules.sizeGb.movie)
-    && rules.preference.length >= 1 && rules.preference.length <= 4
+    && rules.preference.length >= 1 && rules.preference.length <= 5
     && !(rules.preference.includes("resolutionHigher") && rules.preference.includes("resolutionLower"))
     && !(rules.preference.includes("smaller") && rules.preference.includes("larger"));
 };
@@ -164,10 +165,24 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   const closeEditor = () => { if (!busy) { setSession(null); setDialogError(""); setCanReload(false); setAdvanced(false); } };
   const updateDraft = (draft: Draft) => setSession((current) => current ? { ...current, draft } : current);
   const updateRules = (rules: DownloadRules) => { if (session) updateDraft({ ...session.draft, rules }); };
-  const openCreate = () => {
+  const openCreate = (template: "balanced" | "uhd" | "maximum") => {
     setDialogError(""); setCanReload(false); setAdvanced(false);
     setDolbyVisionBeforeHdr(false);
-    setSession({ kind: "create", builtIn: false, draft: { name: "", rules: blankRules() } });
+    const rules = blankRules();
+    let name = "";
+    if (template === "maximum") {
+      name = t("rules.maximum");
+      rules.resolution = { min: 1080, max: 2160 };
+      rules.sizeGb.episode.max = null;
+      rules.sizeGb.movie.max = null;
+      rules.preference = ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"];
+    } else if (template === "uhd") {
+      name = t("rules.uhdName");
+      rules.resolution.max = 2160;
+      rules.sizeGb.episode.max = 12;
+      rules.sizeGb.movie.max = 45;
+    }
+    setSession({ kind: "create", builtIn: false, draft: { name, rules } });
   };
   const openEdit = (profile: AdminSourceProfile) => {
     setDialogError(""); setCanReload(false); setAdvanced(false);
@@ -265,7 +280,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     const selected = draft.rules.preference.includes(preference);
     const preferenceOrder = selected
       ? draft.rules.preference.filter((item) => item !== preference)
-      : draft.rules.preference.length < 4 ? [...draft.rules.preference, preference] : draft.rules.preference;
+      : draft.rules.preference.length < 5 ? [...draft.rules.preference, preference] : draft.rules.preference;
     updateRules({ ...draft.rules, preference: preferenceOrder });
   };
   const setVideoAvoid = (value: DownloadRules["videoAvoid"][number], checked: boolean) => {
@@ -314,8 +329,10 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   };
   const setSubtitles = (subtitles: DownloadRules["subtitles"]) => {
     if (!draft) return;
+    const preference = draft.rules.preference.filter((item) => subtitles !== "off" || item !== "subtitles");
     updateRules({
       ...draft.rules,
+      preference: preference.length ? preference : ["addonOrder"],
       subtitles,
       subtitleLanguage: subtitles === "off" ? "mine" : draft.rules.subtitleLanguage,
     });
@@ -327,7 +344,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
       : t(PREFERENCE_LABEL[preference]);
   const preferenceDisabled = (preference: RulePreference) => {
     if (!draft || draft.rules.preference.includes(preference)) return false;
-    if (draft.rules.preference.length >= 4) return true;
+    if (draft.rules.preference.length >= 5) return true;
     if (preference === "resolutionHigher") return draft.rules.preference.includes("resolutionLower");
     if (preference === "resolutionLower") return draft.rules.preference.includes("resolutionHigher");
     if (preference === "smaller") return draft.rules.preference.includes("larger");
@@ -349,7 +366,11 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
         </span>
       </li>;
     })}</ul>}
-    <div className="setting-actions"><button type="button" className="primary" onClick={openCreate}>{t("rules.add")}</button></div>
+    <div className="setting-actions">
+      <button type="button" className="primary" onClick={() => openCreate("balanced")}>{t("rules.add")}</button>
+      <button type="button" onClick={() => openCreate("uhd")}>{t("rules.addUhd")}</button>
+      <button type="button" onClick={() => openCreate("maximum")}>{t("rules.maximum")}</button>
+    </div>
 
     {session && draft && <DialogShell label={t(session.kind === "create" ? "rules.newTitle" : "rules.editTitle")}
       title={t(session.kind === "create" ? "rules.newTitle" : "rules.editTitle")}
@@ -414,7 +435,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
       <fieldset className="rules-fieldset"><legend>{t("rules.preferSection")}</legend>
         <button type="button" className="rules-advanced-toggle" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>{t("rules.advanced")}</button>
         {advanced && <><span className="rules-subheading">{t("rules.preferenceOrder")}</span>
-          <div className="rules-preference-choices">{PREFERENCES.filter((preference) => preference !== "language" || draft.rules.audio.mode !== "any").map((preference) => <label key={preference}><input type="checkbox" aria-label={preferenceLabel(preference)} checked={draft.rules.preference.includes(preference)} disabled={preferenceDisabled(preference)} onChange={() => togglePreference(preference)}/><span>{preferenceLabel(preference)}</span></label>)}</div>
+          <div className="rules-preference-choices">{PREFERENCES.filter((preference) => (preference !== "language" || draft.rules.audio.mode !== "any") && (preference !== "subtitles" || draft.rules.subtitles !== "off")).map((preference) => <label key={preference}><input type="checkbox" aria-label={preferenceLabel(preference)} checked={draft.rules.preference.includes(preference)} disabled={preferenceDisabled(preference)} onChange={() => togglePreference(preference)}/><span>{preferenceLabel(preference)}</span></label>)}</div>
           <div className="rules-order-list">{draft.rules.preference.map((preference, index) => <div key={preference}><span><b>{index + 1}</b> {preferenceLabel(preference)}</span><span>
             <button type="button" className="icon-button" aria-label={t("rules.moveUp", { name: preferenceLabel(preference) })} disabled={index === 0} onClick={() => updateRules({ ...draft.rules, preference: move(draft.rules.preference, index, -1) })}><ArrowUp/></button>
             <button type="button" className="icon-button" aria-label={t("rules.moveDown", { name: preferenceLabel(preference) })} disabled={index === draft.rules.preference.length - 1} onClick={() => updateRules({ ...draft.rules, preference: move(draft.rules.preference, index, 1) })}><ArrowDown/></button>

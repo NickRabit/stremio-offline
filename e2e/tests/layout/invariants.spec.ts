@@ -275,6 +275,7 @@ test.describe("layout invariants", () => {
   // Where a miss runs the neighbouring action (the other priority arrow) or a tiny strip is the
   // only way in (a shelf heading, the finished-downloads disclosure), touch layouts give 44px.
   test("controls a miss would turn into another action get 44px on touch layouts", async ({ page }) => {
+    test.skip(!(await page.evaluate(() => matchMedia("(max-width:700px),(pointer:coarse)").matches)), "only narrow or touch layouts");
     await page.route("**/api/addons", async (route) => {
       const response = await route.fetch();
       const [first, ...rest] = await response.json();
@@ -290,7 +291,6 @@ test.describe("layout invariants", () => {
       return route.fulfill({ response, json: { ...snapshot, jobs: [...paused, ...snapshot.jobs] } });
     });
     await page.goto("/");
-    test.skip(!(await page.evaluate(() => matchMedia("(max-width:700px),(pointer:coarse)").matches)), "only narrow or touch layouts");
     const minimum = 44;
     const measure = (selector: string) => page.evaluate(([css, size]) =>
       [...document.querySelectorAll<HTMLElement>(css)]

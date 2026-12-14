@@ -154,9 +154,15 @@ export function catalogSourceRows(
   preferredLanguage = "en", priority: Map<string, number> = new Map(), titleLanguage?: string,
   remote: Stream[] = [],
 ): Stream[] {
-  if (filter === LOCAL_SOURCE) return local;
   const remoteId = remoteFilterId(filter);
-  if (remoteId !== undefined) return remote.filter((stream) => stream.libraryId === remoteId);
+  if (filter === LOCAL_SOURCE || remoteId !== undefined) {
+    const rows = filter === LOCAL_SOURCE ? local : remote.filter((stream) => stream.libraryId === remoteId);
+    const rule = sortRuleId(sort);
+    if (rule) return [...rows].sort((a, b) => compareRuleRank(a, b, rule));
+    return sort === "size-asc" || sort === "size-desc"
+      ? arrangeStreams(rows, { addon: "", language: "", sort }, preferredLanguage, priority, titleLanguage)
+      : rows;
+  }
   if (filter) return addonStreams;
   const ruleId = sortRuleId(sort);
   if (sort === "recommended") {

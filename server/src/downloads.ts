@@ -3611,7 +3611,7 @@ export class DownloadQueue {
       }
       if (outcome.status === "budgetExhausted" || outcome.status === "temporaryFailure") {
         const temporaryFailure = outcome.status === "temporaryFailure";
-        const failures = temporaryFailure ? (job.rulesTemporaryFailures ?? 0) + 1 : undefined;
+        const failures = temporaryFailure ? (job.rulesTemporaryFailures ?? 0) + 1 : job.rulesTemporaryFailures;
         const budgetAttempts = temporaryFailure ? job.rulesBudgetAttempts : (job.rulesBudgetAttempts ?? 0) + 1;
         if ((failures !== undefined && failures > RULES_TEMPORARY_FAILURE_LIMIT)
           || (budgetAttempts !== undefined && budgetAttempts > RULES_BUDGET_ATTEMPT_LIMIT)) {

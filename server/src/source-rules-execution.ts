@@ -106,6 +106,7 @@ const subtitleLanguage = (value: unknown): string | undefined =>
 const listingResolution = (
   snapshot: SourceAdmissionSnapshotV1,
   selection: RulesSelectedCandidate,
+  stream: StreamItem,
   externalSubtitles: readonly SubtitleItem[],
   checkedCandidates: number,
 ): { readonly resolution: DownloadResolution; readonly subtitle?: SubtitleItem } | undefined => {
@@ -118,11 +119,13 @@ const listingResolution = (
     : selection.audioTier === "fallback" ? fallback : undefined;
   if (audio.mode === "strict" && audioLanguage === undefined) return undefined;
 
+  const restored = selection.candidate.sourceKind === "http"
+    && evaluateSourceCandidate(snapshot, selection.candidate).status === "needsInspection";
   const resolution: DownloadResolution = {
     checkedCandidates,
     ...(audioLanguage === undefined ? {} : { audioLanguage }),
     fallbackUsed: selection.audioTier !== "preferred",
-    audioEvidence: selection.candidate.sourceKind === "torrent" ? "listing" : "probe",
+    audioEvidence: restored ? "probe" : audioLanguage ? "listing" : "none",
   };
   const subtitles = snapshot.policy.constraints.subtitles;
   if (subtitles.mode === "off") return { resolution };
@@ -133,7 +136,11 @@ const listingResolution = (
   const subtitleFallback = subtitles.fallback && "code" in subtitles.fallback ? subtitles.fallback.code : undefined;
   if (selection.subtitleTier === "preferred" || selection.subtitleTier === "fallback") {
     const wanted = selection.subtitleTier === "preferred" ? subtitlePreferred : subtitleFallback;
-    const external = externalSubtitles.find((subtitle) => subtitleLanguage(subtitle.lang) === wanted);
+    const external = [...(Array.isArray(stream.subtitles) ? stream.subtitles : []), ...externalSubtitles].find((subtitle) =>
+      directHttpUrl(subtitle?.url) && subtitleLanguage(subtitle.lang) === wanted);
+    if (!external && !restored) {
+      return subtitles.mode === "required" ? undefined : { resolution: { ...resolution, subtitleStatus: "missing" } };
+    }
     return {
       resolution: {
         ...resolution,
@@ -328,6 +335,7 @@ export async function verifyRulesAddonStreams(
     ? listingResolution(
       input.snapshot,
       outcome.selection,
+      selected.stream,
       input.externalSubtitles,
       outcome.observations.probesUsed,
     )

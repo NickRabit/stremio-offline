@@ -259,7 +259,7 @@ test("public rules expose separate film and episode size limits", () => {
   const balanced = profiles.find((profile) => profile.id === SOURCE_PROFILE_IDS.balanced);
   assert.deepEqual(balanced?.sizeLimits, {
     episodeBytes: 4_000_000_000,
-    movieBytes: 15_000_000_000,
+    movieBytes: 12_000_000_000,
   });
 });
 

@@ -361,6 +361,7 @@ const mount = async (options: {
   mediaServerAssertCurrent?: TvMediaServerDeps["sources"]["assertCurrent"];
   mediaServerReadSubtitle?: TvMediaServerDeps["sources"]["readSubtitle"];
   remoteLookupTimeoutMs?: number;
+  immediateMatch?: boolean;
   titlesGate?: () => Promise<void>;
   filesGate?: () => Promise<void>;
   homeOrder?: HomeOrderEntry[] | ((req: express.Request) => HomeOrderEntry[]);
@@ -678,7 +679,7 @@ const mount = async (options: {
       matched: async (authority, owner, libraryId, type, catalogId, signal, name) => {
         listedOwners.push(owner);
         // A real lookup takes time: the ticket is issued later than the owner was made.
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (!options.immediateMatch) await new Promise((resolve) => setTimeout(resolve, 5));
         mediaServerCalls.matched.push({ libraryId, type, id: catalogId, name });
         if (options.mediaServerMatched) return options.mediaServerMatched(authority, owner, libraryId, type, catalogId, signal, name);
         return [];
@@ -1839,9 +1840,11 @@ test("remote artwork is installation-bound, account-bound and reads through the 
 });
 
 test("IMDb streams run remote matches in parallel, bounded and before addon sources", async (t) => {
+  const secondStarted = deferred();
   let active = 0;
   let maximum = 0;
   const harness = await mount({
+    immediateMatch: true,
     remoteLookupTimeoutMs: 25,
     remoteStreams: async () => [{
       url: "https://addon.example/film.mp4",
@@ -1854,9 +1857,10 @@ test("IMDb streams run remote matches in parallel, bounded and before addon sour
       maximum = Math.max(maximum, active);
       try {
         if (libraryId === REMOTE) {
-          await new Promise((resolve) => setTimeout(resolve, 2));
+          await secondStarted.promise;
           return [publicRemoteStream(REMOTE, "movie.1")];
         }
+        secondStarted.resolve();
         await new Promise<void>((resolve) => {
           if (signal?.aborted) return resolve();
           signal?.addEventListener("abort", () => resolve(), { once: true });

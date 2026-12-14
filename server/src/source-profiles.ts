@@ -147,7 +147,7 @@ export const RULE_PRESETS: readonly RulePreset[] = Object.freeze([
     audio: { mode: "prefer", language: "mine", fallback: null },
     sizeGb: {
       episode: { min: null, max: 4 },
-      movie: { min: null, max: 15 },
+      movie: { min: null, max: 12 },
     },
     preference: ["language", "resolutionHigher", "addonOrder", "smaller"],
   }),

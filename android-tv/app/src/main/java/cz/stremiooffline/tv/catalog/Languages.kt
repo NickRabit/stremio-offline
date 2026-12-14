@@ -30,6 +30,17 @@ object Languages {
     Regex("\\b(hungarian|magyar|hun)\\b", RegexOption.IGNORE_CASE) to "hu",
   )
 
+  private val languageToken = (FLAGS.keys + WORDS.map { it.first.pattern }).joinToString("|")
+  private const val subtitleLabel = """\b(?:subtitles?|subs?|titulky|tit)\b"""
+  private val subtitleList = """(?:$languageToken)(?:[ ]*[,/][ ]*(?:$languageToken))*"""
+  private val subtitleField = Regex("""${subtitleLabel}[ ]*:[ ]*$subtitleList""", RegexOption.IGNORE_CASE)
+  private val subtitleLanguages = Regex(
+    """$subtitleList[ ._-]*$subtitleLabel|$subtitleLabel[ ._-]*$subtitleList""",
+    RegexOption.IGNORE_CASE,
+  )
+
+  fun audioText(text: String): String = subtitleLanguages.replace(subtitleField.replace(text, " "), " ")
+
   private val BINGE_CODES: Map<String, String> = mapOf(
     "cz" to "cs", "cs" to "cs", "cze" to "cs", "ces" to "cs", "czech" to "cs",
     "sk" to "sk", "slk" to "sk", "slovak" to "sk",

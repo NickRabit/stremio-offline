@@ -197,6 +197,24 @@ it("keeps local and addon rows without an error banner when remote libraries fai
   ]);
 });
 
+it("offers an editable 4K starting point without changing the default draft", async () => {
+  const posted: unknown[] = [];
+  await mount([preset], (url, method, body) => {
+    if (url !== "/api/admin/source-profiles" || method !== "POST") return undefined;
+    posted.push(body);
+    return json(custom, 201);
+  });
+  await clickText("Start from 4K template");
+  await setInput("Film to", "40");
+  await clickText("Save", dialog());
+  expect(posted).toEqual([{ name: "4K with language first", rules: rules({
+    resolution: { min: 720, max: 2160 },
+    sizeGb: { episode: { min: null, max: 12 }, movie: { min: null, max: 40 } },
+  }) }]);
+  await clickText("Add rules");
+  expect(dialog().querySelector<HTMLInputElement>('[aria-label="Film to"]')?.value).toBe("12");
+});
+
 it("maps every editor field to the exact rules body", async () => {
   const posted: unknown[] = [];
   await mount([preset], (url, method, body) => {
@@ -478,4 +496,24 @@ it("tells the caller after a rule was duplicated or deleted, so sort options rel
   await act(async () => { dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
   await flush();
   expect(onChanged).toHaveBeenCalledTimes(2);
+});
+
+it("creates an unlimited language-first 4K profile and removes subtitle priority when turned off", async () => {
+  const posted: unknown[] = [];
+  await mount([preset], (url, method, body) => {
+    if (url !== "/api/admin/source-profiles" || method !== "POST") return undefined;
+    posted.push(body);
+    return json(custom, 201);
+  });
+  await clickText("4K Maximum");
+  await clickText("Save", dialog());
+  expect(posted).toEqual([{ name: "4K Maximum", rules: rules({
+    resolution: { min: 1080, max: 2160 },
+    sizeGb: { episode: { min: null, max: null }, movie: { min: null, max: null } },
+    preference: ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"],
+  }) }]);
+  await clickText("4K Maximum");
+  await setSelect("Subtitles", "off");
+  await clickText("Save", dialog());
+  expect(posted[1]).toMatchObject({ rules: { subtitles: "off", preference: ["language", "resolutionHigher", "larger", "addonOrder"] } });
 });
