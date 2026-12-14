@@ -118,6 +118,7 @@ function fixture(options: {
   let watchlistList = options.list ? structuredClone(options.list) : undefined;
   const watchlistItems = ["tt1", "tt2"];
   const listStore = {
+    persistent: true,
     get: (listId: string) => watchlistList?.id === listId ? structuredClone(watchlistList) : undefined,
     ownedBy: (userId: string) => watchlistList && watchlistList.ownerId === userId ? [structuredClone(watchlistList)] : [],
     setSource: async (listId: string, source: ListSource | undefined) => {
@@ -355,4 +356,27 @@ test("startup cleanup drops queued entries whose link is gone and keeps the rest
   assert.deepEqual(state.revoked, []);
   assert.equal(state.links.size, 1);
   assert.deepEqual(Object.keys(state.data.trackerOutbox ?? {}), ["trakt"]);
+});
+
+const traktList = () => ({
+  id: "lst_trakt_watchlist",
+  ownerId: USER,
+  name: "Trakt watchlist",
+  sort: "manual" as const,
+  pinned: true,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  source: { kind: "trakt" as const, id: 1 as const, url: "https://trakt.tv/users/old/watchlist" },
+});
+
+test("linking another Trakt account unlinks the previous account's watchlist list", async () => {
+  const state = fixture({ watchlistListId: "lst_trakt_watchlist", list: traktList() });
+  await state.service.completeLink(USER, tokens, new AbortController().signal);
+  assert.equal(state.list()?.source, undefined);
+});
+
+test("an account that stops being an eligible adult has its Trakt list unlinked", async () => {
+  const state = fixture({ watchlistListId: "lst_trakt_watchlist", list: traktList() });
+  await state.service.forgetAccount(USER);
+  assert.equal(state.list()?.source, undefined);
 });

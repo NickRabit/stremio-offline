@@ -170,7 +170,9 @@ export class TrackerLinkStore {
         provider: link.provider,
         serviceUserId: link.serviceUserId,
       }, JSON.stringify(tokens));
-      const watchlistListId = link.watchlistListId ?? previous?.watchlistListId;
+      // The list belongs to the Trakt account that filled it, never to another one linked later.
+      const watchlistListId = link.watchlistListId
+        ?? (previous?.serviceUserId === link.serviceUserId ? previous.watchlistListId : undefined);
       const saved = {
         ...link,
         secretRef,

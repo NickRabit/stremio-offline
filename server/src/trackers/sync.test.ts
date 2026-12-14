@@ -226,8 +226,10 @@ function harness(options: {
     linkWrites: () => linkWrites,
     async run() {
       sync.request(USER);
-      for (let turn = 0; turn < 100; turn += 1) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+      // Real SQLite writes (the list tests) take more than a few turns when the suite is busy.
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 1));
         if (!sync.running(USER)) return;
       }
       throw new Error("Tracker sync did not finish.");

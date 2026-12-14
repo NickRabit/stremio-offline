@@ -601,6 +601,8 @@ export class TrackerSync {
           await this.deps.links.setWatchlistListId(run.userId, "trakt", adopted.id);
           return true;
         }
+        // An account at the list limit gets no list; the next change on Trakt tries again.
+        if (this.deps.lists.ownedBy(run.userId).length >= LIST_LIMITS.lists) return true;
         const created = await this.deps.lists.create(
           run.userId,
           { name: "Trakt watchlist", sort: "manual" },

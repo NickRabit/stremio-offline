@@ -126,6 +126,10 @@ export class TrackerService {
         throw new Error("The account is no longer eligible for Tracker links.");
       }
       try {
+        // Another Trakt account than the one linked now: its watchlist must not fill the list of
+        // the previous one.
+        const previous = this.deps.links.link(userId, "trakt");
+        if (previous && previous.serviceUserId !== me.slug) await this.unlinkTraktLists(userId);
         await this.deps.links.save({
           userId,
           provider: "trakt",
@@ -144,12 +148,23 @@ export class TrackerService {
     });
   }
 
+  /** Every list of this account that follows Trakt stops following it and keeps its titles. */
+  private async unlinkTraktLists(userId: string): Promise<void> {
+    if (!this.deps.lists.persistent) return;
+    for (const list of this.deps.lists.ownedBy(userId)) {
+      if (list.source?.kind === "trakt") await this.deps.lists.setSource(list.id, undefined);
+    }
+  }
+
   async disconnect(userId: string, provider: TrackerProvider): Promise<void> {
     this.deps.connect.cancel(userId);
     // Queued at once behind the cancel, so no delivery started in between can reach Trakt first.
     const cancelled = this.deps.gate.cancel(userId);
     await this.deps.gate.run(userId, async (signal) => {
       const link = this.deps.links.link(userId, provider);
+      // Before the link goes: a crash in between leaves a link and an unlinked list, never a
+      // list that follows a Trakt nothing reads any more.
+      await this.unlinkTraktLists(userId);
       if (link) {
         try {
           const tokens = await this.deps.links.tokens(userId, provider);
@@ -158,12 +173,6 @@ export class TrackerService {
           // Local removal still has to finish when the vault or Trakt cannot answer.
         }
         await this.deps.links.remove(userId, provider);
-      }
-      // Every list of this account that follows Trakt stops following it and keeps its titles.
-      for (const list of this.deps.lists.ownedBy(userId)) {
-        if (list.source?.kind === "trakt") {
-          await this.deps.lists.setSource(list.id, undefined);
-        }
       }
       await this.removeOutbox(userId, provider);
     });
@@ -182,6 +191,11 @@ export class TrackerService {
         } catch {
           // The local cleanup is the part that must not be lost.
         }
+      }
+      try {
+        await this.unlinkTraktLists(userId);
+      } catch {
+        // The links and outbox below are the part that must not be lost.
       }
       let lastError: unknown;
       for (let attempt = 0; attempt <= RETRY_WAITS_MS.length; attempt += 1) {
