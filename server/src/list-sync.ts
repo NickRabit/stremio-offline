@@ -30,7 +30,7 @@ export class ListSync {
   ) {}
 
   private due(list: StoredList): boolean {
-    if (!list.source) return false;
+    if (!list.source || list.source.kind !== "mdblist") return false;
     const latest = [list.source.syncedAt, list.source.errorAt]
       .map((value) => value === undefined ? Number.NaN : Date.parse(value))
       .filter((value) => Number.isFinite(value));
@@ -121,6 +121,7 @@ export class ListSync {
   private async run(listId: string): Promise<StoredList> {
     const list = this.store.get(listId);
     if (!list?.source) return list ?? Promise.reject(listNotFound());
+    if (list.source.kind !== "mdblist") return list;
     const expected = list.source.id;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), WAIT_MS);

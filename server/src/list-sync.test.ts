@@ -204,3 +204,30 @@ test("a scheduled sync without a key records noKey and keeps the items", async (
   assert.equal(calls, 0);
   assert.deepEqual(store.items("lst_no_key").map((item) => item.titleId), ["tt1"]);
 });
+
+test("ListSync ignores Trakt lists without calling MDBList", async (t) => {
+  const { store } = await fixture(t);
+  const list = await store.create("owner", { name: "Trakt watchlist", sort: "manual" }, "2020-01-01T00:00:00.000Z", "lst_trakt", {
+    source: {
+      kind: "trakt",
+      id: 1,
+      url: "https://trakt.tv/users/ada/watchlist",
+    },
+    items: [{
+      type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] },
+    }],
+  });
+  let calls = 0;
+  const sync = new ListSync(store, () => "secret", async () => {
+    calls += 1;
+    return listJson();
+  }, () => NOW);
+
+  sync.scheduleIfDue(list);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const current = await sync.syncNow(list.id, new AbortController().signal);
+
+  assert.equal(calls, 0);
+  assert.equal(current.source?.kind, "trakt");
+  assert.deepEqual(store.items(list.id).map((item) => item.titleId), ["tt1"]);
+});

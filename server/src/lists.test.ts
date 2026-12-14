@@ -288,6 +288,31 @@ test("migration 22 adds source and malformed JSON reads as unlinked without a re
   assert.equal(stored?.source, "{");
 });
 
+test("a stored Trakt source loads and an unknown source kind is rejected", async (t) => {
+  const state = await fixture(t);
+  const traktSource = {
+    kind: "trakt",
+    id: 1,
+    url: "https://trakt.tv/users/ada/watchlist",
+    syncedAt: "2026-01-01T00:00:00.000Z",
+  };
+  for (const [id, source] of [
+    ["lst_trakt_source", traktSource],
+    ["lst_unknown_source", { kind: "other", id: 1, url: "https://example.test/list" }],
+  ] as const) {
+    await state.database.run(
+      "INSERT INTO lists (id, owner_user_id, name, description, sort, pinned, created_at, updated_at, source) VALUES (?, ?, ?, NULL, ?, 0, ?, ?, ?)",
+      [id, "owner", id, "manual", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", JSON.stringify(source)],
+    );
+  }
+  const lists = new ListStore();
+  lists.attachDatabase(state.database);
+  await lists.load();
+
+  assert.deepEqual(lists.get("lst_trakt_source")?.source, traktSource);
+  assert.equal(lists.get("lst_unknown_source")?.source, undefined);
+});
+
 test("update carries a linked source into the in-memory list", async (t) => {
   const { database } = await fixture(t);
   const lists = new ListStore();

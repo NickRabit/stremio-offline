@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
 import type { Follow } from "../follows.js";
+import { ListStore } from "../lists.js";
+import { openAppDatabase } from "../storage/app-database.js";
 import type { State, Store } from "../store.js";
 import { emptyUserData, type UserData } from "../users.js";
 import { watchedItemKey, watchedItemsOf } from "../watch-history.js";
@@ -12,6 +17,8 @@ import {
   type Page,
   type TraktClient,
   type TraktHistoryEvent,
+  type TraktIds,
+  type TraktWatchlistItem,
   type TraktWatchedMovie,
   type TraktWatchedShow,
 } from "./trakt-client.js";
@@ -78,6 +85,7 @@ interface Harness {
     lastActivities: TraktClient["lastActivities"];
     watchedMovies: TraktClient["watchedMovies"];
     watchedShows: TraktClient["watchedShows"];
+    watchlist: TraktClient["watchlist"];
     history: TraktClient["history"];
     addHistory: TraktClient["addHistory"];
   };
@@ -95,7 +103,12 @@ function harness(options: {
   lastActivities?: TraktClient["lastActivities"];
   watchedMovies?: TraktClient["watchedMovies"];
   watchedShows?: TraktClient["watchedShows"];
+  watchlist?: TraktClient["watchlist"];
   history?: TraktClient["history"];
+  lists?: ListStore;
+  newListId?: () => string;
+  watchlistListId?: string;
+  serviceUserName?: string;
   clock?: () => number;
   follows?: (id: string) => Follow | undefined;
   episodes?: (userId: string, seriesId: string, signal: AbortSignal) => Promise<{
@@ -109,11 +122,12 @@ function harness(options: {
     userId: USER,
     provider: "trakt",
     serviceUserId: "trakt-user",
-    serviceUserName: "ada",
+    serviceUserName: options.serviceUserName ?? "ada",
     secretRef: "secret",
     expiresAt: FUTURE,
     state: "ok",
     linkedAt: "2026-01-01T00:00:00.000Z",
+    ...(options.watchlistListId === undefined ? {} : { watchlistListId: options.watchlistListId }),
     ...(options.sync ? { sync: { ...options.sync } } : {}),
   };
   const userData: Record<string, UserData> = { [USER]: data };
@@ -155,6 +169,11 @@ function harness(options: {
       linkWrites += 1;
       if (link) link = { ...link, sync: { ...sync } };
     },
+    setWatchlistListId: async (_userId: string, _provider: "trakt", listId: string) => {
+      if (!link || link.watchlistListId !== undefined) return;
+      linkWrites += 1;
+      link = { ...link, watchlistListId: listId };
+    },
     setState: async (_userId: string, _provider: "trakt", value: "ok" | "needs-sign-in" | "limit") => {
       if (link) link = { ...link, state: value };
     },
@@ -168,12 +187,14 @@ function harness(options: {
     })),
     watchedMovies: options.watchedMovies ?? (async () => page([])),
     watchedShows: options.watchedShows ?? (async () => page([])),
+    watchlist: options.watchlist ?? (async () => page([])),
     history: options.history ?? (async () => page<TraktHistoryEvent>([])),
     addHistory: async () => {
       throw new Error("Tracker sync must never send to Trakt.");
     },
   };
   const gate = new LifecycleGate();
+  let listSequence = 0;
   const sync = new TrackerSync({
     store,
     links,
@@ -184,6 +205,8 @@ function harness(options: {
       findByMeta: (_userId, type, id) => type === "series" ? options.follows?.(id) : undefined,
     },
     episodes: options.episodes ?? (async () => undefined),
+    lists: options.lists ?? ({ persistent: false } as ListStore),
+    newListId: options.newListId ?? (() => `lst_${(++listSequence).toString(16).padStart(12, "0")}`),
     clock: options.clock ?? (() => NOW),
     setTimer: (fn) => {
       queueMicrotask(fn);
@@ -203,14 +226,44 @@ function harness(options: {
     linkWrites: () => linkWrites,
     async run() {
       sync.request(USER);
-      for (let turn = 0; turn < 100; turn += 1) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+      // Real SQLite writes (the list tests) take more than a few turns when the suite is busy.
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 1));
         if (!sync.running(USER)) return;
       }
       throw new Error("Tracker sync did not finish.");
     },
   };
 }
+
+async function persistentLists(t: TestContext): Promise<ListStore> {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), "tracker-sync-lists-"));
+  const database = await openAppDatabase({ dataDir });
+  const lists = new ListStore();
+  lists.attachDatabase(database);
+  await lists.load();
+  t.after(async () => {
+    await database.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  return lists;
+}
+
+const listedMovie = (
+  listedAt: string,
+  title: string,
+  ids: TraktIds,
+  year?: number,
+): TraktWatchlistItem => ({
+  listedAt,
+  movie: { title, ...(year === undefined ? {} : { year }), ids },
+});
+
+const listedShow = (listedAt: string, title: string, ids: TraktIds): TraktWatchlistItem => ({
+  listedAt,
+  show: { title, ids },
+});
 
 test("a full run imports a film and every watched episode and stores the cursor", async () => {
   let fullLists = 0;
@@ -728,6 +781,8 @@ test("a disconnect between pages stops before the next page and does not store s
     accountActive: () => true,
     follows: { findByMeta: () => undefined },
     episodes: async () => undefined,
+    lists: { persistent: false } as ListStore,
+    newListId: () => "lst_unused",
     clock: () => NOW,
     setTimer: (fn) => { queueMicrotask(fn); return undefined; },
   });
@@ -913,4 +968,317 @@ test("a request while a run is still finishing runs again when it ends", async (
   release();
   for (let turn = 0; turn < 100 && reads < 2; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(reads, 2);
+});
+
+test("the first watchlist sync creates one pinned list with Trakt items newest first", async (t) => {
+  const lists = await persistentLists(t);
+  const reads: string[] = [];
+  const fixture = harness({
+    lists,
+    newListId: () => "lst_trakt_watchlist",
+    serviceUserName: "Ada Lovelace",
+    lastActivities: async () => ({ watchlistAt: "2026-01-10T00:00:00.000Z" }),
+    watchlist: async (_token, kind, pageNumber) => {
+      reads.push(`${kind}:${pageNumber}`);
+      if (kind === "movies") {
+        return page([
+          listedMovie("2026-01-02T00:00:00.000Z", "Old film", { imdb: "tt1" }, 2020),
+          listedMovie("2026-01-05T00:00:00.000Z", "New film", { imdb: "tt3" }, 2024),
+        ]);
+      }
+      return page([
+        listedShow("2026-01-01T00:00:00.000Z", "Older series", { imdb: "tt30", tmdb: 30 }),
+        listedShow("2026-01-04T00:00:00.000Z", "Newer series", { tmdb: 20 }),
+      ]);
+    },
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(reads, ["movies:1", "shows:1"]);
+  const owned = lists.ownedBy(USER);
+  assert.equal(owned.length, 1);
+  const list = owned[0]!;
+  assert.equal(list.id, "lst_trakt_watchlist");
+  assert.equal(list.name, "Trakt watchlist");
+  assert.equal(list.sort, "manual");
+  assert.equal(list.pinned, true);
+  assert.deepEqual(list.source, {
+    kind: "trakt",
+    id: 1,
+    url: "https://trakt.tv/users/Ada%20Lovelace/watchlist",
+    syncedAt: new Date(NOW).toISOString(),
+    skipped: 0,
+    truncated: false,
+  });
+  assert.deepEqual(lists.items(list.id).map(({ type, titleId, name, year, position, origins }) => ({
+    type, titleId, name, year, position, origins,
+  })), [
+    { type: "movie", titleId: "tt3", name: "New film", year: "2024", position: 0, origins: { catalog: true, remote: [] } },
+    { type: "series", titleId: "tmdb:20", name: "Newer series", year: undefined, position: 1, origins: { catalog: true, remote: [] } },
+    { type: "movie", titleId: "tt1", name: "Old film", year: "2020", position: 2, origins: { catalog: true, remote: [] } },
+    { type: "series", titleId: "tt30", name: "Older series", year: undefined, position: 3, origins: { catalog: true, remote: [] } },
+  ]);
+  assert.equal(fixture.link()?.watchlistListId, list.id);
+  assert.equal(fixture.link()?.sync?.watchlistAt, "2026-01-10T00:00:00.000Z");
+  assert.equal(JSON.stringify(list).includes("trakt-user"), false);
+  assert.equal(JSON.stringify(list).includes("accessToken"), false);
+});
+
+test("an unchanged watchlist marker reads no watchlist page and writes nothing", async (t) => {
+  const lists = await persistentLists(t);
+  const watchlistAt = "2026-01-10T00:00:00.000Z";
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_same", {
+    source: {
+      kind: "trakt",
+      id: 1,
+      url: "https://trakt.tv/users/ada/watchlist",
+      syncedAt: "2026-01-01T00:00:00.000Z",
+    },
+    items: [{ type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] } }],
+  });
+  const before = structuredClone(list);
+  let reads = 0;
+  const fixture = harness({
+    lists,
+    watchlistListId: list.id,
+    sync: {
+      at: "2026-01-09T12:00:00.000Z",
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt,
+      imported: 0,
+      skipped: 0,
+    },
+    lastActivities: async () => ({
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt,
+    }),
+    watchlist: async () => {
+      reads += 1;
+      return page([]);
+    },
+  });
+
+  await fixture.run();
+
+  assert.equal(reads, 0);
+  assert.equal(fixture.writes(), 0);
+  assert.equal(fixture.linkWrites(), 0);
+  assert.deepEqual(lists.get(list.id), before);
+  assert.deepEqual(lists.items(list.id).map((item) => item.titleId), ["tt1"]);
+});
+
+test("a changed watchlist marker commits additions and removals to the same list", async (t) => {
+  const lists = await persistentLists(t);
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_changed", {
+    source: {
+      kind: "trakt",
+      id: 1,
+      url: "https://trakt.tv/users/ada/watchlist",
+      syncedAt: "2026-01-01T00:00:00.000Z",
+    },
+    items: [
+      { type: "movie", titleId: "ttold", name: "Old", origins: { catalog: true, remote: [] } },
+      { type: "movie", titleId: "ttkeep", name: "Keep", origins: { catalog: true, remote: [] } },
+    ],
+  });
+  const fixture = harness({
+    lists,
+    watchlistListId: list.id,
+    sync: {
+      at: "2026-01-09T12:00:00.000Z",
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt: "2026-01-09T00:00:00.000Z",
+      imported: 0,
+      skipped: 0,
+    },
+    lastActivities: async () => ({
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt: "2026-01-10T00:00:00.000Z",
+    }),
+    watchlist: async (_token, kind) => kind === "movies"
+      ? page([
+        listedMovie("2026-01-08T00:00:00.000Z", "Keep", { imdb: "tt3" }),
+        listedMovie("2026-01-09T00:00:00.000Z", "New", { imdb: "tt2" }),
+      ])
+      : page([]),
+  });
+
+  await fixture.run();
+
+  assert.equal(lists.ownedBy(USER).length, 1);
+  assert.deepEqual(lists.items(list.id).map(({ titleId, position }) => ({ titleId, position })), [
+    { titleId: "tt2", position: 0 },
+    { titleId: "tt3", position: 1 },
+  ]);
+  const updated = lists.get(list.id)!;
+  assert.equal(updated.source?.kind, "trakt");
+  assert.equal(updated.source?.syncedAt, new Date(NOW).toISOString());
+  assert.equal(updated.source?.skipped, 0);
+  assert.equal(updated.source?.truncated, false);
+  assert.equal(fixture.link()?.sync?.watchlistAt, "2026-01-10T00:00:00.000Z");
+});
+
+test("a deleted or unlinked Trakt list is never recreated or written", async (t) => {
+  const lists = await persistentLists(t);
+  const oldSync: TrackerSyncState = {
+    at: "2026-01-09T12:00:00.000Z",
+    moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+    episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+    watchlistAt: "2026-01-09T00:00:00.000Z",
+    imported: 0,
+    skipped: 0,
+  };
+  const changedActivities: TraktClient["lastActivities"] = async () => ({
+    moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+    episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+    watchlistAt: "2026-01-10T00:00:00.000Z",
+  });
+
+  const deleted = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_deleted", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+    items: [{ type: "movie", titleId: "tt1", name: "One", origins: { catalog: true, remote: [] } }],
+  });
+  await lists.remove(deleted.id);
+  let deletedReads = 0;
+  const deletedFixture = harness({
+    lists,
+    watchlistListId: deleted.id,
+    sync: oldSync,
+    lastActivities: changedActivities,
+    watchlist: async () => {
+      deletedReads += 1;
+      return page([]);
+    },
+  });
+  await deletedFixture.run();
+  assert.equal(deletedReads, 0);
+  assert.equal(lists.get(deleted.id), undefined);
+  assert.equal(deletedFixture.link()?.watchlistListId, deleted.id);
+
+  const unlinked = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_unlinked", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+    items: [{ type: "movie", titleId: "ttkeep", name: "Keep", origins: { catalog: true, remote: [] } }],
+  });
+  await lists.setSource(unlinked.id, undefined);
+  const before = structuredClone(lists.get(unlinked.id));
+  let unlinkedReads = 0;
+  const unlinkedFixture = harness({
+    lists,
+    watchlistListId: unlinked.id,
+    sync: oldSync,
+    lastActivities: changedActivities,
+    watchlist: async () => {
+      unlinkedReads += 1;
+      return page([]);
+    },
+  });
+  await unlinkedFixture.run();
+
+  assert.equal(unlinkedReads, 0);
+  assert.deepEqual(lists.get(unlinked.id), before);
+  assert.equal(lists.get(unlinked.id)?.source, undefined);
+  assert.deepEqual(lists.items(unlinked.id).map((item) => item.titleId), ["ttkeep"]);
+});
+
+test("a disconnect during the watchlist read writes no list", async (t) => {
+  const lists = await persistentLists(t);
+  let entered!: () => void;
+  const reading = new Promise<void>((resolve) => { entered = resolve; });
+  let aborted = false;
+  const fixture = harness({
+    lists,
+    lastActivities: async () => ({ watchlistAt: "2026-01-10T00:00:00.000Z" }),
+    watchlist: async (_token, _kind, _page, signal) => {
+      entered();
+      await new Promise<void>((_resolve, reject) => {
+        const stop = () => {
+          aborted = true;
+          reject(signal?.reason ?? new Error("aborted"));
+        };
+        if (signal?.aborted) stop();
+        else signal?.addEventListener("abort", stop, { once: true });
+      });
+      return page([]);
+    },
+  });
+
+  fixture.sync.request(USER);
+  await reading;
+  fixture.setActive(false);
+  await fixture.gate.cancel(USER);
+  for (let turn = 0; turn < 20; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(aborted, true);
+  assert.equal(lists.ownedBy(USER).length, 0);
+  assert.equal(fixture.link()?.watchlistListId, undefined);
+  assert.equal(fixture.link()?.sync, undefined);
+});
+
+test("a failed watchlist read stores no cursor and leaves the list as it was", async (t) => {
+  const lists = await persistentLists(t);
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_failed", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist", syncedAt: "2026-01-01T00:00:00.000Z" },
+    items: [{ type: "movie", titleId: "ttold", name: "Old", origins: { catalog: true, remote: [] } }],
+  });
+  const beforeList = structuredClone(lists.get(list.id));
+  const beforeItems = structuredClone(lists.items(list.id));
+  const beforeSync: TrackerSyncState = {
+    at: "2026-01-09T12:00:00.000Z",
+    moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+    episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+    watchlistAt: "2026-01-09T00:00:00.000Z",
+    imported: 0,
+    skipped: 0,
+  };
+  let reads = 0;
+  const fixture = harness({
+    lists,
+    watchlistListId: list.id,
+    sync: beforeSync,
+    lastActivities: async () => ({
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt: "2026-01-10T00:00:00.000Z",
+    }),
+    watchlist: async () => {
+      reads += 1;
+      throw new TraktError(503, "server");
+    },
+  });
+
+  await fixture.run();
+
+  assert.equal(reads, 1);
+  assert.equal(fixture.linkWrites(), 0);
+  assert.deepEqual(fixture.link()?.sync, beforeSync);
+  assert.deepEqual(lists.get(list.id), beforeList);
+  assert.deepEqual(lists.items(list.id), beforeItems);
+});
+
+test("a Trakt list the link never recorded is taken over, not created a second time", async (t) => {
+  const lists = await persistentLists(t);
+  await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_orphan", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+  });
+  const fixture = harness({
+    lists,
+    newListId: () => "lst_second",
+    lastActivities: async () => ({ watchlistAt: "2026-01-10T00:00:00.000Z" }),
+    watchlist: async (_token, kind) => page(kind === "movies"
+      ? [listedMovie("2026-01-05T00:00:00.000Z", "New film", { imdb: "tt3" }, 2024)]
+      : []),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(lists.ownedBy(USER).map((list) => list.id), ["lst_orphan"]);
+  assert.deepEqual(lists.items("lst_orphan").map((item) => item.titleId), ["tt3"]);
+  assert.equal(fixture.link()?.watchlistListId, "lst_orphan");
+  assert.equal(lists.items("lst_orphan")[0]?.poster, "https://images.metahub.space/poster/small/tt3/img");
+  assert.equal(lists.get("lst_orphan")?.pinned, true);
 });

@@ -5,6 +5,7 @@ export interface TrackerSyncState {
   at: string;
   moviesWatchedAt?: string;
   episodesWatchedAt?: string;
+  watchlistAt?: string;
   imported: number;
   skipped: number;
 }
@@ -18,6 +19,7 @@ export interface TrackerLink {
   expiresAt: string;
   state: TrackerLinkState;
   linkedAt: string;
+  watchlistListId?: string;
   sync?: TrackerSyncState;
 }
 

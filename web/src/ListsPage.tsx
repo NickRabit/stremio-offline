@@ -22,6 +22,10 @@ import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import type { ListItemView, ListSort, ListSummary, TileShape } from "./types";
 
+/** How long Refresh on a Trakt list waits for the Trakt sync, and how often it asks. */
+export const TRAKT_WAIT_MS = 60_000;
+export const TRAKT_POLL_MS = 1_500;
+
 interface ListsPageProps {
   /** The poster or landscape frame, kept per account like the other overview pages. */
   shape: TileShape;
@@ -227,6 +231,15 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     }
   };
 
+  const traktSyncDone = async () => {
+    const deadline = Date.now() + TRAKT_WAIT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, TRAKT_POLL_MS));
+      const overview = await api.trackers().catch(() => undefined);
+      if (!overview?.links.find((link) => link.provider === "trakt")?.syncing) return;
+    }
+  };
+
   const refresh = async () => {
     if (!current || refreshing) return;
     setRefreshing(true);
@@ -235,6 +248,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     setOutsideNotice("");
     try {
       replaceSummary(await api.syncList(current.id));
+      // A Trakt list is refreshed by the account's Trakt sync, which runs on its own: wait for it.
+      if (current.source?.kind === "trakt") await traktSyncDone();
       const answer = await api.list(current.id);
       setCurrent(answer.list);
       setItems(answer.items);
@@ -248,7 +263,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
   };
 
   const unlink = async () => {
-    if (!current || !window.confirm(t("lists.linked.unlinkConfirm"))) return;
+    if (!current) return;
+    const confirmation = current.source?.kind === "trakt"
+      ? "lists.linkedTrakt.unlinkConfirm"
+      : "lists.linked.unlinkConfirm";
+    if (!window.confirm(t(confirmation))) return;
     setError("");
     setOutsideNotice("");
     try {
@@ -298,7 +317,9 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
             ? <PosterMosaic posters={list.posters.slice(0, 4)} label={t("lists.count", { count: list.count })} fallback={<ListVideo/>}/>
             : <TileArt shape={shape} poster={list.posters[0]} fallback={<ListVideo/>}/>}
           {list.pinned && <i className="fav-mark list-pin-mark" title={t("lists.pinned")} aria-label={t("lists.pinned")}><Pin/></i>}
-          {list.source && <i className="browse-badge">{t("lists.linked")}</i>}
+          {list.source && <i className="browse-badge">
+            {t(list.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")}
+          </i>}
         </span>
         <strong>{list.name}</strong>
         <small>{caption(list)}</small>
@@ -374,11 +395,13 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
           <h2>{current.name}</h2>
           {current.source && <div className="list-linked-status">
             <a className="scope-badge" href={current.source.url} target="_blank" rel="noreferrer">
-              {t("lists.linked")} <ExternalLink/>
+              {t(current.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")} <ExternalLink/>
             </a>
             <span>
               {current.source.error
-                ? t(`lists.linked.error.${current.source.error}` as Parameters<typeof t>[0])
+                ? current.source.kind === "trakt"
+                  ? t("lists.linkedTrakt.error.unavailable")
+                  : t(`lists.linked.error.${current.source.error}` as Parameters<typeof t>[0])
                 : current.source.syncedAt
                   ? t("lists.linked.updated", { when: relativeAge(current.source.syncedAt, Date.now(), localeTag(locale)) })
                   : t("lists.linked.never")}

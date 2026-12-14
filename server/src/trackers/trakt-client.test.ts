@@ -228,6 +228,83 @@ test("read methods paginate, use API auth headers and drop malformed entries", a
   }
 });
 
+test("lastActivities reads watchlist.updated_at and falls back to the later watchlisted_at", async () => {
+  let activities: unknown = {
+    watchlist: { updated_at: "2026-02-03T00:00:00.000Z" },
+    movies: { watchlisted_at: "2026-02-01T00:00:00.000Z" },
+    shows: { watchlisted_at: "2026-02-02T00:00:00.000Z" },
+  };
+  const trakt = client(async () => json(activities));
+
+  assert.deepEqual(await trakt.lastActivities("access"), {
+    watchlistAt: "2026-02-03T00:00:00.000Z",
+  });
+
+  activities = {
+    movies: { watchlisted_at: "2026-02-01T00:00:00.000Z" },
+    shows: { watchlisted_at: "2026-02-04T00:00:00.000Z" },
+  };
+  assert.deepEqual(await trakt.lastActivities("access"), {
+    watchlistAt: "2026-02-04T00:00:00.000Z",
+  });
+});
+
+test("watchlist parses films and shows and counts entries without a title or usable id as dropped", async () => {
+  const calls: Array<{ url: URL; init: RequestInit }> = [];
+  const trakt = client(async (url, init = {}) => {
+    calls.push({ url: new URL(url), init });
+    if (url.includes("/sync/watchlist/movies")) {
+      return pageJson([
+        {
+          listed_at: "2026-02-03T00:00:00.000Z",
+          movie: { title: "Film", year: 2024, ids: { imdb: "tt123", tmdb: 10 } },
+        },
+        {
+          listed_at: "2026-02-02T00:00:00.000Z",
+          movie: { ids: { imdb: "tt456" } },
+        },
+        {
+          listed_at: "2026-02-01T00:00:00.000Z",
+          movie: { title: "No usable id", ids: { imdb: "bad", tmdb: 0 } },
+        },
+      ], 2);
+    }
+    return pageJson([{
+      listed_at: "2026-02-04T00:00:00.000Z",
+      show: { title: "Series", ids: { tmdb: 20 } },
+    }]);
+  });
+
+  const movies = await trakt.watchlist("access", "movies", 2);
+  const shows = await trakt.watchlist("access", "shows", 3);
+
+  assert.equal(movies.pageCount, 2);
+  assert.equal(movies.dropped, 2);
+  assert.deepEqual(movies.items, [{
+    listedAt: "2026-02-03T00:00:00.000Z",
+    movie: { title: "Film", year: 2024, ids: { imdb: "tt123", tmdb: 10 } },
+  }]);
+  assert.equal(shows.dropped, 0);
+  assert.deepEqual(shows.items, [{
+    listedAt: "2026-02-04T00:00:00.000Z",
+    show: { title: "Series", ids: { tmdb: 20 } },
+  }]);
+
+  assert.equal(calls[0]!.url.pathname, "/sync/watchlist/movies");
+  assert.equal(calls[0]!.url.searchParams.get("page"), "2");
+  assert.equal(calls[0]!.url.searchParams.get("limit"), "250");
+  assert.equal(calls[1]!.url.pathname, "/sync/watchlist/shows");
+  assert.equal(calls[1]!.url.searchParams.get("page"), "3");
+  assert.equal(calls[1]!.url.searchParams.get("limit"), "250");
+  for (const { init } of calls) {
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers.authorization, "Bearer access");
+    assert.equal(headers["trakt-api-version"], "2");
+    assert.equal(headers["trakt-api-key"], "client-id");
+    assert.equal(headers["user-agent"], "stremio-offline/test");
+  }
+});
+
 test("read methods reject a non-array page and map delivery failures", async () => {
   await assert.rejects(client(async () => json({ not: "items" })).watchedMovies("access", 1),
     (error: unknown) => error instanceof TraktError && error.status === 200 && error.code === "server");
@@ -265,6 +342,7 @@ test("every method rejects without a client id before calling fetch", async () =
     () => trakt.lastActivities("access"),
     () => trakt.watchedMovies("access", 1),
     () => trakt.watchedShows("access", 1),
+    () => trakt.watchlist("access", "movies", 1),
     () => trakt.history("access", "movies", "2026-01-01T00:00:00.000Z", 1),
   ]) {
     await assert.rejects(work(), (error: unknown) =>

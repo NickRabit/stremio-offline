@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { AppError } from "./errors.js";
 import { MEDIA_SERVER_KINDS, type MediaServerKind } from "./media-server-types.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
@@ -6,13 +7,14 @@ import type { UserRecord } from "./users.js";
 export type ListSort = "manual" | "added" | "year" | "name";
 export const LIST_SORTS: readonly ListSort[] = ["manual", "added", "year", "name"];
 export const LIST_LIMITS = { lists: 200, items: 1000, name: 100, description: 1000 } as const;
+export const newListId = (): string => `lst_${randomBytes(6).toString("hex")}`;
 
 export interface ListOrigins {
   catalog: boolean;
   remote: string[];
 }
 
-export interface ListSource {
+export interface MdblistListSource {
   kind: "mdblist";
   id: number;
   url: string;
@@ -23,6 +25,19 @@ export interface ListSource {
   skipped?: number;
   truncated?: boolean;
 }
+
+export interface TraktListSource {
+  kind: "trakt";
+  id: 1;
+  url: string;
+  syncedAt?: string;
+  error?: "unavailable";
+  errorAt?: string;
+  skipped?: number;
+  truncated?: boolean;
+}
+
+export type ListSource = MdblistListSource | TraktListSource;
 
 export interface StoredList {
   id: string;
@@ -61,14 +76,23 @@ export interface ListSummary {
   posters: string[];
   updatedAt: string;
   shares?: Array<{ id: string; name: string }>;
-  source?: {
-    kind: "mdblist";
-    url: string;
-    syncedAt?: string;
-    error?: ListSource["error"];
-    skipped?: number;
-    truncated?: boolean;
-  };
+  source?:
+    | {
+      kind: "mdblist";
+      url: string;
+      syncedAt?: string;
+      error?: MdblistListSource["error"];
+      skipped?: number;
+      truncated?: boolean;
+    }
+    | {
+      kind: "trakt";
+      url: string;
+      syncedAt?: string;
+      error?: TraktListSource["error"];
+      skipped?: number;
+      truncated?: boolean;
+    };
 }
 
 export interface ListItemView {
@@ -152,10 +176,24 @@ const parseOrigins = (value: string): ListOrigins => {
 const parseSource = (value: string | null): ListSource | undefined => {
   if (value === null) return undefined;
   try {
-    const parsed = JSON.parse(value) as Partial<Record<keyof ListSource, unknown>> | null;
-    if (!parsed || parsed.kind !== "mdblist" || !Number.isSafeInteger(parsed.id) || Number(parsed.id) <= 0 || typeof parsed.url !== "string") {
+    const parsed = JSON.parse(value) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.url !== "string") {
       return undefined;
     }
+    if (parsed.kind === "trakt") {
+      if (parsed.id !== 1) return undefined;
+      return {
+        kind: "trakt",
+        id: 1,
+        url: parsed.url,
+        ...(typeof parsed.syncedAt === "string" ? { syncedAt: parsed.syncedAt } : {}),
+        ...(parsed.error === "unavailable" ? { error: parsed.error } : {}),
+        ...(typeof parsed.errorAt === "string" ? { errorAt: parsed.errorAt } : {}),
+        ...(typeof parsed.skipped === "number" && Number.isSafeInteger(parsed.skipped) && parsed.skipped >= 0 ? { skipped: parsed.skipped } : {}),
+        ...(typeof parsed.truncated === "boolean" ? { truncated: parsed.truncated } : {}),
+      };
+    }
+    if (parsed.kind !== "mdblist" || !Number.isSafeInteger(parsed.id) || Number(parsed.id) <= 0) return undefined;
     return {
       kind: "mdblist",
       id: Number(parsed.id),
@@ -429,11 +467,13 @@ export class ListStore {
       }
 
       if (!result.ok) {
-        const source: ListSource = {
-          ...current.source,
-          error: result.error,
-          errorAt: now,
-        };
+        let source: ListSource;
+        if (current.source.kind === "trakt") {
+          if (result.error !== "unavailable") throw new Error("A Trakt list can fail only as unavailable.");
+          source = { ...current.source, error: result.error, errorAt: now };
+        } else {
+          source = { ...current.source, error: result.error, errorAt: now };
+        }
         const [changed] = await this.database!.batch([{
           sql: SYNC_SOURCE_UPDATE,
           params: [JSON.stringify(source), listId, expectedSourceId],
