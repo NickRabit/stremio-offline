@@ -1489,5 +1489,14 @@ describe("LibraryTitleDetail saved position while the caller catches up", () => 
     render({ sources });
     expect(saved()).toBeNull();
   });
+
+  it("shows a watched title as watched on its icon, not only to screen readers", () => {
+    const watchedIcon = () => [...host.querySelectorAll<HTMLButtonElement>("button.detail-icon")]
+      .find((button) => button.textContent?.includes("Watched"))!;
+    render({ watched: true, onToggleWatched: vi.fn() });
+    expect(watchedIcon().classList.contains("on")).toBe(true);
+    render({ watched: false, onToggleWatched: vi.fn() });
+    expect(watchedIcon().classList.contains("on")).toBe(false);
+  });
 });
 

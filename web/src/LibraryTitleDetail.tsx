@@ -577,7 +577,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
             aria-label={progressPending ? t("common.loading") : t("player.playFromStart")}/>}
         {onToggleWatched
           ? <DetailIcon icon={watched === undefined ? <RotateCcw/> : <Check/>} label={t("detail.action.watched")}
-            aria-pressed={watched} disabled={watchedDisabled ?? false} aria-label={watchedName} title={watchedName} onClick={() => onToggleWatched()}/>
+            {...(watched ? { className: "on" } : {})} aria-pressed={watched} disabled={watchedDisabled ?? false} aria-label={watchedName} title={watchedName} onClick={() => onToggleWatched()}/>
           : <DetailIcon icon={<Check/>} label={t("detail.action.watched")} disabled aria-label={progressPending ? t("common.loading") : t("mediaServer.markWatched")}/>}
         {onDownloadToDevice && (canDownloadToDevice
           ? <DetailIcon icon={<Download/>} label={t("detail.action.device")} aria-label={t("library.downloadToDevice")} title={t("library.downloadToDevice")}
