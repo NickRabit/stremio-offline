@@ -547,7 +547,7 @@ test("invalid create attempts leave the profile catalogue unchanged", async (t) 
 });
 
 test("create and duplicate stop at the documented 50-profile limit", async (t) => {
-  const variants = Array.from({ length: 46 }, (_, index) => ({
+  const variants = Array.from({ length: 44 }, (_, index) => ({
     ...variant(),
     id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
     name: `Profile ${index}`,
@@ -717,6 +717,8 @@ test("the last rules profile cannot be deleted", async (t) => {
       SOURCE_PROFILE_IDS.best,
       SOURCE_PROFILE_IDS.smaller,
       SOURCE_PROFILE_IDS.myLanguage,
+      SOURCE_PROFILE_IDS.uhd,
+      SOURCE_PROFILE_IDS.maximum,
     ];
     state.userData![MEMBER]!.prefs.streamSort = `rule:${SOURCE_PROFILE_IDS.balanced}`;
   });

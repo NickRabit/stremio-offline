@@ -13,6 +13,8 @@ import type { StoredSourceProfile } from "./store.js";
 import type { AddonRecord } from "./types.js";
 import type { UserRecord } from "./users.js";
 
+export const SOURCE_PROFILE_LIMIT = 50;
+
 export const SOURCE_PROFILE_IDS = Object.freeze({
   recommended: "39de76cc-0ca0-4a5e-95ad-08927fb45410",
   providerPriority: "390a8b1a-85f6-4ded-9d7e-701a299720bb",
@@ -21,6 +23,8 @@ export const SOURCE_PROFILE_IDS = Object.freeze({
   best: "a02923f1-3457-478e-94b2-a0051f233de9",
   smaller: "2cb9cd41-d5dc-45cd-b765-a0f98149a5b1",
   myLanguage: "f57e4033-dafe-4d7c-88de-4def19014aac",
+  uhd: "ce90f1d6-9325-41c3-b715-2d01949d3a48",
+  maximum: "521db3b9-ba8c-4569-9d3c-110229caf439",
 } as const);
 
 export type SourceOperation = "play" | "downloadToLibrary" | "downloadToDevice";
@@ -181,10 +185,30 @@ export const RULE_PRESETS: readonly RulePreset[] = Object.freeze([
     },
     preference: ["resolutionHigher", "addonOrder", "smaller"],
   }),
+  preset(SOURCE_PROFILE_IDS.uhd, "rules.preset.uhd", {
+    ...commonPresetRules,
+    resolution: { min: 720, max: 2160 },
+    audio: { mode: "prefer", language: "mine", fallback: null },
+    sizeGb: {
+      episode: { min: null, max: 12 },
+      movie: { min: null, max: 45 },
+    },
+    preference: ["language", "resolutionHigher", "addonOrder", "smaller"],
+  }),
+  preset(SOURCE_PROFILE_IDS.maximum, "rules.preset.maximum", {
+    ...commonPresetRules,
+    resolution: { min: 1080, max: 2160 },
+    audio: { mode: "prefer", language: "mine", fallback: null },
+    sizeGb: {
+      episode: { min: null, max: null },
+      movie: { min: null, max: null },
+    },
+    preference: ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"],
+  }),
 ]);
 
 export function rulesForPreset(id: keyof Pick<typeof SOURCE_PROFILE_IDS,
-  "balanced" | "best" | "smaller" | "myLanguage">): DownloadRules {
+  "balanced" | "best" | "smaller" | "myLanguage" | "uhd" | "maximum">): DownloadRules {
   const found = RULE_PRESETS.find((candidate) => candidate.id === SOURCE_PROFILE_IDS[id]);
   if (!found) throw new Error(`Missing ${id} download rules preset.`);
   return structuredClone(found.rules);

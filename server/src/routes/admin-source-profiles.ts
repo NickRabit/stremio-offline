@@ -5,6 +5,7 @@ import { ForbiddenError } from "../roles.js";
 import {
   declaresStream,
   RULE_PRESETS,
+  SOURCE_PROFILE_LIMIT,
 } from "../source-profiles.js";
 import { parseDownloadRules, type DownloadRules } from "../download-rules.js";
 import { fallbackRulesProfileId } from "../stream-sort.js";
@@ -24,7 +25,6 @@ export interface AdminSourceProfilesHandlers {
 }
 
 const PRESET_IDS: ReadonlySet<string> = new Set(RULE_PRESETS.map((preset) => preset.id));
-const SOURCE_PROFILE_LIMIT = 50;
 
 const invalidProfile = (): AppError =>
   new AppError("The profile settings are not valid.", "err.sourceProfileInvalid", 400);
