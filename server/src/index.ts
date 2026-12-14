@@ -37,6 +37,7 @@ import { PlaybackManager, sourceTitle } from "./playback.js";
 import { publicAddon, publicAddonRestricted, restoreAddonHosts } from "./security.js";
 import { withProxiedArtwork } from "./addon-view.js";
 import { RestrictedError, restrictedMiddleware, restrictedMode } from "./restricted.js";
+import { heldTransports, testInstance } from "./test-instance.js";
 import { OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "./roles.js";
 import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
@@ -366,7 +367,7 @@ trackerService = new TrackerService({
   lists: listStore,
   accountActive: trackerAccountActive,
 });
-if (trackerLinks.enabled()) {
+if (trackerLinks.enabled() && !testInstance()) {
   trackerWorker.start();
   trackerSync.start();
   void trackerService.reconcile().catch((error: unknown) => {
@@ -391,7 +392,7 @@ if (database) {
 }
 await notifications.load();
 const vapid = vapidLoader(DATA_DIR);
-const notificationTransports = {
+const liveTransports = {
   ntfy: createNtfyTransport({ channel: () => notifications.ntfyChannel() }),
   push: createWebPushTransport({
     keys: vapid,
@@ -399,6 +400,7 @@ const notificationTransports = {
     log,
   }),
 };
+const notificationTransports = testInstance() ? heldTransports(liveTransports) : liveTransports;
 const notificationLanguage = (id: string) => store.prefs(id).uiLanguage;
 const security = new SecurityNotifier({
   database,
@@ -502,6 +504,7 @@ if (plexDevOverridesActive(plexDevOverrides)) {
 }
 reportProgress();
 if (restrictedMode()) log("INFO", "Restricted mode enabled");
+if (testInstance()) log("INFO", "Test instance: nothing that starts on its own reaches outside");
 if (database) images.attachDatabase(database);
 await images.load();
 reportProgress();
@@ -662,6 +665,7 @@ const existingLocalCopyDeps = (): ExistingLocalCopyDeps => ({
 });
 const queue = new DownloadQueue(() => store.settings().concurrentDownloads, () => store.settings().parallelPerProvider ?? 1, undefined, undefined, {
   segments: () => store.settings().downloadSegments ?? 1,
+  holdOnLoad: testInstance(),
   downloadWindow: () => store.settings().downloadWindow,
   speedLimit: () => (store.settings().downloadSpeedLimitMbps ?? 0) * 125_000,
   libraries: () => probedLibraries(),
@@ -1466,7 +1470,7 @@ const autoRefresh = async () => {
   await storeRefreshed(outcomes);
   await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
 };
-if (autoRefreshEnabled()) {
+if (autoRefreshEnabled() && !testInstance()) {
   setTimeout(() => {
     void autoRefresh();
     setInterval(() => void autoRefresh(), AUTO_REFRESH_CHECK_MS).unref();
@@ -3055,7 +3059,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => trackerWorker.kick(userId) });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); } });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -3396,7 +3400,7 @@ const libraryScan = new LibraryScan({
 const autoScanIntervalMs = Number(process.env.LIBRARY_AUTO_SCAN_INTERVAL_MS);
 // The switch in Settings is the user's; this one keeps a whole install (or a test
 // run) from ever reaching out on its own.
-const autoScanAllowed = process.env.LIBRARY_AUTO_SCAN !== "0";
+const autoScanAllowed = process.env.LIBRARY_AUTO_SCAN !== "0" && !testInstance();
 const libraryAutoScan = new LibraryAutoScan({
   enabled: () => autoScanAllowed && store.settings().libraryAutoScan,
   // One fingerprint per library, and an unreachable root is not in the list at all:
@@ -3499,12 +3503,13 @@ await queue.load();
 reportProgress();
 await libraryScan.load();
 reportProgress();
-await followService.reconcile();
+// Reconciling retries failed episodes and queues missing ones; a copy must not repeat that.
+if (!testInstance()) await followService.reconcile();
 reportProgress();
 if (autoScanAllowed) {
   libraryAutoScan.start();
 }
-followService.start();
+if (!testInstance()) followService.start();
 // History comes from the queue so the statistics do not start empty; finished jobs can
 // be deleted, though, so from now on a record of our own is kept. Only what predates that
 // record is filled in -- anything newer is already in it.
@@ -4031,7 +4036,8 @@ try {
   // Readiness is announced first: the warm-up only fills the walks, and nothing waits on it.
   void warmLibraryCaches();
   warmHomeCatalogs();
-  setInterval(warmHomeCatalogs, homeCatalogs.interval).unref();
+  // A copy keeps the addons' Home catalogues warm only while someone browses it.
+  if (!testInstance()) setInterval(warmHomeCatalogs, homeCatalogs.interval).unref();
   // The desktop shell holds the Mac awake while something streams or downloads; Docker has no
   // parent port.
   const activityPort = utilityParentPort();

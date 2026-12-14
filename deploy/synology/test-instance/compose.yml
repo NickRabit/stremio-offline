@@ -1,0 +1,39 @@
+# A test instance beside the real one, on a fresh copy of its data at every redeploy.
+# See docs/install-synology.md#a-test-instance-beside-the-real-one.
+#
+# Every media folder is mounted read-only, at the same container path the real instance
+# uses, so the copied libraries resolve and nothing here can change a real file.
+services:
+  stremio-offline:
+    image: ghcr.io/nickrabit/stremio-offline:latest
+    container_name: stremio-offline-test
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${STREMIO_OFFLINE_PORT:-18091}:8080"
+    environment:
+      TEST_INSTANCE: "1"
+      TZ: "${TZ:-Europe/Prague}"
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+      DATA_DIR: /data
+      DOWNLOAD_DIR: /downloads
+      LIBRARY_ROOTS: "${LIBRARY_ROOTS:-}"
+      ALLOW_ADDON_HOSTS: "${ALLOW_ADDON_HOSTS:-}"
+      PUBLIC_URL: "${PUBLIC_URL:-}"
+      TRUST_PROXY: "${TRUST_PROXY:-}"
+      VAAPI_DEVICE: "${VAAPI_DEVICE:-}"
+      RENDER_GID: "${RENDER_GID:-}"
+      LIBVA_DRIVER_NAME: "${LIBVA_DRIVER_NAME:-}"
+    devices:
+      - /dev/dri:/dev/dri
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    volumes:
+      - ./data:/data
+      - "${SOURCE_DOWNLOAD_PATH:?the real instance's download folder}:/downloads:ro"
+      - "${SOURCE_LIBRARY_PATH:?the real instance's second library disk}:/libraries/video:ro"
