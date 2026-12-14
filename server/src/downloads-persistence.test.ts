@@ -245,8 +245,14 @@ test("a test instance brings every unfinished job back paused and runs none of t
     const queued = await original.add("Queued", { url: url("queued") });
     const paused = await original.add("Paused", { url: url("paused") });
     await original.pause(paused.id);
+    const scheduled = await original.add("Scheduled", { url: url("scheduled") });
+    await original.pause(scheduled.id);
     await original.stop();
     assert.equal(original.get(queued.id)?.status, "queued", "a dropped connection is retried, not failed");
+    const stateFile = path.join(data, "downloads.json");
+    const saved = JSON.parse(await readFile(stateFile, "utf8")) as DownloadJob[];
+    for (const job of saved) if (job.id === scheduled.id) job.pauseReason = "schedule";
+    await writeFile(stateFile, JSON.stringify(saved));
 
     const copy = open(true);
     const before = requests;
@@ -255,6 +261,7 @@ test("a test instance brings every unfinished job back paused and runs none of t
       assert.equal(copy.get(queued.id)?.status, "paused");
       assert.equal(copy.get(queued.id)?.pauseReason, "user");
       assert.equal(copy.get(paused.id)?.status, "paused");
+      assert.equal(copy.get(scheduled.id)?.pauseReason, "user", "a window pause would resume itself inside the window");
       await new Promise((resolve) => setTimeout(resolve, 200));
       assert.equal(requests, before, "nothing starts on its own");
     } finally {

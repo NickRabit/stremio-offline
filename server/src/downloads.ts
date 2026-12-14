@@ -1380,7 +1380,8 @@ export class DownloadQueue {
     if (this.holdOnLoad) {
       let held = 0;
       for (const job of this.jobs) {
-        if (job.status !== "queued" && job.status !== "waiting") continue;
+        if (job.status === "completed" || job.status === "failed") continue;
+        if (job.status === "paused" && job.pauseReason === "user") continue;
         job.status = "paused";
         job.pauseReason = "user";
         held += 1;

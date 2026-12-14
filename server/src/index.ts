@@ -3503,7 +3503,8 @@ await queue.load();
 reportProgress();
 await libraryScan.load();
 reportProgress();
-await followService.reconcile();
+// Reconciling retries failed episodes and queues missing ones; a copy must not repeat that.
+if (!testInstance()) await followService.reconcile();
 reportProgress();
 if (autoScanAllowed) {
   libraryAutoScan.start();
