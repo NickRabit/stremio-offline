@@ -6,6 +6,8 @@ const PRESET_NAMES = {
   "rules.preset.best": "rules.preset.best",
   "rules.preset.smaller": "rules.preset.smaller",
   "rules.preset.myLanguage": "rules.preset.myLanguage",
+  "rules.preset.uhd": "rules.preset.uhd",
+  "rules.preset.maximum": "rules.preset.maximum",
 } as const satisfies Record<string, Key>;
 
 export type SourceProfileNameKey = keyof typeof PRESET_NAMES;

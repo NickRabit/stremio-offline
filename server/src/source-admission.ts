@@ -9,6 +9,7 @@ import {
   buildTemplatePolicy,
   isExecutableDownloadProfile,
   parseTemplateParameters,
+  RULE_PRESETS,
   SOURCE_PROFILE_IDS,
   type SourceOperation,
   type ProviderPriorityParameters,
@@ -331,8 +332,7 @@ const templateOfBuiltIn = (id: string): SourceProfileTemplate | undefined =>
       ? "travel"
       : id === SOURCE_PROFILE_IDS.providerPriority
         ? "providerPriority"
-        : ([SOURCE_PROFILE_IDS.balanced, SOURCE_PROFILE_IDS.best,
-            SOURCE_PROFILE_IDS.smaller, SOURCE_PROFILE_IDS.myLanguage] as readonly string[]).includes(id)
+        : RULE_PRESETS.some((preset) => preset.id === id)
           ? "rules"
           : undefined;
 

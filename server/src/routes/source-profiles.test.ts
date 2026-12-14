@@ -210,19 +210,11 @@ test("GET /api/source-profiles returns the fixed catalogue for an administrator"
     SOURCE_PROFILE_IDS.best,
     SOURCE_PROFILE_IDS.smaller,
     SOURCE_PROFILE_IDS.myLanguage,
+    SOURCE_PROFILE_IDS.uhd,
+    SOURCE_PROFILE_IDS.maximum,
   ]);
-  assert.deepEqual(profiles.map((profile) => Object.keys(profile).sort()), [
-    ["id", "nameKey", "operations", "policy", "revision", "sizeLimits", "template"],
-    ["id", "nameKey", "operations", "policy", "revision", "sizeLimits", "template"],
-    ["id", "nameKey", "operations", "policy", "revision", "sizeLimits", "template"],
-    ["id", "nameKey", "operations", "policy", "revision", "sizeLimits", "template"],
-  ]);
-  assert.deepEqual(profiles.map((profile) => profile.operations), [
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-  ]);
+  assert.deepEqual(profiles.map((profile) => Object.keys(profile).sort()), RULE_PRESETS.map(() => ["id", "nameKey", "operations", "policy", "revision", "sizeLimits", "template"]));
+  assert.deepEqual(profiles.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToLibrary", "downloadToDevice"]));
   assert.deepEqual(Object.keys(profiles[0]?.policy as Record<string, unknown>).sort(), [
     "constraints",
     "criteria",
@@ -262,30 +254,15 @@ test("GET /api/source-profiles filters current operation grants", async (t) => {
   t.after(harness.close);
 
   const playOnly = await api(harness.base, MEMBER);
-  assert.deepEqual(((await playOnly.json()) as { profiles: Array<{ operations: string[] }> }).profiles.map((profile) => profile.operations), [
-    ["play"],
-    ["play"],
-    ["play"],
-    ["play"],
-  ]);
+  assert.deepEqual(((await playOnly.json()) as { profiles: Array<{ operations: string[] }> }).profiles.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play"]));
 
   member.permissions.downloadToLibrary = true;
   const withLibrary = await api(harness.base, MEMBER);
-  assert.deepEqual(((await withLibrary.json()) as { profiles: Array<{ operations: string[] }> }).profiles.map((profile) => profile.operations), [
-    ["play", "downloadToLibrary"],
-    ["play", "downloadToLibrary"],
-    ["play", "downloadToLibrary"],
-    ["play", "downloadToLibrary"],
-  ]);
+  assert.deepEqual(((await withLibrary.json()) as { profiles: Array<{ operations: string[] }> }).profiles.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToLibrary"]));
 
   member.permissions.downloadToDevice = true;
   const withDevice = await api(harness.base, MEMBER);
-  assert.deepEqual(((await withDevice.json()) as { profiles: Array<{ operations: string[] }> }).profiles.map((profile) => profile.operations), [
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-  ]);
+  assert.deepEqual(((await withDevice.json()) as { profiles: Array<{ operations: string[] }> }).profiles.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToLibrary", "downloadToDevice"]));
 });
 
 test("GET /api/source-profiles reports only paths the current member can use", async (t) => {
@@ -301,22 +278,12 @@ test("GET /api/source-profiles reports only paths the current member can use", a
 
   harness.state.libraries = [localLibrary];
   const local = (await (await api(harness.base, MEMBER)).json()) as { profiles: Array<{ operations: string[] }> };
-  assert.deepEqual(local.profiles.map((profile) => profile.operations), [
-    ["play", "downloadToDevice"],
-    ["play", "downloadToDevice"],
-    ["play", "downloadToDevice"],
-    ["play", "downloadToDevice"],
-  ]);
+  assert.deepEqual(local.profiles.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToDevice"]));
 
   harness.state.libraries = [];
   harness.state.remoteLibraries = [remoteLibrary];
   const remote = (await (await api(harness.base, MEMBER)).json()) as { profiles: Array<{ operations: string[] }> };
-  assert.deepEqual(remote.profiles.map((profile) => profile.operations), [
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-  ]);
+  assert.deepEqual(remote.profiles.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToLibrary", "downloadToDevice"]));
 
   harness.state.remoteLibraries = [];
   const none = await api(harness.base, MEMBER);
@@ -336,7 +303,7 @@ test("GET /api/source-profiles never reveals same-name provider identity", async
   const response = await api(harness.base, MEMBER);
   const { text, body } = await rawBody(response);
   assert.equal(response.status, 200);
-  assert.equal((body.profiles as unknown[]).length, 4);
+  assert.equal((body.profiles as unknown[]).length, 6);
   assert.doesNotMatch(text, /private-key-one|private-key-two|Same display name/);
   assert.doesNotMatch(text, /manifest-/);
 });

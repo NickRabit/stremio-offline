@@ -197,20 +197,10 @@ it("keeps local and addon rows without an error banner when remote libraries fai
   ]);
 });
 
-it("offers an editable 4K starting point without changing the default draft", async () => {
-  const posted: unknown[] = [];
-  await mount([preset], (url, method, body) => {
-    if (url !== "/api/admin/source-profiles" || method !== "POST") return undefined;
-    posted.push(body);
-    return json(custom, 201);
-  });
-  await clickText("Start from 4K template");
-  await setInput("Film to", "40");
-  await clickText("Save", dialog());
-  expect(posted).toEqual([{ name: "4K with language first", rules: rules({
-    resolution: { min: 720, max: 2160 },
-    sizeGb: { episode: { min: null, max: 12 }, movie: { min: null, max: 40 } },
-  }) }]);
+it("lists both 4K presets and offers one creation action with a balanced draft", async () => {
+  await mount([preset, { ...preset, id: "uhd", nameKey: "rules.preset.uhd" }, { ...preset, id: "maximum", nameKey: "rules.preset.maximum" }]);
+  expect([...host.querySelectorAll(".source-profile-row strong")].map((node) => node.textContent)).toEqual(["Balanced", "4K", "4K Maximum"]);
+  expect(host.querySelectorAll(".setting-actions button")).toHaveLength(1);
   await clickText("Add rules");
   expect(dialog().querySelector<HTMLInputElement>('[aria-label="Film to"]')?.value).toBe("12");
 });
@@ -498,22 +488,19 @@ it("tells the caller after a rule was duplicated or deleted, so sort options rel
   expect(onChanged).toHaveBeenCalledTimes(2);
 });
 
-it("creates an unlimited language-first 4K profile and removes subtitle priority when turned off", async () => {
-  const posted: unknown[] = [];
-  await mount([preset], (url, method, body) => {
-    if (url !== "/api/admin/source-profiles" || method !== "POST") return undefined;
-    posted.push(body);
-    return json(custom, 201);
-  });
-  await clickText("4K Maximum");
-  await clickText("Save", dialog());
-  expect(posted).toEqual([{ name: "4K Maximum", rules: rules({
+it("removes subtitle priority when subtitles are turned off in 4K Maximum", async () => {
+  let patched: unknown;
+  const maximum = { ...preset, nameKey: "rules.preset.maximum", parameters: rules({
     resolution: { min: 1080, max: 2160 },
     sizeGb: { episode: { min: null, max: null }, movie: { min: null, max: null } },
     preference: ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"],
-  }) }]);
-  await clickText("4K Maximum");
+  }) };
+  await mount([maximum], (_url, method, body) => {
+    if (method === "PATCH") patched = body;
+    return undefined;
+  });
+  await clickText("Edit");
   await setSelect("Subtitles", "off");
   await clickText("Save", dialog());
-  expect(posted[1]).toMatchObject({ rules: { subtitles: "off", preference: ["language", "resolutionHigher", "larger", "addonOrder"] } });
+  expect(patched).toMatchObject({ rules: { subtitles: "off", preference: ["language", "resolutionHigher", "larger", "addonOrder"] } });
 });

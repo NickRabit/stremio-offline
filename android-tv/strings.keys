@@ -439,6 +439,8 @@ rules.preset.balanced
 rules.preset.best
 rules.preset.smaller
 rules.preset.myLanguage
+rules.preset.uhd
+rules.preset.maximum
 rules.audioPrefer
 rules.audioOnly
 rules.resolutionValue
