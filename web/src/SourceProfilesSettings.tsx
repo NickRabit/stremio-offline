@@ -165,24 +165,10 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
   const closeEditor = () => { if (!busy) { setSession(null); setDialogError(""); setCanReload(false); setAdvanced(false); } };
   const updateDraft = (draft: Draft) => setSession((current) => current ? { ...current, draft } : current);
   const updateRules = (rules: DownloadRules) => { if (session) updateDraft({ ...session.draft, rules }); };
-  const openCreate = (template: "balanced" | "uhd" | "maximum") => {
+  const openCreate = () => {
     setDialogError(""); setCanReload(false); setAdvanced(false);
     setDolbyVisionBeforeHdr(false);
-    const rules = blankRules();
-    let name = "";
-    if (template === "maximum") {
-      name = t("rules.maximum");
-      rules.resolution = { min: 1080, max: 2160 };
-      rules.sizeGb.episode.max = null;
-      rules.sizeGb.movie.max = null;
-      rules.preference = ["language", "subtitles", "resolutionHigher", "larger", "addonOrder"];
-    } else if (template === "uhd") {
-      name = t("rules.uhdName");
-      rules.resolution.max = 2160;
-      rules.sizeGb.episode.max = 12;
-      rules.sizeGb.movie.max = 45;
-    }
-    setSession({ kind: "create", builtIn: false, draft: { name, rules } });
+    setSession({ kind: "create", builtIn: false, draft: { name: "", rules: blankRules() } });
   };
   const openEdit = (profile: AdminSourceProfile) => {
     setDialogError(""); setCanReload(false); setAdvanced(false);
@@ -367,9 +353,7 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
       </li>;
     })}</ul>}
     <div className="setting-actions">
-      <button type="button" className="primary" onClick={() => openCreate("balanced")}>{t("rules.add")}</button>
-      <button type="button" onClick={() => openCreate("uhd")}>{t("rules.addUhd")}</button>
-      <button type="button" onClick={() => openCreate("maximum")}>{t("rules.maximum")}</button>
+      <button type="button" className="primary" onClick={openCreate}>{t("rules.add")}</button>
     </div>
 
     {session && draft && <DialogShell label={t(session.kind === "create" ? "rules.newTitle" : "rules.editTitle")}

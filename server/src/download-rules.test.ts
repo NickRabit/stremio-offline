@@ -152,6 +152,8 @@ test("each preset maps to the expected episode and movie policy", () => {
     "rules.preset.best",
     "rules.preset.smaller",
     "rules.preset.myLanguage",
+    "rules.preset.uhd",
+    "rules.preset.maximum",
   ]);
 });
 

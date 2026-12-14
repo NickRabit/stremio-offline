@@ -265,13 +265,15 @@ test("the download-rule presets seed once and deleted presets stay deleted", asy
         [SOURCE_PROFILE_IDS.best, "rules", 1],
         [SOURCE_PROFILE_IDS.smaller, "rules", 1],
         [SOURCE_PROFILE_IDS.myLanguage, "rules", 1],
+        [SOURCE_PROFILE_IDS.uhd, "rules", 1],
+        [SOURCE_PROFILE_IDS.maximum, "rules", 1],
       ],
     );
     await assert.rejects(readFile(file, "utf8"));
 
     await first.update((state) => { state.settings.addonRefreshHours = 7; });
     const persisted = JSON.parse(await readFile(file, "utf8")) as { sourceProfiles?: StoredSourceProfile[] };
-    assert.equal(persisted.sourceProfiles?.length, 4);
+    assert.equal(persisted.sourceProfiles?.length, 6);
 
     const second = new Store(directory);
     await second.load();
@@ -289,6 +291,32 @@ test("the download-rule presets seed once and deleted presets stay deleted", asy
     await fourth.load();
     assert.equal(fourth.sourceProfiles().some((profile) => profile.id === SOURCE_PROFILE_IDS.balanced), false);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("upgrading adds 4K once, keeps edited drafts and respects later deletions", async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-4k-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const first = new Store(directory);
+  await first.load();
+  const old = first.sourceProfiles().slice(0, 4);
+  const { nameKey, ...original } = first.sourceProfiles()[5]!;
+  const draft = { ...original, id: "7d429129-3be3-4e78-a4fa-3e518b752e33", name: "4K Maximum", revision: 3, parameters: old[1]!.parameters };
+  await first.update((state) => { state.sourceProfiles = [...old, draft]; });
+  const upgraded = new Store(directory);
+  await upgraded.load();
+  const rows = upgraded.sourceProfiles();
+  assert.deepEqual(rows.slice(0, 4), old);
+  assert.equal(rows[4]?.id, SOURCE_PROFILE_IDS.uhd);
+  assert.deepEqual(rows.slice(5), [draft]);
+  const persisted = JSON.parse(await readFile(path.join(directory, "state.json"), "utf8"));
+  assert.deepEqual(persisted.sourceProfiles, rows);
+  await upgraded.update((state) => {
+    state.sourceProfiles = [...old];
+    state.deletedSourceProfileIds!.push(SOURCE_PROFILE_IDS.uhd, draft.id);
+  });
+  const restarted = new Store(directory);
+  await restarted.load();
+  assert.deepEqual(restarted.sourceProfiles(), old);
 });
 
 test("invalid and duplicate stored source profiles are dropped and missing built-ins are restored", async () => {
@@ -329,12 +357,14 @@ test("invalid and duplicate stored source profiles are dropped and missing built
         "rules.preset.best",
         "rules.preset.smaller",
         "rules.preset.myLanguage",
+        "rules.preset.uhd",
+        "rules.preset.maximum",
       ],
     );
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("the Stage 3 catalogue migrates once to four rule presets", async () => {
+test("the Stage 3 catalogue migrates once to six rule presets", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-store-rules-migration-"));
   const variantId = "7d429129-3be3-4e78-a4fa-3e518b752e33";
   const now = "2026-01-01T00:00:00.000Z";
@@ -407,6 +437,8 @@ test("the Stage 3 catalogue migrates once to four rule presets", async () => {
         SOURCE_PROFILE_IDS.best,
         SOURCE_PROFILE_IDS.smaller,
         SOURCE_PROFILE_IDS.myLanguage,
+        SOURCE_PROFILE_IDS.uhd,
+        SOURCE_PROFILE_IDS.maximum,
         variantId,
       ].sort(),
     );

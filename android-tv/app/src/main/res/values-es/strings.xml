@@ -473,6 +473,8 @@
   <string name="rules_preset_best">Mejor calidad</string>
   <string name="rules_preset_smaller">Archivos más pequeños</string>
   <string name="rules_preset_my_language">Solo mi idioma</string>
+  <string name="rules_preset_uhd">4K</string>
+  <string name="rules_preset_maximum">4K Máximo</string>
   <string name="rules_audio_prefer">Preferir mi idioma</string>
   <string name="rules_audio_only">Solo mi idioma</string>
   <string name="rules_resolution_value">%1$sp</string>

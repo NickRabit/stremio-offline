@@ -1092,6 +1092,8 @@ private fun presetLabel(nameKey: String?): Int? = when (nameKey) {
   BALANCED_NAME_KEY -> R.string.rules_preset_balanced
   "rules.preset.best" -> R.string.rules_preset_best
   "rules.preset.smaller" -> R.string.rules_preset_smaller
+  "rules.preset.uhd" -> R.string.rules_preset_uhd
+  "rules.preset.maximum" -> R.string.rules_preset_maximum
   "rules.preset.myLanguage" -> R.string.rules_preset_my_language
   else -> null
 }

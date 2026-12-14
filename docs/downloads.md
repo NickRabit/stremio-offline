@@ -237,7 +237,7 @@ sources and choose one.
 
 ### Download rules
 
-Download rules describe which source counts as a good one. Four are ready on a
+Download rules describe which source counts as a good one. Six are ready on a
 new server:
 
 | Rules | Resolution | Audio | Size limit |
@@ -246,19 +246,20 @@ new server:
 | **Best quality** | 1080p–2160p | prefer my language | none |
 | **Smaller files** | 480p–720p | prefer my language | ~1.5 GB per episode, ~5 GB per film |
 | **My language only** | 720p–1080p | my language only | ~4 GB per episode, ~15 GB per film |
+| **4K** | 720p–2160p | prefer my language | ~12 GB per episode, ~45 GB per film |
+| **4K Maximum** | 1080p–2160p | prefer my language | none |
 
 Balanced targets a shared 50 Mbit/s connection. A 12 GB film lasting 90 minutes
 averages about 18 Mbit/s and a 4 GB episode lasting 45 minutes averages about
 12 Mbit/s. These are averages. Shorter videos and bitrate peaks can need more
 bandwidth. The size filters use reported sizes and allow unknown sizes.
 
-**Start from 4K template** opens an editable draft for faster networks. It
-prefers the viewer's language, higher resolution (720p–2160p), viewer provider
-order and then smaller files, with approximate limits of 12 GB per episode
-and 45 GB per film. Saving creates a separate profile. Existing profiles and
-queued downloads keep their settings.
+**4K** prefers the viewer's language, higher resolution, provider order
+and then smaller files. Both 4K presets appear automatically on upgrade.
+A custom profile saved under the corresponding draft name takes its place.
+Deleted presets stay deleted and queued downloads keep their settings.
 
-**4K Maximum** opens a 1080p–2160p draft without file size limits. It
+**4K Maximum** has no file size limits. It
 prefers the viewer's audio language, then their subtitle language, higher
 resolution, larger files and finally provider order. Subtitles are optional.
 Playback can rank only the tracks known at selection time. Download inspection
@@ -266,7 +267,7 @@ can also discover embedded tracks. A known file size is a tie-breaker, not
 a direct measurement of picture quality.
 
 "My language" is the audio language in each person's own settings, so one set of
-rules serves everyone. All four skip cinema copies (CAM, TS) and use the addons
+rules serves everyone. All six skip cinema copies (CAM, TS) and use the addons
 each person may use, in that person's addon order.
 
 Administrators adjust, duplicate, add and delete rules in **Settings → Download

@@ -137,23 +137,23 @@ test("the Best quality preset rejects the 480p fixture with a reason key", async
   expect(job?.errorKey).toMatch(/^err\./);
 });
 
-test("4K Maximum saves all five priorities and no size limits", async ({ page, request }) => {
+test("4K Maximum is ready to queue with five priorities and no size limits", async ({ page, request }) => {
   await cleanupRules(request);
   await page.goto("/");
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
   await openSettingsSection(page, "Pravidla výběru zdroje");
-  await page.getByRole("button", { name: "4K Maximum", exact: true }).click();
-  const editor = page.getByRole("dialog", { name: "Nová pravidla výběru zdroje" });
-  await expect(editor.getByRole("textbox", { name: "Název" })).toHaveValue("4K Maximum");
-  await editor.getByRole("textbox", { name: "Název" }).fill(RULES_NAME);
+  const rows = page.locator(".source-profile-row");
+  await expect(rows.locator("strong")).toContainText(["4K", "4K Maximum"]);
+  await rows.filter({ hasText: "4K Maximum" }).getByRole("button", { name: "Upravit" }).click();
+  const editor = page.getByRole("dialog", { name: "Upravit pravidla výběru zdroje" });
   await editor.getByRole("button", { name: "Pokročilé" }).click();
   await expect(editor.locator(".rules-order-list > div > span:first-child")).toHaveText([
     "1 Můj jazyk", "2 Jazyk titulků", "3 Vyšší rozlišení", "4 Větší soubor", "5 Pořadí doplňků",
   ]);
-  await editor.getByRole("button", { name: "Uložit" }).click();
+  await editor.getByRole("button", { name: "Zrušit" }).click();
   await expect(editor).toHaveCount(0);
   const { profiles } = await (await request.get("/api/admin/source-profiles")).json() as { profiles: AdminProfile[] };
-  const saved = profiles.find((item) => item.name === RULES_NAME)!;
+  const saved = profiles.find((item) => item.nameKey === "rules.preset.maximum")!;
   expect(saved.parameters).toMatchObject({
     resolution: { min: 1080, max: 2160 },
     sizeGb: { episode: { min: null, max: null }, movie: { min: null, max: null } },

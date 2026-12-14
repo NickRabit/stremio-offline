@@ -19,6 +19,7 @@ import {
   RULE_PRESETS,
   rulesForLegacyVariant,
   SOURCE_PROFILE_IDS,
+  SOURCE_PROFILE_LIMIT,
   type ProviderPriorityParameters,
   type SourceProfileTemplate,
   type TravelParameters,
@@ -1084,10 +1085,29 @@ export class Store {
         }
       }
     }
+    // Older clients saved 4K drafts as ordinary profiles with localized names and random IDs.
+    const draftNames = new Map<string, string[]>([
+      [SOURCE_PROFILE_IDS.uhd, [
+        "4K", "4K avec priorité à la langue", "4K com prioridade de idioma", "4K con prioridad de idioma",
+        "4K con priorità alla lingua", "4K mit Sprachpriorität", "4K s prednosťou jazyka",
+        "4K s předností jazyka", "4K with language first", "4K z priorytetem języka",
+        "4K с приоритетом языка",
+      ]],
+      [SOURCE_PROFILE_IDS.maximum, ["4K Maksimum", "4K Massimo", "4K Maximum", "4K Máximo", "4K Максимум"]],
+    ]);
+    const firstCustom = profiles.findIndex((profile) => profile.name !== undefined);
+    let insertAt = firstCustom > 0 ? firstCustom : profiles.length;
     for (const definition of RULE_PRESETS) {
       if (seen.has(definition.id) || deleted.has(definition.id)) continue;
+      if (profiles.length >= SOURCE_PROFILE_LIMIT) break;
+      changed = true;
+      const names = draftNames.get(definition.id);
+      if (names && profiles.some((profile) => profile.name && names.includes(profile.name.trim()))) {
+        deleted.add(definition.id);
+        continue;
+      }
       const now = new Date().toISOString();
-      profiles.push({
+      profiles.splice(insertAt++, 0, {
         id: definition.id,
         revision: 1,
         template: "rules",

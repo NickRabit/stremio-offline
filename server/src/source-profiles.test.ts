@@ -164,6 +164,8 @@ test("fixed profile definitions parse and keep stable identities", () => {
     best: "a02923f1-3457-478e-94b2-a0051f233de9",
     smaller: "2cb9cd41-d5dc-45cd-b765-a0f98149a5b1",
     myLanguage: "f57e4033-dafe-4d7c-88de-4def19014aac",
+    uhd: "ce90f1d6-9325-41c3-b715-2d01949d3a48",
+    maximum: "521db3b9-ba8c-4569-9d3c-110229caf439",
   });
   for (const profile of SOURCE_PROFILE_DEFINITIONS) {
     assert.deepEqual(parseSourcePolicyV1(structuredClone(profile.policy)), profile.policy);
@@ -249,6 +251,8 @@ test("administrators see every profile and operation available from their grante
     { id: SOURCE_PROFILE_IDS.best, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.smaller, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.myLanguage, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.uhd, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.maximum, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
   ]);
 });
 
@@ -261,6 +265,11 @@ test("public rules expose separate film and episode size limits", () => {
     episodeBytes: 4_000_000_000,
     movieBytes: 12_000_000_000,
   });
+  assert.deepEqual(profiles.find((profile) => profile.id === SOURCE_PROFILE_IDS.uhd)?.sizeLimits, {
+    episodeBytes: 12_000_000_000,
+    movieBytes: 45_000_000_000,
+  });
+  assert.deepEqual(profiles.find((profile) => profile.id === SOURCE_PROFILE_IDS.maximum)?.sizeLimits, {});
 });
 
 test("public rules expose minimum size limits without removing legacy maxima", () => {
@@ -296,6 +305,8 @@ test("a local path alone supports playback and a device copy, never a library se
     { id: SOURCE_PROFILE_IDS.best, operations: ["play", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.smaller, operations: ["play", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.myLanguage, operations: ["play", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.uhd, operations: ["play", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.maximum, operations: ["play", "downloadToDevice"] },
   ]);
 });
 
@@ -309,6 +320,8 @@ test("a remote path alone supports every operation through a rules profile", () 
     { id: SOURCE_PROFILE_IDS.best, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.smaller, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.myLanguage, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.uhd, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.maximum, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
   ]);
 });
 
@@ -422,6 +435,8 @@ test("an addon path supports every operation for a member with both download gra
     { id: SOURCE_PROFILE_IDS.best, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.smaller, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
     { id: SOURCE_PROFILE_IDS.myLanguage, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.uhd, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
+    { id: SOURCE_PROFILE_IDS.maximum, operations: ["play", "downloadToLibrary", "downloadToDevice"] },
   ]);
 });
 
@@ -450,30 +465,15 @@ test("operation grants are applied independently to an available addon path", ()
   });
 
   const playOnly = sourceProfilesForViewer(input);
-  assert.deepEqual(playOnly.map((profile) => profile.operations), [
-    ["play"],
-    ["play"],
-    ["play"],
-    ["play"],
-  ]);
+  assert.deepEqual(playOnly.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play"]));
 
   input.viewer.permissions = { downloadToLibrary: true, downloadToDevice: false };
   const playAndLibrary = sourceProfilesForViewer(input);
-  assert.deepEqual(playAndLibrary.map((profile) => profile.operations), [
-    ["play", "downloadToLibrary"],
-    ["play", "downloadToLibrary"],
-    ["play", "downloadToLibrary"],
-    ["play", "downloadToLibrary"],
-  ]);
+  assert.deepEqual(playAndLibrary.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToLibrary"]));
 
   input.viewer.permissions = { downloadToLibrary: true, downloadToDevice: true };
   const all = sourceProfilesForViewer(input);
-  assert.deepEqual(all.map((profile) => profile.operations), [
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-    ["play", "downloadToLibrary", "downloadToDevice"],
-  ]);
+  assert.deepEqual(all.map((profile) => profile.operations), RULE_PRESETS.map(() => ["play", "downloadToLibrary", "downloadToDevice"]));
 });
 
 test("grant changes and same-name providers do not expose provider identity", () => {
@@ -488,7 +488,7 @@ test("grant changes and same-name providers do not expose provider identity", ()
   const input = catalogue(account(MEMBER, "user"), { addons: [visible, hidden] });
 
   const before = sourceProfilesForViewer(input);
-  assert.equal(before.length, 4);
+  assert.equal(before.length, 6);
   assert.doesNotMatch(JSON.stringify(before), /private-key|Same name|manifest\.json/);
 
   visible.enabled = false;
