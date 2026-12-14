@@ -179,7 +179,9 @@ export class TrackerService {
     await cancelled;
   }
 
-  async forgetAccount(userId: string): Promise<void> {
+  /** `listsGoToo`: the account is being deleted and its lists with it, so unlinking them first
+   *  would only write rows about to go. */
+  async forgetAccount(userId: string, options: { listsGoToo?: boolean } = {}): Promise<void> {
     this.deps.connect.cancel(userId);
     // Queued at once behind the cancel, so no delivery started in between can reach Trakt first.
     const cancelled = this.deps.gate.cancel(userId);
@@ -193,7 +195,7 @@ export class TrackerService {
         }
       }
       try {
-        await this.unlinkTraktLists(userId);
+        if (!options.listsGoToo) await this.unlinkTraktLists(userId);
       } catch {
         // The links and outbox below are the part that must not be lost.
       }

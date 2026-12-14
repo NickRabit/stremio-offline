@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { ListsPage } from "./ListsPage";
+import { ListsPage, TRAKT_POLL_MS } from "./ListsPage";
 import { api } from "./api";
 import { setLocale } from "./i18n";
 import type { ListItemView, ListSummary } from "./types";
@@ -165,6 +165,42 @@ describe("ListsPage", () => {
       "The list keeps its titles and stops following your Trakt watchlist. You can then edit it. It will not be created again.",
     );
     expect(api.updateList).not.toHaveBeenCalledWith("linked-trakt", { source: null });
+  });
+
+  it("refreshing a Trakt list waits for the Trakt sync before it reloads the titles", async () => {
+    const linked = list({
+      id: "linked-trakt",
+      name: "Trakt watchlist",
+      source: { kind: "trakt", url: "https://trakt.tv/users/ada/watchlist" },
+    });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [linked] });
+    const listSpy = vi.spyOn(api, "list").mockResolvedValue({ list: linked, items: [item("movie", "tt1", "Heat")], total: 1 });
+    vi.spyOn(api, "syncList").mockResolvedValue(linked);
+    const traktLink = (syncing: boolean) => ({
+      enabled: true, clientIdConfigured: true, keyAvailable: true,
+      links: [{ provider: "trakt" as const, serviceUserName: "ada", state: "ok" as const, linkedAt: "2026-01-01T00:00:00.000Z", pending: 0, couldNotSend: 0, syncing }],
+    });
+    const trackers = vi.spyOn(api, "trackers")
+      .mockResolvedValueOnce(traktLink(true))
+      .mockResolvedValue(traktLink(false));
+    await render();
+    await open("Trakt watchlist");
+    listSpy.mockResolvedValue({ list: linked, items: [item("movie", "tt1", "Heat"), item("movie", "tt2", "Ronin")], total: 2 });
+    vi.useFakeTimers();
+    try {
+      const refreshButton = [...host.querySelectorAll<HTMLButtonElement>(".list-detail-actions button")]
+        .find((button) => button.textContent?.includes("Refresh"))!;
+      await act(async () => { refreshButton.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(TRAKT_POLL_MS); });
+      expect(trackers).toHaveBeenCalledTimes(1);
+      expect(host.textContent).not.toContain("Ronin");
+      await act(async () => { await vi.advanceTimersByTimeAsync(TRAKT_POLL_MS); });
+      expect(trackers).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    await flush();
+    expect(host.textContent).toContain("Ronin");
   });
 
   it("hides the MDBList entry point when no key is configured", async () => {

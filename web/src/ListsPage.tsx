@@ -22,6 +22,10 @@ import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import type { ListItemView, ListSort, ListSummary, TileShape } from "./types";
 
+/** How long Refresh on a Trakt list waits for the Trakt sync, and how often it asks. */
+export const TRAKT_WAIT_MS = 60_000;
+export const TRAKT_POLL_MS = 1_500;
+
 interface ListsPageProps {
   /** The poster or landscape frame, kept per account like the other overview pages. */
   shape: TileShape;
@@ -227,6 +231,15 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     }
   };
 
+  const traktSyncDone = async () => {
+    const deadline = Date.now() + TRAKT_WAIT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, TRAKT_POLL_MS));
+      const overview = await api.trackers().catch(() => undefined);
+      if (!overview?.links.find((link) => link.provider === "trakt")?.syncing) return;
+    }
+  };
+
   const refresh = async () => {
     if (!current || refreshing) return;
     setRefreshing(true);
@@ -235,6 +248,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
     setOutsideNotice("");
     try {
       replaceSummary(await api.syncList(current.id));
+      // A Trakt list is refreshed by the account's Trakt sync, which runs on its own: wait for it.
+      if (current.source?.kind === "trakt") await traktSyncDone();
       const answer = await api.list(current.id);
       setCurrent(answer.list);
       setItems(answer.items);

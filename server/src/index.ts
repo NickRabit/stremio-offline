@@ -1090,7 +1090,10 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
   searchSessions?.dropUser(userId);
   catalogSearchSessions?.dropUser(userId);
   deleteNotificationAccount(userId);
-  await Promise.all([deleteListAccount(userId), trackerService.forgetAccount(userId)]);
+  // Tracker work first: a watchlist list a running Trakt sync is still writing must exist
+  // before the list sweep, or it would outlive the account.
+  await trackerService.forgetAccount(userId, { listsGoToo: true });
+  await deleteListAccount(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);

@@ -380,3 +380,10 @@ test("an account that stops being an eligible adult has its Trakt list unlinked"
   await state.service.forgetAccount(USER);
   assert.equal(state.list()?.source, undefined);
 });
+
+test("deleting an account does not unlink lists that are deleted with it", async () => {
+  const state = fixture({ watchlistListId: "lst_trakt_watchlist", list: traktList() });
+  await state.service.forgetAccount(USER, { listsGoToo: true });
+  assert.equal(state.list()?.source?.kind, "trakt");
+  assert.equal(state.links.size, 0);
+});

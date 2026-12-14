@@ -1279,4 +1279,5 @@ test("a Trakt list the link never recorded is taken over, not created a second t
   assert.deepEqual(lists.ownedBy(USER).map((list) => list.id), ["lst_orphan"]);
   assert.deepEqual(lists.items("lst_orphan").map((item) => item.titleId), ["tt3"]);
   assert.equal(fixture.link()?.watchlistListId, "lst_orphan");
+  assert.equal(lists.get("lst_orphan")?.pinned, true);
 });

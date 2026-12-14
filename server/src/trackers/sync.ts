@@ -598,6 +598,8 @@ export class TrackerSync {
         const adopted = this.deps.lists.ownedBy(run.userId).find((list) => list.source?.kind === "trakt");
         if (adopted) {
           await this.deps.lists.commitSync(adopted.id, 1, { ok: true, items, skipped, truncated }, now);
+          // Its creation may have stopped before the pin.
+          if (!adopted.pinned) await this.deps.lists.setPinned(adopted.id, run.userId, true);
           await this.deps.links.setWatchlistListId(run.userId, "trakt", adopted.id);
           return true;
         }
