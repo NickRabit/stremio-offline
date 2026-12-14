@@ -575,7 +575,7 @@ describe("SettingsPage search and external opens", () => {
     expect(section.textContent).toContain(en["traktAdmin.own"]);
     const input = section.querySelector<HTMLInputElement>(`input[aria-label="${en["traktAdmin.clientId"]}"]`)!;
     expect(input.type).toBe("text");
-    expect(section.querySelector<HTMLAnchorElement>('a[href="https://app.trakt.tv/oauth/applications/new"]')).not.toBeNull();
+    expect(section.querySelector<HTMLAnchorElement>('a[href="https://developer.trakt.tv/apps"]')).not.toBeNull();
     expect(section.querySelector("code")?.textContent).toBe("urn:ietf:wg:oauth:2.0:oob");
 
     await act(async () => {
@@ -592,6 +592,18 @@ describe("SettingsPage search and external opens", () => {
     await act(async () => { remove.click(); await Promise.resolve(); });
     expect(confirmMock).toHaveBeenCalledWith(en["traktAdmin.removeConfirm"]);
     expect(onSave).toHaveBeenCalledWith({ traktClientId: "" });
+  });
+
+  it("points a configured Trakt app at the Account page, where accounts connect", async () => {
+    await render({ traktClientId: "client-id-1234567890" }, false, "admin");
+    await selectTab(en["settings.section.services"]);
+    const section = [...host.querySelectorAll<HTMLElement>(".credentials-section")]
+      .find((candidate) => candidate.textContent?.includes(en["traktAdmin.title"]))!;
+    expect(section.textContent).toContain(en["traktAdmin.connectHere"]);
+    const open = [...section.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["traktAdmin.openAccount"])!;
+    await act(async () => { open.click(); await Promise.resolve(); });
+    expect(host.querySelector(".trakt-section")).not.toBeNull();
   });
 
   it("keeps the MDBList key read-only for a restricted account", async () => {

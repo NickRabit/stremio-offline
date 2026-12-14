@@ -125,12 +125,14 @@ export function MdblistSettings({ configured, onSave, onError, restricted = fals
   </section>;
 }
 
-export function TraktSettings({ configured, onSave, onError, restricted = false, admin = false }: {
+export function TraktSettings({ configured, onSave, onError, restricted = false, admin = false, onOpenAccount }: {
   configured: boolean;
   onSave: (patch: SettingsPatch) => Promise<void>;
   onError: (error: unknown) => void;
   restricted?: boolean;
   admin?: boolean;
+  /** Each account connects its own Trakt on the Account page, not here. */
+  onOpenAccount?: () => void;
 }) {
   const [clientId, setClientId] = useState("");
   const [shipped, setShipped] = useState<boolean | null>(null);
@@ -183,6 +185,10 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
           ? t("common.loading")
           : shipped ? t("traktAdmin.shipped") : t("traktAdmin.missing")}
     </p>
+    {(configured || shipped) && <div className="trakt-admin-connect">
+      <p className="setting-note">{t("traktAdmin.connectHere")}</p>
+      {onOpenAccount && <button type="button" onClick={onOpenAccount}>{t("traktAdmin.openAccount")}</button>}
+    </div>}
     {!restricted && admin && <div className="credentials-row">
       <label className="credentials-field">
         <span>{t("traktAdmin.clientId")}</span>
@@ -199,13 +205,13 @@ export function TraktSettings({ configured, onSave, onError, restricted = false,
         </button>}
       </div>
     </div>}
-    <p className="setting-note">
+    {admin && <p className="setting-note">
       {t("traktAdmin.howTo")}{" "}
-      <a href="https://app.trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">
-        https://app.trakt.tv/oauth/applications/new
-      </a>{" "}
+      <a href="https://developer.trakt.tv/apps" target="_blank" rel="noreferrer">developer.trakt.tv/apps</a>
+      {". "}{t("traktAdmin.redirect")}{" "}
       <code>urn:ietf:wg:oauth:2.0:oob</code>
-    </p>
+      {". "}{t("traktAdmin.noSecret")}
+    </p>}
   </section>;
 }
 
@@ -817,7 +823,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       <TmdbSettings configured={settings.tmdbConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <MdblistSettings configured={settings.mdblistConfigured ?? false} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <TraktSettings configured={Boolean(settings.traktClientId)} onSave={onSave} onError={onError}
-        restricted={restricted} admin={admin}/>
+        restricted={restricted} admin={admin} {...(session.child ? {} : { onOpenAccount: () => selectSection("account") })}/>
       <RealDebridSettings configured={settings.realDebridConfigured} onSave={onSave} onError={onError} restricted={restricted || !admin}/>
       <NotificationChannelSettings restricted={restricted} onNotify={onNotify} onError={onError}/>
       </>}
