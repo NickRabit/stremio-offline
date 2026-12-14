@@ -1606,6 +1606,33 @@ test("the layout check reads box headers through the proxy, never the media, and
   assert.equal(ranges.length, 6);
 });
 
+test("going back to the original track does not hand a split MP4 to the browser", async () => {
+  const manager = new PlaybackManager(tmp("test-playback-split-track")) as any;
+  manager.inspect = async () => ({
+    container: "mov,mp4,m4a,3gp,3g2,mj2", duration: 1800, video: { codec: "h264" }, audio: { codec: "aac" },
+    audioTracks: [{ index: 0, codec: "aac" }, { index: 1, codec: "aac" }], subtitleTracks: [],
+  });
+  manager.sourceLayout = async () => "split";
+  manager.spawnAt = async () => "/hls/master.m3u8";
+
+  const started = await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { audioTrack: 1 });
+  assert.equal(started.mode, "remux");
+  const switched = await manager.track(started.id, { audio: 0, time: 30 });
+  assert.notEqual(switched.mode, "direct");
+});
+
+test("a remembered layout is looked at again once the inspection would be", async (t) => {
+  const manager = new PlaybackManager(tmp("test-playback-layout-ttl")) as any;
+  let reads = 0;
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = (async () => { reads += 1; return new Response(null, { status: 200 }); }) as typeof fetch;
+  const stream = { url: "https://cdn.example/episode.mp4" };
+  manager.layouts.set(manager.inspectionKey(stream), { layout: "ordinary", at: Date.now() - 11 * 60_000 });
+  assert.equal(await manager.sourceLayout(stream), "unknown");
+  assert.equal(reads, 1);
+});
+
 test("an ordinary MP4 still plays directly, and a native client is never checked", async () => {
   const manager = new PlaybackManager(tmp("test-playback-ordinary")) as any;
   manager.inspect = async () => ({

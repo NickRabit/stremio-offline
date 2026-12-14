@@ -41,31 +41,44 @@ function boxAt(bytes: Uint8Array, offset: number, fileSize?: number): Box | null
   return { type, size };
 }
 
+/** Padding and empty boxes looked past on top of the media boxes themselves. */
+const SPARE_READS = 6;
+
 /**
  * The top-level layout of an MP4, from box headers alone: a handful of 16-byte range reads,
- * never the media itself. At most `SPLIT_MEDIA_BOXES + 3` reads.
+ * never the media itself. At most `SPLIT_MEDIA_BOXES + 3 + SPARE_READS` reads.
  */
 export async function mp4Layout(read: RangeReader, fileSize?: number): Promise<Mp4Layout> {
   let offset = 0;
   let sawIndex = false;
   let media = 0;
-  const reads = SPLIT_MEDIA_BOXES + 3;
-  for (let step = 0; step < reads; step += 1) {
+  let structural = 0;
+  let spare = 0;
+  while (structural < SPLIT_MEDIA_BOXES + 3) {
     if (fileSize !== undefined && offset >= fileSize) break;
     const bytes = await read(offset, HEADER);
     if (!bytes) return "unknown";
     const box = boxAt(bytes, 0, fileSize === undefined ? undefined : fileSize - offset);
     if (!box) return "unknown";
-    if (box.type === "moof") return "ordinary";
-    if (box.type === "mdat") {
-      // Media before the index: the index is at the end, and the browser reads it from there.
-      if (!sawIndex) return "ordinary";
-      media += 1;
-      if (media >= SPLIT_MEDIA_BOXES) return "split";
-    } else if (box.type === "moov") {
-      sawIndex = true;
-    } else if (box.type !== "ftyp" && !PADDING.has(box.type)) {
-      if (sawIndex && media > 0) return "ordinary";
+    // A box with a header and nothing in it tells nothing about the layout.
+    const empty = box.size <= (new DataView(bytes.buffer, bytes.byteOffset).getUint32(0) === 1 ? 16 : 8);
+    const padding = PADDING.has(box.type) || (box.type === "mdat" && empty);
+    if (padding) {
+      spare += 1;
+      if (spare > SPARE_READS) break;
+    } else {
+      structural += 1;
+      if (box.type === "moof") return "ordinary";
+      if (box.type === "mdat") {
+        // Media before the index: the index is at the end, and the browser reads it from there.
+        if (!sawIndex) return "ordinary";
+        media += 1;
+        if (media >= SPLIT_MEDIA_BOXES) return "split";
+      } else if (box.type === "moov") {
+        sawIndex = true;
+      } else if (box.type !== "ftyp" && sawIndex && media > 0) {
+        return "ordinary";
+      }
     }
     offset += box.size;
   }

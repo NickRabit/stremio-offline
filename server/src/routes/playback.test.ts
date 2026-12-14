@@ -2786,6 +2786,21 @@ test("an index the probe read near the end of the file, over more than two block
   assert.equal(host.ranges.length, 2, "the player's reads of the index asked the source nothing");
 });
 
+test("the server's look at a box header asks the source for those bytes alone", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
+  t.after(harness.close);
+  const MIB = 1024 * 1024;
+  const file = filmBytes(24 * MIB);
+  const host = await addonHost(t, file, "video/mp4");
+  const id = registry.mediaStream({ url: host.url } as StreamItem, ADA).resourceId;
+  for (const from of [0, 4 * MIB + 123]) {
+    const response = await fetch(`${harness.base}/api/media/${id}`, { headers: { "x-user": "ada", "x-internal": "1", "x-header-read": "1", range: `bytes=${from}-${from + 15}` } });
+    assert.equal(response.status, 206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(from, from + 16));
+  }
+  assert.deepEqual(host.ranges, ["bytes=0-15", `bytes=${4 * MIB + 123}-${4 * MIB + 138}`]);
+});
+
 test("a media server's read far from the end still takes only two blocks", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: (req) => req.headers["x-internal"] === "1" });
   t.after(harness.close);

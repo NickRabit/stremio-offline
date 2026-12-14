@@ -772,6 +772,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // The server's own read of the start of a film a WebKit player is about to play (see
     // `openStart`): routed as that player's read, so that its answer is there for the player.
     const opening = internal && req.headers["x-opening-read"] === "1";
+    // The server's look at a box header (`sourceLayout`): those bytes alone, no read-ahead behind them.
+    const headerRead = internal && req.headers["x-header-read"] === "1";
     const grant = airplayRequest(req);
     const resource = mediaResources.get(String(req.params.resourceId), grant?.owner.sid ?? currentSession(req)?.sid, "media", internal);
     // A TV addon's player has no playback session; its grant names the viewing instead.
@@ -1094,7 +1096,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const bounded = !internal && req.method === "GET" ? /^bytes=(\d+)-(\d+)$/.exec(askedRange) : null;
     const heldRead = !!bounded && Number(bounded[2]) >= Number(bounded[1])
       && remoteReadAhead.holds(blockKey, Number(bounded[1]), Number(bounded[2]), user);
-    const wanted = ((internal && !opening) || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
+    const wanted = ((internal && !opening && !headerRead) || webkitProbe || heldRead) && req.method === "GET" && !unblockable.has(cacheKey) && !sourceIsQuiet(resource.parent ?? resource.id)
       && !/\.(m3u8|mpd)$/i.test(new URL(raw).pathname)
       ? /^bytes=(\d+)-(\d*)$/.exec(askedRange) : null;
     if (wanted && (!wanted[2] || Number(wanted[2]) >= Number(wanted[1]))) {

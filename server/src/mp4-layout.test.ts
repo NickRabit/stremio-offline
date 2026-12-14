@@ -58,3 +58,19 @@ test("a source that does not answer a range, or nonsense, says nothing", async (
   assert.equal(await mp4Layout(async () => new Uint8Array(16).fill(0xff), 1000), "unknown");
   assert.equal(await mp4Layout(async () => new Uint8Array([0, 0, 0, 4, 0x6d, 0x6f, 0x6f, 0x76]), 1000), "unknown");
 });
+
+test("padding between media boxes does not use up the look", async () => {
+  const source = file([["ftyp", 32], ["moov", 4000], ["mdat", 5000], ["free", 16], ["mdat", 5000], ["free", 16], ["mdat", 5000], ["free", 16], ["mdat", 5000]]);
+  assert.equal(await mp4Layout(source.read, source.total), "split");
+});
+
+test("empty media boxes are not counted as media", async () => {
+  const source = file([["ftyp", 32], ["moov", 4000], ["mdat", 8], ["mdat", 8], ["mdat", 8], ["mdat", 8], ["mdat", 900_000]]);
+  assert.equal(await mp4Layout(source.read, source.total), "ordinary");
+});
+
+test("endless padding is given up on", async () => {
+  const source = file([["ftyp", 32], ["moov", 4000], ...Array.from({ length: 40 }, (): [string, number] => ["free", 16])]);
+  assert.equal(await mp4Layout(source.read, source.total), "ordinary");
+  assert.equal(source.reads.length <= SPLIT_MEDIA_BOXES + 3 + 7, true);
+});
