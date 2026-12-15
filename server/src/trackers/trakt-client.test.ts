@@ -178,6 +178,45 @@ test("removeHistory groups episodes by show and season without watched_at", asyn
   assert.equal(JSON.stringify(body).includes("watched_at"), false);
 });
 
+test("watchlist add and remove post movies and shows to their own endpoints", async () => {
+  const calls: Array<{ url: URL; init: RequestInit }> = [];
+  const trakt = client(async (url, init = {}) => {
+    calls.push({ url: new URL(url), init });
+    return new URL(url).pathname.endsWith("/remove")
+      ? json({ deleted: { movies: 1, shows: 1 }, not_found: { movies: [{}], shows: [] } })
+      : json({ added: { movies: 1, shows: 1 }, not_found: { movies: [{}], shows: [] } });
+  });
+  const entries = [
+    entry({
+      kind: "movie",
+      ids: { tmdb: 10 },
+      season: 0,
+      episode: 0,
+      action: "watchlist-add",
+    }),
+    entry({
+      kind: "show",
+      ids: { imdb: "tt2", tmdb: 20 },
+      season: 0,
+      episode: 0,
+      action: "watchlist-add",
+    }),
+  ];
+
+  assert.deepEqual(await trakt.addWatchlist("access", entries), { added: 2, notFound: 1 });
+  assert.deepEqual(await trakt.removeWatchlist("access", entries), { removed: 2, notFound: 1 });
+
+  assert.deepEqual(calls.map(({ url }) => url.pathname), ["/sync/watchlist", "/sync/watchlist/remove"]);
+  for (const { init } of calls) {
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      movies: [{ ids: { tmdb: 10 } }],
+      shows: [{ ids: { imdb: "tt2", tmdb: 20 } }],
+    });
+    assert.equal(String(init.body).includes("watched_at"), false);
+  }
+});
+
 test("read methods paginate, use API auth headers and drop malformed entries", async () => {
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   const trakt = client(async (url, init = {}) => {

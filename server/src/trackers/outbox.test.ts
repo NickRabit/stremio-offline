@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyUserData } from "../users.js";
-import { queueTrackerRemoval, queueTrackerSend } from "./outbox.js";
+import {
+  pendingWatchlistChanges,
+  queueTrackerRemoval,
+  queueTrackerSend,
+  queueWatchlistChange,
+} from "./outbox.js";
 import type { OutboxEntry } from "./types.js";
 
 const NOW = new Date("2026-01-02T03:04:05.000Z");
@@ -90,4 +95,102 @@ test("queueing without providers or Trakt ids leaves trackerOutbox untouched", (
   assert.strictEqual(data.trackerOutbox, untouched);
   assert.equal(queueTrackerRemoval(data, ["trakt"], unsupported, NOW), 0);
   assert.strictEqual(data.trackerOutbox, untouched);
+});
+
+test("watchlist changes replace an earlier change for the same title", () => {
+  const data = emptyUserData();
+  const item = { type: "series" as const, titleId: "tmdb:20" };
+
+  assert.equal(queueWatchlistChange(data, ["trakt"], item, "watchlist-add", NOW), 1);
+  assert.deepEqual(Object.values(data.trackerOutbox ?? {}) as OutboxEntry[], [{
+    provider: "trakt",
+    kind: "show",
+    ids: { tmdb: 20 },
+    season: 0,
+    episode: 0,
+    watchedAt: NOW.toISOString(),
+    queuedAt: NOW.toISOString(),
+    action: "watchlist-add",
+  }]);
+
+  const later = new Date("2026-01-02T03:05:00.000Z");
+  assert.equal(queueWatchlistChange(data, ["trakt"], item, "watchlist-add", later), 1);
+  assert.equal(queueWatchlistChange(data, ["trakt"], item, "watchlist-remove", later), 1);
+  const entries = Object.values(data.trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]?.action, "watchlist-remove");
+});
+
+test("history and watchlist queueing leave each other's entries alone", () => {
+  const data = emptyUserData();
+  data.trackerOutbox = {
+    historyAdd: storedEntry({ kind: "movie", season: 0, episode: 0 }),
+    historyRemove: storedEntry({ kind: "movie", season: 0, episode: 0, action: "remove" }),
+    watchlistAdd: storedEntry({
+      kind: "movie",
+      season: 0,
+      episode: 0,
+      action: "watchlist-add",
+    }),
+  };
+  const movie = { kind: "movie" as const, titleId: "tt1", aliases: ["tmdb:10"], season: 0, episode: 0 };
+
+  queueTrackerSend(data, ["trakt"], movie, "released", NOW);
+  let entries = Object.values(data.trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(entries.filter((entry) => entry.action === "remove").length, 0);
+  assert.equal(entries.filter((entry) => entry.action === "watchlist-add").length, 1);
+  assert.equal(entries.filter((entry) => entry.action === undefined).length, 2);
+
+  queueTrackerRemoval(data, ["trakt"], movie, NOW);
+  entries = Object.values(data.trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(entries.filter((entry) => entry.action === "watchlist-add").length, 1);
+  assert.equal(entries.filter((entry) => entry.action === "remove").length, 1);
+  assert.equal(entries.filter((entry) => entry.action === undefined).length, 0);
+
+  queueWatchlistChange(data, ["trakt"], { type: "movie", titleId: "tt1", aliases: ["tmdb:10"] }, "watchlist-remove", NOW);
+  entries = Object.values(data.trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(entries.filter((entry) => entry.action === "watchlist-add").length, 0);
+  assert.equal(entries.filter((entry) => entry.action === "watchlist-remove").length, 1);
+  assert.equal(entries.filter((entry) => entry.action === "remove").length, 1);
+});
+
+test("a watchlist change without a Trakt id adds nothing and does not assign the outbox", () => {
+  const data = emptyUserData();
+  assert.equal(queueWatchlistChange(data, ["trakt"], { type: "movie", titleId: "local:heat" }, "watchlist-add", NOW), 0);
+  assert.equal(Object.hasOwn(data, "trackerOutbox"), false);
+});
+
+test("pending watchlist changes use the canonical id and the newest entry", () => {
+  const data = emptyUserData();
+  data.trackerOutbox = {
+    history: storedEntry({ action: undefined }),
+    tmdb: storedEntry({
+      kind: "show",
+      season: 0,
+      episode: 0,
+      ids: { tmdb: 20 },
+      action: "watchlist-add",
+    }),
+    old: storedEntry({
+      kind: "movie",
+      season: 0,
+      episode: 0,
+      ids: { imdb: "tt1" },
+      queuedAt: "2026-01-01T00:00:00.000Z",
+      action: "watchlist-add",
+    }),
+    latest: storedEntry({
+      kind: "movie",
+      season: 0,
+      episode: 0,
+      ids: { imdb: "tt1" },
+      queuedAt: "2026-01-02T00:00:00.000Z",
+      action: "watchlist-remove",
+    }),
+  };
+
+  const pending = pendingWatchlistChanges(data, "trakt");
+  assert.equal(pending.get("movie:tt1"), "watchlist-remove");
+  assert.equal(pending.get("series:tmdb:20"), "watchlist-add");
+  assert.equal(pending.has("episode:tt1"), false);
 });

@@ -439,12 +439,12 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned }: Lists
                   <span className="browse-art"><TileArt shape={shape} poster={item.poster} fallback={<ListVideo/>}/></span>
                   <strong>{item.name}</strong>
                   <small>{item.year ?? ""}</small>
-                </button>} menu={current.own && !current.source ? {
+                </button>} menu={current.own && current.editable ? {
                   label: t("home.menu", { title: item.name }),
                   open: menu,
                   onToggle: () => setMenuFor(menu ? null : itemKey(item)),
                   children: <>
-                    {current.sort === "manual" && <>
+                    {!current.source && current.sort === "manual" && <>
                       <button type="button" disabled={index <= 0 || moving !== null} onClick={() => void move(item, -1)}><ChevronDown className="list-move-up-icon"/>{t("lists.moveUp")}</button>
                       <button type="button" disabled={index >= items.length - 1 || moving !== null} onClick={() => void move(item, 1)}><ChevronDown/>{t("lists.moveDown")}</button>
                     </>}

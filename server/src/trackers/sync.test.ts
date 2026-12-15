@@ -11,6 +11,7 @@ import { emptyUserData, type UserData } from "../users.js";
 import { watchedItemKey, watchedItemsOf } from "../watch-history.js";
 import { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
+import { queueWatchlistChange } from "./outbox.js";
 import { applyImported, TrackerSync } from "./sync.js";
 import {
   TraktError,
@@ -89,6 +90,8 @@ interface Harness {
     history: TraktClient["history"];
     addHistory: TraktClient["addHistory"];
     removeHistory: TraktClient["removeHistory"];
+    addWatchlist: TraktClient["addWatchlist"];
+    removeWatchlist: TraktClient["removeWatchlist"];
   };
   link: () => TrackerLink | undefined;
   setActive(value: boolean): void;
@@ -194,6 +197,12 @@ function harness(options: {
       throw new Error("Tracker sync must never send to Trakt.");
     },
     removeHistory: async () => {
+      throw new Error("Tracker sync must never send to Trakt.");
+    },
+    addWatchlist: async () => {
+      throw new Error("Tracker sync must never send to Trakt.");
+    },
+    removeWatchlist: async () => {
       throw new Error("Tracker sync must never send to Trakt.");
     },
   };
@@ -1125,6 +1134,54 @@ test("a changed watchlist marker commits additions and removals to the same list
   assert.equal(updated.source?.skipped, 0);
   assert.equal(updated.source?.truncated, false);
   assert.equal(fixture.link()?.sync?.watchlistAt, "2026-01-10T00:00:00.000Z");
+});
+
+test("a watchlist sync keeps a queued add and drops a queued remove", async (t) => {
+  const lists = await persistentLists(t);
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_pending", {
+    source: {
+      kind: "trakt",
+      id: 1,
+      url: "https://trakt.tv/users/ada/watchlist",
+      syncedAt: "2026-01-01T00:00:00.000Z",
+    },
+    items: [
+      { type: "movie", titleId: "tt1", name: "Added here", origins: { catalog: true, remote: [] } },
+      { type: "movie", titleId: "tt2", name: "Removed here", origins: { catalog: true, remote: [] } },
+    ],
+  });
+  const data = emptyUserData();
+  queueWatchlistChange(data, ["trakt"], { type: "movie", titleId: "tt1" }, "watchlist-add", new Date(NOW));
+  queueWatchlistChange(data, ["trakt"], { type: "movie", titleId: "tt2" }, "watchlist-remove", new Date(NOW));
+  const fixture = harness({
+    data,
+    lists,
+    watchlistListId: list.id,
+    sync: {
+      at: "2026-01-09T12:00:00.000Z",
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt: "2026-01-09T00:00:00.000Z",
+      imported: 0,
+      skipped: 0,
+    },
+    lastActivities: async () => ({
+      moviesWatchedAt: "2026-01-03T00:00:00.000Z",
+      episodesWatchedAt: "2026-01-04T00:00:00.000Z",
+      watchlistAt: "2026-01-10T00:00:00.000Z",
+    }),
+    watchlist: async (_token, kind) => kind === "movies"
+      ? page([
+        listedMovie("2026-01-08T00:00:00.000Z", "Removed here", { imdb: "tt2" }),
+        listedMovie("2026-01-07T00:00:00.000Z", "Kept", { imdb: "tt3" }),
+      ])
+      : page([]),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(lists.items(list.id).map((item) => item.titleId), ["tt3", "tt1"]);
+  assert.equal(Object.keys(data.trackerOutbox ?? {}).length, 2);
 });
 
 test("a deleted or unlinked Trakt list is never recreated or written", async (t) => {

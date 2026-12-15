@@ -2140,6 +2140,7 @@ export const fr: Catalog = {
   "err.listItemOrigin": "Ce titre ne peut pas être ajouté d'ici.",
   "err.listOrder": "L'ordre ne correspond pas à la liste.",
   "err.listLinked": "Cette liste suit MDBList ; dissociez-la pour modifier ses titres.",
+  "err.traktWatchlistUnsupported": "Ce titre ne peut pas être ajouté à la watchlist Trakt.",
   "err.listNotLinked": "Cette liste n’est pas liée à MDBList.",
   "err.mdblistNoKey": "MDBList nécessite une clé dans Paramètres → Services.",
   "err.mdblistListNotFound": "Aucune liste MDBList publique n’a été trouvée.",

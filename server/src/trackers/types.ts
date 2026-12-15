@@ -31,12 +31,12 @@ export interface TrackerTokens {
 
 export interface OutboxEntry {
   provider: TrackerProvider;
-  kind: "movie" | "episode";
+  kind: "movie" | "episode" | "show";
   ids: { imdb?: string; tmdb?: number };
   season: number;
   episode: number;
   watchedAt: string | "released";
   queuedAt: string;
   /** Absent means "add" (rows queued before this field existed). */
-  action?: "remove";
+  action?: "remove" | "watchlist-add" | "watchlist-remove";
 }

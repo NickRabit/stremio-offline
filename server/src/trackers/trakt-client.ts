@@ -126,6 +126,13 @@ function historyBody(entries: readonly OutboxEntry[], withWatchedAt: boolean) {
   };
 }
 
+function watchlistBody(entries: readonly OutboxEntry[]) {
+  return {
+    movies: entries.filter((entry) => entry.kind === "movie").map((entry) => ({ ids: entry.ids })),
+    shows: entries.filter((entry) => entry.kind === "show").map((entry) => ({ ids: entry.ids })),
+  };
+}
+
 const finiteNonNegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
 
@@ -562,6 +569,46 @@ export class TraktClient {
       method: "POST",
       headers: this.headers(clientId, accessToken),
       body: JSON.stringify(body),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    return {
+      removed: tokenCount(value.deleted),
+      notFound: tokenCount(value.not_found),
+    };
+  }
+
+  async addWatchlist(
+    accessToken: string,
+    entries: readonly OutboxEntry[],
+    signal?: AbortSignal,
+  ): Promise<{ added: number; notFound: number }> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watchlist`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(watchlistBody(entries)),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    return {
+      added: tokenCount(value.added),
+      notFound: tokenCount(value.not_found),
+    };
+  }
+
+  async removeWatchlist(
+    accessToken: string,
+    entries: readonly OutboxEntry[],
+    signal?: AbortSignal,
+  ): Promise<{ removed: number; notFound: number }> {
+    const clientId = this.clientId();
+    const response = await this.request(`${API_BASE}/sync/watchlist/remove`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(watchlistBody(entries)),
     }, signal);
     if (!response.ok) throw await this.error(response, signal);
     const value = await this.json(response, signal);

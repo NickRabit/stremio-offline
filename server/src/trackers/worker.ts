@@ -284,18 +284,25 @@ export class TrackerWorker {
     state.lastCallAt = this.clock();
     let sent: { notFound: number };
     try {
-      sent = action === "remove"
-        ? await this.deps.client.removeHistory(tokens.accessToken, batch, signal)
-        : await this.deps.client.addHistory(tokens.accessToken, batch, signal);
+      if (action === "remove") {
+        sent = await this.deps.client.removeHistory(tokens.accessToken, batch, signal);
+      } else if (action === "watchlist-add") {
+        sent = await this.deps.client.addWatchlist(tokens.accessToken, batch, signal);
+      } else if (action === "watchlist-remove") {
+        sent = await this.deps.client.removeWatchlist(tokens.accessToken, batch, signal);
+      } else {
+        sent = await this.deps.client.addHistory(tokens.accessToken, batch, signal);
+      }
     } catch (error) {
       if (this.stopping || signal.aborted) return;
       if (error instanceof TraktError) {
         if (error.code === "unauthorized") {
           await this.markState(userId, provider, "needs-sign-in", signal);
-        } else if (error.code === "limit") {
+        } else if (error.code === "limit" && action !== "watchlist-add") {
           await this.markState(userId, provider, "limit", signal);
           this.holdForLimit(userId);
-        } else if (error.code === "rejected") {
+        } else if (error.code === "rejected" || error.code === "limit") {
+          // A full Trakt watchlist answers 420 too; that is about the list, not the app link.
           if (!this.activeLink(userId, provider, signal)) return;
           await this.remove(userId, provider, ids);
           state.couldNotSend += ids.length;

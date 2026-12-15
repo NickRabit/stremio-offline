@@ -34,7 +34,7 @@ function nextOutboxId(outbox: Record<string, OutboxEntry>): string {
 function sameItem(
   entry: OutboxEntry,
   provider: TrackerProvider,
-  item: { kind: "movie" | "episode"; season: number; episode: number },
+  item: { kind: "movie" | "episode" | "show"; season: number; episode: number },
   ids: OutboxEntry["ids"],
 ): boolean {
   return entry.provider === provider
@@ -44,6 +44,11 @@ function sameItem(
     && entry.ids.imdb === ids.imdb
     && entry.ids.tmdb === ids.tmdb;
 }
+
+type WatchlistAction = "watchlist-add" | "watchlist-remove";
+
+const isWatchlistAction = (action: OutboxEntry["action"]): action is WatchlistAction =>
+  action === "watchlist-add" || action === "watchlist-remove";
 
 /** Adds one entry per provider to `data.trackerOutbox` (key: random 16-byte hex id). */
 export function queueTrackerSend(
@@ -95,7 +100,9 @@ export function queueTrackerRemoval(
   let added = 0;
   for (const provider of providers) {
     for (const [id, entry] of Object.entries(outbox)) {
-      if (sameItem(entry, provider, item, ids)) delete outbox[id];
+      if ((entry.action === undefined || entry.action === "remove") && sameItem(entry, provider, item, ids)) {
+        delete outbox[id];
+      }
     }
     const id = nextOutboxId(outbox);
     outbox[id] = {
@@ -112,4 +119,64 @@ export function queueTrackerRemoval(
   }
   if (added > 0) data.trackerOutbox = outbox;
   return added;
+}
+
+/** Queues one watchlist change per provider. Drops every still-queued
+ *  watchlist entry (add or remove) for the same provider and title first, so
+ *  add-then-remove before delivery leaves only the remove and a repeated
+ *  change costs one request. Returns entries added; 0 when the title has no
+ *  IMDb or TMDB id. Never assigns `data.trackerOutbox` when it adds nothing. */
+export function queueWatchlistChange(
+  data: UserData,
+  providers: readonly TrackerProvider[],
+  item: { type: "movie" | "series"; titleId: string; aliases?: readonly string[] },
+  action: WatchlistAction,
+  now: Date,
+): number {
+  if (providers.length === 0) return 0;
+  const ids = idsFor(item.titleId, item.aliases ?? []);
+  if (!ids) return 0;
+  const kind = item.type === "series" ? "show" : "movie";
+  const outbox = { ...outboxOf(data) };
+  const at = now.toISOString();
+  let added = 0;
+  for (const provider of providers) {
+    for (const [id, entry] of Object.entries(outbox)) {
+      if (isWatchlistAction(entry.action) && sameItem(entry, provider, { kind, season: 0, episode: 0 }, ids)) {
+        delete outbox[id];
+      }
+    }
+    const id = nextOutboxId(outbox);
+    outbox[id] = {
+      provider,
+      kind,
+      ids,
+      season: 0,
+      episode: 0,
+      watchedAt: at,
+      queuedAt: at,
+      action,
+    };
+    added += 1;
+  }
+  data.trackerOutbox = outbox;
+  return added;
+}
+
+export function pendingWatchlistChanges(
+  data: Pick<UserData, "trackerOutbox">,
+  provider: TrackerProvider,
+): Map<string, WatchlistAction> {
+  const latest = new Map<string, { action: WatchlistAction; queuedAt: string }>();
+  for (const entry of Object.values(outboxOf(data))) {
+    if (entry.provider !== provider || !isWatchlistAction(entry.action) || entry.kind === "episode") continue;
+    const canonicalId = entry.ids.imdb ?? (entry.ids.tmdb === undefined ? undefined : `tmdb:${entry.ids.tmdb}`);
+    if (canonicalId === undefined) continue;
+    const key = `${entry.kind === "show" ? "series" : "movie"}:${canonicalId}`;
+    const current = latest.get(key);
+    if (!current || Date.parse(entry.queuedAt) >= Date.parse(current.queuedAt)) {
+      latest.set(key, { action: entry.action, queuedAt: entry.queuedAt });
+    }
+  }
+  return new Map([...latest].map(([key, value]) => [key, value.action]));
 }

@@ -168,6 +168,7 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.mediaServerPlaybackNotAllowed": { category: "configuration", retry: "action" },
   "err.mediaServerNoCompatibleStream": { category: "source", retry: "permanent" },
   "err.mediaServerBitrateLimit": { category: "configuration", retry: "permanent" },
+  "err.traktWatchlistUnsupported": { category: "configuration", retry: "permanent" },
 };
 
 /** `ResourceError` has no catalogue key, so its stable code is the table's second key. */

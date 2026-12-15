@@ -909,7 +909,7 @@ test("tracker outbox rows share the watched batch, survive a restart and stay ou
   assert.deepEqual(restarted.userData(ADA).trackerOutbox, { outbox1: entry });
 });
 
-test("tracker outbox loading accepts removals and drops malformed rows", async (t) => {
+test("tracker outbox loading accepts history and watchlist actions and drops malformed rows", async (t) => {
   const fixtureState = await fixture(t);
   await fixtureState.seed();
   const entry: OutboxEntry = {
@@ -922,19 +922,27 @@ test("tracker outbox loading accepts removals and drops malformed rows", async (
     queuedAt: "2026-02-01T00:00:00.000Z",
   };
   const removal: OutboxEntry = { ...entry, action: "remove" };
+  const watchlist: OutboxEntry = { ...entry, kind: "show", action: "watchlist-add" };
+  const historyShow = { ...entry, kind: "show" };
+  const watchlistEpisode = { ...entry, kind: "episode", action: "watchlist-add" };
+  const watchlistSeason = { ...entry, season: 1, action: "watchlist-add" };
   const invalidAction = { ...entry, action: "x" };
   const first = new Store(fixtureState.dataDir);
   first.attachDatabase(fixtureState.database);
   await first.load();
   await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "good", JSON.stringify(entry)]);
   await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "removal", JSON.stringify(removal)]);
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "watchlist", JSON.stringify(watchlist)]);
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "history-show", JSON.stringify(historyShow)]);
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "watchlist-episode", JSON.stringify(watchlistEpisode)]);
+  await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "watchlist-season", JSON.stringify(watchlistSeason)]);
   await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "invalid-action", JSON.stringify(invalidAction)]);
   await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "broken", "{not json"]);
   await fixtureState.database.run("INSERT INTO tracker_outbox (user_id, id, data) VALUES (?, ?, ?)", [ADA, "wrong", "{\"provider\":\"trakt\"}"]);
   const store = new Store(fixtureState.dataDir);
   store.attachDatabase(await fixtureState.reopen());
   await store.load();
-  assert.deepEqual(store.userData(ADA).trackerOutbox, { good: entry, removal });
+  assert.deepEqual(store.userData(ADA).trackerOutbox, { good: entry, removal, watchlist });
 });
 
 test("the watch journal restores an outbox row and an unchanged outbox write issues no statement", async (t) => {

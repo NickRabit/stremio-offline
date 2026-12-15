@@ -12,6 +12,7 @@ import {
 } from "../watch-history.js";
 import type { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
+import { pendingWatchlistChanges } from "./outbox.js";
 import {
   TraktError,
   type Page,
@@ -591,13 +592,37 @@ export class TrackerSync {
       if (!this.canContinue(run, signal)) return false;
       const currentLink = this.deps.links.link(run.userId, "trakt");
       if (!currentLink) return false;
+      const pending = pendingWatchlistChanges(this.deps.store.userData(run.userId), "trakt");
+      const synced = items.filter((item) =>
+        pending.get(`${item.type}:${item.titleId}`) !== "watchlist-remove");
+      if (pending.size) {
+        const localList = existingId === undefined
+          ? this.deps.lists.ownedBy(run.userId).find((list) => list.source?.kind === "trakt")
+          : this.deps.lists.get(existingId);
+        const localItems = localList ? this.deps.lists.items(localList.id) : [];
+        const present = new Set(synced.map((item) => `${item.type}:${item.titleId}`));
+        for (const [key, action] of pending) {
+          if (action !== "watchlist-add" || present.has(key) || synced.length >= LIST_LIMITS.items) continue;
+          const local = localItems.find((item) => `${item.type}:${item.titleId}` === key);
+          if (!local) continue;
+          synced.push({
+            type: local.type,
+            titleId: local.titleId,
+            name: local.name,
+            ...(local.year === undefined ? {} : { year: local.year }),
+            ...(local.poster === undefined ? {} : { poster: local.poster }),
+            origins: local.origins,
+          });
+          present.add(key);
+        }
+      }
       const now = new Date(this.clock()).toISOString();
       if (existingId === undefined) {
         // A list this account already follows Trakt with (a crash after creating it, before its
         // id reached the link) is taken over rather than created a second time.
         const adopted = this.deps.lists.ownedBy(run.userId).find((list) => list.source?.kind === "trakt");
         if (adopted) {
-          await this.deps.lists.commitSync(adopted.id, 1, { ok: true, items, skipped, truncated }, now);
+          await this.deps.lists.commitSync(adopted.id, 1, { ok: true, items: synced, skipped, truncated }, now);
           // Its creation may have stopped before the pin.
           if (!adopted.pinned) await this.deps.lists.setPinned(adopted.id, run.userId, true);
           await this.deps.links.setWatchlistListId(run.userId, "trakt", adopted.id);
@@ -619,7 +644,7 @@ export class TrackerSync {
               skipped,
               truncated,
             },
-            items,
+            items: synced,
           },
         );
         await this.deps.lists.setPinned(created.id, run.userId, true);
@@ -632,7 +657,7 @@ export class TrackerSync {
       await this.deps.lists.commitSync(
         existingId,
         1,
-        { ok: true, items, skipped, truncated },
+        { ok: true, items: synced, skipped, truncated },
         now,
       );
       return true;

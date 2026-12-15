@@ -24,6 +24,7 @@ data class ListSummary(
   val description: String? = null,
   val sort: String = "manual",
   val own: Boolean = false,
+  val editable: Boolean = false,
   val owner: ListOwner = ListOwner(),
   val pinned: Boolean = false,
   val count: Int = 0,

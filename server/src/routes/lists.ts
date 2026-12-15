@@ -37,6 +37,7 @@ import {
 import { ForbiddenError } from "../roles.js";
 import type { Store } from "../store.js";
 import type { TmdbConfig } from "../tmdb.js";
+import { trackerIds } from "../trackers/outbox.js";
 import type { TrackerSync } from "../trackers/sync.js";
 import type { UserRecord } from "../users.js";
 import { asyncRoute, viewerOf } from "./context.js";
@@ -54,6 +55,13 @@ export interface ListRouteDeps {
   tmdb?(): TmdbConfig | undefined;
   listSync?: ListSync;
   trackerSync?: Pick<TrackerSync, "request">;
+  traktWatchlist?: {
+    /** The list id the account's Trakt link keeps its watchlist in, if linked. */
+    listId(userId: string): string | undefined;
+    /** Queues the change in the account's outbox and kicks the worker.
+     *  Returns false when the title has no id Trakt understands. */
+    queue(userId: string, item: { type: "movie" | "series"; titleId: string }, action: "watchlist-add" | "watchlist-remove"): Promise<boolean>;
+  };
   fetchImpl?: FetchLike;
   now?: () => Date;
   newId?: () => string;
@@ -77,6 +85,11 @@ const missingTitleId = () => new AppError("Missing title id.", "err.missingTitle
 const listNotFound = () => new AppError("This list does not exist.", "err.listNotFound", 404);
 const listsUnavailable = () => new AppError("Lists cannot be stored right now.", "err.listsUnavailable", 503);
 const invalidRequest = () => new AppError("The request was not understood.", "err.invalidRequest", 400);
+const traktWatchlistUnsupported = () => new AppError(
+  "This title cannot be added to the Trakt watchlist.",
+  "err.traktWatchlistUnsupported",
+  400,
+);
 const linked = () => new AppError(
   "This list follows MDBList; unlink it to edit its titles.",
   "err.listLinked",
@@ -142,6 +155,15 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
   const assertEditable = (list: StoredList) => {
     if (list.source) throw linked();
   };
+
+  const titleEditor = (user: UserRecord, list: StoredList) => {
+    if (!list.source) return undefined;
+    if (list.source.kind === "trakt" && deps.traktWatchlist?.listId(user.id) === list.id) return deps.traktWatchlist;
+    throw linked();
+  };
+
+  const editable = (list: StoredList, own: boolean): boolean =>
+    own && (!list.source || (list.source.kind === "trakt" && deps.traktWatchlist?.listId(list.ownerId) === list.id));
 
   const rememberMdblist = (key: string, value: MdblistListInfo[]) => {
     const now = Date.now();
@@ -242,6 +264,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       ...(list.description === undefined ? {} : { description: list.description }),
       sort: list.sort,
       own,
+      editable: editable(list, own),
       owner: { id: list.ownerId, name: nameOf(users, list.ownerId) },
       pinned,
       count: items.length,
@@ -474,7 +497,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const { user, viewer } = actor(req);
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
-    assertEditable(list);
+    const watchlist = titleEditor(user, list);
     const body = bodyOf(req);
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (!id) throw missingTitleId();
@@ -482,6 +505,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     if (type !== "movie" && type !== "series") {
       throw new AppError("Only films and series can be added to a list.", "err.listItemType");
     }
+    if (watchlist && !trackerIds(id)) throw traktWatchlistUnsupported();
 
     let origins: StoredListItem["origins"];
     const origin = body.origin;
@@ -517,6 +541,7 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       ...(poster === undefined ? {} : { poster }),
       origins,
     }, nowOf().toISOString());
+    if (added && watchlist) await watchlist.queue(user.id, { type, titleId: id }, "watchlist-add");
     const view = await viewing(req, user, viewer);
     res.status(added ? 201 : 200).json(itemView(stored, view));
   }));
@@ -525,8 +550,13 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
     const { user } = actor(req);
     if (!deps.lists.persistent) throw listsUnavailable();
     const list = owner(user, String(req.params.id));
-    assertEditable(list);
-    await deps.lists.removeItem(list.id, String(req.params.type), String(req.params.titleId), nowOf().toISOString());
+    const watchlist = titleEditor(user, list);
+    const type = String(req.params.type);
+    const titleId = String(req.params.titleId);
+    const removed = await deps.lists.removeItem(list.id, type, titleId, nowOf().toISOString());
+    if (removed && watchlist && (type === "movie" || type === "series")) {
+      await watchlist.queue(user.id, { type, titleId }, "watchlist-remove");
+    }
     res.status(204).end();
   }));
 

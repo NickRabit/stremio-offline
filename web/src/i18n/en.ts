@@ -2237,6 +2237,7 @@ export const en = {
   "err.listItemOrigin": "This title cannot be added from here.",
   "err.listOrder": "The order does not match the list.",
   "err.listLinked": "This list follows MDBList; unlink it to edit its titles.",
+  "err.traktWatchlistUnsupported": "This title cannot be added to the Trakt watchlist.",
   "err.listNotLinked": "This list is not linked to MDBList.",
   "err.mdblistNoKey": "MDBList needs a key in Settings → Services.",
   "err.mdblistListNotFound": "No public MDBList list was found.",

@@ -8,7 +8,8 @@ import type { ListItemView, ListSummary } from "./types";
 
 const list = (over: Partial<ListSummary> = {}): ListSummary => ({
   id: "lst_own", name: "Weekend", sort: "manual", own: true, owner: { id: "me", name: "Ada" },
-  pinned: false, count: 3, posters: [], updatedAt: "2026-01-01T00:00:00.000Z", shares: [], ...over,
+  editable: true, pinned: false, count: 3, posters: [], updatedAt: "2026-01-01T00:00:00.000Z",
+  shares: [], ...over,
 });
 
 const item = (type: "movie" | "series", id: string, name: string): ListItemView => ({
@@ -119,6 +120,7 @@ describe("ListsPage", () => {
     const linked = list({
       id: "linked",
       name: "MDBList weekend",
+      editable: false,
       source: {
         kind: "mdblist",
         url: "https://mdblist.com/lists/ada/weekend",
@@ -165,6 +167,25 @@ describe("ListsPage", () => {
       "The list keeps its titles and stops following your Trakt watchlist. You can then edit it. It will not be created again.",
     );
     expect(api.updateList).not.toHaveBeenCalledWith("linked-trakt", { source: null });
+  });
+
+  it("shows Remove but no move actions on an editable Trakt list", async () => {
+    const linked = list({
+      id: "linked-trakt",
+      name: "Trakt watchlist",
+      source: { kind: "trakt", url: "https://trakt.tv/users/ada/watchlist" },
+    });
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [linked] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: linked, items: [item("movie", "tt1", "Heat")], total: 1 });
+    await render();
+    await open("Trakt watchlist");
+    const article = titleTile("Heat");
+    await act(async () => { article.querySelector<HTMLButtonElement>(".browse-menu")!.click(); });
+    const labels = [...article.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .map((button) => button.textContent?.trim() ?? "");
+    expect(labels.some((label) => label.includes("Remove"))).toBe(true);
+    expect(labels.some((label) => label.includes("Move up") || label.includes("Move down"))).toBe(false);
+    expect(labels).toHaveLength(1);
   });
 
   it("refreshing a Trakt list waits for the Trakt sync before it reloads the titles", async () => {

@@ -175,6 +175,7 @@ import { traktClientId } from "./trackers/client-id.js";
 import { TrackerConnect } from "./trackers/connect.js";
 import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
+import { queueWatchlistChange } from "./trackers/outbox.js";
 import { TrackerService } from "./trackers/service.js";
 import { TrackerSync } from "./trackers/sync.js";
 import { TraktClient } from "./trackers/trakt-client.js";
@@ -2170,6 +2171,27 @@ registerListRoutes(app, {
   tmdb: () => tmdbConfigOf(prefsOf().uiLanguage),
   listSync,
   trackerSync,
+  traktWatchlist: {
+    listId: (userId) => (trackerAccountActive(userId) ? trackerLinks.link(userId, "trakt")?.watchlistListId : undefined),
+    queue: async (userId, item, action) => {
+      let queued = false;
+      await store.update((state) => {
+        const data = state.userData?.[userId];
+        if (!data) return false;
+        const identity = titleIdentity(item.type, item.titleId);
+        const added = queueWatchlistChange(data, trackerLinks.providers(userId), {
+          type: item.type,
+          titleId: identity.canonical,
+          aliases: identity.aliases,
+        }, action, new Date());
+        if (!added) return false;
+        queued = true;
+      });
+      if (!queued) return false;
+      if (!testInstance()) trackerWorker.kick(userId);
+      return true;
+    },
+  },
   newId: newListId,
 });
 /** `stale` is for a caller that only renders what it gets: it may be answered with the last
