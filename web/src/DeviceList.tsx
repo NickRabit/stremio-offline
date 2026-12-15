@@ -75,13 +75,9 @@ function RenameDeviceDialog({ device, onClose, onSave }: {
   const [name, setName] = useState(device.customName ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useDialogFocus(overlay);
+  // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
+  useDialogFocus(overlay, () => { if (!busy) onClose(); });
   useDialogViewport(overlay);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -122,13 +118,9 @@ function SignOutOthersDialog({ session, onClose, onDone }: { session: Session; o
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useDialogFocus(overlay);
+  // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
+  useDialogFocus(overlay, () => { if (!busy) onClose(); });
   useDialogViewport(overlay);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -245,8 +237,9 @@ export function AccountDevices({ session, onNotify, onError }: {
   }));
   const { list, now, reload } = useDevices(source, onError);
   const [othersOpen, setOthersOpen] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const onlyThis = list !== null && list.devices.every((device) => device.current);
-  return <section className="panel settings-section device-section">
+  return <section ref={section} className="panel settings-section device-section">
     <SettingsSectionHead icon={<MonitorSmartphone/>} title={t("devices.title")} text={t("devices.hint")}/>
     <DeviceRows source={source} list={list} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
     {onlyThis && list.devices.length > 0 && <p className="identify-hint">{t("devices.onlyThis")}</p>}
@@ -257,7 +250,9 @@ export function AccountDevices({ session, onNotify, onError }: {
     {othersOpen && <SignOutOthersDialog session={session} onClose={() => setOthersOpen(false)} onDone={() => {
       setOthersOpen(false);
       onNotify(t("devices.signOutOthersDone"));
-      void reload();
+      // A long list shrinks to one row, and the page below it moves up under the reader; the
+      // section comes back into view with what is left.
+      void reload().then(() => requestAnimationFrame(() => section.current?.scrollIntoView({ block: "nearest" })));
     }}/>}
   </section>;
 }
@@ -278,13 +273,9 @@ export function UserDevicesDialog({ account, onClose, onNotify, onError, onChang
   }));
   const { list, now, reload } = useDevices(source, onError);
   const [busy, setBusy] = useState(false);
-  useDialogFocus(overlay);
+  // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
+  useDialogFocus(overlay, () => { if (!busy) onClose(); });
   useDialogViewport(overlay);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
   const signOutEverywhere = async () => {
     if (!confirm(t("devices.signOutAccountConfirm", { name: account.username }))) return;
     setBusy(true);

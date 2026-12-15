@@ -3500,6 +3500,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .desktop-recovery-card{width:min(520px,100%)}
 .device-dialog{width:min(520px,100%)}
 .device-list-dialog{width:min(680px,100%)}
+.device-section{scroll-margin-top:100px}
 .device-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .device-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .device-row:first-child{border-top:0}
@@ -3509,6 +3510,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .device-text strong{overflow-wrap:anywhere}
 .device-text small{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
 .device-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+/* The same size as the other buttons of a settings section, on a touch screen too. */
+.device-actions button{min-height:42px;font-size:12px}
 .desktop-recovery-key{padding:12px;border-radius:10px;background:var(--panel2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;user-select:all}
 .two-factor-inline,.two-factor-code{display:grid;gap:12px}
 .two-factor-code.bare{gap:6px;justify-items:start}.two-factor-code.bare input{width:100%}

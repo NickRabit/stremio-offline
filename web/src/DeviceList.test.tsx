@@ -140,6 +140,21 @@ describe("UserDevicesDialog", () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it("closes only the rename on Escape, leaving the device list open under it", async () => {
+    vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "kid-tv", kind: "tv", description: "Android TV app" })], persistent: true });
+    const closed = vi.fn();
+    await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_3", username: "kid", child: true }}
+      onClose={closed} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+    await flush();
+    await click(button(row("kid-tv"), "Rename"));
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(closed).not.toHaveBeenCalled();
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
   it("offers an adult's devices to sign out only", async () => {
     vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "phone" })], persistent: true });
     await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_4", username: "adult" }}
