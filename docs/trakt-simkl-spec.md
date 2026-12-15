@@ -1,11 +1,11 @@
 # Trakt and Simkl
 
-Status: next (owner, 2026-12-12); its prerequisite, watch history, shipped in
-0.7.235. Written on 2026-12-10 against `main` at 0.7.230 and revised on
+Status: Trakt shipped in slices 1 to 4 (0.7.246, 0.7.254); slice 5, Simkl,
+is next. Its prerequisite, watch history, shipped in 0.7.235. Written on 2026-12-10 against `main` at 0.7.230 and revised on
 2026-12-12 against 0.7.238 after a code analysis of slice 1 and two
 independent reviews of it (DeepSeek, Grok): the vault, the outbox storage,
 the identity rules, the account lifecycle and Trakt's API changes of
-October 2026. Nothing here is built yet. It builds on [watch history](watch-history-spec.md), which the
+October 2026. Everything but Simkl is built. It builds on [watch history](watch-history-spec.md), which the
 owner chose on 2026-12-10 to build first: imports land in its per-episode
 watched state and sends start from it. Facts about Trakt and Simkl were read from their public
 documentation on 2026-12-10 (see [Sources](#sources)); nothing was measured
