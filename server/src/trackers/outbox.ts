@@ -14,6 +14,11 @@ export function outboxOf(data: Pick<UserData, "trackerOutbox">): Record<string, 
   return (data.trackerOutbox ?? {}) as Record<string, OutboxEntry>;
 }
 
+export function sharesId(left: OutboxEntry["ids"], right: OutboxEntry["ids"]): boolean {
+  return (left.imdb !== undefined && left.imdb === right.imdb)
+    || (left.tmdb !== undefined && left.tmdb === right.tmdb);
+}
+
 export function idsFor(titleId: string, aliases: readonly string[]): OutboxEntry["ids"] | undefined {
   const ids = [titleId, ...aliases].map(trackerIds).filter((value) => value !== undefined);
   const imdb = ids.find((value) => value.imdb !== undefined)?.imdb;
@@ -41,8 +46,7 @@ function sameItem(
     && entry.kind === item.kind
     && entry.season === (item.kind === "movie" ? 0 : item.season)
     && entry.episode === (item.kind === "movie" ? 0 : item.episode)
-    && entry.ids.imdb === ids.imdb
-    && entry.ids.tmdb === ids.tmdb;
+    && sharesId(entry.ids, ids);
 }
 
 type WatchlistAction = "watchlist-add" | "watchlist-remove";
@@ -163,20 +167,62 @@ export function queueWatchlistChange(
   return added;
 }
 
+export interface PendingWatchlistChange {
+  kind: "movie" | "show";
+  ids: OutboxEntry["ids"];
+  action: WatchlistAction;
+}
+
 export function pendingWatchlistChanges(
   data: Pick<UserData, "trackerOutbox">,
   provider: TrackerProvider,
-): Map<string, WatchlistAction> {
-  const latest = new Map<string, { action: WatchlistAction; queuedAt: string }>();
-  for (const entry of Object.values(outboxOf(data))) {
-    if (entry.provider !== provider || !isWatchlistAction(entry.action) || entry.kind === "episode") continue;
-    const canonicalId = entry.ids.imdb ?? (entry.ids.tmdb === undefined ? undefined : `tmdb:${entry.ids.tmdb}`);
-    if (canonicalId === undefined) continue;
-    const key = `${entry.kind === "show" ? "series" : "movie"}:${canonicalId}`;
-    const current = latest.get(key);
-    if (!current || Date.parse(entry.queuedAt) >= Date.parse(current.queuedAt)) {
-      latest.set(key, { action: entry.action, queuedAt: entry.queuedAt });
+): PendingWatchlistChange[] {
+  const entries = Object.values(outboxOf(data)).filter((entry): entry is OutboxEntry & {
+    kind: "movie" | "show";
+    action: WatchlistAction;
+  } => entry.provider === provider && entry.kind !== "episode" && isWatchlistAction(entry.action));
+  const parent = entries.map((_, index) => index);
+  const root = (index: number): number => {
+    while (parent[index] !== index) {
+      parent[index] = parent[parent[index]!]!;
+      index = parent[index]!;
+    }
+    return index;
+  };
+  for (let left = 0; left < entries.length; left += 1) {
+    for (let right = left + 1; right < entries.length; right += 1) {
+      if (entries[left]!.kind === entries[right]!.kind && sharesId(entries[left]!.ids, entries[right]!.ids)) {
+        parent[root(right)] = root(left);
+      }
     }
   }
-  return new Map([...latest].map(([key, value]) => [key, value.action]));
+  const groups = new Map<number, Array<{ entry: OutboxEntry & { kind: "movie" | "show"; action: WatchlistAction }; order: number }>>();
+  entries.forEach((entry, order) => {
+    const key = root(order);
+    const group = groups.get(key) ?? [];
+    group.push({ entry, order });
+    groups.set(key, group);
+  });
+  return [...groups.values()]
+    .map((group) => {
+      const latest = group.reduce((chosen, candidate) => {
+        const chosenAt = Date.parse(chosen.entry.queuedAt);
+        const candidateAt = Date.parse(candidate.entry.queuedAt);
+        if (!Number.isFinite(candidateAt)) return chosen;
+        if (!Number.isFinite(chosenAt) || candidateAt > chosenAt
+          || candidateAt === chosenAt && candidate.order > chosen.order) return candidate;
+        return chosen;
+      });
+      const ids = { ...latest.entry.ids };
+      for (const { entry } of group) {
+        if (ids.imdb === undefined && entry.ids.imdb !== undefined) ids.imdb = entry.ids.imdb;
+        if (ids.tmdb === undefined && entry.ids.tmdb !== undefined) ids.tmdb = entry.ids.tmdb;
+      }
+      return {
+        order: group[0]!.order,
+        change: { kind: latest.entry.kind, ids, action: latest.entry.action },
+      };
+    })
+    .sort((left, right) => left.order - right.order)
+    .map(({ change }) => change);
 }

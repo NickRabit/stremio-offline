@@ -53,6 +53,7 @@ function harness(options: {
   linked?: boolean;
   active?: boolean;
   scrobble?: (call: Call, index: number) => Promise<void> | void;
+  tokens?: (tokens: TrackerTokens) => Promise<TrackerTokens> | TrackerTokens;
 } = {}) {
   let now = START;
   let nextTimer = 0;
@@ -109,7 +110,10 @@ function harness(options: {
 
   const links = {
     link: () => link ? { ...link } : undefined,
-    tokens: async () => ({ ...tokens }),
+    tokens: async () => {
+      const value = await options.tokens?.({ ...tokens });
+      return { ...(value ?? tokens) };
+    },
     replaceTokens: async (_userId: string, _provider: "trakt", value: TrackerTokens) => {
       tokens.accessToken = value.accessToken;
       tokens.refreshToken = value.refreshToken;
@@ -233,6 +237,33 @@ test("an idle playing session pauses after 45 seconds without a report", async (
   assert.deepEqual(rearmed.calls.map((call) => call.action), ["start", "pause"]);
 });
 
+test("a session below 1 percent never sends start, pause or close", async () => {
+  const fixture = harness();
+  fixture.send({ position: 10, duration: 7_200 });
+  await fixture.advance(0);
+  await fixture.advance(10_000);
+  fixture.send({ position: 20, duration: 7_200 });
+  await fixture.advance(0);
+  await fixture.advance(45_000);
+  fixture.send({ position: 20, duration: 7_200, final: true });
+  await fixture.advance(60_000);
+
+  assert.deepEqual(fixture.calls, []);
+});
+
+test("a session starts once an advancing report reaches 1 percent", async () => {
+  const fixture = harness();
+  fixture.send({ position: 10, duration: 7_200 });
+  await fixture.advance(0);
+  await fixture.advance(10_000);
+  fixture.send({ position: 80, duration: 7_200 });
+  await fixture.advance(0);
+
+  assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
+    ["start", 80 / 7_200 * 100],
+  ]);
+});
+
 test("a ten minute forward seek sends another start with the new progress", async () => {
   const fixture = harness();
   fixture.send({ position: 10 });
@@ -265,6 +296,76 @@ test("a final unfinished report pauses once, while a finished report makes no li
   finished.send({ position: 950, final: true, finished: true });
   await finished.advance(60_000);
   assert.deepEqual(finished.calls.map((call) => call.action), ["start"]);
+});
+
+test("an unfinished close during token lookup skips the queued start", async () => {
+  let releaseTokens!: () => void;
+  let enteredTokens!: () => void;
+  const tokensGate = new Promise<void>((resolve) => { releaseTokens = resolve; });
+  const atTokens = new Promise<void>((resolve) => { enteredTokens = resolve; });
+  const fixture = harness({
+    tokens: async () => {
+      enteredTokens();
+      await tokensGate;
+      return { accessToken: "access", refreshToken: "refresh", expiresAt: EXPIRES };
+    },
+  });
+  fixture.send({ position: 550, duration: 1_000 });
+  const advancing = fixture.advance(0);
+  await atTokens;
+  fixture.send({ position: 550, duration: 1_000, final: true });
+  releaseTokens();
+  await advancing;
+  await fixture.advance(1_000);
+
+  assert.deepEqual(fixture.calls, []);
+});
+
+test("an unfinished close during a posted start pauses after it settles", async () => {
+  let releaseStart!: () => void;
+  let enteredStart!: () => void;
+  const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+  const atStart = new Promise<void>((resolve) => { enteredStart = resolve; });
+  const fixture = harness({
+    scrobble: async () => {
+      enteredStart();
+      await startGate;
+    },
+  });
+  fixture.send({ position: 550, duration: 1_000 });
+  const advancing = fixture.advance(0);
+  await atStart;
+  fixture.send({ position: 550, duration: 1_000, final: true });
+  releaseStart();
+  await advancing;
+  await fixture.advance(1_000);
+
+  assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
+    ["start", 550 / 1_000 * 100],
+    ["pause", 550 / 1_000 * 100],
+  ]);
+});
+
+test("a finished close during a posted start leaves only that start", async () => {
+  let releaseStart!: () => void;
+  let enteredStart!: () => void;
+  const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+  const atStart = new Promise<void>((resolve) => { enteredStart = resolve; });
+  const fixture = harness({
+    scrobble: async () => {
+      enteredStart();
+      await startGate;
+    },
+  });
+  fixture.send({ position: 550, duration: 1_000 });
+  const advancing = fixture.advance(0);
+  await atStart;
+  fixture.send({ position: 950, duration: 1_000, final: true, finished: true });
+  releaseStart();
+  await advancing;
+  await fixture.advance(60_000);
+
+  assert.deepEqual(fixture.calls.map((call) => call.action), ["start"]);
 });
 
 test("two sessions send one second apart in report order", async () => {

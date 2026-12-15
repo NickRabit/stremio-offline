@@ -6,6 +6,7 @@ import {
   queueTrackerRemoval,
   queueTrackerSend,
   queueWatchlistChange,
+  sharesId,
 } from "./outbox.js";
 import type { OutboxEntry } from "./types.js";
 
@@ -81,6 +82,25 @@ test("an add drops a queued removal but keeps the same item's queued adds", () =
   assert.equal(entries.filter((entry) => entry.ids.imdb === "tt2").length, 1);
 });
 
+test("history changes coalesce when either of their ids matches", () => {
+  const added = emptyUserData();
+  queueTrackerSend(added, ["trakt"], { kind: "movie", titleId: "tmdb:603", season: 0, episode: 0 }, "released", NOW);
+  queueTrackerRemoval(added, ["trakt"], {
+    kind: "movie", titleId: "tt0133093", aliases: ["tmdb:603"], season: 0, episode: 0,
+  }, NOW);
+  assert.deepEqual((Object.values(added.trackerOutbox ?? {}) as OutboxEntry[]).map((entry) => ({ ids: entry.ids, action: entry.action })), [{
+    ids: { imdb: "tt0133093", tmdb: 603 },
+    action: "remove",
+  }]);
+
+  const removed = emptyUserData();
+  queueTrackerRemoval(removed, ["trakt"], { kind: "movie", titleId: "tmdb:603", season: 0, episode: 0 }, NOW);
+  queueTrackerSend(removed, ["trakt"], {
+    kind: "movie", titleId: "tt0133093", aliases: ["tmdb:603"], season: 0, episode: 0,
+  }, "released", NOW);
+  assert.deepEqual((Object.values(removed.trackerOutbox ?? {}) as OutboxEntry[]).map((entry) => entry.action), [undefined]);
+});
+
 test("queueing without providers or Trakt ids leaves trackerOutbox untouched", () => {
   const data = emptyUserData();
   const untouched = { keep: storedEntry({ ids: { imdb: "tt9" } }) };
@@ -119,6 +139,19 @@ test("watchlist changes replace an earlier change for the same title", () => {
   const entries = Object.values(data.trackerOutbox ?? {}) as OutboxEntry[];
   assert.equal(entries.length, 1);
   assert.equal(entries[0]?.action, "watchlist-remove");
+});
+
+test("watchlist changes coalesce when either of their ids matches", () => {
+  const data = emptyUserData();
+  queueWatchlistChange(data, ["trakt"], { type: "movie", titleId: "tmdb:603" }, "watchlist-add", NOW);
+  queueWatchlistChange(data, ["trakt"], {
+    type: "movie", titleId: "tt0133093", aliases: ["tmdb:603"],
+  }, "watchlist-remove", NOW);
+
+  assert.deepEqual((Object.values(data.trackerOutbox ?? {}) as OutboxEntry[]).map((entry) => ({ ids: entry.ids, action: entry.action })), [{
+    ids: { imdb: "tt0133093", tmdb: 603 },
+    action: "watchlist-remove",
+  }]);
 });
 
 test("history and watchlist queueing leave each other's entries alone", () => {
@@ -160,7 +193,7 @@ test("a watchlist change without a Trakt id adds nothing and does not assign the
   assert.equal(Object.hasOwn(data, "trackerOutbox"), false);
 });
 
-test("pending watchlist changes use the canonical id and the newest entry", () => {
+test("pending watchlist changes merge shared ids and use the newest action", () => {
   const data = emptyUserData();
   data.trackerOutbox = {
     history: storedEntry({ action: undefined }),
@@ -171,11 +204,19 @@ test("pending watchlist changes use the canonical id and the newest entry", () =
       ids: { tmdb: 20 },
       action: "watchlist-add",
     }),
+    alias: storedEntry({
+      kind: "movie",
+      season: 0,
+      episode: 0,
+      ids: { tmdb: 10 },
+      queuedAt: "2025-12-31T00:00:00.000Z",
+      action: "watchlist-add",
+    }),
     old: storedEntry({
       kind: "movie",
       season: 0,
       episode: 0,
-      ids: { imdb: "tt1" },
+      ids: { imdb: "tt1", tmdb: 10 },
       queuedAt: "2026-01-01T00:00:00.000Z",
       action: "watchlist-add",
     }),
@@ -190,7 +231,22 @@ test("pending watchlist changes use the canonical id and the newest entry", () =
   };
 
   const pending = pendingWatchlistChanges(data, "trakt");
-  assert.equal(pending.get("movie:tt1"), "watchlist-remove");
-  assert.equal(pending.get("series:tmdb:20"), "watchlist-add");
-  assert.equal(pending.has("episode:tt1"), false);
+  assert.equal(pending.length, 2);
+  assert.deepEqual(pending.find((change) => change.kind === "movie"), {
+    kind: "movie",
+    ids: { imdb: "tt1", tmdb: 10 },
+    action: "watchlist-remove",
+  });
+  assert.deepEqual(pending.find((change) => change.kind === "show"), {
+    kind: "show",
+    ids: { tmdb: 20 },
+    action: "watchlist-add",
+  });
+});
+
+test("two ids name the same title only when they share an IMDb or TMDB id", () => {
+  assert.equal(sharesId({ imdb: "tt1", tmdb: 20 }, { imdb: "tt1" }), true);
+  assert.equal(sharesId({ imdb: "tt1", tmdb: 20 }, { tmdb: 20 }), true);
+  assert.equal(sharesId({ imdb: "tt1", tmdb: 20 }, { imdb: "tt2", tmdb: 21 }), false);
+  assert.equal(sharesId({}, {}), false);
 });

@@ -12,6 +12,7 @@ export interface TrackerWorkerDeps {
   client: TraktClient;
   gate: LifecycleGate;
   accountActive(userId: string): boolean;
+  watchlistDropped?(userId: string, entries: readonly OutboxEntry[]): Promise<void>;
   clock?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
 }
@@ -313,6 +314,7 @@ export class TrackerWorker {
           if (!this.activeLink(userId, provider, signal)) return;
           await this.remove(userId, provider, ids);
           state.couldNotSend += ids.length;
+          if (action === "watchlist-add") await this.deps.watchlistDropped?.(userId, batch);
         } else {
           this.retry(userId, error);
         }

@@ -175,7 +175,7 @@ import { traktClientId } from "./trackers/client-id.js";
 import { TrackerConnect } from "./trackers/connect.js";
 import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
-import { queueWatchlistChange } from "./trackers/outbox.js";
+import { queueWatchlistChange, sharesId, trackerIds } from "./trackers/outbox.js";
 import { TrackerScrobbler } from "./trackers/scrobble.js";
 import { TrackerService } from "./trackers/service.js";
 import { TrackerSync } from "./trackers/sync.js";
@@ -325,6 +325,17 @@ const trackerWorker = new TrackerWorker({
   client: trackerClient,
   gate: trackerGate,
   accountActive: trackerAccountActive,
+  watchlistDropped: async (userId, entries) => {
+    const listId = trackerLinks.link(userId, "trakt")?.watchlistListId;
+    if (listId === undefined || !listStore.get(listId)) return;
+    const now = new Date().toISOString();
+    for (const item of listStore.items(listId)) {
+      const kind = item.type === "series" ? "show" : "movie";
+      const ids = trackerIds(item.titleId);
+      if (!ids || !entries.some((entry) => entry.kind === kind && sharesId(entry.ids, ids))) continue;
+      await listStore.removeItem(listId, item.type, item.titleId, now);
+    }
+  },
 });
 const trackerScrobbler = new TrackerScrobbler({
   links: trackerLinks,

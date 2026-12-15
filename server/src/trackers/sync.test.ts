@@ -678,6 +678,41 @@ test("a Trakt view newer than an unwatch here drops the removal still queued for
   assert.deepEqual(Object.keys(fixture.data.trackerOutbox ?? {}), ["older"]);
 });
 
+test("a newer imported view reuses the local row under a removal alias and drops that removal", () => {
+  const data = emptyUserData();
+  const localKey = watchedItemKey("movie", "tt1", 0, 0);
+  data.watched = {
+    [localKey]: { played: 0, plays: 0, origin: "manual", updatedAt: "2026-01-05T00:00:00.000Z" },
+  };
+  data.trackerOutbox = {
+    removal: {
+      provider: "trakt",
+      kind: "movie",
+      ids: { imdb: "tt1", tmdb: 10 },
+      season: 0,
+      episode: 0,
+      watchedAt: "2026-01-01T00:00:00.000Z",
+      queuedAt: "2026-01-01T00:00:00.000Z",
+      action: "remove",
+    },
+  };
+
+  const result = applyImported(data, [{
+    kind: "movie",
+    ids: { tmdb: 10 },
+    season: 0,
+    episode: 0,
+    plays: 2,
+    lastWatchedAt: "2026-01-06T00:00:00.000Z",
+  }], "trakt", new Date(NOW));
+
+  assert.deepEqual(result, { written: 1, skipped: 0 });
+  assert.deepEqual(Object.keys(watchedItemsOf(data)), [localKey]);
+  assert.equal(watchedItemsOf(data)[localKey]?.played, 1);
+  assert.equal(watchedItemsOf(data)[localKey]?.plays, 2);
+  assert.deepEqual(data.trackerOutbox, {});
+});
+
 test("history cleared here ignores views at or before the clear time", async () => {
   const data = emptyUserData();
   data.watchHistoryClearedAt = "2026-01-03T00:00:00.000Z";
@@ -1204,6 +1239,99 @@ test("a watchlist sync keeps a queued add and drops a queued remove", async (t) 
 
   assert.deepEqual(lists.items(list.id).map((item) => item.titleId), ["tt3", "tt1"]);
   assert.equal(Object.keys(data.trackerOutbox ?? {}).length, 2);
+});
+
+test("an empty Trakt watchlist keeps a queued add whose local row uses a shared alias", async (t) => {
+  const lists = await persistentLists(t);
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_local_add", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+    items: [{
+      type: "movie",
+      titleId: "tmdb:603",
+      name: "The Matrix",
+      origins: { catalog: true, remote: [] },
+    }],
+  });
+  const data = emptyUserData();
+  queueWatchlistChange(data, ["trakt"], {
+    type: "movie",
+    titleId: "tt0133093",
+    aliases: ["tmdb:603"],
+  }, "watchlist-add", new Date(NOW));
+  const fixture = harness({
+    data,
+    lists,
+    watchlistListId: list.id,
+    lastActivities: async () => ({ watchlistAt: "2026-01-10T00:00:00.000Z" }),
+    watchlist: async () => page([]),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(lists.items(list.id).map((item) => item.titleId), ["tmdb:603"]);
+});
+
+test("a queued removal drops a fetched Trakt movie that shares only its TMDB id", async (t) => {
+  const lists = await persistentLists(t);
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_shared_remove", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+    items: [{
+      type: "movie",
+      titleId: "tt0133093",
+      name: "The Matrix",
+      origins: { catalog: true, remote: [] },
+    }],
+  });
+  const data = emptyUserData();
+  queueWatchlistChange(data, ["trakt"], {
+    type: "movie",
+    titleId: "tt0133093",
+    aliases: ["tmdb:603"],
+  }, "watchlist-remove", new Date(NOW));
+  const fixture = harness({
+    data,
+    lists,
+    watchlistListId: list.id,
+    lastActivities: async () => ({ watchlistAt: "2026-01-10T00:00:00.000Z" }),
+    watchlist: async (_token, kind) => kind === "movies"
+      ? page([listedMovie("2026-01-09T00:00:00.000Z", "The Matrix", { tmdb: 603 })])
+      : page([]),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(lists.items(list.id), []);
+});
+
+test("a TMDB-only queued add does not duplicate a fetched Trakt movie with both ids", async (t) => {
+  const lists = await persistentLists(t);
+  const list = await lists.create(USER, { name: "Trakt watchlist", sort: "manual" }, "2026-01-01T00:00:00.000Z", "lst_watchlist_shared_add", {
+    source: { kind: "trakt", id: 1, url: "https://trakt.tv/users/ada/watchlist" },
+    items: [{
+      type: "movie",
+      titleId: "tmdb:603",
+      name: "The Matrix",
+      origins: { catalog: true, remote: [] },
+    }],
+  });
+  const data = emptyUserData();
+  queueWatchlistChange(data, ["trakt"], {
+    type: "movie",
+    titleId: "tmdb:603",
+  }, "watchlist-add", new Date(NOW));
+  const fixture = harness({
+    data,
+    lists,
+    watchlistListId: list.id,
+    lastActivities: async () => ({ watchlistAt: "2026-01-10T00:00:00.000Z" }),
+    watchlist: async (_token, kind) => kind === "movies"
+      ? page([listedMovie("2026-01-09T00:00:00.000Z", "The Matrix", { imdb: "tt0133093", tmdb: 603 })])
+      : page([]),
+  });
+
+  await fixture.run();
+
+  assert.deepEqual(lists.items(list.id).map((item) => item.titleId), ["tt0133093"]);
 });
 
 test("a deleted or unlinked Trakt list is never recreated or written", async (t) => {

@@ -12,7 +12,7 @@ import {
 } from "../watch-history.js";
 import type { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
-import { outboxOf, pendingWatchlistChanges } from "./outbox.js";
+import { outboxOf, pendingWatchlistChanges, sharesId, trackerIds } from "./outbox.js";
 import {
   TraktError,
   type Page,
@@ -24,7 +24,7 @@ import {
   type TraktWatchedMovie,
   type TraktWatchedShow,
 } from "./trakt-client.js";
-import type { TrackerProvider, TrackerSyncState } from "./types.js";
+import type { OutboxEntry, TrackerProvider, TrackerSyncState } from "./types.js";
 import { ensureFreshTokens } from "./worker.js";
 
 export interface ImportedWatch {
@@ -34,6 +34,13 @@ export interface ImportedWatch {
   episode: number;
   plays: number;
   lastWatchedAt?: string;
+}
+
+interface WatchlistCandidate {
+  item: NewListItem;
+  ids: OutboxEntry["ids"];
+  listedAt: string;
+  order: number;
 }
 
 interface RunState {
@@ -87,7 +94,9 @@ export function applyImported(
     : undefined;
   const at = now.toISOString();
   const changed = new Set<string>();
-  const revived: Array<{ kind: ImportedWatch["kind"]; ids: ReturnType<typeof titleIds> & object; season: number; episode: number }> = [];
+  const revived: Array<{ kind: ImportedWatch["kind"]; ids: OutboxEntry["ids"]; season: number; episode: number }> = [];
+  const removals = Object.values(outboxOf(data)).filter((entry) =>
+    entry.provider === provider && entry.action === "remove");
   let skipped = 0;
   const remember = (ids: ReturnType<typeof titleIds>, item: ImportedWatch) => {
     if (!ids || item.kind !== "episode" || !touched || item.lastWatchedAt === undefined) return;
@@ -107,7 +116,14 @@ export function applyImported(
     }
     if (clearedAt !== undefined && Number.isFinite(clearedAt) && lastPlayedAt <= clearedAt) continue;
 
-    const key = ids.aliases
+    const aliases = new Set(ids.aliases);
+    for (const removal of removals) {
+      if (removal.kind !== item.kind || removal.season !== item.season || removal.episode !== item.episode
+        || !sharesId(removal.ids, item.ids)) continue;
+      if (removal.ids.imdb !== undefined) aliases.add(removal.ids.imdb);
+      if (removal.ids.tmdb !== undefined) aliases.add(`tmdb:${removal.ids.tmdb}`);
+    }
+    const key = [...aliases]
       .map((id) => watchedItemKey(item.kind, id, item.season, item.episode))
       .find((candidate) => Object.prototype.hasOwnProperty.call(next, candidate));
     // Read the rows this page already changed: one page may hold several views of one title.
@@ -130,7 +146,7 @@ export function applyImported(
       continue;
     }
 
-    if (previous?.played === 0) revived.push({ kind: item.kind, ids, season: item.season, episode: item.episode });
+    if (previous?.played === 0) revived.push({ kind: item.kind, ids: item.ids, season: item.season, episode: item.episode });
     const target = key ?? watchedItemKey(item.kind, ids.canonical, item.season, item.episode);
     next[target] = {
       played: 1,
@@ -151,7 +167,7 @@ export function applyImported(
     const kept = Object.fromEntries(Object.entries(outbox).filter(([, entry]) => !(
       entry.action === "remove" && entry.provider === provider && revived.some((watch) =>
         watch.kind === entry.kind && watch.season === entry.season && watch.episode === entry.episode
-        && watch.ids.aliases.some((id) => id === entry.ids.imdb || id === `tmdb:${entry.ids.tmdb}`)))));
+        && sharesId(watch.ids, entry.ids)))));
     if (Object.keys(kept).length !== Object.keys(outbox).length) data.trackerOutbox = kept;
   }
   return { written: changed.size, skipped };
@@ -555,7 +571,7 @@ export class TrackerSync {
       if (activities.watchlistAt === sync?.watchlistAt) return true;
     }
 
-    const candidates: Array<{ item: NewListItem; listedAt: string; order: number }> = [];
+    const candidates: WatchlistCandidate[] = [];
     let skipped = 0;
     for (const kind of ["movies", "shows"] as const) {
       for (let pageNumber = 1; ; pageNumber += 1) {
@@ -587,17 +603,17 @@ export class TrackerSync {
       return left.order - right.order;
     });
     const seen = new Set<string>();
-    const items: NewListItem[] = [];
+    const selected: WatchlistCandidate[] = [];
     let truncated = false;
     for (const candidate of candidates) {
       const key = `${candidate.item.type}:${candidate.item.titleId}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (items.length >= LIST_LIMITS.items) {
+      if (selected.length >= LIST_LIMITS.items) {
         truncated = true;
         break;
       }
-      items.push(candidate.item);
+      selected.push(candidate);
     }
 
     return this.deps.gate.run(run.userId, async (signal) => {
@@ -605,18 +621,29 @@ export class TrackerSync {
       const currentLink = this.deps.links.link(run.userId, "trakt");
       if (!currentLink) return false;
       const pending = pendingWatchlistChanges(this.deps.store.userData(run.userId), "trakt");
-      const synced = items.filter((item) =>
-        pending.get(`${item.type}:${item.titleId}`) !== "watchlist-remove");
-      if (pending.size) {
+      const kindOf = (item: NewListItem) => item.type === "series" ? "show" : "movie";
+      const synced = selected
+        .filter((candidate) => !pending.some((change) =>
+          change.action === "watchlist-remove"
+          && change.kind === kindOf(candidate.item)
+          && sharesId(change.ids, candidate.ids)))
+        .map((candidate) => candidate.item);
+      if (pending.length) {
         const localList = existingId === undefined
           ? this.deps.lists.ownedBy(run.userId).find((list) => list.source?.kind === "trakt")
           : this.deps.lists.get(existingId);
         const localItems = localList ? this.deps.lists.items(localList.id) : [];
-        const present = new Set(synced.map((item) => `${item.type}:${item.titleId}`));
-        for (const [key, action] of pending) {
-          if (action !== "watchlist-add" || present.has(key) || synced.length >= LIST_LIMITS.items) continue;
-          const local = localItems.find((item) => `${item.type}:${item.titleId}` === key);
+        for (const change of pending) {
+          if (change.action !== "watchlist-add" || synced.length >= LIST_LIMITS.items) continue;
+          if (selected.some((candidate) => kindOf(candidate.item) === change.kind
+            && sharesId(candidate.ids, change.ids))) continue;
+          const local = localItems.find((item) => {
+            if (kindOf(item) !== change.kind) return false;
+            const localIds = trackerIds(item.titleId);
+            return localIds !== undefined && sharesId(localIds, change.ids);
+          });
           if (!local) continue;
+          if (synced.some((item) => item.type === local.type && item.titleId === local.titleId)) continue;
           synced.push({
             type: local.type,
             titleId: local.titleId,
@@ -625,7 +652,6 @@ export class TrackerSync {
             ...(local.poster === undefined ? {} : { poster: local.poster }),
             origins: local.origins,
           });
-          present.add(key);
         }
       }
       const now = new Date(this.clock()).toISOString();
@@ -680,7 +706,7 @@ export class TrackerSync {
     item: TraktWatchlistItem,
     kind: "movies" | "shows",
     order: number,
-  ): { item: NewListItem; listedAt: string; order: number } | undefined {
+  ): WatchlistCandidate | undefined {
     const media = "movie" in item ? item.movie : item.show;
     const ids = titleIds(media.ids);
     if (!ids) return undefined;
@@ -695,6 +721,7 @@ export class TrackerSync {
         ...(ids.canonical.startsWith("tt") ? { poster: `https://images.metahub.space/poster/small/${ids.canonical}/img` } : {}),
         origins: { catalog: true, remote: [] },
       },
+      ids: { ...media.ids },
       listedAt: item.listedAt,
       order,
     };

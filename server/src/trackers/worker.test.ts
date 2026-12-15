@@ -32,6 +32,11 @@ interface Harness {
   removeCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
   watchlistAddCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
   watchlistRemoveCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
+  watchlistDroppedCalls: () => Array<{
+    userId: string;
+    entries: readonly OutboxEntry[];
+    outboxAtCall: string[];
+  }>;
   replaceCalls: () => TrackerTokens[];
   refreshCalls: () => number;
   accountActive: { value: boolean };
@@ -46,6 +51,7 @@ function harness(options: {
   removeHistory?: TrackerWorkerDeps["client"]["removeHistory"];
   addWatchlist?: TrackerWorkerDeps["client"]["addWatchlist"];
   removeWatchlist?: TrackerWorkerDeps["client"]["removeWatchlist"];
+  watchlistDropped?: TrackerWorkerDeps["watchlistDropped"];
   refresh?: TrackerWorkerDeps["client"]["refresh"];
   replaceTokens?: (tokens: TrackerTokens) => void;
   setTimer?: TrackerWorkerDeps["setTimer"];
@@ -74,6 +80,11 @@ function harness(options: {
   const removeCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
   const watchlistAddCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
   const watchlistRemoveCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
+  const watchlistDroppedCalls: Array<{
+    userId: string;
+    entries: readonly OutboxEntry[];
+    outboxAtCall: string[];
+  }> = [];
   const replaceCalls: TrackerTokens[] = [];
   let refreshCalls = 0;
   const accountActive = { value: true };
@@ -134,6 +145,10 @@ function harness(options: {
     client: client as unknown as TrackerWorkerDeps["client"],
     gate: new LifecycleGate(),
     accountActive: () => accountActive.value,
+    watchlistDropped: async (userId, entries) => {
+      watchlistDroppedCalls.push({ userId, entries, outboxAtCall: Object.keys(data.trackerOutbox ?? {}) });
+      await options.watchlistDropped?.(userId, entries);
+    },
     clock: options.clock ?? (() => options.now ?? Date.parse("2026-01-02T00:00:00.000Z")),
     setTimer: options.setTimer,
   });
@@ -147,6 +162,7 @@ function harness(options: {
     removeCalls: () => removeCalls,
     watchlistAddCalls: () => watchlistAddCalls,
     watchlistRemoveCalls: () => watchlistRemoveCalls,
+    watchlistDroppedCalls: () => watchlistDroppedCalls,
     replaceCalls: () => replaceCalls,
     refreshCalls: () => refreshCalls,
     accountActive,
@@ -339,6 +355,33 @@ test("a full Trakt watchlist drops the watchlist add without marking the app lin
   assert.equal(fixture.state.link.state, "ok");
   assert.deepEqual(fixture.data.trackerOutbox, {});
   assert.equal(fixture.worker.couldNotSend(USER), 1);
+});
+
+for (const [code, kind] of [[409, "rejected"], [420, "limit"]] as const) {
+  test(`a ${kind} watchlist add reports the dropped entries after removing them`, async () => {
+    const fixture = harness({
+      entries: { full: entry("tt1", { kind: "movie", action: "watchlist-add" }) },
+      addWatchlist: async () => { throw new TraktError(code, kind); },
+    });
+
+    await fixture.worker.deliverOnce(USER);
+
+    assert.equal(fixture.watchlistDroppedCalls().length, 1);
+    assert.equal(fixture.watchlistDroppedCalls()[0]!.userId, USER);
+    assert.deepEqual(fixture.watchlistDroppedCalls()[0]!.entries.map((item) => item.ids), [{ imdb: "tt1" }]);
+    assert.deepEqual(fixture.watchlistDroppedCalls()[0]!.outboxAtCall, []);
+  });
+}
+
+test("a successful watchlist add does not report a dropped title", async () => {
+  const fixture = harness({
+    entries: { added: entry("tt1", { kind: "movie", action: "watchlist-add" }) },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+
+  assert.equal(fixture.watchlistAddCalls().length, 1);
+  assert.deepEqual(fixture.watchlistDroppedCalls(), []);
 });
 
 test("400 drops the batch and counts it", async () => {
