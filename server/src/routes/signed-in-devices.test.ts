@@ -34,7 +34,7 @@ const record = (over: Partial<UserRecord>): UserRecord => ({
   ...over,
 });
 
-const mount = async (t: TestContext, options: { restricted?: boolean } = {}) => {
+const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?: boolean; whileVerifying?: () => Promise<void> } = {}) => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-devices-"));
   const passwordHash = await hashPassword(PASSWORD);
   const users = [
@@ -74,7 +74,10 @@ const mount = async (t: TestContext, options: { restricted?: boolean } = {}) => 
     isSecure: () => false,
     stopOwnedPlayback: async (sid) => { stopped.push(sid); },
     stopUserSessions: async (userId) => { stoppedUsers.push(userId); },
-    forgetPush: async (_userId, target) => { pushes.push(target); },
+    forgetPush: async (_userId, target) => {
+      pushes.push(target);
+      if (options.pushFails) throw new Error("notification storage is down");
+    },
     requireAccess: () => undefined,
     stopContentAccess: async () => undefined,
   };
@@ -116,7 +119,10 @@ const mount = async (t: TestContext, options: { restricted?: boolean } = {}) => 
     next();
   });
   app.get("/api/auth/me", (req, res) => currentUser(req) ? res.json({ id: currentUser(req)!.id }) : res.status(401).end());
-  registerSignedInDeviceRoutes(app, { ...ctx, devices, playingSids: () => new Set(["tv-sid"]) }, async (_id, verify) => verify());
+  registerSignedInDeviceRoutes(app, { ...ctx, devices, playingSids: () => new Set(["tv-sid"]) }, async (_id, verify) => {
+    await options.whileVerifying?.();
+    return verify();
+  });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
     res.status(status).json({ messageKey: messageKeyOf(error) });
@@ -230,6 +236,35 @@ test("signing out the other devices asks for the password and keeps this one sig
   assert.deepEqual((after.body.devices as Listed[]).map((device) => device.current), [true]);
   assert.deepEqual(h.pushes, [{ all: true, keep: "https://push.example/me" }]);
   assert.deepEqual(h.stoppedUsers, ["usr_00000001"]);
+});
+
+test("a device signed out while it asks to sign out the others stays out and changes nothing", async (t) => {
+  let revoke = async () => undefined;
+  const h = await mount(t, { whileVerifying: () => revoke() });
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const phoneRow = ((await h.call(tv, "GET", "/api/auth/devices")).body.devices as Listed[]).find((device) => !device.current)!;
+  const secret = findUserById(h.store.users(), "usr_00000001")!.secret;
+  // The TV signs the phone out while the phone's password is being checked.
+  revoke = async () => {
+    revoke = async () => undefined;
+    assert.equal((await h.call(tv, "DELETE", `/api/auth/devices/${phoneRow.id}`)).status, 204);
+  };
+  const answer = await h.call(phone, "POST", "/api/auth/devices/sign-out-others", { currentPassword: PASSWORD });
+  assert.equal(answer.status, 401);
+  assert.equal(answer.setCookie, null);
+  assert.equal(findUserById(h.store.users(), "usr_00000001")!.secret, secret, "the secret is not rotated");
+  assert.equal((await h.call(tv, "GET", "/api/auth/devices")).status, 200, "the device that did the signing out stays in");
+});
+
+test("a sign-out whose notification cleanup fails still stops the device's playback", async (t) => {
+  const h = await mount(t, { pushFails: true });
+  await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  h.devices.linkPush("tv-sid", "https://push.example/tv");
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const tvRow = ((await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[]).find((device) => !device.current)!;
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${tvRow.id}`)).status, 204);
+  assert.deepEqual(h.stopped, ["tv-sid"]);
 });
 
 test("a child has no device list of its own; the administrator manages it and names its devices", async (t) => {

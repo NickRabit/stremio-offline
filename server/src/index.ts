@@ -1376,7 +1376,8 @@ registerSignedInDeviceRoutes(app, {
   playingSids: () => {
     const sids = new Set<string>();
     for (const [, owned] of playbackOwners) sids.add(owned.owner.sid);
-    for (const active of activeMedia) sids.add(active.owner.sid);
+    // A film being downloaded to the device for offline use is not one being watched.
+    for (const active of activeMedia) if (!active.device) sids.add(active.owner.sid);
     return sids;
   },
 }, verifyAccount);

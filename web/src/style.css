@@ -3501,6 +3501,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .device-dialog{width:min(520px,100%)}
 .device-list-dialog{width:min(680px,100%)}
 .device-section{scroll-margin-top:100px}
+.device-load-failed{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.device-load-failed .login-error{margin:0}
 .device-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .device-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .device-row:first-child{border-top:0}

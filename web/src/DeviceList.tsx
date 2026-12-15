@@ -34,9 +34,25 @@ function lastSeenText(at: number, now: number): string {
   return format.format(-Math.round(hours / 24), "day");
 }
 
-function DeviceRow({ device, now, canRename, busy, onRename, onSignOut }: {
+const firstSeenText = (at: number): string =>
+  new Intl.DateTimeFormat(localeTag(), { day: "numeric", month: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
+
+/** Two devices of one name ("Chrome · Windows" twice) are told apart by when each first came. */
+function twinTitles(devices: readonly SignedInDevice[]): Set<string> {
+  const seen = new Set<string>();
+  const twins = new Set<string>();
+  for (const device of devices) {
+    const title = deviceTitle(device);
+    if (seen.has(title)) twins.add(title);
+    seen.add(title);
+  }
+  return twins;
+}
+
+function DeviceRow({ device, now, twin, canRename, busy, onRename, onSignOut }: {
   device: SignedInDevice;
   now: number;
+  twin: boolean;
   canRename: boolean;
   busy: boolean;
   onRename(): void;
@@ -48,6 +64,7 @@ function DeviceRow({ device, now, canRename, busy, onRename, onSignOut }: {
     device.name ? deviceDescriptionText(device.description) : null,
     [place, device.address].filter(Boolean).join(" "),
     device.active ? t("devices.now") : t("devices.lastSeen", { when: lastSeenText(device.lastSeenAt, now) }),
+    twin ? t("devices.firstSeen", { when: firstSeenText(device.firstSeenAt) }) : null,
   ].filter(Boolean).join(" · ");
   return <li className="device-row" data-device={device.id}>
     <Icon className="device-icon" aria-hidden="true"/>
@@ -170,23 +187,35 @@ interface DeviceSource {
 
 function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
   const [list, setList] = useState<DeviceList | null>(null);
+  const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const reload = useCallback(async () => {
     try {
       const next = await source.load();
       setList({ devices: next.devices ?? [], persistent: next.persistent !== false });
+      setFailed(false);
       setNow(Date.now());
     } catch (error) {
+      // A failed refresh keeps the list already shown; only a first load shows the failure.
+      setFailed(true);
       onError(error);
     }
   }, [source]);
   useEffect(() => { void reload(); }, [reload]);
-  return { list, now, reload };
+  // "In use now" and "Playing" go stale while the page sits in the background: coming back
+  // asks once, from the server's memory, instead of asking on a timer.
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === "visible") void reload(); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [reload]);
+  return { list, failed, now, reload };
 }
 
-function DeviceRows({ source, list, now, reload, onNotify, onError }: {
+function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
   source: DeviceSource;
   list: DeviceList | null;
+  failed: boolean;
   now: number;
   reload(): Promise<void>;
   onNotify(message: string): void;
@@ -194,8 +223,10 @@ function DeviceRows({ source, list, now, reload, onNotify, onError }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<SignedInDevice | null>(null);
+  const twins = twinTitles(list?.devices ?? []);
   const signOut = async (device: SignedInDevice) => {
-    const name = deviceTitle(device);
+    const title = deviceTitle(device);
+    const name = twins.has(title) ? `${title} (${t("devices.firstSeen", { when: firstSeenText(device.firstSeenAt) })})` : title;
     if (!confirm(t("devices.signOutConfirm", { name }))) return;
     setBusy(true);
     try {
@@ -208,11 +239,18 @@ function DeviceRows({ source, list, now, reload, onNotify, onError }: {
       await reload();
     }
   };
+  if (!list && failed) {
+    return <div className="device-load-failed">
+      <p className="login-error">{t("devices.loadFailed")}</p>
+      <button type="button" onClick={() => void reload()}>{t("common.retry")}</button>
+    </div>;
+  }
   if (!list) return <p className="identify-hint">{t("common.loading")}</p>;
   return <>
+    {!list.persistent && <p className="identify-hint">{t("devices.notPersistent")}</p>}
     {list.devices.length
       ? <ul className="device-list">
-        {list.devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy}
+        {list.devices.map((device) => <DeviceRow key={device.id} device={device} now={now} busy={busy} twin={twins.has(deviceTitle(device))}
           canRename={Boolean(source.rename)} onRename={() => setRenaming(device)} onSignOut={() => void signOut(device)}/>)}
       </ul>
       : <p className="identify-hint">{t("devices.none")}</p>}
@@ -235,13 +273,13 @@ export function AccountDevices({ session, onNotify, onError }: {
     rename: (id, name) => api.renameDevice(id, name),
     signOut: (id) => api.signOutDevice(id),
   }));
-  const { list, now, reload } = useDevices(source, onError);
+  const { list, failed, now, reload } = useDevices(source, onError);
   const [othersOpen, setOthersOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
   const onlyThis = list !== null && list.devices.every((device) => device.current);
   return <section ref={section} className="panel settings-section device-section">
     <SettingsSectionHead icon={<MonitorSmartphone/>} title={t("devices.title")} text={t("devices.hint")}/>
-    <DeviceRows source={source} list={list} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
+    <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
     {onlyThis && list.devices.length > 0 && <p className="identify-hint">{t("devices.onlyThis")}</p>}
     <div className="setting-actions">
       <button type="button" className="danger" onClick={() => setOthersOpen(true)}><ShieldAlert/> {t("devices.signOutOthers")}</button>
@@ -271,7 +309,7 @@ export function UserDevicesDialog({ account, onClose, onNotify, onError, onChang
     ...(account.child ? { rename: (id: string, name: string) => api.renameUserDevice(account.id, id, name) } : {}),
     signOut: async (id) => { await api.signOutUserDevice(account.id, id); onChanged(); },
   }));
-  const { list, now, reload } = useDevices(source, onError);
+  const { list, failed, now, reload } = useDevices(source, onError);
   const [busy, setBusy] = useState(false);
   // Escape reaches only the topmost dialog, so a rename over the admin list closes alone.
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
@@ -299,7 +337,7 @@ export function UserDevicesDialog({ account, onClose, onNotify, onError, onChang
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
       </div>
       <div className="dialog-body">
-        <DeviceRows source={source} list={list} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
+        <DeviceRows source={source} list={list} failed={failed} now={now} reload={reload} onNotify={onNotify} onError={onError}/>
       </div>
       <footer className="dialog-foot">
         <button type="button" className="danger" disabled={busy} onClick={() => void signOutEverywhere()}>{t("devices.signOutAccount")}</button>

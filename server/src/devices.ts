@@ -214,9 +214,15 @@ export class DeviceRegistry {
       return;
     }
     const tag = secretTag(user.secret);
-    let changed = row.userId !== info.userId || row.sid !== info.sid || row.secretTag !== tag
-      || Math.abs(row.expiresAt - info.expiresAt) > HOUR_MS
-      || Math.abs(row.maxExpiresAt - info.maxExpiresAt) > HOUR_MS
+    const same = row.userId === info.userId && row.sid === info.sid && row.secretTag === tag;
+    // One session can still send an older cookie beside its renewed one: the row keeps the
+    // latest expiry it has seen, so a sign-out revokes long enough and the two do not take
+    // turns writing.
+    const expiresAt = same ? Math.max(row.expiresAt, info.expiresAt) : info.expiresAt;
+    const maxExpiresAt = same ? Math.max(row.maxExpiresAt, info.maxExpiresAt) : info.maxExpiresAt;
+    let changed = !same
+      || expiresAt - row.expiresAt > HOUR_MS
+      || maxExpiresAt - row.maxExpiresAt > HOUR_MS
       || dayOf(row.lastSeen) !== dayOf(now);
     if (input.identify) {
       const description = deviceDescription(input.userAgent);
@@ -239,10 +245,29 @@ export class DeviceRegistry {
     row.userId = info.userId;
     row.sid = info.sid;
     row.secretTag = tag;
-    row.expiresAt = info.expiresAt;
-    row.maxExpiresAt = info.maxExpiresAt;
+    row.expiresAt = expiresAt;
+    row.maxExpiresAt = maxExpiresAt;
     row.lastSeen = now;
     row.address = address;
+    this.write(row);
+  }
+
+  /** The asking device was handed a cookie for a new secret or another account: its row
+   *  follows at once, so a device that goes quiet afterwards is not pruned as signed out. */
+  adopt(key: string, next: { userId: string; sid: string; secret: string; expiresAt: number; maxExpiresAt: number }): void {
+    const row = this.byKey.get(key);
+    if (!row) return;
+    const tag = secretTag(next.secret);
+    if (row.userId === next.userId && row.sid === next.sid && row.secretTag === tag) return;
+    if (row.userId !== next.userId) {
+      row.customName = null;
+      row.pushEndpoint = null;
+    }
+    row.userId = next.userId;
+    row.sid = next.sid;
+    row.secretTag = tag;
+    row.expiresAt = next.expiresAt;
+    row.maxExpiresAt = next.maxExpiresAt;
     this.write(row);
   }
 
@@ -264,7 +289,8 @@ export class DeviceRegistry {
     for (const row of this.byKey.values()) {
       if (row.userId !== userId || !this.valid(row, users, now)) continue;
       const recent = this.recent.get(row.key);
-      const address = recent?.address ?? row.address;
+      // A request whose address could not be read leaves it unknown, not the last one seen.
+      const address = recent ? recent.address : row.address;
       const lastSeen = Math.max(recent?.at ?? 0, row.lastSeen);
       views.push({
         id: row.id,
@@ -324,14 +350,31 @@ export class DeviceRegistry {
     this.write(row);
   }
 
-  rename(userId: string, id: string, name: string | null, users: readonly UserRecord[]): boolean {
+  /** Saved before it answers: a name the owner typed must not vanish at the next restart
+   *  with nobody told. */
+  async rename(userId: string, id: string, name: string | null, users: readonly UserRecord[]): Promise<boolean> {
     const found = this.find(userId, id, users);
     if (!found) return false;
     const row = this.byKey.get(found.key)!;
     if (row.customName === name) return true;
+    const before = row.customName;
     row.customName = name;
-    this.write(row);
+    try {
+      await this.save(row);
+    } catch (error) {
+      row.customName = before;
+      throw error;
+    }
     return true;
+  }
+
+  /** A subscription the browser removed belongs to no device any more. */
+  unlinkPush(endpoint: string): void {
+    for (const row of this.byKey.values()) {
+      if (row.pushEndpoint !== endpoint) continue;
+      row.pushEndpoint = null;
+      this.write(row);
+    }
   }
 
   forget(key: string): void {
@@ -374,9 +417,13 @@ export class DeviceRegistry {
   }
 
   private write(row: DeviceRow): void {
+    void this.save(row).catch((error: unknown) => this.warn("A signed-in device could not be saved", error));
+  }
+
+  private async save(row: DeviceRow): Promise<void> {
     const database = this.database;
     if (!database) return;
-    database.run(
+    await database.run(
       `INSERT INTO devices (id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(device_key) DO UPDATE SET id = excluded.id, user_id = excluded.user_id, sid = excluded.sid,
@@ -386,7 +433,7 @@ export class DeviceRegistry {
          push_endpoint = excluded.push_endpoint`,
       [row.id, row.key, row.userId, row.sid, row.secretTag, row.description, row.reportedName, row.customName,
         row.address, row.firstSeen, row.lastSeen, row.expiresAt, row.maxExpiresAt, row.pushEndpoint],
-    ).catch((error: unknown) => this.warn("A signed-in device could not be saved", error));
+    );
   }
 
   private remove(ids: string[]): void {

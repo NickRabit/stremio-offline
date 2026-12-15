@@ -246,7 +246,13 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       ...(previousEndpoint === undefined ? {} : { previousEndpoint }),
     });
     const info = deps.currentSession(req);
-    if (info) deps.devices?.linkPush(deviceKeyOf(info), endpoint);
+    if (!info) {
+      // The device was signed out while the subscription was being saved: it must not keep
+      // receiving notifications that nothing in the device list can end any more.
+      await deps.notifications.removePushEndpoint(user.id, endpoint);
+      throw new AppError("Not signed in.", "err.notSignedIn", 401);
+    }
+    deps.devices?.linkPush(deviceKeyOf(info), endpoint);
     res.json(await response(user.id, user.role === "admin"));
   }));
 
@@ -258,6 +264,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       throw invalidRequest();
     }
     await deps.notifications.removePushEndpoint(user.id, req.body.endpoint);
+    deps.devices?.unlinkPush(req.body.endpoint);
     res.json(await response(user.id, user.role === "admin"));
   }));
 

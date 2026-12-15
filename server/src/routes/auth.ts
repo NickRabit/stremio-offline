@@ -4,7 +4,7 @@ import type express from "express";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, revocationExpiry,
-  rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
+  sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { canonicalAddress, clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
@@ -29,7 +29,7 @@ import {
   checkNewPassword, claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
   avatarField, normalizeUsername, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
-import { asyncRoute, type RouteContext } from "./context.js";
+import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
 
 const pendingSetups = new Map<string, { secret: string; expiresAt: number }>();
 const SETUP_TTL_MS = 10 * 60_000;
@@ -889,7 +889,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     accountFailures.release(attempt);
     pendingSetups.delete(user.id);
-    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned on", { username: user.username });
     res.json({ recoveryCodes: codes });
@@ -976,7 +976,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       throw error;
     }
     accountFailures.release(attempt);
-    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned off", { username: user.username });
     res.status(204).end();
@@ -1099,7 +1099,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       throw error;
     }
     accountFailures.release(attempt);
-    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
     await ctx.stopUserSessions(account.id);

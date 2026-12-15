@@ -61,6 +61,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
       try { sessionStorage.setItem(NOTICE_KEY, t("auth.recoveryLow", { count: signedIn.recoveryCodesLeft })); }
       catch { /* private mode keeps the sign-in */ }
     }
+    // The first /me also lists this device among the account's signed-in devices.
     const current = await api.me().catch(() => null);
     onSession(current && !("setup" in current) && current.username === signedIn.username ? current : signedIn);
   };
@@ -97,7 +98,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
         if ([...password].length < 12) throw new Error(t("auth.adminPasswordLength"));
         if (password !== repeat) throw new Error(t("auth.passwordMismatch"));
         const admin = await withSignInLock(() => api.setup(username.trim(), password, locale));
-        if (!tmdbStep) { onSession(admin); return; }
+        if (!tmdbStep) { await finish(admin); return; }
         setPassword("");
         setRepeat("");
         setCreated(admin);
@@ -128,7 +129,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     setError(""); setBusy(true);
     try {
       await api.updateSettings({ tmdbApiKey: value });
-      onSession(created);
+      await finish(created);
     } catch (value) { setError(describeError(value)); }
     finally { setBusy(false); }
   };
@@ -158,7 +159,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
           aria-label={t("tmdb.keyLabel")} placeholder={t("tmdb.keyPlaceholder")} autoFocus/></label>
       {error && <p className="login-error">{error}</p>}
       <button className="primary" disabled={busy || !tmdbKey.trim()}><KeyRound/> {t("tmdb.saveKey")}</button>
-      <button type="button" disabled={busy} onClick={() => onSession(created)}>{t("tmdb.setupSkip")}</button>
+      <button type="button" disabled={busy} onClick={() => void finish(created)}>{t("tmdb.setupSkip")}</button>
     </form>
   </div>;
 

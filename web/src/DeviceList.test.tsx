@@ -72,6 +72,50 @@ describe("AccountDevices", () => {
     expect(row("old").textContent).toContain("3 days ago");
   });
 
+  it("tells two devices of one name apart by when each first came, in the list and the confirmation", async () => {
+    const twins = [
+      device({ id: "this", current: true, description: "Chrome · Windows", firstSeenAt: Date.UTC(2026, 8, 3, 10) }),
+      device({ id: "twin", description: "Chrome · Windows", firstSeenAt: Date.UTC(2026, 11, 12, 18) }),
+      device({ id: "tv", description: "Android TV app", kind: "tv" }),
+    ];
+    vi.spyOn(api, "devices").mockResolvedValue({ devices: twins, persistent: true });
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+    expect(row("this").textContent).toContain("first seen");
+    expect(row("twin").textContent).toContain("first seen");
+    expect(row("tv").textContent).not.toContain("first seen");
+    await click(button(row("twin"), "Sign out"));
+    expect(String((confirm.mock.calls[0] as unknown[])[0])).toContain("first seen");
+  });
+
+  it("shows a list that could not be loaded as a failure with a retry, not as loading", async () => {
+    const load = vi.spyOn(api, "devices")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ devices: mine, persistent: false });
+    const onError = vi.fn();
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={onError}/>); });
+    await flush();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("The device list could not be loaded.");
+    expect(host.textContent).not.toContain("Loading");
+    await click(button(host, "Try again"));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(rows()).toHaveLength(3);
+    expect(host.textContent).toContain("only until it restarts");
+  });
+
+  it("reads the list again when the page comes back to the foreground", async () => {
+    const load = vi.spyOn(api, "devices").mockResolvedValue({ devices: mine, persistent: true });
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("signs one device out after a confirmation and reads the list again", async () => {
     const load = vi.spyOn(api, "devices")
       .mockResolvedValueOnce({ devices: mine, persistent: true })

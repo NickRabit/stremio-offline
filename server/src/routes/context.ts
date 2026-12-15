@@ -1,5 +1,6 @@
 import type express from "express";
-import type { SessionInfo } from "../auth.js";
+import { rotateSession, type SessionInfo } from "../auth.js";
+import { deviceKeyOf } from "../devices.js";
 import type { Viewer } from "../libraries.js";
 import { ResourceError } from "../media-resources.js";
 import type { AccessNeed, StopContentOptions } from "../revocation.js";
@@ -71,3 +72,17 @@ export const viewerOf = (user: UserRecord | undefined): Viewer => {
   if (!user) throw new ResourceError(401, "AUTH_REQUIRED");
   return { id: user.id, role: user.role };
 };
+
+/** Hands the asking device a cookie for the new secret (or account) and moves its row in the
+ *  device list along, so a device that goes quiet after the change keeps its name. */
+export function sendRotatedSession(
+  ctx: Pick<RouteContext, "devices" | "isSecure">,
+  req: express.Request,
+  res: express.Response,
+  secret: string,
+  info: SessionInfo,
+): void {
+  const next = rotateSession(secret, info, ctx.isSecure(req));
+  res.setHeader("set-cookie", next.cookie);
+  ctx.devices?.adopt(deviceKeyOf(info), { userId: info.userId, sid: next.sid, secret, expiresAt: info.expiresAt, maxExpiresAt: info.maxExpiresAt });
+}

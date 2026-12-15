@@ -1156,10 +1156,15 @@ export function App() {
   useEffect(() => { if (pairLink && session) clearPairLink(); }, [Boolean(session)]);
   const ready = Boolean(session);
   const [signedOut, setSignedOut] = useState(false);
-  useEffect(() => { if (session) markSignedIn(); }, [ready]);
-  /** A refused session that this browser did not end itself says so on the sign-in screen. */
+  useEffect(() => {
+    if (!session) return;
+    markSignedIn();
+    setSignedOut(false);
+  }, [ready]);
+  /** A refused session that this browser did not end itself says so on the sign-in screen.
+   *  Only the first refusal finds the mark; the others arriving with it must not hide it. */
   const loseSession = () => {
-    setSignedOut(takeLostSession());
+    if (takeLostSession()) setSignedOut(true);
     setSession(null);
   };
   const mainUiVisible = ready && !session?.mustChangePassword;

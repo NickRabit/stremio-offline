@@ -198,7 +198,7 @@ test("a row re-issued under a new secret keeps its name through pruning until th
   const user = account();
   seen(registry, session(), user, true);
   const [listed] = registry.list(user.id, [user], { playing: new Set() });
-  registry.rename(user.id, listed!.id, "Obývák", [user]);
+  await registry.rename(user.id, listed!.id, "Obývák", [user]);
   // The password changed on this device; the middleware saw the request before the route
   // rotated the secret, so the row still carries the old one.
   const rotated = { ...user, secret: "secret-two" };
@@ -233,7 +233,7 @@ test("a profile switch leaves the list name and the notifications with the accou
   const child = account({ id: "usr_00000002", username: "kid", secret: "secret-kid", child: true });
   seen(registry, session(), parent, true, { name: "Obývák" });
   const [listed] = registry.list(parent.id, [parent], { playing: new Set() });
-  registry.rename(parent.id, listed!.id, "Táta", [parent]);
+  await registry.rename(parent.id, listed!.id, "Táta", [parent]);
   registry.linkPush("sid-1", "https://push.example/abc");
   seen(registry, session({ userId: child.id, sid: "sid-2", device: "sid-1" }), child, false);
   const [moved] = registry.list(child.id, [parent, child], { playing: new Set() });
@@ -263,6 +263,58 @@ test("the token ceiling and the notification link are kept, and a link moves rat
   assert.equal(one.maxExpiresAt, START + 365 * DAY);
   assert.equal(one.pushEndpoint, null);
   assert.equal(two.pushEndpoint, "https://push.example/abc");
+});
+
+test("an older cookie of the same session neither shortens its expiry nor writes", async (t) => {
+  const { registry, settle, writes } = await setup(t);
+  const user = account();
+  const original = session({ expiresAt: START + 30 * DAY, maxExpiresAt: START + 30 * DAY });
+  const renewed = session({ expiresAt: START + 365 * DAY, maxExpiresAt: START + 365 * DAY });
+  seen(registry, original, user, true);
+  seen(registry, renewed, user, false);
+  await settle();
+  const before = writes.length;
+  for (let round = 0; round < 5; round += 1) {
+    seen(registry, original, user, false);
+    seen(registry, renewed, user, false);
+  }
+  await settle();
+  assert.equal(writes.length, before, "the two cookies do not take turns writing");
+  const [listed] = registry.list(user.id, [user], { playing: new Set() });
+  assert.equal(registry.find(user.id, listed!.id, [user])!.maxExpiresAt, START + 365 * DAY);
+});
+
+test("a device handed a rotated cookie keeps its row through pruning without another request", async (t) => {
+  const { registry, clock } = await setup(t);
+  const user = account();
+  seen(registry, session(), user, true);
+  const [listed] = registry.list(user.id, [user], { playing: new Set() });
+  await registry.rename(user.id, listed!.id, "Obývák", [user]);
+  const rotated = { ...user, secret: "secret-two" };
+  registry.adopt("sid-1", { userId: user.id, sid: "sid-2", secret: rotated.secret, expiresAt: START + 30 * DAY, maxExpiresAt: START + 30 * DAY });
+  clock.value += 5 * DAY;
+  await registry.prune([rotated]);
+  assert.deepEqual(registry.list(user.id, [rotated], { playing: new Set() }).map((device) => device.name), ["Obývák"]);
+});
+
+test("a rename that cannot be saved fails and keeps the old name", async (t) => {
+  const { registry, database } = await setup(t);
+  const user = account();
+  seen(registry, session(), user, true, { name: "Obývák" });
+  const [listed] = registry.list(user.id, [user], { playing: new Set() });
+  await database.close();
+  await assert.rejects(registry.rename(user.id, listed!.id, "Ložnice", [user]));
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.name, "Obývák");
+});
+
+test("an address that could not be read is shown as unknown, not as the last one seen", async (t) => {
+  const { registry } = await setup(t);
+  const user = account();
+  seen(registry, session(), user, true, { address: home });
+  seen(registry, session(), user, false, { address: { resolved: false, peer: "10.0.0.1" } });
+  const [listed] = registry.list(user.id, [user], { playing: new Set() });
+  assert.equal(listed!.address, null);
+  assert.equal(listed!.home, null);
 });
 
 test("the device key rides along on renewal and rotation, and a token from before it uses its sid", () => {

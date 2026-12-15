@@ -192,7 +192,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     })}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
     {devicesOf && <UserDevicesDialog account={devicesOf} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
-      onChanged={() => void load().catch(onError)}/>}
+      onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
       session={session} restricted={restricted} onClose={() => { setCreating(false); setEditingId(null); }}
       onReloadAccounts={async () => { await load(); }}

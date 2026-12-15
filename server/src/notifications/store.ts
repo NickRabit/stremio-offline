@@ -518,12 +518,10 @@ export class NotificationStore {
   }
 
   async removePushEndpoint(owner: string, endpoint: string): Promise<boolean> {
-    const database = this.database;
-    if (!database) return false;
-    const row = await database.get<{ id: string }>(
-      "SELECT id FROM notification_destinations WHERE kind = 'push' AND owner = ? AND endpoint = ?",
-      [owner, endpoint],
-    );
+    if (!this.database) return false;
+    // The destinations sit in memory: an endpoint that is already gone costs no query.
+    const id = endpointId(endpoint);
+    const row = (this.destinations.get(owner) ?? []).find((destination) => destination.kind === "push" && destination.endpointId === id);
     if (!row) return false;
     await this.deleteDestination(row.id);
     return true;

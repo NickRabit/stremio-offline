@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type express from "express";
-import { pruneRevoked, revocationExpiry, rotatedSessionCookie, sessionLifetimeMs, verifyPassword } from "../auth.js";
+import { pruneRevoked, revocationExpiry, sessionLifetimeMs, verifyPassword } from "../auth.js";
 import { deviceKeyOf, type DeviceRegistry, type FoundDevice } from "../devices.js";
 import { AppError } from "../errors.js";
 import { log } from "../logger.js";
@@ -9,7 +9,7 @@ import { assertStillAdmin, ForbiddenError } from "../roles.js";
 import { cleanDeviceName } from "../sign-in-history.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { findUserById, type UserRecord } from "../users.js";
-import { asyncRoute, type RouteContext } from "./context.js";
+import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
 import type { VerifyAccount } from "./auth.js";
 
 export interface DeviceRouteDeps extends RouteContext {
@@ -58,9 +58,15 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
       } : user);
     });
     devices.forget(found.key);
-    // Its browser notifications belong to the account, not the session; they end with it.
-    if (found.pushEndpoint) await deps.forgetPush?.(userId, { endpoint: found.pushEndpoint });
     await deps.stopOwnedPlayback(found.sid);
+    // Its browser notifications belong to the account, not the session; they end with it. A
+    // failure here leaves the sign-out itself done.
+    if (!found.pushEndpoint) return;
+    try {
+      await deps.forgetPush?.(userId, { endpoint: found.pushEndpoint });
+    } catch (error) {
+      log("WARN", "Push subscription cleanup on sign-out failed", { reason: error instanceof Error ? error.message : String(error) });
+    }
   };
 
   app.get("/api/auth/devices", (req, res) => {
@@ -69,11 +75,11 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
     res.json({ devices: listFor(user.id, deviceKeyOf(info)), persistent: devices.persistent });
   });
 
-  app.patch("/api/auth/devices/:id", (req, res) => {
+  app.patch("/api/auth/devices/:id", asyncRoute(async (req, res) => {
     const { user } = adult(req);
-    if (!devices.rename(user.id, String(req.params.id), nameOf(req.body?.name), store.users())) throw unknownDevice();
+    if (!await devices.rename(user.id, String(req.params.id), nameOf(req.body?.name), store.users())) throw unknownDevice();
     res.status(204).end();
-  });
+  }));
 
   app.delete("/api/auth/devices/:id", asyncRoute(async (req, res) => {
     const { user, info } = adult(req);
@@ -102,7 +108,12 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
       const recoveryCode = typeof req.body?.recoveryCode === "string" ? req.body.recoveryCode : undefined;
       await store.update((state) => {
         const live = findUserById(state.users ?? [], user.id);
-        if (!live || live.disabled || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        // This session may have been signed out from another device while the password was
+        // checked: it must not come back by rotating the secret and throwing that device out.
+        if (!live || live.disabled || live.secret !== user.secret || live.revoked?.[info.sid] || info.expiresAt <= Date.now()) {
+          throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        }
+        if (live.child) throw new ForbiddenError();
         let twoFactor = live.twoFactor;
         if (twoFactor) {
           if (code === undefined && recoveryCode === undefined) {
@@ -120,7 +131,7 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
         } : record);
       });
     });
-    res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, info, deps.isSecure(req)));
+    sendRotatedSession(deps, req, res, nextSecret, info);
     devices.forgetAccount(user.id, deviceKeyOf(info));
     await deps.stopUserSessions(user.id);
     const keep = typeof req.body?.pushEndpoint === "string" && req.body.pushEndpoint.length <= 1000 ? req.body.pushEndpoint : undefined;
@@ -153,12 +164,12 @@ export function registerSignedInDeviceRoutes(app: express.Application, deps: Dev
   });
 
   // Children have no settings, so their devices are named here; an adult names their own.
-  app.patch("/api/users/:id/devices/:deviceId", (req, res) => {
+  app.patch("/api/users/:id/devices/:deviceId", asyncRoute(async (req, res) => {
     const { user } = target(req);
     if (!user.child) throw new ForbiddenError();
-    if (!devices.rename(user.id, String(req.params.deviceId), nameOf(req.body?.name), store.users())) throw unknownDevice();
+    if (!await devices.rename(user.id, String(req.params.deviceId), nameOf(req.body?.name), store.users())) throw unknownDevice();
     res.status(204).end();
-  });
+  }));
 
   app.delete("/api/users/:id/devices/:deviceId", asyncRoute(async (req, res) => {
     const { actor, user } = target(req);

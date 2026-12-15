@@ -183,9 +183,16 @@ export function sessionCookie(token: string, remember: boolean, secure: boolean,
 /** A fresh token for the same sign-in after the account's secret rotated: the same expiry, and
  *  a cookie that outlives the browser only if the one it replaces did. */
 export function rotatedSessionCookie(secret: string, info: SessionInfo, secure: boolean): string {
-  const token = createSession(secret, info.userId, info.expiresAt, undefined, info.remember, info.maxExpiresAt, info.device ?? info.sid);
+  return rotateSession(secret, info, secure).cookie;
+}
+
+/** The cookie that carries a session over to a new secret or account, and the session id it
+ *  gets: the device keeps its key, so its row in the device list can follow it at once. */
+export function rotateSession(secret: string, info: SessionInfo, secure: boolean): { cookie: string; sid: string } {
+  const sid = randomBytes(12).toString("base64url");
+  const token = createSession(secret, info.userId, info.expiresAt, sid, info.remember, info.maxExpiresAt, info.device ?? info.sid);
   const seconds = Math.max(1, Math.floor((info.expiresAt - Date.now()) / 1000));
-  return sessionCookie(token, info.remember, secure, info.remember ? seconds : undefined);
+  return { cookie: sessionCookie(token, info.remember, secure, info.remember ? seconds : undefined), sid };
 }
 
 export const clearedCookie = () => `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;

@@ -128,8 +128,12 @@ devices stop working at once; it does not disturb anybody else.
 **Settings → Account → Signed-in devices** lists every browser, desktop app,
 phone and television signed in to the account: its name, what it is (browser
 and system, *Android TV app*, *Desktop app*), when it was last used, the
-address it came from (at home or away), and *Playing* while it plays. The
-current device is marked *This device* and listed first.
+address it came from (at home or away), and *Playing* while it plays (a film
+downloaded to the device for offline use is not *Playing*). The current device
+is marked *This device* and listed first. Two devices with the same name, such
+as two *Chrome · Windows*, also show when each was first seen, in the list and
+in the sign-out question. The list is read again when the page comes back to
+the foreground.
 
 - **Rename** gives a device a name in the list. An empty name gives the
   device's own name back: the one set under **Settings → Device name** on the
@@ -139,7 +143,8 @@ current device is marked *This device* and listed first.
   browser cannot hide behind a television's name.
 - **Sign out** on another device ends that device's sign-in, stops what it
   plays and ends its browser notifications. The device asks for a new sign-in
-  and says it was signed out.
+  and says it was signed out; a television that was asleep does so when it
+  wakes.
 - **Sign out other devices** asks for the password, and a code when the
   account has two-step sign-in, then signs out every other device, including
   ones signed in before the list existed. This device stays signed in and keeps
