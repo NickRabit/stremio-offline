@@ -263,8 +263,7 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
     if (!isObject(req.body) || typeof req.body.endpoint !== "string" || req.body.endpoint.length > 1000) {
       throw invalidRequest();
     }
-    await deps.notifications.removePushEndpoint(user.id, req.body.endpoint);
-    deps.devices?.unlinkPush(req.body.endpoint);
+    if (await deps.notifications.removePushEndpoint(user.id, req.body.endpoint)) deps.devices?.unlinkPush(user.id, req.body.endpoint);
     res.json(await response(user.id, user.role === "admin"));
   }));
 

@@ -362,16 +362,25 @@ export class DeviceRegistry {
     try {
       await this.save(row);
     } catch (error) {
-      row.customName = before;
+      // Only this rename is undone: a later one that already landed stays.
+      if (row.customName === name) row.customName = before;
       throw error;
     }
     return true;
   }
 
-  /** A subscription the browser removed belongs to no device any more. */
-  unlinkPush(endpoint: string): void {
+  /** The longest a session has been seen to live, whichever of its cookies asks: what its
+   *  revocation has to outlast. */
+  widest<T extends Pick<SessionInfo, "sid" | "expiresAt" | "maxExpiresAt">>(key: string, info: T): T {
+    const row = this.byKey.get(key);
+    if (!row || row.sid !== info.sid) return info;
+    return { ...info, expiresAt: Math.max(info.expiresAt, row.expiresAt), maxExpiresAt: Math.max(info.maxExpiresAt, row.maxExpiresAt) };
+  }
+
+  /** A subscription the browser removed from this account belongs to no device of it any more. */
+  unlinkPush(userId: string, endpoint: string): void {
     for (const row of this.byKey.values()) {
-      if (row.pushEndpoint !== endpoint) continue;
+      if (row.userId !== userId || row.pushEndpoint !== endpoint) continue;
       row.pushEndpoint = null;
       this.write(row);
     }

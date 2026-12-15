@@ -999,7 +999,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       await ctx.store.update((state) => withUser(state, info.userId, (user) =>
         ({ ...user, revoked: {
           ...pruneRevoked(user.revoked),
-          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
+          [info.sid]: revocationExpiry(ctx.devices?.widest(deviceKeyOf(info), info) ?? info, sessionLifetimeMs(user), Date.now()),
         } })));
       ctx.devices?.forget(deviceKeyOf(info));
       await ctx.stopOwnedPlayback(info.sid);

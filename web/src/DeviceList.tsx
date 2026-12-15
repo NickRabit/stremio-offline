@@ -189,13 +189,19 @@ function useDevices(source: DeviceSource, onError: (error: unknown) => void) {
   const [list, setList] = useState<DeviceList | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const latest = useRef(0);
   const reload = useCallback(async () => {
+    // A read that started before a sign-out and answers after the one that followed it must
+    // not bring the signed-out device back.
+    const asked = ++latest.current;
     try {
       const next = await source.load();
+      if (asked !== latest.current) return;
       setList({ devices: next.devices ?? [], persistent: next.persistent !== false });
       setFailed(false);
       setNow(Date.now());
     } catch (error) {
+      if (asked !== latest.current) return;
       // A failed refresh keeps the list already shown; only a first load shows the failure.
       setFailed(true);
       onError(error);

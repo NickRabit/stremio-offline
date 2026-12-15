@@ -307,6 +307,45 @@ test("a rename that cannot be saved fails and keeps the old name", async (t) => 
   assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.name, "Obývák");
 });
 
+test("a failed rename undoes only itself, not a later one that landed", async (t) => {
+  const { registry } = await setup(t);
+  const user = account();
+  seen(registry, session(), user, true);
+  const [listed] = registry.list(user.id, [user], { playing: new Set() });
+  const failing = (registry as unknown as { save: (row: unknown) => Promise<void> });
+  const save = failing.save.bind(registry);
+  let release!: (error?: Error) => void;
+  failing.save = () => new Promise<void>((done, fail) => { release = (error) => error ? fail(error) : done(); });
+  const first = registry.rename(user.id, listed!.id, "Ložnice", [user]);
+  const releaseFirst = release;
+  failing.save = save;
+  await registry.rename(user.id, listed!.id, "Obývák", [user]);
+  releaseFirst(new Error("disk"));
+  await assert.rejects(first);
+  assert.equal(registry.list(user.id, [user], { playing: new Set() })[0]!.name, "Obývák");
+});
+
+test("unlinking a subscription touches only the account that removed it", async (t) => {
+  const { registry } = await setup(t);
+  const parent = account();
+  const other = account({ id: "usr_00000002", username: "other", secret: "secret-other" });
+  seen(registry, session(), parent, true);
+  seen(registry, session({ userId: other.id, sid: "sid-o" }), other, true);
+  registry.linkPush("sid-o", "https://push.example/shared");
+  registry.unlinkPush(parent.id, "https://push.example/shared");
+  const [row] = registry.list(other.id, [parent, other], { playing: new Set() });
+  assert.equal(registry.find(other.id, row!.id, [parent, other])!.pushEndpoint, "https://push.example/shared");
+});
+
+test("a session's widest expiry is what an older cookie's sign-out revokes for", async (t) => {
+  const { registry } = await setup(t);
+  const user = account();
+  const older = session({ expiresAt: START + 30 * DAY, maxExpiresAt: START + 30 * DAY });
+  seen(registry, session({ expiresAt: START + 365 * DAY, maxExpiresAt: START + 365 * DAY }), user, true);
+  assert.equal(registry.widest("sid-1", older).maxExpiresAt, START + 365 * DAY);
+  assert.equal(registry.widest("sid-1", { ...older, sid: "another" }).maxExpiresAt, START + 30 * DAY, "another session's row says nothing");
+});
+
 test("an address that could not be read is shown as unknown, not as the last one seen", async (t) => {
   const { registry } = await setup(t);
   const user = account();

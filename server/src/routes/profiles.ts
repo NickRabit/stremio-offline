@@ -1,5 +1,6 @@
 import type express from "express";
 import { pruneRevoked, revocationExpiry, sessionLifetimeMs, verifyPassword } from "../auth.js";
+import { deviceKeyOf } from "../devices.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -173,7 +174,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         ...user,
         revoked: {
           ...pruneRevoked(user.revoked),
-          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
+          [info.sid]: revocationExpiry(ctx.devices?.widest(deviceKeyOf(info), info) ?? info, sessionLifetimeMs(user), Date.now()),
         },
       }));
       withUser(state, target.id, (user) => {

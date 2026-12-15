@@ -106,6 +106,24 @@ describe("AccountDevices", () => {
     expect(host.textContent).toContain("only until it restarts");
   });
 
+  it("ignores a list read that answers after a newer one, so a signed-out device stays gone", async () => {
+    let answerStale!: (list: { devices: SignedInDevice[]; persistent: boolean }) => void;
+    vi.spyOn(api, "devices")
+      .mockResolvedValueOnce({ devices: mine, persistent: true })
+      .mockImplementationOnce(() => new Promise((done) => { answerStale = done; }))
+      .mockResolvedValueOnce({ devices: mine.filter((entry) => entry.id !== "tv"), persistent: true });
+    vi.spyOn(api, "signOutDevice").mockResolvedValue();
+    vi.stubGlobal("confirm", () => true);
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await click(button(row("tv"), "Sign out"));
+    expect(rows().map((element) => element.dataset.device)).toEqual(["this", "old"]);
+    await act(async () => { answerStale({ devices: mine, persistent: true }); });
+    await flush();
+    expect(rows().map((element) => element.dataset.device)).toEqual(["this", "old"]);
+  });
+
   it("reads the list again when the page comes back to the foreground", async () => {
     const load = vi.spyOn(api, "devices").mockResolvedValue({ devices: mine, persistent: true });
     await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
