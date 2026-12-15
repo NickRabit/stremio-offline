@@ -4,6 +4,9 @@ export interface MaintenanceTask { name: string; run(signal: AbortSignal): Promi
 export interface Maintenance {
   /** Runs every task once, in order. A pass already running is returned instead of starting another. */
   run(): Promise<void>;
+  /** Runs a pass unless one started less than `minGapMs` ago (scheduled or not).
+   *  A pass already running is returned instead, as `run` does. */
+  runIfIdleFor(minGapMs: number): Promise<void>;
   /** Schedules the first pass after `firstDelayMs`, then one per `intervalMs`. Idempotent. */
   start(): void;
   /** Stops scheduling, aborts the signal, and waits for the running pass for at most `graceMs`. */
@@ -20,19 +23,23 @@ export function createMaintenance(options: {
   tasks: MaintenanceTask[];
   intervalMs?: number;
   firstDelayMs?: number;
+  now?: () => number;
 }): Maintenance {
   const { tasks } = options;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const firstDelayMs = options.firstDelayMs ?? DEFAULT_FIRST_DELAY_MS;
+  const now = options.now ?? Date.now;
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
+  let lastStartedAt: number | undefined;
   let started = false;
   let stopped = false;
 
   const run = (): Promise<void> => {
     if (stopped) return Promise.resolve();
     if (running) return running;
+    lastStartedAt = now();
     running = (async () => {
       for (const task of tasks) {
         if (controller.signal.aborted) return;
@@ -56,6 +63,11 @@ export function createMaintenance(options: {
 
   return {
     run,
+    runIfIdleFor: (minGapMs) => {
+      if (running) return running;
+      if (lastStartedAt !== undefined && now() - lastStartedAt < minGapMs) return Promise.resolve();
+      return run();
+    },
     start: () => {
       if (started) return;
       started = true;

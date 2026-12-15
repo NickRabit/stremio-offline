@@ -107,7 +107,8 @@ const validOutboxEntry = (value: unknown): boolean => {
     || !entry.ids || typeof entry.ids !== "object" || Array.isArray(entry.ids)
     || !Number.isInteger(entry.season) || !Number.isInteger(entry.episode)
     || (typeof entry.watchedAt !== "string" && entry.watchedAt !== "released")
-    || typeof entry.queuedAt !== "string") return false;
+    || typeof entry.queuedAt !== "string"
+    || (entry.action !== undefined && entry.action !== "remove")) return false;
   const ids = entry.ids as Record<string, unknown>;
   return (ids.imdb === undefined || (typeof ids.imdb === "string" && /^tt\d+$/.test(ids.imdb)))
     && (ids.tmdb === undefined || (Number.isInteger(ids.tmdb) && Number(ids.tmdb) >= 0))

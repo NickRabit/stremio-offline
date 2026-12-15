@@ -777,6 +777,120 @@ test("marking a linked season queues one released row per changed episode and a 
   assert.deepEqual(harness.trackerKicks, [ALICE]);
 });
 
+test("unwatching a watched film queues one Trakt history removal", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt9", 0, 0)]: {
+      played: 1,
+      plays: 2,
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  const before = Date.now();
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: false },
+  });
+
+  assert.equal(response.status, 200);
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(queued.length, 1);
+  assert.deepEqual(queued[0], {
+    provider: "trakt",
+    kind: "movie",
+    ids: { imdb: "tt9" },
+    season: 0,
+    episode: 0,
+    watchedAt: queued[0]!.watchedAt,
+    queuedAt: queued[0]!.queuedAt,
+    action: "remove",
+  });
+  assert.equal(queued[0]!.watchedAt, queued[0]!.queuedAt);
+  assert.ok(Date.parse(queued[0]!.watchedAt) >= before);
+  assert.deepEqual(harness.trackerKicks, [ALICE]);
+});
+
+test("unwatching a film that was never watched queues nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: false },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+  assert.deepEqual(harness.trackerKicks, []);
+});
+
+test("unwatching with tracking off writes the mark but queues nothing", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  harness.data(ALICE).prefs = { trackProgress: false };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt9", 0, 0)]: {
+      played: 1,
+      plays: 1,
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "movie", id: "tt9", scope: "title", watched: false },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]?.played, 0);
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+  assert.deepEqual(harness.trackerKicks, []);
+});
+
+test("unwatching a season removes only episodes that were watched", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  harness.linkedProviders.push("trakt");
+  harness.data(ALICE).watched = {
+    [watchedItemKey("episode", "tt1", 1, 1)]: {
+      played: 1,
+      plays: 1,
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    [watchedItemKey("episode", "tt1", 1, 2)]: {
+      played: 1,
+      plays: 3,
+      origin: "play",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, "/api/watched", {
+    method: "POST",
+    user: ALICE,
+    body: { type: "series", id: "tt1", scope: "season", season: 1, watched: false },
+  });
+
+  assert.equal(response.status, 200);
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(queued.length, 2);
+  assert.ok(queued.every((entry) => entry.action === "remove" && entry.kind === "episode"));
+  assert.deepEqual(queued.map((entry) => entry.episode).sort(), [1, 2]);
+  assert.deepEqual(harness.trackerKicks, [ALICE]);
+});
+
 test("a disconnect during the series metadata fetch leaves nothing queued", async (t) => {
   const harness = await mount();
   t.after(harness.close);

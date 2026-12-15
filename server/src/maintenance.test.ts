@@ -46,6 +46,50 @@ test("two overlapping passes share the one run", async () => {
   assert.equal(started, 1, "each task ran once");
 });
 
+test("runIfIdleFor skips a pass started within the minimum gap", async () => {
+  let now = Date.parse("2026-01-01T00:00:00.000Z");
+  let passes = 0;
+  const maintenance = createMaintenance({
+    now: () => now,
+    tasks: [{ name: "count", run: async () => { passes += 1; } }],
+  });
+
+  await maintenance.run();
+  assert.equal(passes, 1);
+  now += 60_000;
+  await maintenance.runIfIdleFor(60 * 60_000);
+  assert.equal(passes, 1);
+  now += 60 * 60_000;
+  await maintenance.runIfIdleFor(60 * 60_000);
+  assert.equal(passes, 2);
+});
+
+test("runIfIdleFor returns a pass that is already running", async () => {
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  let passes = 0;
+  const maintenance = createMaintenance({
+    tasks: [{
+      name: "slow",
+      run: async () => {
+        passes += 1;
+        entered();
+        await gate;
+      },
+    }],
+  });
+
+  const first = maintenance.run();
+  await started;
+  const returned = maintenance.runIfIdleFor(60 * 60_000);
+  assert.strictEqual(returned, first);
+  release();
+  await Promise.all([first, returned]);
+  assert.equal(passes, 1);
+});
+
 test("start arms the first pass for ten minutes by default", async () => {
   const armed: number[] = [];
   const realSetTimeout = globalThis.setTimeout;

@@ -253,12 +253,17 @@ export class TrackerWorker {
       return;
     }
 
-    const current = Object.entries(outboxOf(this.deps.store.userData(userId)))
+    const sorted = Object.entries(outboxOf(this.deps.store.userData(userId)))
       .filter(([, entry]) => entry.provider === provider)
       .sort(([leftId, left], [rightId, right]) =>
-        Date.parse(left.queuedAt) - Date.parse(right.queuedAt) || leftId.localeCompare(rightId))
-      .slice(0, BATCH_LIMIT);
-    if (!current.length) return;
+        Date.parse(left.queuedAt) - Date.parse(right.queuedAt) || leftId.localeCompare(rightId));
+    if (!sorted.length) return;
+    const action = sorted[0]![1].action ?? "add";
+    const current: Array<[string, OutboxEntry]> = [];
+    for (const candidate of sorted) {
+      if (current.length >= BATCH_LIMIT || (candidate[1].action ?? "add") !== action) break;
+      current.push(candidate);
+    }
     const callNow = this.clock();
     if (callNow - state.lastCallAt < MIN_CALL_GAP_MS) {
       this.schedule(MIN_CALL_GAP_MS - (callNow - state.lastCallAt));
@@ -277,9 +282,11 @@ export class TrackerWorker {
     const batch = current.map(([, entry]) => entry) as OutboxEntry[];
     const ids = current.map(([id]) => id);
     state.lastCallAt = this.clock();
-    let sent: { added: number; notFound: number };
+    let sent: { notFound: number };
     try {
-      sent = await this.deps.client.addHistory(tokens.accessToken, batch, signal);
+      sent = action === "remove"
+        ? await this.deps.client.removeHistory(tokens.accessToken, batch, signal)
+        : await this.deps.client.addHistory(tokens.accessToken, batch, signal);
     } catch (error) {
       if (this.stopping || signal.aborted) return;
       if (error instanceof TraktError) {

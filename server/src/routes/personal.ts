@@ -34,10 +34,10 @@ import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID } from "../watched-films.js";
 import {
-  contiguousWatchedEnd, filmWatchState, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, isFilmWatched, markItem, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
-import { outboxOf, queueTrackerSend } from "../trackers/outbox.js";
+import { outboxOf, queueTrackerRemoval, queueTrackerSend } from "../trackers/outbox.js";
 import type { TrackerProvider } from "../trackers/types.js";
 
 /** The shape of the personal maps, pinned beside the endpoints that read and write them. */
@@ -807,6 +807,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (kind === "movie") {
       let queued = 0;
       await updateData(req, (data) => {
+        const wasWatched = !markWatched && queueMark && isFilmWatched(data, ids);
         const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
         if (changed && markWatched && queueMark) {
           queued += queueTrackerSend(data, linkedTrackers(userId), {
@@ -816,6 +817,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
             season: 0,
             episode: 0,
           }, "released", now);
+        } else if (wasWatched) {
+          queued += queueTrackerRemoval(data, linkedTrackers(userId), {
+            kind: "movie",
+            titleId: ids[0]!,
+            aliases: ids.slice(1),
+            season: 0,
+            episode: 0,
+          }, now);
         }
         const titles = { ...watchedOf(data) };
         if (markWatched) {
@@ -871,6 +880,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       // Read inside the write: a disconnect that lands during the metadata fetch must win.
       const providers = linkedTrackers(userId);
       for (const item of targets) {
+        const wasWatched = !markWatched && queueMark && isEpisodeWatched(data, ids, item.season, item.episode);
         const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
         if (changed && markWatched && queueMark) {
           queued += queueTrackerSend(data, providers, {
@@ -880,6 +890,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
             season: item.season,
             episode: item.episode,
           }, "released", now);
+        } else if (wasWatched) {
+          queued += queueTrackerRemoval(data, providers, {
+            kind: "episode",
+            titleId: ids[0]!,
+            aliases: ids.slice(1),
+            season: item.season,
+            episode: item.episode,
+          }, now);
         }
       }
       const markers = { ...markersOf(data) };

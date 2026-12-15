@@ -95,6 +95,37 @@ function tokenCount(value: unknown): number {
     sum + (Array.isArray(item) ? item.length : typeof item === "number" && Number.isFinite(item) ? item : 0), 0);
 }
 
+function historyBody(entries: readonly OutboxEntry[], withWatchedAt: boolean) {
+  const movies: Array<{ ids: OutboxEntry["ids"]; watched_at?: string }> = [];
+  const shows = new Map<string, {
+    ids: OutboxEntry["ids"];
+    seasons: Map<number, Array<{ number: number; watched_at?: string }>>;
+  }>();
+  for (const entry of entries) {
+    const watchedAt = withWatchedAt ? { watched_at: entry.watchedAt } : {};
+    if (entry.kind === "movie") {
+      movies.push({ ids: entry.ids, ...watchedAt });
+      continue;
+    }
+    const key = JSON.stringify(entry.ids);
+    let show = shows.get(key);
+    if (!show) {
+      show = { ids: entry.ids, seasons: new Map() };
+      shows.set(key, show);
+    }
+    const episodes = show.seasons.get(entry.season) ?? [];
+    episodes.push({ number: entry.episode, ...watchedAt });
+    show.seasons.set(entry.season, episodes);
+  }
+  return {
+    movies,
+    shows: [...shows.values()].map((show) => ({
+      ids: show.ids,
+      seasons: [...show.seasons.entries()].map(([number, episodes]) => ({ number, episodes })),
+    })),
+  };
+}
+
 const finiteNonNegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
 
@@ -505,33 +536,7 @@ export class TraktClient {
     signal?: AbortSignal,
   ): Promise<{ added: number; notFound: number }> {
     const clientId = this.clientId();
-    const movies: Array<{ ids: OutboxEntry["ids"]; watched_at: string }> = [];
-    const shows = new Map<string, {
-      ids: OutboxEntry["ids"];
-      seasons: Map<number, Array<{ number: number; watched_at: string }>>;
-    }>();
-    for (const entry of entries) {
-      if (entry.kind === "movie") {
-        movies.push({ ids: entry.ids, watched_at: entry.watchedAt });
-        continue;
-      }
-      const key = JSON.stringify(entry.ids);
-      let show = shows.get(key);
-      if (!show) {
-        show = { ids: entry.ids, seasons: new Map() };
-        shows.set(key, show);
-      }
-      const episodes = show.seasons.get(entry.season) ?? [];
-      episodes.push({ number: entry.episode, watched_at: entry.watchedAt });
-      show.seasons.set(entry.season, episodes);
-    }
-    const body = {
-      movies,
-      shows: [...shows.values()].map((show) => ({
-        ids: show.ids,
-        seasons: [...show.seasons.entries()].map(([number, episodes]) => ({ number, episodes })),
-      })),
-    };
+    const body = historyBody(entries, true);
     const response = await this.request(`${API_BASE}/sync/history`, {
       method: "POST",
       headers: this.headers(clientId, accessToken),
@@ -542,6 +547,27 @@ export class TraktClient {
     if (!isRecord(value)) throw new TraktError(200, "server");
     return {
       added: tokenCount(value.added),
+      notFound: tokenCount(value.not_found),
+    };
+  }
+
+  async removeHistory(
+    accessToken: string,
+    entries: readonly OutboxEntry[],
+    signal?: AbortSignal,
+  ): Promise<{ removed: number; notFound: number }> {
+    const clientId = this.clientId();
+    const body = historyBody(entries, false);
+    const response = await this.request(`${API_BASE}/sync/history/remove`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(body),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+    const value = await this.json(response, signal);
+    if (!isRecord(value)) throw new TraktError(200, "server");
+    return {
+      removed: tokenCount(value.deleted),
       notFound: tokenCount(value.not_found),
     };
   }

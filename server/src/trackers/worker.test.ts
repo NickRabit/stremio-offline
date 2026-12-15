@@ -29,6 +29,7 @@ interface Harness {
   writes: () => number;
   stateWrites: () => Array<{ state: string; expiresAt: string }>;
   addCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
+  removeCalls: () => Array<{ token: string; entries: readonly OutboxEntry[] }>;
   replaceCalls: () => TrackerTokens[];
   refreshCalls: () => number;
   accountActive: { value: boolean };
@@ -40,6 +41,7 @@ function harness(options: {
   entries?: Record<string, OutboxEntry>;
   expiresAt?: string;
   addHistory?: TrackerWorkerDeps["client"]["addHistory"];
+  removeHistory?: TrackerWorkerDeps["client"]["removeHistory"];
   refresh?: TrackerWorkerDeps["client"]["refresh"];
   replaceTokens?: (tokens: TrackerTokens) => void;
   setTimer?: TrackerWorkerDeps["setTimer"];
@@ -65,6 +67,7 @@ function harness(options: {
   let writes = 0;
   const stateWrites: Array<{ state: string; expiresAt: string }> = [];
   const addCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
+  const removeCalls: Array<{ token: string; entries: readonly OutboxEntry[] }> = [];
   const replaceCalls: TrackerTokens[] = [];
   let refreshCalls = 0;
   const accountActive = { value: true };
@@ -102,6 +105,10 @@ function harness(options: {
       addCalls.push({ token, entries });
       return { added: entries.length, notFound: 0 };
     }),
+    removeHistory: options.removeHistory ?? (async (token: string, entries: readonly OutboxEntry[]) => {
+      removeCalls.push({ token, entries });
+      return { removed: entries.length, notFound: 0 };
+    }),
     refresh: options.refresh ?? (async () => {
       refreshCalls += 1;
       return { accessToken: "new-access", refreshToken: "new-refresh", expiresAt: "2099-02-01T00:00:00.000Z" };
@@ -123,6 +130,7 @@ function harness(options: {
     writes: () => writes,
     stateWrites: () => stateWrites,
     addCalls: () => addCalls,
+    removeCalls: () => removeCalls,
     replaceCalls: () => replaceCalls,
     refreshCalls: () => refreshCalls,
     accountActive,
@@ -136,6 +144,63 @@ test("2xx removes the batch with one store write", async () => {
   assert.equal(fixture.addCalls().length, 1);
   assert.deepEqual(fixture.data.trackerOutbox, {});
   assert.equal(fixture.writes(), 1);
+});
+
+test("delivery sends each leading action run in queue order", async () => {
+  const calls: Array<{ action: "add" | "remove"; ids: string[] }> = [];
+  let now = Date.parse("2026-01-02T00:00:00.000Z");
+  const fixture = harness({
+    entries: {
+      first: entry("tt1", { queuedAt: "2026-01-01T00:00:00.000Z" }),
+      second: entry("tt2", { queuedAt: "2026-01-01T00:00:01.000Z" }),
+      removal: entry("tt3", { queuedAt: "2026-01-01T00:00:02.000Z", action: "remove" }),
+      third: entry("tt4", { queuedAt: "2026-01-01T00:00:03.000Z" }),
+    },
+    clock: () => now,
+    setTimer: () => undefined,
+    addHistory: async (_token, entries) => {
+      calls.push({ action: "add", ids: entries.map((item) => item.ids.imdb!) });
+      return { added: entries.length, notFound: 0 };
+    },
+    removeHistory: async (_token, entries) => {
+      calls.push({ action: "remove", ids: entries.map((item) => item.ids.imdb!) });
+      return { removed: entries.length, notFound: 0 };
+    },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+  now += 1_000;
+  await fixture.worker.deliverOnce(USER);
+  now += 1_000;
+  await fixture.worker.deliverOnce(USER);
+
+  assert.deepEqual(calls, [
+    { action: "add", ids: ["tt1", "tt2"] },
+    { action: "remove", ids: ["tt3"] },
+    { action: "add", ids: ["tt4"] },
+  ]);
+  assert.deepEqual(fixture.data.trackerOutbox, {});
+});
+
+test("401 on a removal marks needs-sign-in and keeps the rows", async () => {
+  let calls = 0;
+  const fixture = harness({
+    entries: { first: entry("tt1", { action: "remove" }) },
+    setTimer: () => undefined,
+    removeHistory: async () => {
+      calls += 1;
+      throw new TraktError(401, "unauthorized");
+    },
+  });
+
+  await fixture.worker.deliverOnce(USER);
+  await fixture.worker.deliverOnce(USER);
+
+  assert.equal(fixture.state.link.state, "needs-sign-in");
+  assert.ok(fixture.data.trackerOutbox?.first);
+  assert.equal(calls, 1);
+  assert.equal(fixture.addCalls().length, 0);
+  assert.equal(fixture.writes(), 0);
 });
 
 test("a server failure retries without writing", async () => {

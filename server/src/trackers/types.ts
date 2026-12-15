@@ -37,4 +37,6 @@ export interface OutboxEntry {
   episode: number;
   watchedAt: string | "released";
   queuedAt: string;
+  /** Absent means "add" (rows queued before this field existed). */
+  action?: "remove";
 }

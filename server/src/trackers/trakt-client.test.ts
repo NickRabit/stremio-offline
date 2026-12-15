@@ -147,6 +147,37 @@ test("addHistory groups episodes by show and season and omits absent ids", async
   });
 });
 
+test("removeHistory groups episodes by show and season without watched_at", async () => {
+  let url = "";
+  let body: Record<string, any> | undefined;
+  const trakt = client(async (requestUrl, init) => {
+    url = requestUrl;
+    body = JSON.parse(String(init?.body));
+    return json({ deleted: { movies: 1, episodes: 3 }, not_found: { shows: [{}] } });
+  });
+
+  const result = await trakt.removeHistory("access", [
+    entry({ kind: "movie", ids: { tmdb: 10 }, watchedAt: "2026-01-03T00:00:00.000Z" }),
+    entry({ kind: "episode", ids: { imdb: "tt2", tmdb: 20 }, season: 1, episode: 1, watchedAt: "2026-01-04T00:00:00.000Z" }),
+    entry({ kind: "episode", ids: { imdb: "tt2", tmdb: 20 }, season: 1, episode: 2 }),
+    entry({ kind: "episode", ids: { imdb: "tt2", tmdb: 20 }, season: 2, episode: 1 }),
+  ]);
+
+  assert.equal(new URL(url).pathname, "/sync/history/remove");
+  assert.deepEqual(result, { removed: 4, notFound: 1 });
+  assert.deepEqual(body, {
+    movies: [{ ids: { tmdb: 10 } }],
+    shows: [{
+      ids: { imdb: "tt2", tmdb: 20 },
+      seasons: [
+        { number: 1, episodes: [{ number: 1 }, { number: 2 }] },
+        { number: 2, episodes: [{ number: 1 }] },
+      ],
+    }],
+  });
+  assert.equal(JSON.stringify(body).includes("watched_at"), false);
+});
+
 test("read methods paginate, use API auth headers and drop malformed entries", async () => {
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   const trakt = client(async (url, init = {}) => {

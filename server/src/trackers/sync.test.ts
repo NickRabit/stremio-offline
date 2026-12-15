@@ -88,6 +88,7 @@ interface Harness {
     watchlist: TraktClient["watchlist"];
     history: TraktClient["history"];
     addHistory: TraktClient["addHistory"];
+    removeHistory: TraktClient["removeHistory"];
   };
   link: () => TrackerLink | undefined;
   setActive(value: boolean): void;
@@ -190,6 +191,9 @@ function harness(options: {
     watchlist: options.watchlist ?? (async () => page([])),
     history: options.history ?? (async () => page<TraktHistoryEvent>([])),
     addHistory: async () => {
+      throw new Error("Tracker sync must never send to Trakt.");
+    },
+    removeHistory: async () => {
       throw new Error("Tracker sync must never send to Trakt.");
     },
   };

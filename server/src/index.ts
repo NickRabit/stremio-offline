@@ -2984,15 +2984,11 @@ function scheduleFolderArtwork(key: string, shape: ArtShape = "poster") {
   });
 }
 
-/** Browsing a library also drives the maintenance pass -- the same non-overlapping path the
- *  interval uses -- but at most once an hour, so a burst of page loads cannot turn into a
- *  burst of disk walks. */
+/** Browsing a library can start the same non-overlapping maintenance pass the interval uses,
+ *  when no pass has started within the last hour. */
 const BROWSE_SWEEP_MIN_MS = 60 * 60_000;
-let lastBrowseSweep = 0;
 async function sweepArtwork() {
-  if (Date.now() - lastBrowseSweep < BROWSE_SWEEP_MIN_MS) return;
-  lastBrowseSweep = Date.now();
-  await maintenance.run();
+  await maintenance.runIfIdleFor(BROWSE_SWEEP_MIN_MS);
 }
 
 /** A favourite is a flag on a path, and one title wears one star: a copy of a starred title is
@@ -3963,12 +3959,14 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
     log("DEBUG", "A search request was refused", { req: req.id, path: req.path, status, key: error.messageKey });
   } else {
     const cause = (error as { cause?: unknown }).cause;
-    log("ERROR", "Request failed", {
+    const fields = {
       req: req.id, method: req.method, path: logPath, status,
       user: currentUser(req)?.username, category, reason: message,
       stack: addonPath ? undefined : error instanceof Error ? error.stack : undefined,
       ...(isMediaServerError(cause) ? { upstream: cause.code } : failureCode(error) ? { cause: failureCode(error) } : {}),
-    });
+    };
+    if (mediaRead && category === "network") log("WARN", "A media source dropped during a read", fields);
+    else log("ERROR", "Request failed", fields);
   }
   if (mediaRead && answerMediaFailure(error, req, res)) return;
   const mediaRoute = addonPath || /^(?:\/api)?\/(?:media|playback|inspect|streams|subtitle|subtitles|device-download|library\/source)(?:\/|$)/.test(req.path);

@@ -185,6 +185,20 @@ const RESOURCE_CODES: Record<string, ErrorClassification> = {
  *  wrong guess. Unknown exceptions are a bug, not a state the person can change. */
 const APP_ERROR_FALLBACK: ErrorClassification = { category: "configuration", retry: "action" };
 const UNKNOWN_FALLBACK: ErrorClassification = { category: "internal", retry: "manual" };
+const NETWORK_MANUAL: ErrorClassification = { category: "network", retry: "manual" };
+const TRANSPORT_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
 
 /** `ResourceError` carries a numeric status beside its code; a plain `Error` from the runtime
  *  carries a string code (ENOENT, ECONNRESET) but no status, so the two do not collide. */
@@ -202,6 +216,17 @@ const debridClass = (error: { status?: unknown }): ErrorClassification => {
   return { category: "source", retry: "manual" };
 };
 
+function isTransportFailure(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth <= 5 && current && typeof current === "object"; depth += 1) {
+    if (current instanceof TypeError && current.message === "terminated") return true;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && TRANSPORT_CODES.has(code)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export const classifyError = (error: unknown): ErrorClassification => {
   const code = (error as { code?: unknown } | null | undefined)?.code;
   // Own properties only: a key or code that names something on Object.prototype is not a class.
@@ -209,7 +234,8 @@ export const classifyError = (error: unknown): ErrorClassification => {
   const key = messageKeyOf(error);
   if (key !== undefined && Object.hasOwn(TABLE, key)) return TABLE[key]!;
   if ((error as { name?: unknown } | null | undefined)?.name === "DebridError") return debridClass(error as { status?: unknown });
-  return error instanceof AppError ? APP_ERROR_FALLBACK : UNKNOWN_FALLBACK;
+  if (error instanceof AppError) return APP_ERROR_FALLBACK;
+  return isTransportFailure(error) ? NETWORK_MANUAL : UNKNOWN_FALLBACK;
 };
 
 /** Whether a failure is a sentence the server wrote on purpose -- an AppError, a media resource

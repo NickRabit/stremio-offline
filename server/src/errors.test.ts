@@ -62,6 +62,21 @@ test("an unknown exception classifies as internal with a manual retry", () => {
   assert.deepEqual(classifyError(Object.assign(new Error("gone"), { code: "ENOENT" })), { category: "internal", retry: "manual" });
 });
 
+test("dropped transport connections classify as a manual network retry", () => {
+  const socket = Object.assign(new Error("socket closed"), { code: "UND_ERR_SOCKET" });
+  assert.deepEqual(classifyError(new TypeError("terminated", { cause: socket })), { category: "network", retry: "manual" });
+  assert.deepEqual(classifyError(new TypeError("terminated")), { category: "network", retry: "manual" });
+  const reset = Object.assign(new Error("reset"), { code: "ECONNRESET" });
+  assert.deepEqual(classifyError(new Error("fetch failed", { cause: reset })), { category: "network", retry: "manual" });
+});
+
+test("a known AppError key keeps its class even when a cause names a transport failure", () => {
+  const error = Object.assign(new AppError("No space left.", "err.noSpace"), {
+    cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+  });
+  assert.deepEqual(classifyError(error), { category: "storage", retry: "automatic" });
+});
+
 test("an AppError with an unlisted key falls back to configuration and action", () => {
   assert.deepEqual(classifyError(new AppError("failed", "err.notYetClassified")), { category: "configuration", retry: "action" });
 });
