@@ -1,7 +1,8 @@
 # Trakt and Simkl
 
-Status: Trakt shipped in slices 1 to 4 (0.7.246, 0.7.254); slice 5, Simkl,
-is next. Its prerequisite, watch history, shipped in 0.7.235. Written on 2026-12-10 against `main` at 0.7.230 and revised on
+Status: Trakt shipped in slices 1 to 4 (0.7.246, 0.7.254) and slice 6
+(0.7.257: *Mark unwatched* as a history removal, editing the watchlist from
+here, live scrobbling); slice 5, Simkl, is next. Its prerequisite, watch history, shipped in 0.7.235. Written on 2026-12-10 against `main` at 0.7.230 and revised on
 2026-12-12 against 0.7.238 after a code analysis of slice 1 and two
 independent reviews of it (DeepSeek, Grok): the vault, the outbox storage,
 the identity rules, the account lifecycle and Trakt's API changes of
@@ -50,11 +51,13 @@ keeping two histories by hand.
 - **What is read.** Once at connection and then periodically: watched films,
   watched episodes, unfinished playback positions and the watchlist.
 - **Never destructive.** Reading from the service only adds to what is here.
-  It never removes a local watched mark, a position or a favourite, and
-  sending never removes anything on the service.
+  It never removes a local watched mark, a position or a favourite. Sending
+  removes something on the service only when the account asks for it here:
+  *Mark unwatched* on an item watched here, or a title taken off the
+  watchlist list.
 - **The watchlist is a pinned list.** The service's watchlist is a list with a
-  Trakt source, created automatically and pinned to Home, read-only while
-  linked in v1. It is not merged into Favourites.
+  Trakt source, created automatically and pinned to Home. Its titles can be
+  added and removed here (0.7.257); it is not merged into Favourites.
 - **Disconnect** revokes the token at the service, deletes it here and stops
   every send and read. What was imported stays.
 - **Visible state.** The account settings show the connected user name, the
@@ -63,11 +66,11 @@ keeping two histories by hand.
 
 ### Not in v1
 
-Live "watching now" scrobbling with start and pause, sending ratings, Trakt
-lists beyond the watchlist (MDBList already links Trakt lists, see
-[collections and lists](collections-lists-spec.md)), adding to the service's
-watchlist from here, sending *Mark unwatched* as a removal, and Simkl's anime-specific numbering
-beyond what TMDB and IMDb ids give.
+Sending ratings, Trakt lists beyond the watchlist (MDBList already links
+Trakt lists, see [collections and lists](collections-lists-spec.md)), and
+Simkl's anime-specific numbering beyond what TMDB and IMDb ids give. Live
+scrobbling, editing the watchlist from here and *Mark unwatched* as a removal
+followed in slice 6 (0.7.257).
 
 ## Where imported data lands
 
@@ -309,9 +312,17 @@ they send through the same outbox without any client change.
 The watchlist is a list whose `source` is Trakt, not a new Home row kind.
 The first Trakt sync creates one list named **Trakt watchlist**, pins it to
 Home, and stores its id on the tracker link. Later syncs refresh that same
-list from the stored copy; Home never reads the service. The list is
-read-only while linked: pinning, renaming, sharing, unlinking and deleting
-stay available, and editing its titles is refused as for an MDBList list.
+list from the stored copy; Home never reads the service. While linked, its
+titles can be added through **Add to list** and removed from the list page
+on the web, desktop and Android TV (0.7.257): the local list changes at once
+and the change is queued in the tracker outbox, which sends it to
+`/sync/watchlist` or `/sync/watchlist/remove`. Repeated changes to one title
+before delivery coalesce into one request, a sync keeps still-queued changes
+instead of undoing them, and a full Trakt watchlist (420) drops the add
+without marking the app link limited. Only titles with an IMDb or TMDB id can
+be added. Renaming, sorting by hand and sharing stay unavailable; pinning,
+unlinking and deleting stay available. The `editable` flag of a list summary
+tells clients which lists take title changes.
 
 The stored source carries only the public watchlist URL, never a token or
 Trakt user id. Disconnecting Trakt unlinks the list: it keeps its titles and
@@ -453,9 +464,19 @@ retention deletes nothing; a child account gets 403 on every tracker route.
 
 Before slice 1: slices 1 to 3 of [watch history](watch-history-spec.md).
 
-Later: live scrobbling with start and pause, adding to the watchlist from
-here, ratings, sending *Mark unwatched* as a history removal, a one-time
-Stremio import.
+6. **Trakt completion** (0.7.257) — *Mark unwatched* on an item watched here
+   queues a history removal (`/sync/history/remove`, all plays of the item);
+   a removal and an add of the same item cancel while still queued, and an
+   imported Trakt view newer than the unwatch drops the queued removal. The
+   watchlist list takes title changes (see [the watchlist row](#the-watchlist-row)).
+   Live scrobbling: the server derives play, pause, seek and close from the
+   position reports every client already sends to `POST /api/progress` and
+   sends `/scrobble/start` and `/scrobble/pause`, held in memory only, at most
+   one call per second per account, never for media-server or shuffle plays.
+   A finished play is recorded only by the queued history add; `/scrobble/stop`
+   is never sent, since at 80 % or more Trakt would record a second play.
+
+Later: ratings, a one-time Stremio import.
 
 ## Open questions to settle in slice 1
 
@@ -468,6 +489,10 @@ Stremio import.
   refresh token.
 - The size of the free account's community-app limit, and whether hitting it
   gives a clear error at connection time.
+- Whether `/scrobble/start` accepts the episode as `show.ids` plus
+  `episode.season`/`number` (the form sent) and a film without `title` and
+  `year`: the contract in trakt/trakt-api lists only episode ids and a film
+  with title and year.
 - Whether Trakt zeroes the seconds of `watched_at` (discussion #694) in a way
   that matters for the "newer than local" comparison.
 
