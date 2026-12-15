@@ -1169,6 +1169,15 @@ export function App() {
     setSession(null);
   };
   const mainUiVisible = ready && !session?.mustChangePassword;
+  // A sign-in on this page ties the browser's notifications to its device once the account is
+  // past the password and two-step gates, which refuse the request until then.
+  const linkPending = useRef(false);
+  const pastGates = Boolean(session && !session.mustChangePassword && !session.twoFactorSetupRequired);
+  useEffect(() => {
+    if (!pastGates || !linkPending.current || !session) return;
+    linkPending.current = false;
+    void linkPushAfterSignIn(session);
+  }, [pastGates]);
   useEffect(() => {
     if (!mainUiVisible || updateNoticeHandled.current || updateResume.expected === undefined) return;
     updateNoticeHandled.current = true;
@@ -4192,7 +4201,7 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
-  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); void linkPushAfterSignIn(next); }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); linkPending.current = true; }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.
