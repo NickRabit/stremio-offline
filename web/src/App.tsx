@@ -44,6 +44,7 @@ import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { locale, localeTag, setLocale, t, useI18n, type Key } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
+import { linkPushAfterSignIn } from "./DeviceList";
 import { currentSubscription, meIdentity, pushRefreshPending, pushSupport, refreshSubscription, viewerIdentity } from "./push-subscription";
 import { runtimeLabel } from "./runtime-format";
 import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
@@ -4191,7 +4192,7 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
-  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); void linkPushAfterSignIn(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.

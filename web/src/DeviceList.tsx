@@ -5,7 +5,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { localeTag, t } from "./i18n";
 import { PasswordInput } from "./PasswordInput";
-import { currentSubscription } from "./push-subscription";
+import { currentSubscription, pushSupport } from "./push-subscription";
 import { SettingsSectionHead } from "./settings-ui";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import type { DeviceKind, DeviceList, Session, SignedInDevice } from "./types";
@@ -266,6 +266,17 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
       await reload();
     }}/>}
   </>;
+}
+
+/** A sign-in without a page reload skips the start-up read that ties this browser's
+ *  notifications to its device; the server links the subscription only if the account owns
+ *  it, and nothing is asked when the browser has none. */
+export async function linkPushAfterSignIn(session: Session): Promise<void> {
+  if (session.child || pushSupport() !== "supported") return;
+  try {
+    const subscription = await currentSubscription();
+    if (subscription) await api.notificationSettings(subscription.endpoint);
+  } catch { /* the sign-in goes on without it */ }
 }
 
 /** Settings → Account → Signed-in devices. */

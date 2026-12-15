@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { api } from "./api";
-import { AccountDevices, UserDevicesDialog } from "./DeviceList";
+import { AccountDevices, linkPushAfterSignIn, UserDevicesDialog } from "./DeviceList";
+import * as push from "./push-subscription";
 import { setLocale } from "./i18n";
 import { markSignedIn, markSignedOut, takeLostSession } from "./signed-out-notice";
 import type { Session, SignedInDevice } from "./types";
@@ -273,5 +274,25 @@ describe("notification link", () => {
     const headers = (call: number) => new Headers(fetch.mock.calls[call]![1]!.headers as HeadersInit);
     expect(headers(0).get("x-push-endpoint")).toBe("https://push.example/abc");
     expect(headers(1).get("x-push-endpoint")).toBeNull();
+  });
+});
+
+describe("linkPushAfterSignIn", () => {
+  it("ties this browser's subscription to the device after a sign-in without a reload", async () => {
+    vi.spyOn(push, "pushSupport").mockReturnValue("supported");
+    vi.spyOn(push, "currentSubscription").mockResolvedValue({ endpoint: "https://push.example/me" } as PushSubscription);
+    const settings = vi.spyOn(api, "notificationSettings").mockResolvedValue({} as never);
+    await linkPushAfterSignIn(session());
+    expect(settings).toHaveBeenCalledWith("https://push.example/me");
+  });
+
+  it("asks nothing for a browser without a subscription or for a child", async () => {
+    vi.spyOn(push, "pushSupport").mockReturnValue("supported");
+    const subscription = vi.spyOn(push, "currentSubscription").mockResolvedValue(null);
+    const settings = vi.spyOn(api, "notificationSettings").mockResolvedValue({} as never);
+    await linkPushAfterSignIn(session());
+    await linkPushAfterSignIn(session({ child: true }));
+    expect(settings).not.toHaveBeenCalled();
+    expect(subscription).toHaveBeenCalledTimes(1);
   });
 });

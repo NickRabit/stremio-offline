@@ -999,6 +999,29 @@ test("public sign-in routes record every outcome with the enabled account match"
   assert.doesNotMatch(failedLine, /"username"|"from"/);
 });
 
+test("a session signed out from the device list while changing the password stays out", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const owner = await seedUser(harness.store, { password: "current-secret" });
+  const cookie = `${SESSION_COOKIE}=${createSession(owner.secret, owner.id, Date.now() + 60_000, "sid-revoked-midway")}`;
+  // Another device signs this one out while its password is being hashed.
+  harness.beforeNextUpdate(async () => {
+    await harness.store.update((state) => {
+      state.users = (state.users ?? []).map((user) => user.id === owner.id
+        ? { ...user, revoked: { ...user.revoked, "sid-revoked-midway": Date.now() + 60_000 } }
+        : user);
+    });
+  });
+  const changed = await api(harness.base, "/api/auth/password", {
+    method: "PATCH", cookie, body: { currentPassword: "current-secret", newPassword: "a-brand-new-secret" },
+  });
+  assert.equal(changed.status, 401);
+  assert.equal(changed.headers.get("set-cookie"), null);
+  const live = findUserById(harness.store.users(), owner.id)!;
+  assert.equal(live.secret, owner.secret, "the secret is not rotated");
+  assert.ok(live.revoked?.["sid-revoked-midway"], "the sign-out stands");
+});
+
 test("a code rejected while committing the sign-in records one factor failure", async (t) => {
   const audit: AuditCapture = { records: [] };
   const harness = await mount(undefined, { audit });
