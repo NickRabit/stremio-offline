@@ -113,6 +113,8 @@ class SessionViewModel(
   var state by mutableStateOf<SessionState>(SessionState.Loading)
     private set
 
+  private val deviceName: () -> String? = { appContext?.let { TvPreferences(it.applicationContext).deviceName } }
+
   init {
     restore()
   }
@@ -131,7 +133,7 @@ class SessionViewModel(
     }
     viewModelScope.launch {
       state = SessionState.Loading
-      val api = ApiClient(address, CookieStore(address.origin, store))
+      val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       try {
         state = when (val me = api.me()) {
           is MeResult.SignedIn -> signedInState(me, api)
@@ -223,7 +225,7 @@ class SessionViewModel(
         if (latest.avatar == current.avatar && latest.avatar != me.avatar) state = latest.copy(avatar = me.avatar)
         return@launch
       }
-      val api = ApiClient(address, CookieStore(address.origin, store))
+      val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       // Read for a child too: its own spoiler and Continue watching choices replace the last profile's.
       val startView = settingsOf(api)
       val start = if (me.child) Section.Home else startSection(startView)
@@ -244,7 +246,7 @@ class SessionViewModel(
   fun switchedProfile() {
     val address = store.serverUrl?.let(ServerAddress::parse) ?: return
     viewModelScope.launch {
-      val api = ApiClient(address, CookieStore(address.origin, store))
+      val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       try {
         when (val me = api.me()) {
           is MeResult.SignedIn -> {

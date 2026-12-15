@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Troppi tentativi falliti. Riprova tra %1$s secondi.</string>
   <string name="tv_err_needs_setup">Questo server non ha ancora nessun account. Crea il primo nell\'interfaccia web.</string>
   <string name="tv_err_must_change_password">Cambia prima la password nell\'interfaccia web, poi accedi qui.</string>
-  <string name="tv_err_session_expired">La tua sessione è scaduta. Accedi di nuovo.</string>
+  <string name="tv_err_session_expired">Questo dispositivo è stato disconnesso o il suo accesso è scaduto. Accedi di nuovo.</string>
   <string name="tv_err_generic">Qualcosa è andato storto. Riprova.</string>
   <string name="tv_offline_title">Impossibile raggiungere il server</string>
   <string name="tv_offline_text">%1$s ha smesso di rispondere.</string>
@@ -738,7 +738,7 @@
   <string name="tv_err_two_factor_setup">Completa la configurazione dell’accesso in due passaggi nell’interfaccia web, poi accedi di nuovo.</string>
   <string name="tv_switch_second_factor">Questo profilo usa l’accesso in due passaggi. Esci e accedi al profilo con il suo codice.</string>
   <string name="settings_device_name">Nome del dispositivo</string>
-  <string name="settings_device_name_hint">Compare nella cronologia degli accessi dal prossimo accesso. Salvato solo su questo dispositivo.</string>
+  <string name="settings_device_name_hint">Compare nell\'elenco dei dispositivi connessi e nella cronologia degli accessi. Salvato su questo dispositivo.</string>
   <string name="settings_device_name_placeholder">es. TV del soggiorno</string>
   <string name="tv_settings_device_name_save">Salva</string>
   <string name="tv_settings_device_name_clear">Cancella nome</string>

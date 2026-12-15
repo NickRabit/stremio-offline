@@ -3,9 +3,10 @@ import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileEntry, ProfileSelection, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, Unavailable } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
+import { markSignedOut } from "./signed-out-notice";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -137,6 +138,15 @@ async function request<T>(url: string, options?: RequestInit & { timeoutMs?: num
   return pending;
 }
 
+/** The start-up call tells the server what this device calls itself; a header carries no
+ *  Czech letters, so the name is percent-encoded. */
+const deviceNameHeader = (url: string): Record<string, string> => {
+  if (requestPath(url) !== "/api/auth/me") return {};
+  // Always sent: an empty value tells the server the name was cleared, while a request with no
+  // header at all (the desktop shell's own session check) leaves the name alone.
+  return { "x-device-name": encodeURIComponent(deviceName() ?? "") };
+};
+
 async function performRequest<T>(url: string, options?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const { timeoutMs = 30_000, signal: callerSignal, ...init } = options ?? {};
   guardChildRequest(init.method ?? "GET", url);
@@ -155,7 +165,7 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       response = await fetch(url, {
         ...init,
         signal: controller.signal,
-        headers: { "content-type": "application/json", ...init.headers },
+        headers: { "content-type": "application/json", ...deviceNameHeader(url), ...init.headers },
       });
     } catch (error) {
       // An abort is a DOMException; a TypeError is the browser saying the server could not be
@@ -446,7 +456,10 @@ export const api = {
   },
   revokeTvAddonInstallation: (childId?: string) =>
     request<{ active: boolean }>(tvAddonInstallationPath(childId), { method: "DELETE", body: "{}" }),
-  notificationSettings: () => request<NotificationSettingsView>("/api/notifications/settings"),
+  /** With the subscription this browser holds, so a device signed out from the list stops
+   *  getting notifications. */
+  notificationSettings: (pushEndpoint?: string) => request<NotificationSettingsView>("/api/notifications/settings",
+    pushEndpoint ? { headers: { "x-push-endpoint": pushEndpoint } } : undefined),
   updateNotificationSettings: (patch: { events?: Partial<Record<NotificationKind, boolean>>; allAccounts?: boolean; quiet?: { from: string; to: string } | null }) =>
     request<NotificationSettingsView>("/api/notifications/settings", { method: "PATCH", body: JSON.stringify(patch) }),
   setUpNtfy: () => request<NotificationSettingsView>("/api/notifications/ntfy", { method: "POST", body: "{}" }),
@@ -666,8 +679,22 @@ export const api = {
       body: JSON.stringify({ ...body, ...(name ? { deviceName: name } : {}) }),
     });
   },
-  logout: (everywhere = false, pushEndpoint?: string) =>
-    request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere, ...(pushEndpoint ? { pushEndpoint } : {}) }) }),
+  devices: () => request<DeviceList>("/api/auth/devices"),
+  renameDevice: (id: string, name: string) =>
+    request<void>(`/api/auth/devices/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  signOutDevice: (id: string) => request<void>(`/api/auth/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  signOutOtherDevices: (body: { currentPassword: string; code?: string; recoveryCode?: string; pushEndpoint?: string }) =>
+    request<void>("/api/auth/devices/sign-out-others", { method: "POST", body: JSON.stringify(body) }),
+  userDevices: (userId: string) => request<DeviceList>(`/api/users/${encodeURIComponent(userId)}/devices`),
+  renameUserDevice: (userId: string, id: string, name: string) =>
+    request<void>(`/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  signOutUserDevice: (userId: string, id: string) =>
+    request<void>(`/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  signOutUser: (userId: string) => request<void>(`/api/users/${encodeURIComponent(userId)}/sign-out`, { method: "POST" }),
+  logout: (everywhere = false, pushEndpoint?: string) => {
+    markSignedOut();
+    return request<void>("/api/auth/logout", { method: "POST", body: JSON.stringify({ everywhere, ...(pushEndpoint ? { pushEndpoint } : {}) }) });
+  },
   changeCredentials: (payload: { username?: string; currentPassword?: string; newPassword: string; code?: string; recoveryCode?: string }) => request<Session>("/api/auth/password", { method: "PATCH", body: JSON.stringify(payload) }),
   twoFactor: () => request<TwoFactorStatus>("/api/auth/two-factor"),
   twoFactorSetup: (currentPassword: string) => request<TwoFactorSetup>("/api/auth/two-factor/setup", { method: "POST", body: JSON.stringify({ currentPassword }) }),

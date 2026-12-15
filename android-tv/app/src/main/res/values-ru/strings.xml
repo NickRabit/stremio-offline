@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Слишком много неудачных попыток. Повторите попытку через %1$s сек.</string>
   <string name="tv_err_needs_setup">На этом сервере еще нет ни одной учетной записи. Создайте первую в веб-интерфейсе.</string>
   <string name="tv_err_must_change_password">Сначала смените пароль в веб-интерфейсе, а затем войдите здесь.</string>
-  <string name="tv_err_session_expired">Ваш сеанс истек. Войдите снова.</string>
+  <string name="tv_err_session_expired">На этом устройстве выполнен выход или истёк срок входа. Войдите снова.</string>
   <string name="tv_err_generic">Что-то пошло не так. Повторите попытку.</string>
   <string name="tv_offline_title">Сервер недоступен</string>
   <string name="tv_offline_text">%1$s перестал отвечать.</string>
@@ -774,7 +774,7 @@
   <string name="tv_err_two_factor_setup">Завершите настройку двухфакторного входа в веб-интерфейсе и войдите снова.</string>
   <string name="tv_switch_second_factor">Этот профиль использует двухфакторный вход. Выйдите и войдите в него с его кодом.</string>
   <string name="settings_device_name">Название устройства</string>
-  <string name="settings_device_name_hint">Появится в истории входов со следующего входа. Хранится только на этом устройстве.</string>
+  <string name="settings_device_name_hint">Отображается в списке устройств со входом и в истории входов. Хранится на этом устройстве.</string>
   <string name="settings_device_name_placeholder">напр. Телевизор в гостиной</string>
   <string name="tv_settings_device_name_save">Сохранить</string>
   <string name="tv_settings_device_name_clear">Очистить название</string>

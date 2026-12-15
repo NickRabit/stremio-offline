@@ -6,7 +6,8 @@ import { sameOriginOnly } from "../notifications/same-origin.js";
 import type { SecurityNotifier } from "../notifications/security-events.js";
 import type { CollectedMessage, PushCollector } from "../notifications/push-collect.js";
 import type { NotificationTransport } from "../notifications/sender.js";
-import { serverOrigin, type DestinationRow, type NtfyChannel, type NotificationStore } from "../notifications/store.js";
+import { endpointId, serverOrigin, type DestinationRow, type NtfyChannel, type NotificationStore } from "../notifications/store.js";
+import { deviceKeyOf } from "../devices.js";
 import {
   ADMIN_KINDS, ALWAYS_ON_KINDS, NOTIFICATION_KINDS, defaultPrefs, type NotificationKind, type QuietHours,
 } from "../notifications/types.js";
@@ -139,6 +140,14 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
   app.get("/api/notifications/settings", asyncRoute(async (req, res) => {
     res.setHeader("cache-control", "private, no-store");
     const user = account(req);
+    // The web names its subscription when it checks it at start, so the device list can end
+    // a lost device's notifications; matched against memory, written only when new.
+    const endpoint = req.get("x-push-endpoint");
+    const info = deps.currentSession(req);
+    if (endpoint && info && deps.devices && deps.notifications.available
+      && deps.notifications.destinationsFor(user.id).some((destination) => destination.endpointId === endpointId(endpoint))) {
+      deps.devices.linkPush(deviceKeyOf(info), endpoint);
+    }
     res.json(await response(user.id, user.role === "admin"));
   }));
 
@@ -236,6 +245,8 @@ export function registerNotificationRoutes(app: express.Application, deps: Notif
       ...(detail === undefined ? {} : { detail }),
       ...(previousEndpoint === undefined ? {} : { previousEndpoint }),
     });
+    const info = deps.currentSession(req);
+    if (info) deps.devices?.linkPush(deviceKeyOf(info), endpoint);
     res.json(await response(user.id, user.role === "admin"));
   }));
 

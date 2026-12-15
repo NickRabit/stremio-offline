@@ -110,6 +110,7 @@ test.describe("restricted mode", () => {
     await expect(page.locator("button.diagnostics-toggle")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Change credentials" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Change picture" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Sign out everywhere" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign out other devices" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Signed-in devices" })).toHaveCount(0);
   });
 });

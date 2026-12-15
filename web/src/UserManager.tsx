@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { KeyRound, Plus, RefreshCw, Trash2, Users, X } from "lucide-react";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
+import { UserDevicesDialog } from "./DeviceList";
 import { api } from "./api";
 import { t, localeTag, useI18n } from "./i18n";
 import { mediaServerLabel } from "./media-server-kinds";
@@ -64,6 +65,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [signInLocks, setSignInLocks] = useState<Map<string, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [devicesOf, setDevicesOf] = useState<UserAccount | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -178,6 +180,8 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         <small className="user-admin-seen">{lastSeenText(account.lastSeenAt)}</small>
         {!restricted && <footer className="library-admin-footer">
           {lockedUntil !== undefined && <button onClick={() => void unlock(account)} disabled={busy}>{t("users.unlockSignIn")}</button>}
+          {account.deviceCount !== undefined && account.id !== session.id && <button onClick={() => setDevicesOf(account)} disabled={busy}>
+            {t("devices.adminButton", { count: account.deviceCount })}</button>}
           {/* The lists are re-read as the dialog opens. They were loaded when Settings mounted,
               and what an addon's switch says is an administrator's to change from another page
               -- a badge that reports "off" for something switched on since is worse than no
@@ -187,6 +191,8 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
       </article>;
     })}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
+    {devicesOf && <UserDevicesDialog account={devicesOf} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
+      onChanged={() => void load().catch(onError)}/>}
     {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => void load().catch(onError)}
       session={session} restricted={restricted} onClose={() => { setCreating(false); setEditingId(null); }}
       onReloadAccounts={async () => { await load(); }}

@@ -23,6 +23,9 @@ export interface SessionInfo {
   expiresAt: number;
   maxExpiresAt: number;
   remember: boolean;
+  /** Which device the session lives on. It stays when the session id changes on renewal, a
+   *  secret rotation or a profile switch; a token from before it was carried uses its sid. */
+  device?: string;
 }
 
 const equals = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
@@ -58,6 +61,7 @@ export function createSession(
   sid = randomBytes(12).toString("base64url"),
   remember = true,
   maxExpiresAt?: number,
+  device?: string,
 ): string {
   const payload = Buffer.from(JSON.stringify({
     u: userId,
@@ -65,6 +69,7 @@ export function createSession(
     s: sid,
     r: remember ? 1 : 0,
     ...(maxExpiresAt !== undefined && maxExpiresAt > expiresAt ? { m: maxExpiresAt } : {}),
+    ...(device && device !== sid ? { d: device } : {}),
   })).toString("base64url");
   return `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;
 }
@@ -88,7 +93,7 @@ export function readSession(secret: string, token: string | undefined): SessionI
   if (!equals(Buffer.from(signature), Buffer.from(expected))) return undefined;
   try {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString()) as {
-      u?: string; e?: number; s?: string; r?: number; m?: number;
+      u?: string; e?: number; s?: string; r?: number; m?: number; d?: unknown;
     };
     if (!data.u || !data.e || !data.s || data.e < Date.now()) return undefined;
     // A token from before the flag: a session that was not remembered never lived past a day.
@@ -99,6 +104,7 @@ export function readSession(secret: string, token: string | undefined): SessionI
       expiresAt: data.e,
       maxExpiresAt: typeof data.m === "number" ? data.m : data.e,
       remember,
+      device: typeof data.d === "string" && data.d ? data.d : data.s,
     };
   } catch { return undefined; }
 }
@@ -177,7 +183,7 @@ export function sessionCookie(token: string, remember: boolean, secure: boolean,
 /** A fresh token for the same sign-in after the account's secret rotated: the same expiry, and
  *  a cookie that outlives the browser only if the one it replaces did. */
 export function rotatedSessionCookie(secret: string, info: SessionInfo, secure: boolean): string {
-  const token = createSession(secret, info.userId, info.expiresAt, undefined, info.remember, info.maxExpiresAt);
+  const token = createSession(secret, info.userId, info.expiresAt, undefined, info.remember, info.maxExpiresAt, info.device ?? info.sid);
   const seconds = Math.max(1, Math.floor((info.expiresAt - Date.now()) / 1000));
   return sessionCookie(token, info.remember, secure, info.remember ? seconds : undefined);
 }

@@ -128,15 +128,15 @@ test("folded and unknown security changes use the plural count", () => {
   }
   assert.equal(
     renderMessage("security.adminSignIn", folded, "titles", "en").body,
-    "2 security changes on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out everywhere and change the password.",
+    "2 security changes on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out the other devices and change the password.",
   );
   assert.equal(
     renderMessage("security.admins", [{ change: "privateValue" }], "plain", "cs").body,
-    "1 bezpečnostní změna na účtech správců. Pokud jste to nebyli vy ani jiný správce, otevřete Stremio Offline, odhlaste se všude a změňte heslo.",
+    "1 bezpečnostní změna na účtech správců. Pokud jste to nebyli vy ani jiný správce, otevřete Stremio Offline, odhlaste ostatní zařízení a změňte heslo.",
   );
   assert.equal(
     renderMessage("security.admins", [{ change: "privateValue" }], "titles", "en").body,
-    "1 security change on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out everywhere and change the password.",
+    "1 security change on administrator accounts. If it wasn't you or another administrator, open Stremio Offline, sign out the other devices and change the password.",
   );
 });
 

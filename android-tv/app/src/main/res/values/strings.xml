@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Too many failed attempts. Try again in %1$s s.</string>
   <string name="tv_err_needs_setup">This server has no account yet. Create the first one in the web interface.</string>
   <string name="tv_err_must_change_password">Change your password in the web interface first, then sign in here.</string>
-  <string name="tv_err_session_expired">Your sign-in has expired. Sign in again.</string>
+  <string name="tv_err_session_expired">This device was signed out or its sign-in ran out. Sign in again.</string>
   <string name="tv_err_generic">Something went wrong. Try again.</string>
   <string name="tv_offline_title">Can\'t reach the server</string>
   <string name="tv_offline_text">%1$s stopped answering.</string>
@@ -738,7 +738,7 @@
   <string name="tv_err_two_factor_setup">Finish setting up two-factor sign-in in the web interface, then sign in again.</string>
   <string name="tv_switch_second_factor">This profile uses two-factor sign-in. Sign out and sign in to it with its code.</string>
   <string name="settings_device_name">Device name</string>
-  <string name="settings_device_name_hint">Shown in the sign-in history from the next sign-in. Kept only on this device.</string>
+  <string name="settings_device_name_hint">Shown in the list of signed-in devices and in the sign-in history. Kept on this device.</string>
   <string name="settings_device_name_placeholder">e.g. Living room TV</string>
   <string name="tv_settings_device_name_save">Save</string>
   <string name="tv_settings_device_name_clear">Clear name</string>

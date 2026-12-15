@@ -239,6 +239,22 @@ class ApiClientTest {
   }
 
   @Test
+  fun `me tells the server what this television calls itself, empty once cleared, nothing from a staged client`() = runTest {
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+    val address = start()
+    ApiClient(address, CookieStore(address.origin, Memory()), deviceName = { "Televize v obýváku" }).me()
+    assertEquals("Televize%20v%20ob%C3%BDv%C3%A1ku", server.takeRequest().getHeader("X-Device-Name"))
+
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+    ApiClient(address, CookieStore(address.origin, Memory()), deviceName = { "  " }).me()
+    assertEquals("", server.takeRequest().getHeader("X-Device-Name"))
+
+    server.enqueue(MockResponse().setBody("""{"username":"demo"}"""))
+    client(address).me()
+    assertEquals(null, server.takeRequest().getHeader("X-Device-Name"))
+  }
+
+  @Test
   fun `me carries canSwitch`() = runTest {
     server.enqueue(MockResponse().setBody("""{"username":"demo","language":"cs","canSwitch":true}"""))
     val me = client(start()).me() as MeResult.SignedIn

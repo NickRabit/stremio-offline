@@ -1,0 +1,410 @@
+import { createHash, randomBytes } from "node:crypto";
+import { isPrivateAddress } from "./address-range.js";
+import type { SessionInfo } from "./auth.js";
+import type { ClientAddress } from "./client-address.js";
+import { log } from "./logger.js";
+import { cleanDeviceName, deviceDescription } from "./sign-in-history.js";
+import { StorageError, type AppDatabase, type Statement } from "./storage/app-database.js";
+import type { UserRecord } from "./users.js";
+
+const HOUR_MS = 3_600_000;
+/** A row whose session was just re-issued under a new secret (a password change, two-step
+ *  sign-in, Sign out other devices) looks dead until the device's next request moves it.
+ *  Pruning waits this long so such a row keeps its name. */
+const PRUNE_GRACE_MS = 2 * 24 * HOUR_MS;
+const ACTIVE_MS = 5 * 60_000;
+const WARNING_INTERVAL_MS = 60_000;
+
+export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
+
+/** One signed-in device. A row outlives the session id it was created for: the device key in
+ *  the token survives renewal, rotation and profile switches, so the row is re-pointed instead
+ *  of duplicated. Whether it still signs anybody in is decided when it is read. */
+interface DeviceRow {
+  id: string;
+  key: string;
+  userId: string;
+  sid: string;
+  secretTag: string;
+  description: string;
+  reportedName: string | null;
+  customName: string | null;
+  address: string | null;
+  firstSeen: number;
+  lastSeen: number;
+  expiresAt: number;
+  /** The token's own ceiling, which a revocation has to outlast. */
+  maxExpiresAt: number;
+  /** The browser notification subscription this device saved, so signing it out stops them. */
+  pushEndpoint: string | null;
+}
+
+interface StoredRow {
+  id: string;
+  device_key: string;
+  user_id: string;
+  sid: string;
+  secret_tag: string;
+  description: string;
+  reported_name: string | null;
+  custom_name: string | null;
+  address: string | null;
+  first_seen: number;
+  last_seen: number;
+  expires_at: number;
+  max_expires_at: number;
+  push_endpoint: string | null;
+}
+
+export interface DeviceView {
+  id: string;
+  name: string | null;
+  customName: string | null;
+  reportedName: string | null;
+  description: string;
+  kind: DeviceKind;
+  address: string | null;
+  home: boolean | null;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  active: boolean;
+  playing: boolean;
+  current: boolean;
+  expiresAt: number;
+}
+
+export interface FoundDevice {
+  sid: string;
+  key: string;
+  expiresAt: number;
+  maxExpiresAt: number;
+  pushEndpoint: string | null;
+}
+
+export interface Observation {
+  info: SessionInfo;
+  user: UserRecord;
+  /** Only the call every client makes at start creates a row and refreshes what the device
+   *  says about itself. A media read carries the player's user agent, not the app's. */
+  identify: boolean;
+  userAgent?: string;
+  /** Absent when the request carried no name header: the name the row has stays. An empty
+   *  header clears it. */
+  reportedName?: string | null;
+  address(): ClientAddress;
+}
+
+const tagCache = new Map<string, string>();
+/** Which secret a row was seen under, without keeping the secret itself. */
+export function secretTag(secret: string): string {
+  let tag = tagCache.get(secret);
+  if (!tag) {
+    if (tagCache.size > 1000) tagCache.clear();
+    tag = createHash("sha256").update("device-row\0").update(secret).digest("hex").slice(0, 16);
+    tagCache.set(secret, tag);
+  }
+  return tag;
+}
+
+export const deviceKeyOf = (info: Pick<SessionInfo, "sid" | "device">): string => info.device ?? info.sid;
+
+export function deviceKind(description: string): DeviceKind {
+  if (description === "Android TV app") return "tv";
+  if (description.startsWith("Desktop app")) return "desktop";
+  if (/· (iOS|Android)$/.test(description)) return "phone";
+  if (description === "Unknown") return "unknown";
+  return "browser";
+}
+
+/** The header value is percent-encoded by the client, since a header carries no Czech letters. */
+export function readDeviceNameHeader(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    return cleanDeviceName(decodeURIComponent(value));
+  } catch {
+    return null;
+  }
+}
+
+const dayOf = (at: number) => Math.floor(at / (24 * HOUR_MS));
+
+/** Rows live in memory and in SQLite. A request reads only the map; a row is written when the
+ *  session behind it changes, when its expiry moves, when the device describes itself
+ *  differently, or on the first request of a new day. Without a database the list still works
+ *  and is rebuilt from the devices' next start after a restart. */
+export class DeviceRegistry {
+  private database: AppDatabase | undefined;
+  private loaded = true;
+  private ready = true;
+  private readonly byKey = new Map<string, DeviceRow>();
+  private readonly recent = new Map<string, { at: number; address: string | null }>();
+  private readonly now: () => number;
+  private lastWarningAt: number | undefined;
+
+  constructor(deps: { now(): number }) {
+    this.now = deps.now;
+  }
+
+  async attachDatabase(database: AppDatabase): Promise<void> {
+    this.database = database;
+    this.ready = false;
+    try {
+      const rows = await database.all<StoredRow>(
+        "SELECT id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint FROM devices",
+      );
+      for (const row of rows) {
+        this.byKey.set(row.device_key, {
+          id: row.id,
+          key: row.device_key,
+          userId: row.user_id,
+          sid: row.sid,
+          secretTag: row.secret_tag,
+          description: row.description,
+          reportedName: row.reported_name,
+          customName: row.custom_name,
+          address: row.address,
+          firstSeen: row.first_seen,
+          lastSeen: row.last_seen,
+          expiresAt: row.expires_at,
+          maxExpiresAt: row.max_expires_at,
+          pushEndpoint: row.push_endpoint,
+        });
+      }
+    } catch (error) {
+      this.loaded = false;
+      this.warn("Signed-in devices could not be read", error);
+    } finally {
+      this.ready = true;
+    }
+  }
+
+  get persistent(): boolean {
+    return this.database !== undefined && this.loaded;
+  }
+
+  observe(input: Observation): void {
+    if (!this.ready) return;
+    const { info, user } = input;
+    const key = deviceKeyOf(info);
+    const now = this.now();
+    const row = this.byKey.get(key);
+    if (!row && !input.identify) return;
+    const resolved = input.address();
+    const address = resolved.resolved ? resolved.address : null;
+    this.recent.set(key, { at: now, address });
+    if (!row) {
+      const created: DeviceRow = {
+        id: randomBytes(9).toString("base64url"),
+        key,
+        userId: info.userId,
+        sid: info.sid,
+        secretTag: secretTag(user.secret),
+        description: deviceDescription(input.userAgent),
+        reportedName: input.reportedName ?? null,
+        customName: null,
+        address,
+        firstSeen: now,
+        lastSeen: now,
+        expiresAt: info.expiresAt,
+        maxExpiresAt: info.maxExpiresAt,
+        pushEndpoint: null,
+      };
+      this.byKey.set(key, created);
+      this.write(created);
+      return;
+    }
+    const tag = secretTag(user.secret);
+    let changed = row.userId !== info.userId || row.sid !== info.sid || row.secretTag !== tag
+      || Math.abs(row.expiresAt - info.expiresAt) > HOUR_MS
+      || Math.abs(row.maxExpiresAt - info.maxExpiresAt) > HOUR_MS
+      || dayOf(row.lastSeen) !== dayOf(now);
+    if (input.identify) {
+      const description = deviceDescription(input.userAgent);
+      if (description !== "Unknown" && description !== row.description) {
+        row.description = description;
+        changed = true;
+      }
+      if (input.reportedName !== undefined && input.reportedName !== row.reportedName) {
+        row.reportedName = input.reportedName;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    if (row.userId !== info.userId) {
+      // A profile switch hands the device to another account: a name one account gave it and
+      // the other account's notifications stay behind.
+      row.customName = null;
+      row.pushEndpoint = null;
+    }
+    row.userId = info.userId;
+    row.sid = info.sid;
+    row.secretTag = tag;
+    row.expiresAt = info.expiresAt;
+    row.maxExpiresAt = info.maxExpiresAt;
+    row.lastSeen = now;
+    row.address = address;
+    this.write(row);
+  }
+
+  private valid(row: DeviceRow, users: readonly UserRecord[], now: number): UserRecord | undefined {
+    const user = users.find((candidate) => candidate.id === row.userId);
+    return user && this.validFor(row, user, now) ? user : undefined;
+  }
+
+  private validFor(row: DeviceRow, user: UserRecord, now: number): boolean {
+    if (user.disabled) return false;
+    if (secretTag(user.secret) !== row.secretTag) return false;
+    if (user.revoked?.[row.sid]) return false;
+    return row.expiresAt > now;
+  }
+
+  list(userId: string, users: readonly UserRecord[], context: { currentKey?: string; playing: ReadonlySet<string> }): DeviceView[] {
+    const now = this.now();
+    const views: DeviceView[] = [];
+    for (const row of this.byKey.values()) {
+      if (row.userId !== userId || !this.valid(row, users, now)) continue;
+      const recent = this.recent.get(row.key);
+      const address = recent?.address ?? row.address;
+      const lastSeen = Math.max(recent?.at ?? 0, row.lastSeen);
+      views.push({
+        id: row.id,
+        name: row.customName ?? row.reportedName,
+        customName: row.customName,
+        reportedName: row.reportedName,
+        description: row.description,
+        kind: deviceKind(row.description),
+        address,
+        home: address ? isPrivateAddress(address) : null,
+        firstSeenAt: row.firstSeen,
+        lastSeenAt: lastSeen,
+        active: now - lastSeen < ACTIVE_MS,
+        playing: context.playing.has(row.sid),
+        current: row.key === context.currentKey,
+        expiresAt: row.expiresAt,
+      });
+    }
+    return views.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt);
+  }
+
+  /** The row of one account by its public id, if it still signs that account in. */
+  find(userId: string, id: string, users: readonly UserRecord[]): FoundDevice | undefined {
+    const now = this.now();
+    for (const row of this.byKey.values()) {
+      if (row.id === id && row.userId === userId && this.valid(row, users, now)) {
+        return { sid: row.sid, key: row.key, expiresAt: row.expiresAt, maxExpiresAt: row.maxExpiresAt, pushEndpoint: row.pushEndpoint };
+      }
+    }
+    return undefined;
+  }
+
+  /** Signed-in devices per account, counted in one pass for the whole user list. */
+  counts(users: readonly UserRecord[]): Map<string, number> {
+    const now = this.now();
+    const counts = new Map<string, number>();
+    const byId = new Map(users.map((user) => [user.id, user]));
+    for (const row of this.byKey.values()) {
+      const user = byId.get(row.userId);
+      if (user && this.validFor(row, user, now)) counts.set(row.userId, (counts.get(row.userId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  /** Remembers which notification subscription belongs to a device. Written only when it
+   *  changes; another row holding the same subscription lets go of it. */
+  linkPush(key: string, endpoint: string): void {
+    const row = this.byKey.get(key);
+    if (!row || row.pushEndpoint === endpoint) return;
+    for (const other of this.byKey.values()) {
+      if (other !== row && other.pushEndpoint === endpoint) {
+        other.pushEndpoint = null;
+        this.write(other);
+      }
+    }
+    row.pushEndpoint = endpoint;
+    this.write(row);
+  }
+
+  rename(userId: string, id: string, name: string | null, users: readonly UserRecord[]): boolean {
+    const found = this.find(userId, id, users);
+    if (!found) return false;
+    const row = this.byKey.get(found.key)!;
+    if (row.customName === name) return true;
+    row.customName = name;
+    this.write(row);
+    return true;
+  }
+
+  forget(key: string): void {
+    const row = this.byKey.get(key);
+    if (!row) return;
+    this.byKey.delete(key);
+    this.recent.delete(key);
+    this.remove([row.id]);
+  }
+
+  /** Every row of an account, except the device that asked, once its other sessions ended. */
+  forgetAccount(userId: string, keep?: string): void {
+    const ids: string[] = [];
+    for (const [key, row] of this.byKey) {
+      if (row.userId !== userId || key === keep) continue;
+      this.byKey.delete(key);
+      this.recent.delete(key);
+      ids.push(row.id);
+    }
+    this.remove(ids);
+  }
+
+  /** Drops the rows that no longer sign anybody in: expired, revoked, a secret rotated, an
+   *  account gone. Run with the other maintenance, never on a request. */
+  async prune(users: readonly UserRecord[]): Promise<void> {
+    const now = this.now();
+    const ids: string[] = [];
+    const byId = new Map(users.map((user) => [user.id, user]));
+    for (const [key, row] of this.byKey) {
+      const user = byId.get(row.userId);
+      if (user && this.validFor(row, user, now)) continue;
+      const seen = Math.max(this.recent.get(key)?.at ?? 0, row.lastSeen);
+      if (user && !user.disabled && row.expiresAt > now && now - seen < PRUNE_GRACE_MS) continue;
+      this.byKey.delete(key);
+      this.recent.delete(key);
+      ids.push(row.id);
+    }
+    for (const key of this.recent.keys()) if (!this.byKey.has(key)) this.recent.delete(key);
+    await this.removeNow(ids);
+  }
+
+  private write(row: DeviceRow): void {
+    const database = this.database;
+    if (!database) return;
+    database.run(
+      `INSERT INTO devices (id, device_key, user_id, sid, secret_tag, description, reported_name, custom_name, address, first_seen, last_seen, expires_at, max_expires_at, push_endpoint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(device_key) DO UPDATE SET id = excluded.id, user_id = excluded.user_id, sid = excluded.sid,
+         secret_tag = excluded.secret_tag, description = excluded.description, reported_name = excluded.reported_name,
+         custom_name = excluded.custom_name, address = excluded.address, first_seen = excluded.first_seen,
+         last_seen = excluded.last_seen, expires_at = excluded.expires_at, max_expires_at = excluded.max_expires_at,
+         push_endpoint = excluded.push_endpoint`,
+      [row.id, row.key, row.userId, row.sid, row.secretTag, row.description, row.reportedName, row.customName,
+        row.address, row.firstSeen, row.lastSeen, row.expiresAt, row.maxExpiresAt, row.pushEndpoint],
+    ).catch((error: unknown) => this.warn("A signed-in device could not be saved", error));
+  }
+
+  private remove(ids: string[]): void {
+    void this.removeNow(ids).catch((error: unknown) => this.warn("Signed-in devices could not be removed", error));
+  }
+
+  private async removeNow(ids: string[]): Promise<void> {
+    const database = this.database;
+    if (!database || !ids.length) return;
+    const statements: Statement[] = ids.map((id) => ({ sql: "DELETE FROM devices WHERE id = ?", params: [id] }));
+    await database.batch(statements);
+  }
+
+  private warn(message: string, error: unknown): void {
+    if (error instanceof StorageError && error.code === "closed") return;
+    const now = this.now();
+    if (this.lastWarningAt !== undefined && now - this.lastWarningAt < WARNING_INTERVAL_MS) return;
+    this.lastWarningAt = now;
+    log("WARN", message, { reason: error instanceof Error ? error.message : String(error) });
+  }
+}

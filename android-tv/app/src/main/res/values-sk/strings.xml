@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Príliš veľa neúspešných pokusov. Skúste to znova o %1$s s.</string>
   <string name="tv_err_needs_setup">Server zatiaľ nemá žiadny účet. Prvý založte vo webovom rozhraní.</string>
   <string name="tv_err_must_change_password">Najprv si zmeňte heslo vo webovom rozhraní a potom sa prihláste tu.</string>
-  <string name="tv_err_session_expired">Prihlásenie vypršalo. Prihláste sa znova.</string>
+  <string name="tv_err_session_expired">Toto zariadenie bolo odhlásené alebo mu vypršalo prihlásenie. Prihláste sa znova.</string>
   <string name="tv_err_generic">Niečo sa nepodarilo. Skúste to znova.</string>
   <string name="tv_offline_title">Server je nedostupný</string>
   <string name="tv_offline_text">%1$s prestal odpovedať.</string>
@@ -774,7 +774,7 @@
   <string name="tv_err_two_factor_setup">Dokončite nastavenie dvojfázového prihlásenia vo webovom rozhraní a potom sa prihláste znova.</string>
   <string name="tv_switch_second_factor">Tento profil používa dvojfázové prihlásenie. Odhláste sa a prihláste sa doň s jeho kódom.</string>
   <string name="settings_device_name">Názov zariadenia</string>
-  <string name="settings_device_name_hint">Zobrazí sa v histórii prihlásení od ďalšieho prihlásenia. Uloží sa len v tomto zariadení.</string>
+  <string name="settings_device_name_hint">Zobrazí sa v zozname prihlásených zariadení a v histórii prihlásení. Uloží sa v tomto zariadení.</string>
   <string name="settings_device_name_placeholder">napr. Televízor v obývačke</string>
   <string name="tv_settings_device_name_save">Uložiť</string>
   <string name="tv_settings_device_name_clear">Vymazať názov</string>

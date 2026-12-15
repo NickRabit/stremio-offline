@@ -751,6 +751,25 @@ export interface UserPermissions {
   downloadToDevice: boolean;
 }
 /** One account as `GET /api/users` sends it: the public fields and the grant counts. */
+export type DeviceKind = "tv" | "phone" | "desktop" | "browser" | "unknown";
+export interface SignedInDevice {
+  id: string;
+  name: string | null;
+  customName: string | null;
+  reportedName: string | null;
+  description: string;
+  kind: DeviceKind;
+  address: string | null;
+  home: boolean | null;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  active: boolean;
+  playing: boolean;
+  current: boolean;
+  expiresAt: number;
+}
+export interface DeviceList { devices: SignedInDevice[]; persistent: boolean }
+
 export interface UserAccount {
   id: string; username: string; role: UserRole; disabled: boolean; mustChangePassword: boolean;
   child?: boolean; catalogue?: boolean;
@@ -762,6 +781,7 @@ export interface UserAccount {
   libraries: number; addons: number; remoteLibraries?: number;
   twoFactor?: boolean;
   trackers?: Array<{ provider: "trakt"; serviceUserName: string; state: "ok" | "needs-sign-in" | "limit" }>;
+  deviceCount?: number;
 }
 /** `mustChangePassword` is set when an administrator chose the password this session signed
  *  in with. The server refuses everything but the change itself while it stands. */

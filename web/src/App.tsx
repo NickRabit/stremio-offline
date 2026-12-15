@@ -8,6 +8,7 @@ import { addonsSectionFor, openSettingsSection } from "./settings-sections";
 import { api, ApiError, ChildRefusedError, describeError, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
+import { markSignedIn, takeLostSession } from "./signed-out-notice";
 import { LoginScreen, PasswordChangeRequired, TwoFactorSetupRequired } from "./Login";
 import { clearPairLink, PairDeviceDialog, pairLinkCode } from "./PairDeviceDialog";
 import { ProfileSwitcher } from "./ProfileSwitcher";
@@ -1154,6 +1155,13 @@ export function App() {
   // The code stays in the address until a session exists, so a reload during the sign-in keeps it.
   useEffect(() => { if (pairLink && session) clearPairLink(); }, [Boolean(session)]);
   const ready = Boolean(session);
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => { if (session) markSignedIn(); }, [ready]);
+  /** A refused session that this browser did not end itself says so on the sign-in screen. */
+  const loseSession = () => {
+    setSignedOut(takeLostSession());
+    setSession(null);
+  };
   const mainUiVisible = ready && !session?.mustChangePassword;
   useEffect(() => {
     if (!mainUiVisible || updateNoticeHandled.current || updateResume.expected === undefined) return;
@@ -1163,7 +1171,7 @@ export function App() {
   }, [mainUiVisible]);
   const fail = (value: unknown) => {
     if (value instanceof ChildRefusedError) return;
-    if (value instanceof ApiError && value.status === 401) { setSession(null); return; }
+    if (value instanceof ApiError && value.status === 401) { loseSession(); return; }
     // A failure with a reference stays long enough to copy the reference down.
     setError(describeError(value)); setTimeout(() => setError(""), value instanceof ApiError && value.reference ? 15000 : 6000);
   };
@@ -1840,19 +1848,21 @@ export function App() {
         }
         if (!("setup" in status) && !status.child && pushSupport() === "supported") {
           try {
-            if (pushRefreshPending() || await currentSubscription()) {
-              const view = await api.notificationSettings();
+            const subscription = await currentSubscription();
+            if (pushRefreshPending() || subscription) {
+              const view = await api.notificationSettings(subscription?.endpoint);
               await refreshSubscription(view, api.savePush);
             }
           } catch { /* a subscription refresh must not keep the signed-in app from starting */ }
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         void reconcileViewer(null, {
           signIn: t("notify.push.signIn"),
           something: t("notify.push.something"),
         });
-        setSession(null);
+        if (error instanceof ApiError && error.status === 401) loseSession();
+        else setSession(null);
       });
   }, []);
   // Loading data only makes sense after signing in; before that it would just throw 401s.
@@ -2702,7 +2712,7 @@ export function App() {
     const tick = async () => {
       if (document.hidden) return plan(base);
       try { applyDownloads(await api.downloads(8000)); delay = base; }
-      catch (error) { if (error instanceof ApiError && error.status === 401) setSession(null); delay = Math.min(delay * 2, 30_000); }
+      catch (error) { if (error instanceof ApiError && error.status === 401) loseSession(); delay = Math.min(delay * 2, 30_000); }
       plan(delay);
     };
     const wake = () => { if (!document.hidden) { clearTimeout(timer); delay = base; void tick(); } };
@@ -4176,7 +4186,7 @@ export function App() {
   };
 
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
-  if (!ready) return <LoginScreen setup={setupNeeded} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
+  if (!ready) return <LoginScreen setup={setupNeeded} signedOut={signedOut} pairCode={pairLink} phoneSignIn={!restricted} tmdbStep={!restricted} onSession={(next) => { setSetupNeeded(false); setSession(next); }}/>;
   // Signed in, but on a password an administrator chose: the server allows this form, reading
   // one's own name and signing out, and nothing else. Rendering the application here would
   // render a shell whose every request comes back refused with nothing to explain it.

@@ -203,8 +203,10 @@ text comes from the `AppError` `messageKey`.
   `ServerAddress.display`. The session cookie is received into an isolated
   staging jar and only adopted after the approval and settings bootstrap are
   still current; a cancelled or superseded request cannot sign the TV in.
-- Server discovery, public URL configuration, Cloudflare Access changes and
-  device inventory remain deferred.
+- Server discovery, public URL configuration and Cloudflare Access changes
+  remain deferred. The television sends its device name (percent-encoded
+  `X-Device-Name`) on every `/api/auth/me`, so the web's list of signed-in
+  devices shows it; a 401 there names a sign-out or an expired sign-in.
 
 ## Playback: the server work comes first
 

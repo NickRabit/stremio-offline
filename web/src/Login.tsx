@@ -9,6 +9,7 @@ import { PhoneSignIn } from "./PhoneSignIn";
 import { withSignInLock } from "./sign-in-lock";
 import { changeViewer } from "./push-viewer";
 import { currentSubscription, meIdentity } from "./push-subscription";
+import { AccountDevices } from "./DeviceList";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
@@ -28,8 +29,10 @@ const enabledDate = (value?: string) => {
 const factorBody = (recovery: boolean, factor: string) =>
   recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") };
 
-export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true }: {
+export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tmdbStep = true, signedOut = false }: {
   setup: boolean;
+  /** The session this browser had ended without it asking. */
+  signedOut?: boolean;
   /** Restricted mode hides the TMDB key in Settings, so the first-run wizard does not ask for it. */
   tmdbStep?: boolean;
   /** Restricted mode turns pairing off, so it has no phone sign-in to offer. */
@@ -163,6 +166,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     <form className="panel login-card" onSubmit={submit}>
       {brand}
       {pairCode && !setup && <p className="login-warning"><Smartphone/> {t("phone.approveAfterSignIn")}</p>}
+      {signedOut && !setup && !challenge && !error && <p className="login-warning" role="status"><LogOut/> {t("auth.signedOutRemotely")}</p>}
 
       {challenge ? <>
         <p className="login-lead">{t("auth.codeTitle")}</p>
@@ -352,10 +356,9 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
     finally { setBusy(false); }
   };
 
-  const signOut = async (everywhere: boolean) => {
-    if (everywhere && !confirm(t("auth.signOutEverywhereConfirm"))) return;
+  const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeViewer(() => api.logout(everywhere, endpoint), meIdentity); } finally { location.reload(); }
+    try { await changeViewer(() => api.logout(false, endpoint), meIdentity); } finally { location.reload(); }
   };
 
   const savePin = async () => {
@@ -414,12 +417,12 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
       </>}
       <div className="setting-actions">
         {!restricted && <button className="primary" disabled={busy}><KeyRound/> {t("auth.changeCredentials")}</button>}
-        <button type="button" onClick={() => void signOut(false)}><LogOut/> {t("auth.signOut")}</button>
-        {!restricted && <button type="button" className="danger" onClick={() => void signOut(true)}><ShieldAlert/> {t("auth.signOutEverywhere")}</button>}
+        <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
         {!restricted && <button type="button" disabled={busy} onClick={() => setPairing(true)}>{t("pair.title")}</button>}
       </div>
       {!restricted && <small className="setting-note">{t("auth.sessionNote")}</small>}
     </form>
+    {!restricted && !session.child && <AccountDevices session={session} onNotify={onNotify} onError={onError}/>}
     {showTwoFactor && <section className="panel settings-section two-factor-section">
       <SettingsSectionHead icon={<KeyRound/>} title={t("twoFactor.title")}/>
       {twoFactorStatus === null && !twoFactorFailed && <p className="identify-hint">{t("common.loading")}</p>}

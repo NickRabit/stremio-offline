@@ -1,4 +1,5 @@
 import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
+import { deviceKeyOf } from "../devices.js";
 import type express from "express";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -991,6 +992,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       await ctx.store.update((state) => withUser(state, info.userId, (user) => ({ ...user, secret: nextSecret, revoked: {} })));
       // The secret stops the next request; the sweep reaches the film and the device
       // download that are already running on the other devices.
+      ctx.devices?.forgetAccount(info.userId);
       await ctx.stopUserSessions(info.userId);
       log("INFO", "Signed out on all devices", { username: findUserById(ctx.store.users(), info.userId)?.username });
     } else {
@@ -999,6 +1001,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
           ...pruneRevoked(user.revoked),
           [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
         } })));
+      ctx.devices?.forget(deviceKeyOf(info));
       await ctx.stopOwnedPlayback(info.sid);
       log("INFO", "Sign-out", { username: findUserById(ctx.store.users(), info.userId)?.username });
     }

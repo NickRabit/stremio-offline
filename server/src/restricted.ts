@@ -44,6 +44,9 @@ export const DENIED_GETS: Rule[] = [
   { method: "GET", pattern: /^\/security\/sign-ins\/summary$/ },
   { method: "GET", pattern: /^\/security\/rules$/ },
   { method: "GET", pattern: /^\/security\/locks$/ },
+  // Guests share the accounts of a shared desktop app; where each of them signed in is not theirs to read.
+  { method: "GET", pattern: /^\/auth\/devices$/ },
+  { method: "GET", pattern: /^\/users\/[^/]+\/devices$/ },
   { method: "GET", pattern: /^\/trackers\/trakt\/connect$/ },
   // Both name directories on the host, which the picker exists to disclose on an install
   // whose owner is at the keyboard. `GET /libraries` stays allowed: it carries names,

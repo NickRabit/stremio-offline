@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Demasiados intentos fallidos. Inténtalo de nuevo en %1$s s.</string>
   <string name="tv_err_needs_setup">Este servidor aún no tiene ninguna cuenta. Crea la primera en la interfaz web.</string>
   <string name="tv_err_must_change_password">Cambia primero tu contraseña en la interfaz web y luego inicia sesión aquí.</string>
-  <string name="tv_err_session_expired">Tu sesión ha caducado. Inicia sesión de nuevo.</string>
+  <string name="tv_err_session_expired">Se cerró la sesión en este dispositivo o caducó. Inicia sesión de nuevo.</string>
   <string name="tv_err_generic">Algo ha salido mal. Inténtalo de nuevo.</string>
   <string name="tv_offline_title">No se puede contactar con el servidor</string>
   <string name="tv_offline_text">%1$s ha dejado de responder.</string>
@@ -738,7 +738,7 @@
   <string name="tv_err_two_factor_setup">Termina de configurar el inicio de sesión en dos pasos en la interfaz web y vuelve a iniciar sesión.</string>
   <string name="tv_switch_second_factor">Este perfil usa inicio de sesión en dos pasos. Cierra sesión e inicia sesión en él con su código.</string>
   <string name="settings_device_name">Nombre del dispositivo</string>
-  <string name="settings_device_name_hint">Aparece en el historial de inicios de sesión desde el próximo inicio. Solo se guarda en este dispositivo.</string>
+  <string name="settings_device_name_hint">Aparece en la lista de dispositivos con sesión iniciada y en el historial de inicios de sesión. Se guarda en este dispositivo.</string>
   <string name="settings_device_name_placeholder">p. ej. TV del salón</string>
   <string name="tv_settings_device_name_save">Guardar</string>
   <string name="tv_settings_device_name_clear">Borrar nombre</string>
