@@ -279,8 +279,15 @@ export class TrackerWorker {
     }
     currentLink = this.activeLink(userId, provider, signal);
     if (!currentLink) return;
-    const batch = current.map(([, entry]) => entry) as OutboxEntry[];
-    const ids = current.map(([id]) => id);
+    // A mark changed while the tokens were read replaces its queued row: send only what is still queued.
+    const live = outboxOf(this.deps.store.userData(userId));
+    const still = current.filter(([id]) => (live[id]?.action ?? "add") === action && live[id] !== undefined);
+    if (!still.length) {
+      this.schedule(0);
+      return;
+    }
+    const batch = still.map(([, entry]) => entry) as OutboxEntry[];
+    const ids = still.map(([id]) => id);
     state.lastCallAt = this.clock();
     let sent: { notFound: number };
     try {

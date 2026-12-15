@@ -12,7 +12,7 @@ import {
 } from "../watch-history.js";
 import type { LifecycleGate } from "./lifecycle-gate.js";
 import type { TrackerLinkStore } from "./link-store.js";
-import { pendingWatchlistChanges } from "./outbox.js";
+import { outboxOf, pendingWatchlistChanges } from "./outbox.js";
 import {
   TraktError,
   type Page,
@@ -87,6 +87,7 @@ export function applyImported(
     : undefined;
   const at = now.toISOString();
   const changed = new Set<string>();
+  const revived: Array<{ kind: ImportedWatch["kind"]; ids: ReturnType<typeof titleIds> & object; season: number; episode: number }> = [];
   let skipped = 0;
   const remember = (ids: ReturnType<typeof titleIds>, item: ImportedWatch) => {
     if (!ids || item.kind !== "episode" || !touched || item.lastWatchedAt === undefined) return;
@@ -129,6 +130,7 @@ export function applyImported(
       continue;
     }
 
+    if (previous?.played === 0) revived.push({ kind: item.kind, ids, season: item.season, episode: item.episode });
     const target = key ?? watchedItemKey(item.kind, ids.canonical, item.season, item.episode);
     next[target] = {
       played: 1,
@@ -142,6 +144,16 @@ export function applyImported(
   }
 
   if (changed.size) data.watched = next;
+  // A view on the service newer than an unwatch here wins, so the removal still queued for it must
+  // not delete that view.
+  if (revived.length) {
+    const outbox = outboxOf(data);
+    const kept = Object.fromEntries(Object.entries(outbox).filter(([, entry]) => !(
+      entry.action === "remove" && entry.provider === provider && revived.some((watch) =>
+        watch.kind === entry.kind && watch.season === entry.season && watch.episode === entry.episode
+        && watch.ids.aliases.some((id) => id === entry.ids.imdb || id === `tmdb:${entry.ids.tmdb}`)))));
+    if (Object.keys(kept).length !== Object.keys(outbox).length) data.trackerOutbox = kept;
+  }
   return { written: changed.size, skipped };
 }
 

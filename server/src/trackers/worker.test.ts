@@ -308,6 +308,28 @@ test("429 schedules Retry-After and 420 marks the account limit", async () => {
   assert.equal(limitCalls, 1);
 });
 
+test("a removal replaced by an add while the tokens are read is not sent", async () => {
+  const removals: number[] = [];
+  let fixture!: Harness;
+  fixture = harness({
+    entries: { unwatch: entry("tt1", { action: "remove" }) },
+    setTimer: () => undefined,
+    removeHistory: async (_token, entries) => { removals.push(entries.length); return { removed: entries.length, notFound: 0 }; },
+  });
+  const tokens = fixture.state.tokens;
+  const links = (fixture.worker as unknown as { deps: { links: { tokens: () => Promise<unknown> } } }).deps.links;
+  let reads = 0;
+  // The second read is the one between the snapshot and the call; the first refreshes the link.
+  links.tokens = async () => {
+    reads += 1;
+    if (reads === 2) fixture.data.trackerOutbox = { again: entry("tt1", { queuedAt: "2026-01-01T00:00:01.000Z" }) };
+    return { ...tokens };
+  };
+  await fixture.worker.deliverOnce(USER);
+  assert.deepEqual(removals, []);
+  assert.ok(fixture.data.trackerOutbox?.again);
+});
+
 test("a full Trakt watchlist drops the watchlist add without marking the app link limited", async () => {
   const fixture = harness({
     entries: { full: entry("tt1", { kind: "movie", action: "watchlist-add" }) },

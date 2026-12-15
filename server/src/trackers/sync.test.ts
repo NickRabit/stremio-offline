@@ -656,6 +656,28 @@ test("unwatched marks newer than Trakt win and older ones become watched", async
   assert.equal(watchedItemsOf(fixture.data)[watchedItemKey("movie", "tt2", 0, 0)]?.plays, 2);
 });
 
+test("a Trakt view newer than an unwatch here drops the removal still queued for it", async () => {
+  const data = emptyUserData();
+  data.watched = {
+    [watchedItemKey("movie", "tt1", 0, 0)]: { played: 0, plays: 0, origin: "manual", updatedAt: "2026-01-05T00:00:00.000Z" },
+    [watchedItemKey("movie", "tt2", 0, 0)]: { played: 0, plays: 0, origin: "manual", updatedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  const removal = (imdb: string) => ({
+    provider: "trakt" as const, kind: "movie" as const, ids: { imdb }, season: 0, episode: 0,
+    watchedAt: "2026-01-01T00:00:00.000Z", queuedAt: "2026-01-01T00:00:00.000Z", action: "remove" as const,
+  });
+  data.trackerOutbox = { older: removal("tt1"), revived: removal("tt2") };
+  const fixture = harness({
+    data,
+    watchedMovies: async () => page([
+      movie(),
+      movie({ movie: { ids: { imdb: "tt2" } }, plays: 2 }),
+    ]),
+  });
+  await fixture.run();
+  assert.deepEqual(Object.keys(fixture.data.trackerOutbox ?? {}), ["older"]);
+});
+
 test("history cleared here ignores views at or before the clear time", async () => {
   const data = emptyUserData();
   data.watchHistoryClearedAt = "2026-01-03T00:00:00.000Z";
