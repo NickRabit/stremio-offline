@@ -30,6 +30,8 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
+  // jsdom lays nothing out and has no scrollIntoView; the section asks for it after a sign-out.
+  Element.prototype.scrollIntoView = vi.fn();
 });
 
 afterEach(() => {
@@ -169,6 +171,9 @@ describe("AccountDevices", () => {
     await flush();
     expect(others).toHaveBeenCalledWith({ currentPassword: "secret", code: "123456" });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+    // The list shrinks to this device; the section comes back into view once it has.
+    await act(async () => { await new Promise((done) => requestAnimationFrame(() => done(undefined))); });
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 
   it("renames a device without pinning its own name, and an empty name gives that name back", async () => {
