@@ -31,6 +31,26 @@ import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleS
 const SIDECAR_SEEK_DEBOUNCE_MS = 600;
 const SIDECAR_SEEK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
+interface PlaybackHandoff {
+  audioTrack: number;
+  subtitleTrack: number | null;
+  quality: number | null;
+  subtitleDelay: number;
+  addonSubtitle: Subtitle | null;
+  addonSubtitleIndex: number | null;
+  subtitlesHidden: boolean;
+}
+
+type SubtitleHandoff = Pick<PlaybackHandoff, "addonSubtitle" | "addonSubtitleIndex">;
+
+function carriedSubtitle(handoff: SubtitleHandoff | null, available: readonly Subtitle[]): Subtitle | null {
+  if (!handoff?.addonSubtitle) return null;
+  const chosen = handoff.addonSubtitle;
+  const matches = (subtitle: Subtitle) => subtitle.lang === chosen.lang && subtitle.addonName === chosen.addonName;
+  const indexed = handoff.addonSubtitleIndex === null ? undefined : available[handoff.addonSubtitleIndex];
+  return indexed && matches(indexed) ? indexed : available.find(matches) ?? null;
+}
+
 /** The title's sources as the place that plays it holds them: the rows it leads with, every other
  *  group of the title, and the two actions over them. The host reads the groups through
  *  `useLibrarySources`, whose `open` is what this panel flips. */
@@ -342,10 +362,19 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const advance = onNextRef.current;
     if (advancingRef.current || !advance) return;
     advancingRef.current = true;
+    setError("");
     setUpNext(false);
     // A hand-off that fails leaves the viewer where they are: closing the player behind their
     // back would take the error message with it, and the transport still has the button.
-    try { await advance(); } finally { advancingRef.current = false; }
+    try {
+      if (await advance()) return;
+      report("WARN", "The next episode could not be started", { title, stream: stream?.kind });
+      setError(t("player.noOtherSource"));
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : String(failure);
+      report("ERROR", `The next episode could not be started: ${message}`, { title, stream: stream?.kind });
+      setError(describeError(failure));
+    } finally { advancingRef.current = false; }
   };
 
   useEffect(() => {
@@ -469,6 +498,14 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const directStartRef = useRef(0);
   const lostRecoveredRef = useRef(false);
   const lostWhilePausedRef = useRef(false);
+  /** A new session is already being obtained for the lost one, possibly through a renewed source. */
+  const recoveryInFlightRef = useRef(false);
+  const sourceHandoffRef = useRef<{
+    sourceId: string;
+  } & PlaybackHandoff | null>(null);
+  const pendingSubtitleRef = useRef<({
+    sourceId: string;
+  } & SubtitleHandoff) | null>(null);
   const recoverLostSessionRef = useRef<(reason: string, failed: string) => void>(() => undefined);
   const refuseDirectRef = useRef<(why: "stalled" | "refused", details?: Record<string, unknown>) => void>(() => undefined);
   const [sidecarReady, setSidecarReady] = useState(false);
@@ -490,11 +527,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const sidecarPendingEpochRef = useRef<number | null>(null);
   /** What the viewer dialled in: a positive delay holds the cues back against the picture. */
   const [subtitleDelay, setSubtitleDelay] = useState(0);
+  const subtitleDelayRef = useRef(subtitleDelay);
+  subtitleDelayRef.current = subtitleDelay;
   const [session, setSession] = useState<PlaybackSession | null>(null);
   /** The session on screen, for handlers created by an earlier render (hls.js, the ping loop). */
   const currentSessionRef = useRef(session);
   currentSessionRef.current = session;
   const [addonSubtitle, setAddonSubtitle] = useState<Subtitle | null>(null);
+  const addonSubtitleRef = useRef(addonSubtitle);
+  addonSubtitleRef.current = addonSubtitle;
   const [offset, setOffset] = useState(0);
   const [paused, setPaused] = useState(true);
   const pausedRef = useRef(paused);
@@ -611,6 +652,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   // projection says the account's right is there, and only an explicit refusal hides it.
   const canSaveToDevice = !child && (remoteSource ? stream?.capabilities?.downloadToDevice === true : stream?.capabilities?.downloadToDevice !== false);
   const addonSubtitles = [...(stream?.subtitles ?? []), ...subtitles];
+
+  useEffect(() => {
+    const pending = pendingSubtitleRef.current;
+    if (!open || !pending || stream?.sourceId !== pending.sourceId) return;
+    const match = carriedSubtitle(pending, addonSubtitles);
+    if (!match) return;
+    setAddonSubtitle(match);
+    pendingSubtitleRef.current = null;
+  }, [open, stream?.sourceId, stream?.subtitles, subtitles]);
 
   // Some browsers paint native WebVTT below the visible video box. Active cues
   // are mirrored into an HTML layer, and tracks stay in hidden mode so the
@@ -760,6 +810,9 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const abandon = (message: string) => {
     if (abandonedRef.current) return;
     abandonedRef.current = true;
+    recoveryInFlightRef.current = false;
+    sourceHandoffRef.current = null;
+    pendingSubtitleRef.current = null;
     detach();
     const video = videoRef.current;
     if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
@@ -817,7 +870,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       hls.on(Hls.Events.DESTROYING, () => cancelStartNudge?.());
       hls.on(Hls.Events.FRAG_BUFFERED, () => { recoveries = 0; });
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (hlsRef.current !== hls || abandonedRef.current) return;
+        if (hlsRef.current !== hls || abandonedRef.current || recoveryInFlightRef.current) return;
         if (ignoreHlsErrorDuringRestart(seekInFlightRef.current)) return;
         report(data.fatal ? "ERROR" : "WARN", `hls.js: ${data.details}`, {
           ...context(), type: data.type, fatal: data.fatal,
@@ -852,7 +905,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           void sessionGone().then((gone) => {
             checkingSession = false;
             const later = failureWhileChecking; failureWhileChecking = undefined;
-            if (checked !== sessionRef.current || hlsRef.current !== hls || abandonedRef.current || seekInFlightRef.current) return;
+            if (checked !== sessionRef.current || hlsRef.current !== hls || abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
             if (gone) recoverLostSession(`hls ${data.details}`, failed);
             else { handleFailure(); later?.(); }
           });
@@ -1002,6 +1055,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const applySession = (next: PlaybackSession, autoplay = true, directStart?: number) => {
     // A fresh conversion deserves a fresh verdict, even after an earlier one was given up on.
     abandonedRef.current = false;
+    recoveryInFlightRef.current = false;
     if (next.sidecarUrl !== session?.sidecarUrl) { setSidecarReady(false); setSidecarPass(0); }
     if (next.sidecarUrl !== currentSessionRef.current?.sidecarUrl) {
       sidecarStartRef.current = next.mode === "direct" && directStart !== undefined ? Math.max(0, directStart) : next.offset;
@@ -1016,15 +1070,39 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     attach(next.url, next.mode, autoplay, Boolean(next.playlist));
   };
 
+  const capturePlaybackHandoff = (): PlaybackHandoff | null => {
+    const current = currentSessionRef.current;
+    if (!current) return null;
+    return {
+      audioTrack: current.audioTrack, subtitleTrack: current.subtitleTrack,
+      quality: current.quality, subtitleDelay: subtitleDelayRef.current,
+      addonSubtitle: addonSubtitleRef.current,
+      addonSubtitleIndex: addonSubtitleRef.current ? addonSubtitles.indexOf(addonSubtitleRef.current) : null,
+      subtitlesHidden: subtitlesHiddenRef.current,
+    };
+  };
+
+  const rememberPlaybackFor = (sourceId: string, handoff: PlaybackHandoff | null) => {
+    if (!handoff) return;
+    sourceHandoffRef.current = {
+      sourceId, ...handoff,
+    };
+  };
+
   useEffect(() => {
     if (!open || !stream?.playable || !videoRef.current) return;
     let disposed = false; const video = videoRef.current; const epoch = ++seekEpochRef.current;
-    setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(null);
+    const handoff = sourceHandoffRef.current?.sourceId === stream.sourceId ? sourceHandoffRef.current : null;
+    const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
+    pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
+      ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
+      : null;
+    setError(""); setUserPaused(false); setPlaybackFailed(false); setBuffering(true); setTime(0); setDuration(0); setOffset(0); setScrub(null); setSession(null); setAddonSubtitle(handoffSubtitle);
     timeRef.current = 0; offsetRef.current = 0; probeDurationRef.current = 0; seekingRef.current = false; pendingSeekRef.current = null; seekBeganAtRef.current = null; seekResumedAtRef.current = null;
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
-    decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(0);
-    setSubtitlesHidden(false); subtitlesHiddenRef.current = false;
+    decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
+    setSubtitlesHidden(handoff?.subtitlesHidden ?? false); subtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false;
     // Resuming: the server knows the position and starts playback right there. A start-over
     // never reads the store and never writes to it -- the saved position simply stays.
     (async () => {
@@ -1040,11 +1118,17 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       // from the store the title keeps.
       const from = startAtSeconds !== undefined ? Math.max(0, startAtSeconds) : initialPlaybackPosition(saved, null, fromBeginning);
       if (from) setResumedFrom(from);
-      return { created: await api.startPlayback(stream, capabilities(), from, addonSubtitles.map((item) => item.subtitleId), { audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current }), from };
+      return { created: await api.startPlayback(stream, capabilities(), from, addonSubtitles.map((item) => item.subtitleId), {
+        audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current,
+        ...(handoff ? {
+          audioTrack: handoff.audioTrack, subtitleTrack: handoff.subtitleTrack, quality: handoff.quality,
+        } : {}),
+      }), from };
     })().then((result) => {
       if (!result) return;
       const { created, from } = result;
       if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
+      if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
       applySession(created, true, from);
       report("DEBUG", `Playback session started in ${created.mode} mode`, {
         ...context(), mode: created.mode, hardware: created.hardware, acceleration: created.acceleration,
@@ -1061,31 +1145,44 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       }
       // The server has chosen among the tracks the film carries; an addon fills the gap only
       // where the film left one, and by the same rule -- silence over understood dialogue.
-      if (created.subtitleTrack === null && !created.sidecarUrl) {
+      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl) {
         if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage, created.audioTracks[created.audioTrack]?.language, audioPreferenceRef.current));
       }
     }).catch((value) => {
       // A newer film already owns the player. Writing here would put the old failure on it
       // and drop the screen lock under a film that is starting.
       if (disposed) return;
+      const recovering = recoveryInFlightRef.current;
+      if (recovering) lostRecoveredRef.current = true;
+      recoveryInFlightRef.current = false;
       const switched = switchedRef.current;
       const refind = sources?.panel?.refind;
       if (sourceIdGone(value) && refind && switched && !switched.renewed && switched.row.sourceId === stream?.sourceId) {
         switched.renewed = true;
+        recoveryInFlightRef.current = true;
+        const handoff = capturePlaybackHandoff();
         report("WARN", "Chosen source expired; reading its group again", { ...context(), phase: "start" });
         void refind(switched.row).then(async (fresh) => {
           if (disposed) return;
           if (!fresh) throw value;
+          rememberPlaybackFor(fresh.sourceId, handoff);
           switchedRef.current = { row: fresh, at: switched.at, renewed: true };
           await sources!.onSwitch(fresh, switched.at);
         }).catch((failure) => {
           if (disposed) return;
-          setError(describeError(failure)); setPlaybackFailed(true); setBuffering(false);
+          lostRecoveredRef.current = true;
+          recoveryInFlightRef.current = false;
+          abandon(describeError(failure));
         });
         return;
       }
       const message = value instanceof Error ? value.message : String(value);
       report("ERROR", `Playback did not start: ${message}`, { ...context(), phase: "start", capabilities: capabilities() });
+      if (recovering) {
+        abandon(describeError(value));
+        return;
+      }
+      if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
       setError(describeError(value));
       setPlaybackFailed(true);
     }).finally(() => { if (!disposed) setBuffering(false); });
@@ -1096,6 +1193,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       if (bufferTimerRef.current !== undefined) { clearTimeout(bufferTimerRef.current); bufferTimerRef.current = undefined; }
       cancelEarlyStall();
       if (seekEpochRef.current === epoch) { seekEpochRef.current += 1; pendingSeekRef.current = null; seekingRef.current = false; seekInFlightRef.current = false; }
+      if (!openRef.current) {
+        recoveryInFlightRef.current = false;
+        sourceHandoffRef.current = null;
+        pendingSubtitleRef.current = null;
+      }
       video.pause(); video.removeAttribute("src"); video.load();
       const id = sessionRef.current; sessionRef.current = null;
       if (id) {
@@ -1145,7 +1247,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     const bounded = Math.max(0, duration ? Math.min(target, duration - 1) : target);
     setScrub(null); showTime(bounded);
     // A forced restart may be an escalation away from direct play, so it must reach the server.
-    if (modeRef.current === "direct" && !forceRestart) {
+    if (modeRef.current === "direct" && !forceRestart && !seekInFlightRef.current && !recoveryInFlightRef.current) {
       video.currentTime = bounded;
       void moveSidecar(bounded);
       return;
@@ -1179,7 +1281,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
 
     pendingSeekRef.current = bounded;
-    if (seekInFlightRef.current) return;
+    if (seekInFlightRef.current || (recoveryInFlightRef.current && !forceRestart)) return;
     let id = sessionRef.current; if (!id) return;
     const epoch = seekEpochRef.current;
     const sidecarEpoch = beginSidecarMove();
@@ -1204,6 +1306,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         catch (value) {
           if (epoch !== seekEpochRef.current) return;
           if (!isSessionGone(value)) throw value;
+          recoveryInFlightRef.current = true;
           // A fresh start would only hand back the stream the browser just refused.
           if (escalating) { abandon(t("player.browserRefused")); return; }
           // The server may have restarted in the meantime, or cleaned up an idle session.
@@ -1223,12 +1326,16 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
             // same version is found in a fresh list and started where this one stopped.
             const refind = sources?.panel?.refind;
             if (!sourceIdGone(refused) || !refind || !stream) throw refused;
+            const handoff = capturePlaybackHandoff();
             report("WARN", "Playing source expired; reading its group again", { ...context(), phase: "seek" });
             const fresh = await refind(stream);
             if (epoch !== seekEpochRef.current) return;
             if (!fresh) throw refused;
-            switchedRef.current = { row: fresh, at: requested, renewed: true };
-            await sources!.onSwitch(fresh, requested);
+            rememberPlaybackFor(fresh.sourceId, handoff);
+            const target = pendingSeekRef.current ?? requested;
+            pendingSeekRef.current = null;
+            switchedRef.current = { row: fresh, at: target, renewed: true };
+            await sources!.onSwitch(fresh, target);
             return;
           }
           id = next.id; started = next.id;
@@ -1238,6 +1345,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         // If the viewer picked another spot meanwhile, the old generation is never attached.
         if (pendingSeekRef.current !== null) continue;
         if (next.seekRestored && session?.id === next.id && session.url === next.url) {
+          recoveryInFlightRef.current = false;
           setSession(next);
           sidecarFinished = finishSidecarMove(sidecarEpoch, next.sidecarUrl, requested, id);
           showTime(next.offset + video.currentTime);
@@ -1263,8 +1371,15 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     }
     catch (value) {
       if (epoch !== seekEpochRef.current) return;
+      const recovering = recoveryInFlightRef.current;
+      if (recovering) lostRecoveredRef.current = true;
+      recoveryInFlightRef.current = false;
       const message = value instanceof Error ? value.message : String(value);
       report("ERROR", `Seek failed: ${message}`, { ...context(), phase: "seek", target: Math.round(bounded) });
+      if (recovering) {
+        abandon(describeError(value));
+        return;
+      }
       if (epoch === seekEpochRef.current) setError(describeError(value));
       setPlaybackFailed(true);
     }
@@ -1294,7 +1409,11 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const lostSessionFailed = () => t("player.playbackFailed", { details: t("err.playbackSessionGone"), type: "networkError" });
 
   const recoverLostSession = (reason: string, failed: string) => {
-    if (abandonedRef.current || seekInFlightRef.current) return;
+    if (abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
+    if (lostRecoveredRef.current) {
+      abandon(failed);
+      return;
+    }
     if (reason !== "resume" && userPausedRef.current) {
       if (!lostWhilePausedRef.current) {
         lostWhilePausedRef.current = true;
@@ -1302,13 +1421,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       }
       return;
     }
-    if (reason !== "resume") {
-      if (lostRecoveredRef.current) {
-        abandon(failed);
-        return;
-      }
-      lostRecoveredRef.current = true;
-    }
+    lostRecoveredRef.current = true;
+    recoveryInFlightRef.current = true;
     report("WARN", "The playback session was gone, starting a new one", { ...context(), reason });
     void restartHere(!userPausedRef.current);
   };
@@ -1317,7 +1431,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   /** A direct stream the browser cannot start gets one conversion: a copy when it simply never
    *  loaded, a transcode when it refused the stream outright. */
   refuseDirectRef.current = (why, details = {}) => {
-    if (modeRef.current !== "direct" || abandonedRef.current) return;
+    if (modeRef.current !== "direct" || abandonedRef.current || recoveryInFlightRef.current) return;
     // A stall is this stream's own, even when an earlier one of the session played.
     if (why === "refused" && (playedRef.current || directRefusedRef.current)) return;
     directRefusedRef.current = true;
@@ -1333,7 +1447,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
 
   recoverFromDecodeRef.current = (reason: string) => {
     // A restart is already on its way; whatever it produces decides the next step.
-    if (abandonedRef.current || seekInFlightRef.current) return;
+    if (abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
     const action = planDecodeRecovery(modeRef.current, decodeRecoversRef.current);
     if (action === "give-up") {
       abandon(t("player.browserRefused"));
@@ -1514,6 +1628,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   const chooseSubtitle = async (value: string) => {
     // Touching the picker is an explicit instruction, so it always ends the quick hide:
     // the chosen track shows up right away and turning subtitles off clears the crossed icon.
+    pendingSubtitleRef.current = null;
     setSubtitlesHidden(false);
     if (value.startsWith("embedded:")) { setAddonSubtitle(null); await changeSubtitle(Number(value.slice(9))); return; }
     if (session?.subtitleTrack !== null && session !== null) await changeSubtitle(null);
@@ -1658,7 +1773,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   useEffect(() => {
     if (!open) return;
     const checkSession = async () => {
-      if (lostWhilePausedRef.current) return;
+      if (abandonedRef.current || lostRecoveredRef.current || lostWhilePausedRef.current || recoveryInFlightRef.current) return;
       const id = sessionRef.current;
       if (!id) return;
       try {
@@ -2225,7 +2340,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
         }}
         onError={(event) => {
           if (event.target !== event.currentTarget) return;
-          if (seekInFlightRef.current || abandonedRef.current) return;
+          if (seekInFlightRef.current || abandonedRef.current || recoveryInFlightRef.current) return;
           const media = videoRef.current?.error;
           report("ERROR", `The video element refused the stream (code ${media?.code ?? "?"})`, {
             ...context(), code: media?.code, detail: media?.message,
@@ -2246,7 +2361,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
             refuseDirectRef.current("refused");
             return;
           }
-          if (media?.code === 4 && modeRef.current === "remux" && stalledCopyRef.current && !playedRef.current && !seekInFlightRef.current) {
+          if (media?.code === 4 && modeRef.current === "remux" && stalledCopyRef.current && !playedRef.current && !seekInFlightRef.current && !recoveryInFlightRef.current) {
             stalledCopyRef.current = false;
             escalateRef.current = true;
             report("WARN", "The copy of a direct stream that never loaded was refused, asking for a transcode", context());
@@ -2260,7 +2375,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
           }
           const checked = sessionRef.current;
           void sessionGone().then((gone) => {
-            if (checked !== sessionRef.current || abandonedRef.current || seekInFlightRef.current) return;
+            if (checked !== sessionRef.current || abandonedRef.current || seekInFlightRef.current || recoveryInFlightRef.current) return;
             if (gone) recoverLostSession("element", failed);
             else abandon(failed);
           });
