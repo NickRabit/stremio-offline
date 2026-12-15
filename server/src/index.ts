@@ -176,6 +176,7 @@ import { TrackerConnect } from "./trackers/connect.js";
 import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
 import { queueWatchlistChange } from "./trackers/outbox.js";
+import { TrackerScrobbler } from "./trackers/scrobble.js";
 import { TrackerService } from "./trackers/service.js";
 import { TrackerSync } from "./trackers/sync.js";
 import { TraktClient } from "./trackers/trakt-client.js";
@@ -325,6 +326,12 @@ const trackerWorker = new TrackerWorker({
   gate: trackerGate,
   accountActive: trackerAccountActive,
 });
+const trackerScrobbler = new TrackerScrobbler({
+  links: trackerLinks,
+  client: trackerClient,
+  gate: trackerGate,
+  accountActive: trackerAccountActive,
+});
 let trackerSync!: TrackerSync;
 let trackerService: TrackerService;
 const trackerConnect = new TrackerConnect({
@@ -367,6 +374,7 @@ trackerService = new TrackerService({
   connect: trackerConnect,
   lists: listStore,
   accountActive: trackerAccountActive,
+  forgetScrobble: (userId) => trackerScrobbler.forget(userId),
 });
 if (trackerLinks.enabled() && !testInstance()) {
   trackerWorker.start();
@@ -3077,7 +3085,7 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); } });
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); } });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -4099,6 +4107,7 @@ const flushDatabaseStores = async () => {
   ]);
 };
 const trackerShutdown = async () => {
+  trackerScrobbler.stop();
   trackerConnect.stop();
   await Promise.all([trackerWorker.stop(), trackerSync.stop()]);
 };

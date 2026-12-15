@@ -178,6 +178,67 @@ test("removeHistory groups episodes by show and season without watched_at", asyn
   assert.equal(JSON.stringify(body).includes("watched_at"), false);
 });
 
+test("scrobble starts and pauses films and episodes with clamped rounded progress", async () => {
+  const calls: Array<{ path: string; init: RequestInit }> = [];
+  const trakt = client(async (url, init = {}) => {
+    calls.push({ path: new URL(url).pathname, init });
+    return new Response(null, { status: 201 });
+  });
+  const movie = {
+    kind: "movie" as const,
+    ids: { imdb: "tt0133093", tmdb: 603 },
+    season: 0,
+    episode: 0,
+    title: "The Matrix",
+    year: 1999,
+  };
+  const episode = {
+    kind: "episode" as const,
+    ids: { imdb: "tt1", tmdb: 20 },
+    season: 2,
+    episode: 3,
+    title: "Pilot",
+    year: 2020,
+  };
+
+  await trakt.scrobble("access", "start", movie, 12.345);
+  await trakt.scrobble("access", "pause", movie, 120);
+  await trakt.scrobble("access", "start", episode, -5);
+  await trakt.scrobble("access", "pause", episode, 42.345);
+
+  assert.deepEqual(calls.map(({ path }) => path), [
+    "/scrobble/start",
+    "/scrobble/pause",
+    "/scrobble/start",
+    "/scrobble/pause",
+  ]);
+  assert.deepEqual(calls.map(({ init }) => JSON.parse(String(init.body))), [
+    {
+      movie: { ids: { imdb: "tt0133093", tmdb: 603 }, title: "The Matrix", year: 1999 },
+      progress: 12.35,
+    },
+    {
+      movie: { ids: { imdb: "tt0133093", tmdb: 603 }, title: "The Matrix", year: 1999 },
+      progress: 100,
+    },
+    {
+      show: { ids: { imdb: "tt1", tmdb: 20 } },
+      episode: { season: 2, number: 3 },
+      progress: 0,
+    },
+    {
+      show: { ids: { imdb: "tt1", tmdb: 20 } },
+      episode: { season: 2, number: 3 },
+      progress: 42.35,
+    },
+  ]);
+  for (const { init } of calls) {
+    assert.equal(init.method, "POST");
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers.authorization, "Bearer access");
+  }
+});
+
 test("watchlist add and remove post movies and shows to their own endpoints", async () => {
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   const trakt = client(async (url, init = {}) => {

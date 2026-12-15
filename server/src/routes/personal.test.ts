@@ -16,6 +16,7 @@ import { Store, type State, type UserPrefs } from "../store.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { MetaItem, AddonRecord } from "../types.js";
 import { watchedItemKey, watchedItemsOf, type EpisodeWatchState } from "../watch-history.js";
+import type { ScrobbleReport } from "../trackers/scrobble.js";
 import type { OutboxEntry, TrackerProvider } from "../trackers/types.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 
@@ -64,6 +65,7 @@ interface Harness {
   watchHistoryEnabled: boolean;
   linkedProviders: TrackerProvider[];
   trackerKicks: string[];
+  scrobbles: Array<{ userId: string; report: ScrobbleReport }>;
   data(user: string): UserData;
   close(): Promise<void>;
 }
@@ -94,6 +96,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   let watchHistoryEnabled = true;
   const linkedProviders: TrackerProvider[] = [];
   const trackerKicks: string[] = [];
+  const scrobbles: Harness["scrobbles"] = [];
   const userOf = (req?: express.Request) => {
     const id = req?.header("x-user");
     return id && users.has(id) ? id : undefined;
@@ -210,6 +213,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     watchHistoryEnabled: () => watchHistoryEnabled,
     linkedTrackers: (userId) => userId === ALICE ? [...linkedProviders] : [],
     trackerQueued: (userId) => { trackerKicks.push(userId); },
+    trackerScrobble: (userId, report) => { scrobbles.push({ userId, report }); },
     titleIdentity: (_type, id) => {
       if (id === "tmdb:603") return { canonical: "tt0133093", aliases: [id] };
       if (id === "tt0133093") return { canonical: id, aliases: ["tmdb:603"] };
@@ -250,6 +254,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     set watchHistoryEnabled(value: boolean) { watchHistoryEnabled = value; },
     linkedProviders,
     trackerKicks,
+    scrobbles,
     data: (user) => dataOfUser(user),
     close: async () => {
       server.closeAllConnections();
@@ -403,6 +408,91 @@ test("a media-server writer still records the watched row but does not queue it"
   });
   assert.ok(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]);
   assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+});
+
+test("POST /api/progress reports the same tracker target that a finished play queues", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+
+  assert.equal((await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: {
+      key: "movie:tmdb:603",
+      position: 95,
+      duration: 100,
+      title: "The Matrix",
+      final: true,
+    },
+  })).status, 204);
+
+  assert.equal(harness.scrobbles.length, 1);
+  const { userId, report } = harness.scrobbles[0]!;
+  assert.equal(userId, ALICE);
+  assert.deepEqual(report, {
+    key: "movie:tmdb:603",
+    kind: "movie",
+    titleId: "tt0133093",
+    aliases: ["tmdb:603"],
+    season: 0,
+    episode: 0,
+    title: "The Matrix",
+    position: 95,
+    duration: 100,
+    final: true,
+    finished: true,
+  });
+
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]!.kind, report.kind);
+  assert.equal(queued[0]!.ids.imdb, report.titleId);
+  assert.equal(queued[0]!.ids.tmdb, 603);
+  assert.equal(queued[0]!.season, report.season);
+  assert.equal(queued[0]!.episode, report.episode);
+});
+
+test("POST /api/progress reports a scrobble before answering 204 for an unchanged position", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const body = { key: "movie:tt1", position: 120, duration: 3_600, title: "Heat" };
+
+  assert.equal((await api(harness.base, "/api/progress", { method: "POST", user: ALICE, body })).status, 204);
+  assert.equal((await api(harness.base, "/api/progress", { method: "POST", user: ALICE, body })).status, 204);
+
+  assert.equal(harness.deferredUpdates, 1);
+  assert.equal(harness.scrobbles.length, 2);
+  assert.deepEqual(harness.scrobbles.map(({ report }) => [report.key, report.position]), [
+    ["movie:tt1", 120],
+    ["movie:tt1", 120],
+  ]);
+});
+
+test("POST /api/progress skips scrobbling for shuffle, remote writers, disabled history and trackers", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const body = { key: "movie:tt1", position: 120, duration: 3_600, title: "Heat" };
+
+  await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE, body: { ...body, shuffle: true },
+  });
+  await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: {
+      ...body,
+      remote: { libraryId: "rlib_a", itemId: "1", mediaSourceId: "ms1" },
+    },
+  });
+  harness.watchHistoryEnabled = false;
+  await api(harness.base, "/api/progress", { method: "POST", user: ALICE, body });
+  harness.watchHistoryEnabled = true;
+  await api(harness.base, "/api/progress", { method: "POST", user: BOB, body });
+  harness.data(ALICE).prefs = { trackProgress: false };
+  await api(harness.base, "/api/progress", { method: "POST", user: ALICE, body });
+
+  assert.deepEqual(harness.scrobbles, []);
 });
 
 test("a finished non-final report writes the watched transition immediately", async (t) => {

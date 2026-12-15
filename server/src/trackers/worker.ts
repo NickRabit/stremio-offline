@@ -33,7 +33,7 @@ const BATCH_LIMIT = 100;
 export async function ensureFreshTokens(
   deps: {
     links: TrackerLinkStore;
-    client: TraktClient;
+    client: Pick<TraktClient, "refresh">;
     clock: () => number;
     activeLink(userId: string, provider: TrackerProvider, signal: AbortSignal): TrackerLink | undefined;
     beforeRequest?: () => Promise<void>;

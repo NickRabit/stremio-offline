@@ -14,7 +14,7 @@ export function outboxOf(data: Pick<UserData, "trackerOutbox">): Record<string, 
   return (data.trackerOutbox ?? {}) as Record<string, OutboxEntry>;
 }
 
-function idsFor(titleId: string, aliases: readonly string[]): OutboxEntry["ids"] | undefined {
+export function idsFor(titleId: string, aliases: readonly string[]): OutboxEntry["ids"] | undefined {
   const ids = [titleId, ...aliases].map(trackerIds).filter((value) => value !== undefined);
   const imdb = ids.find((value) => value.imdb !== undefined)?.imdb;
   const tmdb = ids.find((value) => value.tmdb !== undefined)?.tmdb;

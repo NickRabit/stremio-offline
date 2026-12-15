@@ -68,6 +68,7 @@ export class TrackerService {
     connect: TrackerConnect;
     lists: ListStore;
     accountActive(userId: string): boolean;
+    forgetScrobble?(userId: string): void;
   }) {}
 
   overview(userId: string): TrackerOverview {
@@ -157,6 +158,7 @@ export class TrackerService {
   }
 
   async disconnect(userId: string, provider: TrackerProvider): Promise<void> {
+    this.deps.forgetScrobble?.(userId);
     this.deps.connect.cancel(userId);
     // Queued at once behind the cancel, so no delivery started in between can reach Trakt first.
     const cancelled = this.deps.gate.cancel(userId);
@@ -182,6 +184,7 @@ export class TrackerService {
   /** `listsGoToo`: the account is being deleted and its lists with it, so unlinking them first
    *  would only write rows about to go. */
   async forgetAccount(userId: string, options: { listsGoToo?: boolean } = {}): Promise<void> {
+    this.deps.forgetScrobble?.(userId);
     this.deps.connect.cancel(userId);
     // Queued at once behind the cancel, so no delivery started in between can reach Trakt first.
     const cancelled = this.deps.gate.cancel(userId);

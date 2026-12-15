@@ -618,4 +618,42 @@ export class TraktClient {
       notFound: tokenCount(value.not_found),
     };
   }
+
+  async scrobble(
+    accessToken: string,
+    action: "start" | "pause",
+    item: {
+      kind: "movie" | "episode";
+      ids: OutboxEntry["ids"];
+      season: number;
+      episode: number;
+      title?: string;
+      year?: number;
+    },
+    progress: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const clientId = this.clientId();
+    const value = Math.round(Math.min(100, Math.max(0, progress)) * 100) / 100;
+    const body = item.kind === "movie"
+      ? {
+        movie: {
+          ids: item.ids,
+          ...(item.title === undefined ? {} : { title: item.title }),
+          ...(item.year === undefined ? {} : { year: item.year }),
+        },
+        progress: value,
+      }
+      : {
+        show: { ids: item.ids },
+        episode: { season: item.season, number: item.episode },
+        progress: value,
+      };
+    const response = await this.request(`${API_BASE}/scrobble/${action}`, {
+      method: "POST",
+      headers: this.headers(clientId, accessToken),
+      body: JSON.stringify(body),
+    }, signal);
+    if (!response.ok) throw await this.error(response, signal);
+  }
 }
