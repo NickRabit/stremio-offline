@@ -2368,6 +2368,263 @@ describe("Player lost playback session", () => {
     }
   });
 
+  it("does not begin the paused recovery again from the next session ping", async () => {
+    hlsMock.enabled = false;
+    sessionShape = {};
+    pingStatus = 404;
+    pingBody = gone;
+    seekGone = true;
+    const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
+    const refind = vi.fn(async () => null);
+    const sources = {
+      lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(),
+      onSwitch: vi.fn(async () => undefined),
+      panel: { groups: [], retry: vi.fn(), refind },
+    };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await render({ stream: playing, sources });
+      const video = await at(42);
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      await act(async () => { video.dispatchEvent(new Event("playing")); });
+      await click(host.querySelector(".play-toggle")!);
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      await flushAll();
+
+      const base = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        if (path === "/api/playback" && init?.method === "POST") {
+          playbackPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return Promise.resolve(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410));
+        }
+        return base(input, init);
+      }));
+      Object.defineProperty(video, "paused", { configurable: true, get: () => true });
+      await click(host.querySelector(".play-toggle")!);
+      await flushAll();
+      expect(refind).toHaveBeenCalledTimes(1);
+      expect(playbackPosts).toHaveLength(2);
+      const shown = host.querySelector(".player-error")?.textContent;
+      expect(shown).toContain("Media resource expired.");
+      const pings = pingRequests.length;
+
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      await flushAll();
+      expect(refind).toHaveBeenCalledTimes(1);
+      expect(playbackPosts).toHaveLength(2);
+      expect(pingRequests).toHaveLength(pings);
+      expect(host.querySelector(".player-error")?.textContent).toBe(shown);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a renewed source single-flight and carries the chosen tracks when it starts", async () => {
+    hlsMock.enabled = false;
+    sessionShape = {
+      audioTracks: [{ index: 0, language: "cze" }, { index: 1, language: "eng" }], audioTrack: 1,
+      subtitleTracks: [{ index: 0, language: "cze" }, { index: 1, language: "eng" }], subtitleTrack: 1,
+      quality: 720,
+    };
+    const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
+    const fresh = { ...playing, sourceId: "addon-1b" };
+    const subtitles = [{ subtitleId: "en-1", lang: "en" }, { subtitleId: "en-2", lang: "en" }];
+    const freshSubtitles = [{ subtitleId: "en-1b", lang: "en" }, { subtitleId: "en-2b", lang: "en" }];
+    const refind = vi.fn(async () => fresh);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const sources = {
+      lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
+      panel: { groups: [], retry: vi.fn(), refind },
+    };
+    await render({ stream: playing, sources, subtitles, subtitleLanguage: "en" });
+    const video = await at(42);
+    await act(async () => { video.dispatchEvent(new Event("playing")); });
+    await openSettings();
+    await act(async () => {
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]')!;
+      select.value = "addon:1";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "." })); });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "c" })); });
+    await flush();
+
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.sourceId === playing.sourceId) {
+          playbackPosts.push(body);
+          return Promise.resolve(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410));
+        }
+      }
+      return base(input, init);
+    }));
+    let mediaError = { code: 4, message: "" };
+    Object.defineProperty(video, "error", { configurable: true, get: () => mediaError });
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await flushAll();
+    expect(refind).toHaveBeenCalledTimes(1);
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+    expect(onSwitch.mock.calls[0]![0]).toBe(fresh);
+    expect(onSwitch.mock.calls[0]![1]).toBeCloseTo(42, 1);
+    const handedOver = playbackPosts.length;
+    mediaError = { code: 3, message: "" };
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await flushAll();
+    expect(refind).toHaveBeenCalledTimes(1);
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+    expect(playbackPosts).toHaveLength(handedOver);
+    const pings = pingRequests.length;
+    pingStatus = 204;
+    mediaError = { code: 4, message: "" };
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await flushAll();
+    expect(pingRequests).toHaveLength(pings);
+
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flushAll();
+    expect(pingRequests).toHaveLength(pings);
+
+    sessionShape = { ...sessionShape, subtitleTrack: null };
+    await rerender({ stream: fresh, startAtSeconds: 42, sources, subtitles: [], subtitleLanguage: "en" });
+    expect(playbackPosts.at(-1)).toMatchObject({ audioTrack: 1, subtitleTrack: null, quality: 720 });
+    await rerender({ stream: fresh, startAtSeconds: 42, sources, subtitles: freshSubtitles, subtitleLanguage: "en" });
+    await openSettings();
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]')!.value).toBe("addon:1");
+    expect(host.querySelector("video track")?.getAttribute("src")).toContain("en-2b");
+    expect(host.querySelector(".subtitle-delay output")?.textContent).toBe("+0.25 s");
+    expect(host.querySelector('button[aria-label="Show subtitles"]')).not.toBeNull();
+
+    await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("playing")); });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flushAll();
+    expect(pingRequests).toHaveLength(pings + 1);
+  });
+
+  it("does not recover a second time when a renewed session is lost before it plays", async () => {
+    const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
+    const fresh = { ...playing, sourceId: "addon-1b" };
+    const refind = vi.fn(async () => fresh);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const sources = {
+      lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
+      panel: { groups: [], retry: vi.fn(), refind },
+    };
+    await render({ stream: playing, sources });
+    await at(42);
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.sourceId === playing.sourceId) {
+          playbackPosts.push(body);
+          return Promise.resolve(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410));
+        }
+      }
+      return base(input, init);
+    }));
+    await fatalHlsError();
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+
+    await rerender({ stream: fresh, startAtSeconds: 42, sources });
+    expect(playbackPosts).toHaveLength(3);
+    await fatalHlsError();
+    expect(playbackPosts).toHaveLength(3);
+    expect(host.querySelector(".player-error")?.textContent).toContain("manifestLoadError");
+  });
+
+  it("does not begin another recovery when a recovered session is lost while paused", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await render();
+      const video = await at(42);
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      await act(async () => { video.dispatchEvent(new Event("playing")); });
+      await click(host.querySelector(".play-toggle")!);
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      await flushAll();
+
+      Object.defineProperty(video, "paused", { configurable: true, get: () => true });
+      await click(host.querySelector(".play-toggle")!);
+      await flushAll();
+      expect(playbackPosts).toHaveLength(2);
+
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      await click(host.querySelector(".play-toggle")!);
+      await fatalHlsError();
+      expect(playbackPosts).toHaveLength(2);
+      expect(host.querySelector(".player-error")?.textContent).toContain("manifestLoadError");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses a seek made while the replacement source is still being found", async () => {
+    hlsMock.enabled = false;
+    sessionShape = {};
+    const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
+    const fresh = { ...playing, sourceId: "addon-1b" };
+    let findFresh: ((row: Stream) => void) | undefined;
+    const refind = vi.fn(() => new Promise<Stream | null>((resolve) => { findFresh = resolve; }));
+    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const sources = {
+      lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
+      panel: { groups: [], retry: vi.fn(), refind },
+    };
+    await render({ stream: playing, sources });
+    const video = await at(42);
+    await act(async () => { video.dispatchEvent(new Event("playing")); });
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") {
+        playbackPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Promise.resolve(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410));
+      }
+      return base(input, init);
+    }));
+    Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await flushAll();
+    expect(refind).toHaveBeenCalledTimes(1);
+
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+    await act(async () => { findFresh?.(fresh); });
+    await flushAll();
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+    expect(onSwitch.mock.calls[0]![0]).toBe(fresh);
+    expect(onSwitch.mock.calls[0]![1]).toBeCloseTo(52, 1);
+  });
+
+  it("restores session monitoring when a seek brings the same session back", async () => {
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback/sess1/seek" && init?.method === "POST") {
+        return Promise.resolve(json({ ...session(), offset: 42, seekRestored: true }));
+      }
+      return base(input, init);
+    }));
+    await render({ stream: addonRow({ sourceId: "addon-1" }) });
+    const video = await at(42);
+
+    await fatalHlsError();
+    expect(playbackPosts).toHaveLength(1);
+    expect(host.querySelector(".player-error")).toBeNull();
+
+    pingStatus = 204;
+    await act(async () => { video.dispatchEvent(new Event("playing")); });
+    const pings = pingRequests.length;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flushAll();
+    expect(pingRequests).toHaveLength(pings + 1);
+  });
+
   it("pings at once when the player becomes visible", async () => {
     hlsMock.enabled = false;
     sessionShape = {};
@@ -2598,6 +2855,21 @@ describe("Player chapters, segments and next episode", () => {
     await endVideo();
     expect(host.querySelector(".player-up-next")).not.toBeNull();
     expect(value.onClose).not.toHaveBeenCalled();
+  });
+
+  it("tells the viewer when the next episode could not be started", async () => {
+    const onNext = vi.fn(async () => false);
+    await render({ onNext, autoNext: true, upNextAt: "end" });
+    await startPlaying();
+    await endVideo();
+
+    await click(host.querySelector(".player-up-next button.primary")!);
+
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".player-error")?.textContent).toBe("No other source is available for this title.");
+    expect(clientLogs).toContainEqual(expect.objectContaining({
+      level: "WARN", message: "The next episode could not be started",
+    }));
   });
 
   it("keeps the end setting for onEnded only", async () => {

@@ -248,12 +248,11 @@ test("an added app signs in, replays are refused, removal is isolated and the la
   t.after(harness.close);
   const owner = await seedUser(harness.store);
   const enabled = await enableTwoFactor(harness, cookieFor(owner, "sid-add-flow"), { name: "Phone" });
-  const currentStep = totpCounter(Date.now());
 
   const setup = await api(harness.base, "/api/auth/two-factor/apps/setup", {
     method: "POST",
     cookie: enabled.cookie,
-    body: { currentPassword: "current-secret", code: totpAt(enabled.secret, currentStep + 1) },
+    body: { currentPassword: "current-secret", code: codeAt(enabled.secret, 1) },
   });
   assert.equal(setup.status, 200);
   assert.equal(setup.headers.get("cache-control"), "private, no-store");
@@ -273,7 +272,7 @@ test("an added app signs in, replays are refused, removal is isolated and the la
   assert.deepEqual(confirmedBody.apps.map((app) => app.name), ["Phone", "Tablet"]);
   const appB = findUserById(harness.store.users(), owner.id)!.twoFactor!.apps[1]!;
 
-  const bCode = totpAt(pending.secret, currentStep);
+  const bCode = currentCode(pending.secret);
   const signedIn = await signInWith(harness, { code: bCode });
   assert.equal(signedIn.status, 200);
   const replay = await signInWith(harness, { code: bCode }, "10.80.0.2");

@@ -153,8 +153,11 @@ the clock.
 
 When the viewer presses play afterwards, the web player and Android TV start a
 new session at the paused position with the same audio track, subtitle track
-and quality. The viewer sees buffering, never an error, and the saved progress
-is unchanged.
+and quality. A successful recovery shows buffering rather than an error, and
+the saved progress is unchanged. If the server also dropped the source id
+while the session was gone, the web player looks that source up once and
+starts its fresh id at the same position. A failed lookup is reported once;
+later session pings do not repeat it.
 
 ## A session the server closed
 
