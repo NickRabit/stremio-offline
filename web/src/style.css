@@ -3501,14 +3501,14 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .device-dialog{width:min(520px,100%)}
 .device-list-dialog{width:min(680px,100%)}
 .device-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.device-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.device-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .device-row:first-child{border-top:0}
-.device-icon{width:22px;height:22px;color:var(--muted)}
-.device-text{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.device-icon{width:22px;height:22px;flex:none;color:var(--muted)}
+/* The buttons move under the text once the text would get narrower than this. */
+.device-text{flex:1 1 240px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .device-text strong{overflow-wrap:anywhere}
 .device-text small{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
-.device-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
-@media (max-width:700px){.device-row{grid-template-columns:auto minmax(0,1fr)}.device-actions{grid-column:2;justify-content:flex-start}}
+.device-actions{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
 .desktop-recovery-key{padding:12px;border-radius:10px;background:var(--panel2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;user-select:all}
 .two-factor-inline,.two-factor-code{display:grid;gap:12px}
 .two-factor-code.bare{gap:6px;justify-items:start}.two-factor-code.bare input{width:100%}
