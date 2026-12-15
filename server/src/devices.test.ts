@@ -50,13 +50,25 @@ const counting = (database: AppDatabase) => {
 const setup = async (t: TestContext) => {
   const dir = await mkdtemp(path.join(tmpdir(), "devices-"));
   const database = await openAppDatabase({ dataDir: dir });
-  t.after(async () => { await database.close(); await rm(dir, { recursive: true, force: true }); });
+  // A second connection, as after a restart, closes before the folder goes: Windows will not
+  // delete an open database file.
+  const reopened: AppDatabase[] = [];
+  t.after(async () => {
+    for (const extra of reopened) await extra.close();
+    await database.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const reopen = async () => {
+    const extra = await openAppDatabase({ dataDir: dir });
+    reopened.push(extra);
+    return extra;
+  };
   const clock = { value: START };
   const { wrapped, writes } = counting(database);
   const registry = new DeviceRegistry({ now: () => clock.value });
   await registry.attachDatabase(wrapped);
   const settle = () => database.get("SELECT 1");
-  return { dir, database, registry, clock, writes, settle };
+  return { dir, database, registry, clock, writes, settle, reopen };
 };
 
 const seen = (registry: DeviceRegistry, info: SessionInfo, user: UserRecord, identify: boolean, extra: { userAgent?: string; name?: string | null; address?: ClientAddress } = {}) =>
@@ -158,14 +170,13 @@ test("a row stops listing once its session cannot sign in, and pruning removes i
 });
 
 test("rows come back from SQLite after a restart, names included", async (t) => {
-  const { registry, dir, settle } = await setup(t);
+  const { registry, reopen, settle } = await setup(t);
   const user = account();
   seen(registry, session(), user, true, { name: "Living room TV" });
   const [listed] = registry.list(user.id, [user], { playing: new Set() });
-  assert.ok(registry.rename(user.id, listed!.id, "Kitchen", [user]));
+  assert.ok(await registry.rename(user.id, listed!.id, "Kitchen", [user]));
   await settle();
-  const reopened = await openAppDatabase({ dataDir: dir });
-  t.after(() => reopened.close());
+  const reopened = await reopen();
   const after = new DeviceRegistry({ now: () => START });
   await after.attachDatabase(reopened);
   const [device] = after.list(user.id, [user], { playing: new Set() });
@@ -242,7 +253,7 @@ test("a profile switch leaves the list name and the notifications with the accou
 });
 
 test("the token ceiling and the notification link are kept, and a link moves rather than doubles", async (t) => {
-  const { registry, dir, settle, writes } = await setup(t);
+  const { registry, reopen, settle, writes } = await setup(t);
   const user = account();
   seen(registry, session({ maxExpiresAt: START + 365 * DAY }), user, true);
   seen(registry, session({ sid: "two" }), user, true);
@@ -252,8 +263,7 @@ test("the token ceiling and the notification link are kept, and a link moves rat
   assert.equal(writes.length, 3, "linking the same subscription again writes nothing");
   registry.linkPush("two", "https://push.example/abc");
   await settle();
-  const reopened = await openAppDatabase({ dataDir: dir });
-  t.after(() => reopened.close());
+  const reopened = await reopen();
   const after = new DeviceRegistry({ now: () => START });
   await after.attachDatabase(reopened);
   const [first, second] = after.list(user.id, [user], { playing: new Set() }).sort((a, b) => a.firstSeenAt - b.firstSeenAt || a.id.localeCompare(b.id));
