@@ -264,6 +264,65 @@ test("a session starts once an advancing report reaches 1 percent", async () => 
   ]);
 });
 
+test("a close below 1 percent after a sent start pauses at the last sendable progress", async () => {
+  const fixture = harness();
+  const progress = 600 / 7_200 * 100;
+  fixture.send({ position: 600, duration: 7_200 });
+  await fixture.advance(0);
+  fixture.send({ position: 20, duration: 7_200, final: true });
+  await fixture.advance(1_000);
+
+  assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
+    ["start", progress],
+    ["pause", progress],
+  ]);
+});
+
+test("a close below 1 percent while the start is pending pauses after it settles", async () => {
+  let releaseStart!: () => void;
+  let enteredStart!: () => void;
+  const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+  const atStart = new Promise<void>((resolve) => { enteredStart = resolve; });
+  const fixture = harness({
+    scrobble: async () => {
+      enteredStart();
+      await startGate;
+    },
+  });
+  const progress = 600 / 7_200 * 100;
+  fixture.send({ position: 600, duration: 7_200 });
+  const advancing = fixture.advance(0);
+  await atStart;
+  fixture.send({ position: 20, duration: 7_200, final: true });
+  releaseStart();
+  await advancing;
+  await fixture.advance(1_000);
+
+  assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
+    ["start", progress],
+    ["pause", progress],
+  ]);
+});
+
+test("a below 1 percent report after a start pauses, then a later report starts again", async () => {
+  const fixture = harness();
+  const started = 600 / 7_200 * 100;
+  fixture.send({ position: 600, duration: 7_200 });
+  await fixture.advance(0);
+  await fixture.advance(1_000);
+  fixture.send({ position: 20, duration: 7_200 });
+  await fixture.advance(0);
+  await fixture.advance(1_000);
+  fixture.send({ position: 900, duration: 7_200 });
+  await fixture.advance(0);
+
+  assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
+    ["start", started],
+    ["pause", started],
+    ["start", 900 / 7_200 * 100],
+  ]);
+});
+
 test("a ten minute forward seek sends another start with the new progress", async () => {
   const fixture = harness();
   fixture.send({ position: 10 });

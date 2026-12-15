@@ -19,6 +19,25 @@ export function sharesId(left: OutboxEntry["ids"], right: OutboxEntry["ids"]): b
     || (left.tmdb !== undefined && left.tmdb === right.tmdb);
 }
 
+export function watchlistRowsToDrop<T extends { type: "movie" | "series"; titleId: string }>(
+  list: { source?: { kind: string } } | undefined,
+  items: readonly T[],
+  dropped: readonly OutboxEntry[],
+  outbox: Readonly<Record<string, OutboxEntry>>,
+): T[] {
+  if (!list || list.source?.kind !== "trakt") return [];
+  const queued = Object.values(outbox);
+  return items.filter((item) => {
+    const kind = item.type === "series" ? "show" : "movie";
+    const ids = trackerIds(item.titleId);
+    if (!ids) return false;
+    if (!dropped.some((entry) => entry.provider === "trakt" && entry.action === "watchlist-add"
+      && entry.kind === kind && sharesId(entry.ids, ids))) return false;
+    return !queued.some((entry) => entry.provider === "trakt" && entry.action === "watchlist-add"
+      && entry.kind === kind && sharesId(entry.ids, ids));
+  });
+}
+
 export function idsFor(titleId: string, aliases: readonly string[]): OutboxEntry["ids"] | undefined {
   const ids = [titleId, ...aliases].map(trackerIds).filter((value) => value !== undefined);
   const imdb = ids.find((value) => value.imdb !== undefined)?.imdb;

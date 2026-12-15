@@ -7,6 +7,7 @@ import {
   queueTrackerSend,
   queueWatchlistChange,
   sharesId,
+  watchlistRowsToDrop,
 } from "./outbox.js";
 import type { OutboxEntry } from "./types.js";
 
@@ -249,4 +250,57 @@ test("two ids name the same title only when they share an IMDb or TMDB id", () =
   assert.equal(sharesId({ imdb: "tt1", tmdb: 20 }, { tmdb: 20 }), true);
   assert.equal(sharesId({ imdb: "tt1", tmdb: 20 }, { imdb: "tt2", tmdb: 21 }), false);
   assert.equal(sharesId({}, {}), false);
+});
+
+test("a newer queued watchlist add keeps its list row after an older refusal", () => {
+  const row = { type: "movie" as const, titleId: "tmdb:603" };
+  const dropped = storedEntry({
+    kind: "movie",
+    season: 0,
+    episode: 0,
+    ids: { imdb: "tt0133093", tmdb: 603 },
+    action: "watchlist-add",
+  });
+  const queued = storedEntry({
+    ...dropped,
+    queuedAt: "2026-01-02T03:05:00.000Z",
+  });
+
+  assert.deepEqual(watchlistRowsToDrop(
+    { source: { kind: "trakt" } },
+    [row],
+    [dropped],
+    { queued },
+  ), []);
+});
+
+test("an unlinked list is never changed by a refused Trakt watchlist add", () => {
+  const row = { type: "movie" as const, titleId: "tt0133093" };
+  const dropped = storedEntry({ kind: "movie", season: 0, episode: 0, action: "watchlist-add" });
+
+  assert.deepEqual(watchlistRowsToDrop(undefined, [row], [dropped], {}), []);
+  assert.deepEqual(watchlistRowsToDrop({ source: { kind: "mdblist" } }, [row], [dropped], {}), []);
+  assert.deepEqual(watchlistRowsToDrop({}, [row], [dropped], {}), []);
+});
+
+test("a plain refusal drops only the matching row and leaves unrelated items alone", () => {
+  const rows = [
+    { type: "movie" as const, titleId: "tt0133093" },
+    { type: "movie" as const, titleId: "tt2" },
+    { type: "series" as const, titleId: "tt0133093" },
+  ];
+  const dropped = storedEntry({
+    kind: "movie",
+    season: 0,
+    episode: 0,
+    ids: { imdb: "tt0133093" },
+    action: "watchlist-add",
+  });
+
+  assert.deepEqual(watchlistRowsToDrop(
+    { source: { kind: "trakt" } },
+    rows,
+    [dropped],
+    {},
+  ), [rows[0]]);
 });

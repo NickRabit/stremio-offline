@@ -175,7 +175,7 @@ import { traktClientId } from "./trackers/client-id.js";
 import { TrackerConnect } from "./trackers/connect.js";
 import { LifecycleGate } from "./trackers/lifecycle-gate.js";
 import { TrackerLinkStore } from "./trackers/link-store.js";
-import { queueWatchlistChange, sharesId, trackerIds } from "./trackers/outbox.js";
+import { outboxOf, queueWatchlistChange, watchlistRowsToDrop } from "./trackers/outbox.js";
 import { TrackerScrobbler } from "./trackers/scrobble.js";
 import { TrackerService } from "./trackers/service.js";
 import { TrackerSync } from "./trackers/sync.js";
@@ -327,14 +327,14 @@ const trackerWorker = new TrackerWorker({
   accountActive: trackerAccountActive,
   watchlistDropped: async (userId, entries) => {
     const listId = trackerLinks.link(userId, "trakt")?.watchlistListId;
-    if (listId === undefined || !listStore.get(listId)) return;
+    if (listId === undefined) return;
+    const list = listStore.get(listId);
+    if (!list || list.source?.kind !== "trakt") return;
+    const outbox = outboxOf(store.userData(userId));
+    const rows = watchlistRowsToDrop(list, listStore.items(listId), entries, outbox);
+    if (!rows.length) return;
     const now = new Date().toISOString();
-    for (const item of listStore.items(listId)) {
-      const kind = item.type === "series" ? "show" : "movie";
-      const ids = trackerIds(item.titleId);
-      if (!ids || !entries.some((entry) => entry.kind === kind && sharesId(entry.ids, ids))) continue;
-      await listStore.removeItem(listId, item.type, item.titleId, now);
-    }
+    for (const item of rows) await listStore.removeItem(listId, item.type, item.titleId, now);
   },
 });
 const trackerScrobbler = new TrackerScrobbler({

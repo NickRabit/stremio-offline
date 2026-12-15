@@ -41,6 +41,7 @@ interface Session {
   startedAt: number;
   item: ScrobbleItem;
   progress: number;
+  sendableProgress?: number;
   idle?: Timer;
   restart: boolean;
   forgetAfterCall: boolean;
@@ -124,8 +125,8 @@ export class TrackerScrobbler {
         existing.lastPosition = report.position;
         existing.lastReportAt = now;
         existing.item = item;
-        existing.progress = progress;
-        if (!(existing.progress >= 1)) {
+        this.updateProgress(existing, progress);
+        if (existing.sendableProgress === undefined) {
           this.deleteSession(sessionKey, existing);
           return;
         }
@@ -145,6 +146,7 @@ export class TrackerScrobbler {
           progress,
           restart: false,
           forgetAfterCall: false,
+          ...(progress >= 1 ? { sendableProgress: progress } : {}),
         };
         this.sessions.set(sessionKey, session);
         this.armIdle(sessionKey, session);
@@ -160,7 +162,20 @@ export class TrackerScrobbler {
       existing.lastPosition = report.position;
       existing.lastReportAt = now;
       existing.item = item;
-      existing.progress = progress;
+      this.updateProgress(existing, progress);
+      const flight = this.accounts.get(userId)?.inFlight;
+      const startPosted = flight?.session === existing && flight.action === "playing" && flight.posted;
+
+      if (!(progress >= 1) && (existing.sent === "playing" || startPosted)) {
+        existing.wanted = "paused";
+        existing.restart = false;
+        this.cancelIdle(existing);
+        this.sessions.delete(sessionKey);
+        this.sessions.set(sessionKey, existing);
+        this.evict();
+        this.schedule(userId);
+        return;
+      }
 
       if (backwards || moved > 1) {
         existing.wanted = "playing";
@@ -273,7 +288,7 @@ export class TrackerScrobbler {
   private pending(userId: string): boolean {
     for (const session of this.sessions.values()) {
       if (session.userId !== userId) continue;
-      if (!(session.progress >= 1)) continue;
+      if (this.sendProgress(userId, session) === undefined) continue;
       if (session.wanted === "paused") {
         if (session.sent !== "paused") return true;
         continue;
@@ -283,21 +298,41 @@ export class TrackerScrobbler {
     return false;
   }
 
-  private next(userId: string): { key: string; session: Session; action: ScrobbleState } | undefined {
+  private next(userId: string): {
+    key: string;
+    session: Session;
+    action: ScrobbleState;
+    progress: number;
+  } | undefined {
     for (const [key, session] of this.sessions) {
       if (session.userId !== userId) continue;
-      if (!(session.progress >= 1)) continue;
+      const progress = this.sendProgress(userId, session);
+      if (progress === undefined) continue;
       if (session.wanted === "paused") {
-        if (session.sent !== "paused") return { key, session, action: "paused" };
+        if (session.sent !== "paused") return { key, session, action: "paused", progress };
         continue;
       }
-      if (session.sent !== "playing" || session.restart) return { key, session, action: "playing" };
+      if (session.sent !== "playing" || session.restart) {
+        return { key, session, action: "playing", progress };
+      }
     }
     return undefined;
   }
 
-  private wants(session: Session, action: ScrobbleState): boolean {
-    if (!(session.progress >= 1) || session.wanted !== action) return false;
+  private updateProgress(session: Session, progress: number): void {
+    session.progress = progress;
+    if (progress >= 1) session.sendableProgress = progress;
+  }
+
+  private sendProgress(userId: string, session: Session): number | undefined {
+    if (session.progress >= 1) return session.progress;
+    const flight = this.accounts.get(userId)?.inFlight;
+    const startPosted = flight?.session === session && flight.action === "playing" && flight.posted;
+    return session.sent === "playing" || startPosted ? session.sendableProgress : undefined;
+  }
+
+  private wants(userId: string, session: Session, action: ScrobbleState): boolean {
+    if (this.sendProgress(userId, session) === undefined || session.wanted !== action) return false;
     if (action === "paused") return session.sent !== "paused";
     return session.sent !== "playing" || session.restart;
   }
@@ -326,10 +361,9 @@ export class TrackerScrobbler {
     const next = this.next(userId);
     if (!next) return;
 
-    const { key, session, action } = next;
+    const { key, session, action, progress } = next;
     const flight = { session, action, posted: false };
     account.inFlight = flight;
-    const progress = session.progress;
     const item = session.item;
     const position = session.lastPosition;
     let sent = false;
@@ -342,7 +376,7 @@ export class TrackerScrobbler {
           attempted = true;
           const tokens = await this.tokens(userId, signal);
           if (this.accounts.get(userId) !== account || !tokens || !this.activeLink(userId, "trakt", signal)
-            || this.sessions.get(key) !== session || !this.wants(session, action)) return;
+            || this.sessions.get(key) !== session || !this.wants(userId, session, action)) return;
           callAt = this.clock();
           account.lastCallAt = callAt;
           flight.posted = true;
