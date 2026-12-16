@@ -2,7 +2,7 @@
 
 Read `AGENTS.md`, [title-detail-spec.md](title-detail-spec.md) and
 [testing.md](testing.md) before editing. The other half of the contract lives
-in `my-pleassure-addon`: `docs/ZADANI-PODOBNE-TITULY.md`.
+in the addon's own repository, in its related-titles task.
 
 The work is split into three steps on **one branch and one pull request**:
 
@@ -32,7 +32,7 @@ rich cards.
 
 ## Wire contract v1
 
-This is the same contract as in `my-pleassure-addon/docs/ZADANI-PODOBNE-TITULY.md`.
+This is the same contract as in the addon's task.
 Do not rename fields or change their meaning on one side only.
 
 ```json
@@ -42,8 +42,8 @@ Do not rename fields or change their meaning on one side only.
     "related": [
       {
         "type": "movie",
-        "id": "mpa:faphouse:r1.5U572G.6857496",
-        "key": "faphouse:6857496",
+        "id": "mpa:example:r1.ab12cd.1234567",
+        "key": "example:1234567",
         "name": "Example title",
         "year": "2025",
         "poster": "https://example.test/poster.jpg",
@@ -63,12 +63,12 @@ Do not rename fields or change their meaning on one side only.
 - `videoId` is an optional full opaque id of one episode/video; when present,
   `type` is `series` and `id` is the show. **In this task every target opens
   at title level**: the server validates `videoId` but does not pass it to the
-  clients. The first addon delivery (FapHouse, movies only) never sends it.
+  clients. The first addon delivery (one source, movies only) never sends it.
   Episode targets are a later task, when a series source needs them.
 - `name` is a non-empty string. `year` is an optional four-digit string.
   `poster` is an optional absolute `http` or `https` URL.
 - `posterShape` is an optional `poster`, `square` or `landscape` value.
-  Missing means `poster`. FapHouse cards are `landscape`.
+  Missing means `poster`. The first source's cards are `landscape`.
 - Entry order is significant. At most 20 entries.
 - The addon emits `stremio:///detail/...` links separately. This app never
   derives related cards from `meta.links`.
@@ -82,7 +82,7 @@ does not start with `http:`, `https:`, `javascript:`, `data:`, `file:` or
 every valid id of this addon starts with `mpa:`, which looks like a scheme.
 
 **Excluding the current title** is the addon's job: only the addon knows that
-`mpa:faphouse:6857496` (legacy) and `mpa:faphouse:r1.5U572G.6857496`
+`mpa:example:1234567` (legacy) and `mpa:example:r1.ab12cd.1234567`
 (resolver) are the same video. The payload carries no key for the current title, so the server
 only drops an entry whose `(type, id)` equals the title being shown, as a
 defence. Do not invent a key for the current title on the server.

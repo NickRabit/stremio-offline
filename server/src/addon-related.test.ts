@@ -14,7 +14,7 @@ test("addon related validates, trims, excludes the current title and deduplicate
   const result = addonRelated(withExtension({
     v: 1,
     related: [
-      { type: "movie", id: "mpa:faphouse:r1.A.1", key: "same", name: "  First  ", year: "2025", posterShape: "landscape" },
+      { type: "movie", id: "mpa:example:r1.ab12.1", key: "same", name: "  First  ", year: "2025", posterShape: "landscape" },
       { type: "movie", id: "mpa:other", key: "same", name: "Duplicate key" },
       { type: "movie", id: "mpa:test:1", name: "Current title" },
       { type: "movie", id: "https://x", name: "URL id" },
@@ -35,7 +35,7 @@ test("addon related validates, trims, excludes the current title and deduplicate
     entries: [
       {
         type: "movie",
-        id: "mpa:faphouse:r1.A.1",
+        id: "mpa:example:r1.ab12.1",
         key: "related\u0000same",
         name: "First",
         year: "2025",
