@@ -93,3 +93,23 @@ test("relatedShapeOf only names a uniform landscape or square row", () => {
   assert.equal(relatedShapeOf([entry("poster"), entry("poster")]), undefined);
   assert.equal(relatedShapeOf([]), undefined);
 });
+
+test("addon related drops posters the image proxy would not rewrite and ids with any control character", () => {
+  const posters = [
+    "https:example.test/poster.jpg",
+    "https:/example.test/poster.jpg",
+    "http:\\\\example.test\\poster.jpg",
+    " https://example.test/poster.jpg",
+    "\thttps://example.test/poster.jpg",
+    "https://example.test/po ster.jpg",
+  ];
+  const result = addonRelated(withExtension({ v: 1, related: [
+    ...posters.map((poster, index) => ({ type: "movie", id: `mpa:poster:${index}`, name: "Poster", poster })),
+    { type: "movie", id: "mpa:a\u0085b", name: "C1 control" },
+    { type: "movie", id: "mpa:a\u2028b", name: "Line separator" },
+    { type: "movie", id: "mpa:kept", name: "Kept", poster: "https://example.test/poster.jpg" },
+  ] }), { type: "movie", id: "mpa:test:1" });
+  assert.deepEqual(result?.entries.map((entry) => [entry.id, entry.poster]), [
+    ["mpa:kept", "https://example.test/poster.jpg"],
+  ]);
+});

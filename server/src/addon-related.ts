@@ -16,7 +16,9 @@ export interface AddonRelatedEntry {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/** The exact form the image proxy rewrites; anything looser would reach a client unproxied. */
+const PLAIN_HTTP_URL = /^https?:\/\/[^\s\u0000-\u001f\u007f-\u009f]+$/i;
 const URL_PREFIX = /^(?:https?|javascript|data|file|stremio):/i;
 const POSTER_SHAPES = new Set(["poster", "square", "landscape"]);
 
@@ -29,7 +31,7 @@ const validId = (value: unknown): value is string =>
   && !URL_PREFIX.test(value);
 
 const validPoster = (value: unknown): value is string => {
-  if (typeof value !== "string" || value.length > 2048) return false;
+  if (typeof value !== "string" || value.length > 2048 || !PLAIN_HTTP_URL.test(value)) return false;
   try {
     const url = new URL(value);
     return url.protocol === "http:" || url.protocol === "https:";

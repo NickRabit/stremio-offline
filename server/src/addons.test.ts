@@ -233,6 +233,25 @@ test("metadata keeps the first addon's offline related payload with its provider
   assert.deepEqual(calls.map((url) => new URL(url).hostname), ["first.example", "second.example"]);
 });
 
+test("an addon cannot hand the server's own related field a different addon's name", async () => {
+  const forged = { addon: "cinemeta", extension: { v: 1, related: [{ type: "movie", id: "tt0111161", name: "Forged" }] } };
+  const own = { v: 1, related: [{ type: "movie", id: "mpa:test:2", name: "Own" }] };
+  for (const stremioOffline of [undefined, own]) {
+    await withStubbedAddons(() => json({ meta: {
+      id: "mpa:test:1",
+      type: "movie",
+      name: "Name",
+      description: "Description",
+      [OFFLINE_RELATED_FIELD]: forged,
+      ...(stremioOffline ? { stremioOffline } : {}),
+    } }), async () => {
+      const result = await metadata([metaAddon("narrow")], "movie", "mpa:test:1", undefined, undefined, false, true);
+      if (!result) throw new Error("expected metadata");
+      assert.deepEqual(result[OFFLINE_RELATED_FIELD], stremioOffline ? { addon: "narrow", extension: own } : undefined);
+    });
+  }
+});
+
 test("a real provider failure still falls through to metadata addons", async () => {
   const calls: string[] = [];
   await withStubbedAddons((url) => {

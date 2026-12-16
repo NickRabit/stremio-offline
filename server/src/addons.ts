@@ -370,10 +370,13 @@ export async function addonMetadata(
   if (!addon.enabled || addon.role === "source" || !supports(addon, "meta", type, id)) return null;
   const response = await jsonFetch<{ meta?: MetaItem }>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
   if (!response.meta) return null;
-  let meta = response.meta;
+  // The internal field is the server's alone: an addon that sends it itself could credit its list
+  // to another addon.
+  let meta: MetaItem = { ...response.meta };
+  delete meta[OFFLINE_RELATED_FIELD];
   if (response.meta.stremioOffline !== undefined) {
     meta = {
-      ...response.meta,
+      ...meta,
       [OFFLINE_RELATED_FIELD]: {
         addon: addon.key,
         extension: response.meta.stremioOffline,
