@@ -59,7 +59,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
-| Proposed | Subtitles after a skip back | With subtitles off, a skip back turns them on for the replayed seconds, as Emby 4.10.2 does. See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | Subtitles after a skip back | With subtitles off or hidden, a skip back of up to 30 seconds shows them for the replayed seconds, as Emby 4.10.2 does, on the web, desktop and Android TV (0.7.261). An account setting turns it off. See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
 | Implemented | Episode ratings and season posters | A TMDB rating beside each episode and the season's own poster as the season choice in the full detail on the web, desktop and Android TV, and the rating on the TV player's Up next card (0.7.209). A rating appears only on an episode matched safely, and the spoiler setting hides it on unwatched episodes. [Specification](episode-ratings-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Import lists from other services | Bring an IMDb or Letterboxd list into [Collections and lists](#collections-and-lists), or link one from MDBList so it stays current (0.7.217). See [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | Downloads page redesign | The web queue in sections (needs attention, active, queued, paused, completed, device transfers) with search and filters, a selection mode with bulk pause, resume, retry and remove, and moving waiting jobs to the top or bottom for administrators (0.7.211). See [Downloads](downloads.md). |
@@ -101,6 +101,10 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Subtitles after a skip back** (0.7.261): with subtitles off or hidden, a
+  skip back of up to 30 seconds shows them for the replayed seconds only, on
+  the web, desktop and Android TV; a per-account setting turns it off.
+  [playback.md](playback.md#audio-tracks-and-subtitles).
 - **Trakt** (0.7.246, 0.7.254, 0.7.259): each adult account connects its own
   Trakt with a code on the web, desktop or Android TV; finished films and
   episodes are sent and *Mark unwatched* removes them, the history is imported
@@ -1017,7 +1021,7 @@ None of the items below existed in the code then; each says when it shipped.
   The same shape as the catalogue's **Panel | Detail** choice (0.7.180), on
   the web, desktop and Android TV.
 - **Subtitles after a skip back** (Emby 4.10.2, "automatic subtitles on skip
-  back"): with subtitles off, a skip back of up to about 30 seconds shows the
+  back") — implemented in 0.7.261: with subtitles off, a skip back of up to about 30 seconds shows the
   subtitles in the preferred language until playback passes the point it
   started from. Useful on the TV, where turning subtitles on takes several
   presses.
