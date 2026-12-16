@@ -1,7 +1,7 @@
 # Trakt and Simkl
 
 Status: Trakt shipped in slices 1 to 4 (0.7.246, 0.7.254) and slice 6
-(0.7.258: *Mark unwatched* as a history removal, editing the watchlist from
+(0.7.259: *Mark unwatched* as a history removal, editing the watchlist from
 here, live scrobbling); slice 5, Simkl, is next. Its prerequisite, watch history, shipped in 0.7.235. Written on 2026-12-10 against `main` at 0.7.230 and revised on
 2026-12-12 against 0.7.238 after a code analysis of slice 1 and two
 independent reviews of it (DeepSeek, Grok): the vault, the outbox storage,
@@ -57,7 +57,7 @@ keeping two histories by hand.
   watchlist list.
 - **The watchlist is a pinned list.** The service's watchlist is a list with a
   Trakt source, created automatically and pinned to Home. Its titles can be
-  added and removed here (0.7.258); it is not merged into Favourites.
+  added and removed here (0.7.259); it is not merged into Favourites.
 - **Disconnect** revokes the token at the service, deletes it here and stops
   every send and read. What was imported stays.
 - **Visible state.** The account settings show the connected user name, the
@@ -70,7 +70,7 @@ Sending ratings, Trakt lists beyond the watchlist (MDBList already links
 Trakt lists, see [collections and lists](collections-lists-spec.md)), and
 Simkl's anime-specific numbering beyond what TMDB and IMDb ids give. Live
 scrobbling, editing the watchlist from here and *Mark unwatched* as a removal
-followed in slice 6 (0.7.258).
+followed in slice 6 (0.7.259).
 
 ## Where imported data lands
 
@@ -314,7 +314,7 @@ The first Trakt sync creates one list named **Trakt watchlist**, pins it to
 Home, and stores its id on the tracker link. Later syncs refresh that same
 list from the stored copy; Home never reads the service. While linked, its
 titles can be added through **Add to list** and removed from the list page
-on the web, desktop and Android TV (0.7.258): the local list changes at once
+on the web, desktop and Android TV (0.7.259): the local list changes at once
 and the change is queued in the tracker outbox, which sends it to
 `/sync/watchlist` or `/sync/watchlist/remove`. Repeated changes to one title
 before delivery coalesce into one request, a sync keeps still-queued changes
@@ -464,7 +464,7 @@ retention deletes nothing; a child account gets 403 on every tracker route.
 
 Before slice 1: slices 1 to 3 of [watch history](watch-history-spec.md).
 
-6. **Trakt completion** (0.7.258) — *Mark unwatched* on an item watched here
+6. **Trakt completion** (0.7.259) — *Mark unwatched* on an item watched here
    queues a history removal (`/sync/history/remove`, all plays of the item);
    a removal and an add of the same item cancel while still queued, and an
    imported Trakt view newer than the unwatch drops the queued removal. The
