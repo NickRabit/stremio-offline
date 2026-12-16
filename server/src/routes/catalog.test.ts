@@ -778,12 +778,14 @@ const prompt = async <T>(promise: Promise<T>, label: string): Promise<T> => {
   }
 };
 
+// Bounded by the same budget as `prompt`, not by a count of event-loop turns: a request crossing
+// the loopback socket takes as many turns as a loaded machine needs.
 const until = async (condition: () => boolean, label: string): Promise<void> => {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (condition()) return;
+  const deadline = performance.now() + 1_000;
+  while (!condition()) {
+    if (performance.now() >= deadline) throw new Error(`${label} was not reached`);
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
-  throw new Error(`${label} was not reached`);
 };
 
 const heldAddon = () => {
@@ -2135,7 +2137,7 @@ const heldMediaText = () => {
       return new Promise<void>(() => undefined);
     },
     cancel() { cancelled(); },
-  }), { headers: { "content-type": "application/x-subrip" } });
+  }, { highWaterMark: 0 }), { headers: { "content-type": "application/x-subrip" } });
   return {
     response,
     readStarted,
@@ -2157,8 +2159,8 @@ test("an external subtitle holds its host slot through the body and preserves th
 
   await withStubbedAddons(() => held.response, async () => {
     const pending = api(harness.base, `/api/subtitle/${subtitleId}`);
-    await until(() => outbound.diagnostics().find((entry) => entry.host === host)?.active === 1, "the held subtitle slot");
     await prompt(held.readStarted, "the subtitle body read");
+    assert.equal(outbound.diagnostics().find((entry) => entry.host === host)?.active, 1, "the body read holds the subtitle host slot");
 
     held.release("1\n00:00:01,000 --> 00:00:02,000\nHello\n");
     const response = await prompt(pending, "the subtitle response");
@@ -2221,8 +2223,8 @@ test("a client disconnect while an external subtitle body is held cancels it wit
     request.on("error", () => undefined);
     t.after(() => request.destroy());
     const closed = new Promise<void>((resolve) => request.once("close", resolve));
-    await until(() => outbound.diagnostics().find((entry) => entry.host === host)?.active === 1, "the held subtitle slot");
     await prompt(held.readStarted, "the held subtitle body");
+    assert.equal(outbound.diagnostics().find((entry) => entry.host === host)?.active, 1, "the body read holds the subtitle host slot");
     request.destroy();
     await prompt(held.bodyCancelled, "the held subtitle body cancellation");
     await prompt(closed, "the disconnected subtitle request");
@@ -2292,8 +2294,8 @@ test("an external subtitle re-checks addon access after the held body", async (t
 
   await withStubbedAddons(() => held.response, async () => {
     const pending = api(harness.base, `/api/subtitle/${subtitleId}`);
-    await until(() => outbound.diagnostics().find((entry) => entry.host === host)?.active === 1, "the held subtitle slot");
     await prompt(held.readStarted, "the subtitle body before revocation");
+    assert.equal(outbound.diagnostics().find((entry) => entry.host === host)?.active, 1, "the body read holds the subtitle host slot");
     allowed = false;
     held.release("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nsecret subtitle\n");
     const response = await prompt(pending, "the revoked subtitle response");
@@ -2314,8 +2316,8 @@ test("an external subtitle re-checks its resource after the held body", async (t
 
   await withStubbedAddons(() => held.response, async () => {
     const pending = api(harness.base, `/api/subtitle/${subtitleId}`);
-    await until(() => outbound.diagnostics().find((entry) => entry.host === host)?.active === 1, "the held subtitle slot");
     await prompt(held.readStarted, "the subtitle body before resource removal");
+    assert.equal(outbound.diagnostics().find((entry) => entry.host === host)?.active, 1, "the body read holds the subtitle host slot");
     mediaResources.remove(subtitleId);
     held.release("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nsecret subtitle\n");
     const response = await prompt(pending, "the removed subtitle response");

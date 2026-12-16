@@ -55,6 +55,18 @@ class FakeExtractor {
   readonly runs: Run[] = [];
   private active?: Run;
   private readonly initialized = new Set<string>();
+  private letGo?: Promise<void>;
+
+  /** Makes the running reader slow to let go of the source: after its abort it holds on until
+   *  the returned function is called, the way an FFmpeg still closing its connection does. */
+  holdOnAbort() {
+    let release!: () => void;
+    this.letGo = new Promise<void>((resolve) => { release = resolve; });
+    return () => {
+      this.letGo = undefined;
+      release();
+    };
+  }
 
   run = async (args: string[], file: string, append: boolean, signal: AbortSignal) => {
     const nextArg = (name: string) => {
@@ -66,6 +78,7 @@ class FakeExtractor {
     this.active = run;
     try {
       await whenAborted(signal);
+      await this.letGo;
     } finally {
       run.ended = true;
       if (this.active === run) this.active = undefined;
@@ -320,11 +333,16 @@ test("three rapid seeks answer each request and launch only the latest replaceme
   const first = ensure(TRACK, 100);
   await waitFor(() => extractor.runs.length === 1, "the initial reader did not start");
   await extractor.publish(cue(100, 200, "opening"));
+  // The seeks are rapid relative to the source: all three arrive before the first reader has
+  // let go of it, however slowly the requests themselves travel.
+  const letGo = extractor.holdOnAbort();
 
   const seekAt = performance.now();
   const second = await route.reposition(2_000, 1);
   const third = await route.reposition(3_000, 2);
   const latest = await route.reposition(4_000, 3);
+  assert.equal(extractor.runs.length, 1, "no replacement starts while the first reader holds the source");
+  letGo();
   const secondRevision = /revision=([^&]+)/.exec(second.sidecarUrl ?? "")?.[1];
   const thirdRevision = /revision=([^&]+)/.exec(third.sidecarUrl ?? "")?.[1];
   const latestRevision = /revision=([^&]+)/.exec(latest.sidecarUrl ?? "")?.[1];
@@ -357,6 +375,8 @@ test("a subtitle track change during a seek replaces the revision at the seek ta
   await waitFor(() => extractor.runs.length === 1, "the initial reader did not start");
   await extractor.publish(cue(100, 200, "old track"));
   assert.equal((await route.sample(first, 100)).status, 200);
+  // The track change arrives while the first reader is still letting go of the source.
+  const letGo = extractor.holdOnAbort();
 
   const seekAt = performance.now();
   const pending = await route.reposition(900, 1);
@@ -364,6 +384,8 @@ test("a subtitle track change during a seek replaces the revision at the seek ta
   assert.ok(pendingRevision);
   const replacement = ensure(3, 900);
   assert.notEqual(replacement, first);
+  assert.equal(extractor.runs.length, 1, "no reader starts while the first one holds the source");
+  letGo();
   await waitFor(() => extractor.runs.length === 2, "the new track reader did not start");
   assert.equal((await route.sample(first, 900, 900, seekAt)).status, 404);
   assert.equal((await route.sample(pendingRevision, 900, 900, seekAt)).status, 404);
