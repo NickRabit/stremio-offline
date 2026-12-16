@@ -606,6 +606,12 @@
   <string name="detail_people">Cast and crew</string>
   <string name="detail_people_hint_tv">OK searches for the name</string>
   <string name="detail_related">More like this</string>
+  <string name="detail_row_studio">Studio: %1$s</string>
+  <string name="detail_row_cast">With %1$s</string>
+  <string name="detail_row_collection">Collection: %1$s</string>
+  <string name="detail_row_show_all">Show all</string>
+  <string name="detail_row_failed">These titles could not be loaded.</string>
+  <string name="detail_row_empty">No titles here.</string>
   <string name="film_series_title">Film series</string>
   <string name="film_series_current">This film</string>
   <string name="film_series_local">In library</string>

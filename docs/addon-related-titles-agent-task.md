@@ -306,9 +306,10 @@ Existing TMDB related tests stay green.
 - **Offline.** A kept copy may still show addon cards while offline; opening
   one then degrades to the existing partial detail.
 
-## Later: more addon rows on the detail (planned, not in this pull request)
+## More addon rows on the detail
 
-Recorded so the v1 design leaves room for it; nothing here is built yet. Many
+Steps 4c.1 to 4c.3 (server, web, Android TV) are built; the addon side (4c.4)
+is still to come. Many
 addon sources show more than a related list on a title page: the studio or
 channel, the performers, sometimes a series or a playlist. The owner wants
 each of those as its own row on the catalogue detail, with a way to see more
