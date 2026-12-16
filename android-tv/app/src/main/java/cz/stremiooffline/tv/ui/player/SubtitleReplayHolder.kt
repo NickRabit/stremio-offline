@@ -65,6 +65,8 @@ class SubtitleReplayHolder {
   fun addonCue(position: Double): String? =
     if (replayShowing(replay, position) && source is ReplaySource.Addon) activeCue(addonCues, position) else null
 
-  /** The embedded index ExoPlayer should select for the replay, or null. */
-  fun embeddedIndex(): Int? = (source as? ReplaySource.Embedded)?.index
+  /** The embedded index ExoPlayer should select for the replay, or null. Only once playback is
+   *  back below the skip's start: a skip still waiting for the server, or one it refused, never
+   *  turns the text track on. (A reached replay ends as soon as playback passes `until`.) */
+  fun embeddedIndex(): Int? = if (replay?.reached == true) (source as? ReplaySource.Embedded)?.index else null
 }

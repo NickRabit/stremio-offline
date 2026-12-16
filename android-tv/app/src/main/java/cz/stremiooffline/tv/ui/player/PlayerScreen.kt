@@ -1023,7 +1023,13 @@ fun PlayerScreen(
     applyTracks()
   }
 
-  LaunchedEffect(state.trackRevision) {
+  // A subtitle the viewer picks ends a replay, and so does a skip the server refused or failed:
+  // the playhead stayed where it was. trackRevision is not the signal, because every seek the
+  // server answers for a playlist bumps it too.
+  LaunchedEffect(state.subtitle) {
+    subtitleReplay.end()
+  }
+  LaunchedEffect(state.seekKept) {
     subtitleReplay.end()
   }
 

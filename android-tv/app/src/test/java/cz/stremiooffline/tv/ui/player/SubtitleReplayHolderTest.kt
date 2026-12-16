@@ -22,11 +22,12 @@ class SubtitleReplayHolderTest {
 
     assertEquals(SubtitleReplay(100.0, reached = false), holder.replay)
     assertSame(embedded, holder.source)
-    assertEquals(2, holder.embeddedIndex())
+    assertNull("the track waits until playback is back below the skip", holder.embeddedIndex())
 
     holder.onTick(90.0)
     assertEquals(SubtitleReplay(100.0, reached = true), holder.replay)
     assertSame(embedded, holder.source)
+    assertEquals(2, holder.embeddedIndex())
 
     holder.onTick(100.0)
     assertNull(holder.replay)
@@ -48,6 +49,19 @@ class SubtitleReplayHolderTest {
     holder.onSkip(enabled = false, sourceNow = second, from = 95.0, to = 90.0)
     assertNull(holder.replay)
     assertNull(holder.source)
+  }
+
+  @Test
+  fun `a skip the playhead never followed leaves the text track off`() {
+    val holder = SubtitleReplayHolder()
+    holder.onSkip(enabled = true, sourceNow = embedded, from = 100.0, to = 90.0)
+
+    // The server has not answered, or refused: playback is still where the skip started.
+    holder.onTick(100.0)
+    holder.onTick(101.0)
+
+    assertEquals(SubtitleReplay(100.0, reached = false), holder.replay)
+    assertNull(holder.embeddedIndex())
   }
 
   @Test
