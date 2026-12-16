@@ -210,6 +210,7 @@ test("repeated paused reports make one pause and a later advance starts again", 
 
   assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause"]);
 
+  await fixture.advance(9_000);
   fixture.send({ position: 20 });
   await fixture.advance(0);
   assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause", "start"]);
@@ -347,15 +348,42 @@ test("a below 1 percent report after a start pauses, then advancing playback sta
   await fixture.advance(1_000);
   fixture.send({ position: 20, duration: 7_200 });
   await fixture.advance(0);
-  await fixture.advance(880_000);
-  fixture.send({ position: 900, duration: 7_200 });
-  await fixture.advance(0);
+  // Regular reports every ten seconds play on from 20 s; nothing goes out below 1 %.
+  for (let position = 30; position <= 80; position += 10) {
+    await fixture.advance(10_000);
+    fixture.send({ position, duration: 7_200 });
+    await fixture.advance(0);
+  }
 
   assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
     ["start", started],
     ["pause", started],
-    ["start", 900 / 7_200 * 100],
+    ["start", 80 / 7_200 * 100],
   ]);
+});
+
+test("D-pad seek steps while paused and the first report after a long pause send nothing", async () => {
+  const fixture = harness();
+  fixture.send({ position: 100 });
+  await fixture.advance(0);
+  await fixture.advance(46_000);
+  assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause"]);
+
+  fixture.send({ position: 130 });
+  await fixture.advance(1_000);
+  fixture.send({ position: 140 });
+  await fixture.advance(1_000);
+  fixture.send({ position: 150 });
+  await fixture.advance(0);
+  await fixture.advance(300_000);
+  fixture.send({ position: 160 });
+  await fixture.advance(0);
+  assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause"]);
+
+  await fixture.advance(10_000);
+  fixture.send({ position: 170 });
+  await fixture.advance(0);
+  assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause", "start"]);
 });
 
 test("a ten minute forward seek sends another start with the new progress", async () => {

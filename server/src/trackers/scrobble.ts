@@ -63,6 +63,8 @@ const IDLE_MS = 45_000;
 const MIN_CALL_GAP_MS = 1_000;
 const DEFAULT_RATE_WAIT_MS = 60_000;
 const SEEK_DRIFT_SECONDS = 60;
+const RESUME_MIN_GAP_SECONDS = 5;
+const RESUME_MAX_GAP_SECONDS = 20;
 
 const defaultSetTimer = (fn: () => void, ms: number): Timer => {
   const timer = setTimeout(fn, ms);
@@ -180,7 +182,13 @@ export class TrackerScrobbler {
 
       if (backwards || moved > 1) {
         const paused = existing.sent === "paused" || existing.wanted === "paused";
-        const resumed = moved > 0 && Math.abs(moved - elapsedSeconds) <= SEEK_DRIFT_SECONDS;
+        // A paused session resumes only on a report that looks like one report interval of
+        // playback: a short gap and a step that matches it. A seek (or a burst of D-pad steps)
+        // while paused, or the first report after a long pause, keeps it paused; the next
+        // regular report then starts it.
+        const resumed = moved > 0 && elapsedSeconds >= RESUME_MIN_GAP_SECONDS
+          && elapsedSeconds <= RESUME_MAX_GAP_SECONDS
+          && Math.abs(moved - elapsedSeconds) <= Math.max(3, elapsedSeconds * 0.2);
         if (paused && !resumed) {
           existing.wanted = "paused";
           existing.restart = false;
