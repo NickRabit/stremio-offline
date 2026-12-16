@@ -341,6 +341,20 @@ The subtitle icon in the controls (or <kbd>c</kbd>) does not change the track: i
 only stops drawing the text. Playback and conversion keep going, and turning
 subtitles back on is instant, even mid-line.
 
+**Subtitles after a skip back** (Settings, on by default, per account): with
+subtitles off or hidden, a skip back of up to 30 seconds shows subtitles for
+the replayed seconds only, the way Emby 4.10.2 does. They go away again once
+playback passes the point the skip started from; a chain of skips counts from
+the first one, a jump further back than 30 seconds is navigation and shows
+nothing, and picking a subtitle, the subtitle icon or <kbd>c</kbd> ends the
+replay. On the web a quick-hidden track is simply drawn again; with subtitles
+off, an addon subtitle in the account's subtitle language (else the spoken
+language) is mounted for the replay. Embedded subtitles are not used there,
+because reading them would restart the server's subtitle reader. On Android TV
+an embedded text track that the television draws itself in direct play is
+selected for the replay, otherwise the addon subtitle; the server is never
+asked to restart anything.
+
 **Subtitle delay** in playback settings adjusts embedded and addon subtitles
 in 0.25-second steps, from −30 to +30 seconds. Positive delay makes text appear
 later; **Back in step** resets it. The adjustment lasts for this playback session.

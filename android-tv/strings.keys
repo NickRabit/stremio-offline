@@ -378,6 +378,7 @@ rules.waitDays
 common.save
 tv.skipSegmentsAuto
 tv.hideSpoilers
+tv.skipBackSubtitles
 tv.backToSource
 library.mosaicAlt
 library.showInLibrary

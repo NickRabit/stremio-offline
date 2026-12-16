@@ -48,6 +48,7 @@ data class SettingsResponse(
   val upNextAt: String? = null,
   val skipSegmentsAuto: Boolean = false,
   val hideSpoilers: Boolean = false,
+  val skipBackSubtitles: Boolean = true,
   val resumeOpen: String? = null,
   /** The account's subtitle look; absent is the default look. */
   val subtitleStyle: SubtitleStyleDto? = null,

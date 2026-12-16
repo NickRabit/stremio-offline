@@ -751,6 +751,11 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
               <option value="0">{t("settings.skipAsk")}</option><option value="1">{t("settings.skipAuto")}</option>
             </select>
           </SettingControl>
+          <SettingControl title={t("settings.skipBackSubtitles")} text={t("settings.skipBackSubtitlesHint")}>
+            <select aria-label={t("settings.skipBackSubtitlesLabel")} disabled={restricted} value={settings.skipBackSubtitles === false ? "0" : "1"} onChange={(event) => void onSave({ skipBackSubtitles: event.target.value === "1" })}>
+              <option value="1">{t("settings.skipBackSubtitlesOn")}</option><option value="0">{t("settings.skipBackSubtitlesOff")}</option>
+            </select>
+          </SettingControl>
           <SettingControl title={t("settings.resumeOpen")} text={t("settings.resumeOpenHint")}><select aria-label={t("settings.resumeOpen")} disabled={restricted} value={settings.resumeOpen ?? "detail"} onChange={(event) => void onSave({ resumeOpen: event.target.value as "detail" | "play" })}><option value="detail">{t("settings.resumeOpenDetail")}</option><option value="play">{t("settings.resumeOpenPlay")}</option></select></SettingControl>
         </section>
         <section className="panel settings-section playback-section subtitle-style-section"><SettingsSectionHead icon={<Captions/>} title={t("settings.subtitleStyleTitle")} text={t("settings.subtitleStyleText")}/>

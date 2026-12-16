@@ -682,6 +682,29 @@ test("GET /api/settings defaults hideSpoilers to false and a patch stays with th
   assert.equal(bob.hideSpoilers, false);
 });
 
+test("GET /api/settings defaults skipBackSubtitles to true and a patch stays with the caller", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  const before = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as { skipBackSubtitles: boolean };
+  assert.equal(before.skipBackSubtitles, true);
+
+  const response = await api(harness.base, "/api/settings", {
+    method: "PATCH",
+    user: "carol",
+    body: { skipBackSubtitles: false },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(harness.state.userData?.[CAROL]?.prefs.skipBackSubtitles, false);
+  assert.equal(harness.state.userData?.[BOB]?.prefs.skipBackSubtitles, true);
+  assert.equal((await response.json() as { skipBackSubtitles: boolean }).skipBackSubtitles, false);
+  const carol = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as { skipBackSubtitles: boolean };
+  const bob = await (await api(harness.base, "/api/settings", { user: "bob" })).json() as { skipBackSubtitles: boolean };
+  assert.equal(carol.skipBackSubtitles, false);
+  assert.equal(bob.skipBackSubtitles, true);
+});
+
 test("resumeOpen defaults to the detail, stays with the caller and survives a backup", async (t) => {
   const harness = await mount();
   t.after(harness.close);

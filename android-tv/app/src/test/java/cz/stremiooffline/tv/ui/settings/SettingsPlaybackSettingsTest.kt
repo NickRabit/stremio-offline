@@ -132,4 +132,33 @@ class SettingsPlaybackSettingsTest {
     assertEquals(listOf("hideSpoilers" to true), api.settingFlagPatches)
     compose.onNodeWithTag(TagSettingsRowHideSpoilers).assertTextContains("Off", substring = true)
   }
+
+  @Test
+  fun `skip back subtitles starts On and toggles Off`() {
+    val api = FakeTvApi()
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("On", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).requestFocus()
+
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("skipBackSubtitles" to false), api.settingFlagPatches)
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("Off", substring = true)
+  }
+
+  @Test
+  fun `a failed skip back subtitles save rolls the row back`() {
+    val api = FakeTvApi()
+    api.settingsFailure = ApiFailure.Forbidden
+    mount(api)
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).performScrollTo()
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("On", substring = true)
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).requestFocus()
+
+    press(Key.DirectionCenter)
+
+    assertEquals(listOf("skipBackSubtitles" to false), api.settingFlagPatches)
+    compose.onNodeWithTag(TagSettingsRowSkipBackSubtitles).assertTextContains("On", substring = true)
+  }
 }

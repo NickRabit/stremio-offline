@@ -852,6 +852,7 @@ open class FakeTvApi : TvApi {
     settingsValue = when (field) {
       "skipSegmentsAuto" -> settingsValue.copy(skipSegmentsAuto = value)
       "hideSpoilers" -> settingsValue.copy(hideSpoilers = value)
+      "skipBackSubtitles" -> settingsValue.copy(skipBackSubtitles = value)
       else -> settingsValue
     }
     return settingsValue
