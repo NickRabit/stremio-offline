@@ -580,6 +580,8 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   // track keeps running and comes back instantly.
   const [subtitlesHidden, setSubtitlesHidden] = useState(false);
   const subtitlesHiddenRef = useRef(false);
+  /** The viewer's own quick-hide, without a replay's temporary reveal: what a handoff carries. */
+  const viewerSubtitlesHiddenRef = useRef(false);
   const applySubtitleVisibilityRef = useRef<(() => void) | null>(null);
   const [replay, setReplay] = useState<SubtitleReplay | null>(null);
   const replayRef = useRef<SubtitleReplay | null>(null);
@@ -775,6 +777,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
   }, [open, session?.id, addonSubtitle?.subtitleId, replayAddonSubtitle?.subtitleId]);
 
   // A replay's own addon track loads as soon as it is armed, but shows only for the replayed part.
+  viewerSubtitlesHiddenRef.current = subtitlesHidden;
   const effectiveHidden = (subtitlesHidden || replayAddonSubtitle !== null) && !replayShowing(replay, time);
   useEffect(() => {
     subtitlesHiddenRef.current = effectiveHidden;
@@ -1099,7 +1102,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
       quality: current.quality, subtitleDelay: subtitleDelayRef.current,
       addonSubtitle: addonSubtitleRef.current,
       addonSubtitleIndex: addonSubtitleRef.current ? addonSubtitles.indexOf(addonSubtitleRef.current) : null,
-      subtitlesHidden: subtitlesHiddenRef.current,
+      subtitlesHidden: viewerSubtitlesHiddenRef.current,
     };
   };
 
@@ -1123,7 +1126,7 @@ export function Player({ previousTitle, onPrevious, nextTitle, nextBusy, onNext,
     reportRef.current = { position: 0, duration: 0 }; setResumedFrom(0);
     stallsRef.current = []; stallAdviceEpochRef.current += 1; setQualityHint(null); setSpeedHint(false); setDownloadState("idle");
     decodeRecoversRef.current = []; shortEndsRef.current = 0; shortRestartFromRef.current = null; shortRestartRef.current = false; abandonedRef.current = false; lostRecoveredRef.current = handoff ? lostRecoveredRef.current : false; lostWhilePausedRef.current = false; escalateRef.current = false; escalateStalledRef.current = false; stalledCopyRef.current = false; directStartRef.current = 0; playedRef.current = false; directRefusedRef.current = false; setSidecarReady(false); setSidecarPass(0); sidecarHoldingRef.current = false; sidecarLastStateRef.current = null; sidecarCoverageRef.current = -Infinity; sidecarStartRef.current = -Infinity; cancelSidecarMove(); setSubtitleDelay(handoff?.subtitleDelay ?? 0);
-    setSubtitlesHidden(handoff?.subtitlesHidden ?? false); subtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false;
+    setSubtitlesHidden(handoff?.subtitlesHidden ?? false); subtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false; viewerSubtitlesHiddenRef.current = handoff?.subtitlesHidden ?? false;
     // Resuming: the server knows the position and starts playback right there. A start-over
     // never reads the store and never writes to it -- the saved position simply stays.
     (async () => {

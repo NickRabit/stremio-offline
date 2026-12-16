@@ -2619,6 +2619,57 @@ describe("Player lost playback session", () => {
     expect(pingRequests).toHaveLength(pings + 1);
   });
 
+  it("carries the viewer's quick-hide, not a skip-back replay's reveal, into a renewed source", async () => {
+    hlsMock.enabled = false;
+    sessionShape = {};
+    const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
+    const fresh = { ...playing, sourceId: "addon-1b" };
+    const refind = vi.fn(async () => fresh);
+    const onSwitch = vi.fn(async (_row: Stream, _at: number) => undefined);
+    const sources = {
+      lead: [playing], leadLabel: "Sources", groups: [], onOpen: vi.fn(), onSwitch,
+      panel: { groups: [], retry: vi.fn(), refind },
+    };
+    const subtitles = [{ subtitleId: "en-1", lang: "en" }];
+    await render({ stream: playing, sources, subtitles, subtitleLanguage: "en", skipBackSubtitles: true });
+    const video = await at(42);
+    await act(async () => { video.dispatchEvent(new Event("playing")); });
+    await openSettings();
+    await act(async () => {
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]')!;
+      select.value = "addon:0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "c" })); });
+    await flush();
+    // A skip back reveals the hidden track for the replayed part; the viewer's hide stays.
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" })); });
+    await act(async () => { video.currentTime = 35; video.dispatchEvent(new Event("timeupdate")); });
+    await flush();
+
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (body.sourceId === playing.sourceId) {
+          playbackPosts.push(body);
+          return Promise.resolve(json({ error: "Media resource expired.", code: "RESOURCE_EXPIRED" }, 410));
+        }
+      }
+      return base(input, init);
+    }));
+    Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 4, message: "" }) });
+    await act(async () => { video.dispatchEvent(new Event("error")); });
+    await flushAll();
+    expect(onSwitch).toHaveBeenCalledTimes(1);
+
+    await rerender({ stream: fresh, startAtSeconds: 35, sources, subtitles: [{ subtitleId: "en-1b", lang: "en" }], subtitleLanguage: "en", skipBackSubtitles: true });
+    await flushAll();
+    expect(host.querySelector('button[aria-label="Show subtitles"]')).not.toBeNull();
+  });
+
   it("does not recover a second time when a renewed session is lost before it plays", async () => {
     const playing = addonRow({ sourceId: "addon-1", stableKey: "cinema-4k" });
     const fresh = { ...playing, sourceId: "addon-1b" };
