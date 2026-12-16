@@ -85,6 +85,7 @@ import cz.stremiooffline.tv.playback.PlayerTrack
 import cz.stremiooffline.tv.playback.PlayerTrackGroup
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.playback.QualityChoice
+import cz.stremiooffline.tv.playback.ReplaySource
 import cz.stremiooffline.tv.playback.SidecarState
 import cz.stremiooffline.tv.playback.SubtitleChoice
 import cz.stremiooffline.tv.playback.SubtitleDelay
@@ -110,6 +111,7 @@ import cz.stremiooffline.tv.playback.EndAction
 import cz.stremiooffline.tv.playback.endAction
 import cz.stremiooffline.tv.playback.parseVtt
 import cz.stremiooffline.tv.playback.qualityChoice
+import cz.stremiooffline.tv.playback.replaySource
 import cz.stremiooffline.tv.playback.sidecarAdvanced
 import cz.stremiooffline.tv.playback.sidecarPollDelay
 import cz.stremiooffline.tv.playback.sidecarRefresh
@@ -181,6 +183,10 @@ fun PlayerScreen(
   // can never start a session after the viewer left.
   val scope = rememberCoroutineScope()
   val state by controller.state.collectAsStateWithLifecycle()
+  val subtitleReplay = remember { SubtitleReplayHolder() }
+  LaunchedEffect(state.startedAt) {
+    subtitleReplay.reset()
+  }
 
   val nightAudio = rememberNightAudio()
   val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
@@ -404,6 +410,7 @@ fun PlayerScreen(
     }
 
     val embedded = snapshot.subtitle as? SubtitleChoice.Embedded
+      ?: subtitleReplay.embeddedIndex()?.let { SubtitleChoice.Embedded(it) }
     val textDirect = snapshot.mode == PlaybackMode.Direct && embedded != null && snapshot.sidecarUrl == null
     val textMatch = if (textDirect) matchTrack(snapshot.subtitleTracks, embedded!!.index, groups, C.TRACK_TYPE_TEXT) else null
     if (textMatch != null) {
@@ -417,6 +424,10 @@ fun PlayerScreen(
 
     val desired = builder.build()
     if (exoPlayer.trackSelectionParameters != desired) exoPlayer.trackSelectionParameters = desired
+  }
+
+  LaunchedEffect(subtitleReplay.embeddedIndex()) {
+    applyTracks()
   }
 
   /** What belonged to the episode that ended: its offer, its end, its skips and its delay. The
@@ -1013,6 +1024,10 @@ fun PlayerScreen(
   }
 
   LaunchedEffect(state.trackRevision) {
+    subtitleReplay.end()
+  }
+
+  LaunchedEffect(state.trackRevision) {
     applyTracks()
   }
 
@@ -1072,6 +1087,7 @@ fun PlayerScreen(
     while (isActive) {
       controller.onPlayerPosition(exoPlayer.currentPosition / 1000.0)
       position = controller.position
+      subtitleReplay.onTick(position)
       timelinePosition = controller.shownPosition
       delay(250)
     }
@@ -1201,6 +1217,19 @@ fun PlayerScreen(
     cues = absoluteCues(parseVtt(text), state.offset)
   }
 
+  // A replay's addon subtitle is read once per session, offset and delay, and kept for the next skip.
+  LaunchedEffect(resumed, subtitleReplay.source, state.subtitleIds, state.offset, delaySeconds) {
+    val subtitle = (subtitleReplay.source as? ReplaySource.Addon)?.subtitle
+    if (!resumed || subtitle == null) return@LaunchedEffect
+    val resolvedId = state.subtitleIds[subtitle.subtitleId] ?: subtitle.subtitleId
+    val key = "$resolvedId|${state.offset}|$delaySeconds"
+    if (subtitleReplay.addonCuesKey() == key) return@LaunchedEffect
+    val text = runCatching {
+      api.subtitleText(resolvedId, state.offset, delaySeconds, subtitle.lang ?: settings.subtitleLanguage)
+    }.getOrNull() ?: return@LaunchedEffect
+    subtitleReplay.onAddonCues(key, absoluteCues(parseVtt(text), state.offset))
+  }
+
   LaunchedEffect(state.trackRevision) {
     if (!sidecarActive && addonChoice == null) cues = emptyList()
   }
@@ -1321,7 +1350,7 @@ fun PlayerScreen(
     state.subtitle == SubtitleChoice.Off -> stringResource(R.string.player_subtitles_off)
     else -> stringResource(R.string.tv_subtitle_embedded)
   }
-  val subtitleText = activeCue(cues, position)?.takeIf { it.isNotBlank() }
+  val subtitleText = (activeCue(cues, position) ?: subtitleReplay.addonCue(position))?.takeIf { it.isNotBlank() }
   val sourcesTitle = stringResource(R.string.sources_heading)
   val currentRemoteFailure = if (fileReplaced) replacementSources?.remoteFailure else sourcesRemoteFailure
   val currentRuleNoteProfileId = if (fileReplaced) replacementSources?.ruleNoteProfileId else ruleNoteProfileId
@@ -1368,8 +1397,24 @@ fun PlayerScreen(
     // The timeline takes the target at once: a press inside the next poll would otherwise be
     // counted from the old place.
     onSeek = {
+      val from = timelinePosition
       controller.seekTo(it)
       timelinePosition = controller.shownPosition
+      subtitleReplay.onSkip(
+        settings.skipBackSubtitles,
+        replaySource(
+          state.subtitle,
+          state.mode,
+          state.sidecarUrl,
+          state.subtitleTracks,
+          state.addonSubtitles,
+          settings.subtitleLanguage,
+          state.audioTrack?.language,
+          capabilities,
+        ),
+        from,
+        it,
+      )
     },
     onTogglePause = {
       if (exoPlayer.playWhenReady) exoPlayer.pause()
@@ -1524,7 +1569,10 @@ fun PlayerScreen(
         PlayerChaptersPanel(
           chapters = state.chapters,
           position = position,
-          onSeek = { controller.seekTo(it) },
+          onSeek = {
+            subtitleReplay.end()
+            controller.seekTo(it)
+          },
           onClose = {
             chaptersOpen = false
             restoreFocus = chaptersFocus
