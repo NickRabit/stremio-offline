@@ -16,7 +16,8 @@ import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
 import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
-import { addonIdentity, applyAddonManifestRefreshes } from "./addon-identity.js";
+import { applyAddonManifestRefreshes } from "./addon-identity.js";
+import { createCachedMeta } from "./cached-meta.js";
 import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
 import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
@@ -1761,74 +1762,15 @@ const metaCache = createMetaCache<MetaItem>({
   limit: 500,
 });
 connectivity.onOnline(() => metaCache.dropPartial());
-/** A lookup with no request in hand -- the artwork queue, a backfill, a job that has just
- *  finished -- reads the language of the one account. A caller that knows which person is
- *  asking passes that person's language. */
-const cachedMeta = async (
-  type: string,
-  id: string,
-  language: string = prefsOf().uiLanguage,
-  viewer?: Viewer,
-  opts: { fresh?: boolean; interactive?: boolean; artwork?: boolean; signal?: AbortSignal } = {},
-) => {
-  if (opts.signal?.aborted) return null;
-  // The answer is merged from every candidate addon, so it cannot be filtered after the
-  // fact: the allowance is part of the key, or one person's grants would decide what
-  // another sees. A caller with no viewer reads every addon, as the background work needs.
-  const sources = viewer ? allowedAddons(store.addons(), viewer) : store.addons();
-  // The detail reading asks for the pictures as well, and its answer differs, so the two
-  // never share a cache entry.
-  // Each provider by what it is now, not only its key: one switched off, given another role or
-  // refreshed must not keep answering from an entry it filled before.
-  const key = `${type}:${id}:${language}:${opts.artwork ? "artwork:" : ""}${viewer ? sources.map((addon) => `${addon.key}@${addon.enabled ? "" : "off:"}${addonIdentity(addon)}`).join(",") : "*"}`;
-  // `fresh` reads past the cache but still records its answer, so a scheduled check sees
-  // what the providers say now without leaving the next reader to ask again.
-  const hit = opts.fresh ? undefined : metaCache.get(key);
-  if (hit?.hit) return hit.value;
-  // A caller that will not abort shares one lookup per key and leaves it to finish: Home gives
-  // up waiting after its deadline, and the answer still lands here for the next reader.
-  const lookup = { ...opts, viewerKnown: viewer !== undefined };
-  if (!opts.signal && !opts.fresh) return metaCache.join(key, () => lookupMeta(sources, key, type, id, language, lookup));
-  return lookupMeta(sources, key, type, id, language, lookup);
-};
-/** One metadata lookup and what it leaves in the cache. A function declaration, so a caller that
- *  runs before this line in module order still finds it. */
-async function lookupMeta(
-  sources: ReturnType<typeof store.addons>,
-  key: string,
-  type: string,
-  id: string,
-  language: string,
-  opts: { interactive?: boolean; artwork?: boolean; signal?: AbortSignal; viewerKnown: boolean },
-) {
-  const outcome = { failed: false };
-  const since = metaCache.generation;
-  const found = await metadata(
-    sources, type, id, language,
-    opts.artwork ? tmdbArtworkProvider(language, outcome) : tmdbProvider(language, outcome),
-    opts.interactive ?? opts.viewerKnown === true,
-    opts.artwork === true,
-    opts.signal,
-    outcome,
-  ).catch(() => { outcome.failed = true; return null; });
-  if (opts.signal?.aborted) return null;
-  const value = found ? await deadArtwork.prune(found, opts.signal) : found;
-  // Only a clean "nothing" is remembered, for half an hour: an addon that is down or slow
-  // says nothing about the title, and the next reader asks again.
-  if (value && Object.keys(value).length > 0) {
-    // Only the detail reading is kept: Home's enrichment would rewrite hundreds of rows on the NAS.
-    const full = opts.artwork ? await staleMeta.keep(key, value, outcome.failed) : value;
-    // A partial answer is asked again once the internet is back.
-    metaCache.set(key, full, outcome.failed, since);
-    return full;
-  }
-  if (opts.artwork && !opts.signal?.aborted && (outcome.failed || connectivity.state === "offline")) {
-    const stale = await staleMeta.get(key).catch(() => null);
-    if (stale) return stale;
-  }
-  if (!opts.signal?.aborted && !outcome.failed) metaCache.fail(key);
-  return value;
-}
+const cachedMeta = createCachedMeta({
+  cache: metaCache,
+  addons: () => store.addons(),
+  defaultLanguage: () => prefsOf().uiLanguage,
+  provider: (language, outcome, artwork) => (artwork ? tmdbArtworkProvider(language, outcome) : tmdbProvider(language, outcome)),
+  prune: (meta, signal) => deadArtwork.prune(meta, signal),
+  stale: staleMeta,
+  offline: () => connectivity.state === "offline",
+});
 // Walking the tree is expensive, so it is held in memory for a while. The queue invalidates it once a download finishes.
 // Units and entries are derived from the one walk, so a cold listing reads the disk once.
 type WalkRead = { stale?: boolean };
