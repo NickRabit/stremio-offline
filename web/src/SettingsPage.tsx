@@ -446,6 +446,12 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
   const { t, locale, setLocale } = useI18n();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const [savedDeviceName, setSavedDeviceName] = useState(() => deviceName() ?? "");
+  /** The server learns a name from the start-up call, so a changed one is sent at once. */
+  const saveDeviceName = (value: string) => {
+    if ((deviceName() ?? "") === value.trim()) return;
+    rememberDeviceName(value);
+    void api.me().catch(() => undefined);
+  };
   const uiScalePercent = new Intl.NumberFormat(localeTag(), { style: "percent" });
   const admin = session.role === "admin";
   const sections = visibleSettingsSections({ admin, restricted });
@@ -704,10 +710,10 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             maxLength={40}
             placeholder={t("settings.deviceNamePlaceholder")}
             value={savedDeviceName}
-            onBlur={() => rememberDeviceName(savedDeviceName)}
+            onBlur={() => saveDeviceName(savedDeviceName)}
             onChange={(event) => setSavedDeviceName(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") rememberDeviceName(savedDeviceName);
+              if (event.key === "Enter") saveDeviceName(savedDeviceName);
             }}
           />
         </SettingControl>

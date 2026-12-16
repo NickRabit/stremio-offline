@@ -71,7 +71,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
    *  grant list is how an ordinary user gets something, so an administrator's counts are
    *  zero: the lists they are still named on are dormant and grant nothing, and the role
    *  grants everything without them. */
-  const view = (user: UserRecord) => ({
+  const view = (user: UserRecord, deviceCounts = deps.devices?.counts(store.users())) => ({
     ...publicUser(user),
     ...(user.homeList ? {
       homeList: user.homeList,
@@ -84,6 +84,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     remoteLibraries: user.role === "admin" ? 0
       : store.remoteLibraries().filter((library) => library.allowedUsers.includes(user.id)).length,
     trackers: deps.trackerSummary(user.id),
+    ...(deviceCounts ? { deviceCount: deviceCounts.get(user.id) ?? 0 } : {}),
   });
 
   /** One action, one line naming who did it and to whom, both by name and id: a hash in the
@@ -118,7 +119,11 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     };
   };
 
-  app.get("/api/users", (req, res) => res.json(store.users().map(view)));
+  app.get("/api/users", (req, res) => {
+    const users = store.users();
+    const deviceCounts = deps.devices?.counts(users);
+    res.json(users.map((user) => view(user, deviceCounts)));
+  });
 
   app.get("/api/users/two-factor-requirement", (_req, res) => {
     res.json({ required: store.settings().requireAdminTwoFactor === true });

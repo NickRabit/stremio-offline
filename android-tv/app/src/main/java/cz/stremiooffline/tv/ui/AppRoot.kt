@@ -113,6 +113,8 @@ class SessionViewModel(
   var state by mutableStateOf<SessionState>(SessionState.Loading)
     private set
 
+  private val deviceName: () -> String? = { appContext?.let { TvPreferences(it.applicationContext).deviceName } }
+
   init {
     restore()
   }
@@ -131,7 +133,7 @@ class SessionViewModel(
     }
     viewModelScope.launch {
       state = SessionState.Loading
-      val api = ApiClient(address, CookieStore(address.origin, store))
+      val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       try {
         state = when (val me = api.me()) {
           is MeResult.SignedIn -> signedInState(me, api)
@@ -173,6 +175,18 @@ class SessionViewModel(
     refreshCanSwitch()
   }
 
+  /** A foreground read the server refused ends the session on screen too: a TV signed out from
+   *  the device list while it slept must not stay on Home with every request failing. Any
+   *  other failure, a server out of reach included, leaves the session as it is. */
+  private suspend fun signOutRefused(error: Exception, api: ApiClient, address: String) {
+    val failure = (error as? ApiError)?.failure
+    if (failure != ApiFailure.TwoFactorSetup && failure != ApiFailure.SessionExpired) return
+    if ((state as? SessionState.SignedIn)?.api !== api) return
+    if (failure == ApiFailure.TwoFactorSetup) api.logout()
+    store.clearSession()
+    state = SessionState.SignedOut(address, failure)
+  }
+
   /** Whether this account may switch is the administrator's choice and can change while the
    *  session lives; the entries in Settings and on the rail follow what the server says now. */
   fun refreshCanSwitch() {
@@ -181,11 +195,7 @@ class SessionViewModel(
       val me = try {
         api.me() as? MeResult.SignedIn ?: return@launch
       } catch (error: Exception) {
-        if (error is ApiError && error.failure == ApiFailure.TwoFactorSetup) {
-          api.logout()
-          store.clearSession()
-          state = SessionState.SignedOut(api.serverAddress, ApiFailure.TwoFactorSetup)
-        }
+        signOutRefused(error, api, api.serverAddress)
         return@launch
       }
       val current = state as? SessionState.SignedIn ?: return@launch
@@ -209,11 +219,7 @@ class SessionViewModel(
       val me = try {
         current.api.me() as? MeResult.SignedIn ?: return@launch
       } catch (error: Exception) {
-        if (error is ApiError && error.failure == ApiFailure.TwoFactorSetup) {
-          current.api.logout()
-          store.clearSession()
-          state = SessionState.SignedOut(address.display, ApiFailure.TwoFactorSetup)
-        }
+        signOutRefused(error, current.api, address.display)
         return@launch
       }
       val latest = state as? SessionState.SignedIn ?: return@launch
@@ -223,7 +229,7 @@ class SessionViewModel(
         if (latest.avatar == current.avatar && latest.avatar != me.avatar) state = latest.copy(avatar = me.avatar)
         return@launch
       }
-      val api = ApiClient(address, CookieStore(address.origin, store))
+      val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       // Read for a child too: its own spoiler and Continue watching choices replace the last profile's.
       val startView = settingsOf(api)
       val start = if (me.child) Section.Home else startSection(startView)
@@ -244,7 +250,7 @@ class SessionViewModel(
   fun switchedProfile() {
     val address = store.serverUrl?.let(ServerAddress::parse) ?: return
     viewModelScope.launch {
-      val api = ApiClient(address, CookieStore(address.origin, store))
+      val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       try {
         when (val me = api.me()) {
           is MeResult.SignedIn -> {

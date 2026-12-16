@@ -68,7 +68,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Sign-in lifetime per account | An administrator sets each account's sign-in lifetime (1, 7, 30, 90 or 365 days, or no limit; 30 by default), and a session in use renews itself about once a day, so the lifetime acts as an idle timeout (0.7.181). See [Accounts](users.md#passwords-and-sessions). |
 | Implemented | Catalogue: panel or detail, one tile scale | Each account chooses whether a catalogue title opens the side panel (default, unchanged) or the full title detail with a full-width grid; children always get the detail (0.7.180). One tile width per size step on every page, with a new **Extra large** step (0.7.181), and the catalogue header folds on scroll at every window size (0.7.183). |
 | Implemented | Idle screen on the television | After a chosen time without input outside the player (off, 5, 10, 15 or 30 minutes; 10 by default), a slow slideshow of artwork from the account's Tonight and Recently added rows; OK opens the title, any other key returns, and the TV's own sleep settings still apply (0.7.230). See [Idle screen](android-tv-spec.md#idle-screen). |
-| Proposed | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them and signs one out remotely. Builds on the device name (a label sent at sign-in) and the per-device source order. See [Device list](#device-list). |
+| Implemented | Device list per account | Each account sees the browsers, desktop apps and televisions signed in to it, renames them, signs one out remotely or signs out the other devices with the password; administrators see each account's devices with addresses. See [Device list](#device-list). |
 | Proposed, later | Send to the television; watch together | Pick a title on the phone and play it on the TV app with the phone as a remote; two devices playing in step. Larger work, after the items above. |
 | Implemented | Several authenticator apps | Up to five named authenticator apps per account for two-factor sign-in: add one with a code from another app or a recovery code, remove one without touching the rest. See [Accounts](users.md#two-factor-sign-in) and [two-factor-apps-spec.md](two-factor-apps-spec.md). |
 | Implemented | Two-factor sign-in | Authenticator-app codes with recovery codes, optional for adults and mandatory for administrators when chosen; recovery through `ADMIN_PASSWORD_RESET` and the desktop's **Recover an account…**, which since 0.7.176 needs the account's own one-time desktop recovery key. The Android TV app asks for the code itself after the password (0.7.174). See [Accounts](users.md#two-factor-sign-in). |
@@ -746,8 +746,8 @@ and rate limited, restricted mode disables pairing, and the confirming account
 can only hand over itself.
 
 Deferred follow-ups are server discovery, public URL configuration (the QR link
-uses the address the TV was given), Cloudflare Access changes, web/desktop receiving-device UI
-and device inventory. Desktop LAN sharing is unchanged.
+uses the address the TV was given), Cloudflare Access changes and web/desktop receiving-device UI.
+The device inventory shipped as [Device list](#device-list). Desktop LAN sharing is unchanged.
 
 ### Trakt and Simkl
 
@@ -1142,61 +1142,51 @@ The [implementation specification](sign-in-security-spec.md) defines the propose
 
 ### Device list
 
-The owner's idea of 2026-12-13, after two smaller steps: a per-device source
-order for playback (0.7.242, stored in the browser or in the TV's own
-preferences) and a device name, a label the device keeps for itself and sends
-at sign-in and pairing so the sign-in history reads "Living room TV · Android
-TV app" instead of only "Android TV app". Neither of those needs a list on the
-server. This item is the step after them.
+Implemented. The owner's idea of 2026-12-13, after the per-device source order
+(0.7.242) and the device name. Consulted with Opus in a fresh context, DeepSeek
+and Grok before building; the user guide is in
+[Users and roles](users.md#signed-in-devices).
 
-What exists today (`server/src/auth.ts`, `server/src/routes/auth.ts`,
-`server/src/session-renewal.ts`, `server/src/sign-in-history.ts`):
+How it works (`server/src/devices.ts`, `server/src/routes/signed-in-devices.ts`):
 
-- A session is a signed token with no server-side row: a restart signs nobody
-  out. Each token carries a session id (`sid`); renewal keeps the same `sid`.
-- Signing out adds that `sid` to the account's `revoked` map until the token
-  would have expired; **Sign out everywhere** replaces the account secret, which
-  ends every token at once.
-- The sign-in history records each attempt with a device description derived
-  from the user agent, and flags a new device or address. It is a log of
-  attempts, not a list of what is signed in now: a TV paired months ago and a
-  browser whose session ended look the same there.
+- **A device key in the token.** A session token carries a device key `d`
+  besides its `sid`. Renewal, a password change, a second-factor change and a
+  profile switch issue a new `sid` but keep the key, so the row follows the
+  device. A token from before this change uses its `sid` as the key.
+- **Rows only from `/api/auth/me`.** A row appears the first time a device
+  starts the app after signing in, which covers password sign-in, the second
+  factor and pairing alike. Media requests from players never create one.
+- **Validity at read time.** A row shows only while its account exists and is
+  enabled, its `sid` is not revoked, its sign-in has not run out and the
+  account secret is the one it was issued under (a short hash of it is
+  stored). Nothing has to update rows at the many places that rotate a secret;
+  the daily maintenance drops the dead ones.
+- **Few writes.** The SQLite table `devices` (migration 26) is loaded into
+  memory at start. A row is written when it appears, when its `sid`, account,
+  secret or name changes, when its expiry moves by more than an hour, and on
+  the first use of a new day. Last-seen time and address between those writes,
+  and *Playing*, come from memory.
+- **Names.** The web and the television send `X-Device-Name` (percent-encoded,
+  empty when cleared) on every `/api/auth/me`; a request without the header,
+  such as the desktop shell's own session check, leaves the name alone. A name from the list
+  wins over the device's own; clearing it gives the device's own back. The
+  description from the user agent is always shown beside it.
+- **Sign out other devices** replaces **Sign out everywhere** on the account
+  page. It needs the password and, with two-step sign-in, a code; it rotates
+  the secret but reissues this device's cookie with the same key, keeps this
+  device's push subscription, and warns that the Stremio addon link changes.
+  The old `POST /api/auth/logout {everywhere:true}` stays for older clients.
+- **Signing one device out** revokes its `sid` until the token's own ceiling
+  (`m`), so a copied cookie cannot outlive the revocation, stops its playback,
+  and removes the browser notification subscription the device saved (linked
+  when it subscribes, or when the web checks its subscription at start).
+- **Administrators** see every account's devices with addresses, sign one out,
+  rename a child's devices and sign a whole account out (not their own).
+- **Lost sign-in message.** The web and the television say that the device was
+  signed out or its sign-in ran out when a stored session is refused.
 
-What to build:
-
-1. **A row per session.** On every successful sign-in, pairing and second-factor
-   completion, store `sid`, account, device description, device name, first
-   seen and last seen in SQLite. Last seen is written at most about once an
-   hour per session, through the renewal path that already runs about once a
-   day, so the NAS disk is not touched on every request. Rows of revoked or expired sessions are pruned with
-   the rest of the bounded history.
-2. **Settings → Account → Devices.** Every session of the account: name (or
-   the description when unnamed), type, address group, last seen, and "this
-   device" on the current one. **Rename** edits the stored name; the device's
-   own label wins again at its next sign-in unless the list name was set later
-   (decide which way round before building). **Sign out** adds that `sid` to
-   `revoked` and stops its playback and device downloads, as a normal sign-out
-   does. **Sign out everywhere** stays as it is.
-3. **Administrators.** **Settings → Users** shows a device count per account
-   and the same list read-only, with **Sign out** for an account that lost a
-   device. Children's devices are managed here, never by the child.
-4. **The television.** Its Settings show the name and offer to change it; the
-   list itself stays on the web, where typing is easy.
-5. **Alerts.** A sign-in from a new device can name the device list in its
-   notification, so the warning has a place to act on.
-
-Rules that stay: the name is a label chosen by the device and never decides
-whether a sign-in is from a new device; detection keeps the user agent and the
-address, so a browser cannot call itself "Living room TV" to hide. The device
-description is always shown beside the name. Names go through the same
-control-character cleaning as typed account names and are capped in length.
-Nothing here weakens sessions: revoking stays per `sid`, and an unknown or
-pruned session behaves as today.
-
-Open questions for the owner: whether a device signed out from the list should
-see a message saying so; how long an idle device stays listed (proposed: until
-its token's own expiry); and whether per-device settings such as the source
-order should later travel with the list, so the web can change a TV's choice.
+Later, if wanted: per-device settings such as the source order edited from the
+web, and a link to the list from the new-device sign-in notification.
 
 ### Security assurance and release supply chain
 

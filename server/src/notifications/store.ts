@@ -518,26 +518,29 @@ export class NotificationStore {
   }
 
   async removePushEndpoint(owner: string, endpoint: string): Promise<boolean> {
-    const database = this.database;
-    if (!database) return false;
-    const row = await database.get<{ id: string }>(
-      "SELECT id FROM notification_destinations WHERE kind = 'push' AND owner = ? AND endpoint = ?",
-      [owner, endpoint],
-    );
+    if (!this.database) return false;
+    // The destinations sit in memory: an endpoint that is already gone costs no query.
+    const id = endpointId(endpoint);
+    const row = (this.destinations.get(owner) ?? []).find((destination) => destination.kind === "push" && destination.endpointId === id);
     if (!row) return false;
     await this.deleteDestination(row.id);
     return true;
   }
 
-  async removePushDestinations(owner: string): Promise<void> {
+  /** `keep` is the endpoint of the browser that asked to sign the others out. */
+  async removePushDestinations(owner: string, keep?: string): Promise<void> {
     if (!this.database) return;
+    const kept = keep ? endpointId(keep) : undefined;
+    const removed = (destination: DestinationView) => destination.kind === "push" && destination.endpointId !== kept;
     // Nothing to forget means nothing written: a sign-out must not touch the disk for nothing.
-    if (!(this.destinations.get(owner) ?? []).some((destination) => destination.kind === "push")) return;
+    if (!(this.destinations.get(owner) ?? []).some(removed)) return;
     await this.database.run(
-      "DELETE FROM notification_destinations WHERE owner = ? AND kind = 'push'",
-      [owner],
+      keep
+        ? "DELETE FROM notification_destinations WHERE owner = ? AND kind = 'push' AND (endpoint IS NULL OR endpoint != ?)"
+        : "DELETE FROM notification_destinations WHERE owner = ? AND kind = 'push'",
+      keep ? [owner, keep] : [owner],
     );
-    const remaining = (this.destinations.get(owner) ?? []).filter((destination) => destination.kind !== "push");
+    const remaining = (this.destinations.get(owner) ?? []).filter((destination) => !removed(destination));
     if (remaining.length) this.destinations.set(owner, remaining);
     else this.destinations.delete(owner);
   }

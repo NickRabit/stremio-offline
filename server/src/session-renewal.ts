@@ -18,7 +18,7 @@ export const sessionRenewal = (deps: {
   const expiry = renewedExpiry(info, sessionLifetimeMs(user), now);
   if (expiry !== undefined) {
     const signedWith = user.secret;
-    const token = createSession(user.secret, user.id, expiry, info.sid, true, Math.max(info.maxExpiresAt, expiry));
+    const token = createSession(user.secret, user.id, expiry, info.sid, true, Math.max(info.maxExpiresAt, expiry), info.device);
     deps.adopt(req, token);
     const writeHead = res.writeHead;
     res.writeHead = function (this: express.Response, ...args: Parameters<typeof writeHead>) {

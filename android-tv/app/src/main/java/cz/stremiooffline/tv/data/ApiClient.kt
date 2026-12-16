@@ -83,6 +83,10 @@ class ApiClient(
   baseClient: OkHttpClient = OkHttpClient(),
   /** Where a response the caller no longer wants is closed: never the thread that cancelled it. */
   private val discardDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  /** What the television calls itself, told to the server on every /api/auth/me so the device
+   *  list shows a renamed television without a new sign-in. Without it (a staged sign-in client)
+   *  no header goes, and the server keeps the name it has; with it an empty name clears it. */
+  private val deviceName: (() -> String?)? = null,
 ) : TvApi, ProfileApi {
 
   private val json = ApiJson
@@ -353,7 +357,9 @@ class ApiClient(
   }
 
   suspend fun me(): MeResult {
-    val request = Request.Builder().url(address.resolve("/api/auth/me")).get().build()
+    val builder = Request.Builder().url(address.resolve("/api/auth/me")).get()
+    deviceName?.let { builder.header("X-Device-Name", deviceNameHeader(it()) ?: "") }
+    val request = builder.build()
     val started = System.currentTimeMillis()
     call(request).closing { response ->
       if (!response.isSuccessful) {
@@ -1563,3 +1569,8 @@ private data class ProgressRequest(
 
 @Serializable
 private data class ProgressWriter(val libraryId: String, val itemId: String, val mediaSourceId: String)
+
+/** A header carries no Czech letters, so the name travels percent-encoded, spaces as %20 the way
+ *  the server's decodeURIComponent reads them. */
+internal fun deviceNameHeader(name: String?): String? =
+  name?.trim()?.takeIf { it.isNotEmpty() }?.let { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }

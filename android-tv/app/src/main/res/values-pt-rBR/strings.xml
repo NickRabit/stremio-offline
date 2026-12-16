@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Muitas tentativas fracassadas. Tente novamente em %1$s segundos.</string>
   <string name="tv_err_needs_setup">Este servidor ainda não tem nenhuma conta. Crie a primeira na interface web.</string>
   <string name="tv_err_must_change_password">Altere primeiro sua senha na interface web e depois entre aqui.</string>
-  <string name="tv_err_session_expired">Sua sessão expirou. Entre novamente.</string>
+  <string name="tv_err_session_expired">Este dispositivo foi desconectado ou o acesso expirou. Entre novamente.</string>
   <string name="tv_err_generic">Algo deu errado. Tente novamente.</string>
   <string name="tv_offline_title">Não é possível alcançar o servidor</string>
   <string name="tv_offline_text">%1$s parou de responder.</string>
@@ -738,7 +738,7 @@
   <string name="tv_err_two_factor_setup">Conclua a configuração do login em duas etapas na interface web e entre novamente.</string>
   <string name="tv_switch_second_factor">Este perfil usa login em duas etapas. Saia e entre nele com o código dele.</string>
   <string name="settings_device_name">Nome do dispositivo</string>
-  <string name="settings_device_name_hint">Aparece no histórico de entradas a partir da próxima entrada. Fica salvo só neste dispositivo.</string>
+  <string name="settings_device_name_hint">Aparece na lista de dispositivos conectados e no histórico de entradas. Fica salvo neste dispositivo.</string>
   <string name="settings_device_name_placeholder">ex.: TV da sala</string>
   <string name="tv_settings_device_name_save">Salvar</string>
   <string name="tv_settings_device_name_clear">Limpar nome</string>

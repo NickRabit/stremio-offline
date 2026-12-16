@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import express from "express";
+import { createSession, hashPassword, parseCookies, readSession, SESSION_COOKIE, type SessionInfo } from "../auth.js";
+import { configureClientAddresses, clientAddress } from "../client-address.js";
+import { DeviceRegistry, readDeviceNameHeader } from "../devices.js";
+import { messageKeyOf } from "../errors.js";
+import { restrictedMiddleware } from "../restricted.js";
+import { roleMiddleware } from "../roles.js";
+import { defaultInstanceSettings, Store } from "../store.js";
+import { emptyUserData, findUserById, type UserRecord } from "../users.js";
+import type { RouteContext } from "./context.js";
+import { registerSignedInDeviceRoutes } from "./signed-in-devices.js";
+
+const PASSWORD = "correct horse battery";
+const DAY = 24 * 3_600_000;
+const TV_AGENT = "okhttp/5.5.1";
+const PHONE_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
+
+const record = (over: Partial<UserRecord>): UserRecord => ({
+  id: "usr_00000001",
+  username: "owner",
+  passwordHash: "",
+  secret: "owner-secret",
+  role: "user",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  permissions: { downloadToLibrary: true, downloadToDevice: true },
+  permissionsVersion: 0,
+  ...over,
+});
+
+const mount = async (t: TestContext, options: { restricted?: boolean; pushFails?: boolean; whileVerifying?: () => Promise<void> } = {}) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "routes-devices-"));
+  const passwordHash = await hashPassword(PASSWORD);
+  const users = [
+    record({ passwordHash }),
+    record({ id: "usr_00000002", username: "admin", role: "admin", secret: "admin-secret", passwordHash }),
+    record({ id: "usr_00000003", username: "kid", secret: "kid-secret", child: true, passwordHash }),
+    record({ id: "usr_00000004", username: "other", secret: "other-secret", passwordHash }),
+  ];
+  await writeFile(path.join(dir, "state.json"), JSON.stringify({
+    schemaVersion: 3, addons: [], settings: defaultInstanceSettings(), defaultsInstalled: true,
+    users, userData: Object.fromEntries(users.map((entry) => [entry.id, emptyUserData()])), libraries: [],
+  }));
+  const store = new Store(dir, dir);
+  await store.load();
+  const devices = new DeviceRegistry({ now: Date.now });
+  const stopped: string[] = [];
+  const stoppedUsers: string[] = [];
+  const pushes: unknown[] = [];
+  const currentSession = (req: express.Request): SessionInfo | undefined => {
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    const id = token ? JSON.parse(Buffer.from(token.split(".")[0]!, "base64url").toString()).u as string : undefined;
+    const current = id ? findUserById(store.users(), id) : undefined;
+    if (!current || current.disabled) return undefined;
+    const info = readSession(current.secret, token);
+    if (!info || current.revoked?.[info.sid]) return undefined;
+    return info;
+  };
+  const currentUser = (req: express.Request) => {
+    const info = currentSession(req);
+    return info ? findUserById(store.users(), info.userId) : undefined;
+  };
+  const ctx: RouteContext = {
+    store,
+    needsSetup: () => false,
+    currentSession,
+    currentUser,
+    isSecure: () => false,
+    stopOwnedPlayback: async (sid) => { stopped.push(sid); },
+    stopUserSessions: async (userId) => { stoppedUsers.push(userId); },
+    forgetPush: async (_userId, target) => {
+      pushes.push(target);
+      if (options.pushFails) throw new Error("notification storage is down");
+    },
+    requireAccess: () => undefined,
+    stopContentAccess: async () => undefined,
+  };
+  configureClientAddresses({ trusted: ["127.0.0.1/32"], header: "x-forwarded-for" });
+  if (options.restricted) process.env.RESTRICTED_MODE = "1";
+  t.after(() => { delete process.env.RESTRICTED_MODE; });
+  const app = express();
+  app.use(express.json());
+  app.use("/api", (req, res, next) => {
+    if (req.path === "/auth/me") return next();
+    if (!currentUser(req)) return res.status(401).json({ messageKey: "err.notSignedIn" });
+    next();
+  });
+  app.use("/api", roleMiddleware({
+    isOpen: (req) => req.path === "/auth/me",
+    isInternal: () => false,
+    roleOf: (req) => currentUser(req)?.role,
+    childOf: (req) => {
+      const user = currentUser(req);
+      return user ? { child: Boolean(user.child), catalogue: false } : undefined;
+    },
+  }));
+  app.use("/api", restrictedMiddleware({ isOpen: (req) => req.path === "/auth/me", isInternal: () => false }));
+  // The observer index.ts mounts, in the same place: after every gate, on every request.
+  app.use("/api", (req, _res, next) => {
+    const info = currentSession(req);
+    const user = info ? findUserById(store.users(), info.userId) : undefined;
+    if (info && user) {
+      const identify = req.method === "GET" && req.path === "/auth/me";
+      devices.observe({
+        info, user, identify,
+        ...(identify ? {
+          userAgent: req.get("user-agent"),
+          ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
+        } : {}),
+        address: () => clientAddress(req),
+      });
+    }
+    next();
+  });
+  app.get("/api/auth/me", (req, res) => currentUser(req) ? res.json({ id: currentUser(req)!.id }) : res.status(401).end());
+  registerSignedInDeviceRoutes(app, { ...ctx, devices, playingSids: () => new Set(["tv-sid"]) }, async (_id, verify) => {
+    await options.whileVerifying?.();
+    return verify();
+  });
+  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
+    res.status(status).json({ messageKey: messageKeyOf(error) });
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const cookieFor = (userId: string, sid: string) => {
+    const user = findUserById(store.users(), userId)!;
+    return `${SESSION_COOKIE}=${createSession(user.secret, userId, Date.now() + 30 * DAY, sid)}`;
+  };
+  const call = async (cookie: string, method: string, url: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${base}${url}`, {
+      method,
+      headers: { cookie, "content-type": "application/json", "x-forwarded-for": "192.168.1.5", ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined, setCookie: response.headers.get("set-cookie") };
+  };
+  /** A device starts the way every client does: with /me, its user agent and its own name. */
+  const start = async (userId: string, sid: string, agent: string, name?: string) => {
+    const cookie = cookieFor(userId, sid);
+    await call(cookie, "GET", "/api/auth/me", undefined, {
+      "user-agent": agent,
+      ...(name ? { "x-device-name": encodeURIComponent(name) } : {}),
+    });
+    return cookie;
+  };
+  return { store, devices, stopped, stoppedUsers, pushes, call, start, cookieFor };
+};
+
+type Listed = { id: string; name: string | null; description: string; current: boolean; playing: boolean; home: boolean | null };
+
+test("an account lists its own devices with this one first, names, kinds and what is playing", async (t) => {
+  const h = await mount(t);
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT, "Obývák");
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  await h.start("usr_00000004", "foreign-sid", PHONE_AGENT);
+  const answer = await h.call(phone, "GET", "/api/auth/devices");
+  assert.equal(answer.status, 200);
+  const list = answer.body.devices as Listed[];
+  assert.deepEqual(list.map((device) => [device.description, device.current, device.name, device.playing]), [
+    ["Safari · iOS", true, null, false],
+    ["Android TV app", false, "Obývák", true],
+  ]);
+  assert.equal(list[0]!.home, true);
+  assert.equal((await h.call(tv, "GET", "/api/auth/devices")).body.devices[0].current, true);
+});
+
+test("signing out another device ends that session at once and stops what it holds", async (t) => {
+  const h = await mount(t);
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const foreign = await h.start("usr_00000004", "foreign-sid", PHONE_AGENT);
+  const list = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  const tvRow = list.find((device) => !device.current)!;
+  const foreignRow = ((await h.call(foreign, "GET", "/api/auth/devices")).body.devices as Listed[])[0]!;
+
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${foreignRow.id}`)).status, 404, "another account's device is unknown");
+  assert.equal((await h.call(phone, "DELETE", "/api/auth/devices/nope")).status, 404);
+  const self = await h.call(phone, "DELETE", `/api/auth/devices/${list[0]!.id}`);
+  assert.equal(self.status, 409);
+  assert.equal(self.body.messageKey, "err.deviceIsCurrent");
+
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${tvRow.id}`)).status, 204);
+  assert.deepEqual(h.stopped, ["tv-sid"]);
+  assert.equal((await h.call(tv, "GET", "/api/auth/devices")).status, 401);
+  assert.equal((await h.call(phone, "GET", "/api/auth/devices")).body.devices.length, 1);
+  assert.equal((await h.call(foreign, "GET", "/api/auth/devices")).status, 200, "nobody else is touched");
+});
+
+test("a device signed out from the list loses its notifications and stays out as long as its token could live", async (t) => {
+  const h = await mount(t);
+  const user = findUserById(h.store.users(), "usr_00000001")!;
+  // A token renewed under an unlimited lifetime keeps that ceiling after the lifetime is cut.
+  const ceiling = Date.now() + 400 * DAY;
+  const tv = `${SESSION_COOKIE}=${createSession(user.secret, user.id, Date.now() + 30 * DAY, "tv-sid", true, ceiling)}`;
+  await h.call(tv, "GET", "/api/auth/me", undefined, { "user-agent": TV_AGENT });
+  h.devices.linkPush("tv-sid", "https://push.example/tv");
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const tvRow = ((await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[]).find((device) => !device.current)!;
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${tvRow.id}`)).status, 204);
+  assert.deepEqual(h.pushes, [{ endpoint: "https://push.example/tv" }]);
+  const revokedUntil = findUserById(h.store.users(), user.id)!.revoked!["tv-sid"]!;
+  assert.ok(revokedUntil >= ceiling, "a copied cookie cannot outlive its revocation");
+});
+
+test("signing out the other devices asks for the password and keeps this one signed in", async (t) => {
+  const h = await mount(t);
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const legacy = h.cookieFor("usr_00000001", "never-listed");
+
+  const wrong = await h.call(phone, "POST", "/api/auth/devices/sign-out-others", { currentPassword: "nope" });
+  assert.equal(wrong.body.messageKey, "err.wrongCurrentPassword");
+  assert.equal((await h.call(tv, "GET", "/api/auth/devices")).status, 200, "a wrong password changes nothing");
+
+  const done = await h.call(phone, "POST", "/api/auth/devices/sign-out-others", { currentPassword: PASSWORD, pushEndpoint: "https://push.example/me" });
+  assert.equal(done.status, 204);
+  const renewed = done.setCookie!.split(";")[0]!;
+  assert.equal((await h.call(tv, "GET", "/api/auth/devices")).status, 401);
+  assert.equal((await h.call(legacy, "GET", "/api/auth/devices")).status, 401, "a session the list never saw is signed out too");
+  assert.equal((await h.call(phone, "GET", "/api/auth/devices")).status, 401, "the old cookie is spent");
+  const after = await h.call(renewed, "GET", "/api/auth/devices");
+  assert.equal(after.status, 200, "this device keeps working with the cookie it was given");
+  assert.deepEqual((after.body.devices as Listed[]).map((device) => device.current), [true]);
+  assert.deepEqual(h.pushes, [{ all: true, keep: "https://push.example/me" }]);
+  assert.deepEqual(h.stoppedUsers, ["usr_00000001"]);
+});
+
+test("a device signed out while it asks to sign out the others stays out and changes nothing", async (t) => {
+  let revoke = async () => undefined;
+  const h = await mount(t, { whileVerifying: () => revoke() });
+  const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const phoneRow = ((await h.call(tv, "GET", "/api/auth/devices")).body.devices as Listed[]).find((device) => !device.current)!;
+  const secret = findUserById(h.store.users(), "usr_00000001")!.secret;
+  // The TV signs the phone out while the phone's password is being checked.
+  revoke = async () => {
+    revoke = async () => undefined;
+    assert.equal((await h.call(tv, "DELETE", `/api/auth/devices/${phoneRow.id}`)).status, 204);
+  };
+  const answer = await h.call(phone, "POST", "/api/auth/devices/sign-out-others", { currentPassword: PASSWORD });
+  assert.equal(answer.status, 401);
+  assert.equal(answer.setCookie, null);
+  assert.equal(findUserById(h.store.users(), "usr_00000001")!.secret, secret, "the secret is not rotated");
+  assert.equal((await h.call(tv, "GET", "/api/auth/devices")).status, 200, "the device that did the signing out stays in");
+});
+
+test("a sign-out whose notification cleanup fails still stops the device's playback", async (t) => {
+  const h = await mount(t, { pushFails: true });
+  await h.start("usr_00000001", "tv-sid", TV_AGENT);
+  h.devices.linkPush("tv-sid", "https://push.example/tv");
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const tvRow = ((await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[]).find((device) => !device.current)!;
+  assert.equal((await h.call(phone, "DELETE", `/api/auth/devices/${tvRow.id}`)).status, 204);
+  assert.deepEqual(h.stopped, ["tv-sid"]);
+});
+
+test("a child has no device list of its own; the administrator manages it and names its devices", async (t) => {
+  const h = await mount(t);
+  const kidTv = await h.start("usr_00000003", "kid-sid", TV_AGENT);
+  const ownerPhone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  const admin = await h.start("usr_00000002", "admin-sid", PHONE_AGENT);
+  assert.equal((await h.call(kidTv, "GET", "/api/auth/devices")).status, 403);
+  assert.equal((await h.call(ownerPhone, "GET", "/api/users/usr_00000003/devices")).status, 403, "an ordinary account is no administrator");
+
+  const kidList = (await h.call(admin, "GET", "/api/users/usr_00000003/devices")).body.devices as Listed[];
+  assert.equal(kidList.length, 1);
+  assert.equal((await h.call(admin, "PATCH", `/api/users/usr_00000003/devices/${kidList[0]!.id}`, { name: "Dětský pokoj" })).status, 204);
+  assert.equal((await h.call(admin, "GET", "/api/users/usr_00000003/devices")).body.devices[0].name, "Dětský pokoj");
+
+  const ownerList = (await h.call(admin, "GET", "/api/users/usr_00000001/devices")).body.devices as Listed[];
+  assert.equal((await h.call(admin, "PATCH", `/api/users/usr_00000001/devices/${ownerList[0]!.id}`, { name: "x" })).status, 403, "an adult names their own devices");
+  assert.equal((await h.call(admin, "DELETE", `/api/users/usr_00000001/devices/${ownerList[0]!.id}`)).status, 204);
+  assert.equal((await h.call(ownerPhone, "GET", "/api/auth/devices")).status, 401);
+
+  assert.equal((await h.call(admin, "POST", "/api/users/usr_00000003/sign-out")).status, 204);
+  assert.equal((await h.call(kidTv, "GET", "/api/auth/me")).status, 401);
+  assert.equal((await h.call(admin, "POST", "/api/users/usr_00000002/sign-out")).status, 409, "own devices are signed out in Account");
+});
+
+test("renaming one's own device is kept and an empty name falls back to what the device says", async (t) => {
+  const h = await mount(t);
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT, "Telefon");
+  const [row] = (await h.call(phone, "GET", "/api/auth/devices")).body.devices as Listed[];
+  assert.equal((await h.call(phone, "PATCH", `/api/auth/devices/${row!.id}`, { name: "  Můj‮ telefon " })).status, 204);
+  assert.equal((await h.call(phone, "GET", "/api/auth/devices")).body.devices[0].name, "Můj telefon");
+  assert.equal((await h.call(phone, "PATCH", `/api/auth/devices/${row!.id}`, { name: "" })).status, 204);
+  assert.equal((await h.call(phone, "GET", "/api/auth/devices")).body.devices[0].name, "Telefon");
+  assert.equal((await h.call(phone, "PATCH", `/api/auth/devices/${row!.id}`, { name: 5 })).status, 400);
+});
+
+test("restricted mode shows no device list and signs nobody else out", async (t) => {
+  const h = await mount(t, { restricted: true });
+  const phone = await h.start("usr_00000001", "phone-sid", PHONE_AGENT);
+  assert.equal((await h.call(phone, "GET", "/api/auth/devices")).body.messageKey, "err.restricted");
+  assert.equal((await h.call(phone, "POST", "/api/auth/devices/sign-out-others", { currentPassword: PASSWORD })).body.messageKey, "err.restricted");
+  assert.equal((await h.call(phone, "DELETE", "/api/auth/devices/x")).body.messageKey, "err.restricted");
+});

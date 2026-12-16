@@ -92,6 +92,8 @@ import { watchLibrary } from "./library-watch.js";
 import { ART_VARIANTS, ArtworkQueue, artNames, artOutput, artVariantKey, artworkBesideMedia, BACKDROP_OUTPUT, episodeArtName, fileMayUseFolderArtwork, findArtwork, type FolderListing, framePosition, galleryVariant, GALLERY_SIZE, pickArtwork, pictureShape, readFolderListing, POSTER_OUTPUT, saveBackdropPicture, saveFrame, savePicture, takePicture, saveGalleryPicture, type ArtShape, type ArtVariant, type Picture, type PictureOutcome, type PosterOutcome } from "./artwork.js";
 import { envCredentials, INTERNAL_TOKEN, parseCookies, readSession, sessionUserId, SESSION_COOKIE, type SessionInfo } from "./auth.js";
 import { sessionRenewal } from "./session-renewal.js";
+import { DeviceRegistry, readDeviceNameHeader } from "./devices.js";
+import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
@@ -264,6 +266,7 @@ let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
 const signInHistory = new SignInHistory({ now: Date.now });
+const devices = new DeviceRegistry({ now: Date.now });
 const signInPolicy = new SignInPolicy({
   now: Date.now,
   trusted: () => installedClientAddressConfig().trusted,
@@ -291,6 +294,7 @@ try {
     staleMeta.attachDatabase(database);
     signInHistory.attachDatabase(database);
     signInPolicy.attachDatabase(database);
+    await devices.attachDatabase(database);
   }
 } catch (error) {
   log("ERROR", "The application database could not be opened", {
@@ -1322,6 +1326,28 @@ app.use("/api", sessionRenewal({
     accessClaims.delete(req);
   },
 }));
+// Reads only memory; a row is written when something about the device changed, or once a day.
+app.use("/api", (req, _res, next) => {
+  if (installationRequests.has(req)) return next();
+  const info = currentSession(req);
+  const user = info ? findUserById(store.users(), info.userId) : undefined;
+  if (info && user) {
+    const identify = req.method === "GET" && req.path === "/auth/me";
+    devices.observe({
+      info,
+      user,
+      identify,
+      // No header leaves the name as it is (the desktop shell's own check, a staged TV client);
+      // an empty one clears it.
+      ...(identify ? {
+        userAgent: req.get("user-agent"),
+        ...(req.get("x-device-name") !== undefined ? { reportedName: readDeviceNameHeader(req.get("x-device-name")) } : {}),
+      } : {}),
+      address: () => clientAddress(req),
+    });
+  }
+  next();
+});
 
 setInterval(() => {
   for (const active of activeMedia) if (active.owner.expiresAt <= Date.now()) active.res.destroy();
@@ -1335,14 +1361,26 @@ setInterval(() => {
 
 const routeContext: RouteContext = {
   store, signInHistory, signInPolicy, needsSetup, currentSession, currentUser, isSecure, stopOwnedPlayback, stopUserSessions,
+  devices,
   forgetMediaPlayback: (userId) => mediaServers.forgetPlaybackAdmissions(userId),
   forgetPush: async (userId, target) => {
-    if ("all" in target) await notifications.removePushDestinations(userId);
+    if ("all" in target) await notifications.removePushDestinations(userId, target.keep);
     else await notifications.removePushEndpoint(userId, target.endpoint);
   },
   requireAccess, stopContentAccess, security,
 };
 const { verifyAccount } = registerAuthRoutes(app, routeContext);
+registerSignedInDeviceRoutes(app, {
+  ...routeContext,
+  devices,
+  playingSids: () => {
+    const sids = new Set<string>();
+    for (const [, owned] of playbackOwners) sids.add(owned.owner.sid);
+    // A film being downloaded to the device for offline use is not one being watched.
+    for (const active of activeMedia) if (!active.device) sids.add(active.owner.sid);
+    return sids;
+  },
+}, verifyAccount);
 registerProfilesRoutes(app, routeContext);
 registerTrackerRoutes(app, {
   ...routeContext,
@@ -1918,6 +1956,7 @@ const maintenance = createMaintenance({
     { name: "remote-images", run: () => remoteImages.maintain() },
     { name: "notifications", run: () => notifications.prune() },
     { name: "sign-in-history", run: () => signInHistory.prune() },
+    { name: "devices", run: () => devices.prune(store.users()) },
     { name: "sign-in-policy", run: () => signInPolicy.prune(() => store.pendingSignIns().map(({ id }) => id)) },
     // The pass signal is swapped in here: the sweep is built once so its empty-library
     // memory survives between passes, and the signal only exists while a pass is running.

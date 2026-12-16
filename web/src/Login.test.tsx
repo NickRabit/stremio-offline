@@ -293,8 +293,11 @@ describe("AccountSettings desktop recovery key", () => {
 
 describe("LoginScreen setup TMDB step", () => {
   const admin: Session = { username: "ada", role: "admin" };
+  // The account is finished through /me, as a sign-in is: it lists this device and gives the id.
+  const signedIn: Session = { ...admin, id: "usr_1" };
   const createAccount = async () => {
     vi.spyOn(api, "setup").mockResolvedValue(admin);
+    vi.spyOn(api, "me").mockResolvedValue(signedIn);
     const onSession = vi.fn();
     await act(async () => { root.render(<LoginScreen setup onSession={onSession}/>); });
     await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
@@ -319,8 +322,9 @@ describe("LoginScreen setup TMDB step", () => {
     const updateSettings = vi.spyOn(api, "updateSettings");
     const { onSession } = await createAccount();
     await act(async () => { button("Skip for now")!.click(); });
+    await flush();
     expect(updateSettings).not.toHaveBeenCalled();
-    expect(onSession).toHaveBeenCalledWith(admin);
+    expect(onSession).toHaveBeenCalledWith(signedIn);
   });
 
   it("saves the key through the instance settings and finishes", async () => {
@@ -330,7 +334,7 @@ describe("LoginScreen setup TMDB step", () => {
     await act(async () => { button("Save key")!.click(); await Promise.resolve(); });
     await flush();
     expect(updateSettings).toHaveBeenCalledWith({ tmdbApiKey: "tmdb-key" });
-    expect(onSession).toHaveBeenCalledWith(admin);
+    expect(onSession).toHaveBeenCalledWith(signedIn);
   });
 
   it("keeps the step open on a rejected key so it can be retried or skipped", async () => {
@@ -343,11 +347,13 @@ describe("LoginScreen setup TMDB step", () => {
     expect(onSession).not.toHaveBeenCalled();
     expect(keyField()).not.toBeNull();
     await act(async () => { button("Skip for now")!.click(); });
-    expect(onSession).toHaveBeenCalledWith(admin);
+    await flush();
+    expect(onSession).toHaveBeenCalledWith(signedIn);
   });
 
   it("is left out when the build has no TMDB settings", async () => {
     vi.spyOn(api, "setup").mockResolvedValue(admin);
+    vi.spyOn(api, "me").mockResolvedValue(signedIn);
     const onSession = vi.fn();
     await act(async () => { root.render(<LoginScreen setup tmdbStep={false} onSession={onSession}/>); });
     await fill(host.querySelector<HTMLInputElement>('input[autocomplete="username"]')!, "ada");
@@ -356,6 +362,6 @@ describe("LoginScreen setup TMDB step", () => {
     await fill(repeat, "a-long-password");
     await act(async () => { button("Create account")!.click(); await Promise.resolve(); });
     await flush();
-    expect(onSession).toHaveBeenCalledWith(admin);
+    expect(onSession).toHaveBeenCalledWith(signedIn);
   });
 });

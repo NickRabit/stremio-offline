@@ -119,10 +119,51 @@ until the session happens to expire.
 ## Passwords and sessions
 
 The password is stored only as a scrypt hash, and a session is a signed ticket
-with the account's id in it, so a restart signs nobody out. Signing out of all
-devices rotates that account's signing secret, and previously issued tickets
-stop working at once. Changing your own password does the same for your other
-devices; it does not disturb anybody else.
+with the account's id in it, so a restart signs nobody out. Changing your own
+password rotates that account's signing secret, so the tickets of your other
+devices stop working at once; it does not disturb anybody else.
+
+### Signed-in devices
+
+**Settings → Account → Signed-in devices** lists every browser, desktop app,
+phone and television signed in to the account: its name, what it is (browser
+and system, *Android TV app*, *Desktop app*), when it was last used, the
+address it came from (at home or away), and *Playing* while it plays (a film
+downloaded to the device for offline use is not *Playing*). The current device
+is marked *This device* and listed first. Two devices with the same name, such
+as two *Chrome · Windows*, also show when each was first seen, in the list and
+in the sign-out question. The list is read again when the page comes back to
+the foreground.
+
+- **Rename** gives a device a name in the list. An empty name gives the
+  device's own name back: the one set under **Settings → Device name** on the
+  web or in the television's settings. A device sends that name each time it
+  starts, so a renamed television shows the new name without signing in again.
+  The description beside the name always comes from the device itself, so a
+  browser cannot hide behind a television's name.
+- **Sign out** on another device ends that device's sign-in, stops what it
+  plays and ends its browser notifications. The device asks for a new sign-in
+  and says it was signed out; a television that was asleep does so when it
+  wakes.
+- **Sign out other devices** asks for the password, and a code when the
+  account has two-step sign-in, then signs out every other device, including
+  ones signed in before the list existed. This device stays signed in and keeps
+  its notifications. The Stremio addon link is sealed with the account's secret,
+  so it stops working and has to be installed again.
+
+A device appears in the list the first time it opens the app after signing in,
+and stays until its sign-in runs out or is ended. Restricted mode hides the
+list, and an installation without SQLite shows it only until a restart.
+Children do not see the list; their devices are managed by an administrator.
+
+An administrator opens **Devices (n)** beside an account in **Settings →
+Users** to see the same list with addresses, sign one device out, rename a
+child's devices, or **Sign out everywhere** for that account (not for their own
+account, which uses **Sign out other devices**).
+
+The list costs little: a device row is written when it first appears, when
+its sign-in or name changes, and at most once a day as it keeps being used.
+Last-used times between those writes and *Playing* are kept in memory.
 
 An administrator can choose how long a remembered sign-in lasts for each
 account: 1, 7, 30, 90 or 365 days, or no limit. The default is 30 days. A
@@ -218,7 +259,7 @@ new app is never finished), and then shows a new QR code. **Remove** beside an
 app asks for the password and a code from any app or a recovery code. The last
 app cannot be removed; **Turn off** does that. Adding or removing an app keeps
 the other apps, the recovery codes and every signed-in device as they are. A
-lost phone: remove its app, then use **Sign out everywhere**.
+lost phone: remove its app, then sign the phone out in **Signed-in devices**.
 
 From then on a sign-in with the password asks for a code, or a recovery code
 through **Use a recovery code**. Sessions already signed in stay signed in, and
@@ -303,7 +344,8 @@ a device you intend to sign in, and a link from anyone else is no reason to:
 the QR link only fills in the code, and the approval is still yours to give.
 When typing, O counts as 0 and I or L as 1. The QR link uses the address the TV
 was given, so a phone that reaches the server under another name has to enter
-the code by hand. There is no server discovery or device inventory yet.
+the code by hand. A paired television appears in **Signed-in devices**. There is
+no server discovery yet.
 
 ### Signing a browser in with a phone
 

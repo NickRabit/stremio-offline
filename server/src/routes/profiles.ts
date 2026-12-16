@@ -1,5 +1,6 @@
 import type express from "express";
-import { pruneRevoked, revocationExpiry, rotatedSessionCookie, sessionLifetimeMs, verifyPassword } from "../auth.js";
+import { pruneRevoked, revocationExpiry, sessionLifetimeMs, verifyPassword } from "../auth.js";
+import { deviceKeyOf } from "../devices.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { log } from "../logger.js";
 import { profileAttempts } from "../profile-attempts.js";
@@ -8,7 +9,7 @@ import { assertUnrestricted, restrictedMode } from "../restricted.js";
 import type { State } from "../store.js";
 import { matchFactor, spendFactor, type FactorMatch } from "../two-factor.js";
 import { avatarField, effectiveUnlock, findUserById, switchTargets, type UserRecord } from "../users.js";
-import { asyncRoute, type RouteContext } from "./context.js";
+import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
 
 const profileUnavailable = () =>
   new AppError("That profile is not available.", "err.profileUnavailable", 404);
@@ -173,7 +174,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
         ...user,
         revoked: {
           ...pruneRevoked(user.revoked),
-          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
+          [info.sid]: revocationExpiry(ctx.devices?.widest(deviceKeyOf(info), info) ?? info, sessionLifetimeMs(user), Date.now()),
         },
       }));
       withUser(state, target.id, (user) => {
@@ -186,7 +187,7 @@ export function registerProfilesRoutes(app: express.Application, ctx: RouteConte
       tokenSecret = liveTarget.secret;
     }));
 
-    res.setHeader("set-cookie", rotatedSessionCookie(tokenSecret, { ...info, userId: target.id }, ctx.isSecure(req)));
+    sendRotatedSession(ctx, req, res, tokenSecret, { ...info, userId: target.id });
     profileAttempts.succeed(target.id);
     await ctx.stopOwnedPlayback(info.sid);
     ctx.forgetMediaPlayback?.(caller.id);

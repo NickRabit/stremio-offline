@@ -1,9 +1,10 @@
 import { registerDesktopRecoveryKeyRoutes } from "./desktop-recovery-key.js";
+import { deviceKeyOf } from "../devices.js";
 import type express from "express";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   clearedCookie, createSession, DECOY_HASH, hashPassword, LoginThrottle, pruneRevoked, revocationExpiry,
-  rotatedSessionCookie, sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
+  sessionCookie, sessionLifetimeMs, verifyPassword, type LoginReservation,
 } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import { canonicalAddress, clientAddress, clientAddressKey, clientAddressLabel, type ClientAddress } from "../client-address.js";
@@ -28,7 +29,7 @@ import {
   checkNewPassword, claimLegacyData, emptyUserData, findUser, findUserById, type MigratableState, newUserId, PIN_PATTERN,
   avatarField, normalizeUsername, switchTargets, twoFactorSetupRequired, USERNAME_MIN, type UserRecord,
 } from "../users.js";
-import { asyncRoute, type RouteContext } from "./context.js";
+import { asyncRoute, sendRotatedSession, type RouteContext } from "./context.js";
 
 const pendingSetups = new Map<string, { secret: string; expiresAt: number }>();
 const SETUP_TTL_MS = 10 * 60_000;
@@ -859,7 +860,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       // own phone and leave the owner's recovery codes on screen for nobody.
       await update({ change: "appAdded", accountId: user.id }, () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], user.id);
-        if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (!live || live.secret !== user.secret || (rotated && live.revoked?.[rotated.sid])) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
         if (live.twoFactor) throw new AppError("Two-factor sign-in is already on.", "err.twoFactorAlreadyOn", 409);
         const unlock = live.unlock === "none" ? "password" as const : live.unlock;
@@ -888,7 +889,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
     }
     accountFailures.release(attempt);
     pendingSetups.delete(user.id);
-    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned on", { username: user.username });
     res.json({ recoveryCodes: codes });
@@ -958,7 +959,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         { change: "twoFactorSelfOff", accountId: user.id },
         () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], user.id);
-        if (!live || live.secret !== user.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        if (!live || live.secret !== user.secret || (rotated && live.revoked?.[rotated.sid])) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("Child accounts cannot use two-factor sign-in.", "err.twoFactorNotForChild", 403);
         if (!live.twoFactor) throw new AppError("Two-factor sign-in is not on.", "err.twoFactorOff", 409);
         if (requiredFor(live, state.settings)) {
@@ -975,7 +976,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       throw error;
     }
     accountFailures.release(attempt);
-    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
     await ctx.stopUserSessions(user.id);
     log("INFO", "Two-factor sign-in turned off", { username: user.username });
     res.status(204).end();
@@ -991,14 +992,16 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       await ctx.store.update((state) => withUser(state, info.userId, (user) => ({ ...user, secret: nextSecret, revoked: {} })));
       // The secret stops the next request; the sweep reaches the film and the device
       // download that are already running on the other devices.
+      ctx.devices?.forgetAccount(info.userId);
       await ctx.stopUserSessions(info.userId);
       log("INFO", "Signed out on all devices", { username: findUserById(ctx.store.users(), info.userId)?.username });
     } else {
       await ctx.store.update((state) => withUser(state, info.userId, (user) =>
         ({ ...user, revoked: {
           ...pruneRevoked(user.revoked),
-          [info.sid]: revocationExpiry(info, sessionLifetimeMs(user), Date.now()),
+          [info.sid]: revocationExpiry(ctx.devices?.widest(deviceKeyOf(info), info) ?? info, sessionLifetimeMs(user), Date.now()),
         } })));
+      ctx.devices?.forget(deviceKeyOf(info));
       await ctx.stopOwnedPlayback(info.sid);
       log("INFO", "Sign-out", { username: findUserById(ctx.store.users(), info.userId)?.username });
     }
@@ -1064,7 +1067,9 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
         { change: "passwordChanged", accountId: account.id },
         () => ctx.store.update((state) => {
         const live = findUserById(state.users ?? [], account.id);
-        if (!live || live.secret !== account.secret) throw new AppError("Not signed in.", "err.notSignedIn", 401);
+        // A device signed out from the list while the password was hashed must not come back
+        // by rotating the secret; the same holds for turning two-step sign-in on or off.
+        if (!live || live.secret !== account.secret || (rotated && live.revoked?.[rotated.sid])) throw new AppError("Not signed in.", "err.notSignedIn", 401);
         if (live.child) throw new AppError("This account may not do that.", "err.notAllowed", 403);
         // This endpoint renames as well as re-passwords, and a name is how somebody signs in.
         // Without this an account could take a name another one already answers to, and the
@@ -1096,7 +1101,7 @@ export function registerAuthRoutes(app: express.Application, ctx: RouteContext):
       throw error;
     }
     accountFailures.release(attempt);
-    if (rotated) res.setHeader("set-cookie", rotatedSessionCookie(nextSecret, rotated, ctx.isSecure(req)));
+    if (rotated) sendRotatedSession(ctx, req, res, nextSecret, rotated);
     // Rotating the secret stops the next request; a stream already open on another device
     // keeps reading its resource until the sweep reaches it.
     await ctx.stopUserSessions(account.id);

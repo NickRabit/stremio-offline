@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Zu viele gescheiterte Versuche. Versuchen Sie es in %1$s Sekunden erneut.</string>
   <string name="tv_err_needs_setup">Dieser Server hat noch kein Konto. Erstellen Sie das erste in der Weboberfläche.</string>
   <string name="tv_err_must_change_password">Ändern Sie zuerst Ihr Passwort in der Weboberfläche und melden Sie sich dann hier an.</string>
-  <string name="tv_err_session_expired">Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an.</string>
+  <string name="tv_err_session_expired">Dieses Gerät wurde abgemeldet oder die Anmeldung ist abgelaufen. Melden Sie sich erneut an.</string>
   <string name="tv_err_generic">Etwas ist schiefgelaufen. Versuchen Sie es erneut.</string>
   <string name="tv_offline_title">Server nicht erreichbar</string>
   <string name="tv_offline_text">%1$s antwortet nicht mehr.</string>
@@ -738,7 +738,7 @@
   <string name="tv_err_two_factor_setup">Schließe die Einrichtung der Zwei-Faktor-Anmeldung in der Weboberfläche ab und melde dich dann erneut an.</string>
   <string name="tv_switch_second_factor">Dieses Profil verwendet die Zwei-Faktor-Anmeldung. Melde dich ab und mit seinem Code dort an.</string>
   <string name="settings_device_name">Gerätename</string>
-  <string name="settings_device_name_hint">Erscheint ab der nächsten Anmeldung im Anmeldeverlauf. Nur auf diesem Gerät gespeichert.</string>
+  <string name="settings_device_name_hint">Erscheint in der Liste der angemeldeten Geräte und im Anmeldeverlauf. Auf diesem Gerät gespeichert.</string>
   <string name="settings_device_name_placeholder">z. B. Fernseher im Wohnzimmer</string>
   <string name="tv_settings_device_name_save">Speichern</string>
   <string name="tv_settings_device_name_clear">Namen löschen</string>

@@ -35,6 +35,11 @@ export const USER_ALLOWED: Rule[] = [
   { method: "DELETE", pattern: /^\/auth\/two-factor$/ },
   { method: "GET", pattern: /^\/auth\/desktop-recovery-key$/ },
   { method: "POST", pattern: /^\/auth\/desktop-recovery-key$/ },
+  // Their own signed-in devices; the handler refuses a child.
+  { method: "GET", pattern: /^\/auth\/devices$/ },
+  { method: "PATCH", pattern: /^\/auth\/devices\/[^/]+$/ },
+  { method: "DELETE", pattern: /^\/auth\/devices\/[^/]+$/ },
+  { method: "POST", pattern: /^\/auth\/devices\/sign-out-others$/ },
   // Their own picture, and the pictures of the profiles they may switch to (the handler decides).
   { method: "PATCH", pattern: /^\/auth\/avatar$/ },
   { method: "PUT", pattern: /^\/auth\/avatar\/image$/ },

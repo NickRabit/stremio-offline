@@ -42,7 +42,7 @@
   <string name="tv_err_too_many">Zbyt wiele nieudanych prób. Spróbuj ponownie za %1$s s.</string>
   <string name="tv_err_needs_setup">Ten serwer nie ma jeszcze żadnego konta. Utwórz pierwsze w interfejsie sieciowym.</string>
   <string name="tv_err_must_change_password">Najpierw zmień hasło w interfejsie sieciowym, a potem zaloguj się tutaj.</string>
-  <string name="tv_err_session_expired">Sesja wygasła. Zaloguj się ponownie.</string>
+  <string name="tv_err_session_expired">To urządzenie zostało wylogowane lub jego logowanie wygasło. Zaloguj się ponownie.</string>
   <string name="tv_err_generic">Coś poszło nie tak. Spróbuj ponownie.</string>
   <string name="tv_offline_title">Brak połączenia z serwerem</string>
   <string name="tv_offline_text">%1$s przestał odpowiadać.</string>
@@ -774,7 +774,7 @@
   <string name="tv_err_two_factor_setup">Dokończ konfigurację logowania dwuetapowego w interfejsie webowym, a potem zaloguj się ponownie.</string>
   <string name="tv_switch_second_factor">Ten profil używa logowania dwuetapowego. Wyloguj się i zaloguj do niego z jego kodem.</string>
   <string name="settings_device_name">Nazwa urządzenia</string>
-  <string name="settings_device_name_hint">Widoczna w historii logowań od następnego logowania. Zapisana tylko na tym urządzeniu.</string>
+  <string name="settings_device_name_hint">Widoczna na liście zalogowanych urządzeń i w historii logowań. Zapisana na tym urządzeniu.</string>
   <string name="settings_device_name_placeholder">np. Telewizor w salonie</string>
   <string name="tv_settings_device_name_save">Zapisz</string>
   <string name="tv_settings_device_name_clear">Usuń nazwę</string>

@@ -534,7 +534,7 @@ class SignInViewModel(
     }
     store.saveSession(address.origin, token)
     store.serverUrl = address.display
-    val active = ApiClient(address, CookieStore(address.origin, store))
+    val active = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
     SpoilerSetting.lastKnown = settings?.hideSpoilers ?: false
     ResumeOpenSetting.lastKnown = ResumeOpenSetting.of(settings?.resumeOpen)
     val start = if (child) Section.Home else startSection(settings?.startView)

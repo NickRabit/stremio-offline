@@ -207,4 +207,10 @@ export const MIGRATIONS: readonly Migration[] = [
       "CREATE TABLE tracker_outbox (user_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (user_id, id)) STRICT, WITHOUT ROWID",
     ],
   },
+  {
+    version: 26,
+    statements: [
+      "CREATE TABLE devices (id TEXT PRIMARY KEY, device_key TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, sid TEXT NOT NULL, secret_tag TEXT NOT NULL, description TEXT NOT NULL, reported_name TEXT, custom_name TEXT, address TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, expires_at INTEGER NOT NULL, max_expires_at INTEGER NOT NULL, push_endpoint TEXT) STRICT",
+    ],
+  },
 ];

@@ -289,6 +289,27 @@ class SessionViewModelSwitchTest {
     assertNull(store.loadSession(address.origin))
   }
 
+  @Test
+  fun `a TV signed out from the device list while asleep leaves Home when it wakes`() {
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    val store = MemoryStore(context)
+    store.serverUrl = address.display
+    store.saveSession(address.origin, "token")
+    server.enqueue(MockResponse().setBody("""{"username":"ondra","language":"cs"}"""))
+    server.enqueue(MockResponse().setBody("""{"startView":"home"}"""))
+    val session = session(store)
+    signedIn(session)
+
+    server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"Not signed in.","messageKey":"err.notSignedIn"}"""))
+    session.refreshPolicy()
+    val state = settle(session)
+
+    assertTrue("expected signed out, was $state", state is SessionState.SignedOut)
+    assertEquals(ApiFailure.SessionExpired, (state as SessionState.SignedOut).error)
+    assertNull(store.loadSession(address.origin))
+  }
+
   private class MemoryStore(context: Context) : SessionStore(context) {
     override var serverUrl: String? = null
     private var origin: String? = null
