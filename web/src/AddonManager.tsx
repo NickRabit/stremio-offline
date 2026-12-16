@@ -4,6 +4,7 @@ import { useDialogViewport } from "./dialog-viewport";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, FileJson, PackagePlus, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "./api";
 import { copyText } from "./clipboard";
+import { pinnedCatalog } from "./catalog-picker-model";
 import { DownloadRuleEditor } from "./DownloadRuleEditor";
 import { Heading, hideBroken } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
@@ -313,7 +314,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   useDialogViewport(dialog);
   useI18n();
   const stored = addon.downloadSettings ?? emptyDownloadSettings();
-  const catalogDefinitions = addon.manifest.catalogs ?? [];
+  const catalogDefinitions = (addon.manifest.catalogs ?? []).filter((catalog) => !pinnedCatalog(catalog));
   const allHomeCatalogs = catalogDefinitions.map((catalog) => homeCatalogSelectionKey(catalog.type, catalog.id));
   const savedHomeCatalogs = addon.homeCatalogs === undefined ? null
     : addon.homeCatalogs.filter((key) => allHomeCatalogs.includes(key));

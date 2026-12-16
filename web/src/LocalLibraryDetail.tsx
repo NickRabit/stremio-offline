@@ -441,7 +441,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
     {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}
     secureMode={secureMode}
-    {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(title ? { titleName: title } : {})}/> } : {})}
+    {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(bound ? { currentTitle: { type: bound.type, id: bound.id } } : {})} {...(title ? { titleName: title } : {})}/> } : {})}
     copyPending={copyPending}
     progressPending={Boolean(progress && progress.position > 0) && (saved === null || saved.sourceKey !== selectedKey)}
     trailerPending={trailerPending}

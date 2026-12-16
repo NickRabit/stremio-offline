@@ -1,6 +1,7 @@
 import type { HomeCard, HomeResponse, HomeRowId } from "../../server/src/home";
 import { HOME_ROWS, homeCatalogRowId, homeCatalogSelectionKey, homeRowOrder, parseHomeCatalogRowId } from "../../server/src/home";
 import { catalogTypeTag } from "./catalog-labels";
+import { pinnedCatalog } from "./catalog-picker-model";
 import type { Addon } from "./types";
 
 export { HOME_ROWS };
@@ -23,6 +24,7 @@ export function homeCatalogShelves(addons: Addon[]): HomeCatalogShelf[] {
   return addons.flatMap((addon) => {
     if (!addon.enabled || addon.role === "source" || addon.showOnHome === false) return [];
     return (addon.manifest.catalogs ?? []).flatMap((catalog) => {
+      if (pinnedCatalog(catalog)) return [];
       const selection = homeCatalogSelectionKey(catalog.type, catalog.id);
       if (addon.homeCatalogs !== undefined && !addon.homeCatalogs.includes(selection)) return [];
       const id = homeCatalogRowId(addon.key, catalog.type, catalog.id);

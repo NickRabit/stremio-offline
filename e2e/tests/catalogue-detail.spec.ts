@@ -179,6 +179,52 @@ test("the full detail draws landscape related titles and restores the source tit
   await expect(main.locator(".library-title-detail h2")).toHaveText("Zkušební film");
 });
 
+test("an addon row loads near the screen and opens a paged grid layer", async ({ page }) => {
+  await page.route("**/api/meta/movie/tt-e2e-movie/extras*", (route) => route.fulfill({ json: {
+    source: "addon",
+    rows: [{
+      kind: "studio",
+      name: "Example Studio",
+      items: [],
+      more: {
+        addon: "example-addon",
+        type: "movie",
+        catalog: "studio",
+        extra: { studio: "example" },
+      },
+    }],
+  } }));
+  await page.route((url) => url.pathname === "/api/catalog" && url.searchParams.get("extra.studio") === "example",
+    (route) => route.fulfill({ json: [
+      { type: "movie", id: "tt-e2e-studio-1", name: "Studio First", releaseInfo: "2024", posterShape: "landscape" },
+      { type: "movie", id: "tt-e2e-studio-2", name: "Studio Second", releaseInfo: "2025", posterShape: "landscape" },
+    ] }));
+  await openCatalogue(page, /Filmy/);
+  await page.getByRole("button", { name: /Zkušební film/ }).click();
+  await info(page).click();
+  const main = page.locator("main.view-title-detail");
+  const row = main.locator(".title-extras .extras-row.addon-row");
+  await row.scrollIntoViewIfNeeded();
+  const tiles = row.locator(".related:not(.row-show-all)");
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.nth(0)).toContainText("Studio First");
+  await expect(tiles.nth(1)).toContainText("Studio Second");
+
+  await row.getByRole("button", { name: "Zobrazit vše", exact: true }).click();
+  const grid = main.locator(":scope > .addon-row-view");
+  await expect(grid).toBeVisible();
+  await expect(grid.locator("h3")).toHaveText("Studio: Example Studio");
+  await expect(grid.locator(".poster-card")).toHaveCount(2);
+  await grid.locator(".poster-card").first().click();
+  await expect(main.locator(".library-title-detail h2")).toHaveText("Studio First");
+  await main.locator(".browse-head .library-back").click();
+  await expect(grid).toBeVisible();
+  await expect(grid.locator("h3")).toHaveText("Studio: Example Studio");
+  await grid.getByRole("button", { name: "Zpět", exact: true }).click();
+  await expect(main.locator(".addon-row-view")).toHaveCount(0);
+  await expect(main.locator(".library-title-detail h2")).toHaveText("Zkušební film");
+});
+
 test("the full detail shows every film series part and opens a part's detail", async ({ page }) => {
   await page.route("**/api/meta/movie/*/film-series*", (route) => route.fulfill({ json: {
     series: {

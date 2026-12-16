@@ -286,6 +286,14 @@ export const api = {
   toggleAddon: (key: string, enabled: boolean) => request<Addon>(`/api/addons/${key}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
   catalogs: () => request<Catalog[]>("/api/catalogs"),
   catalog: (catalog: Catalog, search = "", skip = 0, genre = "") => request<Meta[]>(`/api/catalog?${q({ addon: catalog.addonKey, type: catalog.type, id: catalog.id, search: search || undefined, skip: skip || undefined, genre: genre || undefined })}`),
+  catalogPage: (addonKey: string, type: string, id: string, extra: Record<string, string>, skip = 0, signal?: AbortSignal) =>
+    request<Meta[]>(`/api/catalog?${q({
+      addon: addonKey,
+      type,
+      id,
+      ...Object.fromEntries(Object.entries(extra).map(([name, value]) => [`extra.${name}`, value])),
+      skip: skip || undefined,
+    })}`, { signal }),
   search: (query: string, options: { type?: string; cursor?: string; addonKey?: string; catalogType?: string; catalogId?: string; signal?: AbortSignal } = {}) => request<SearchResult>(`/api/search?${q({ query, type: options.type || undefined, cursor: options.cursor || undefined, addon: options.addonKey || undefined, catalogType: options.catalogType || undefined, catalogId: options.catalogId || undefined })}`, { signal: options.signal }),
   searchable: () => request<SearchableCatalog[]>("/api/searchable"),
   searchState: () => request<SearchState>("/api/search/state"),
