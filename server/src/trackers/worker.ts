@@ -13,6 +13,7 @@ export interface TrackerWorkerDeps {
   gate: LifecycleGate;
   accountActive(userId: string): boolean;
   watchlistDropped?(userId: string, entries: readonly OutboxEntry[]): Promise<void>;
+  watchlistDelivered?(userId: string): void;
   clock?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
 }
@@ -290,7 +291,7 @@ export class TrackerWorker {
     const batch = still.map(([, entry]) => entry) as OutboxEntry[];
     const ids = still.map(([id]) => id);
     state.lastCallAt = this.clock();
-    let sent: { notFound: number };
+    let sent: { notFound: number; notFoundEntries?: readonly OutboxEntry[] };
     try {
       if (action === "remove") {
         sent = await this.deps.client.removeHistory(tokens.accessToken, batch, signal);
@@ -330,6 +331,12 @@ export class TrackerWorker {
     state.attempts = 0;
     state.nextAt = 0;
     if (currentLink.state === "limit") await this.deps.links.setState(userId, provider, "ok");
+    if (action === "watchlist-add" && sent.notFoundEntries?.length) {
+      await this.deps.watchlistDropped?.(userId, sent.notFoundEntries);
+    }
+    if (action === "watchlist-add" || action === "watchlist-remove") {
+      this.deps.watchlistDelivered?.(userId);
+    }
     const left = Object.values(outboxOf(this.deps.store.userData(userId))).some((entry) => entry.provider === provider);
     if (left) this.schedule(MIN_CALL_GAP_MS);
   }

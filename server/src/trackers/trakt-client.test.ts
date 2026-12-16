@@ -264,7 +264,11 @@ test("watchlist add and remove post movies and shows to their own endpoints", as
     }),
   ];
 
-  assert.deepEqual(await trakt.addWatchlist("access", entries), { added: 2, notFound: 1 });
+  assert.deepEqual(await trakt.addWatchlist("access", entries), {
+    added: 2,
+    notFound: 1,
+    notFoundEntries: [],
+  });
   assert.deepEqual(await trakt.removeWatchlist("access", entries), { removed: 2, notFound: 1 });
 
   assert.deepEqual(calls.map(({ url }) => url.pathname), ["/sync/watchlist", "/sync/watchlist/remove"]);
@@ -276,6 +280,39 @@ test("watchlist add and remove post movies and shows to their own endpoints", as
     });
     assert.equal(String(init.body).includes("watched_at"), false);
   }
+});
+
+test("addWatchlist maps not_found ids back to the matching batch entries", async () => {
+  const trakt = client(async () => json({
+    added: { movies: 1, shows: 0 },
+    not_found: {
+      movies: [{ ids: { tmdb: 603 } }],
+      shows: [{ ids: { imdb: "tt2" } }],
+    },
+  }));
+  const entries = [
+    entry({ kind: "movie", ids: { imdb: "tt0133093", tmdb: 603 }, action: "watchlist-add" }),
+    entry({ kind: "movie", ids: { imdb: "tt4" }, action: "watchlist-add" }),
+    entry({ kind: "show", ids: { imdb: "tt2", tmdb: 20 }, action: "watchlist-add" }),
+  ];
+
+  const result = await trakt.addWatchlist("access", entries);
+
+  assert.equal(result.notFound, 2);
+  assert.deepEqual(result.notFoundEntries, [entries[0], entries[2]]);
+});
+
+test("addWatchlist drops no entries when not_found has an unknown shape", async () => {
+  const trakt = client(async () => json({
+    added: { movies: 1 },
+    not_found: { movies: "unexpected" },
+  }));
+  const entries = [entry({ kind: "movie", action: "watchlist-add" })];
+
+  const result = await trakt.addWatchlist("access", entries);
+
+  assert.equal(result.notFound, 0);
+  assert.deepEqual(result.notFoundEntries, []);
 });
 
 test("read methods paginate, use API auth headers and drop malformed entries", async () => {

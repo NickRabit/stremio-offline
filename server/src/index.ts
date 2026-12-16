@@ -325,6 +325,9 @@ const trackerWorker = new TrackerWorker({
   client: trackerClient,
   gate: trackerGate,
   accountActive: trackerAccountActive,
+  watchlistDelivered: (userId) => {
+    if (trackerSync.running(userId)) trackerSync.request(userId);
+  },
   watchlistDropped: async (userId, entries) => {
     const listId = trackerLinks.link(userId, "trakt")?.watchlistListId;
     if (listId === undefined) return;

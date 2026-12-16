@@ -183,6 +183,29 @@ class AddToListPanelTest {
   }
 
   @Test
+  fun `an older server without editable still offers unlinked own lists`() {
+    val own = ListSummary(
+      id = "own",
+      name = "Family films",
+      own = true,
+      owner = ListOwner("owner", "Ada"),
+      count = 0,
+    )
+    val linked = own.copy(
+      id = "linked",
+      name = "Trakt watchlist",
+      source = ListSource(kind = "trakt", url = "https://trakt.tv/users/ada/watchlist"),
+    )
+    val fake = api(own, linked)
+    mount(fake)
+    openPanel()
+    waitForOption("own")
+
+    compose.onNodeWithTag(addToListOptionTag("own")).assertExists()
+    compose.onNodeWithTag(addToListOptionTag("linked")).assertDoesNotExist()
+  }
+
+  @Test
   fun `a child detail never offers or asks for lists`() {
     val fake = api(list())
     mount(fake, child = true)

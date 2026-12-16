@@ -159,6 +159,7 @@ export class TrackerScrobbler {
 
       const moved = report.position - existing.lastPosition;
       const backwards = moved < -1;
+      const elapsedSeconds = (now - existing.lastReportAt) / 1_000;
       existing.lastPosition = report.position;
       existing.lastReportAt = now;
       existing.item = item;
@@ -178,6 +179,18 @@ export class TrackerScrobbler {
       }
 
       if (backwards || moved > 1) {
+        const paused = existing.sent === "paused" || existing.wanted === "paused";
+        const resumed = moved > 0 && Math.abs(moved - elapsedSeconds) <= SEEK_DRIFT_SECONDS;
+        if (paused && !resumed) {
+          existing.wanted = "paused";
+          existing.restart = false;
+          this.cancelIdle(existing);
+          this.sessions.delete(sessionKey);
+          this.sessions.set(sessionKey, existing);
+          this.evict();
+          this.schedule(userId);
+          return;
+        }
         existing.wanted = "playing";
         if (existing.sent === "playing") {
           const expected = existing.startedPosition + (now - existing.startedAt) / 1_000;

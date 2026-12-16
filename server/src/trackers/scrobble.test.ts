@@ -215,6 +215,41 @@ test("repeated paused reports make one pause and a later advance starts again", 
   assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause", "start"]);
 });
 
+test("seeking while paused does not send a start", async () => {
+  const fixture = harness();
+  fixture.send({ position: 100 });
+  await fixture.advance(0);
+  await fixture.advance(1_000);
+  fixture.send({ position: 100 });
+  await fixture.advance(0);
+  await fixture.advance(1_000);
+  fixture.send({ position: 600 });
+  await fixture.advance(0);
+
+  assert.deepEqual(fixture.calls.map((call) => call.action), ["start", "pause"]);
+});
+
+test("a paused seek followed by normal playback starts again", async () => {
+  const fixture = harness();
+  fixture.send({ position: 100 });
+  await fixture.advance(0);
+  await fixture.advance(1_000);
+  fixture.send({ position: 100 });
+  await fixture.advance(0);
+  await fixture.advance(1_000);
+  fixture.send({ position: 600 });
+  await fixture.advance(0);
+  await fixture.advance(10_000);
+  fixture.send({ position: 610 });
+  await fixture.advance(0);
+
+  assert.deepEqual(fixture.calls.map((call) => [call.action, call.progress]), [
+    ["start", 10],
+    ["pause", 10],
+    ["start", 61],
+  ]);
+});
+
 test("an idle playing session pauses after 45 seconds without a report", async () => {
   const fixture = harness();
   fixture.send();
@@ -304,7 +339,7 @@ test("a close below 1 percent while the start is pending pauses after it settles
   ]);
 });
 
-test("a below 1 percent report after a start pauses, then a later report starts again", async () => {
+test("a below 1 percent report after a start pauses, then advancing playback starts again", async () => {
   const fixture = harness();
   const started = 600 / 7_200 * 100;
   fixture.send({ position: 600, duration: 7_200 });
@@ -312,7 +347,7 @@ test("a below 1 percent report after a start pauses, then a later report starts 
   await fixture.advance(1_000);
   fixture.send({ position: 20, duration: 7_200 });
   await fixture.advance(0);
-  await fixture.advance(1_000);
+  await fixture.advance(880_000);
   fixture.send({ position: 900, duration: 7_200 });
   await fixture.advance(0);
 

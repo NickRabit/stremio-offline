@@ -1,6 +1,7 @@
 import type { FetchLike } from "../debrid.js";
 import { guardedFetch } from "../outbound.js";
 import { readLimitedBody, ResponseTooLargeError } from "../response-body.js";
+import { sharesId } from "./outbox.js";
 import type { OutboxEntry, TrackerTokens } from "./types.js";
 
 const AUTH_BASE = "https://auth.trakt.tv";
@@ -131,6 +132,26 @@ function watchlistBody(entries: readonly OutboxEntry[]) {
     movies: entries.filter((entry) => entry.kind === "movie").map((entry) => ({ ids: entry.ids })),
     shows: entries.filter((entry) => entry.kind === "show").map((entry) => ({ ids: entry.ids })),
   };
+}
+
+function watchlistNotFound(value: Record<string, unknown>, entries: readonly OutboxEntry[]): OutboxEntry[] {
+  const notFound = value.not_found;
+  if (!isRecord(notFound)) return [];
+  const matches: OutboxEntry[] = [];
+  for (const [field, kind] of [["movies", "movie"], ["shows", "show"]] as const) {
+    const items = notFound[field];
+    if (items === undefined) continue;
+    if (!Array.isArray(items)) return [];
+    for (const item of items) {
+      if (!isRecord(item)) return [];
+      const ids = idsOf(item.ids);
+      if (!ids) return [];
+      for (const entry of entries) {
+        if (entry.kind === kind && sharesId(entry.ids, ids) && !matches.includes(entry)) matches.push(entry);
+      }
+    }
+  }
+  return matches;
 }
 
 const finiteNonNegativeInteger = (value: unknown): value is number =>
@@ -583,7 +604,7 @@ export class TraktClient {
     accessToken: string,
     entries: readonly OutboxEntry[],
     signal?: AbortSignal,
-  ): Promise<{ added: number; notFound: number }> {
+  ): Promise<{ added: number; notFound: number; notFoundEntries: OutboxEntry[] }> {
     const clientId = this.clientId();
     const response = await this.request(`${API_BASE}/sync/watchlist`, {
       method: "POST",
@@ -596,6 +617,7 @@ export class TraktClient {
     return {
       added: tokenCount(value.added),
       notFound: tokenCount(value.not_found),
+      notFoundEntries: watchlistNotFound(value, entries),
     };
   }
 
