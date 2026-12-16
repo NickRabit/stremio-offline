@@ -174,15 +174,20 @@ export class PlayerSidecars {
     previous?.controller.abort();
     const revision = randomUUID();
     const start = Math.max(0, offset);
+    // A replacement that never launched still stands for the reader it was waiting on: the next
+    // seek must wait for that one too, or two readers hold the source at once.
+    const letGo = previous
+      ? previous.done.then(() => rm(previous.file, { force: true })).catch(() => undefined)
+      : Promise.resolve();
     const job: Job = {
       revision, track, start, file: path.join(directory, `sidecar-${revision}.vtt`),
-      directory, args, controller: new AbortController(), done: Promise.resolve(),
+      directory, args, controller: new AbortController(), done: letGo,
       running: false, started: false, complete: false, served: false, coverage: -Infinity, failures: 0, waitUntil: 0,
       observedBytes: 0, pending: Buffer.alloc(0), observation: Promise.resolve(), fileGeneration: 0,
     };
     this.jobs.set(id, job);
     void (async () => {
-      if (previous) { await previous.done; await rm(previous.file, { force: true }).catch(() => undefined); }
+      await letGo;
       if (this.jobs.get(id) !== job) return;
       this.launch(id, job, start, false);
     })();
